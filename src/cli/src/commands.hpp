@@ -29,6 +29,7 @@ int runInfo(const Args& args);    // info <file>
 int runDump(const Args& args);    // dump <file> [--offset N] [--end N] [--depth N] [--children N]
 int runMap(const Args& args);     // map <file.omp> [--entities]
 int runCatalog(const Args& args); // catalog <game root> [--unknown] [--kind name]
+int runExtract(const Args& args); // extract <pack> <chunk> [<out>] | extract <pack> --all <outDir>
 int runHelp(const Args& args);
 
 } // namespace th::cli

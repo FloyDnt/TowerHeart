@@ -113,4 +113,12 @@ TEST_CASE("Pack::findRecord on a real pack matches a known chunk", "[game]")
     CHECK(pack->recordBytes(*mesh).size() == mesh->span.size());
 
     CHECK(pack->findRecord("[FIRE_BEETLE]NOPE\\0") == nullptr);
+
+    const std::vector<AssetRecord> records = pack->assetRecords();
+    REQUIRE(records.size() == 92);
+    for (const AssetRecord& r : records) {
+        const ByteSpan bytes = pack->recordBytes(r);
+        REQUIRE_FALSE(bytes.empty());
+        CHECK(std::equal(bytes.begin(), bytes.begin() + 4, r.record.flag.begin()));
+    }
 }

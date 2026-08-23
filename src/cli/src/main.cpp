@@ -99,6 +99,9 @@ int main(int argc, char** argv)
     if (args.command == "catalog") {
         return runCatalog(args);
     }
+    if (args.command == "extract") {
+        return runExtract(args);
+    }
     std::fprintf(stderr, "unknown command: %s\n", args.command.c_str());
     runHelp(args);
     return 2;

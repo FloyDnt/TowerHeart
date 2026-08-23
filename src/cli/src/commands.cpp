@@ -56,7 +56,20 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
 constexpr const char* kBoolOptions[] = {"verbose", "quiet", "json", "help", "list", "entities", "unknown"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log", "offset", "end", "depth", "children", "kind", "search"};
+constexpr const char* kValueOptions[] = {"log", "offset", "end", "depth", "children", "kind", "search", "all"};
+
+/// Chunk name turned into a filesystem-safe file name: reserved Windows path
+/// characters replaced with '_'.
+std::string safeFileName(const std::string& chunk)
+{
+    std::string out = chunk;
+    for (char& c : out) {
+        if (c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+            c = '_';
+        }
+    }
+    return out;
+}
 
 } // namespace
 
@@ -102,9 +115,10 @@ Args parseArgs(int argc, char** argv)
         "end", "dump: end offset", cxxopts::value<std::string>())("depth", "dump: max tree depth",
                                                                   cxxopts::value<std::string>())(
         "children", "dump: max children per node", cxxopts::value<std::string>())("entities", "map: list entities")(
-        "unknown", "catalog: list unknown record classes")(
-        "kind", "catalog: filter by asset kind", cxxopts::value<std::string>())("search", "catalog: filter by text",
-                                                                                cxxopts::value<std::string>())(
+        "unknown", "catalog: list unknown record classes")("kind", "catalog: filter by asset kind",
+                                                           cxxopts::value<std::string>())(
+        "search", "catalog: filter by text",
+        cxxopts::value<std::string>())("all", "extract: every record of the main list", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
@@ -151,6 +165,8 @@ int runHelp(const Args&)
     line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
     line("  thcli catalog <game root> [--unknown]        asset catalog of the whole installation");
     line("                            [--kind name] [--search text] [--json]");
+    line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
+    line("  thcli extract <pack> --all <outDir> [--json] raw bytes of every main list record");
     return 0;
 }
 
@@ -608,6 +624,82 @@ int runCatalog(const Args& args)
     }
     for (const std::string& w : catalog->warnings()) {
         line("warning: {}", w);
+    }
+    return 0;
+}
+
+int runExtract(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli extract <pack> <chunk> [<out>] | thcli extract <pack> --all <outDir>");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    Result<container::Pack> pack = container::Pack::open(path);
+    if (!pack) {
+        return fail(pack.error().message);
+    }
+    const bool asJson = args.has("json");
+
+    if (args.has("all")) {
+        const std::filesystem::path outDir = file::fromUtf8(args.get("all"));
+        if (const Status status = file::ensureDirectory(outDir); !status) {
+            return fail(status.error().message);
+        }
+        json::Value extracted = json::Value::array();
+        for (const container::AssetRecord& record : pack->assetRecords()) {
+            const ByteSpan bytes = pack->recordBytes(record);
+            const std::filesystem::path file = outDir / file::fromUtf8(safeFileName(record.chunk) + ".bin");
+            if (const Status status = file::writeAll(file, bytes); !status) {
+                return fail(status.error().message);
+            }
+            if (asJson) {
+                json::Value item = json::Value::object();
+                item.set("chunk", record.chunk);
+                item.set("name", record.name);
+                item.set("file", file::toUtf8(file));
+                item.set("bytes", bytes.size());
+                extracted.push(std::move(item));
+            } else {
+                line("{}  {} bytes  ->  {}", record.chunk, bytes.size(), file::toUtf8(file));
+            }
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("pack", file::toUtf8(path));
+            out.set("extracted", std::move(extracted));
+            printJson(out);
+        }
+        return 0;
+    }
+
+    if (args.positional.size() < 2) {
+        return fail("usage: thcli extract <pack> <chunk> [<out>]");
+    }
+    const std::string& chunk = args.positional[1];
+    const container::AssetRecord* record = pack->findRecord(chunk);
+    if (record == nullptr) {
+        return fail("no such record: " + chunk);
+    }
+    const std::filesystem::path out =
+        args.positional.size() >= 3 ? file::fromUtf8(args.positional[2]) : file::fromUtf8(safeFileName(chunk));
+    const ByteSpan bytes = pack->recordBytes(*record);
+    if (const Status status = file::writeAll(out, bytes); !status) {
+        return fail(status.error().message);
+    }
+    if (asJson) {
+        json::Value item = json::Value::object();
+        item.set("chunk", record->chunk);
+        item.set("name", record->name);
+        item.set("file", file::toUtf8(out));
+        item.set("bytes", bytes.size());
+        json::Value extracted = json::Value::array();
+        extracted.push(std::move(item));
+        json::Value result = json::Value::object();
+        result.set("pack", file::toUtf8(path));
+        result.set("extracted", std::move(extracted));
+        printJson(result);
+    } else {
+        line("{}  {} bytes  ->  {}", record->chunk, bytes.size(), file::toUtf8(out));
     }
     return 0;
 }
