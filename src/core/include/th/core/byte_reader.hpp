@@ -130,6 +130,41 @@ public:
         return m_data[static_cast<size_t>(m_pos + offset)];
     }
 
+    /// Reads a scalar at `offset` from the current position without advancing.
+    template <typename T>
+    [[nodiscard]] T peek(u64 offset = 0) const
+    {
+        requireAt(offset, sizeof(T));
+        T value;
+        std::memcpy(&value, m_data.data() + m_pos + offset, sizeof(T));
+        return value;
+    }
+
+    [[nodiscard]] u32 peekU32(u64 offset = 0) const { return peek<u32>(offset); }
+
+    /// Reads `count` consecutive values of `T` and advances past them. `T`
+    /// must be a POD whose in-memory layout matches the file layout
+    /// (u8/u16/u32/i32/f32, Vec3, Quat).
+    template <typename T>
+    [[nodiscard]] std::vector<T> readArray(u64 count)
+    {
+        std::vector<T> out;
+        out.reserve(static_cast<size_t>(count));
+        for (u64 i = 0; i < count; ++i) {
+            out.push_back(readRaw<T>());
+        }
+        return out;
+    }
+
+    /// Reader over `span` of the same underlying buffer, positioned at its start.
+    [[nodiscard]] ByteReader subReader(Span span) const
+    {
+        if (span.offset > span.end || span.end > size()) {
+            throw ReadError("sub-reader span outside the buffer");
+        }
+        return ByteReader(m_data.subspan(static_cast<size_t>(span.offset), static_cast<size_t>(span.size())));
+    }
+
 private:
     template <typename T>
     [[nodiscard]] T readRaw()
@@ -145,6 +180,14 @@ private:
     {
         if (count > remaining()) {
             throw ReadError("read of " + std::to_string(count) + " bytes at " + std::to_string(m_pos) +
+                            " leaves the buffer of " + std::to_string(size()) + " bytes");
+        }
+    }
+
+    void requireAt(u64 offset, u64 count) const
+    {
+        if (offset > remaining() || count > remaining() - offset) {
+            throw ReadError("peek of " + std::to_string(count) + " bytes at " + std::to_string(m_pos + offset) +
                             " leaves the buffer of " + std::to_string(size()) + " bytes");
         }
     }

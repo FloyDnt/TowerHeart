@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <string_view>
+#include <vector>
 
 namespace th {
 
@@ -59,6 +60,71 @@ private:
     }
 
     Bytes m_buffer;
+};
+
+/// Builds a synthetic container list (id/offset header + entry data, see
+/// docs on the container list format) for tests. Entries are emitted in the
+/// order they were added, which is also their offset order. Picks the small
+/// header (byte id/offset pairs) when it fits, otherwise the big header
+/// (i32 count of i32 id/offset pairs).
+class ListBuilder
+{
+public:
+    ListBuilder& add(u32 id, ByteSpan bytes)
+    {
+        m_entries.push_back({id, Bytes(bytes.begin(), bytes.end())});
+        return *this;
+    }
+
+    /// Entry holding the game's `int32 length` string layout.
+    ListBuilder& add(u32 id, std::string_view text)
+    {
+        ByteWriter w;
+        w.lengthString(text);
+        return add(id, w.buffer());
+    }
+
+    ListBuilder& addList(u32 id, const ListBuilder& nested) { return add(id, nested.build()); }
+
+    [[nodiscard]] Bytes build() const
+    {
+        std::vector<u64> offsets(m_entries.size());
+        u64 running = 0;
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            offsets[i] = running;
+            running += m_entries[i].bytes.size();
+        }
+        const bool small = m_entries.size() < 128 && (offsets.empty() || offsets.back() <= 0xff);
+
+        ByteWriter w;
+        if (small) {
+            w.u8v(static_cast<u8>(m_entries.size()));
+            for (size_t i = 0; i < m_entries.size(); ++i) {
+                w.u8v(static_cast<u8>(m_entries[i].id));
+                w.u8v(static_cast<u8>(offsets[i]));
+            }
+        } else {
+            w.u8v(128); // no byte-sized pairs, all entries follow as int32 pairs
+            w.i32v(static_cast<i32>(m_entries.size()));
+            for (size_t i = 0; i < m_entries.size(); ++i) {
+                w.i32v(static_cast<i32>(m_entries[i].id));
+                w.i32v(static_cast<i32>(offsets[i]));
+            }
+        }
+        for (const Item& e : m_entries) {
+            w.bytes(e.bytes);
+        }
+        return w.take();
+    }
+
+private:
+    struct Item
+    {
+        u32 id;
+        Bytes bytes;
+    };
+
+    std::vector<Item> m_entries;
 };
 
 } // namespace th
