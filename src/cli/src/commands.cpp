@@ -96,6 +96,8 @@ int runHelp(const Args&)
 {
     line("{} {} - command line tool", kProductName, kVersionString);
     line("");
+    line("  common options: --verbose  --quiet  --log <file>");
+    line("");
     line("  thcli scan <game root>                       list the content files of an installation");
     line("  thcli info <file>                            header and record summary of a pack / map / media file");
     line("  thcli dump <file> [--offset N] [--end N]     structure tree of any list based file");

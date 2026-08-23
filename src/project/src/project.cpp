@@ -3,7 +3,6 @@
 #include <th/project/project.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <ctime>
 
 namespace th::project {
@@ -90,15 +89,7 @@ Status ProjectFile::save() const
 
 std::filesystem::path userDataDir()
 {
-#if defined(_WIN32)
-    if (const char* appData = std::getenv("APPDATA")) {
-        return std::filesystem::path(appData) / "TowerHeart";
-    }
-#endif
-    if (const char* home = std::getenv("HOME")) {
-        return std::filesystem::path(home) / ".towerheart";
-    }
-    return std::filesystem::temp_directory_path() / "TowerHeart";
+    return file::userDataDir();
 }
 
 std::vector<RecentProject> loadRecentProjects()
