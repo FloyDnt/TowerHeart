@@ -1,6 +1,8 @@
 #include <th/core/json.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <string>
 
 using namespace th;
 
@@ -36,4 +38,30 @@ TEST_CASE("json rejects malformed text", "[core]")
     CHECK_FALSE(json::parse("[1, 2"));
     CHECK_FALSE(json::parse("{\"a\": 1} x"));
     CHECK(json::parse("  {\"unicode\": \"\\u0041\"}  ")->get("unicode").asString() == "A");
+}
+
+TEST_CASE("json parses a large document in linear time", "[core]")
+{
+    std::string text = "[";
+    for (int i = 0; i < 10000; ++i) {
+        if (i != 0) {
+            text += ',';
+        }
+        text += "{\"id\":" + std::to_string(i) + ",\"name\":\"item" + std::to_string(i) +
+                "\",\"value\":" + std::to_string(i * 0.5) + "}";
+    }
+    text += ']';
+
+    const auto start = std::chrono::steady_clock::now();
+    Result<json::Value> parsed = json::parse(text);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    REQUIRE(parsed);
+    REQUIRE(parsed->size() == 10000);
+    CHECK(parsed->asArray()[0].get("id").asInt() == 0);
+    CHECK(parsed->asArray()[9999].get("id").asInt() == 9999);
+    CHECK(parsed->asArray()[9999].get("name").asString() == "item9999");
+    // A quadratic parser (e.g. repeated linear scans per element) would take
+    // seconds here; a linear one finishes well under this bound.
+    CHECK(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() < 1000);
 }

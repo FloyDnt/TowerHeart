@@ -53,11 +53,17 @@ folder (the one with `Resources/` and `Maps/`) or open a `.thproj` file.
 
 ```
 thcli scan <game root>                  content files of the installation
-thcli info <file>                       header and record summary of a pack / map / media file
+thcli info <file> [--json]              header and record summary of a pack / map / media file
 thcli dump <file> [--depth N]           structure tree of any list based file
-thcli map <file.omp> [--entities]       terrain, groups, entities, camera, references, scripts
-thcli catalog <game root> [--unknown]   asset catalog of the whole installation
+thcli map <file.omp> [--entities] [--json]   terrain, groups, entities, camera, references, scripts
+thcli catalog <game root> [--unknown] [--json]   asset catalog of the whole installation
+
+global options: --verbose  --quiet  --log <file>  --json (info / map / catalog)
 ```
+
+`--json` replaces the text report with a single machine readable JSON document on stdout, for
+scripting and automated checks. `--quiet` lowers logging to errors only; `--log <file>` also writes
+every log line to that file.
 
 ## Project file
 

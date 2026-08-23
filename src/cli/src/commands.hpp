@@ -12,6 +12,11 @@ struct Args
     std::vector<std::string> positional;
     std::vector<std::pair<std::string, std::string>> options;
 
+    /// Set by parseArgs() when the command line itself is invalid (unknown option,
+    /// missing value); the error is already printed to stderr and main() should
+    /// return this code without running any command. -1 means "parsed fine".
+    int exitCode = -1;
+
     [[nodiscard]] bool has(const std::string& key) const;
     [[nodiscard]] std::string get(const std::string& key, const std::string& fallback = {}) const;
     [[nodiscard]] long long getInt(const std::string& key, long long fallback) const;

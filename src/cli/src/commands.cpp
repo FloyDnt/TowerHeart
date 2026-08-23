@@ -5,6 +5,7 @@
 #include <th/container/tree.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/map/map.hpp>
@@ -12,6 +13,7 @@
 #include <th/video/video.hpp>
 
 #include <cstdio>
+#include <cxxopts.hpp>
 #include <iostream>
 #include <map>
 
@@ -35,6 +37,26 @@ int fail(const std::string& message)
     std::fprintf(stderr, "error: %s\n", message.c_str());
     return 1;
 }
+
+void printJson(const json::Value& value)
+{
+    print(json::stringify(value) + "\n");
+}
+
+json::Value vec3(const Vec3& v)
+{
+    return json::Value(json::Value::Array{v.x, v.y, v.z});
+}
+
+json::Value vec4(f32 x, f32 y, f32 z, f32 w)
+{
+    return json::Value(json::Value::Array{x, y, z, w});
+}
+
+// Boolean flags: no value on the command line, recorded as "true" like the old parser did.
+constexpr const char* kBoolOptions[] = {"verbose", "quiet", "json", "help", "list", "entities", "unknown"};
+// Options that take a value.
+constexpr const char* kValueOptions[] = {"log", "offset", "end", "depth", "children", "kind", "search"};
 
 } // namespace
 
@@ -73,20 +95,44 @@ long long Args::getInt(const std::string& key, long long fallback) const
 
 Args parseArgs(int argc, char** argv)
 {
+    cxxopts::Options opts("thcli", kProductName);
+    opts.add_options()("verbose", "verbose logging")("quiet", "quiet logging")(
+        "log", "log file", cxxopts::value<std::string>())("json", "machine readable output")("help", "show help")(
+        "list", "scan: list files")("offset", "dump: start offset", cxxopts::value<std::string>())(
+        "end", "dump: end offset", cxxopts::value<std::string>())("depth", "dump: max tree depth",
+                                                                  cxxopts::value<std::string>())(
+        "children", "dump: max children per node", cxxopts::value<std::string>())("entities", "map: list entities")(
+        "unknown", "catalog: list unknown record classes")(
+        "kind", "catalog: filter by asset kind", cxxopts::value<std::string>())("search", "catalog: filter by text",
+                                                                                cxxopts::value<std::string>())(
+        "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
+                                                             cxxopts::value<std::vector<std::string>>());
+    opts.parse_positional({"command", "positional"});
+
     Args args;
-    for (int i = 1; i < argc; ++i) {
-        const std::string a = argv[i];
-        if (str::startsWith(a, "--")) {
-            const std::string key = a.substr(2);
-            if (i + 1 < argc && !str::startsWith(argv[i + 1], "--")) {
-                args.options.emplace_back(key, argv[++i]);
-            } else {
-                args.options.emplace_back(key, "true");
-            }
-        } else if (args.command.empty()) {
-            args.command = a;
-        } else {
-            args.positional.push_back(a);
+    cxxopts::ParseResult result;
+    try {
+        result = opts.parse(argc, argv);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
+        args.exitCode = 2;
+        return args;
+    }
+
+    if (result.count("command")) {
+        args.command = result["command"].as<std::string>();
+    }
+    if (result.count("positional")) {
+        args.positional = result["positional"].as<std::vector<std::string>>();
+    }
+    for (const char* key : kBoolOptions) {
+        if (result.count(key)) {
+            args.options.emplace_back(key, "true");
+        }
+    }
+    for (const char* key : kValueOptions) {
+        if (result.count(key)) {
+            args.options.emplace_back(key, result[key].as<std::string>());
         }
     }
     return args;
@@ -99,12 +145,12 @@ int runHelp(const Args&)
     line("  common options: --verbose  --quiet  --log <file>");
     line("");
     line("  thcli scan <game root>                       list the content files of an installation");
-    line("  thcli info <file>                            header and record summary of a pack / map / media file");
+    line("  thcli info <file> [--json]                   header and record summary of a pack / map / media file");
     line("  thcli dump <file> [--offset N] [--end N]     structure tree of any list based file");
     line("                     [--depth N] [--children N]");
-    line("  thcli map <file.omp> [--entities]            map summary (terrain, groups, camera, references)");
+    line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
     line("  thcli catalog <game root> [--unknown]        asset catalog of the whole installation");
-    line("                            [--kind name] [--search text]");
+    line("                            [--kind name] [--search text] [--json]");
     return 0;
 }
 
@@ -152,7 +198,11 @@ int runInfo(const Args& args)
         fileSize = std::filesystem::file_size(path, ec);
     }
     const container::FileKind kind = container::detectFileKind(*head, fileSize);
-    line("{}: {} ({} bytes)", file::toUtf8(path.filename()), container::fileKindName(kind), str::groupDigits(fileSize));
+    const bool asJson = args.has("json");
+    if (!asJson) {
+        line("{}: {} ({} bytes)", file::toUtf8(path.filename()), container::fileKindName(kind),
+             str::groupDigits(fileSize));
+    }
 
     switch (kind) {
     case container::FileKind::ResourcePack: {
@@ -161,6 +211,59 @@ int runInfo(const Args& args)
             return fail(pack.error().message);
         }
         const container::PackHeader& h = pack->header();
+        const std::vector<container::AssetRecord> records = pack->assetRecords();
+        if (asJson) {
+            json::Value topItems = json::Value::array();
+            for (const container::Entry& e : pack->topList().entries) {
+                topItems.push(e.id);
+            }
+            json::Value classes = json::Value::array();
+            for (const auto& [flag, count] : pack->recordHistogram()) {
+                json::Value example = json::Value::object();
+                for (const container::AssetRecord& r : records) {
+                    if (r.record.flagText() == flag) {
+                        example.set("chunk", r.chunk);
+                        example.set("name", r.name);
+                        break;
+                    }
+                }
+                json::Value entry = json::Value::object();
+                entry.set("flag", flag);
+                entry.set("count", count);
+                entry.set("example", std::move(example));
+                classes.push(std::move(entry));
+            }
+            json::Value namespaces = json::Value::array();
+            for (const container::Entry& e : pack->topList().entries) {
+                if (e.id == container::packItem::kRecords || e.id == container::packItem::kPackId) {
+                    continue;
+                }
+                const std::vector<container::AssetRecord> ns = pack->recordsOf(e.id);
+                if (ns.empty()) {
+                    continue;
+                }
+                json::Value item = json::Value::object();
+                item.set("item", e.id);
+                item.set("count", ns.size());
+                item.set("exampleFlag", ns.front().record.flagText());
+                item.set("exampleName", ns.front().name.empty() ? ns.front().chunk : ns.front().name);
+                namespaces.push(std::move(item));
+            }
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("kind", container::fileKindName(kind));
+            out.set("title", h.title);
+            out.set("packId", h.packId);
+            out.set("version", h.version);
+            out.set("tag", h.tag);
+            out.set("payloadSize", h.payloadSize);
+            out.set("topItems", std::move(topItems));
+            out.set("recordCount", records.size());
+            out.set("classes", std::move(classes));
+            out.set("namespaces", std::move(namespaces));
+            printJson(out);
+            return 0;
+        }
         line("  title      : {}", h.title);
         line("  pack id    : {}", h.packId);
         line("  version    : {}  tag {}", h.version, h.tag);
@@ -170,7 +273,6 @@ int runInfo(const Args& args)
             items += (items.empty() ? "" : ", ") + std::to_string(e.id);
         }
         line("  top items  : {}", items);
-        const std::vector<container::AssetRecord> records = pack->assetRecords();
         line("  records    : {}", records.size());
         for (const auto& [flag, count] : pack->recordHistogram()) {
             std::string example;
@@ -203,6 +305,20 @@ int runInfo(const Args& args)
         if (!info) {
             return fail(info.error().message);
         }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("kind", container::fileKindName(kind));
+            out.set("codec", info->codec);
+            out.set("width", info->width);
+            out.set("height", info->height);
+            out.set("frames", info->frameCount);
+            out.set("fps", info->fps);
+            out.set("durationSeconds", info->durationSeconds);
+            out.set("audio", info->audioChannels != 0);
+            printJson(out);
+            return 0;
+        }
         line("  codec      : {}", info->codec);
         line("  size       : {} x {}", info->width, info->height);
         line("  frames     : {} at {} fps ({} s)", info->frameCount, info->fps, info->durationSeconds);
@@ -210,6 +326,14 @@ int runInfo(const Args& args)
         return 0;
     }
     default:
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("kind", container::fileKindName(kind));
+            out.set("size", fileSize);
+            printJson(out);
+            return 0;
+        }
         line("  first bytes: {}", str::hex(*head, 32));
         line("  ascii      : {}", str::printable(*head, 48));
         return 0;
@@ -256,6 +380,99 @@ int runMap(const Args& args)
         return fail(loaded.error().message);
     }
     const map::Map& m = *loaded;
+    std::map<u8, size_t> families;
+    for (const map::EntityGroup& g : m.groups) {
+        for (const map::Entity& e : g.entities) {
+            ++families[e.flag[1]];
+        }
+    }
+
+    if (args.has("json")) {
+        const bool withEntities = args.has("entities");
+        json::Value resources = json::Value::array();
+        for (const map::ResourceRef& r : m.resources) {
+            json::Value item = json::Value::object();
+            item.set("packId", r.packId);
+            item.set("name", r.name);
+            item.set("file", r.file);
+            resources.push(std::move(item));
+        }
+        json::Value scripts = json::Value::array();
+        for (const map::ScriptEntry& s : m.scripts) {
+            json::Value item = json::Value::object();
+            item.set("name", s.name);
+            item.set("sourceLength", s.source.size());
+            item.set("bytecodeBytes", s.bytecode.size());
+            scripts.push(std::move(item));
+        }
+        json::Value groups = json::Value::array();
+        for (const map::EntityGroup& g : m.groups) {
+            json::Value group = json::Value::object();
+            group.set("name", g.name);
+            group.set("entityCount", g.entities.size());
+            if (withEntities) {
+                json::Value entities = json::Value::array();
+                for (const map::Entity& e : g.entities) {
+                    json::Value entity = json::Value::object();
+                    entity.set("id", e.id);
+                    entity.set("templateId", e.templateId);
+                    entity.set("class", json::Value(json::Value::Array{e.flag[0], e.flag[1]}));
+                    entity.set("name", e.displayName);
+                    entity.set("position", vec3(e.position));
+                    entity.set("rotation", vec4(e.rotation.x, e.rotation.y, e.rotation.z, e.rotation.w));
+                    entity.set("seed", e.seed);
+                    entity.set("enabled", e.enabled);
+                    entity.set("script", e.scriptName);
+                    entities.push(std::move(entity));
+                }
+                group.set("entities", std::move(entities));
+            }
+            groups.push(std::move(group));
+        }
+        json::Value familiesJson = json::Value::object();
+        for (const auto& [family, count] : families) {
+            familiesJson.set(std::to_string(static_cast<int>(family)), count);
+        }
+        json::Value warnings = json::Value::array();
+        for (const std::string& w : m.warnings) {
+            warnings.push(w);
+        }
+        json::Value terrain = json::Value::object();
+        terrain.set("width", m.terrain.width);
+        terrain.set("height", m.terrain.height);
+        terrain.set("waterLevel", m.terrain.waterLevel);
+        terrain.set("indoorSet", m.terrain.indoorSet);
+        terrain.set("outdoorSet", m.terrain.outdoorSet);
+        json::Value camera = json::Value::object();
+        camera.set("position", vec3(m.cameraPosition));
+        camera.set("forward", vec3(m.cameraForward));
+        camera.set("up", vec3(m.cameraUp));
+        json::Value textureSet = json::Value::object();
+        textureSet.set("id", m.textureSetId);
+        textureSet.set("name", m.textureSetName);
+        json::Value environment = json::Value::object();
+        environment.set("id", m.environmentId);
+        environment.set("name", m.environmentName);
+        environment.set("packId", m.environmentPackId());
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("displayName", m.displayName);
+        out.set("mapId", m.mapId);
+        out.set("width", m.width);
+        out.set("height", m.height);
+        out.set("terrain", std::move(terrain));
+        out.set("camera", std::move(camera));
+        out.set("textureSet", std::move(textureSet));
+        out.set("environment", std::move(environment));
+        out.set("resources", std::move(resources));
+        out.set("scripts", std::move(scripts));
+        out.set("groups", std::move(groups));
+        out.set("families", std::move(familiesJson));
+        out.set("warnings", std::move(warnings));
+        printJson(out);
+        return 0;
+    }
+
     line("map        : {}  ({})", m.displayName.empty() ? file::toUtf8(path.stem()) : m.displayName, m.mapId);
     line("size       : {} x {}  terrain {} x {}  water level {}", m.width, m.height, m.terrain.width, m.terrain.height,
          m.terrain.waterLevel);
@@ -273,11 +490,9 @@ int runMap(const Args& args)
         line("  {}  source {} chars, bytecode {} bytes", s.name, s.source.size(), s.bytecode.size());
     }
     line("groups     : {}  entities {}", m.groups.size(), m.entityCount());
-    std::map<u8, size_t> families;
     for (const map::EntityGroup& g : m.groups) {
         line("  {}  ({})", g.name, g.entities.size());
         for (const map::Entity& e : g.entities) {
-            ++families[e.flag[1]];
             if (args.has("entities")) {
                 line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}", e.id, e.templateId, e.flag[0], e.flag[1],
                      e.displayName, e.position.x, e.position.y, e.position.z, e.scriptName);
@@ -313,6 +528,60 @@ int runCatalog(const Args& args)
     if (!catalog) {
         return fail(catalog.error().message);
     }
+
+    if (args.has("json")) {
+        json::Value packs = json::Value::array();
+        for (const project::PackSummary& p : catalog->packs()) {
+            json::Value item = json::Value::object();
+            item.set("file", file::toUtf8(p.file));
+            item.set("title", p.title);
+            item.set("packId", p.packId);
+            item.set("version", p.version);
+            item.set("records", p.recordCount);
+            packs.push(std::move(item));
+        }
+        json::Value kinds = json::Value::object();
+        for (const auto& [kind, count] : catalog->kindHistogram()) {
+            kinds.set(assetKindName(kind), count);
+        }
+        json::Value unknownClasses = json::Value::object();
+        for (const auto& [flag, count] : catalog->unknownClassHistogram()) {
+            unknownClasses.set(flag, count);
+        }
+        json::Value out = json::Value::object();
+        out.set("gameRoot", file::toUtf8(root.path()));
+        out.set("packs", std::move(packs));
+        out.set("kinds", std::move(kinds));
+        out.set("unknownClasses", std::move(unknownClasses));
+        if (args.has("kind") || args.has("search")) {
+            const std::string kindName = args.get("kind");
+            const std::string search = args.get("search");
+            json::Value assets = json::Value::array();
+            for (const project::AssetEntry& a : catalog->assets()) {
+                if (!kindName.empty() && kindName != assetKindName(a.kind)) {
+                    continue;
+                }
+                if (!search.empty() && str::toLower(a.name).find(str::toLower(search)) == std::string::npos &&
+                    str::toLower(a.chunk).find(str::toLower(search)) == std::string::npos) {
+                    continue;
+                }
+                json::Value item = json::Value::object();
+                item.set("kind", assetKindName(a.kind));
+                item.set("name", a.name);
+                item.set("chunk", a.chunk);
+                item.set("file", file::toUtf8(a.file));
+                item.set("packId", a.packId);
+                item.set("class", json::Value(json::Value::Array{a.flag[0], a.flag[1], a.flag[2], a.flag[3]}));
+                item.set("offset", a.offset);
+                item.set("size", a.size);
+                assets.push(std::move(item));
+            }
+            out.set("assets", std::move(assets));
+        }
+        printJson(out);
+        return 0;
+    }
+
     line("{} packs, {} assets", catalog->packs().size(), catalog->assets().size());
     for (const auto& [kind, count] : catalog->kindHistogram()) {
         line("  {}: {}", assetKindName(kind), count);

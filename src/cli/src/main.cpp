@@ -67,6 +67,9 @@ int main(int argc, char** argv)
 #else
     const Args args = parseArgs(argc, argv);
 #endif
+    if (args.exitCode >= 0) {
+        return args.exitCode;
+    }
     if (args.has("verbose")) {
         th::log::setMinimumLevel(th::log::Level::Debug);
     } else if (args.has("quiet")) {
@@ -76,8 +79,8 @@ int main(int argc, char** argv)
         const std::filesystem::path path = th::file::fromUtf8(args.get("log"));
         (void)th::log::addFileSink(path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path(),
                                    th::file::toUtf8(path.stem()));
+        th::log::info("cli", "thcli {}", args.command.empty() ? "help" : args.command);
     }
-    th::log::info("cli", "thcli {}", args.command.empty() ? "help" : args.command);
     if (args.command.empty() || args.command == "help" || args.has("help")) {
         return runHelp(args);
     }
