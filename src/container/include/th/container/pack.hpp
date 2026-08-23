@@ -5,7 +5,10 @@
 #include <th/core/types.hpp>
 
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace th::container {
@@ -68,14 +71,28 @@ public:
     /// Counts records per class flag of the main list — the quickest summary of a pack.
     [[nodiscard]] std::vector<std::pair<std::string, size_t>> recordHistogram() const;
 
+    /// Main list record by chunk, O(1) after the first call. Points into the
+    /// pack's own record cache; valid for the lifetime of the Pack.
+    [[nodiscard]] const AssetRecord* findRecord(std::string_view chunk) const;
+
+    /// Bytes of `record` (span.offset..span.end) inside the pack buffer.
+    [[nodiscard]] ByteSpan recordBytes(const AssetRecord& record) const;
+
 private:
     Status parseHeader();
     std::vector<AssetRecord> recordsIn(const Entry& entry) const;
+    const std::vector<AssetRecord>& cachedRecordsOf(u32 itemId) const;
+    const std::unordered_map<std::string, size_t>& chunkIndex() const;
 
     std::filesystem::path m_path;
     Bytes m_data;
     PackHeader m_header;
     List m_top;
+
+    // Records are parsed once per top level item and kept for the life of the
+    // Pack; findRecord() looks the chunk up in an index built over the same cache.
+    mutable std::unordered_map<u32, std::vector<AssetRecord>> m_recordCache;
+    mutable std::optional<std::unordered_map<std::string, size_t>> m_chunkIndex;
 };
 
 } // namespace th::container

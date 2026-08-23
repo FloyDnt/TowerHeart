@@ -36,6 +36,23 @@ TEST_CASE("ListBuilder writes a big header list once entries push it past 255 of
     CHECK(readLengthString(data, list->entries[1]) == "tail");
 }
 
+TEST_CASE("ListBuilder writes a big header list once an id needs more than a byte", "[container]")
+{
+    ListBuilder builder;
+    builder.add(300, "alpha");
+    builder.add(21, "beta");
+
+    const Bytes data = builder.build();
+    CHECK(data[0] == 128); // big header, offsets alone would have fit the small one
+
+    std::optional<List> list = parseList(data, Span{0, data.size()});
+    REQUIRE(list);
+    REQUIRE(list->size() == 2);
+    CHECK(list->entries[0].id == 300);
+    CHECK(readLengthString(data, list->entries[0]) == "alpha");
+    CHECK(readLengthString(data, list->entries[1]) == "beta");
+}
+
 TEST_CASE("ListBuilder nests lists that parseList follows through an entry", "[container]")
 {
     ListBuilder inner;

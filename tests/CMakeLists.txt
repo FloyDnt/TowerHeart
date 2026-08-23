@@ -2,6 +2,7 @@ add_executable(th_tests
     unit/byte_reader_tests.cpp
     unit/list_tests.cpp
     unit/list_builder_tests.cpp
+    unit/pack_tests.cpp
     unit/json_tests.cpp
     unit/game_files_tests.cpp
 )

@@ -2,6 +2,7 @@
 
 #include <th/core/types.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <string_view>
 #include <vector>
@@ -62,11 +63,11 @@ private:
     Bytes m_buffer;
 };
 
-/// Builds a synthetic container list (id/offset header + entry data, see
-/// docs on the container list format) for tests. Entries are emitted in the
-/// order they were added, which is also their offset order. Picks the small
-/// header (byte id/offset pairs) when it fits, otherwise the big header
-/// (i32 count of i32 id/offset pairs).
+/// Builds a synthetic container list for tests: a type byte, then id/offset
+/// pairs, offsets counted from the end of the header. Entries are emitted in
+/// the order they were added, which is also their offset order. Picks the
+/// small header (byte id/offset pairs) when it fits and every id is <= 255,
+/// otherwise the big header (i32 count of i32 id/offset pairs).
 class ListBuilder
 {
 public:
@@ -94,7 +95,8 @@ public:
             offsets[i] = running;
             running += m_entries[i].bytes.size();
         }
-        const bool small = m_entries.size() < 128 && (offsets.empty() || offsets.back() <= 0xff);
+        const bool small = m_entries.size() < 128 && (offsets.empty() || offsets.back() <= 0xff) &&
+                           std::all_of(m_entries.begin(), m_entries.end(), [](const Item& e) { return e.id <= 0xff; });
 
         ByteWriter w;
         if (small) {

@@ -105,17 +105,61 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
 
 std::vector<AssetRecord> Pack::assetRecords() const
 {
-    return recordsOf(packItem::kRecords);
+    return cachedRecordsOf(packItem::kRecords);
 }
 
 std::vector<AssetRecord> Pack::recordsOf(u32 itemId) const
 {
+    return cachedRecordsOf(itemId);
+}
+
+const std::vector<AssetRecord>& Pack::cachedRecordsOf(u32 itemId) const
+{
+    auto cached = m_recordCache.find(itemId);
+    if (cached != m_recordCache.end()) {
+        return cached->second;
+    }
     std::vector<AssetRecord> out;
     for (const Entry* entry : m_top.findAll(itemId)) {
         std::vector<AssetRecord> part = recordsIn(*entry);
         out.insert(out.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
     }
-    return out;
+    return m_recordCache.emplace(itemId, std::move(out)).first->second;
+}
+
+const std::unordered_map<std::string, size_t>& Pack::chunkIndex() const
+{
+    if (!m_chunkIndex) {
+        const std::vector<AssetRecord>& records = cachedRecordsOf(packItem::kRecords);
+        std::unordered_map<std::string, size_t> index;
+        index.reserve(records.size());
+        for (size_t i = 0; i < records.size(); ++i) {
+            if (!records[i].chunk.empty()) {
+                index.emplace(records[i].chunk, i);
+            }
+        }
+        m_chunkIndex = std::move(index);
+    }
+    return *m_chunkIndex;
+}
+
+const AssetRecord* Pack::findRecord(std::string_view chunk) const
+{
+    const std::unordered_map<std::string, size_t>& index = chunkIndex();
+    auto found = index.find(std::string(chunk));
+    if (found == index.end()) {
+        return nullptr;
+    }
+    return &cachedRecordsOf(packItem::kRecords)[found->second];
+}
+
+ByteSpan Pack::recordBytes(const AssetRecord& record) const
+{
+    const Span& span = record.span;
+    if (span.offset > span.end || span.end > m_data.size()) {
+        throw ReadError("record span outside the pack buffer");
+    }
+    return bytes().subspan(static_cast<size_t>(span.offset), static_cast<size_t>(span.size()));
 }
 
 std::vector<std::pair<std::string, size_t>> Pack::recordHistogram() const
