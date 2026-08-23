@@ -7,3 +7,7 @@ th_add_executable(th_cli
         src/commands.cpp
     DEPS th::project th::map th::image th::video th::script
 )
+
+if(WIN32)
+    target_link_libraries(th_cli PRIVATE shell32)
+endif()

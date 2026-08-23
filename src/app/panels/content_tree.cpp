@@ -57,7 +57,8 @@ void ContentTree::rebuild()
         new QTreeWidgetItem(m_tree, {QStringLiteral("Resource packs"), QString::number(catalog->packs().size())});
     std::map<QString, QTreeWidgetItem*> folders;
     for (const project::PackSummary& pack : catalog->packs()) {
-        const QString title = QString::fromStdString(pack.title.empty() ? pack.file.stem().string() : pack.title);
+        const QString title = pack.title.empty() ? QString::fromStdWString(pack.file.stem().wstring())
+                                                 : QString::fromStdString(pack.title);
         auto* item = new QTreeWidgetItem(packs, {title, QString::number(pack.recordCount)});
         item->setToolTip(0, QString::fromStdWString(pack.file.wstring()));
         item->setData(0, kRoleFile, QString::fromStdWString(pack.file.wstring()));

@@ -113,7 +113,7 @@ int runScan(const Args& args)
     if (args.positional.empty()) {
         return fail("usage: thcli scan <game root>");
     }
-    ContentRoot root{std::filesystem::path(args.positional[0])};
+    ContentRoot root{file::fromUtf8(args.positional[0])};
     if (!root.valid()) {
         return fail("not a game installation (Resources/ and Maps/ expected): " + args.positional[0]);
     }
@@ -124,13 +124,13 @@ int runScan(const Args& args)
         ++t.first;
         t.second += f.size;
     }
-    line("{} content files under {}", files.size(), root.path().string());
+    line("{} content files under {}", files.size(), file::toUtf8(root.path()));
     for (const auto& [kind, t] : totals) {
         line("  {}: {} files, {} bytes", contentKindName(kind), t.first, str::groupDigits(t.second));
     }
     if (args.has("list")) {
         for (const ContentFile& f : files) {
-            line("{}  {}  {}", contentKindName(f.kind), str::groupDigits(f.size), f.relative.generic_string());
+            line("{}  {}  {}", contentKindName(f.kind), str::groupDigits(f.size), file::toUtf8(f.relative));
         }
     }
     return 0;
@@ -141,7 +141,7 @@ int runInfo(const Args& args)
     if (args.positional.empty()) {
         return fail("usage: thcli info <file>");
     }
-    const std::filesystem::path path = args.positional[0];
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<Bytes> head = file::readHead(path, 512);
     if (!head) {
         return fail(head.error().message);
@@ -152,7 +152,7 @@ int runInfo(const Args& args)
         fileSize = std::filesystem::file_size(path, ec);
     }
     const container::FileKind kind = container::detectFileKind(*head, fileSize);
-    line("{}: {} ({} bytes)", path.filename().string(), container::fileKindName(kind), str::groupDigits(fileSize));
+    line("{}: {} ({} bytes)", file::toUtf8(path.filename()), container::fileKindName(kind), str::groupDigits(fileSize));
 
     switch (kind) {
     case container::FileKind::ResourcePack: {
@@ -221,7 +221,7 @@ int runDump(const Args& args)
     if (args.positional.empty()) {
         return fail("usage: thcli dump <file> [--offset N] [--end N] [--depth N] [--children N]");
     }
-    const std::filesystem::path path = args.positional[0];
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<Bytes> data = file::readAll(path);
     if (!data) {
         return fail(data.error().message);
@@ -250,13 +250,13 @@ int runMap(const Args& args)
     if (args.positional.empty()) {
         return fail("usage: thcli map <file.omp> [--entities]");
     }
-    const std::filesystem::path path = args.positional[0];
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<map::Map> loaded = map::loadMap(path);
     if (!loaded) {
         return fail(loaded.error().message);
     }
     const map::Map& m = *loaded;
-    line("map        : {}  ({})", m.displayName.empty() ? path.stem().string() : m.displayName, m.mapId);
+    line("map        : {}  ({})", m.displayName.empty() ? file::toUtf8(path.stem()) : m.displayName, m.mapId);
     line("size       : {} x {}  terrain {} x {}  water level {}", m.width, m.height, m.terrain.width, m.terrain.height,
          m.terrain.waterLevel);
     line("sets       : indoor '{}'  outdoor '{}'", m.terrain.indoorSet, m.terrain.outdoorSet);
@@ -299,7 +299,7 @@ int runCatalog(const Args& args)
     if (args.positional.empty()) {
         return fail("usage: thcli catalog <game root> [--unknown] [--kind name] [--search text]");
     }
-    ContentRoot root{std::filesystem::path(args.positional[0])};
+    ContentRoot root{file::fromUtf8(args.positional[0])};
     size_t lastPercent = 101;
     Result<project::Catalog> catalog =
         project::Catalog::build(root, [&](size_t done, size_t total, const std::string&) {
@@ -334,7 +334,7 @@ int runCatalog(const Args& args)
                 str::toLower(a.chunk).find(str::toLower(search)) == std::string::npos) {
                 continue;
             }
-            line("{}  {}  {}  {}", assetKindName(a.kind), a.name, a.chunk, a.file.filename().string());
+            line("{}  {}  {}  {}", assetKindName(a.kind), a.name, a.chunk, file::toUtf8(a.file.filename()));
         }
     }
     for (const std::string& w : catalog->warnings()) {

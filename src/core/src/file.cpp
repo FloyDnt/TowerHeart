@@ -11,7 +11,7 @@ namespace {
 
 std::string pathText(const std::filesystem::path& path)
 {
-    return path.string();
+    return toUtf8(path);
 }
 
 } // namespace

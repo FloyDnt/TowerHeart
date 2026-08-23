@@ -58,9 +58,10 @@ class FileSink
 {
 public:
     FileSink(std::filesystem::path directory, std::string baseName, u64 maxBytes, int keepFiles)
-        : directory_(std::move(directory)), baseName_(std::move(baseName)), maxBytes_(maxBytes), keepFiles_(keepFiles)
+        : m_directory(std::move(directory)), m_baseName(std::move(baseName)), m_maxBytes(maxBytes),
+          m_keepFiles(keepFiles)
     {
-        (void)file::ensureDirectory(directory_);
+        (void)file::ensureDirectory(m_directory);
         open();
     }
 
@@ -68,14 +69,14 @@ public:
     {
         const std::string line =
             timestamp() + " [" + levelName(message.level) + "] " + message.category + ": " + message.text + "\n";
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (writtenBytes_ + line.size() > maxBytes_ && writtenBytes_ > 0) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_writtenBytes + line.size() > m_maxBytes && m_writtenBytes > 0) {
             rotate();
         }
-        stream_ << line;
-        writtenBytes_ += line.size();
+        m_stream << line;
+        m_writtenBytes += line.size();
         if (message.level >= Level::Warning) {
-            stream_.flush();
+            m_stream.flush();
         }
     }
 
@@ -83,39 +84,39 @@ private:
     std::filesystem::path logPath(int index) const
     {
         if (index <= 0) {
-            return directory_ / (baseName_ + ".log");
+            return m_directory / (m_baseName + ".log");
         }
-        return directory_ / (baseName_ + "." + std::to_string(index) + ".log");
+        return m_directory / (m_baseName + "." + std::to_string(index) + ".log");
     }
 
     void open()
     {
-        stream_.open(logPath(0), std::ios::binary | std::ios::app);
+        m_stream.open(logPath(0), std::ios::binary | std::ios::app);
         std::error_code ec;
         const auto size = std::filesystem::file_size(logPath(0), ec);
-        writtenBytes_ = ec ? 0 : size;
+        m_writtenBytes = ec ? 0 : size;
     }
 
     void rotate()
     {
-        stream_.close();
+        m_stream.close();
         std::error_code ec;
-        std::filesystem::remove(logPath(keepFiles_), ec);
-        for (int i = keepFiles_ - 1; i >= 1; --i) {
+        std::filesystem::remove(logPath(m_keepFiles), ec);
+        for (int i = m_keepFiles - 1; i >= 1; --i) {
             std::filesystem::rename(logPath(i), logPath(i + 1), ec);
         }
         std::filesystem::rename(logPath(0), logPath(1), ec);
-        stream_.open(logPath(0), std::ios::binary | std::ios::trunc);
-        writtenBytes_ = 0;
+        m_stream.open(logPath(0), std::ios::binary | std::ios::trunc);
+        m_writtenBytes = 0;
     }
 
-    std::filesystem::path directory_;
-    std::string baseName_;
-    u64 maxBytes_;
-    int keepFiles_;
-    std::mutex mutex_;
-    std::ofstream stream_;
-    u64 writtenBytes_ = 0;
+    std::filesystem::path m_directory;
+    std::string m_baseName;
+    u64 m_maxBytes;
+    int m_keepFiles;
+    std::mutex m_mutex;
+    std::ofstream m_stream;
+    u64 m_writtenBytes = 0;
 };
 
 } // namespace
