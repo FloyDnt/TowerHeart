@@ -1,0 +1,63 @@
+#include "app_context.hpp"
+#include "launcher_window.hpp"
+#include "main_window.hpp"
+#include "theme.hpp"
+
+#include <th/core/log.hpp>
+#include <th/core/version.hpp>
+
+#include <QApplication>
+#include <QCoreApplication>
+#include <QIcon>
+#include <QStringList>
+#include <QSurfaceFormat>
+
+#include <filesystem>
+#include <memory>
+
+int main(int argc, char** argv)
+{
+    QSurfaceFormat format;
+    format.setVersion(4, 5);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    format.setDepthBufferSize(24);
+    format.setStencilBufferSize(8);
+    format.setSamples(4);
+    QSurfaceFormat::setDefaultFormat(format);
+
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName(QStringLiteral("TowerHeart"));
+    QApplication::setApplicationName(QString::fromLatin1(th::kProductName));
+    QApplication::setApplicationVersion(QString::fromLatin1(th::kVersionString));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
+    th::app::applyDarkTheme(app);
+
+    th::app::AppContext context;
+    std::unique_ptr<th::app::MainWindow> mainWindow;
+
+    auto openMainWindow = [&](const th::project::ProjectFile& project) {
+        mainWindow = std::make_unique<th::app::MainWindow>(context);
+        mainWindow->show();
+        mainWindow->openProject(project);
+    };
+
+    th::log::info("app", "{} {} started", th::kProductName, th::kVersionString);
+
+    // TowerHeart.exe <project.thproj> skips the launcher
+    const QStringList arguments = QCoreApplication::arguments();
+    if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
+        th::Result<th::project::ProjectFile> project =
+            th::project::ProjectFile::load(std::filesystem::path(arguments.at(1).toStdWString()));
+        if (project) {
+            openMainWindow(*project);
+            return app.exec();
+        }
+        th::log::error("app", "{}", project.error().message);
+    }
+
+    auto* launcher = new th::app::LauncherWindow;
+    launcher->setAttribute(Qt::WA_DeleteOnClose);
+    QObject::connect(launcher, &th::app::LauncherWindow::projectChosen, &app, openMainWindow);
+    launcher->show();
+    return app.exec();
+}

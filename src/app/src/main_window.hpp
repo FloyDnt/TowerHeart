@@ -1,0 +1,53 @@
+#pragma once
+
+#include <th/project/project.hpp>
+
+#include <QMainWindow>
+
+class QProgressBar;
+class QLabel;
+
+namespace th::app {
+
+class AppContext;
+class ViewportWidget;
+class ContentTree;
+class AssetBrowser;
+class Inspector;
+class ConsolePanel;
+
+/// Editor style main window: viewport in the centre, dockable panels around
+/// it (Content, Assets, Inspector, Console), menus, tool bar and status bar.
+class MainWindow : public QMainWindow
+{
+    Q_OBJECT
+public:
+    explicit MainWindow(AppContext& context, QWidget* parent = nullptr);
+    ~MainWindow() override;
+
+    void openProject(const project::ProjectFile& project);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    void buildMenus();
+    void buildDocks();
+    void buildStatusBar();
+    void restoreLayout();
+    void saveLayout();
+    void resetLayout();
+
+    AppContext& m_context;
+    ViewportWidget* m_viewport = nullptr;
+    ContentTree* m_contentTree = nullptr;
+    AssetBrowser* m_assetBrowser = nullptr;
+    Inspector* m_inspector = nullptr;
+    ConsolePanel* m_console = nullptr;
+    QProgressBar* m_progress = nullptr;
+    QLabel* m_status = nullptr;
+    QLabel* m_stats = nullptr;
+    QByteArray m_defaultState;
+};
+
+} // namespace th::app

@@ -1,0 +1,42 @@
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC ON)
+
+qt_standard_project_setup()
+
+th_add_executable(th_app
+    FOLDER "Apps"
+    OUTPUT_NAME TowerHeart
+    WIN32_GUI
+    SOURCES
+        src/main.cpp
+        src/app_context.hpp
+        src/app_context.cpp
+        src/launcher_window.hpp
+        src/launcher_window.cpp
+        src/main_window.hpp
+        src/main_window.cpp
+        src/viewport_widget.hpp
+        src/viewport_widget.cpp
+        src/theme.hpp
+        src/theme.cpp
+        panels/asset_browser.hpp
+        panels/asset_browser.cpp
+        panels/content_tree.hpp
+        panels/content_tree.cpp
+        panels/inspector.hpp
+        panels/inspector.cpp
+        panels/console_panel.hpp
+        panels/console_panel.cpp
+        resources/app.qrc
+    DEPS th::project th::render th::map Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+)
+
+target_include_directories(th_app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+# keep the Qt runtime next to the executable for local runs
+if(WIN32 AND TARGET Qt6::windeployqt)
+    add_custom_command(TARGET th_app POST_BUILD
+        COMMAND Qt6::windeployqt --no-translations --no-system-d3d-compiler "$<TARGET_FILE:th_app>"
+        COMMENT "Deploying Qt next to TowerHeart.exe")
+endif()

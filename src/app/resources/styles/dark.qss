@@ -1,0 +1,101 @@
+/* TowerHeart dark theme — complements the Fusion palette set in code. */
+
+QMainWindow::separator {
+    background: #3a3d42;
+    width: 3px;
+    height: 3px;
+}
+
+QDockWidget {
+    titlebar-close-icon: url(:/icons/close.svg);
+    titlebar-normal-icon: url(:/icons/float.svg);
+}
+
+QDockWidget::title {
+    background: #24262a;
+    padding: 4px 8px;
+    border-bottom: 1px solid #3a3d42;
+}
+
+QToolBar {
+    background: #2b2d31;
+    border-bottom: 1px solid #3a3d42;
+    spacing: 4px;
+    padding: 2px;
+}
+
+QMenuBar {
+    background: #2b2d31;
+}
+
+QMenuBar::item:selected, QMenu::item:selected {
+    background: #4f8cff;
+    color: white;
+}
+
+QStatusBar {
+    background: #24262a;
+    border-top: 1px solid #3a3d42;
+}
+
+QLineEdit, QPlainTextEdit, QTextEdit, QListView, QTreeView, QTableView {
+    background: #1f2124;
+    border: 1px solid #3a3d42;
+    selection-background-color: #4f8cff;
+}
+
+QHeaderView::section {
+    background: #2b2d31;
+    border: 0;
+    border-right: 1px solid #3a3d42;
+    border-bottom: 1px solid #3a3d42;
+    padding: 3px 6px;
+}
+
+QTreeView::item, QListView::item {
+    padding: 2px 0;
+}
+
+QPushButton {
+    background: #36393f;
+    border: 1px solid #45484e;
+    border-radius: 3px;
+    padding: 5px 14px;
+}
+
+QPushButton:hover {
+    background: #41444b;
+}
+
+QPushButton:pressed {
+    background: #4f8cff;
+}
+
+QPushButton:disabled {
+    color: #7a7d82;
+}
+
+QSplitter::handle {
+    background: #3a3d42;
+}
+
+QProgressBar {
+    border: 1px solid #3a3d42;
+    border-radius: 3px;
+    text-align: center;
+    background: #1f2124;
+}
+
+QProgressBar::chunk {
+    background: #4f8cff;
+}
+
+QLabel#hint {
+    color: #9a9ea5;
+}
+
+QToolTip {
+    background: #1f2124;
+    color: #e6e6e6;
+    border: 1px solid #3a3d42;
+}

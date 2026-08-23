@@ -1,0 +1,53 @@
+#pragma once
+
+#include <th/core/job_system.hpp>
+#include <th/project/catalog.hpp>
+#include <th/project/project.hpp>
+
+#include <QObject>
+
+#include <memory>
+#include <optional>
+
+namespace th::app {
+
+/// Shared state of the running application: the open project, its catalog
+/// and the worker pool. Panels observe it through signals instead of
+/// talking to each other.
+class AppContext : public QObject
+{
+    Q_OBJECT
+public:
+    explicit AppContext(QObject* parent = nullptr);
+    ~AppContext() override;
+
+    [[nodiscard]] JobSystem& jobs() { return m_jobs; }
+    [[nodiscard]] const std::optional<project::ProjectFile>& project() const { return m_project; }
+    [[nodiscard]] const project::Catalog* catalog() const { return m_catalog.get(); }
+
+    /// Opens the project and starts indexing the installation in the background.
+    void openProject(const project::ProjectFile& project);
+    void closeProject();
+
+    /// Asset the user selected anywhere in the UI (browser, tree, viewport).
+    void select(const project::AssetEntry* asset);
+    [[nodiscard]] const project::AssetEntry* selected() const { return m_selected; }
+
+signals:
+    void projectOpened(const QString& name);
+    void projectClosed();
+    void catalogProgress(int percent, const QString& current);
+    void catalogReady();
+    void catalogFailed(const QString& message);
+    void selectionChanged(const th::project::AssetEntry* asset);
+    void statusMessage(const QString& message, int timeoutMs);
+
+private:
+    JobSystem m_jobs;
+    std::optional<project::ProjectFile> m_project;
+    std::shared_ptr<project::Catalog> m_catalog;
+    const project::AssetEntry* m_selected = nullptr;
+    std::shared_ptr<CancelToken> m_cancel;
+};
+
+} // namespace th::app

@@ -1,0 +1,153 @@
+#include "asset_browser.hpp"
+
+#include "src/app_context.hpp"
+
+#include <th/core/strings.hpp>
+
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QTableView>
+#include <QVBoxLayout>
+
+namespace th::app {
+
+// ---------------------------------------------------------------- AssetModel
+
+AssetModel::AssetModel(QObject* parent) : QAbstractTableModel(parent) {}
+
+void AssetModel::setEntries(std::vector<const project::AssetEntry*> entries)
+{
+    beginResetModel();
+    m_entries = std::move(entries);
+    endResetModel();
+}
+
+const project::AssetEntry* AssetModel::at(int row) const
+{
+    return row >= 0 && row < static_cast<int>(m_entries.size()) ? m_entries[static_cast<size_t>(row)] : nullptr;
+}
+
+int AssetModel::rowCount(const QModelIndex& parent) const
+{
+    return parent.isValid() ? 0 : static_cast<int>(m_entries.size());
+}
+
+int AssetModel::columnCount(const QModelIndex& parent) const
+{
+    return parent.isValid() ? 0 : 4;
+}
+
+QVariant AssetModel::data(const QModelIndex& index, int role) const
+{
+    const project::AssetEntry* e = at(index.row());
+    if (!e) {
+        return {};
+    }
+    if (role == Qt::DisplayRole) {
+        switch (index.column()) {
+        case 0: return QString::fromStdString(e->name);
+        case 1: return QString::fromLatin1(assetKindName(e->kind));
+        case 2: return QString::fromStdString(e->chunk);
+        case 3: return QString::fromStdWString(e->file.filename().wstring());
+        default: break;
+        }
+    }
+    if (role == Qt::ToolTipRole) {
+        return QStringLiteral("%1\n%2 bytes at offset %3")
+            .arg(QString::fromStdWString(e->file.wstring()))
+            .arg(QString::fromStdString(str::groupDigits(e->size)))
+            .arg(e->offset);
+    }
+    return {};
+}
+
+QVariant AssetModel::headerData(int section, Qt::Orientation orientation, int role) const
+{
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole) {
+        return {};
+    }
+    switch (section) {
+    case 0: return QStringLiteral("Name");
+    case 1: return QStringLiteral("Kind");
+    case 2: return QStringLiteral("Chunk");
+    case 3: return QStringLiteral("File");
+    default: return {};
+    }
+}
+
+// -------------------------------------------------------------- AssetBrowser
+
+AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(parent), m_context(context)
+{
+    m_model = new AssetModel(this);
+    m_search = new QLineEdit;
+    m_search->setPlaceholderText(QStringLiteral("Search assets (name or chunk)..."));
+    m_search->setClearButtonEnabled(true);
+
+    m_view = new QTableView;
+    m_view->setModel(m_model);
+    m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_view->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_view->setAlternatingRowColors(true);
+    m_view->verticalHeader()->setVisible(false);
+    m_view->verticalHeader()->setDefaultSectionSize(20);
+    m_view->horizontalHeader()->setStretchLastSection(true);
+    m_view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    m_view->setColumnWidth(0, 260);
+    m_view->setColumnWidth(1, 90);
+    m_view->setColumnWidth(2, 260);
+    m_view->setShowGrid(false);
+
+    m_count = new QLabel;
+    m_count->setObjectName(QStringLiteral("hint"));
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+    layout->addWidget(m_search);
+    layout->addWidget(m_view, 1);
+    layout->addWidget(m_count);
+
+    connect(m_search, &QLineEdit::textChanged, this, [this](const QString&) { refresh(); });
+    connect(m_view->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
+            [this](const QModelIndex& current, const QModelIndex&) { m_context.select(m_model->at(current.row())); });
+    connect(&m_context, &AppContext::catalogReady, this, &AssetBrowser::refresh);
+    connect(&m_context, &AppContext::projectClosed, this, [this]() { m_model->setEntries({}); });
+}
+
+void AssetBrowser::setFilter(const std::filesystem::path& file, project::AssetKind kind, bool anyKind)
+{
+    m_fileFilter = file;
+    m_kind = kind;
+    m_anyKind = anyKind;
+    refresh();
+}
+
+void AssetBrowser::refresh()
+{
+    const project::Catalog* catalog = m_context.catalog();
+    if (!catalog) {
+        m_model->setEntries({});
+        m_count->clear();
+        return;
+    }
+    const std::string needle = str::toLower(m_search->text().toStdString());
+    std::vector<const project::AssetEntry*> entries;
+    for (const project::AssetEntry& a : catalog->assets()) {
+        if (!m_anyKind && a.kind != m_kind) {
+            continue;
+        }
+        if (!m_fileFilter.empty() && a.file != m_fileFilter) {
+            continue;
+        }
+        if (!needle.empty() && str::toLower(a.name).find(needle) == std::string::npos &&
+            str::toLower(a.chunk).find(needle) == std::string::npos) {
+            continue;
+        }
+        entries.push_back(&a);
+    }
+    m_count->setText(QStringLiteral("%1 assets").arg(entries.size()));
+    m_model->setEntries(std::move(entries));
+}
+
+} // namespace th::app

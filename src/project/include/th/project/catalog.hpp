@@ -1,0 +1,78 @@
+#pragma once
+
+#include <th/core/asset.hpp>
+#include <th/core/content_root.hpp>
+#include <th/core/job_system.hpp>
+#include <th/core/result.hpp>
+
+#include <array>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace th::project {
+
+using th::AssetKind;
+
+/// One asset of the catalog: a record inside a pack, a map, or a loose
+/// media file. Enough to list, search and open it; parsing happens later.
+struct AssetEntry
+{
+    AssetKind kind = AssetKind::Unknown;
+    std::string name;
+    std::string chunk;          // pack records only
+    std::filesystem::path file; // pack / map / loose file
+    u32 packId = 0;             // pack records only
+    std::array<u8, 4> flag{};   // record class (pack records only)
+    u64 offset = 0;             // record offset inside the file
+    u64 size = 0;               // record size (or file size)
+    bool expansion = false;
+};
+
+struct PackSummary
+{
+    std::filesystem::path file;
+    std::string title;
+    u32 packId = 0;
+    u16 version = 0;
+    u64 fileSize = 0;
+    size_t recordCount = 0;
+    std::map<std::string, size_t> classHistogram; // "(53,0,65,0)" -> count
+    std::vector<u32> topLevelItems;
+};
+
+/// Maps record class flags to asset kinds. Unknown classes stay Unknown and
+/// are listed by the catalog so the research notes can grow.
+[[nodiscard]] AssetKind classifyRecord(const std::array<u8, 4>& flag);
+
+class Catalog
+{
+public:
+    using Progress = std::function<void(size_t done, size_t total, const std::string& current)>;
+
+    /// Scans the installation: every content file is classified and every
+    /// resource pack is opened to enumerate its records.
+    [[nodiscard]] static Result<Catalog> build(const ContentRoot& root, const Progress& progress = {},
+                                               const CancelToken* cancel = nullptr);
+
+    [[nodiscard]] const std::vector<AssetEntry>& assets() const { return m_assets; }
+    [[nodiscard]] const std::vector<PackSummary>& packs() const { return m_packs; }
+    [[nodiscard]] const std::vector<ContentFile>& files() const { return m_files; }
+    [[nodiscard]] const std::vector<std::string>& warnings() const { return m_warnings; }
+
+    [[nodiscard]] std::vector<const AssetEntry*> byKind(AssetKind kind) const;
+    [[nodiscard]] std::vector<const AssetEntry*> search(const std::string& text, AssetKind kind = AssetKind::Unknown,
+                                                        bool anyKind = true) const;
+    [[nodiscard]] std::map<AssetKind, size_t> kindHistogram() const;
+    [[nodiscard]] std::map<std::string, size_t> unknownClassHistogram() const;
+
+private:
+    std::vector<ContentFile> m_files;
+    std::vector<PackSummary> m_packs;
+    std::vector<AssetEntry> m_assets;
+    std::vector<std::string> m_warnings;
+};
+
+} // namespace th::project

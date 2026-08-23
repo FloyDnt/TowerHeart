@@ -1,0 +1,42 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "towerheart",
+  "version-string": "0.1.0",
+  "description": "Asset studio for Overlord (2007)",
+  "dependencies": [
+    "glm",
+    {
+      "name": "glad",
+      "default-features": false,
+      "features": [
+        "loader",
+        "gl-api-45",
+        "extensions"
+      ]
+    },
+    "nlohmann-json",
+    "stb",
+    "cxxopts",
+    "minimp3",
+    "drlibs",
+    "catch2"
+  ],
+  "features": {
+    "video": {
+      "description": "Bink video decoding and media export through FFmpeg",
+      "dependencies": [
+        {
+          "name": "ffmpeg",
+          "default-features": false,
+          "features": [
+            "avcodec",
+            "avformat",
+            "swscale",
+            "swresample"
+          ]
+        }
+      ]
+    }
+  },
+  "builtin-baseline": "127402f1c75bb3d5ff6bce04b285faa4930a5aca"
+}
