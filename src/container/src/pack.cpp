@@ -115,8 +115,16 @@ std::vector<AssetRecord> Pack::recordsOf(u32 itemId) const
 
 const std::vector<AssetRecord>& Pack::cachedRecordsOf(u32 itemId) const
 {
-    auto cached = m_recordCache.find(itemId);
-    if (cached != m_recordCache.end()) {
+    std::lock_guard<std::mutex> lock(m_cache->mutex);
+    return recordsLocked(itemId);
+}
+
+// m_cache->mutex must be held. Entries are only ever added, never changed, so
+// the returned reference stays valid after the lock is released.
+const std::vector<AssetRecord>& Pack::recordsLocked(u32 itemId) const
+{
+    auto cached = m_cache->records.find(itemId);
+    if (cached != m_cache->records.end()) {
         return cached->second;
     }
     std::vector<AssetRecord> out;
@@ -124,13 +132,14 @@ const std::vector<AssetRecord>& Pack::cachedRecordsOf(u32 itemId) const
         std::vector<AssetRecord> part = recordsIn(*entry);
         out.insert(out.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
     }
-    return m_recordCache.emplace(itemId, std::move(out)).first->second;
+    return m_cache->records.emplace(itemId, std::move(out)).first->second;
 }
 
-const std::unordered_map<std::string, size_t>& Pack::chunkIndex() const
+const AssetRecord* Pack::findRecord(std::string_view chunk) const
 {
-    if (!m_chunkIndex) {
-        const std::vector<AssetRecord>& records = cachedRecordsOf(packItem::kRecords);
+    std::lock_guard<std::mutex> lock(m_cache->mutex);
+    const std::vector<AssetRecord>& records = recordsLocked(packItem::kRecords);
+    if (!m_cache->chunkIndex) {
         std::unordered_map<std::string, size_t> index;
         index.reserve(records.size());
         for (size_t i = 0; i < records.size(); ++i) {
@@ -138,19 +147,13 @@ const std::unordered_map<std::string, size_t>& Pack::chunkIndex() const
                 index.emplace(records[i].chunk, i);
             }
         }
-        m_chunkIndex = std::move(index);
+        m_cache->chunkIndex = std::move(index);
     }
-    return *m_chunkIndex;
-}
-
-const AssetRecord* Pack::findRecord(std::string_view chunk) const
-{
-    const std::unordered_map<std::string, size_t>& index = chunkIndex();
-    auto found = index.find(std::string(chunk));
-    if (found == index.end()) {
+    auto found = m_cache->chunkIndex->find(std::string(chunk));
+    if (found == m_cache->chunkIndex->end()) {
         return nullptr;
     }
-    return &cachedRecordsOf(packItem::kRecords)[found->second];
+    return &records[found->second];
 }
 
 ByteSpan Pack::recordBytes(const AssetRecord& record) const

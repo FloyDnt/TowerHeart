@@ -3,9 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
+#include <thread>
+#include <vector>
 
 using namespace th;
 using namespace th::container;
@@ -86,6 +90,38 @@ TEST_CASE("Pack caches assetRecords() across calls", "[container]")
     const AssetRecord* first = pack->findRecord("[FIRE_BEETLE]MESH\\10");
     const AssetRecord* second = pack->findRecord("[FIRE_BEETLE]MESH\\10");
     CHECK(first == second);
+}
+
+TEST_CASE("Pack lookups are safe to run concurrently", "[container]")
+{
+    Result<Pack> pack = Pack::fromMemory(buildPack());
+    REQUIRE(pack);
+
+    // Every thread races the very first lookup, which is the one that fills the cache.
+    constexpr int kThreads = 8;
+    std::promise<void> go;
+    std::shared_future<void> started = go.get_future().share();
+    std::atomic<int> misses{0};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&pack, &misses, started]() {
+            started.wait();
+            for (int i = 0; i < 100; ++i) {
+                if (pack->findRecord("[FIRE_BEETLE]MESH\\10") == nullptr) {
+                    misses.fetch_add(1);
+                }
+                if (pack->assetRecords().size() != 2) {
+                    misses.fetch_add(1);
+                }
+            }
+        });
+    }
+    go.set_value();
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    REQUIRE(misses.load() == 0);
 }
 
 namespace {
