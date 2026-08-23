@@ -1,0 +1,132 @@
+#include <th/container/pack.hpp>
+#include <th/core/file.hpp>
+
+#include <algorithm>
+#include <map>
+
+namespace th::container {
+
+Result<Pack> Pack::open(const std::filesystem::path& path)
+{
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return data.error();
+    }
+    return fromMemory(std::move(*data), path);
+}
+
+Result<Pack> Pack::fromMemory(Bytes data, std::filesystem::path path)
+{
+    Pack pack;
+    pack.m_path = std::move(path);
+    pack.m_data = std::move(data);
+    if (Status status = pack.parseHeader(); !status) {
+        return status.error();
+    }
+    return pack;
+}
+
+Status Pack::parseHeader()
+{
+    if (m_data.size() < PackHeader::kSize + 1) {
+        return Error("file is too small to be a resource pack");
+    }
+    try {
+        ByteReader r(m_data);
+        if (r.fixedString(4) != "RPK") {
+            return Error("missing RPK signature");
+        }
+        m_header.version = r.u16v();
+        m_header.tag = r.u16v();
+        m_header.packId = r.u32v();
+        m_header.payloadSize = r.u32v();
+        r.seek(PackHeader::kTitleOffset);
+        m_header.title = r.fixedString(PackHeader::kTitleSize);
+    } catch (const ReadError& e) {
+        return Error(std::string("bad pack header: ") + e.what());
+    }
+
+    std::optional<List> top = parseList(m_data, Span{PackHeader::kSize, m_data.size()});
+    if (!top) {
+        return Error("the top level list of the pack is malformed");
+    }
+    m_top = std::move(*top);
+    return Status::success();
+}
+
+std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
+{
+    std::vector<AssetRecord> out;
+    std::optional<List> outer = parseList(m_data, entry);
+    if (!outer) {
+        return out;
+    }
+    // item 26 -> list { [1] -> list of records }
+    // namespaces -> list { 20 number, 21 -> list { [1] -> list of records }, 30 ... }
+    if (outer->has(20) && outer->has(21)) {
+        const Entry* records = outer->find(21);
+        outer = parseList(m_data, *records);
+        if (!outer) {
+            return out;
+        }
+    } else if (entry.id != packItem::kRecords) {
+        // other top level items (tables, editor data) are not record namespaces
+        return out;
+    }
+    for (const Entry& wrapper : outer->entries) {
+        std::optional<List> records = parseList(m_data, wrapper);
+        if (!records) {
+            continue;
+        }
+        out.reserve(out.size() + records->size());
+        for (const Entry& e : records->entries) {
+            std::optional<Record> record = parseRecord(m_data, e);
+            if (!record) {
+                continue;
+            }
+            AssetRecord ar;
+            ar.span = e.data;
+            try {
+                if (const Entry* chunk = record->list.find(20)) {
+                    ar.chunk = readLengthString(m_data, *chunk);
+                }
+                if (const Entry* name = record->list.find(21)) {
+                    ar.name = readLengthString(m_data, *name);
+                }
+            } catch (const ReadError&) {
+                // records without string fields (raw data blocks) are still listed
+            }
+            ar.record = std::move(*record);
+            out.push_back(std::move(ar));
+        }
+    }
+    return out;
+}
+
+std::vector<AssetRecord> Pack::assetRecords() const
+{
+    return recordsOf(packItem::kRecords);
+}
+
+std::vector<AssetRecord> Pack::recordsOf(u32 itemId) const
+{
+    std::vector<AssetRecord> out;
+    for (const Entry* entry : m_top.findAll(itemId)) {
+        std::vector<AssetRecord> part = recordsIn(*entry);
+        out.insert(out.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
+    }
+    return out;
+}
+
+std::vector<std::pair<std::string, size_t>> Pack::recordHistogram() const
+{
+    std::map<std::string, size_t> counts;
+    for (const AssetRecord& ar : assetRecords()) {
+        ++counts[ar.record.flagText()];
+    }
+    std::vector<std::pair<std::string, size_t>> out(counts.begin(), counts.end());
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    return out;
+}
+
+} // namespace th::container

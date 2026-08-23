@@ -1,0 +1,195 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug;RelWithDebInfo;Release"
+      }
+    },
+    {
+      "name": "vcpkg",
+      "hidden": true,
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows"
+      }
+    },
+    {
+      "name": "vs2026",
+      "displayName": "Visual Studio 2026 x64 (no third-party packages)",
+      "inherits": "base",
+      "generator": "Visual Studio 18 2026",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      }
+    },
+    {
+      "name": "vs2026-vcpkg",
+      "displayName": "Visual Studio 2026 x64 + vcpkg + Qt (default)",
+      "inherits": [
+        "base",
+        "vcpkg"
+      ],
+      "generator": "Visual Studio 18 2026",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$env{TH_QT_DIR}"
+      }
+    },
+    {
+      "name": "vs2022",
+      "displayName": "Visual Studio 2022 x64 (no third-party packages)",
+      "inherits": "base",
+      "generator": "Visual Studio 17 2022",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      }
+    },
+    {
+      "name": "vs2022-vcpkg",
+      "displayName": "Visual Studio 2022 x64 + vcpkg + Qt",
+      "inherits": [
+        "base",
+        "vcpkg"
+      ],
+      "generator": "Visual Studio 17 2022",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$env{TH_QT_DIR}"
+      }
+    },
+    {
+      "name": "vs2019",
+      "displayName": "Visual Studio 2019 x64 (no third-party packages)",
+      "inherits": "base",
+      "generator": "Visual Studio 16 2019",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      }
+    },
+    {
+      "name": "vs2019-vcpkg",
+      "displayName": "Visual Studio 2019 x64 + vcpkg + Qt",
+      "inherits": [
+        "base",
+        "vcpkg"
+      ],
+      "generator": "Visual Studio 16 2019",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$env{TH_QT_DIR}"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "vs2026-debug",
+      "configurePreset": "vs2026",
+      "configuration": "Debug"
+    },
+    {
+      "name": "vs2026-release",
+      "configurePreset": "vs2026",
+      "configuration": "Release"
+    },
+    {
+      "name": "vs2026-vcpkg-debug",
+      "configurePreset": "vs2026-vcpkg",
+      "configuration": "Debug"
+    },
+    {
+      "name": "vs2026-vcpkg-release",
+      "configurePreset": "vs2026-vcpkg",
+      "configuration": "Release"
+    },
+    {
+      "name": "vs2022-debug",
+      "configurePreset": "vs2022",
+      "configuration": "Debug"
+    },
+    {
+      "name": "vs2022-release",
+      "configurePreset": "vs2022",
+      "configuration": "Release"
+    },
+    {
+      "name": "vs2022-vcpkg-debug",
+      "configurePreset": "vs2022-vcpkg",
+      "configuration": "Debug"
+    },
+    {
+      "name": "vs2022-vcpkg-release",
+      "configurePreset": "vs2022-vcpkg",
+      "configuration": "Release"
+    },
+    {
+      "name": "vs2019-debug",
+      "configurePreset": "vs2019",
+      "configuration": "Debug"
+    },
+    {
+      "name": "vs2019-release",
+      "configurePreset": "vs2019",
+      "configuration": "Release"
+    },
+    {
+      "name": "vs2019-vcpkg-release",
+      "configurePreset": "vs2019-vcpkg",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "vs2026-vcpkg-debug",
+      "configurePreset": "vs2026-vcpkg",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "vs2026-vcpkg-release",
+      "configurePreset": "vs2026-vcpkg",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "vs2022-vcpkg-debug",
+      "configurePreset": "vs2022-vcpkg",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "vs2019-vcpkg-release",
+      "configurePreset": "vs2019-vcpkg",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

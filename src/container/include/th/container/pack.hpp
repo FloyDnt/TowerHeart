@@ -1,0 +1,81 @@
+#pragma once
+
+#include <th/container/list.hpp>
+#include <th/core/result.hpp>
+#include <th/core/types.hpp>
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace th::container {
+
+/// 176 byte header of a resource pack (.prp / .psp / .pvp / .rpk).
+struct PackHeader
+{
+    u16 version = 0;     // 6, System pack uses 7
+    u16 tag = 0;         // always 70
+    u32 packId = 0;      // unique per file; templates embed it in their global ids
+    u32 payloadSize = 0; // file size minus 192
+    std::string title;   // "Character Beetle", "Minion Voices", ...
+
+    static constexpr u64 kSize = 176;
+    static constexpr u64 kTitleOffset = 16;
+    static constexpr u64 kTitleSize = 160;
+};
+
+/// Ids of the top level list of a pack. Items other than these are
+/// namespaces: list { 20 number, 21 -> [1] -> records, 30 -> [1] -> ... }
+/// holding object templates, effects and other editor side objects.
+namespace packItem {
+inline constexpr u32 kTag = 19; // always 70
+inline constexpr u32 kPackId = 20;
+inline constexpr u32 kTitle = 22;
+inline constexpr u32 kRecords = 26;   // -> list -> [1] -> one record per asset
+inline constexpr u32 kEditorXml = 28; // 10 original path, 11 size, 12 XML text
+} // namespace packItem
+
+/// A record of the main asset list together with the two fields almost every
+/// record carries: 20 = chunk ("[4884]0"), 21 = display name.
+struct AssetRecord
+{
+    Record record;
+    std::string chunk;
+    std::string name;
+    Span span; // whole record including the flag
+};
+
+/// Resource pack loaded in memory. Parsing is lazy: the header and the top
+/// level list are read on open, records on demand.
+class Pack
+{
+public:
+    [[nodiscard]] static Result<Pack> open(const std::filesystem::path& path);
+    [[nodiscard]] static Result<Pack> fromMemory(Bytes data, std::filesystem::path path = {});
+
+    [[nodiscard]] const PackHeader& header() const { return m_header; }
+    [[nodiscard]] const std::filesystem::path& path() const { return m_path; }
+    [[nodiscard]] ByteSpan bytes() const { return m_data; }
+    [[nodiscard]] const List& topList() const { return m_top; }
+
+    /// All records of the main asset list (top item 26).
+    [[nodiscard]] std::vector<AssetRecord> assetRecords() const;
+
+    /// Records stored under any other top level item (templates and other
+    /// namespaces); `itemId` selects the top level item.
+    [[nodiscard]] std::vector<AssetRecord> recordsOf(u32 itemId) const;
+
+    /// Counts records per class flag of the main list — the quickest summary of a pack.
+    [[nodiscard]] std::vector<std::pair<std::string, size_t>> recordHistogram() const;
+
+private:
+    Status parseHeader();
+    std::vector<AssetRecord> recordsIn(const Entry& entry) const;
+
+    std::filesystem::path m_path;
+    Bytes m_data;
+    PackHeader m_header;
+    List m_top;
+};
+
+} // namespace th::container
