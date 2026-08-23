@@ -1,0 +1,71 @@
+# TowerHeart
+
+Asset studio for *Overlord* (2007). Point it at an installation of the game and it indexes every
+resource pack, map and media file, shows the content in an editor-style window (OpenGL viewport,
+asset browser, inspector, console) and exports it to open formats — models with skeletons and
+animations, textures, maps with all placed objects, sounds, videos, scripts.
+
+Status: early. The core libraries, the command line tool, the catalog and the Qt shell (launcher,
+main window, asset browser, inspector, OpenGL viewport) work on the whole game; format parsers
+beyond packs and maps, the viewers and the exporters are next.
+
+## Layout
+
+```
+src/core        foundation: binary reader/writer, results, log, files, jobs, json
+src/container   the list/record container shared by every game file; packs; structure tree
+src/formats     geometry · image · map · audio · video · script · text
+src/render      OpenGL 4.5 renderer (no Qt)
+src/export      exporters (glTF, images, media, tables)
+src/project     project files and the asset catalog
+src/app         Qt 6 application (launcher, main window, panels, viewport)
+src/cli         thcli — scan / info / dump / map / catalog
+tests           Catch2 unit tests and tests over a real installation
+scripts         environment setup (setup_env.ps1, install_qt.py)
+```
+
+## Build
+
+Requirements: CMake 4.1+ (for the Visual Studio 2026 generator), Visual Studio 2026 with the
+*Desktop development with C++* workload, and for the application Qt 6.12 plus vcpkg.
+`scripts/setup_env.ps1` installs all of it (Visual Studio and CMake through winget, Qt through
+`scripts/install_qt.py` — no Qt account needed — and vcpkg into `D:\vcpkg`); it sets `TH_QT_DIR`
+and `VCPKG_ROOT` for the current user.
+
+```powershell
+cmake --preset vs2026-vcpkg          # everything: Qt application, renderer, CLI, tests
+cmake --build --preset vs2026-vcpkg-release
+ctest --preset vs2026-vcpkg-release  # set TH_GAME_ROOT=<game folder> for the tests over a real installation
+
+cmake --preset vs2026                # core libraries and thcli only, no third-party packages
+```
+
+Older presets (`vs2022*`, `vs2019*`) exist for machines without Visual Studio 2026. Output:
+`build/<preset>/bin/<Config>/TowerHeart.exe` (Qt deployed next to it), `thcli.exe`, `th_tests.exe`.
+
+## Running
+
+`TowerHeart.exe` opens the launcher: pick a recent project, create one from a game installation
+folder (the one with `Resources/` and `Maps/`) or open a `.thproj` file.
+`TowerHeart.exe <project.thproj>` skips the launcher.
+
+## Command line
+
+```
+thcli scan <game root>                  content files of the installation
+thcli info <file>                       header and record summary of a pack / map / media file
+thcli dump <file> [--depth N]           structure tree of any list based file
+thcli map <file.omp> [--entities]       terrain, groups, entities, camera, references, scripts
+thcli catalog <game root> [--unknown]   asset catalog of the whole installation
+```
+
+## Project file
+
+`<name>.thproj` is a small JSON file: `gameRoot` (the installation), `outputDir` (exports) and
+`cacheDir`, relative paths resolved against the project folder. Recent projects are kept in
+`%APPDATA%\TowerHeart\recent.json`.
+
+## Licence
+
+MIT — see `LICENSE`. The game and its content belong to their owners; this tool reads files you
+already have.
