@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace th::project {
@@ -94,12 +95,26 @@ public:
     [[nodiscard]] std::map<AssetKind, size_t> kindHistogram() const;
     [[nodiscard]] std::map<std::string, size_t> unknownClassHistogram() const;
 
+    /// The stable key of a catalog entry (survives a rebuild, good for bookmarks).
+    [[nodiscard]] AssetRef refOf(const AssetEntry& entry) const;
+
+    /// Resolves a key back to the entry, or nullptr if no entry carries it
+    /// (asset removed, or the key never matched one).
+    [[nodiscard]] const AssetEntry* find(const AssetRef& ref) const;
+
 private:
+    /// Fills m_index from m_assets. Called once at the end of build()/buildCached(),
+    /// never lazily from a const method: a shared Catalog is read by several
+    /// panels at once, and filling it on first use would race between them.
+    void buildIndex();
+
+    std::filesystem::path m_root;
     std::vector<ContentFile> m_files;
     std::vector<PackSummary> m_packs;
     std::vector<AssetEntry> m_assets;
     std::vector<std::string> m_warnings;
     CacheStats m_cacheStats;
+    std::unordered_map<std::string, size_t> m_index; // AssetRef::toString() -> index in m_assets
 };
 
 } // namespace th::project

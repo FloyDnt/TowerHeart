@@ -372,6 +372,7 @@ Result<Catalog> Catalog::build(const ContentRoot& root, const Progress& progress
         return Error("not a game installation: " + file::toUtf8(root.path()));
     }
     Catalog catalog;
+    catalog.m_root = root.path();
     catalog.m_files = root.scan();
 
     size_t done = 0;
@@ -394,6 +395,7 @@ Result<Catalog> Catalog::build(const ContentRoot& root, const Progress& progress
                                   std::make_move_iterator(scan.warnings.end()));
     }
     catalog.m_cacheStats.scanned = total;
+    catalog.buildIndex();
 
     log::info("catalog", "{} files, {} packs, {} assets", total, catalog.m_packs.size(), catalog.m_assets.size());
     return catalog;
@@ -406,6 +408,7 @@ Result<Catalog> Catalog::buildCached(const ContentRoot& root, const std::filesys
         return Error("not a game installation: " + file::toUtf8(root.path()));
     }
     Catalog catalog;
+    catalog.m_root = root.path();
     catalog.m_files = root.scan();
 
     CacheMap cache;
@@ -459,10 +462,33 @@ Result<Catalog> Catalog::buildCached(const ContentRoot& root, const std::filesys
         catalog.m_warnings.insert(catalog.m_warnings.end(), std::make_move_iterator(scan.warnings.begin()),
                                   std::make_move_iterator(scan.warnings.end()));
     }
+    catalog.buildIndex();
 
     log::info("catalog", "{} files, {} packs, {} assets ({} files from the cache)", total, catalog.m_packs.size(),
               catalog.m_assets.size(), catalog.m_cacheStats.reused);
     return catalog;
+}
+
+AssetRef Catalog::refOf(const AssetEntry& entry) const
+{
+    return AssetRef::makeRef(entry.kind, entry.file, entry.chunk, entry.name, m_root);
+}
+
+const AssetEntry* Catalog::find(const AssetRef& ref) const
+{
+    const auto it = m_index.find(ref.toString());
+    return it == m_index.end() ? nullptr : &m_assets[it->second];
+}
+
+void Catalog::buildIndex()
+{
+    m_index.clear();
+    m_index.reserve(m_assets.size());
+    for (size_t i = 0; i < m_assets.size(); ++i) {
+        // emplace() keeps the first entry of a duplicate key; the rest stay
+        // reachable through byKind()/search(), just not through find()
+        m_index.emplace(refOf(m_assets[i]).toString(), i);
+    }
 }
 
 std::vector<const AssetEntry*> Catalog::byKind(AssetKind kind) const

@@ -69,6 +69,15 @@ void AppContext::openProject(const project::ProjectFile& project)
                 }
                 m_catalog = catalog;
                 emit catalogReady();
+                if (m_selectedRef) {
+                    // the same key still resolves after the rebuild, or the
+                    // asset is gone and the selection drops
+                    const project::AssetEntry* resolved = m_catalog->find(*m_selectedRef);
+                    if (!resolved) {
+                        m_selectedRef.reset();
+                    }
+                    emit selectionChanged(resolved);
+                }
             },
             Qt::QueuedConnection);
     });
@@ -80,7 +89,7 @@ void AppContext::closeProject()
         m_cancel->cancel();
         m_cancel.reset();
     }
-    m_selected = nullptr;
+    m_selectedRef.reset();
     m_catalog.reset();
     m_packs.clear();
     if (m_project) {
@@ -89,12 +98,21 @@ void AppContext::closeProject()
     }
 }
 
+const project::AssetEntry* AppContext::selected() const
+{
+    return m_catalog && m_selectedRef ? m_catalog->find(*m_selectedRef) : nullptr;
+}
+
 void AppContext::select(const project::AssetEntry* asset)
 {
-    if (m_selected == asset) {
+    std::optional<AssetRef> ref;
+    if (asset && m_catalog) {
+        ref = m_catalog->refOf(*asset);
+    }
+    if (m_selectedRef == ref) {
         return;
     }
-    m_selected = asset;
+    m_selectedRef = std::move(ref);
     emit selectionChanged(asset);
 }
 

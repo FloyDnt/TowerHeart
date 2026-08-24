@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <unordered_map>
 
 using namespace th;
 
@@ -306,6 +307,92 @@ TEST_CASE("namespace records reach the catalog with their global id", "[catalog]
     checkSameCatalog(*project::Catalog::build(ContentRoot(root)), *warm);
 
     std::filesystem::remove_all(root);
+}
+
+TEST_CASE("an asset entry resolves back through its ref", "[catalog]")
+{
+    const std::filesystem::path root = makeRoot("th_catalog_ref_roundtrip");
+    writePack(root / "Resources" / "Beetle.prp", 1, "Beetle", 3, 2);
+    writePack(root / "Resources" / "Tower.prp", 2, "Tower", 2, 0);
+    const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
+
+    Result<project::Catalog> catalog = project::Catalog::buildCached(ContentRoot(root), cacheFile);
+    REQUIRE(catalog);
+    REQUIRE_FALSE(catalog->assets().empty());
+
+    for (const project::AssetEntry& entry : catalog->assets()) {
+        const AssetRef ref = catalog->refOf(entry);
+        const project::AssetEntry* found = catalog->find(ref);
+        REQUIRE(found != nullptr);
+        CHECK(sameAsset(*found, entry));
+
+        // the human readable form carries the same key
+        const AssetRef parsed = AssetRef::fromString(ref.toString());
+        CHECK(parsed == ref);
+        const project::AssetEntry* foundByParsed = catalog->find(parsed);
+        REQUIRE(foundByParsed != nullptr);
+        CHECK(sameAsset(*foundByParsed, entry));
+    }
+
+    AssetRef missing;
+    missing.file = "Resources/DoesNotExist.prp";
+    missing.chunk = "[0]NOPE";
+    CHECK(catalog->find(missing) == nullptr);
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("a ref keeps resolving after the catalog is rebuilt from the cache", "[catalog]")
+{
+    const std::filesystem::path root = makeRoot("th_catalog_ref_rebuild");
+    writePack(root / "Resources" / "Beetle.prp", 1, "Beetle", 3, 2);
+    const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
+
+    Result<project::Catalog> cold = project::Catalog::buildCached(ContentRoot(root), cacheFile);
+    REQUIRE(cold);
+    const project::AssetEntry firstEntry = cold->assets().front();
+    const AssetRef ref = cold->refOf(firstEntry);
+
+    Result<project::Catalog> warm = project::Catalog::buildCached(ContentRoot(root), cacheFile);
+    REQUIRE(warm);
+    CHECK(warm->cacheStats().reused == 1);
+    const project::AssetEntry* found = warm->find(ref);
+    REQUIRE(found != nullptr);
+    CHECK(sameAsset(*found, firstEntry));
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("every asset key in the installation resolves and duplicates are counted, not fatal", "[catalog][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
+    REQUIRE(catalog);
+    REQUIRE(catalog->assets().size() == 67'269);
+
+    std::unordered_map<std::string, size_t> seen;
+    seen.reserve(catalog->assets().size());
+    size_t duplicateKeys = 0;
+    std::string firstDuplicate;
+    for (const project::AssetEntry& entry : catalog->assets()) {
+        const size_t count = ++seen[catalog->refOf(entry).toString()];
+        if (count == 2) {
+            ++duplicateKeys;
+            if (firstDuplicate.empty()) {
+                firstDuplicate = entry.name + " " + entry.chunk;
+            }
+        }
+    }
+    INFO("duplicate keys: " << duplicateKeys << " (first: " << firstDuplicate << ")");
+    WARN("duplicate keys: " << duplicateKeys);
+
+    // every entry's own key resolves to an entry, itself when the key is unique
+    for (const project::AssetEntry& entry : catalog->assets()) {
+        REQUIRE(catalog->find(catalog->refOf(entry)) != nullptr);
+    }
 }
 
 TEST_CASE("the cached catalog of the installation matches a full scan", "[game]")

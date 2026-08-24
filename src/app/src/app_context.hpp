@@ -35,8 +35,10 @@ public:
     void closeProject();
 
     /// Asset the user selected anywhere in the UI (browser, tree, viewport).
+    /// Stored as a stable key, not a pointer into the catalog: a catalog
+    /// rebuild reallocates its asset vector, so a raw pointer would dangle.
     void select(const project::AssetEntry* asset);
-    [[nodiscard]] const project::AssetEntry* selected() const { return m_selected; }
+    [[nodiscard]] const project::AssetEntry* selected() const;
 
 signals:
     void projectOpened(const QString& name);
@@ -52,7 +54,7 @@ private:
     project::PackCache m_packs;
     std::optional<project::ProjectFile> m_project;
     std::shared_ptr<project::Catalog> m_catalog;
-    const project::AssetEntry* m_selected = nullptr;
+    std::optional<th::AssetRef> m_selectedRef;
     std::shared_ptr<CancelToken> m_cancel;
 };
 
