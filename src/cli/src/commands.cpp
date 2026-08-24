@@ -592,6 +592,7 @@ int runCatalog(const Args& args)
                 item.set("chunk", a.chunk);
                 item.set("file", file::toUtf8(a.file));
                 item.set("packId", a.packId);
+                item.set("globalId", a.globalId);
                 item.set("class", json::Value(json::Value::Array{a.flag[0], a.flag[1], a.flag[2], a.flag[3]}));
                 item.set("offset", a.offset);
                 item.set("size", a.size);

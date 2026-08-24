@@ -25,6 +25,7 @@ struct AssetEntry
     std::string chunk;          // pack records only
     std::filesystem::path file; // pack / map / loose file
     u32 packId = 0;             // pack records only
+    u32 globalId = 0;           // namespace records only, field 22 taken as stored
     std::array<u8, 4> flag{};   // record class (pack records only)
     u64 offset = 0;             // record offset inside the file
     u64 size = 0;               // record size (or file size)
@@ -47,9 +48,13 @@ struct PackSummary
 /// are listed by the catalog so the research notes can grow.
 [[nodiscard]] AssetKind classifyRecord(const std::array<u8, 4>& flag);
 
+/// Same for the records of the namespace items: object templates, effects,
+/// editor side actions and the remaining editor objects.
+[[nodiscard]] AssetKind classifyNamespaceRecord(const std::array<u8, 4>& flag);
+
 /// Layout version of the on-disk catalog cache. Bump it whenever the cached
 /// records change shape; a cache written by any other version is discarded.
-inline constexpr u32 kCatalogCacheVersion = 1;
+inline constexpr u32 kCatalogCacheVersion = 2;
 
 class Catalog
 {

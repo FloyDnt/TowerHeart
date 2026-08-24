@@ -94,6 +94,37 @@ TEST_CASE("garbage is rejected as a list", "[container]")
     CHECK_FALSE(parseList(ByteSpan(unordered, sizeof(unordered)), Span{0, sizeof(unordered)}));
 }
 
+TEST_CASE("the two sections of a big list interleave in the data", "[container]")
+{
+    // an entry whose id does not fit a byte moves to the int32 section but keeps
+    // its place in the data, so offsets only ascend inside each section
+    ByteWriter w;
+    w.u8v(130); // two byte pairs
+    w.i32v(1);  // one int pair
+    w.u8v(20);
+    w.u8v(0);
+    w.u8v(21);
+    w.u8v(8);
+    w.i32v(300);
+    w.i32v(4);
+    w.i32v(1111); // [20]
+    w.i32v(2222); // [300]
+    w.i32v(3333); // [21]
+    const Bytes data = w.take();
+
+    std::optional<List> list = parseList(data, Span{0, data.size()});
+    REQUIRE(list);
+    REQUIRE(list->size() == 3);
+    CHECK(list->entries[0].id == 20);
+    CHECK(list->entries[1].id == 300);
+    CHECK(list->entries[2].id == 21);
+    CHECK(readI32(data, list->entries[0]) == 1111);
+    CHECK(readI32(data, list->entries[1]) == 2222);
+    CHECK(readI32(data, list->entries[2]) == 3333);
+    CHECK(list->entries[0].size() == 4);
+    CHECK(list->entries[1].size() == 4);
+}
+
 TEST_CASE("the structure tree classifies leaves", "[container]")
 {
     const Bytes data = smallList();

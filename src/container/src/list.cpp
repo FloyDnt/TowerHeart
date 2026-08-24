@@ -53,12 +53,14 @@ std::optional<List> parseList(ByteSpan file, Span span)
         list.bounds = span;
 
         std::vector<std::pair<u32, i64>> raw;
+        size_t smallCount = 0;
         if (list.type >= 128) {
             const i32 count = r.i32v();
             if (count < 0 || count > kMaxEntries) {
                 return std::nullopt;
             }
             const unsigned small = list.type - 128u;
+            smallCount = small;
             raw.reserve(small + static_cast<size_t>(count));
             for (unsigned i = 0; i < small; ++i) {
                 const u8 id = r.u8v();
@@ -74,6 +76,7 @@ std::optional<List> parseList(ByteSpan file, Span span)
                 raw.emplace_back(static_cast<u32>(id), off);
             }
         } else {
+            smallCount = list.type;
             raw.reserve(list.type);
             for (unsigned i = 0; i < list.type; ++i) {
                 const u8 id = r.u8v();
@@ -83,9 +86,14 @@ std::optional<List> parseList(ByteSpan file, Span span)
         }
         list.dataBase = r.tell();
 
-        // offsets must be ascending and inside the span
-        i64 previous = -1;
-        for (const auto& [id, off] : raw) {
+        // each section is ascending on its own and both must stay inside the
+        // span; entries whose id does not fit a byte move to the int32 section
+        // while keeping their place in the data, so the two interleave
+        i64 previousByte = -1;
+        i64 previousBig = -1;
+        for (size_t i = 0; i < raw.size(); ++i) {
+            const i64 off = raw[i].second;
+            i64& previous = i < smallCount ? previousByte : previousBig;
             if (off < previous) {
                 return std::nullopt;
             }
@@ -94,6 +102,8 @@ std::optional<List> parseList(ByteSpan file, Span span)
                 return std::nullopt;
             }
         }
+        // an entry's data runs to the next offset, so the sections are merged
+        std::stable_sort(raw.begin(), raw.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
 
         list.entries.reserve(raw.size());
         for (size_t i = 0; i < raw.size(); ++i) {

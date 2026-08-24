@@ -80,6 +80,43 @@ FileScan scanContentFile(const ContentFile& cf)
         ++summary.recordCount;
         out.assets.push_back(std::move(entry));
     }
+
+    // every top level item that is not one of the five known ones is a namespace
+    // holding templates, effects and editor objects; Pack::recordsOf() walks its
+    // branch 21 and skips branch 30, which lists editor folders rather than assets
+    std::vector<u32> namespaces;
+    for (const u32 id : summary.topLevelItems) {
+        const bool known = id == container::packItem::kTag || id == container::packItem::kPackId ||
+                           id == container::packItem::kTitle || id == container::packItem::kRecords ||
+                           id == container::packItem::kEditorXml;
+        if (!known && std::find(namespaces.begin(), namespaces.end(), id) == namespaces.end()) {
+            namespaces.push_back(id);
+        }
+    }
+    for (const u32 id : namespaces) {
+        for (const container::AssetRecord& record : pack->recordsOf(id)) {
+            AssetEntry entry;
+            entry.kind = classifyNamespaceRecord(record.record.flag);
+            entry.name = record.name.empty() ? record.chunk : record.name;
+            entry.chunk = record.chunk;
+            entry.file = cf.path;
+            entry.packId = summary.packId;
+            // field 22 is the global id; templates keep the id of the pack that
+            // created them when they are copied around, so it is stored as is
+            if (const container::Entry* global = record.record.list.find(22)) {
+                try {
+                    entry.globalId = container::readU32(pack->bytes(), *global);
+                } catch (const ReadError&) {
+                    entry.globalId = 0;
+                }
+            }
+            entry.flag = record.record.flag;
+            entry.offset = record.span.offset;
+            entry.size = record.span.size();
+            entry.expansion = cf.expansion;
+            out.assets.push_back(std::move(entry));
+        }
+    }
     out.packs.push_back(std::move(summary));
     return out;
 }
@@ -165,6 +202,7 @@ bool readCache(const std::filesystem::path& path, CacheMap& out)
             entry.name = r.lengthString();
             entry.chunk = r.lengthString();
             entry.packId = r.u32v();
+            entry.globalId = r.u32v();
             for (u8& b : entry.flag) {
                 b = r.u8v();
             }
@@ -247,6 +285,7 @@ Status writeCache(const std::filesystem::path& path, const std::vector<ContentFi
             w.lengthString(entry.name);
             w.lengthString(entry.chunk);
             w.u32v(entry.packId);
+            w.u32v(entry.globalId);
             w.bytes(entry.flag.data(), entry.flag.size());
             w.u64v(entry.offset);
             w.u64v(entry.size);
@@ -309,6 +348,22 @@ AssetKind classifyRecord(const std::array<u8, 4>& flag)
         return AssetKind::Sound;
     }
     return AssetKind::Unknown;
+}
+
+AssetKind classifyNamespaceRecord(const std::array<u8, 4>& flag)
+{
+    // third byte 70 = object template (its second byte is the family), 115 = effect
+    if (flag[2] == 70) {
+        return AssetKind::Template;
+    }
+    if (flag[2] == 115) {
+        return AssetKind::Effect;
+    }
+    if (flag[0] == 176 && flag[1] == 0 && flag[2] == 0 && flag[3] == 4) {
+        return AssetKind::Action;
+    }
+    // environment presets, editor defaults and the rest of the editor objects
+    return AssetKind::Editor;
 }
 
 Result<Catalog> Catalog::build(const ContentRoot& root, const Progress& progress, const CancelToken* cancel)

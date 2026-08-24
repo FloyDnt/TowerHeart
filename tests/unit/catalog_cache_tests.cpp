@@ -23,8 +23,23 @@ Bytes buildRecord(std::array<u8, 4> flag, std::string_view chunk, std::string_vi
     return w.take();
 }
 
-/// 176 byte header + top list { 26 -> { 1 -> records } }, the same layout as a real pack.
-Bytes buildPack(u32 packId, std::string_view title, size_t records)
+/// Namespace record: chunk, name and the global id in field 22.
+Bytes buildTemplate(std::string_view chunk, std::string_view name, u32 globalId)
+{
+    ByteWriter id;
+    id.u32v(globalId);
+
+    ByteWriter w;
+    const std::array<u8, 4> flag{46, 0, 70, 0};
+    w.bytes(flag.data(), flag.size());
+    w.bytes(ListBuilder().add(20, chunk).add(21, name).add(22, id.buffer()).build());
+    return w.take();
+}
+
+/// 176 byte header + top list { 26 -> { 1 -> records }, 36 -> namespace }, the
+/// same layout as a real pack. The namespace is
+/// list { 20 number, 21 -> { 1 -> records } }.
+Bytes buildPack(u32 packId, std::string_view title, size_t records, size_t templates = 0)
 {
     ListBuilder list;
     for (size_t i = 0; i < records; ++i) {
@@ -37,6 +52,21 @@ Bytes buildPack(u32 packId, std::string_view title, size_t records)
 
     ListBuilder top;
     top.addList(container::packItem::kRecords, item26);
+    if (templates > 0) {
+        ListBuilder namespaceList;
+        for (size_t i = 0; i < templates; ++i) {
+            const std::string index = std::to_string(i);
+            namespaceList.add(static_cast<u32>(i), buildTemplate("[3729]0\\" + index, "Beetle Template " + index,
+                                                                 (packId << 22) | static_cast<u32>(i)));
+        }
+        ListBuilder branch21;
+        branch21.addList(1, namespaceList);
+
+        ListBuilder space;
+        space.add(20, "3729");
+        space.addList(21, branch21);
+        top.addList(36, space);
+    }
     const Bytes topBytes = top.build();
 
     ByteWriter w;
@@ -59,9 +89,10 @@ std::filesystem::path makeRoot(const std::string& name)
     return root;
 }
 
-void writePack(const std::filesystem::path& path, u32 packId, std::string_view title, size_t records)
+void writePack(const std::filesystem::path& path, u32 packId, std::string_view title, size_t records,
+               size_t templates = 0)
 {
-    REQUIRE(file::writeAll(path, buildPack(packId, title, records)));
+    REQUIRE(file::writeAll(path, buildPack(packId, title, records, templates)));
 }
 
 bool samePack(const project::PackSummary& x, const project::PackSummary& y)
@@ -74,7 +105,8 @@ bool samePack(const project::PackSummary& x, const project::PackSummary& y)
 bool sameAsset(const project::AssetEntry& x, const project::AssetEntry& y)
 {
     return x.kind == y.kind && x.name == y.name && x.chunk == y.chunk && x.file == y.file && x.packId == y.packId &&
-           x.flag == y.flag && x.offset == y.offset && x.size == y.size && x.expansion == y.expansion;
+           x.globalId == y.globalId && x.flag == y.flag && x.offset == y.offset && x.size == y.size &&
+           x.expansion == y.expansion;
 }
 
 /// Every field the cache round-trips. The mismatches are collapsed into one
@@ -237,6 +269,41 @@ TEST_CASE("a damaged catalog cache falls back to a full scan", "[catalog]")
         CHECK_FALSE(rebuilt->cacheStats().loaded);
         checkSameCatalog(*cold, *rebuilt);
     }
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("namespace records reach the catalog with their global id", "[catalog]")
+{
+    const std::filesystem::path root = makeRoot("th_catalog_namespace");
+    writePack(root / "Resources" / "Beetle.prp", 7, "Beetle", 2, 3);
+    const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
+
+    Result<project::Catalog> cold = project::Catalog::buildCached(ContentRoot(root), cacheFile);
+    REQUIRE(cold);
+    REQUIRE(cold->assets().size() == 5); // 2 of the main list, 3 of the namespace
+    CHECK(cold->packs().front().recordCount == 2);
+
+    const std::vector<const project::AssetEntry*> templates = cold->byKind(project::AssetKind::Template);
+    REQUIRE(templates.size() == 3);
+    for (size_t i = 0; i < templates.size(); ++i) {
+        INFO("template " << i);
+        CHECK(templates[i]->name == "Beetle Template " + std::to_string(i));
+        CHECK(templates[i]->chunk == "[3729]0\\" + std::to_string(i));
+        CHECK(templates[i]->packId == 7);
+        // the field is taken as stored, which happens to be (pack id << 22) | index here
+        CHECK(templates[i]->globalId == ((7u << 22) | static_cast<u32>(i)));
+    }
+    // the main list records carry no global id
+    for (const project::AssetEntry* mesh : cold->byKind(project::AssetKind::Mesh)) {
+        CHECK(mesh->globalId == 0);
+    }
+
+    Result<project::Catalog> warm = project::Catalog::buildCached(ContentRoot(root), cacheFile);
+    REQUIRE(warm);
+    CHECK(warm->cacheStats().reused == 1);
+    checkSameCatalog(*cold, *warm);
+    checkSameCatalog(*project::Catalog::build(ContentRoot(root)), *warm);
 
     std::filesystem::remove_all(root);
 }

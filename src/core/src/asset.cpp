@@ -15,6 +15,9 @@ const char* assetKindName(AssetKind kind)
     case AssetKind::Voice: return "voice";
     case AssetKind::Script: return "script";
     case AssetKind::Template: return "template";
+    case AssetKind::Effect: return "effect";
+    case AssetKind::Action: return "action";
+    case AssetKind::Editor: return "editor";
     case AssetKind::Map: return "map";
     case AssetKind::Video: return "video";
     case AssetKind::Speech: return "speech";

@@ -88,3 +88,63 @@ TEST_CASE("the catalog covers the installation", "[game]")
     CHECK(histogram.at(project::AssetKind::Animation) > 2000);
     CHECK(catalog->warnings().empty());
 }
+
+TEST_CASE("the catalog lists the namespace records of the installation", "[game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
+    REQUIRE(catalog);
+    const auto histogram = catalog->kindHistogram();
+
+    // the namespace items of all 192 packs hold 10 930 records
+    CHECK(histogram.at(project::AssetKind::Template) == 5973);
+    CHECK(histogram.at(project::AssetKind::Effect) == 2576);
+    CHECK(histogram.at(project::AssetKind::Action) == 1984);
+    CHECK(histogram.at(project::AssetKind::Editor) == 397);
+
+    size_t mainList = 0;
+    size_t withGlobalId = 0;
+    for (const project::AssetEntry& a : catalog->assets()) {
+        switch (a.kind) {
+        case project::AssetKind::Template:
+        case project::AssetKind::Effect:
+        case project::AssetKind::Action:
+        case project::AssetKind::Editor: ++withGlobalId; break;
+        default: ++mainList; break;
+        }
+    }
+    CHECK(mainList == 56339); // the kinds the catalog listed before
+    CHECK(withGlobalId == 10930);
+
+    // every namespace record carries a global id, main list records carry none.
+    // The one zero belongs to the first template of the system pack, whose pack
+    // id is 0, so (pack id << 22) | index is zero as well.
+    size_t zero = 0;
+    size_t stray = 0;
+    for (const project::AssetEntry& a : catalog->assets()) {
+        const bool namespaceRecord = a.kind == project::AssetKind::Template || a.kind == project::AssetKind::Effect ||
+                                     a.kind == project::AssetKind::Action || a.kind == project::AssetKind::Editor;
+        if (namespaceRecord && a.globalId == 0) {
+            ++zero;
+            CHECK(a.packId == 0);
+            CHECK(a.chunk == "[17]0\\0");
+        }
+        if (!namespaceRecord && a.globalId != 0) {
+            ++stray;
+        }
+    }
+    CHECK(zero == 1);
+    CHECK(stray == 0);
+
+    // templates keep the id of the pack that created them, so the id may name
+    // another pack than the one holding the record
+    const std::vector<const project::AssetEntry*> beetle =
+        catalog->search("Fire Beetle", project::AssetKind::Template, false);
+    REQUIRE(!beetle.empty());
+    CHECK(beetle.front()->name == "Fire Beetle");
+    CHECK(beetle.front()->globalId == ((29u << 22) | 0u));
+    CHECK(beetle.front()->packId == 29);
+}
