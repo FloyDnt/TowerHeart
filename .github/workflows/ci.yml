@@ -16,14 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set VCPKG_ROOT
-        run: echo "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+      - name: Set up vcpkg
+        run: |
+          echo "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          echo "VCPKG_DEFAULT_BINARY_CACHE=${{ github.workspace }}\.vcpkg-bincache" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force "${{ github.workspace }}\.vcpkg-bincache" | Out-Null
         shell: pwsh
 
-      - name: Cache vcpkg packages
+      # The manifest installs into build/ci/vcpkg_installed; the thing worth
+      # keeping between runs is the binary cache of built packages.
+      - name: Cache vcpkg binaries
         uses: actions/cache@v4
         with:
-          path: ${{ env.VCPKG_ROOT }}/installed
+          path: .vcpkg-bincache
           key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
 
       - name: Configure
