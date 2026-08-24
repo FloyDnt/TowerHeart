@@ -5,6 +5,7 @@ add_executable(th_tests
     unit/pack_tests.cpp
     unit/job_system_tests.cpp
     unit/json_tests.cpp
+    unit/catalog_cache_tests.cpp
     unit/game_files_tests.cpp
     unit/log_tests.cpp
     unit/paths_tests.cpp

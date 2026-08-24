@@ -27,6 +27,10 @@ struct ProjectFile
     [[nodiscard]] Status save() const;
 
     [[nodiscard]] ContentRoot contentRoot() const { return ContentRoot(gameRoot); }
+
+    /// Where the catalog cache of this project lives. The folder is created by
+    /// whoever writes the cache, so opening a project never touches the disk.
+    [[nodiscard]] std::filesystem::path catalogCacheFile() const { return cacheDir / "catalog.bin"; }
 };
 
 /// Recently opened projects, stored per user (%APPDATA%/TowerHeart/recent.json).

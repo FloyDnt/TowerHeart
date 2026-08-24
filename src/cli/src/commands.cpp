@@ -56,7 +56,7 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
 constexpr const char* kBoolOptions[] = {"verbose", "quiet", "json", "help", "list", "entities", "unknown"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log", "offset", "end", "depth", "children", "kind", "search", "all"};
+constexpr const char* kValueOptions[] = {"log", "offset", "end", "depth", "children", "kind", "search", "cache", "all"};
 
 /// Chunk name turned into a filesystem-safe file name: reserved Windows path
 /// characters replaced with '_'.
@@ -118,7 +118,8 @@ Args parseArgs(int argc, char** argv)
         "unknown", "catalog: list unknown record classes")("kind", "catalog: filter by asset kind",
                                                            cxxopts::value<std::string>())(
         "search", "catalog: filter by text",
-        cxxopts::value<std::string>())("all", "extract: every record of the main list", cxxopts::value<std::string>())(
+        cxxopts::value<std::string>())("cache", "catalog: folder holding catalog.bin", cxxopts::value<std::string>())(
+        "all", "extract: every record of the main list", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
@@ -164,7 +165,7 @@ int runHelp(const Args&)
     line("                     [--depth N] [--children N]");
     line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
     line("  thcli catalog <game root> [--unknown]        asset catalog of the whole installation");
-    line("                            [--kind name] [--search text] [--json]");
+    line("                            [--kind name] [--search text] [--cache dir] [--json]");
     line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
     line("  thcli extract <pack> --all <outDir> [--json] raw bytes of every main list record");
     return 0;
@@ -528,18 +529,22 @@ int runMap(const Args& args)
 int runCatalog(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli catalog <game root> [--unknown] [--kind name] [--search text]");
+        return fail("usage: thcli catalog <game root> [--unknown] [--kind name] [--search text] [--cache dir]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     size_t lastPercent = 101;
+    const project::Catalog::Progress progress = [&](size_t done, size_t total, const std::string&) {
+        const size_t percent = total ? done * 100 / total : 100;
+        if (percent != lastPercent && percent % 10 == 0) {
+            lastPercent = percent;
+            std::fprintf(stderr, "\r%3zu%%", percent);
+        }
+    };
+    const std::string cacheFolder = args.get("cache");
     Result<project::Catalog> catalog =
-        project::Catalog::build(root, [&](size_t done, size_t total, const std::string&) {
-            const size_t percent = total ? done * 100 / total : 100;
-            if (percent != lastPercent && percent % 10 == 0) {
-                lastPercent = percent;
-                std::fprintf(stderr, "\r%3zu%%", percent);
-            }
-        });
+        cacheFolder.empty()
+            ? project::Catalog::build(root, progress)
+            : project::Catalog::buildCached(root, file::fromUtf8(cacheFolder) / "catalog.bin", progress);
     std::fprintf(stderr, "\r     \r");
     if (!catalog) {
         return fail(catalog.error().message);

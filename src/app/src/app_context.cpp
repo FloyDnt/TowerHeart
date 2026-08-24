@@ -5,6 +5,8 @@
 #include <QMetaObject>
 #include <QString>
 
+#include <filesystem>
+
 namespace th::app {
 
 AppContext::AppContext(QObject* parent) : QObject(parent) {}
@@ -27,7 +29,8 @@ void AppContext::openProject(const project::ProjectFile& project)
     auto cancel = std::make_shared<CancelToken>();
     m_cancel = cancel;
     const ContentRoot root = project.contentRoot();
-    m_jobs.submit([this, root, cancel]() {
+    const std::filesystem::path cacheFile = project.catalogCacheFile();
+    m_jobs.submit([this, root, cacheFile, cancel]() {
         auto progress = [this, cancel](size_t done, size_t total, const std::string& current) {
             if (cancel->cancelled()) {
                 return;
@@ -41,7 +44,7 @@ void AppContext::openProject(const project::ProjectFile& project)
         std::shared_ptr<project::Catalog> catalog;
         std::string failure;
         try {
-            Result<project::Catalog> result = project::Catalog::build(root, progress, cancel.get());
+            Result<project::Catalog> result = project::Catalog::buildCached(root, cacheFile, progress, cancel.get());
             if (result) {
                 catalog = std::make_shared<project::Catalog>(std::move(*result));
             } else {

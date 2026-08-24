@@ -1,12 +1,299 @@
 #include <th/container/pack.hpp>
+#include <th/core/byte_reader.hpp>
+#include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/project/catalog.hpp>
 
 #include <algorithm>
+#include <system_error>
+#include <unordered_map>
 
 namespace th::project {
+
+namespace {
+
+/// Everything one content file contributes to the catalog. Both the fresh scan
+/// and the cache produce it, so the two paths stay interchangeable.
+struct FileScan
+{
+    std::vector<AssetEntry> assets;
+    std::vector<PackSummary> packs; // one for a readable pack, none otherwise
+    std::vector<std::string> warnings;
+};
+
+FileScan scanContentFile(const ContentFile& cf)
+{
+    FileScan out;
+    if (cf.kind != ContentKind::ResourcePack) {
+        AssetEntry entry;
+        entry.file = cf.path;
+        entry.name = file::toUtf8(cf.path.filename());
+        entry.size = cf.size;
+        entry.expansion = cf.expansion;
+        switch (cf.kind) {
+        case ContentKind::Map: entry.kind = AssetKind::Map; break;
+        case ContentKind::Video: entry.kind = AssetKind::Video; break;
+        case ContentKind::Speech: entry.kind = AssetKind::Speech; break;
+        case ContentKind::Font: entry.kind = AssetKind::Font; break;
+        case ContentKind::Localisation:
+        case ContentKind::Quests: entry.kind = AssetKind::Text; break;
+        case ContentKind::LooseTexture: entry.kind = AssetKind::Texture; break;
+        default: entry.kind = AssetKind::Unknown; break;
+        }
+        out.assets.push_back(std::move(entry));
+        return out;
+    }
+
+    Result<container::Pack> pack = container::Pack::open(cf.path);
+    if (!pack) {
+        out.warnings.push_back(file::toUtf8(cf.relative) + ": " + pack.error().message);
+        return out;
+    }
+    PackSummary summary;
+    summary.file = cf.path;
+    summary.title = pack->header().title;
+    summary.packId = pack->header().packId;
+    summary.version = pack->header().version;
+    summary.fileSize = cf.size;
+    for (const container::Entry& e : pack->topList().entries) {
+        summary.topLevelItems.push_back(e.id);
+    }
+
+    const bool voicePack = file::extension(cf.path) == "pvp";
+    for (const container::AssetRecord& record : pack->assetRecords()) {
+        AssetEntry entry;
+        entry.kind = classifyRecord(record.record.flag);
+        if (entry.kind == AssetKind::Sound && voicePack) {
+            entry.kind = AssetKind::Voice;
+        }
+        entry.name = record.name.empty() ? record.chunk : record.name;
+        entry.chunk = record.chunk;
+        entry.file = cf.path;
+        entry.packId = summary.packId;
+        entry.flag = record.record.flag;
+        entry.offset = record.span.offset;
+        entry.size = record.span.size();
+        entry.expansion = cf.expansion;
+        ++summary.classHistogram[record.record.flagText()];
+        ++summary.recordCount;
+        out.assets.push_back(std::move(entry));
+    }
+    out.packs.push_back(std::move(summary));
+    return out;
+}
+
+/// Modification time as a plain number. Together with the file size it decides
+/// whether a cached scan is still current; 0 stands for "cannot tell", which
+/// never matches a stored stamp and therefore forces a rescan.
+u64 modifiedTime(const std::filesystem::path& path)
+{
+    std::error_code ec;
+    const std::filesystem::file_time_type time = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        return 0;
+    }
+    const auto ticks = time.time_since_epoch().count();
+    return ticks > 0 ? static_cast<u64>(ticks) : 0;
+}
+
+constexpr u8 kCacheMagic[4] = {'T', 'H', 'C', 'C'};
+
+struct CachedFile
+{
+    u64 size = 0;
+    u64 mtime = 0;
+    FileScan scan;
+};
+
+using CacheMap = std::unordered_map<std::string, CachedFile>;
+
+/// Loads the cache written by a previous run. Damage of any kind answers with
+/// an empty map: the caller then pays for a full scan, which is always correct.
+bool readCache(const std::filesystem::path& path, CacheMap& out)
+{
+    Result<Bytes> raw = file::readAll(path);
+    if (!raw) {
+        return false;
+    }
+    std::vector<std::string> names;
+    std::vector<CachedFile> files;
+    try {
+        ByteReader r(*raw);
+        for (const u8 c : kCacheMagic) {
+            if (r.u8v() != c) {
+                return false;
+            }
+        }
+        if (r.u32v() != kCatalogCacheVersion) {
+            return false;
+        }
+
+        const u32 fileCount = r.u32v();
+        names.resize(fileCount);
+        files.resize(fileCount);
+        for (u32 i = 0; i < fileCount; ++i) {
+            names[i] = r.lengthString();
+            files[i].size = r.u64v();
+            files[i].mtime = r.u64v();
+        }
+
+        const u32 packCount = r.u32v();
+        for (u32 i = 0; i < packCount; ++i) {
+            const u32 owner = r.u32v();
+            if (owner >= fileCount) {
+                return false;
+            }
+            PackSummary summary;
+            summary.title = r.lengthString();
+            summary.packId = r.u32v();
+            summary.version = r.u16v();
+            summary.fileSize = r.u64v();
+            summary.recordCount = static_cast<size_t>(r.u64v());
+            const u32 classes = r.u32v();
+            for (u32 c = 0; c < classes; ++c) {
+                const std::string flagText = r.lengthString();
+                summary.classHistogram[flagText] = static_cast<size_t>(r.u64v());
+            }
+            const u32 items = r.u32v();
+            summary.topLevelItems.reserve(items);
+            for (u32 t = 0; t < items; ++t) {
+                summary.topLevelItems.push_back(r.u32v());
+            }
+            files[owner].scan.packs.push_back(std::move(summary));
+        }
+
+        const u32 assetCount = r.u32v();
+        for (u32 i = 0; i < assetCount; ++i) {
+            const u32 owner = r.u32v();
+            if (owner >= fileCount) {
+                return false;
+            }
+            const u8 kind = r.u8v();
+            if (kind > static_cast<u8>(AssetKind::Unknown)) {
+                return false;
+            }
+            AssetEntry entry;
+            entry.kind = static_cast<AssetKind>(kind);
+            entry.name = r.lengthString();
+            entry.chunk = r.lengthString();
+            entry.packId = r.u32v();
+            for (u8& b : entry.flag) {
+                b = r.u8v();
+            }
+            entry.offset = r.u64v();
+            entry.size = r.u64v();
+            entry.expansion = r.u8v() != 0;
+            files[owner].scan.assets.push_back(std::move(entry));
+        }
+
+        const u32 warningCount = r.u32v();
+        for (u32 i = 0; i < warningCount; ++i) {
+            const u32 owner = r.u32v();
+            if (owner >= fileCount) {
+                return false;
+            }
+            files[owner].scan.warnings.push_back(r.lengthString());
+        }
+    } catch (const ReadError&) {
+        return false;
+    }
+
+    out.reserve(files.size());
+    for (size_t i = 0; i < files.size(); ++i) {
+        out.emplace(std::move(names[i]), std::move(files[i]));
+    }
+    return true;
+}
+
+/// Writes the cache through a temporary file so a run that dies halfway leaves
+/// the previous cache intact instead of a half written one.
+Status writeCache(const std::filesystem::path& path, const std::vector<ContentFile>& files,
+                  const std::vector<u64>& mtimes, const std::vector<FileScan>& scans)
+{
+    ByteWriter w;
+    w.bytes(kCacheMagic, sizeof(kCacheMagic));
+    w.u32v(kCatalogCacheVersion);
+
+    w.u32v(static_cast<u32>(files.size()));
+    for (size_t i = 0; i < files.size(); ++i) {
+        w.lengthString(file::toUtf8(files[i].relative));
+        w.u64v(files[i].size);
+        w.u64v(mtimes[i]);
+    }
+
+    size_t packCount = 0;
+    size_t assetCount = 0;
+    size_t warningCount = 0;
+    for (const FileScan& scan : scans) {
+        packCount += scan.packs.size();
+        assetCount += scan.assets.size();
+        warningCount += scan.warnings.size();
+    }
+
+    w.u32v(static_cast<u32>(packCount));
+    for (size_t i = 0; i < scans.size(); ++i) {
+        for (const PackSummary& summary : scans[i].packs) {
+            w.u32v(static_cast<u32>(i));
+            w.lengthString(summary.title);
+            w.u32v(summary.packId);
+            w.u16v(summary.version);
+            w.u64v(summary.fileSize);
+            w.u64v(summary.recordCount);
+            w.u32v(static_cast<u32>(summary.classHistogram.size()));
+            for (const auto& [flagText, count] : summary.classHistogram) {
+                w.lengthString(flagText);
+                w.u64v(count);
+            }
+            w.u32v(static_cast<u32>(summary.topLevelItems.size()));
+            for (const u32 id : summary.topLevelItems) {
+                w.u32v(id);
+            }
+        }
+    }
+
+    w.u32v(static_cast<u32>(assetCount));
+    for (size_t i = 0; i < scans.size(); ++i) {
+        for (const AssetEntry& entry : scans[i].assets) {
+            w.u32v(static_cast<u32>(i));
+            w.u8v(static_cast<u8>(entry.kind));
+            w.lengthString(entry.name);
+            w.lengthString(entry.chunk);
+            w.u32v(entry.packId);
+            w.bytes(entry.flag.data(), entry.flag.size());
+            w.u64v(entry.offset);
+            w.u64v(entry.size);
+            w.u8v(entry.expansion ? 1 : 0);
+        }
+    }
+
+    w.u32v(static_cast<u32>(warningCount));
+    for (size_t i = 0; i < scans.size(); ++i) {
+        for (const std::string& warning : scans[i].warnings) {
+            w.u32v(static_cast<u32>(i));
+            w.lengthString(warning);
+        }
+    }
+
+    if (Status s = file::ensureDirectory(path.parent_path()); !s) {
+        return s;
+    }
+    std::filesystem::path temp = path;
+    temp += ".tmp";
+    if (Status s = file::writeAll(temp, w.buffer()); !s) {
+        return s;
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, path, ec);
+    if (ec) {
+        std::filesystem::remove(temp, ec);
+        return Error("cannot replace " + file::toUtf8(path) + ": " + ec.message());
+    }
+    return Status::success();
+}
+
+} // namespace
 
 AssetKind classifyRecord(const std::array<u8, 4>& flag)
 {
@@ -57,64 +344,83 @@ Result<Catalog> Catalog::build(const ContentRoot& root, const Progress& progress
             progress(done, total, file::toUtf8(cf.relative));
         }
 
-        if (cf.kind != ContentKind::ResourcePack) {
-            AssetEntry entry;
-            entry.file = cf.path;
-            entry.name = file::toUtf8(cf.path.filename());
-            entry.size = cf.size;
-            entry.expansion = cf.expansion;
-            switch (cf.kind) {
-            case ContentKind::Map: entry.kind = AssetKind::Map; break;
-            case ContentKind::Video: entry.kind = AssetKind::Video; break;
-            case ContentKind::Speech: entry.kind = AssetKind::Speech; break;
-            case ContentKind::Font: entry.kind = AssetKind::Font; break;
-            case ContentKind::Localisation:
-            case ContentKind::Quests: entry.kind = AssetKind::Text; break;
-            case ContentKind::LooseTexture: entry.kind = AssetKind::Texture; break;
-            default: entry.kind = AssetKind::Unknown; break;
-            }
-            catalog.m_assets.push_back(std::move(entry));
-            continue;
-        }
-
-        Result<container::Pack> pack = container::Pack::open(cf.path);
-        if (!pack) {
-            catalog.m_warnings.push_back(file::toUtf8(cf.relative) + ": " + pack.error().message);
-            continue;
-        }
-        PackSummary summary;
-        summary.file = cf.path;
-        summary.title = pack->header().title;
-        summary.packId = pack->header().packId;
-        summary.version = pack->header().version;
-        summary.fileSize = cf.size;
-        for (const container::Entry& e : pack->topList().entries) {
-            summary.topLevelItems.push_back(e.id);
-        }
-
-        const bool voicePack = file::extension(cf.path) == "pvp";
-        for (const container::AssetRecord& record : pack->assetRecords()) {
-            AssetEntry entry;
-            entry.kind = classifyRecord(record.record.flag);
-            if (entry.kind == AssetKind::Sound && voicePack) {
-                entry.kind = AssetKind::Voice;
-            }
-            entry.name = record.name.empty() ? record.chunk : record.name;
-            entry.chunk = record.chunk;
-            entry.file = cf.path;
-            entry.packId = summary.packId;
-            entry.flag = record.record.flag;
-            entry.offset = record.span.offset;
-            entry.size = record.span.size();
-            entry.expansion = cf.expansion;
-            ++summary.classHistogram[record.record.flagText()];
-            ++summary.recordCount;
-            catalog.m_assets.push_back(std::move(entry));
-        }
-        catalog.m_packs.push_back(std::move(summary));
+        FileScan scan = scanContentFile(cf);
+        catalog.m_assets.insert(catalog.m_assets.end(), std::make_move_iterator(scan.assets.begin()),
+                                std::make_move_iterator(scan.assets.end()));
+        catalog.m_packs.insert(catalog.m_packs.end(), std::make_move_iterator(scan.packs.begin()),
+                               std::make_move_iterator(scan.packs.end()));
+        catalog.m_warnings.insert(catalog.m_warnings.end(), std::make_move_iterator(scan.warnings.begin()),
+                                  std::make_move_iterator(scan.warnings.end()));
     }
+    catalog.m_cacheStats.scanned = total;
 
     log::info("catalog", "{} files, {} packs, {} assets", total, catalog.m_packs.size(), catalog.m_assets.size());
+    return catalog;
+}
+
+Result<Catalog> Catalog::buildCached(const ContentRoot& root, const std::filesystem::path& cacheFile,
+                                     const Progress& progress, const CancelToken* cancel)
+{
+    if (!root.valid()) {
+        return Error("not a game installation: " + file::toUtf8(root.path()));
+    }
+    Catalog catalog;
+    catalog.m_files = root.scan();
+
+    CacheMap cache;
+    catalog.m_cacheStats.loaded = readCache(cacheFile, cache);
+
+    const size_t total = catalog.m_files.size();
+    std::vector<FileScan> scans(total);
+    std::vector<u64> mtimes(total, 0);
+    for (size_t i = 0; i < total; ++i) {
+        const ContentFile& cf = catalog.m_files[i];
+        if (cancel && cancel->cancelled()) {
+            return Error("cancelled");
+        }
+        if (progress) {
+            progress(i + 1, total, file::toUtf8(cf.relative));
+        }
+
+        mtimes[i] = modifiedTime(cf.path);
+        const auto hit = cache.find(file::toUtf8(cf.relative));
+        if (hit != cache.end() && hit->second.size == cf.size && hit->second.mtime == mtimes[i] && mtimes[i] != 0) {
+            scans[i] = std::move(hit->second.scan);
+            ++catalog.m_cacheStats.reused;
+        } else {
+            scans[i] = scanContentFile(cf);
+            ++catalog.m_cacheStats.scanned;
+        }
+        // the cache stores paths relative to the root; the absolute one comes
+        // from the scan so cached and freshly scanned entries look the same
+        for (PackSummary& summary : scans[i].packs) {
+            summary.file = cf.path;
+        }
+        for (AssetEntry& entry : scans[i].assets) {
+            entry.file = cf.path;
+        }
+    }
+
+    // nothing changed and nothing disappeared: the file on disk already holds this
+    const bool cacheCurrent =
+        catalog.m_cacheStats.loaded && catalog.m_cacheStats.scanned == 0 && cache.size() == catalog.m_cacheStats.reused;
+    if (!cacheCurrent) {
+        if (Status s = writeCache(cacheFile, catalog.m_files, mtimes, scans); !s) {
+            catalog.m_warnings.push_back("catalog cache: " + s.error().message);
+        }
+    }
+
+    for (FileScan& scan : scans) {
+        catalog.m_assets.insert(catalog.m_assets.end(), std::make_move_iterator(scan.assets.begin()),
+                                std::make_move_iterator(scan.assets.end()));
+        catalog.m_packs.insert(catalog.m_packs.end(), std::make_move_iterator(scan.packs.begin()),
+                               std::make_move_iterator(scan.packs.end()));
+        catalog.m_warnings.insert(catalog.m_warnings.end(), std::make_move_iterator(scan.warnings.begin()),
+                                  std::make_move_iterator(scan.warnings.end()));
+    }
+
+    log::info("catalog", "{} files, {} packs, {} assets ({} files from the cache)", total, catalog.m_packs.size(),
+              catalog.m_assets.size(), catalog.m_cacheStats.reused);
     return catalog;
 }
 
