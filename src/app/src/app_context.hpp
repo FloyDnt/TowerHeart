@@ -2,6 +2,7 @@
 
 #include <th/core/job_system.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/pack_cache.hpp>
 #include <th/project/project.hpp>
 
 #include <QObject>
@@ -22,6 +23,10 @@ public:
     ~AppContext() override;
 
     [[nodiscard]] JobSystem& jobs() { return m_jobs; }
+
+    /// Resource packs opened by the panels. Shared so that stepping through the
+    /// records of one pack reads the file once.
+    [[nodiscard]] project::PackCache& packs() { return m_packs; }
     [[nodiscard]] const std::optional<project::ProjectFile>& project() const { return m_project; }
     [[nodiscard]] const project::Catalog* catalog() const { return m_catalog.get(); }
 
@@ -44,6 +49,7 @@ signals:
 
 private:
     JobSystem m_jobs;
+    project::PackCache m_packs;
     std::optional<project::ProjectFile> m_project;
     std::shared_ptr<project::Catalog> m_catalog;
     const project::AssetEntry* m_selected = nullptr;

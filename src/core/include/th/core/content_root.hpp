@@ -37,6 +37,7 @@ struct ContentFile
     std::filesystem::path path;     // absolute
     std::filesystem::path relative; // relative to the root, forward slashes
     u64 size = 0;
+    u64 mtime = 0;          // last write time as raw ticks, 0 = unknown
     bool expansion = false; // lives under Expansion/
     std::string language;   // for speech / fonts / localisation
 };

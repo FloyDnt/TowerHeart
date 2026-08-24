@@ -84,20 +84,6 @@ FileScan scanContentFile(const ContentFile& cf)
     return out;
 }
 
-/// Modification time as a plain number. Together with the file size it decides
-/// whether a cached scan is still current; 0 stands for "cannot tell", which
-/// never matches a stored stamp and therefore forces a rescan.
-u64 modifiedTime(const std::filesystem::path& path)
-{
-    std::error_code ec;
-    const std::filesystem::file_time_type time = std::filesystem::last_write_time(path, ec);
-    if (ec) {
-        return 0;
-    }
-    const auto ticks = time.time_since_epoch().count();
-    return ticks > 0 ? static_cast<u64>(ticks) : 0;
-}
-
 constexpr u8 kCacheMagic[4] = {'T', 'H', 'C', 'C'};
 
 struct CachedFile
@@ -210,7 +196,7 @@ bool readCache(const std::filesystem::path& path, CacheMap& out)
 /// Writes the cache through a temporary file so a run that dies halfway leaves
 /// the previous cache intact instead of a half written one.
 Status writeCache(const std::filesystem::path& path, const std::vector<ContentFile>& files,
-                  const std::vector<u64>& mtimes, const std::vector<FileScan>& scans)
+                  const std::vector<FileScan>& scans)
 {
     ByteWriter w;
     w.bytes(kCacheMagic, sizeof(kCacheMagic));
@@ -220,7 +206,7 @@ Status writeCache(const std::filesystem::path& path, const std::vector<ContentFi
     for (size_t i = 0; i < files.size(); ++i) {
         w.lengthString(file::toUtf8(files[i].relative));
         w.u64v(files[i].size);
-        w.u64v(mtimes[i]);
+        w.u64v(files[i].mtime);
     }
 
     size_t packCount = 0;
@@ -372,7 +358,6 @@ Result<Catalog> Catalog::buildCached(const ContentRoot& root, const std::filesys
 
     const size_t total = catalog.m_files.size();
     std::vector<FileScan> scans(total);
-    std::vector<u64> mtimes(total, 0);
     for (size_t i = 0; i < total; ++i) {
         const ContentFile& cf = catalog.m_files[i];
         if (cancel && cancel->cancelled()) {
@@ -382,9 +367,10 @@ Result<Catalog> Catalog::buildCached(const ContentRoot& root, const std::filesys
             progress(i + 1, total, file::toUtf8(cf.relative));
         }
 
-        mtimes[i] = modifiedTime(cf.path);
+        // the stamp comes from the directory walk; a file whose size and write
+        // time both still match cannot have changed since the cache was written
         const auto hit = cache.find(file::toUtf8(cf.relative));
-        if (hit != cache.end() && hit->second.size == cf.size && hit->second.mtime == mtimes[i] && mtimes[i] != 0) {
+        if (hit != cache.end() && hit->second.size == cf.size && hit->second.mtime == cf.mtime && cf.mtime != 0) {
             scans[i] = std::move(hit->second.scan);
             ++catalog.m_cacheStats.reused;
         } else {
@@ -405,7 +391,7 @@ Result<Catalog> Catalog::buildCached(const ContentRoot& root, const std::filesys
     const bool cacheCurrent =
         catalog.m_cacheStats.loaded && catalog.m_cacheStats.scanned == 0 && cache.size() == catalog.m_cacheStats.reused;
     if (!cacheCurrent) {
-        if (Status s = writeCache(cacheFile, catalog.m_files, mtimes, scans); !s) {
+        if (Status s = writeCache(cacheFile, catalog.m_files, scans); !s) {
             catalog.m_warnings.push_back("catalog cache: " + s.error().message);
         }
     }

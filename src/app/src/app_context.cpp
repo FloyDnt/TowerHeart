@@ -82,6 +82,7 @@ void AppContext::closeProject()
     }
     m_selected = nullptr;
     m_catalog.reset();
+    m_packs.clear();
     if (m_project) {
         m_project.reset();
         emit projectClosed();

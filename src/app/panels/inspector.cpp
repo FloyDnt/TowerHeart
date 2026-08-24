@@ -4,13 +4,14 @@
 
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
-#include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 
 #include <QHeaderView>
 #include <QLabel>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <memory>
 
 namespace th::app {
 
@@ -82,13 +83,13 @@ void Inspector::show(const project::AssetEntry* asset)
         addRow(QStringLiteral("Offset"), QString::number(asset->offset), general);
 
         // structure of the record: the first two levels of fields
-        Result<Bytes> bytes = file::readAll(asset->file);
-        if (bytes) {
+        Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(asset->file);
+        if (pack) {
             container::TreeLimits limits;
             limits.maxDepth = 2;
             limits.maxChildren = 64;
             const container::Node root =
-                container::buildTree(*bytes, Span{asset->offset, asset->offset + asset->size}, limits);
+                container::buildTree((*pack)->bytes(), Span{asset->offset, asset->offset + asset->size}, limits);
             const QString structure = QStringLiteral("Structure");
             addRow(QStringLiteral("Record"), QString::fromStdString(root.preview), structure);
             for (const container::Node& child : root.children) {

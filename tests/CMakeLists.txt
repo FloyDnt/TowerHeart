@@ -3,6 +3,7 @@ add_executable(th_tests
     unit/list_tests.cpp
     unit/list_builder_tests.cpp
     unit/pack_tests.cpp
+    unit/pack_cache_tests.cpp
     unit/job_system_tests.cpp
     unit/json_tests.cpp
     unit/catalog_cache_tests.cpp
