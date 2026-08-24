@@ -5,6 +5,7 @@
 #include "panels/console_panel.hpp"
 #include "panels/content_tree.hpp"
 #include "panels/inspector.hpp"
+#include "panels/jobs_panel.hpp"
 #include "viewport_widget.hpp"
 
 #include <th/core/log.hpp>
@@ -55,6 +56,11 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         m_status->setText(QStringLiteral("%1 packs, %2 assets")
                               .arg(catalog ? catalog->packs().size() : 0)
                               .arg(catalog ? catalog->assets().size() : 0));
+    });
+    connect(&m_context, &AppContext::catalogCancelled, this, [this]() {
+        // the user stopped the indexing: no dialog, and the next open restarts it
+        m_progress->setVisible(false);
+        m_status->setText(QStringLiteral("Indexing cancelled"));
     });
     connect(&m_context, &AppContext::catalogFailed, this, [this](const QString& message) {
         m_progress->setVisible(false);
@@ -142,6 +148,7 @@ void MainWindow::buildDocks()
     m_assetBrowser = new AssetBrowser(m_context);
     m_inspector = new Inspector(m_context);
     m_console = new ConsolePanel;
+    m_jobs = new JobsPanel(m_context);
 
     QDockWidget* content =
         makeDock(QStringLiteral("Content"), QStringLiteral("dockContent"), m_contentTree, Qt::LeftDockWidgetArea);
@@ -151,9 +158,12 @@ void MainWindow::buildDocks()
         makeDock(QStringLiteral("Console"), QStringLiteral("dockConsole"), m_console, Qt::BottomDockWidgetArea);
     QDockWidget* inspector =
         makeDock(QStringLiteral("Inspector"), QStringLiteral("dockInspector"), m_inspector, Qt::RightDockWidgetArea);
+    QDockWidget* jobs = makeDock(QStringLiteral("Jobs"), QStringLiteral("dockJobs"), m_jobs, Qt::LeftDockWidgetArea);
     tabifyDockWidget(assets, console);
     assets->raise();
+    splitDockWidget(content, jobs, Qt::Vertical);
     resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
+    resizeDocks({content, jobs}, {560, 200}, Qt::Vertical);
     resizeDocks({assets}, {260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);

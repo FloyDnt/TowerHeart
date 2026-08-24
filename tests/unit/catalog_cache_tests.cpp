@@ -4,12 +4,14 @@
 #include <th/project/catalog.hpp>
 
 #include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 using namespace th;
@@ -431,6 +433,47 @@ TEST_CASE("the cached catalog of the installation matches a full scan", "[game]"
     INFO("cold " << coldMs << " ms, warm " << warmMs << " ms");
     CHECK(warmMs < 1000);
     CHECK(warmMs <= coldMs);
+
+    std::filesystem::remove_all(cacheFile.parent_path());
+}
+
+TEST_CASE("cancelling the catalog build of the installation stops it quickly", "[catalog][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const std::filesystem::path cacheFile =
+        std::filesystem::temp_directory_path() / "th_catalog_cancel_game" / "catalog.bin";
+    std::filesystem::remove_all(cacheFile.parent_path());
+
+    CancelToken cancel;
+    Result<project::Catalog> result = Error("the build never ran");
+    std::atomic<bool> started{false};
+    std::chrono::steady_clock::time_point returnedAt;
+
+    std::thread worker([&]() {
+        auto progress = [&started](size_t, size_t, const std::string&) { started.store(true); };
+        result = project::Catalog::buildCached(ContentRoot(root), cacheFile, progress, &cancel);
+        returnedAt = std::chrono::steady_clock::now();
+    });
+
+    // a cold scan of the installation takes seconds, so 300 ms lands in the middle of it
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(started.load());
+    const auto cancelledAt = std::chrono::steady_clock::now();
+    cancel.cancel();
+    worker.join();
+
+    const auto stopMs = std::chrono::duration_cast<std::chrono::milliseconds>(returnedAt - cancelledAt).count();
+    INFO("returned " << stopMs << " ms after cancel()");
+    WARN("cancelling the catalog build took " << stopMs << " ms");
+    CHECK(stopMs < 500);
+
+    REQUIRE_FALSE(result);
+    CHECK(result.error().message == "cancelled");
+    // a cancelled build leaves no half written cache behind
+    CHECK_FALSE(std::filesystem::exists(cacheFile));
 
     std::filesystem::remove_all(cacheFile.parent_path());
 }
