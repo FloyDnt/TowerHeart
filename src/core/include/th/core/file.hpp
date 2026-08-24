@@ -19,6 +19,9 @@ namespace th::file {
 
 [[nodiscard]] Status ensureDirectory(const std::filesystem::path& path);
 
+/// Per-user data directory (%APPDATA%/TowerHeart on Windows, ~/.towerheart elsewhere).
+[[nodiscard]] std::filesystem::path userDataDir();
+
 /// Lower-case extension without the dot ("prp", "omp", "").
 [[nodiscard]] std::string extension(const std::filesystem::path& path);
 

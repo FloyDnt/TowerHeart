@@ -3,7 +3,6 @@
 #include <th/project/project.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <ctime>
 
 namespace th::project {
@@ -57,11 +56,11 @@ Result<ProjectFile> ProjectFile::load(const std::filesystem::path& projectFile)
     }
     const json::Value& root = *doc;
     if (!root.isObject() || root.get("format").asString() != "towerheart-project") {
-        return Error("not a TowerHeart project file: " + projectFile.string());
+        return Error("not a TowerHeart project file: " + file::toUtf8(projectFile));
     }
     ProjectFile p;
     p.path = projectFile;
-    p.name = root.get("name").asString(projectFile.stem().string());
+    p.name = root.get("name").asString(file::toUtf8(projectFile.stem()));
     const std::filesystem::path base = projectFile.parent_path();
     auto resolve = [&base](const std::string& text) {
         std::filesystem::path path = file::fromUtf8(text);
@@ -90,15 +89,7 @@ Status ProjectFile::save() const
 
 std::filesystem::path userDataDir()
 {
-#if defined(_WIN32)
-    if (const char* appData = std::getenv("APPDATA")) {
-        return std::filesystem::path(appData) / "TowerHeart";
-    }
-#endif
-    if (const char* home = std::getenv("HOME")) {
-        return std::filesystem::path(home) / ".towerheart";
-    }
-    return std::filesystem::temp_directory_path() / "TowerHeart";
+    return file::userDataDir();
 }
 
 std::vector<RecentProject> loadRecentProjects()

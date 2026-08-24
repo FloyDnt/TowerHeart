@@ -12,6 +12,11 @@ struct Args
     std::vector<std::string> positional;
     std::vector<std::pair<std::string, std::string>> options;
 
+    /// Set by parseArgs() when the command line itself is invalid (unknown option,
+    /// missing value); the error is already printed to stderr and main() should
+    /// return this code without running any command. -1 means "parsed fine".
+    int exitCode = -1;
+
     [[nodiscard]] bool has(const std::string& key) const;
     [[nodiscard]] std::string get(const std::string& key, const std::string& fallback = {}) const;
     [[nodiscard]] long long getInt(const std::string& key, long long fallback) const;
@@ -24,6 +29,7 @@ int runInfo(const Args& args);    // info <file>
 int runDump(const Args& args);    // dump <file> [--offset N] [--end N] [--depth N] [--children N]
 int runMap(const Args& args);     // map <file.omp> [--entities]
 int runCatalog(const Args& args); // catalog <game root> [--unknown] [--kind name]
+int runExtract(const Args& args); // extract <pack> <chunk> [<out>] | extract <pack> --all <outDir>
 int runHelp(const Args& args);
 
 } // namespace th::cli

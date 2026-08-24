@@ -3,6 +3,7 @@
 #include "main_window.hpp"
 #include "theme.hpp"
 
+#include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/version.hpp>
 
@@ -32,6 +33,8 @@ int main(int argc, char** argv)
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
     th::app::applyDarkTheme(app);
 
+    (void)th::log::addFileSink(th::file::userDataDir() / "logs");
+
     th::app::AppContext context;
     std::unique_ptr<th::app::MainWindow> mainWindow;
 
@@ -42,6 +45,7 @@ int main(int argc, char** argv)
     };
 
     th::log::info("app", "{} {} started", th::kProductName, th::kVersionString);
+    th::log::info("app", "user data directory: {}", th::file::toUtf8(th::file::userDataDir()));
 
     // TowerHeart.exe <project.thproj> skips the launcher
     const QStringList arguments = QCoreApplication::arguments();

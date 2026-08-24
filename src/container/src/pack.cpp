@@ -105,17 +105,64 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
 
 std::vector<AssetRecord> Pack::assetRecords() const
 {
-    return recordsOf(packItem::kRecords);
+    return cachedRecordsOf(packItem::kRecords);
 }
 
 std::vector<AssetRecord> Pack::recordsOf(u32 itemId) const
 {
+    return cachedRecordsOf(itemId);
+}
+
+const std::vector<AssetRecord>& Pack::cachedRecordsOf(u32 itemId) const
+{
+    std::lock_guard<std::mutex> lock(m_cache->mutex);
+    return recordsLocked(itemId);
+}
+
+// m_cache->mutex must be held. Entries are only ever added, never changed, so
+// the returned reference stays valid after the lock is released.
+const std::vector<AssetRecord>& Pack::recordsLocked(u32 itemId) const
+{
+    auto cached = m_cache->records.find(itemId);
+    if (cached != m_cache->records.end()) {
+        return cached->second;
+    }
     std::vector<AssetRecord> out;
     for (const Entry* entry : m_top.findAll(itemId)) {
         std::vector<AssetRecord> part = recordsIn(*entry);
         out.insert(out.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
     }
-    return out;
+    return m_cache->records.emplace(itemId, std::move(out)).first->second;
+}
+
+const AssetRecord* Pack::findRecord(std::string_view chunk) const
+{
+    std::lock_guard<std::mutex> lock(m_cache->mutex);
+    const std::vector<AssetRecord>& records = recordsLocked(packItem::kRecords);
+    if (!m_cache->chunkIndex) {
+        std::unordered_map<std::string, size_t> index;
+        index.reserve(records.size());
+        for (size_t i = 0; i < records.size(); ++i) {
+            if (!records[i].chunk.empty()) {
+                index.emplace(records[i].chunk, i);
+            }
+        }
+        m_cache->chunkIndex = std::move(index);
+    }
+    auto found = m_cache->chunkIndex->find(std::string(chunk));
+    if (found == m_cache->chunkIndex->end()) {
+        return nullptr;
+    }
+    return &records[found->second];
+}
+
+ByteSpan Pack::recordBytes(const AssetRecord& record) const
+{
+    const Span& span = record.span;
+    if (span.offset > span.end || span.end > m_data.size()) {
+        throw ReadError("record span outside the pack buffer");
+    }
+    return bytes().subspan(static_cast<size_t>(span.offset), static_cast<size_t>(span.size()));
 }
 
 std::vector<std::pair<std::string, size_t>> Pack::recordHistogram() const

@@ -11,7 +11,7 @@ namespace {
 
 std::string genericPath(const std::filesystem::path& path)
 {
-    return path.generic_string();
+    return file::toUtf8(path);
 }
 
 std::string topFolder(const std::string& relative)
@@ -92,7 +92,7 @@ ContentKind ContentRoot::classify(const std::filesystem::path& relative)
     if (ext == "ttf") {
         return ContentKind::Font;
     }
-    if (ext == "dat" && str::iequals(relative.filename().string(), "Language.dat")) {
+    if (ext == "dat" && str::iequals(file::toUtf8(relative.filename()), "Language.dat")) {
         return ContentKind::Localisation;
     }
     if (ext == "8ld") {

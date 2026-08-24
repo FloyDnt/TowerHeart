@@ -1,6 +1,7 @@
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 
+#include <cstdlib>
 #include <fstream>
 #include <system_error>
 
@@ -10,7 +11,7 @@ namespace {
 
 std::string pathText(const std::filesystem::path& path)
 {
-    return path.string();
+    return toUtf8(path);
 }
 
 } // namespace
@@ -71,6 +72,19 @@ Status ensureDirectory(const std::filesystem::path& path)
         return Error("cannot create directory " + pathText(path) + ": " + ec.message());
     }
     return Status::success();
+}
+
+std::filesystem::path userDataDir()
+{
+#if defined(_WIN32)
+    if (const char* appData = std::getenv("APPDATA")) {
+        return std::filesystem::path(appData) / "TowerHeart";
+    }
+#endif
+    if (const char* home = std::getenv("HOME")) {
+        return std::filesystem::path(home) / ".towerheart";
+    }
+    return std::filesystem::temp_directory_path() / "TowerHeart";
 }
 
 std::string extension(const std::filesystem::path& path)

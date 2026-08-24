@@ -88,12 +88,7 @@ std::vector<const container::AssetRecord*> GeometryLoader::materials() const
 
 const container::AssetRecord* GeometryLoader::find(const std::string& chunk) const
 {
-    for (const auto& r : m_records) {
-        if (r.chunk == chunk) {
-            return &r;
-        }
-    }
-    return nullptr;
+    return m_pack.findRecord(chunk);
 }
 
 Result<Model> GeometryLoader::loadModel(const std::string& chunk) const

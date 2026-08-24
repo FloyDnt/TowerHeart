@@ -1,7 +1,9 @@
 #pragma once
 
 #include <th/core/strings.hpp>
+#include <th/core/types.hpp>
 
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -30,6 +32,12 @@ using Sink = std::function<void(const Message&)>;
 /// the test harness). The default sink prints to stderr.
 int addSink(Sink sink);
 void removeSink(int id);
+
+/// Installs a sink writing "<directory>/<baseName>.log". Rotates the file
+/// once it exceeds maxBytes (.log -> .1.log -> .2.log, ...), dropping files
+/// past keepFiles. Flushes to disk after every warning/error line.
+[[nodiscard]] int addFileSink(const std::filesystem::path& directory, std::string_view baseName = "towerheart",
+                              u64 maxBytes = 4 * 1024 * 1024, int keepFiles = 3);
 
 void setMinimumLevel(Level level);
 [[nodiscard]] Level minimumLevel();

@@ -41,7 +41,7 @@ AssetKind classifyRecord(const std::array<u8, 4>& flag)
 Result<Catalog> Catalog::build(const ContentRoot& root, const Progress& progress, const CancelToken* cancel)
 {
     if (!root.valid()) {
-        return Error("not a game installation: " + root.path().string());
+        return Error("not a game installation: " + file::toUtf8(root.path()));
     }
     Catalog catalog;
     catalog.m_files = root.scan();
@@ -54,13 +54,13 @@ Result<Catalog> Catalog::build(const ContentRoot& root, const Progress& progress
         }
         ++done;
         if (progress) {
-            progress(done, total, cf.relative.generic_string());
+            progress(done, total, file::toUtf8(cf.relative));
         }
 
         if (cf.kind != ContentKind::ResourcePack) {
             AssetEntry entry;
             entry.file = cf.path;
-            entry.name = cf.path.filename().string();
+            entry.name = file::toUtf8(cf.path.filename());
             entry.size = cf.size;
             entry.expansion = cf.expansion;
             switch (cf.kind) {
@@ -79,7 +79,7 @@ Result<Catalog> Catalog::build(const ContentRoot& root, const Progress& progress
 
         Result<container::Pack> pack = container::Pack::open(cf.path);
         if (!pack) {
-            catalog.m_warnings.push_back(cf.relative.generic_string() + ": " + pack.error().message);
+            catalog.m_warnings.push_back(file::toUtf8(cf.relative) + ": " + pack.error().message);
             continue;
         }
         PackSummary summary;
