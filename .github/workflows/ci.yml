@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up vcpkg
+        run: |
+          echo "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          echo "VCPKG_DEFAULT_BINARY_CACHE=${{ github.workspace }}\.vcpkg-bincache" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force "${{ github.workspace }}\.vcpkg-bincache" | Out-Null
+          # The image ships a shallow vcpkg clone; make sure the manifest's
+          # pinned baseline commit is present so version resolution works.
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          git -C $env:VCPKG_INSTALLATION_ROOT fetch origin $baseline
+        shell: pwsh
+
+      # The manifest installs into build/ci/vcpkg_installed; the thing worth
+      # keeping between runs is the binary cache of built packages.
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: .vcpkg-bincache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure
+        run: cmake --preset ci
+
+      - name: Build
+        run: cmake --build --preset ci-release
+
+      - name: Run unit tests
+        run: build/ci/bin/Release/th_tests.exe
+        shell: pwsh

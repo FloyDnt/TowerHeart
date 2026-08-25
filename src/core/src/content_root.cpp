@@ -14,6 +14,19 @@ std::string genericPath(const std::filesystem::path& path)
     return file::toUtf8(path);
 }
 
+/// Last write time of an already enumerated entry as a plain number. Zero
+/// stands for "cannot tell" and never matches a stamp taken earlier.
+u64 entryTime(const std::filesystem::directory_entry& entry)
+{
+    std::error_code ec;
+    const std::filesystem::file_time_type time = entry.last_write_time(ec);
+    if (ec) {
+        return 0;
+    }
+    const auto ticks = time.time_since_epoch().count();
+    return ticks > 0 ? static_cast<u64>(ticks) : 0;
+}
+
 std::string topFolder(const std::string& relative)
 {
     const size_t slash = relative.find('/');
@@ -115,6 +128,13 @@ std::vector<ContentFile> ContentRoot::scan(const std::function<void(size_t)>& pr
         return files;
     }
 
+    // a root spelled with a trailing separator ends in an empty element, which
+    // would shift the element by element comparison in lexically_relative()
+    std::filesystem::path base = m_root;
+    if (!base.has_filename() && base.has_parent_path()) {
+        base = base.parent_path();
+    }
+
     std::error_code ec;
     std::filesystem::recursive_directory_iterator it(m_root, std::filesystem::directory_options::skip_permission_denied,
                                                      ec);
@@ -126,9 +146,11 @@ std::vector<ContentFile> ContentRoot::scan(const std::function<void(size_t)>& pr
         }
         ContentFile cf;
         cf.path = entry.path();
-        cf.relative = std::filesystem::relative(entry.path(), m_root, ec);
-        if (ec) {
-            ec.clear();
+        // lexical, not std::filesystem::relative(): the walk starts at m_root, so
+        // every path already begins with it, and resolving both ends on disk
+        // would cost more than the rest of the walk together
+        cf.relative = entry.path().lexically_relative(base);
+        if (cf.relative.empty()) {
             continue;
         }
         if (isForeignFile(cf.relative)) {
@@ -139,6 +161,9 @@ std::vector<ContentFile> ContentRoot::scan(const std::function<void(size_t)>& pr
             continue;
         }
         cf.size = entry.file_size(ec);
+        // both come from the attributes the directory walk already carries, so
+        // neither costs an extra query per file
+        cf.mtime = entryTime(entry);
         const std::string rel = genericPath(cf.relative);
         cf.expansion = str::startsWith(str::toLower(rel), "expansion/");
 

@@ -12,6 +12,8 @@ th_add_executable(th_app
         src/main.cpp
         src/app_context.hpp
         src/app_context.cpp
+        src/job_registry.hpp
+        src/job_registry.cpp
         src/launcher_window.hpp
         src/launcher_window.cpp
         src/main_window.hpp
@@ -28,6 +30,8 @@ th_add_executable(th_app
         panels/inspector.cpp
         panels/console_panel.hpp
         panels/console_panel.cpp
+        panels/jobs_panel.hpp
+        panels/jobs_panel.cpp
         resources/app.qrc
     DEPS th::project th::render th::map Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )

@@ -15,9 +15,10 @@ class ContentTree;
 class AssetBrowser;
 class Inspector;
 class ConsolePanel;
+class JobsPanel;
 
 /// Editor style main window: viewport in the centre, dockable panels around
-/// it (Content, Assets, Inspector, Console), menus, tool bar and status bar.
+/// it (Content, Jobs, Assets, Inspector, Console), menus, tool bar and status bar.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -37,6 +38,7 @@ private:
     void restoreLayout();
     void saveLayout();
     void resetLayout();
+    void openProjectSettings();
 
     AppContext& m_context;
     ViewportWidget* m_viewport = nullptr;
@@ -44,6 +46,7 @@ private:
     AssetBrowser* m_assetBrowser = nullptr;
     Inspector* m_inspector = nullptr;
     ConsolePanel* m_console = nullptr;
+    JobsPanel* m_jobs = nullptr;
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_stats = nullptr;

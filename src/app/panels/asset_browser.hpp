@@ -1,5 +1,7 @@
 #pragma once
 
+#include "expansion_filter.hpp"
+
 #include <th/project/catalog.hpp>
 
 #include <QAbstractTableModel>
@@ -9,6 +11,7 @@
 #include <vector>
 
 class QLineEdit;
+class QComboBox;
 class QTableView;
 class QLabel;
 
@@ -44,7 +47,8 @@ public:
     explicit AssetBrowser(AppContext& context, QWidget* parent = nullptr);
 
 public slots:
-    void setFilter(const std::filesystem::path& file, th::project::AssetKind kind, bool anyKind);
+    void setFilter(const std::filesystem::path& file, th::project::AssetKind kind, bool anyKind,
+                   ExpansionFilter expansion = ExpansionFilter::Any);
 
 private:
     void refresh();
@@ -52,11 +56,13 @@ private:
     AppContext& m_context;
     AssetModel* m_model = nullptr;
     QLineEdit* m_search = nullptr;
+    QComboBox* m_expansionFilter = nullptr;
     QTableView* m_view = nullptr;
     QLabel* m_count = nullptr;
     std::filesystem::path m_fileFilter;
     project::AssetKind m_kind = project::AssetKind::Unknown;
     bool m_anyKind = true;
+    ExpansionFilter m_expansion = ExpansionFilter::Any;
 };
 
 } // namespace th::app

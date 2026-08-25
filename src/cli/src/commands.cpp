@@ -54,9 +54,9 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 }
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
-constexpr const char* kBoolOptions[] = {"verbose", "quiet", "json", "help", "list", "entities", "unknown"};
+constexpr const char* kBoolOptions[] = {"verbose", "quiet", "json", "help", "list", "entities", "unknown", "expansion"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log", "offset", "end", "depth", "children", "kind", "search", "all"};
+constexpr const char* kValueOptions[] = {"log", "offset", "end", "depth", "children", "kind", "search", "cache", "all"};
 
 /// Chunk name turned into a filesystem-safe file name: reserved Windows path
 /// characters replaced with '_'.
@@ -115,9 +115,10 @@ Args parseArgs(int argc, char** argv)
         "end", "dump: end offset", cxxopts::value<std::string>())("depth", "dump: max tree depth",
                                                                   cxxopts::value<std::string>())(
         "children", "dump: max children per node", cxxopts::value<std::string>())("entities", "map: list entities")(
-        "unknown", "catalog: list unknown record classes")("kind", "catalog: filter by asset kind",
-                                                           cxxopts::value<std::string>())(
-        "search", "catalog: filter by text",
+        "unknown", "catalog: list unknown record classes")("expansion", "catalog: filter by expansion")(
+        "kind", "catalog: filter by asset kind", cxxopts::value<std::string>())("search", "catalog: filter by text",
+                                                                                cxxopts::value<std::string>())(
+        "cache", "catalog: folder holding catalog.bin",
         cxxopts::value<std::string>())("all", "extract: every record of the main list", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
@@ -164,7 +165,7 @@ int runHelp(const Args&)
     line("                     [--depth N] [--children N]");
     line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
     line("  thcli catalog <game root> [--unknown]        asset catalog of the whole installation");
-    line("                            [--kind name] [--search text] [--json]");
+    line("                            [--kind name] [--search text] [--cache dir] [--json]");
     line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
     line("  thcli extract <pack> --all <outDir> [--json] raw bytes of every main list record");
     return 0;
@@ -528,18 +529,23 @@ int runMap(const Args& args)
 int runCatalog(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli catalog <game root> [--unknown] [--kind name] [--search text]");
+        return fail(
+            "usage: thcli catalog <game root> [--unknown] [--kind name] [--search text] [--expansion] [--cache dir]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     size_t lastPercent = 101;
+    const project::Catalog::Progress progress = [&](size_t done, size_t total, const std::string&) {
+        const size_t percent = total ? done * 100 / total : 100;
+        if (percent != lastPercent && percent % 10 == 0) {
+            lastPercent = percent;
+            std::fprintf(stderr, "\r%3zu%%", percent);
+        }
+    };
+    const std::string cacheFolder = args.get("cache");
     Result<project::Catalog> catalog =
-        project::Catalog::build(root, [&](size_t done, size_t total, const std::string&) {
-            const size_t percent = total ? done * 100 / total : 100;
-            if (percent != lastPercent && percent % 10 == 0) {
-                lastPercent = percent;
-                std::fprintf(stderr, "\r%3zu%%", percent);
-            }
-        });
+        cacheFolder.empty()
+            ? project::Catalog::build(root, progress)
+            : project::Catalog::buildCached(root, file::fromUtf8(cacheFolder) / "catalog.bin", progress);
     std::fprintf(stderr, "\r     \r");
     if (!catalog) {
         return fail(catalog.error().message);
@@ -569,9 +575,10 @@ int runCatalog(const Args& args)
         out.set("packs", std::move(packs));
         out.set("kinds", std::move(kinds));
         out.set("unknownClasses", std::move(unknownClasses));
-        if (args.has("kind") || args.has("search")) {
+        if (args.has("kind") || args.has("search") || args.has("expansion")) {
             const std::string kindName = args.get("kind");
             const std::string search = args.get("search");
+            const bool expansionOnly = args.has("expansion");
             json::Value assets = json::Value::array();
             for (const project::AssetEntry& a : catalog->assets()) {
                 if (!kindName.empty() && kindName != assetKindName(a.kind)) {
@@ -581,15 +588,20 @@ int runCatalog(const Args& args)
                     str::toLower(a.chunk).find(str::toLower(search)) == std::string::npos) {
                     continue;
                 }
+                if (expansionOnly && !a.expansion) {
+                    continue;
+                }
                 json::Value item = json::Value::object();
                 item.set("kind", assetKindName(a.kind));
                 item.set("name", a.name);
                 item.set("chunk", a.chunk);
                 item.set("file", file::toUtf8(a.file));
                 item.set("packId", a.packId);
+                item.set("globalId", a.globalId);
                 item.set("class", json::Value(json::Value::Array{a.flag[0], a.flag[1], a.flag[2], a.flag[3]}));
                 item.set("offset", a.offset);
                 item.set("size", a.size);
+                item.set("expansion", a.expansion);
                 assets.push(std::move(item));
             }
             out.set("assets", std::move(assets));
@@ -608,15 +620,19 @@ int runCatalog(const Args& args)
             line("  {}  x{}", flag, count);
         }
     }
-    if (args.has("kind") || args.has("search")) {
+    if (args.has("kind") || args.has("search") || args.has("expansion")) {
         const std::string kindName = args.get("kind");
         const std::string search = args.get("search");
+        const bool expansionOnly = args.has("expansion");
         for (const project::AssetEntry& a : catalog->assets()) {
             if (!kindName.empty() && kindName != assetKindName(a.kind)) {
                 continue;
             }
             if (!search.empty() && str::toLower(a.name).find(str::toLower(search)) == std::string::npos &&
                 str::toLower(a.chunk).find(str::toLower(search)) == std::string::npos) {
+                continue;
+            }
+            if (expansionOnly && !a.expansion) {
                 continue;
             }
             line("{}  {}  {}  {}", assetKindName(a.kind), a.name, a.chunk, file::toUtf8(a.file.filename()));

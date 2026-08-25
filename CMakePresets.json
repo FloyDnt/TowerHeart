@@ -75,6 +75,24 @@
       }
     },
     {
+      "name": "ci",
+      "displayName": "CI: Visual Studio 2026 x64 + vcpkg (core only, no app/renderer)",
+      "inherits": [
+        "base",
+        "vcpkg"
+      ],
+      "generator": "Visual Studio 18 2026",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "binaryDir": "${sourceDir}/build/ci",
+      "cacheVariables": {
+        "TH_BUILD_APP": "OFF",
+        "TH_BUILD_RENDER": "OFF"
+      }
+    },
+    {
       "name": "vs2019",
       "displayName": "Visual Studio 2019 x64 (no third-party packages)",
       "inherits": "base",
@@ -155,6 +173,11 @@
     {
       "name": "vs2019-vcpkg-release",
       "configurePreset": "vs2019-vcpkg",
+      "configuration": "Release"
+    },
+    {
+      "name": "ci-release",
+      "configurePreset": "ci",
       "configuration": "Release"
     }
   ],

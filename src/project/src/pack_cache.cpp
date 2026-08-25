@@ -1,0 +1,139 @@
+#include <th/core/file.hpp>
+#include <th/core/log.hpp>
+#include <th/project/pack_cache.hpp>
+
+#include <system_error>
+#include <utility>
+
+namespace th::project {
+
+namespace {
+
+/// Size and write time of a file as plain numbers. A zero write time means
+/// "cannot tell" and never matches a stamp taken earlier, so such a file is
+/// read again on every open.
+struct Stamp
+{
+    u64 size = 0;
+    u64 mtime = 0;
+};
+
+Stamp stampOf(const std::filesystem::path& path)
+{
+    Stamp stamp;
+    std::error_code ec;
+    const std::filesystem::file_time_type time = std::filesystem::last_write_time(path, ec);
+    if (!ec) {
+        const auto ticks = time.time_since_epoch().count();
+        stamp.mtime = ticks > 0 ? static_cast<u64>(ticks) : 0;
+    }
+    const std::uintmax_t size = std::filesystem::file_size(path, ec);
+    if (!ec) {
+        stamp.size = static_cast<u64>(size);
+    }
+    return stamp;
+}
+
+std::string keyOf(const std::filesystem::path& path)
+{
+    return file::toUtf8(path.lexically_normal());
+}
+
+} // namespace
+
+PackCache::PackCache(u64 limitBytes) : m_limitBytes(limitBytes) {}
+
+Result<std::shared_ptr<const container::Pack>> PackCache::open(const std::filesystem::path& path)
+{
+    const std::string key = keyOf(path);
+    const Stamp stamp = stampOf(path);
+
+    {
+        std::lock_guard lock(m_mutex);
+        const auto it = m_entries.find(key);
+        if (it != m_entries.end() && it->second.size == stamp.size && it->second.mtime == stamp.mtime &&
+            stamp.mtime != 0) {
+            it->second.lastUse = ++m_useCounter;
+            ++m_stats.hits;
+            return it->second.pack;
+        }
+        ++m_stats.misses;
+    }
+
+    // read outside the lock: a slow file must not block lookups of other packs.
+    // Two threads racing for the same new pack read it twice, but only one of
+    // the two copies ends up in the cache.
+    log::debug("packs", "reading {}", key);
+    Result<container::Pack> pack = container::Pack::open(path);
+    if (!pack) {
+        return pack.error();
+    }
+    auto shared = std::make_shared<const container::Pack>(std::move(*pack));
+
+    std::lock_guard lock(m_mutex);
+    const auto it = m_entries.find(key);
+    if (it != m_entries.end() && it->second.size == stamp.size && it->second.mtime == stamp.mtime && stamp.mtime != 0) {
+        it->second.lastUse = ++m_useCounter;
+        return it->second.pack;
+    }
+    if (it != m_entries.end()) {
+        m_totalBytes -= it->second.size;
+        m_entries.erase(it);
+    }
+    Entry entry;
+    entry.pack = shared;
+    entry.size = stamp.size;
+    entry.mtime = stamp.mtime;
+    entry.lastUse = ++m_useCounter;
+    m_totalBytes += entry.size;
+    m_entries.emplace(key, std::move(entry));
+    evictLocked();
+    return shared;
+}
+
+void PackCache::evictLocked()
+{
+    while (m_totalBytes > m_limitBytes && !m_entries.empty()) {
+        auto oldest = m_entries.begin();
+        for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
+            if (it->second.lastUse < oldest->second.lastUse) {
+                oldest = it;
+            }
+        }
+        log::debug("packs", "dropping {} ({} bytes)", oldest->first, oldest->second.size);
+        m_totalBytes -= oldest->second.size;
+        m_entries.erase(oldest);
+        ++m_stats.evictions;
+    }
+}
+
+void PackCache::setLimitBytes(u64 bytes)
+{
+    std::lock_guard lock(m_mutex);
+    m_limitBytes = bytes;
+    evictLocked();
+}
+
+u64 PackCache::limitBytes() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_limitBytes;
+}
+
+PackCache::Stats PackCache::stats() const
+{
+    std::lock_guard lock(m_mutex);
+    Stats stats = m_stats;
+    stats.totalBytes = m_totalBytes;
+    return stats;
+}
+
+void PackCache::clear()
+{
+    std::lock_guard lock(m_mutex);
+    m_entries.clear();
+    m_totalBytes = 0;
+    m_stats = Stats{};
+}
+
+} // namespace th::project

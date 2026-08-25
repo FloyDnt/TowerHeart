@@ -6,7 +6,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
-#include <map>
+#include <unordered_map>
 
 namespace th::app {
 
@@ -15,6 +15,7 @@ namespace {
 constexpr int kRoleFile = Qt::UserRole + 1;
 constexpr int kRoleKind = Qt::UserRole + 2;
 constexpr int kRoleAnyKind = Qt::UserRole + 3;
+constexpr int kRoleExpansion = Qt::UserRole + 4;
 
 } // namespace
 
@@ -53,26 +54,55 @@ void ContentTree::rebuild()
         item->setData(0, kRoleAnyKind, false);
     }
 
-    auto* packs =
-        new QTreeWidgetItem(m_tree, {QStringLiteral("Resource packs"), QString::number(catalog->packs().size())});
-    std::map<QString, QTreeWidgetItem*> folders;
-    for (const project::PackSummary& pack : catalog->packs()) {
-        const QString title = pack.title.empty() ? QString::fromStdWString(pack.file.stem().wstring())
-                                                 : QString::fromStdString(pack.title);
-        auto* item = new QTreeWidgetItem(packs, {title, QString::number(pack.recordCount)});
-        item->setToolTip(0, QString::fromStdWString(pack.file.wstring()));
-        item->setData(0, kRoleFile, QString::fromStdWString(pack.file.wstring()));
-        item->setData(0, kRoleAnyKind, true);
+    // PackSummary carries no expansion flag of its own; any asset record read
+    // from the same pack file does, so borrow it from there.
+    std::unordered_map<std::wstring, bool> packExpansion;
+    for (const project::AssetEntry& a : catalog->assets()) {
+        packExpansion[a.file.wstring()] = a.expansion;
     }
+    auto isExpansionPack = [&](const project::PackSummary& pack) {
+        const auto it = packExpansion.find(pack.file.wstring());
+        return it != packExpansion.end() && it->second;
+    };
 
-    auto addFileGroup = [&](const QString& label, project::AssetKind kind) {
-        const std::vector<const project::AssetEntry*> entries = catalog->byKind(kind);
+    auto addPackGroup = [&](QTreeWidgetItem* parent, const QString& label, bool expansionOnly) {
+        std::vector<const project::PackSummary*> matching;
+        for (const project::PackSummary& pack : catalog->packs()) {
+            if (isExpansionPack(pack) == expansionOnly) {
+                matching.push_back(&pack);
+            }
+        }
+        auto* group = new QTreeWidgetItem(parent, {label, QString::number(matching.size())});
+        group->setData(0, kRoleAnyKind, true);
+        group->setData(0, kRoleExpansion,
+                       static_cast<int>(expansionOnly ? ExpansionFilter::Expansion : ExpansionFilter::BaseGame));
+        for (const project::PackSummary* pack : matching) {
+            const QString title = pack->title.empty() ? QString::fromStdWString(pack->file.stem().wstring())
+                                                      : QString::fromStdString(pack->title);
+            auto* item = new QTreeWidgetItem(group, {title, QString::number(pack->recordCount)});
+            item->setToolTip(0, QString::fromStdWString(pack->file.wstring()));
+            item->setData(0, kRoleFile, QString::fromStdWString(pack->file.wstring()));
+            item->setData(0, kRoleAnyKind, true);
+        }
+        return group;
+    };
+
+    auto addFileGroup = [&](QTreeWidgetItem* parent, const QString& label, project::AssetKind kind,
+                            bool expansionOnly) {
+        std::vector<const project::AssetEntry*> entries;
+        for (const project::AssetEntry* e : catalog->byKind(kind)) {
+            if (e->expansion == expansionOnly) {
+                entries.push_back(e);
+            }
+        }
         if (entries.empty()) {
             return;
         }
-        auto* group = new QTreeWidgetItem(m_tree, {label, QString::number(entries.size())});
+        auto* group = new QTreeWidgetItem(parent, {label, QString::number(entries.size())});
         group->setData(0, kRoleKind, static_cast<int>(kind));
         group->setData(0, kRoleAnyKind, false);
+        group->setData(0, kRoleExpansion,
+                       static_cast<int>(expansionOnly ? ExpansionFilter::Expansion : ExpansionFilter::BaseGame));
         for (const project::AssetEntry* e : entries) {
             auto* item = new QTreeWidgetItem(group, {QString::fromStdString(e->name), QString()});
             item->setData(0, kRoleFile, QString::fromStdWString(e->file.wstring()));
@@ -80,14 +110,28 @@ void ContentTree::rebuild()
             item->setData(0, kRoleAnyKind, false);
         }
     };
-    addFileGroup(QStringLiteral("Maps"), project::AssetKind::Map);
-    addFileGroup(QStringLiteral("Videos"), project::AssetKind::Video);
-    addFileGroup(QStringLiteral("Fonts"), project::AssetKind::Font);
-    addFileGroup(QStringLiteral("Text"), project::AssetKind::Text);
+
+    QTreeWidgetItem* root = m_tree->invisibleRootItem();
+    QTreeWidgetItem* packs = addPackGroup(root, QStringLiteral("Resource packs"), false);
+    addFileGroup(root, QStringLiteral("Maps"), project::AssetKind::Map, false);
+    addFileGroup(root, QStringLiteral("Videos"), project::AssetKind::Video, false);
+    addFileGroup(root, QStringLiteral("Fonts"), project::AssetKind::Font, false);
+    addFileGroup(root, QStringLiteral("Text"), project::AssetKind::Text, false);
+
+    auto* expansion = new QTreeWidgetItem(root, {QStringLiteral("Expansion"), QString()});
+    expansion->setData(0, kRoleAnyKind, true);
+    expansion->setData(0, kRoleExpansion, static_cast<int>(ExpansionFilter::Expansion));
+    addPackGroup(expansion, QStringLiteral("Resource packs"), true);
+    addFileGroup(expansion, QStringLiteral("Maps"), project::AssetKind::Map, true);
+    addFileGroup(expansion, QStringLiteral("Videos"), project::AssetKind::Video, true);
+    addFileGroup(expansion, QStringLiteral("Fonts"), project::AssetKind::Font, true);
+    addFileGroup(expansion, QStringLiteral("Text"), project::AssetKind::Text, true);
 
     all->setExpanded(true);
     kinds->setExpanded(true);
-    packs->setExpanded(true);
+    if (packs) {
+        packs->setExpanded(true);
+    }
     m_tree->setCurrentItem(all);
 }
 
@@ -101,7 +145,10 @@ void ContentTree::onCurrentChanged(QTreeWidgetItem* current)
     const bool anyKind = current->data(0, kRoleAnyKind).toBool() || !kindValue.isValid();
     const auto kind =
         kindValue.isValid() ? static_cast<project::AssetKind>(kindValue.toInt()) : project::AssetKind::Unknown;
-    emit fileFilterChanged(std::filesystem::path(file.toStdWString()), kind, anyKind);
+    const QVariant expansionValue = current->data(0, kRoleExpansion);
+    const auto expansion =
+        expansionValue.isValid() ? static_cast<ExpansionFilter>(expansionValue.toInt()) : ExpansionFilter::Any;
+    emit fileFilterChanged(std::filesystem::path(file.toStdWString()), kind, anyKind, expansion);
 }
 
 } // namespace th::app

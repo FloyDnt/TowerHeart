@@ -5,6 +5,7 @@
 #include "panels/console_panel.hpp"
 #include "panels/content_tree.hpp"
 #include "panels/inspector.hpp"
+#include "panels/jobs_panel.hpp"
 #include "viewport_widget.hpp"
 
 #include <th/core/log.hpp>
@@ -12,15 +13,25 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProgressBar>
+#include <QPushButton>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QVBoxLayout>
 
 namespace th::app {
 
@@ -56,6 +67,11 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
                               .arg(catalog ? catalog->packs().size() : 0)
                               .arg(catalog ? catalog->assets().size() : 0));
     });
+    connect(&m_context, &AppContext::catalogCancelled, this, [this]() {
+        // the user stopped the indexing: no dialog, and the next open restarts it
+        m_progress->setVisible(false);
+        m_status->setText(QStringLiteral("Indexing cancelled"));
+    });
     connect(&m_context, &AppContext::catalogFailed, this, [this](const QString& message) {
         m_progress->setVisible(false);
         m_status->setText(message);
@@ -90,6 +106,10 @@ void MainWindow::buildMenus()
     QAction* quit = file->addAction(QStringLiteral("E&xit"));
     quit->setShortcut(QKeySequence::Quit);
     connect(quit, &QAction::triggered, this, &QWidget::close);
+
+    QMenu* project = menuBar()->addMenu(QStringLiteral("&Project"));
+    QAction* settings = project->addAction(QStringLiteral("Project &Settings..."));
+    connect(settings, &QAction::triggered, this, &MainWindow::openProjectSettings);
 
     QMenu* view = menuBar()->addMenu(QStringLiteral("&View"));
     QAction* frame = view->addAction(QStringLiteral("&Frame scene"));
@@ -142,6 +162,7 @@ void MainWindow::buildDocks()
     m_assetBrowser = new AssetBrowser(m_context);
     m_inspector = new Inspector(m_context);
     m_console = new ConsolePanel;
+    m_jobs = new JobsPanel(m_context);
 
     QDockWidget* content =
         makeDock(QStringLiteral("Content"), QStringLiteral("dockContent"), m_contentTree, Qt::LeftDockWidgetArea);
@@ -151,9 +172,12 @@ void MainWindow::buildDocks()
         makeDock(QStringLiteral("Console"), QStringLiteral("dockConsole"), m_console, Qt::BottomDockWidgetArea);
     QDockWidget* inspector =
         makeDock(QStringLiteral("Inspector"), QStringLiteral("dockInspector"), m_inspector, Qt::RightDockWidgetArea);
+    QDockWidget* jobs = makeDock(QStringLiteral("Jobs"), QStringLiteral("dockJobs"), m_jobs, Qt::LeftDockWidgetArea);
     tabifyDockWidget(assets, console);
     assets->raise();
+    splitDockWidget(content, jobs, Qt::Vertical);
     resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
+    resizeDocks({content, jobs}, {560, 200}, Qt::Vertical);
     resizeDocks({assets}, {260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
@@ -189,6 +213,65 @@ void MainWindow::saveLayout()
 void MainWindow::resetLayout()
 {
     restoreState(m_defaultState);
+}
+
+void MainWindow::openProjectSettings()
+{
+    if (!m_context.project()) {
+        return;
+    }
+    project::ProjectFile edited = *m_context.project();
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Project Settings"));
+
+    auto* outputDir = new QLineEdit(QString::fromStdWString(edited.outputDir.wstring()));
+    auto* outputBrowse = new QPushButton(QStringLiteral("..."));
+    connect(outputBrowse, &QPushButton::clicked, &dialog, [&]() {
+        const QString dir =
+            QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Output folder"), outputDir->text());
+        if (!dir.isEmpty()) {
+            outputDir->setText(dir);
+        }
+    });
+    auto* outputRow = new QHBoxLayout;
+    outputRow->addWidget(outputDir, 1);
+    outputRow->addWidget(outputBrowse);
+
+    auto* cacheLimit = new QSpinBox;
+    cacheLimit->setRange(64, 8192);
+    cacheLimit->setSuffix(QStringLiteral(" MB"));
+    cacheLimit->setValue(static_cast<int>(edited.settings.packCacheLimitMb));
+
+    auto* useCache = new QCheckBox(QStringLiteral("Cache the catalog on disk"));
+    useCache->setChecked(edited.settings.useCatalogCache);
+
+    auto* form = new QFormLayout;
+    form->addRow(QStringLiteral("Output folder"), outputRow);
+    form->addRow(QStringLiteral("Pack cache limit"), cacheLimit);
+    form->addRow(QString(), useCache);
+
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addLayout(form);
+    layout->addWidget(box);
+
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    edited.outputDir = std::filesystem::path(outputDir->text().toStdWString());
+    edited.settings.packCacheLimitMb = static_cast<u32>(cacheLimit->value());
+    edited.settings.useCatalogCache = useCache->isChecked();
+
+    if (Status s = edited.save(); !s) {
+        QMessageBox::warning(this, QStringLiteral("Project Settings"), QString::fromStdString(s.error().message));
+        return;
+    }
+    m_context.applyProjectSettings(edited);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
