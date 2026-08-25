@@ -55,6 +55,12 @@ public:
     void openProject(const project::ProjectFile& project);
     void closeProject();
 
+    /// Applies settings edited in the Project Settings dialog: replaces the
+    /// stored project (already saved to disk by the dialog) and applies the
+    /// pack cache limit immediately. Does not rebuild the catalog; a changed
+    /// useCatalogCache takes effect the next time the project is opened.
+    void applyProjectSettings(const project::ProjectFile& project);
+
     /// Asset the user selected anywhere in the UI (browser, tree, viewport).
     /// Stored as a stable key, not a pointer into the catalog: a catalog
     /// rebuild reallocates its asset vector, so a raw pointer would dangle.

@@ -86,24 +86,37 @@ void AppContext::openProject(const project::ProjectFile& project)
     closeProject();
     m_project = project;
     project::touchRecentProject(project);
+    m_packs.setLimitBytes(static_cast<u64>(project.settings.packCacheLimitMb) * 1024 * 1024);
     emit projectOpened(QString::fromStdString(project.name));
 
     const ContentRoot root = project.contentRoot();
     const std::filesystem::path cacheFile = project.catalogCacheFile();
+    const bool useCache = project.settings.useCatalogCache;
     auto slot = std::make_shared<CatalogSlot>();
     m_catalogSlot = slot;
-    m_catalogJob = runTracked(QStringLiteral("Building catalog"), [root, cacheFile, slot](const JobProgress& progress,
-                                                                                          const CancelToken& cancel) {
-        auto report = [&progress](size_t done, size_t total, const std::string& current) {
-            progress(total ? static_cast<float>(done) / static_cast<float>(total) : 1.0f, current);
-        };
-        Result<project::Catalog> result = project::Catalog::buildCached(root, cacheFile, report, &cancel);
-        if (!result) {
-            return Status(result.error());
-        }
-        slot->catalog = std::make_shared<project::Catalog>(std::move(*result));
-        return Status::success();
-    });
+    m_catalogJob =
+        runTracked(QStringLiteral("Building catalog"), [root, cacheFile, useCache, slot](const JobProgress& progress,
+                                                                                         const CancelToken& cancel) {
+            auto report = [&progress](size_t done, size_t total, const std::string& current) {
+                progress(total ? static_cast<float>(done) / static_cast<float>(total) : 1.0f, current);
+            };
+            Result<project::Catalog> result = useCache ? project::Catalog::buildCached(root, cacheFile, report, &cancel)
+                                                       : project::Catalog::build(root, report, &cancel);
+            if (!result) {
+                return Status(result.error());
+            }
+            slot->catalog = std::make_shared<project::Catalog>(std::move(*result));
+            return Status::success();
+        });
+}
+
+void AppContext::applyProjectSettings(const project::ProjectFile& project)
+{
+    if (!m_project) {
+        return;
+    }
+    m_project = project;
+    m_packs.setLimitBytes(static_cast<u64>(project.settings.packCacheLimitMb) * 1024 * 1024);
 }
 
 void AppContext::closeProject()

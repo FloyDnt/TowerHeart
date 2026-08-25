@@ -38,6 +38,7 @@ private:
     void restoreLayout();
     void saveLayout();
     void resetLayout();
+    void openProjectSettings();
 
     AppContext& m_context;
     ViewportWidget* m_viewport = nullptr;

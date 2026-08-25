@@ -11,6 +11,7 @@ add_executable(th_tests
     unit/game_files_tests.cpp
     unit/log_tests.cpp
     unit/paths_tests.cpp
+    unit/project_tests.cpp
     # the job registry is free of Qt on purpose, so it is tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
 )

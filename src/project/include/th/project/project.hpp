@@ -1,13 +1,23 @@
 #pragma once
 
 #include <th/core/content_root.hpp>
+#include <th/core/json.hpp>
 #include <th/core/result.hpp>
+#include <th/core/types.hpp>
 
 #include <filesystem>
 #include <string>
 #include <vector>
 
 namespace th::project {
+
+/// Project level settings; consumed directly by the application (no
+/// speculative viewer/exporter fields until those exist).
+struct ProjectSettings
+{
+    u32 packCacheLimitMb = 1024; // applied to PackCache::setLimitBytes on open
+    bool useCatalogCache = true; // false: build the catalog fresh and skip catalog.bin
+};
 
 /// A project is a small JSON file (`<name>.thproj`) that points at a game
 /// installation and remembers where exports and caches go. The launcher
@@ -19,6 +29,7 @@ struct ProjectFile
     std::filesystem::path gameRoot;  // installation folder
     std::filesystem::path outputDir; // exports
     std::filesystem::path cacheDir;  // catalog / thumbnails / template index
+    ProjectSettings settings;
 
     [[nodiscard]] static ProjectFile create(std::string name, std::filesystem::path projectFile,
                                             std::filesystem::path gameRoot);
@@ -31,6 +42,12 @@ struct ProjectFile
     /// Where the catalog cache of this project lives. The folder is created by
     /// whoever writes the cache, so opening a project never touches the disk.
     [[nodiscard]] std::filesystem::path catalogCacheFile() const { return cacheDir / "catalog.bin"; }
+
+private:
+    /// Document as last loaded (or empty for a freshly created project), so
+    /// save() keeps keys this version does not know about at the root and
+    /// inside "settings" instead of dropping them.
+    json::Value m_raw = json::Value::object();
 };
 
 /// Recently opened projects, stored per user (%APPDATA%/TowerHeart/recent.json).

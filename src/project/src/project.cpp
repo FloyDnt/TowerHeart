@@ -69,18 +69,35 @@ Result<ProjectFile> ProjectFile::load(const std::filesystem::path& projectFile)
     p.gameRoot = resolve(root.get("gameRoot").asString());
     p.outputDir = resolve(root.get("outputDir").asString("export"));
     p.cacheDir = resolve(root.get("cacheDir").asString("cache"));
+
+    const json::Value& settings = root.get("settings");
+    const ProjectSettings defaults;
+    p.settings.packCacheLimitMb = static_cast<u32>(settings.get("packCacheLimitMb").asInt(defaults.packCacheLimitMb));
+    p.settings.useCatalogCache = settings.get("useCatalogCache").asBool(defaults.useCatalogCache);
+
+    // kept so save() can round-trip keys this version does not know about
+    p.m_raw = root;
     return p;
 }
 
 Status ProjectFile::save() const
 {
-    json::Value doc = json::Value::object();
+    json::Value doc = m_raw.isObject() ? m_raw : json::Value::object();
     doc.set("format", "towerheart-project");
     doc.set("version", kProjectFormatVersion);
     doc.set("name", name);
     doc.set("gameRoot", file::toUtf8(gameRoot));
     doc.set("outputDir", file::toUtf8(outputDir));
     doc.set("cacheDir", file::toUtf8(cacheDir));
+
+    json::Value settingsDoc = doc.get("settings");
+    if (!settingsDoc.isObject()) {
+        settingsDoc = json::Value::object();
+    }
+    settingsDoc.set("packCacheLimitMb", static_cast<long long>(settings.packCacheLimitMb));
+    settingsDoc.set("useCatalogCache", settings.useCatalogCache);
+    doc.set("settings", std::move(settingsDoc));
+
     if (Status s = file::ensureDirectory(path.parent_path()); !s) {
         return s;
     }

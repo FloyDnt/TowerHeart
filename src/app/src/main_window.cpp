@@ -13,15 +13,25 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProgressBar>
+#include <QPushButton>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QVBoxLayout>
 
 namespace th::app {
 
@@ -96,6 +106,10 @@ void MainWindow::buildMenus()
     QAction* quit = file->addAction(QStringLiteral("E&xit"));
     quit->setShortcut(QKeySequence::Quit);
     connect(quit, &QAction::triggered, this, &QWidget::close);
+
+    QMenu* project = menuBar()->addMenu(QStringLiteral("&Project"));
+    QAction* settings = project->addAction(QStringLiteral("Project &Settings..."));
+    connect(settings, &QAction::triggered, this, &MainWindow::openProjectSettings);
 
     QMenu* view = menuBar()->addMenu(QStringLiteral("&View"));
     QAction* frame = view->addAction(QStringLiteral("&Frame scene"));
@@ -199,6 +213,65 @@ void MainWindow::saveLayout()
 void MainWindow::resetLayout()
 {
     restoreState(m_defaultState);
+}
+
+void MainWindow::openProjectSettings()
+{
+    if (!m_context.project()) {
+        return;
+    }
+    project::ProjectFile edited = *m_context.project();
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Project Settings"));
+
+    auto* outputDir = new QLineEdit(QString::fromStdWString(edited.outputDir.wstring()));
+    auto* outputBrowse = new QPushButton(QStringLiteral("..."));
+    connect(outputBrowse, &QPushButton::clicked, &dialog, [&]() {
+        const QString dir =
+            QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Output folder"), outputDir->text());
+        if (!dir.isEmpty()) {
+            outputDir->setText(dir);
+        }
+    });
+    auto* outputRow = new QHBoxLayout;
+    outputRow->addWidget(outputDir, 1);
+    outputRow->addWidget(outputBrowse);
+
+    auto* cacheLimit = new QSpinBox;
+    cacheLimit->setRange(64, 8192);
+    cacheLimit->setSuffix(QStringLiteral(" MB"));
+    cacheLimit->setValue(static_cast<int>(edited.settings.packCacheLimitMb));
+
+    auto* useCache = new QCheckBox(QStringLiteral("Cache the catalog on disk"));
+    useCache->setChecked(edited.settings.useCatalogCache);
+
+    auto* form = new QFormLayout;
+    form->addRow(QStringLiteral("Output folder"), outputRow);
+    form->addRow(QStringLiteral("Pack cache limit"), cacheLimit);
+    form->addRow(QString(), useCache);
+
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addLayout(form);
+    layout->addWidget(box);
+
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    edited.outputDir = std::filesystem::path(outputDir->text().toStdWString());
+    edited.settings.packCacheLimitMb = static_cast<u32>(cacheLimit->value());
+    edited.settings.useCatalogCache = useCache->isChecked();
+
+    if (Status s = edited.save(); !s) {
+        QMessageBox::warning(this, QStringLiteral("Project Settings"), QString::fromStdString(s.error().message));
+        return;
+    }
+    m_context.applyProjectSettings(edited);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
