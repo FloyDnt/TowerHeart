@@ -20,32 +20,39 @@ enum class Space
     Skin
 };
 
+/// Usage byte of a declaration element. Other values occur as well (6 is a
+/// four byte colour, 13 a twelve byte block of unknown meaning), so the byte
+/// is kept as read instead of being folded into an "unknown" value.
 enum class AttributeUsage : u8
 {
     Position = 1,
     Normal = 4,
     TexCoord = 5,
+    Color = 6,
     Tangent = 9,
     BoneWeights = 10,
-    BoneIndices = 11,
-    Unknown = 255
+    BoneIndices = 11
 };
 
-/// One element of the vertex declaration: (usage index, stream, usage, type).
+/// One element of the vertex declaration, the four bytes as stored plus the
+/// place they take in a vertex.
 struct VertexAttribute
 {
     u8 usageIndex = 0;
-    u8 stream = 0;
-    AttributeUsage usage = AttributeUsage::Unknown;
-    u8 type = 0;    // 2 -> 12 bytes (3 floats), 1 -> 8, 3 -> 16, 4 -> 1, 7 -> 1, 15 -> 4
+    u8 stream = 0; // does not split the data: one buffer holds every stream
+    AttributeUsage usage = static_cast<AttributeUsage>(0);
+    u8 type = 0;    // 1 -> 8 bytes, 2 -> 12, 3 -> 16, 4 -> 1, 7 -> 1, 15 -> 4
     u32 offset = 0; // byte offset inside the vertex
     u32 size = 0;   // byte size of the element
 };
 
+/// Elements follow one another inside every vertex in declaration order and
+/// the stride is the sum of their sizes.
 struct VertexLayout
 {
     std::vector<VertexAttribute> attributes;
     u32 stride = 0;
+    u8 kind = 1; // declaration byte: 1, or 2 on 119 meshes (meaning unknown)
 };
 
 struct Vertex
@@ -54,7 +61,7 @@ struct Vertex
     Vec3 normal;
     Vec2 uv;
     Vec4 tangent;
-    u8 boneIndex[4] = {0, 0, 0, 0}; // indices into Mesh::boneMap
+    u8 boneIndex[4] = {0, 0, 0, 0}; // indices into Mesh::skinIds
     f32 boneWeight[4] = {0, 0, 0, 0};
 };
 
@@ -62,6 +69,15 @@ struct Bounds
 {
     Vec3 min;
     Vec3 max;
+};
+
+/// Oriented box, 15 floats in the files: three orthonormal axes, half sizes
+/// and the centre. The same block bounds meshes, models and bones.
+struct Obb
+{
+    Vec3 axes[3];
+    Vec3 halfSize;
+    Vec3 center;
 };
 
 /// Triangle mesh of one material. Triangles are stored clockwise when seen
@@ -75,9 +91,14 @@ struct Mesh
     bool skinned = false;
     VertexLayout layout;
     std::vector<Vertex> vertices;
-    std::vector<u32> indices; // triangle list, already unrolled from strips
-    std::vector<i32> boneMap; // vertex bone index -> skeleton skin id
-    Bounds bounds;
+    std::vector<u32> indices; // triangle list, three indices per face
+    /// Bone palette: a vertex bone index selects an entry here, the entry is a
+    /// skeleton skin id. The values live in the model record, so they are
+    /// filled in when a model is loaded, not by loadMesh.
+    std::vector<i32> skinIds;
+    std::vector<Mat4> inverseBind; // one matrix per palette entry, empty for rigid meshes
+    Obb bounds;                    // in the space the vertices are stored in
+    Obb gameBounds;                // the same box in game space
 };
 
 /// 144 byte bone record.
