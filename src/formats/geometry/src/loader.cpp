@@ -1,7 +1,10 @@
 #include <th/geometry/loader.hpp>
 
+#include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace th::geometry {
 
@@ -27,6 +30,28 @@ inline constexpr u32 kBounds = 14;
 inline constexpr u32 kGameBounds = 16;
 inline constexpr u32 kMaterial = 18;
 } // namespace meshItem
+
+/// Fields of a model record.
+namespace modelField {
+inline constexpr u32 kMeshes = 30; // wrapped (103,0,65,0) references
+inline constexpr u32 kScale = 32;
+inline constexpr u32 kSkeleton = 33; // bones, read by loadSkeleton
+inline constexpr u32 kBounds = 34;
+inline constexpr u32 kBoneMaps = 35; // wrapped (160,0,65,0) records, one per reference
+} // namespace modelField
+
+/// Fields of one mesh reference of field 30.
+namespace meshRefField {
+inline constexpr u32 kMesh = 31;
+inline constexpr u32 kMaterial = 33;
+} // namespace meshRefField
+
+/// Fields of one bone map of field 35; a record without fields means the mesh
+/// has no palette at all.
+namespace boneMapField {
+inline constexpr u32 kCount = 22;
+inline constexpr u32 kIds = 23;
+} // namespace boneMapField
 
 constexpr u8 kTriangleList = 1; // the only primitive type the files use
 constexpr u64 kObbSize = 60;
@@ -80,16 +105,87 @@ void readObb(ByteSpan file, const Entry& entry, Obb& out)
     out.center = r.vec3();
 }
 
-/// Reference block: 20 is the chunk, 21 the display name. Chunks that start
-/// with "[]" borrow the namespace of the referring record (resolved elsewhere).
-std::string chunkIn(ByteSpan file, const Entry& entry)
+/// Reference block: 20 is the chunk, 21 the display name. Either may be absent.
+struct Reference
+{
+    std::string chunk;
+    std::string name;
+};
+
+Reference referenceIn(ByteSpan file, const Entry& entry)
 {
     const std::optional<List> list = container::parseList(file, entry);
     if (!list) {
         return {};
     }
-    const Entry* chunk = list->find(20);
-    return chunk ? container::readLengthString(file, *chunk) : std::string();
+    Reference out;
+    if (const Entry* chunk = list->find(20)) {
+        out.chunk = container::readLengthString(file, *chunk);
+    }
+    if (const Entry* name = list->find(21)) {
+        out.name = container::readLengthString(file, *name);
+    }
+    return out;
+}
+
+/// A chunk that starts with "[]" borrows the namespace of the record naming it:
+/// "[]MESH\1" inside "[FIRE_BEETLE]OBJ\10" means "[FIRE_BEETLE]MESH\1".
+std::string resolveChunk(const std::string& reference, const std::string& owner)
+{
+    if (reference.rfind("[]", 0) != 0) {
+        return reference;
+    }
+    const size_t close = owner.find(']');
+    if (close == std::string::npos) {
+        return reference;
+    }
+    return owner.substr(0, close + 1) + reference.substr(2);
+}
+
+/// Fields 30 and 35 wrap their records the way namespace branches do: a list
+/// whose elements are lists of records.
+template <typename Fn>
+Status forEachWrappedRecord(ByteSpan file, const Entry& entry, Fn&& fn)
+{
+    const std::optional<List> outer = container::parseList(file, entry);
+    if (!outer) {
+        return Error("record block is not a list");
+    }
+    for (const Entry& wrapper : outer->entries) {
+        const std::optional<List> records = container::parseList(file, wrapper);
+        if (!records) {
+            return Error("record block holds an element that is not a list");
+        }
+        for (const Entry& e : records->entries) {
+            const std::optional<container::Record> record = container::parseRecord(file, e);
+            if (!record) {
+                return Error("record block holds an element that is not a record");
+            }
+            if (Status s = fn(*record); !s) {
+                return s;
+            }
+        }
+    }
+    return Status::success();
+}
+
+/// Do the vertices sit inside the box? The tolerance covers the rounding of
+/// the stored box, not a wrong reading of it.
+bool holds(const Obb& box, const std::vector<Vertex>& vertices)
+{
+    const f32 half[3] = {box.halfSize.x, box.halfSize.y, box.halfSize.z};
+    for (const Vertex& v : vertices) {
+        const f32 dx = v.position.x - box.center.x;
+        const f32 dy = v.position.y - box.center.y;
+        const f32 dz = v.position.z - box.center.z;
+        for (int a = 0; a < 3; ++a) {
+            const f32 distance = dx * box.axes[a].x + dy * box.axes[a].y + dz * box.axes[a].z;
+            if (std::abs(distance) > half[a] * 1.01f + 0.01f) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 Status parseLayout(ByteSpan file, const Entry& entry, VertexLayout& layout)
@@ -345,13 +441,128 @@ Status parseMesh(ByteSpan file, const container::AssetRecord& record, Mesh& mesh
         readObb(file, *bounds, mesh.gameBounds);
     }
     if (const Entry* material = parts->find(meshItem::kMaterial)) {
-        mesh.materialChunk = chunkIn(file, *material);
+        mesh.materialChunk = referenceIn(file, *material).chunk;
     }
     // element 15 is a triangle BVH and record field 50 an array of boxes; both are left unread
 
     // a skinned mesh keeps its vertices in skin space; a mesh tied to a single
     // bone does the same, which only the bone map of the model reveals
     mesh.space = mesh.skinned ? Space::Skin : Space::Game;
+    return Status::success();
+}
+
+/// One bone map of field 35: a counter and that many skin ids.
+Status parseBoneMap(ByteSpan file, const container::Record& record, std::vector<i32>& out)
+{
+    const Entry* ids = record.list.find(boneMapField::kIds);
+    if (!ids) {
+        return Status::success();
+    }
+    if (ids->size() % 4 != 0) {
+        return Error("bone map holds " + std::to_string(ids->size()) + " bytes of skin ids");
+    }
+    const u64 count = ids->size() / 4;
+    if (const Entry* declared = record.list.find(boneMapField::kCount)) {
+        const i32 n = container::readI32(file, *declared);
+        if (n < 0 || static_cast<u64>(n) != count) {
+            return Error("bone map declares " + std::to_string(n) + " skin ids and stores " + std::to_string(count));
+        }
+    }
+
+    ByteReader r = container::readerFor(file, *ids);
+    out.reserve(static_cast<size_t>(count));
+    for (u64 i = 0; i < count; ++i) {
+        out.push_back(r.i32v());
+    }
+    return Status::success();
+}
+
+Status parseModel(const container::Pack& pack, const container::AssetRecord& record, Model& model)
+{
+    const ByteSpan file = pack.bytes();
+    model.chunk = record.chunk;
+    model.name = record.name;
+
+    const List& fields = record.record.list;
+    if (const Entry* scale = fields.find(modelField::kScale); scale && scale->size() >= 12) {
+        model.scale = container::readerFor(file, *scale).vec3();
+    }
+    if (const Entry* bounds = fields.find(modelField::kBounds)) {
+        readObb(file, *bounds, model.bounds);
+    }
+    // the bones themselves are read by loadSkeleton; here only their presence counts
+    if (const Entry* skeleton = fields.find(modelField::kSkeleton)) {
+        model.hasSkeleton = skeleton->size() > 1;
+    }
+
+    std::vector<std::vector<i32>> palettes;
+    if (const Entry* maps = fields.find(modelField::kBoneMaps)) {
+        const Status s = forEachWrappedRecord(file, *maps, [&](const container::Record& map) {
+            palettes.emplace_back();
+            return parseBoneMap(file, map, palettes.back());
+        });
+        if (!s) {
+            return s;
+        }
+    }
+
+    if (const Entry* references = fields.find(modelField::kMeshes)) {
+        const Status s = forEachWrappedRecord(file, *references, [&](const container::Record& reference) {
+            ModelMesh slot;
+            if (const Entry* mesh = reference.list.find(meshRefField::kMesh)) {
+                const Reference named = referenceIn(file, *mesh);
+                slot.chunk = resolveChunk(named.chunk, model.chunk);
+                slot.name = named.name;
+            }
+            if (const Entry* material = reference.list.find(meshRefField::kMaterial)) {
+                slot.materialChunk = resolveChunk(referenceIn(file, *material).chunk, model.chunk);
+            }
+            model.meshes.push_back(std::move(slot));
+            return Status::success();
+        });
+        if (!s) {
+            return s;
+        }
+    }
+
+    if (model.meshes.size() != palettes.size()) {
+        return Error("model names " + std::to_string(model.meshes.size()) + " meshes and carries " +
+                     std::to_string(palettes.size()) + " bone maps");
+    }
+
+    for (size_t i = 0; i < model.meshes.size(); ++i) {
+        ModelMesh& slot = model.meshes[i];
+        slot.skinIds = std::move(palettes[i]);
+        model.skinned = model.skinned || slot.skinIds.size() > 1;
+
+        const container::AssetRecord* target = slot.chunk.empty() ? nullptr : pack.findRecord(slot.chunk);
+        if (!target) {
+            continue; // the mesh belongs to another pack, or the slot names none
+        }
+        if (!flagIs(*target, recordClass::kMesh)) {
+            return Error("mesh reference " + slot.chunk + " points at a " + target->record.flagText() + " record");
+        }
+
+        Mesh mesh;
+        if (Status s = parseMesh(file, *target, mesh); !s) {
+            return Error("malformed mesh " + slot.chunk + ": " + s.error().message);
+        }
+
+        // a palette either has one entry per inverse bind matrix, or one single
+        // entry and no matrices, which is a mesh rigidly tied to one bone
+        const bool rigid = mesh.inverseBind.empty() && slot.skinIds.size() == 1;
+        if (!rigid && slot.skinIds.size() != mesh.inverseBind.size()) {
+            return Error("bone map of " + slot.chunk + " holds " + std::to_string(slot.skinIds.size()) +
+                         " skin ids for " + std::to_string(mesh.inverseBind.size()) + " inverse bind matrices");
+        }
+        mesh.skinIds = slot.skinIds;
+        // such a mesh is stored the way a skinned one is: its vertices sit in
+        // the space of its bone, so the box of the game space misses them
+        if (rigid && !holds(mesh.gameBounds, mesh.vertices)) {
+            mesh.space = Space::Skin;
+        }
+        slot.mesh = std::move(mesh);
+    }
     return Status::success();
 }
 
@@ -437,10 +648,23 @@ const container::AssetRecord* GeometryLoader::find(const std::string& chunk) con
 
 Result<Model> GeometryLoader::loadModel(const std::string& chunk) const
 {
-    if (!find(chunk)) {
+    const container::AssetRecord* record = find(chunk);
+    if (!record) {
         return Error("model chunk not found: " + chunk);
     }
-    return kNotImplemented;
+    if (!flagIs(*record, recordClass::kModel)) {
+        return Error("not a model record: " + chunk + " " + record->record.flagText());
+    }
+
+    Model model;
+    try {
+        if (Status s = parseModel(m_pack, *record, model); !s) {
+            return Error("malformed model " + chunk + ": " + s.error().message);
+        }
+    } catch (const ReadError& e) {
+        return Error("malformed model " + chunk + ": " + e.what());
+    }
+    return model;
 }
 
 Result<Mesh> GeometryLoader::loadMesh(const std::string& chunk) const

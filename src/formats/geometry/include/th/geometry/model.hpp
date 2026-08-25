@@ -2,6 +2,7 @@
 
 #include <th/core/types.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,8 +13,9 @@ namespace th::geometry {
 
 /// Coordinate space of stored vertex data.
 ///  * Game: Y up, +Z forward, right handed (skeletons, animations, static props)
-///  * Skin: the storage space of skinned meshes: Y forward, Z down; bring it
-///          into game space with (x, y, z) -> (x, -z, y)
+///  * Skin: the storage space of skinned meshes and of meshes tied to a single
+///          bone: Y forward, Z down; bring it into game space with
+///          (x, y, z) -> (x, -z, y)
 enum class Space
 {
     Game,
@@ -63,12 +65,6 @@ struct Vertex
     Vec4 tangent;
     u8 boneIndex[4] = {0, 0, 0, 0}; // indices into Mesh::skinIds
     f32 boneWeight[4] = {0, 0, 0, 0};
-};
-
-struct Bounds
-{
-    Vec3 min;
-    Vec3 max;
 };
 
 /// Oriented box, 15 floats in the files: three orthonormal axes, half sizes
@@ -165,15 +161,33 @@ struct Animation
     [[nodiscard]] u32 frameCount() const;
 };
 
-/// Model record: the object that groups meshes, an optional skeleton and LODs.
+/// One mesh slot of a model. The model names the mesh, picks the material for
+/// it and carries its bone palette; the mesh record itself holds no palette.
+struct ModelMesh
+{
+    std::string chunk; // "[]MESH\1" already carries the namespace of the model
+    std::string name;
+    std::string materialChunk; // overrides the material named by the mesh itself
+    /// Bone palette: a vertex bone index selects an entry here, the entry is a
+    /// skeleton skin id. Empty on models without a skeleton, a single entry on
+    /// a mesh rigidly tied to one bone. Held here as well as in `mesh` so that
+    /// a slot naming a mesh of another pack keeps its palette.
+    std::vector<i32> skinIds;
+    /// Empty when the chunk names a mesh that this pack does not hold; such a
+    /// slot is not an error, the mesh lives in a pack loaded separately.
+    std::optional<Mesh> mesh;
+};
+
+/// Model record: the object that groups meshes and, for characters, a skeleton.
 struct Model
 {
     std::string chunk;
     std::string name;
-    bool skinned = false;
-    std::vector<std::string> meshChunks;
-    std::string skeletonChunk; // empty for static props
-    Bounds bounds;
+    bool skinned = false;     // a slot blends its vertices across several bones
+    bool hasSkeleton = false; // the record carries bones; they are read separately
+    Vec3 scale{1.0f, 1.0f, 1.0f};
+    std::vector<ModelMesh> meshes;
+    Obb bounds;
 };
 
 } // namespace th::geometry

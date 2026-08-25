@@ -1,0 +1,332 @@
+#pragma once
+
+#include <th/container/pack.hpp>
+#include <th/core/byte_writer.hpp>
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Synthetic geometry packs for the unit tests. Records are built element by
+// element so that a test can bend one value and leave everything else valid.
+namespace th::test {
+
+/// Position 12 + normal 12 + uv 8 + two bone indices + one weight + tangent 16.
+inline constexpr u32 kSkinnedStride = 51;
+/// The same vertex without the bone columns.
+inline constexpr u32 kRigidStride = 48;
+inline constexpr i32 kVertexCount = 3;
+
+inline Bytes u8Bytes(u8 value)
+{
+    ByteWriter w;
+    w.u8v(value);
+    return w.take();
+}
+
+inline Bytes i32Bytes(i32 value)
+{
+    ByteWriter w;
+    w.i32v(value);
+    return w.take();
+}
+
+inline Bytes i32ArrayBytes(const std::vector<i32>& values)
+{
+    ByteWriter w;
+    for (i32 value : values) {
+        w.i32v(value);
+    }
+    return w.take();
+}
+
+/// Declaration element: usage index, stream, usage, type.
+inline void element(ByteWriter& w, u8 usageIndex, u8 stream, u8 usage, u8 type)
+{
+    w.u8v(usageIndex);
+    w.u8v(stream);
+    w.u8v(usage);
+    w.u8v(type);
+}
+
+inline Bytes declarationBytes(bool skinned)
+{
+    ByteWriter w;
+    element(w, 0, 0, 1, 2); // position
+    element(w, 0, 0, 4, 2); // normal
+    element(w, 0, 0, 5, 1); // uv
+    if (skinned) {
+        element(w, 0, 0, 11, 4); // bone index 0
+        element(w, 1, 0, 11, 4); // bone index 1
+        element(w, 0, 1, 10, 7); // bone weight 0, the second weight is implied
+    }
+    element(w, 0, 0, 9, 3); // tangent
+    return w.take();
+}
+
+inline ListBuilder declarationBlock(i32 stride, bool skinned)
+{
+    const Bytes elements = declarationBytes(skinned);
+    ListBuilder block;
+    block.add(20, u8Bytes(1));
+    block.add(21, i32Bytes(stride));
+    block.add(22, i32Bytes(static_cast<i32>(elements.size() / 4)));
+    block.add(23, elements);
+    return block;
+}
+
+/// Vertices in declaration order; values differ per vertex so a wrong offset
+/// cannot pass unnoticed.
+inline Bytes vertexBytes(i32 count, bool skinned)
+{
+    ByteWriter w;
+    for (i32 i = 0; i < count; ++i) {
+        const f32 f = static_cast<f32>(i);
+        w.f32v(f);
+        w.f32v(f + 0.5f);
+        w.f32v(f + 1.0f); // position
+        w.f32v(0);
+        w.f32v(1);
+        w.f32v(0); // normal
+        w.f32v(f * 0.25f);
+        w.f32v(0.5f); // uv
+        if (skinned) {
+            w.u8v(static_cast<u8>(1 + i)); // bone index 0
+            w.u8v(static_cast<u8>(4 + i)); // bone index 1
+            w.u8v(64);                     // bone weight 0
+        }
+        w.f32v(1);
+        w.f32v(0);
+        w.f32v(0);
+        w.f32v(-1); // tangent
+    }
+    return w.take();
+}
+
+inline ListBuilder vertexBlock(i32 declaredCount, i32 storedCount, i32 stride, bool skinned)
+{
+    ListBuilder block;
+    block.addList(20, declarationBlock(stride, skinned));
+    block.add(21, i32Bytes(declaredCount));
+    block.add(22, vertexBytes(storedCount, skinned));
+    return block;
+}
+
+inline ListBuilder indexBlock(u8 primitive, const std::vector<u16>& indices)
+{
+    ByteWriter data;
+    for (u16 index : indices) {
+        data.u16v(index);
+    }
+    ListBuilder block;
+    block.add(20, u8Bytes(primitive));
+    block.add(21, i32Bytes(static_cast<i32>(indices.size())));
+    block.add(22, data.buffer());
+    return block;
+}
+
+/// Element 13 with the inverse bind matrices only, the shape a skinned mesh has.
+inline ListBuilder skinBlock(i32 matrices)
+{
+    ByteWriter data;
+    for (i32 i = 0; i < matrices; ++i) {
+        for (int row = 0; row < 4; ++row) {
+            for (int col = 0; col < 4; ++col) {
+                data.f32v(row == col ? 1.0f : static_cast<f32>(i));
+            }
+        }
+    }
+    ListBuilder inner;
+    inner.add(21, i32Bytes(matrices));
+    inner.add(22, data.buffer());
+
+    ListBuilder block;
+    block.addList(24, inner);
+    return block;
+}
+
+/// Axis aligned box of half sizes (2, 3, 4) around the given centre.
+inline Bytes obbBytes(f32 centerX, f32 centerY, f32 centerZ)
+{
+    ByteWriter w;
+    w.f32v(1);
+    w.f32v(0);
+    w.f32v(0);
+    w.f32v(0);
+    w.f32v(1);
+    w.f32v(0);
+    w.f32v(0);
+    w.f32v(0);
+    w.f32v(1); // axes
+    w.f32v(2);
+    w.f32v(3);
+    w.f32v(4); // half sizes
+    w.f32v(centerX);
+    w.f32v(centerY);
+    w.f32v(centerZ); // centre
+    return w.take();
+}
+
+inline ListBuilder referenceBlock(std::string_view chunk, std::string_view name)
+{
+    ListBuilder block;
+    block.add(20, chunk);
+    block.add(21, name);
+    return block;
+}
+
+/// Wrapped record block: a list whose element 1 holds the records, the shape
+/// fields 30 and 35 of a model use.
+inline ListBuilder wrappedRecords(const std::vector<Bytes>& records)
+{
+    ListBuilder inner;
+    for (size_t i = 0; i < records.size(); ++i) {
+        inner.add(static_cast<u32>(i), records[i]);
+    }
+    ListBuilder outer;
+    outer.addList(1, inner);
+    return outer;
+}
+
+inline Bytes recordBytes(const std::array<u8, 4>& flag, const ListBuilder& fields)
+{
+    ByteWriter w;
+    w.bytes(flag.data(), flag.size());
+    w.bytes(fields.build());
+    return w.take();
+}
+
+struct MeshOptions
+{
+    std::string chunk = "[TEST]MESH\\1";
+    std::string name = "Synthetic";
+    bool skinned = true;
+    i32 matrices = 2; // element 13 is left out when this is zero
+    i32 declaredVertices = kVertexCount;
+    i32 storedVertices = kVertexCount;
+    i32 stride = static_cast<i32>(kSkinnedStride);
+    u8 primitive = 1;
+    std::vector<u16> indices{0, 1, 2};
+    f32 boundsCenter[3] = {10.0f, 11.0f, 12.0f};
+    f32 gameBoundsCenter[3] = {20.0f, 21.0f, 22.0f};
+};
+
+inline Bytes meshRecord(const MeshOptions& options)
+{
+    ListBuilder geometry;
+    geometry.addList(10, indexBlock(options.primitive, options.indices));
+    geometry.addList(11,
+                     vertexBlock(options.declaredVertices, options.storedVertices, options.stride, options.skinned));
+    if (options.matrices > 0) {
+        geometry.addList(13, skinBlock(options.matrices));
+    }
+    geometry.add(14, obbBytes(options.boundsCenter[0], options.boundsCenter[1], options.boundsCenter[2]));
+    geometry.add(16, obbBytes(options.gameBoundsCenter[0], options.gameBoundsCenter[1], options.gameBoundsCenter[2]));
+    geometry.addList(18, referenceBlock("[TEST]MAT\\0", "Stone"));
+
+    ListBuilder record;
+    record.add(20, options.chunk);
+    record.add(21, options.name);
+    record.add(19, i32Bytes(-1));
+    record.addList(1, geometry);
+    return recordBytes({53, 0, 65, 0}, record);
+}
+
+/// One mesh slot of a synthetic model: the reference of field 30 and the bone
+/// map of field 35 that belongs to it.
+struct MeshSlot
+{
+    std::string chunk = "[]MESH\\1";
+    std::string name = "Slot";
+    std::string materialChunk = "[]MAT\\0";
+    std::vector<i32> skinIds;
+};
+
+struct ModelOptions
+{
+    std::string chunk = "[TEST]OBJ\\0";
+    std::string name = "Synthetic Model";
+    std::vector<MeshSlot> slots;
+    i32 bones = 0;            // zero leaves field 33 empty: a model without a skeleton
+    bool dropLastMap = false; // one bone map short, which no model of the game is
+};
+
+inline Bytes modelRecord(const ModelOptions& options)
+{
+    std::vector<Bytes> references;
+    std::vector<Bytes> maps;
+    for (const MeshSlot& slot : options.slots) {
+        ListBuilder reference;
+        reference.addList(31, referenceBlock(slot.chunk, slot.name));
+        reference.addList(33, referenceBlock(slot.materialChunk, "Material"));
+        references.push_back(recordBytes({103, 0, 65, 0}, reference));
+
+        ListBuilder map;
+        if (!slot.skinIds.empty()) {
+            map.add(22, i32Bytes(static_cast<i32>(slot.skinIds.size())));
+            map.add(23, i32ArrayBytes(slot.skinIds));
+        }
+        maps.push_back(recordBytes({160, 0, 65, 0}, map));
+    }
+    if (options.dropLastMap && !maps.empty()) {
+        maps.pop_back();
+    }
+
+    ListBuilder record;
+    record.add(20, options.chunk);
+    record.add(21, options.name);
+    record.add(19, i32Bytes(-1));
+    record.addList(30, wrappedRecords(references));
+
+    ByteWriter scale;
+    scale.f32v(2);
+    scale.f32v(3);
+    scale.f32v(4);
+    record.add(32, scale.buffer());
+
+    if (options.bones == 0) {
+        record.add(33, u8Bytes(0)); // the empty list a model without a skeleton carries
+    } else {
+        ByteWriter bones;
+        for (i32 i = 0; i < options.bones * 144; ++i) {
+            bones.u8v(0);
+        }
+        ListBuilder skeleton;
+        skeleton.add(20, i32Bytes(0));
+        skeleton.add(21, i32Bytes(options.bones));
+        skeleton.add(22, bones.buffer());
+        record.addList(33, skeleton);
+    }
+
+    record.add(34, obbBytes(1.0f, 2.0f, 3.0f));
+    record.addList(35, wrappedRecords(maps));
+    return recordBytes({75, 0, 65, 0}, record);
+}
+
+inline Bytes packOf(const std::vector<Bytes>& records, std::string_view title)
+{
+    ListBuilder list;
+    for (size_t i = 0; i < records.size(); ++i) {
+        list.add(static_cast<u32>(i), records[i]);
+    }
+
+    ListBuilder item26;
+    item26.addList(1, list);
+
+    ListBuilder top;
+    top.addList(container::packItem::kRecords, item26);
+
+    ByteWriter w;
+    w.fixedString("RPK", 4);
+    w.u16v(6);
+    w.u16v(70);
+    w.u32v(1);
+    w.u32v(0);
+    w.fixedString(title, container::PackHeader::kTitleSize);
+    w.bytes(top.build());
+    return w.take();
+}
+
+} // namespace th::test
