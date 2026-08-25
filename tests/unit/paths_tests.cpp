@@ -49,3 +49,29 @@ TEST_CASE("ContentRoot scans a game folder with a non-ASCII name", "[paths]")
 
     std::filesystem::remove_all(root);
 }
+
+TEST_CASE("ContentRoot marks files under Expansion/ and leaves the rest alone", "[paths]")
+{
+    const std::filesystem::path root = makeTempDir("th_expansion_flag");
+    std::filesystem::create_directories(root / "Resources");
+    std::filesystem::create_directories(root / "Maps");
+    std::filesystem::create_directories(root / "Expansion" / "Resources");
+    {
+        std::ofstream base(root / "Resources" / "Character Beetle.prp", std::ios::binary);
+        base << "x";
+        std::ofstream expansion(root / "Expansion" / "Resources" / "Exp - Character Reaper.prp", std::ios::binary);
+        expansion << "x";
+    }
+
+    const th::ContentRoot contentRoot(root);
+    REQUIRE(contentRoot.valid());
+
+    const std::vector<th::ContentFile> files = contentRoot.scan();
+    REQUIRE(files.size() == 2);
+    for (const th::ContentFile& file : files) {
+        const bool expectedExpansion = th::file::toUtf8(file.relative).starts_with("Expansion/");
+        REQUIRE(file.expansion == expectedExpansion);
+    }
+
+    std::filesystem::remove_all(root);
+}

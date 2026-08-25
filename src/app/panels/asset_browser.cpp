@@ -4,6 +4,8 @@
 
 #include <th/core/strings.hpp>
 
+#include <QComboBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -85,6 +87,11 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     m_search->setPlaceholderText(QStringLiteral("Search assets (name or chunk)..."));
     m_search->setClearButtonEnabled(true);
 
+    m_expansionFilter = new QComboBox;
+    m_expansionFilter->addItem(QStringLiteral("All"), static_cast<int>(ExpansionFilter::Any));
+    m_expansionFilter->addItem(QStringLiteral("Base game"), static_cast<int>(ExpansionFilter::BaseGame));
+    m_expansionFilter->addItem(QStringLiteral("Expansion"), static_cast<int>(ExpansionFilter::Expansion));
+
     m_view = new QTableView;
     m_view->setModel(m_model);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -102,24 +109,36 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     m_count = new QLabel;
     m_count->setObjectName(QStringLiteral("hint"));
 
+    auto* searchRow = new QHBoxLayout;
+    searchRow->addWidget(m_search, 1);
+    searchRow->addWidget(m_expansionFilter);
+
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(4, 4, 4, 4);
-    layout->addWidget(m_search);
+    layout->addLayout(searchRow);
     layout->addWidget(m_view, 1);
     layout->addWidget(m_count);
 
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString&) { refresh(); });
+    connect(m_expansionFilter, &QComboBox::currentIndexChanged, this, [this](int index) {
+        m_expansion = static_cast<ExpansionFilter>(m_expansionFilter->itemData(index).toInt());
+        refresh();
+    });
     connect(m_view->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& current, const QModelIndex&) { m_context.select(m_model->at(current.row())); });
     connect(&m_context, &AppContext::catalogReady, this, &AssetBrowser::refresh);
     connect(&m_context, &AppContext::projectClosed, this, [this]() { m_model->setEntries({}); });
 }
 
-void AssetBrowser::setFilter(const std::filesystem::path& file, project::AssetKind kind, bool anyKind)
+void AssetBrowser::setFilter(const std::filesystem::path& file, project::AssetKind kind, bool anyKind,
+                             ExpansionFilter expansion)
 {
     m_fileFilter = file;
     m_kind = kind;
     m_anyKind = anyKind;
+    m_expansion = expansion;
+    const QSignalBlocker blocker(m_expansionFilter);
+    m_expansionFilter->setCurrentIndex(m_expansionFilter->findData(static_cast<int>(expansion)));
     refresh();
 }
 
@@ -138,6 +157,12 @@ void AssetBrowser::refresh()
             continue;
         }
         if (!m_fileFilter.empty() && a.file != m_fileFilter) {
+            continue;
+        }
+        if (m_expansion == ExpansionFilter::BaseGame && a.expansion) {
+            continue;
+        }
+        if (m_expansion == ExpansionFilter::Expansion && !a.expansion) {
             continue;
         }
         if (!needle.empty() && str::toLower(a.name).find(needle) == std::string::npos &&

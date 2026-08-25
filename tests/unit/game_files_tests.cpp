@@ -3,6 +3,7 @@
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
+#include <th/core/strings.hpp>
 #include <th/map/map.hpp>
 #include <th/project/catalog.hpp>
 
@@ -147,4 +148,40 @@ TEST_CASE("the catalog lists the namespace records of the installation", "[game]
     CHECK(beetle.front()->name == "Fire Beetle");
     CHECK(beetle.front()->globalId == ((29u << 22) | 0u));
     CHECK(beetle.front()->packId == 29);
+}
+
+TEST_CASE("the catalog marks the content of the expansion pack", "[game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const ContentRoot content(root);
+    size_t expansionFiles = 0;
+    for (const ContentFile& f : content.scan()) {
+        if (f.expansion) {
+            ++expansionFiles;
+        }
+    }
+    CHECK(expansionFiles == 19);
+
+    Result<project::Catalog> catalog = project::Catalog::build(content);
+    REQUIRE(catalog);
+
+    size_t expansionAssets = 0;
+    size_t expansionPacks = 0;
+    for (const project::AssetEntry& a : catalog->assets()) {
+        if (a.expansion) {
+            ++expansionAssets;
+        }
+    }
+    for (const project::PackSummary& p : catalog->packs()) {
+        std::error_code ec;
+        const std::filesystem::path relative = std::filesystem::relative(p.file, root, ec);
+        if (!ec && !relative.empty() && str::iequals(relative.begin()->string(), "Expansion")) {
+            ++expansionPacks;
+        }
+    }
+    CHECK(expansionAssets == 1585);
+    CHECK(expansionPacks == 8);
 }
