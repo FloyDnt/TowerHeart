@@ -97,7 +97,12 @@ struct Mesh
     Obb gameBounds;                // the same box in game space
 };
 
-/// 144 byte bone record.
+/// 144 byte bone record. The matrix is the local rest transform: its upper
+/// 3x3 equals the rotation of the quaternion (row-vector form) and its last
+/// row is the translation, except on 14 bones of the game whose quaternion is
+/// not unit; there scale is baked into the matrix and the matrix is the
+/// authoritative value. The world transform of a bone is
+/// localRest * world(parent), row vectors.
 struct Bone
 {
     std::string name; // char[32]
@@ -105,16 +110,15 @@ struct Bone
     Quat rotation;    // same rest transform split into rotation ...
     Vec3 translation; // ... and translation
     i32 skinId = -1;  // index used by mesh bone maps, -1 for helper bones
-    i32 parent = -1;
+    i32 parent = -1;  // always smaller than the own index; a skeleton may hold several roots
     i32 nextSibling = -1;
     i32 firstChild = -1;
-    i32 flags = 0;
 };
 
+/// The bones of one model. A skeleton is embedded in its model record and has
+/// no chunk of its own.
 struct Skeleton
 {
-    std::string chunk;
-    std::string name;
     std::vector<Bone> bones; // parents always precede their children
 
     [[nodiscard]] int findBone(const std::string& boneName) const;
@@ -183,11 +187,13 @@ struct Model
 {
     std::string chunk;
     std::string name;
-    bool skinned = false;     // a slot blends its vertices across several bones
-    bool hasSkeleton = false; // the record carries bones; they are read separately
+    bool skinned = false; // a slot blends its vertices across several bones
     Vec3 scale{1.0f, 1.0f, 1.0f};
     std::vector<ModelMesh> meshes;
+    std::optional<Skeleton> skeleton;
     Obb bounds;
+
+    [[nodiscard]] bool hasSkeleton() const { return skeleton.has_value(); }
 };
 
 } // namespace th::geometry

@@ -71,7 +71,7 @@ ModelOptions twoMeshModel()
 
     ModelOptions model;
     model.slots = {skinned, rigid};
-    model.bones = 4;
+    model.bones = test::boneChain(4);
     return model;
 }
 
@@ -97,7 +97,7 @@ TEST_CASE("GeometryLoader wires a synthetic model to its meshes", "[geometry]")
 
     CHECK(model.chunk == "[TEST]OBJ\\0");
     CHECK(model.name == "Synthetic Model");
-    CHECK(model.hasSkeleton);
+    CHECK(model.hasSkeleton());
     CHECK(model.skinned); // one slot addresses more than one bone
     CHECK(model.scale.x == Approx(2.0f));
     CHECK(model.scale.z == Approx(4.0f));
@@ -149,11 +149,11 @@ TEST_CASE("GeometryLoader keeps a rigid mesh in game space when the boxes agree"
 {
     ModelOptions options = twoMeshModel();
     options.slots[1].chunk = "[]MESH\\3";
-    options.bones = 0;
+    options.bones.clear();
 
     Result<geometry::Model> result = load(options);
     REQUIRE(result);
-    CHECK_FALSE(result->hasSkeleton);
+    CHECK_FALSE(result->hasSkeleton());
     REQUIRE(result->meshes.size() == 2);
     REQUIRE(result->meshes[1].mesh);
     CHECK(result->meshes[1].mesh->space == geometry::Space::Game);
@@ -265,7 +265,7 @@ TEST_CASE("every model of the installation parses", "[geometry][game]")
             const geometry::Model& model = *result;
 
             ++models;
-            withSkeleton += model.hasSkeleton ? 1 : 0;
+            withSkeleton += model.hasSkeleton() ? 1 : 0;
             skinnedModels += model.skinned ? 1 : 0;
             slots += model.meshes.size();
 

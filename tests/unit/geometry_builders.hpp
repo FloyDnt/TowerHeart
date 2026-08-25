@@ -234,6 +234,64 @@ inline Bytes meshRecord(const MeshOptions& options)
     return recordBytes({53, 0, 65, 0}, record);
 }
 
+/// One bone of a synthetic skeleton. The matrix is the identity rotation with
+/// the translation in the last row, the way the files compose it.
+struct BoneSpec
+{
+    std::string name = "Bone";
+    f32 translation[3] = {0, 0, 0};
+    i32 skinId = -1;
+    i32 parent = -1;
+    i32 sibling = -1;
+    i32 child = -1;
+    i32 tail = 0; // the fifth i32, always zero in the files
+};
+
+inline Bytes boneBytes(const BoneSpec& bone)
+{
+    ByteWriter w;
+    w.fixedString(bone.name, 32);
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            if (row == 3 && col < 3) {
+                w.f32v(bone.translation[col]);
+            } else {
+                w.f32v(row == col ? 1.0f : 0.0f);
+            }
+        }
+    }
+    w.f32v(0);
+    w.f32v(0);
+    w.f32v(0);
+    w.f32v(1); // identity quaternion
+    w.f32v(bone.translation[0]);
+    w.f32v(bone.translation[1]);
+    w.f32v(bone.translation[2]);
+    w.i32v(bone.skinId);
+    w.i32v(bone.parent);
+    w.i32v(bone.sibling);
+    w.i32v(bone.child);
+    w.i32v(bone.tail);
+    return w.take();
+}
+
+/// A chain of `count` bones: each one hangs off the previous, skin ids 0..n-1.
+inline std::vector<BoneSpec> boneChain(i32 count)
+{
+    std::vector<BoneSpec> bones;
+    for (i32 i = 0; i < count; ++i) {
+        BoneSpec bone;
+        bone.name = "Bone" + std::to_string(i);
+        bone.translation[0] = static_cast<f32>(i);
+        bone.translation[1] = static_cast<f32>(i) + 0.5f;
+        bone.skinId = i;
+        bone.parent = i - 1;
+        bone.child = i + 1 < count ? i + 1 : -1;
+        bones.push_back(bone);
+    }
+    return bones;
+}
+
 /// One mesh slot of a synthetic model: the reference of field 30 and the bone
 /// map of field 35 that belongs to it.
 struct MeshSlot
@@ -249,8 +307,10 @@ struct ModelOptions
     std::string chunk = "[TEST]OBJ\\0";
     std::string name = "Synthetic Model";
     std::vector<MeshSlot> slots;
-    i32 bones = 0;            // zero leaves field 33 empty: a model without a skeleton
-    bool dropLastMap = false; // one bone map short, which no model of the game is
+    std::vector<BoneSpec> bones; // empty leaves field 33 empty: a model without a skeleton
+    i32 declaredBones = -1;      // -1 declares the true count; anything else lies
+    i32 bonePadding = 0;         // extra bytes after the bones, breaking the 144 byte grid
+    bool dropLastMap = false;    // one bone map short, which no model of the game is
 };
 
 inline Bytes modelRecord(const ModelOptions& options)
@@ -286,16 +346,21 @@ inline Bytes modelRecord(const ModelOptions& options)
     scale.f32v(4);
     record.add(32, scale.buffer());
 
-    if (options.bones == 0) {
+    if (options.bones.empty()) {
         record.add(33, u8Bytes(0)); // the empty list a model without a skeleton carries
     } else {
         ByteWriter bones;
-        for (i32 i = 0; i < options.bones * 144; ++i) {
+        for (const BoneSpec& bone : options.bones) {
+            bones.bytes(boneBytes(bone));
+        }
+        for (i32 i = 0; i < options.bonePadding; ++i) {
             bones.u8v(0);
         }
+        const i32 declared =
+            options.declaredBones >= 0 ? options.declaredBones : static_cast<i32>(options.bones.size());
         ListBuilder skeleton;
         skeleton.add(20, i32Bytes(0));
-        skeleton.add(21, i32Bytes(options.bones));
+        skeleton.add(21, i32Bytes(declared));
         skeleton.add(22, bones.buffer());
         record.addList(33, skeleton);
     }

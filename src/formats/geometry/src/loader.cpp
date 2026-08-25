@@ -35,10 +35,16 @@ inline constexpr u32 kMaterial = 18;
 namespace modelField {
 inline constexpr u32 kMeshes = 30; // wrapped (103,0,65,0) references
 inline constexpr u32 kScale = 32;
-inline constexpr u32 kSkeleton = 33; // bones, read by loadSkeleton
+inline constexpr u32 kSkeleton = 33; // { 20: i32 0, 21: bone count, 22: bones }
 inline constexpr u32 kBounds = 34;
 inline constexpr u32 kBoneMaps = 35; // wrapped (160,0,65,0) records, one per reference
 } // namespace modelField
+
+/// Sub fields of the skeleton block of field 33.
+namespace skeletonField {
+inline constexpr u32 kCount = 21;
+inline constexpr u32 kBones = 22;
+} // namespace skeletonField
 
 /// Fields of one mesh reference of field 30.
 namespace meshRefField {
@@ -56,6 +62,8 @@ inline constexpr u32 kIds = 23;
 constexpr u8 kTriangleList = 1; // the only primitive type the files use
 constexpr u64 kObbSize = 60;
 constexpr u64 kMatrixSize = 64;
+constexpr u64 kBoneSize = 144;
+constexpr u64 kBoneNameSize = 32;
 
 /// Byte size of a declaration element type; 0 for a type the files never use.
 u32 elementSize(u8 type)
@@ -477,6 +485,59 @@ Status parseBoneMap(ByteSpan file, const container::Record& record, std::vector<
     return Status::success();
 }
 
+/// Field 33 of a model: a counter and the bones, 144 bytes each. A model
+/// without a skeleton stores an empty list there.
+Status parseSkeleton(ByteSpan file, const Entry& entry, Skeleton& skeleton)
+{
+    const std::optional<List> list = container::parseList(file, entry);
+    if (!list) {
+        return Error("skeleton block is not a list");
+    }
+    const Entry* count = list->find(skeletonField::kCount);
+    const Entry* bones = list->find(skeletonField::kBones);
+    if (!count || !bones) {
+        return Error("skeleton block is incomplete");
+    }
+    if (bones->size() % kBoneSize != 0) {
+        return Error("bone blob holds " + std::to_string(bones->size()) + " bytes, not a whole number of bones");
+    }
+    const i32 declared = container::readI32(file, *count);
+    const i32 boneCount = static_cast<i32>(bones->size() / kBoneSize);
+    if (declared != boneCount) {
+        return Error("skeleton declares " + std::to_string(declared) + " bones and stores " +
+                     std::to_string(boneCount));
+    }
+
+    ByteReader r = container::readerFor(file, *bones);
+    skeleton.bones.reserve(static_cast<size_t>(boneCount));
+    for (i32 i = 0; i < boneCount; ++i) {
+        Bone bone;
+        bone.name = r.fixedString(kBoneNameSize);
+        bone.localRest = r.mat4();
+        bone.rotation = r.quat();
+        bone.translation = r.vec3();
+        bone.skinId = r.i32v();
+        bone.parent = r.i32v();
+        bone.nextSibling = r.i32v();
+        bone.firstChild = r.i32v();
+        const i32 tail = r.i32v();
+
+        // parents precede their children, so one pass builds world transforms
+        if (bone.parent < -1 || bone.parent >= i) {
+            return Error("bone " + std::to_string(i) + " names bone " + std::to_string(bone.parent) + " as its parent");
+        }
+        if (bone.nextSibling < -1 || bone.nextSibling >= boneCount || bone.firstChild < -1 ||
+            bone.firstChild >= boneCount) {
+            return Error("bone " + std::to_string(i) + " links outside of the skeleton");
+        }
+        if (tail != 0) {
+            return Error("bone " + std::to_string(i) + " ends in " + std::to_string(tail) + " instead of 0");
+        }
+        skeleton.bones.push_back(std::move(bone));
+    }
+    return Status::success();
+}
+
 Status parseModel(const container::Pack& pack, const container::AssetRecord& record, Model& model)
 {
     const ByteSpan file = pack.bytes();
@@ -490,9 +551,13 @@ Status parseModel(const container::Pack& pack, const container::AssetRecord& rec
     if (const Entry* bounds = fields.find(modelField::kBounds)) {
         readObb(file, *bounds, model.bounds);
     }
-    // the bones themselves are read by loadSkeleton; here only their presence counts
-    if (const Entry* skeleton = fields.find(modelField::kSkeleton)) {
-        model.hasSkeleton = skeleton->size() > 1;
+    // a model without bones stores the one byte empty list in field 33
+    if (const Entry* skeleton = fields.find(modelField::kSkeleton); skeleton && skeleton->size() > 1) {
+        Skeleton bones;
+        if (Status s = parseSkeleton(file, *skeleton, bones); !s) {
+            return s;
+        }
+        model.skeleton = std::move(bones);
     }
 
     std::vector<std::vector<i32>> palettes;
@@ -690,10 +755,27 @@ Result<Mesh> GeometryLoader::loadMesh(const std::string& chunk) const
 
 Result<Skeleton> GeometryLoader::loadSkeleton(const std::string& modelChunk) const
 {
-    if (!find(modelChunk)) {
+    const container::AssetRecord* record = find(modelChunk);
+    if (!record) {
         return Error("model chunk not found: " + modelChunk);
     }
-    return kNotImplemented;
+    if (!flagIs(*record, recordClass::kModel)) {
+        return Error("not a model record: " + modelChunk + " " + record->record.flagText());
+    }
+
+    const Entry* entry = record->record.list.find(modelField::kSkeleton);
+    if (!entry || entry->size() <= 1) {
+        return Error("model has no skeleton: " + modelChunk);
+    }
+    Skeleton skeleton;
+    try {
+        if (Status s = parseSkeleton(m_pack.bytes(), *entry, skeleton); !s) {
+            return Error("malformed skeleton of " + modelChunk + ": " + s.error().message);
+        }
+    } catch (const ReadError& e) {
+        return Error("malformed skeleton of " + modelChunk + ": " + e.what());
+    }
+    return skeleton;
 }
 
 Result<Animation> GeometryLoader::loadAnimation(const std::string& chunk) const
