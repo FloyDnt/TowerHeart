@@ -211,6 +211,8 @@ struct MeshOptions
     std::vector<u16> indices{0, 1, 2};
     f32 boundsCenter[3] = {10.0f, 11.0f, 12.0f};
     f32 gameBoundsCenter[3] = {20.0f, 21.0f, 22.0f};
+    bool hasMaterial = true; // element 18 is left out when this is false
+    std::string materialChunk = "[TEST]MAT\\0";
 };
 
 inline Bytes meshRecord(const MeshOptions& options)
@@ -224,7 +226,9 @@ inline Bytes meshRecord(const MeshOptions& options)
     }
     geometry.add(14, obbBytes(options.boundsCenter[0], options.boundsCenter[1], options.boundsCenter[2]));
     geometry.add(16, obbBytes(options.gameBoundsCenter[0], options.gameBoundsCenter[1], options.gameBoundsCenter[2]));
-    geometry.addList(18, referenceBlock("[TEST]MAT\\0", "Stone"));
+    if (options.hasMaterial) {
+        geometry.addList(18, referenceBlock(options.materialChunk, "Stone"));
+    }
 
     ListBuilder record;
     record.add(20, options.chunk);

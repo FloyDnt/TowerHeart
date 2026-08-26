@@ -146,6 +146,28 @@ TEST_CASE("GeometryLoader rejects broken meshes without crashing", "[geometry]")
     }
 }
 
+TEST_CASE("GeometryLoader reads a mesh without a material", "[geometry]")
+{
+    MeshOptions options;
+    options.hasMaterial = false;
+    Result<container::Pack> pack = container::Pack::fromMemory(packWith(test::meshRecord(options)));
+    REQUIRE(pack);
+    Result<geometry::Mesh> result = geometry::GeometryLoader(*pack).loadMesh("[TEST]MESH\\1");
+    REQUIRE(result);
+    CHECK(result->materialChunk.empty());
+}
+
+TEST_CASE("GeometryLoader substitutes the mesh namespace into its own material reference", "[geometry]")
+{
+    MeshOptions options;
+    options.materialChunk = "[]MAT\\0"; // borrows the namespace of the mesh itself, not of a model
+    Result<container::Pack> pack = container::Pack::fromMemory(packWith(test::meshRecord(options)));
+    REQUIRE(pack);
+    Result<geometry::Mesh> result = geometry::GeometryLoader(*pack).loadMesh("[TEST]MESH\\1");
+    REQUIRE(result);
+    CHECK(result->materialChunk == "[TEST]MAT\\0");
+}
+
 TEST_CASE("GeometryLoader reports a chunk that is not a mesh", "[geometry]")
 {
     Result<container::Pack> pack = container::Pack::fromMemory(packWith(test::meshRecord(MeshOptions{})));
