@@ -307,10 +307,11 @@ struct ModelOptions
     std::string chunk = "[TEST]OBJ\\0";
     std::string name = "Synthetic Model";
     std::vector<MeshSlot> slots;
-    std::vector<BoneSpec> bones; // empty leaves field 33 empty: a model without a skeleton
-    i32 declaredBones = -1;      // -1 declares the true count; anything else lies
-    i32 bonePadding = 0;         // extra bytes after the bones, breaking the 144 byte grid
-    bool dropLastMap = false;    // one bone map short, which no model of the game is
+    std::vector<BoneSpec> bones;              // empty leaves field 33 empty: a model without a skeleton
+    i32 declaredBones = -1;                   // -1 declares the true count; anything else lies
+    i32 bonePadding = 0;                      // extra bytes after the bones, breaking the 144 byte grid
+    bool dropLastMap = false;                 // one bone map short, which no model of the game is
+    std::vector<std::string> animationChunks; // field 36 references
 };
 
 inline Bytes modelRecord(const ModelOptions& options)
@@ -367,7 +368,167 @@ inline Bytes modelRecord(const ModelOptions& options)
 
     record.add(34, obbBytes(1.0f, 2.0f, 3.0f));
     record.addList(35, wrappedRecords(maps));
+
+    if (!options.animationChunks.empty()) {
+        ListBuilder clips;
+        for (const std::string& chunk : options.animationChunks) {
+            clips.add(20, chunk);
+            clips.add(21, std::string_view{"Clip"});
+        }
+        record.addList(36, clips);
+    }
     return recordBytes({75, 0, 65, 0}, record);
+}
+
+/// One rotation frame of a synthetic track: the packed i16 triple and the
+/// sign the restored w component is meant to carry.
+struct RotationFrame
+{
+    i16 x = 0;
+    i16 y = 0;
+    i16 z = 0;
+    bool negativeW = false;
+};
+
+struct PositionSpec
+{
+    u32 timeUs = 0;
+    f32 x = 0;
+    f32 y = 0;
+    f32 z = 0;
+};
+
+struct TrackOptions
+{
+    std::string bone = "Bone0";
+    u64 durationUs = 800000;
+    f32 framesPerUs = 1.5e-5f;
+    bool dropScale = false; // empty scale blocks, the shape of the degenerate single frame tracks
+    std::vector<PositionSpec> positions;
+    i32 declaredPositions = -1; // -1 declares the true count; anything else lies
+    std::vector<RotationFrame> rotations;
+    i32 declaredRotations = -1;
+    i32 rotationPadding = 0; // extra bytes after the frames, off the six byte grid
+    i32 signBytes = -1;      // -1 stores ceil(frames / 8) bytes
+};
+
+/// The {20: f32} block that carries the frame scale of a track.
+inline ListBuilder scaleBlock(f32 framesPerUs)
+{
+    ByteWriter value;
+    value.f32v(framesPerUs);
+    ListBuilder block;
+    block.add(20, value.buffer());
+    return block;
+}
+
+inline Bytes trackRecord(const TrackOptions& options)
+{
+    ListBuilder record;
+    record.add(20, options.bone);
+    ByteWriter duration;
+    duration.u64v(options.durationUs);
+    record.add(21, duration.buffer());
+    if (options.dropScale) {
+        record.addList(22, ListBuilder());
+        record.addList(23, ListBuilder());
+    } else {
+        record.addList(22, scaleBlock(options.framesPerUs));
+        record.addList(23, scaleBlock(options.framesPerUs));
+    }
+
+    ListBuilder positions;
+    if (!options.dropScale) {
+        ByteWriter value;
+        value.f32v(options.framesPerUs);
+        positions.add(20, value.buffer());
+    }
+    if (!options.positions.empty() || options.declaredPositions >= 0) {
+        const i32 declared =
+            options.declaredPositions >= 0 ? options.declaredPositions : static_cast<i32>(options.positions.size());
+        positions.add(21, i32Bytes(declared));
+        ByteWriter keys;
+        for (const PositionSpec& key : options.positions) {
+            keys.u32v(key.timeUs);
+            keys.f32v(key.x);
+            keys.f32v(key.y);
+            keys.f32v(key.z);
+        }
+        positions.add(22, keys.buffer());
+    }
+    record.addList(24, positions);
+
+    ListBuilder rotations;
+    if (!options.dropScale) {
+        ByteWriter value;
+        value.f32v(options.framesPerUs);
+        rotations.add(20, value.buffer());
+    }
+    if (!options.rotations.empty() || options.declaredRotations >= 0) {
+        const i32 declared =
+            options.declaredRotations >= 0 ? options.declaredRotations : static_cast<i32>(options.rotations.size());
+        ByteWriter data;
+        Bytes signs((options.rotations.size() + 7) / 8, 0);
+        for (size_t i = 0; i < options.rotations.size(); ++i) {
+            const RotationFrame& frame = options.rotations[i];
+            data.i16v(frame.x);
+            data.i16v(frame.y);
+            data.i16v(frame.z);
+            if (frame.negativeW) {
+                // LSB first, the order the files use
+                signs[i >> 3] = static_cast<u8>(signs[i >> 3] | (1u << (i & 7)));
+            }
+        }
+        for (i32 i = 0; i < options.rotationPadding; ++i) {
+            data.u8v(0);
+        }
+        if (options.signBytes >= 0) {
+            signs.resize(static_cast<size_t>(options.signBytes), 0);
+        }
+        ListBuilder frames;
+        frames.add(22, i32Bytes(declared));
+        frames.add(23, data.buffer());
+        frames.add(24, signs);
+        rotations.addList(21, frames);
+    }
+    record.addList(25, rotations);
+    return recordBytes({7, 0, 65, 0}, record);
+}
+
+struct AnimationOptions
+{
+    std::string chunk = "[TEST]ANIM\\1";
+    std::string name = "Synthetic Clip";
+    u64 durationUs = 800000;
+    bool hasFps = true; // 96 records of the game store no fps field
+    f32 fps = 15.0f;
+    std::vector<TrackOptions> tracks;
+};
+
+inline Bytes animationRecord(const AnimationOptions& options)
+{
+    std::vector<Bytes> tracks;
+    for (const TrackOptions& track : options.tracks) {
+        tracks.push_back(trackRecord(track));
+    }
+
+    ListBuilder record;
+    record.add(20, options.chunk);
+    record.add(21, options.name);
+    if (options.hasFps) {
+        ByteWriter fps;
+        fps.f32v(options.fps);
+        record.add(30, fps.buffer());
+    }
+    ByteWriter duration;
+    duration.u64v(options.durationUs);
+    record.add(31, duration.buffer());
+    record.add(19, i32Bytes(-1));
+
+    ListBuilder block;
+    block.addList(10, wrappedRecords(tracks));
+    record.addList(1, block);
+    return recordBytes({5, 0, 65, 0}, record);
 }
 
 inline Bytes packOf(const std::vector<Bytes>& records, std::string_view title)

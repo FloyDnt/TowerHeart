@@ -145,25 +145,35 @@ struct PositionKey
     Vec3 value;
 };
 
-/// One animated bone: sparse positions, one rotation per frame. Keys are
-/// absolute local transforms (not deltas from the rest pose).
+/// One animated bone: sparse position keys, one rotation per frame. Keys are
+/// absolute local transforms (not deltas from the rest pose). Rotations are
+/// stored packed (i16 x, y, z over 32767 plus a sign bit restoring w) and are
+/// decoded on load; consecutive frames may be antipodal (q and -q), so an
+/// interpolator has to take the short arc.
 struct BoneTrack
 {
     std::string bone;
-    std::vector<PositionKey> positions;
-    std::vector<Quat> rotations; // frameCount entries
+    u64 durationUs = 0; // microseconds; may be shorter than the animation
+    /// Frame scale. Where it disagrees with the record fps, the scale wins;
+    /// zero on the degenerate single frame tracks that store no scale at all.
+    f32 framesPerUs = 0;
+    std::vector<PositionKey> positions; // sparse, times never decrease; interpolate linearly
+    std::vector<Quat> rotations;        // one per frame, frame i sits at i / framesPerUs
 };
 
 struct Animation
 {
     std::string chunk;
     std::string name;
-    f32 fps = 15.0f;
-    u32 durationUs = 0;
+    u64 durationUs = 0;     // microseconds
+    std::optional<f32> fps; // 96 records of the game carry no fps field
     std::vector<BoneTrack> tracks;
-
-    [[nodiscard]] u32 frameCount() const;
 };
+
+/// Bone index of every track of the animation, matched by name. -1 when the
+/// skeleton holds no bone of that name; such a track is simply ignored, since
+/// a shared animation may drive a larger skeleton than this model owns.
+[[nodiscard]] std::vector<int> bind(const Animation& animation, const Skeleton& skeleton);
 
 /// One mesh slot of a model. The model names the mesh, picks the material for
 /// it and carries its bone palette; the mesh record itself holds no palette.
@@ -191,6 +201,9 @@ struct Model
     Vec3 scale{1.0f, 1.0f, 1.0f};
     std::vector<ModelMesh> meshes;
     std::optional<Skeleton> skeleton;
+    /// ANIM chunks the model names, "[]" references already resolved. The
+    /// records may live in another pack; most models name none.
+    std::vector<std::string> animations;
     Obb bounds;
 
     [[nodiscard]] bool hasSkeleton() const { return skeleton.has_value(); }

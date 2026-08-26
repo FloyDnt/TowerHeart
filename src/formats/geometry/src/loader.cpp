@@ -37,8 +37,28 @@ inline constexpr u32 kMeshes = 30; // wrapped (103,0,65,0) references
 inline constexpr u32 kScale = 32;
 inline constexpr u32 kSkeleton = 33; // { 20: i32 0, 21: bone count, 22: bones }
 inline constexpr u32 kBounds = 34;
-inline constexpr u32 kBoneMaps = 35; // wrapped (160,0,65,0) records, one per reference
+inline constexpr u32 kBoneMaps = 35;   // wrapped (160,0,65,0) records, one per reference
+inline constexpr u32 kAnimations = 36; // repeating pairs of 20 (chunk) and 21 (name)
 } // namespace modelField
+
+/// Fields of an animation record.
+namespace animField {
+inline constexpr u32 kTracks = 1; // { 10: wrapped (7,0,65,0) track records }
+inline constexpr u32 kFps = 30;   // 96 records of the game go without it
+inline constexpr u32 kDuration = 31;
+inline constexpr u32 kTrackBlock = 10;
+} // namespace animField
+
+/// Fields of one track record. The frame scale (frames per microsecond)
+/// repeats in 22, 23 and the heads of 24 and 25.
+namespace trackField {
+inline constexpr u32 kBone = 20;
+inline constexpr u32 kDuration = 21;
+inline constexpr u32 kScale = 22;
+inline constexpr u32 kScaleCopy = 23;
+inline constexpr u32 kPositions = 24; // { 20: scale, 21: key count, 22: keys of 16 bytes }
+inline constexpr u32 kRotations = 25; // { 20: scale, 21: { 22: frame count, 23: i16 x/y/z, 24: sign bits } }
+} // namespace trackField
 
 /// Sub fields of the skeleton block of field 33.
 namespace skeletonField {
@@ -64,6 +84,10 @@ constexpr u64 kObbSize = 60;
 constexpr u64 kMatrixSize = 64;
 constexpr u64 kBoneSize = 144;
 constexpr u64 kBoneNameSize = 32;
+constexpr std::array<u8, 4> kTrackFlag{7, 0, 65, 0};
+constexpr u64 kPositionKeySize = 16;  // u32 time in microseconds + 3 floats
+constexpr u64 kRotationFrameSize = 6; // i16 x, y, z
+constexpr i32 kRotationScale = 32767; // stored components are value * 32767
 
 /// Byte size of a declaration element type; 0 for a type the files never use.
 u32 elementSize(u8 type)
@@ -538,6 +562,185 @@ Status parseSkeleton(ByteSpan file, const Entry& entry, Skeleton& skeleton)
     return Status::success();
 }
 
+/// Keys of field 24: u32 time in microseconds and the position, sparse and
+/// sorted by time. A block of only the scale float means no keys at all.
+Status parsePositions(ByteSpan file, const Entry& entry, BoneTrack& track)
+{
+    const std::optional<List> list = container::parseList(file, entry);
+    if (!list) {
+        return Error("position block is not a list");
+    }
+    const Entry* count = list->find(21);
+    const Entry* data = list->find(22);
+    if (!count && !data) {
+        return Status::success();
+    }
+    if (!count || !data) {
+        return Error("position block is incomplete");
+    }
+    const i32 keyCount = container::readI32(file, *count);
+    if (keyCount < 0 || static_cast<u64>(keyCount) * kPositionKeySize != data->size()) {
+        return Error("position buffer holds " + std::to_string(data->size()) + " bytes for " +
+                     std::to_string(keyCount) + " keys");
+    }
+
+    ByteReader r = container::readerFor(file, *data);
+    track.positions.reserve(static_cast<size_t>(keyCount));
+    for (i32 i = 0; i < keyCount; ++i) {
+        PositionKey key;
+        key.timeUs = r.u32v();
+        key.value = r.vec3();
+        if (!track.positions.empty() && key.timeUs < track.positions.back().timeUs) {
+            return Error("position key " + std::to_string(i) + " goes back in time");
+        }
+        track.positions.push_back(key);
+    }
+    return Status::success();
+}
+
+/// Frames of field 25: i16 x, y, z per frame, each over 32767, then one bit
+/// per frame, LSB first inside every byte. A set bit makes the restored
+/// w = sqrt(1 - x^2 - y^2 - z^2) negative.
+Status parseRotations(ByteSpan file, const Entry& entry, BoneTrack& track)
+{
+    const std::optional<List> list = container::parseList(file, entry);
+    if (!list) {
+        return Error("rotation block is not a list");
+    }
+    const Entry* frames = list->find(21);
+    if (!frames) {
+        return Status::success(); // a track may carry no rotations
+    }
+    const std::optional<List> block = container::parseList(file, *frames);
+    if (!block) {
+        return Error("rotation frame block is not a list");
+    }
+    const Entry* count = block->find(22);
+    const Entry* data = block->find(23);
+    const Entry* signs = block->find(24);
+    if (!count || !data || !signs) {
+        return Error("rotation frame block is incomplete");
+    }
+    const i32 frameCount = container::readI32(file, *count);
+    if (frameCount < 0 || static_cast<u64>(frameCount) * kRotationFrameSize != data->size()) {
+        return Error("rotation buffer holds " + std::to_string(data->size()) + " bytes for " +
+                     std::to_string(frameCount) + " frames");
+    }
+    const u64 signBytes = (static_cast<u64>(frameCount) + 7) / 8;
+    if (signs->size() != signBytes) {
+        return Error("sign bit array holds " + std::to_string(signs->size()) + " bytes for " +
+                     std::to_string(frameCount) + " frames");
+    }
+
+    ByteReader values = container::readerFor(file, *data);
+    const ByteSpan bits = container::readerFor(file, *signs).bytes(signBytes);
+    track.rotations.reserve(static_cast<size_t>(frameCount));
+    for (i32 i = 0; i < frameCount; ++i) {
+        const i32 x = values.i16v();
+        const i32 y = values.i16v();
+        const i32 z = values.i16v();
+        // x^2 + y^2 + z^2 never exceeds one in the files; the clamp only
+        // covers quantisation of a component that sits right at the limit
+        const i64 rest = static_cast<i64>(kRotationScale) * kRotationScale - static_cast<i64>(x) * x -
+                         static_cast<i64>(y) * y - static_cast<i64>(z) * z;
+        const f32 w = rest > 0 ? static_cast<f32>(std::sqrt(static_cast<f64>(rest)) / kRotationScale) : 0.0f;
+
+        const bool negative = ((bits[static_cast<size_t>(i >> 3)] >> (i & 7)) & 1) != 0;
+        Quat q;
+        q.x = static_cast<f32>(x) / static_cast<f32>(kRotationScale);
+        q.y = static_cast<f32>(y) / static_cast<f32>(kRotationScale);
+        q.z = static_cast<f32>(z) / static_cast<f32>(kRotationScale);
+        q.w = negative ? -w : w;
+        track.rotations.push_back(q);
+    }
+    return Status::success();
+}
+
+Status parseTrack(ByteSpan file, const container::Record& record, BoneTrack& track)
+{
+    const Entry* bone = record.list.find(trackField::kBone);
+    if (!bone) {
+        return Error("track names no bone");
+    }
+    track.bone = container::readLengthString(file, *bone);
+
+    const Entry* duration = record.list.find(trackField::kDuration);
+    if (!duration) {
+        return Error("track " + track.bone + " has no duration");
+    }
+    track.durationUs = container::readerFor(file, *duration).u64v();
+
+    // the scale repeats in four places; take the first copy present. The
+    // degenerate single frame tracks of duration zero store none at all and
+    // leave the scale at zero.
+    for (const u32 id : {trackField::kScale, trackField::kScaleCopy, trackField::kPositions, trackField::kRotations}) {
+        const Entry* holder = record.list.find(id);
+        if (!holder) {
+            continue;
+        }
+        const std::optional<List> list = container::parseList(file, *holder);
+        if (!list) {
+            continue;
+        }
+        if (const Entry* value = list->find(20); value && value->size() >= 4) {
+            track.framesPerUs = container::readF32(file, *value);
+            break;
+        }
+    }
+
+    if (const Entry* positions = record.list.find(trackField::kPositions)) {
+        if (Status s = parsePositions(file, *positions, track); !s) {
+            return s;
+        }
+    }
+    if (const Entry* rotations = record.list.find(trackField::kRotations)) {
+        if (Status s = parseRotations(file, *rotations, track); !s) {
+            return s;
+        }
+    }
+    return Status::success();
+}
+
+Status parseAnimation(ByteSpan file, const container::AssetRecord& record, Animation& animation)
+{
+    animation.chunk = record.chunk;
+    animation.name = record.name;
+
+    const List& fields = record.record.list;
+    if (const Entry* fps = fields.find(animField::kFps); fps && fps->size() >= 4) {
+        animation.fps = container::readF32(file, *fps);
+    }
+    const Entry* duration = fields.find(animField::kDuration);
+    if (!duration) {
+        return Error("animation has no duration");
+    }
+    animation.durationUs = container::readerFor(file, *duration).u64v();
+
+    const Entry* tracks = fields.find(animField::kTracks);
+    if (!tracks) {
+        return Error("animation carries no track block");
+    }
+    const std::optional<List> outer = container::parseList(file, *tracks);
+    if (!outer) {
+        return Error("track block is not a list");
+    }
+    const Entry* wrapped = outer->find(animField::kTrackBlock);
+    if (!wrapped) {
+        return Error("track block is incomplete");
+    }
+    return forEachWrappedRecord(file, *wrapped, [&](const container::Record& r) -> Status {
+        if (r.flag != kTrackFlag) {
+            return Error("track block holds a foreign record");
+        }
+        BoneTrack track;
+        if (Status s = parseTrack(file, r, track); !s) {
+            return s;
+        }
+        animation.tracks.push_back(std::move(track));
+        return Status::success();
+    });
+}
+
 Status parseModel(const container::Pack& pack, const container::AssetRecord& record, Model& model)
 {
     const ByteSpan file = pack.bytes();
@@ -558,6 +761,17 @@ Status parseModel(const container::Pack& pack, const container::AssetRecord& rec
             return s;
         }
         model.skeleton = std::move(bones);
+    }
+    if (const Entry* animations = fields.find(modelField::kAnimations); animations && animations->size() > 1) {
+        const std::optional<List> list = container::parseList(file, *animations);
+        if (!list) {
+            return Error("animation reference block is not a list");
+        }
+        for (const Entry& e : list->entries) {
+            if (e.id == 20) {
+                model.animations.push_back(resolveChunk(container::readLengthString(file, e), model.chunk));
+            }
+        }
     }
 
     std::vector<std::vector<i32>> palettes;
@@ -653,11 +867,14 @@ int Skeleton::findSkinId(i32 skinId) const
     return -1;
 }
 
-u32 Animation::frameCount() const
+std::vector<int> bind(const Animation& animation, const Skeleton& skeleton)
 {
-    // durations are in microseconds; frames are rounded to the nearest tick
-    const double frames = static_cast<double>(durationUs) * fps / 1'000'000.0;
-    return static_cast<u32>(frames + 0.5) + 1;
+    std::vector<int> out;
+    out.reserve(animation.tracks.size());
+    for (const BoneTrack& track : animation.tracks) {
+        out.push_back(skeleton.findBone(track.bone));
+    }
+    return out;
 }
 
 GeometryLoader::GeometryLoader(const container::Pack& pack) : m_pack(pack), m_records(pack.assetRecords()) {}
@@ -780,10 +997,23 @@ Result<Skeleton> GeometryLoader::loadSkeleton(const std::string& modelChunk) con
 
 Result<Animation> GeometryLoader::loadAnimation(const std::string& chunk) const
 {
-    if (!find(chunk)) {
+    const container::AssetRecord* record = find(chunk);
+    if (!record) {
         return Error("animation chunk not found: " + chunk);
     }
-    return kNotImplemented;
+    if (!flagIs(*record, recordClass::kAnimation)) {
+        return Error("not an animation record: " + chunk + " " + record->record.flagText());
+    }
+
+    Animation animation;
+    try {
+        if (Status s = parseAnimation(m_pack.bytes(), *record, animation); !s) {
+            return Error("malformed animation " + chunk + ": " + s.error().message);
+        }
+    } catch (const ReadError& e) {
+        return Error("malformed animation " + chunk + ": " + e.what());
+    }
+    return animation;
 }
 
 Result<Material> GeometryLoader::loadMaterial(const std::string& chunk) const
