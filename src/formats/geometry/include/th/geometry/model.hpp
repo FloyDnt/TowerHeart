@@ -175,6 +175,27 @@ struct Animation
 /// a shared animation may drive a larger skeleton than this model owns.
 [[nodiscard]] std::vector<int> bind(const Animation& animation, const Skeleton& skeleton);
 
+/// World matrix of every bone at the given time, in game space, row vectors:
+/// world = local * world(parent). Rotations are sampled by frame index,
+/// round(timeUs * fps / 1e6) with the fps of the animation record; the track
+/// scale substitutes only when the record stores no fps. Sparse position keys
+/// interpolate linearly and a single key holds for the whole clip. A bone
+/// without a track keeps its whole local rest matrix, a track without
+/// position keys keeps the rest translation. `boneIndices` comes from bind();
+/// an empty animation poses the plain rest skeleton.
+[[nodiscard]] std::vector<Mat4> poseSkeleton(const Skeleton& skeleton, const Animation& animation,
+                                             const std::vector<int>& boneIndices, u64 timeUs);
+
+/// Deformed vertex positions in game space: the sum over the influences of a
+/// vertex of weight * position * inverseBind(entry) * world(bone of entry),
+/// where a vertex bone index selects a palette entry and the entry names a
+/// skeleton bone by skin id. A vertex may name the same bone twice; the
+/// weights then add. A rigid mesh (palette of one, no inverse bind matrices)
+/// rides the world matrix of its bone whole, and a mesh without a palette
+/// comes back unchanged. `worlds` is the poseSkeleton() result.
+[[nodiscard]] std::vector<Vec3> skinVertices(const Mesh& mesh, const Skeleton& skeleton,
+                                             const std::vector<Mat4>& worlds);
+
 /// One mesh slot of a model. The model names the mesh, picks the material for
 /// it and carries its bone palette; the mesh record itself holds no palette.
 struct ModelMesh
