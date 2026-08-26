@@ -5,7 +5,7 @@ th_add_executable(th_cli
         src/main.cpp
         src/commands.hpp
         src/commands.cpp
-    DEPS th::project th::map th::image th::video th::script
+    DEPS th::project th::geometry th::map th::image th::video th::script
 )
 
 target_link_libraries(th_cli PRIVATE cxxopts::cxxopts)

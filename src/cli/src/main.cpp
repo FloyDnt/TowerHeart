@@ -102,6 +102,12 @@ int main(int argc, char** argv)
     if (args.command == "extract") {
         return runExtract(args);
     }
+    if (args.command == "model") {
+        return runModel(args);
+    }
+    if (args.command == "texture") {
+        return runTexture(args);
+    }
     std::fprintf(stderr, "unknown command: %s\n", args.command.c_str());
     runHelp(args);
     return 2;

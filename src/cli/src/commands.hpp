@@ -30,6 +30,8 @@ int runDump(const Args& args);    // dump <file> [--offset N] [--end N] [--depth
 int runMap(const Args& args);     // map <file.omp> [--entities]
 int runCatalog(const Args& args); // catalog <game root> [--unknown] [--kind name]
 int runExtract(const Args& args); // extract <pack> <chunk> [<out>] | extract <pack> --all <outDir>
+int runModel(const Args& args);   // model <pack> <chunk> [--root <gameRoot>] [--json]
+int runTexture(const Args& args); // texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]
 int runHelp(const Args& args);
 
 } // namespace th::cli
