@@ -380,6 +380,73 @@ inline Bytes modelRecord(const ModelOptions& options)
     return recordBytes({75, 0, 65, 0}, record);
 }
 
+/// One texture slot of a synthetic material, written under `field`.
+struct MaterialSlotSpec
+{
+    u32 field = 30;
+    std::string chunk = "[]TX\\0";
+    std::string name = "Colour.dds";
+    bool nameOnly = false; // one slot of the game stores the name without a chunk
+};
+
+struct MaterialScalarSpec
+{
+    u32 field = 47;
+    f32 value = 8.0f;
+};
+
+struct MaterialOptions
+{
+    std::string chunk = "[TEST]MAT\\0";
+    std::string name = "Synthetic Material";
+    u8 shaderClass = 36;
+    bool hasFlags = true; // 852 materials of the game carry no field 40
+    u8 flags = 0x7f;
+    std::vector<MaterialSlotSpec> slots;
+    std::vector<MaterialScalarSpec> scalars;
+    std::vector<u32> emptySlots; // fields holding the one byte empty list
+    u8 emptyByte = 0;            // anything else makes that list malformed
+};
+
+inline Bytes textureRecord(std::string_view chunk, std::string_view name,
+                           const std::array<u8, 4>& flag = {61, 0, 65, 0})
+{
+    ListBuilder record;
+    record.add(20, chunk);
+    record.add(21, name);
+    record.add(19, i32Bytes(-1));
+    return recordBytes(flag, record);
+}
+
+inline Bytes materialRecord(const MaterialOptions& options)
+{
+    ListBuilder record;
+    record.add(20, options.chunk);
+    record.add(21, options.name);
+    if (options.hasFlags) {
+        record.add(40, u8Bytes(options.flags));
+    }
+    for (const MaterialSlotSpec& slot : options.slots) {
+        ListBuilder block;
+        if (!slot.nameOnly) {
+            block.add(20, slot.chunk);
+        }
+        block.add(21, slot.name);
+        record.addList(slot.field, block);
+    }
+    for (const MaterialScalarSpec& scalar : options.scalars) {
+        ByteWriter value;
+        value.f32v(scalar.value);
+        record.add(scalar.field, value.buffer());
+    }
+    for (const u32 field : options.emptySlots) {
+        record.add(field, u8Bytes(options.emptyByte));
+    }
+    record.add(19, i32Bytes(-1));
+    record.add(1, u8Bytes(0));
+    return recordBytes({options.shaderClass, 6, 65, 0}, record);
+}
+
 /// One rotation frame of a synthetic track: the packed i16 triple and the
 /// sign the restored w component is meant to carry.
 struct RotationFrame

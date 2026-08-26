@@ -15,10 +15,17 @@ namespace recordClass {
 inline constexpr std::array<u8, 4> kMesh{53, 0, 65, 0};
 inline constexpr std::array<u8, 4> kModel{75, 0, 65, 0};
 inline constexpr std::array<u8, 4> kAnimation{5, 0, 65, 0};
+inline constexpr std::array<u8, 4> kTexture{61, 0, 65, 0};
+inline constexpr std::array<u8, 4> kCubeMap{153, 0, 65, 0};
 /// Materials: (shaderClass, 6, 65, 0)
 [[nodiscard]] inline bool isMaterial(const std::array<u8, 4>& flag)
 {
     return flag[1] == 6 && flag[2] == 65 && flag[3] == 0;
+}
+/// The record classes a texture slot of a material names.
+[[nodiscard]] inline bool isTexture(const std::array<u8, 4>& flag)
+{
+    return flag == kTexture || flag == kCubeMap;
 }
 } // namespace recordClass
 

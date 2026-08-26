@@ -125,18 +125,57 @@ struct Skeleton
     [[nodiscard]] int findSkinId(i32 skinId) const;
 };
 
-/// Material: texture slots by field id plus the shader class from the record flag.
+/// One texture slot of a material, kept under the field id that held it. Only
+/// field 30 means the same thing in every shader class; the rest changes with
+/// the class, which is why the slots are not folded into named members: on
+/// class 36 field 42 is a normal map, on class 42 it is a number and the
+/// normal map sits in field 50.
+struct TextureSlot
+{
+    u32 field = 0;
+    std::string chunk;     // "[FIRE_BEETLE]TX\9", a leading "[]" already substituted
+    std::string name;      // "Green_Beetle_Color copy.DDS"; one slot of the game carries only this
+    bool resolved = false; // the chunk names a record of the same pack
+};
+
+/// Numeric material parameter under its field id. The numbers reach the
+/// shader; what each of them does is not established.
+struct MaterialScalar
+{
+    u32 field = 0;
+    f32 value = 0;
+};
+
+/// Field ids of the texture slots. Field 30 carries the same meaning in every
+/// shader class; the other names describe the layout of class 36 and do not
+/// hold for every class.
+namespace materialSlot {
+inline constexpr u32 kDiffuse = 30;
+inline constexpr u32 kNormalMap = 42;
+inline constexpr u32 kReflectionMap = 43; // the slot that holds the cube maps
+inline constexpr u32 kSpecularMask = 44;
+inline constexpr u32 kSpecularColor = 49;
+inline constexpr u32 kSecondMap = 50; // the normal map of classes 10, 18 and 42
+} // namespace materialSlot
+
+/// Material record: the shader class out of the record flag, the texture slots
+/// and the numbers, each under the field id it was stored in.
 struct Material
 {
     std::string chunk;
     std::string name;
-    u8 shaderClass = 0;        // first flag byte: 8, 10, 15, 18, 22, 27, 32, 36, 38, 40, 42, 48, 50, 54, 55
-    std::string diffuse;       // field 30 -> texture chunk
-    std::string normalMap;     // field 42
-    std::string reflectionMap; // field 43
-    std::string specularMask;  // field 44
-    Vec4 specularColor;        // field 49
-    std::vector<u32> flags;    // the 17 material flags
+    /// First flag byte: 8, 10, 15, 18, 22, 27, 32, 36, 38, 40, 42, 48, 50, 54, 55.
+    /// Which shading model each one selects is not established.
+    u8 shaderClass = 0;
+    /// Field 40 as read; 852 records of the game carry no such field. Only the
+    /// values 0x00, 0x01, 0x06 and 0x7f occur, so the bits are left unnamed.
+    std::optional<u8> flags;
+    std::vector<TextureSlot> textures;
+    std::vector<MaterialScalar> scalars;
+
+    /// The slot of that field id, or null when the material leaves it empty.
+    [[nodiscard]] const TextureSlot* slot(u32 field) const;
+    [[nodiscard]] const TextureSlot* diffuse() const { return slot(materialSlot::kDiffuse); }
 };
 
 struct PositionKey

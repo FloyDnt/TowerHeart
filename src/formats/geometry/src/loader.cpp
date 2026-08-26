@@ -13,8 +13,6 @@ using container::List;
 
 namespace {
 
-const Error kNotImplemented("geometry parsing is not implemented yet (see the plan: Phase 3)");
-
 bool flagIs(const container::AssetRecord& record, const std::array<u8, 4>& flag)
 {
     return record.record.flag == flag;
@@ -59,6 +57,19 @@ inline constexpr u32 kScaleCopy = 23;
 inline constexpr u32 kPositions = 24; // { 20: scale, 21: key count, 22: keys of 16 bytes }
 inline constexpr u32 kRotations = 25; // { 20: scale, 21: { 22: frame count, 23: i16 x/y/z, 24: sign bits } }
 } // namespace trackField
+
+/// Fields of a material record. Everything else is a texture slot or a number
+/// under its own field id; which id means what depends on the shader class.
+namespace materialField {
+inline constexpr u32 kFlags = 40;
+} // namespace materialField
+
+/// Fields carried by every asset record, which a material must not mistake for
+/// a slot: 20 chunk, 21 name, 19 (always -1) and 1 (always the empty list).
+bool isCommonField(u32 id)
+{
+    return id == 20 || id == 21 || id == 19 || id == 1;
+}
 
 /// Sub fields of the skeleton block of field 33.
 namespace skeletonField {
@@ -473,7 +484,9 @@ Status parseMesh(ByteSpan file, const container::AssetRecord& record, Mesh& mesh
         readObb(file, *bounds, mesh.gameBounds);
     }
     if (const Entry* material = parts->find(meshItem::kMaterial)) {
-        mesh.materialChunk = referenceIn(file, *material).chunk;
+        // 5 574 of the 13 700 meshes that name a material write "[]MAT\n", so
+        // the chunk needs the namespace of the mesh itself substituted in
+        mesh.materialChunk = resolveChunk(referenceIn(file, *material).chunk, mesh.chunk);
     }
     // element 15 is a triangle BVH and record field 50 an array of boxes; both are left unread
 
@@ -741,6 +754,58 @@ Status parseAnimation(ByteSpan file, const container::AssetRecord& record, Anima
     });
 }
 
+/// A material stores its slots and numbers straight in the record list: a
+/// slot is the usual {20 chunk, 21 name} block, a number four bytes, and an
+/// unused slot the one byte empty list.
+Status parseMaterial(const container::Pack& pack, const container::AssetRecord& record, Material& material)
+{
+    const ByteSpan file = pack.bytes();
+    material.chunk = record.chunk;
+    material.name = record.name;
+    material.shaderClass = record.record.flag[0];
+
+    for (const Entry& field : record.record.list.entries) {
+        if (isCommonField(field.id)) {
+            continue;
+        }
+        if (field.id == materialField::kFlags && field.size() == 1) {
+            material.flags = readU8(file, field);
+            continue;
+        }
+        if (field.size() == 1) {
+            if (const u8 entries = readU8(file, field); entries != 0) {
+                return Error("field " + std::to_string(field.id) + " holds a one byte list of " +
+                             std::to_string(entries) + " entries");
+            }
+            continue; // the empty list an unused slot carries
+        }
+        if (field.size() == 4) {
+            material.scalars.push_back({field.id, container::readF32(file, field)});
+            continue;
+        }
+
+        const Reference named = referenceIn(file, field);
+        if (named.chunk.empty() && named.name.empty()) {
+            return Error("field " + std::to_string(field.id) + " is neither a number nor a texture slot");
+        }
+        TextureSlot slot;
+        slot.field = field.id;
+        slot.chunk = resolveChunk(named.chunk, material.chunk);
+        slot.name = named.name;
+        if (!slot.chunk.empty()) {
+            if (const container::AssetRecord* target = pack.findRecord(slot.chunk)) {
+                if (!recordClass::isTexture(target->record.flag)) {
+                    return Error("texture slot " + slot.chunk + " points at a " + target->record.flagText() +
+                                 " record");
+                }
+                slot.resolved = true; // a slot of another pack simply stays unresolved
+            }
+        }
+        material.textures.push_back(std::move(slot));
+    }
+    return Status::success();
+}
+
 Status parseModel(const container::Pack& pack, const container::AssetRecord& record, Model& model)
 {
     const ByteSpan file = pack.bytes();
@@ -846,6 +911,16 @@ Status parseModel(const container::Pack& pack, const container::AssetRecord& rec
 }
 
 } // namespace
+
+const TextureSlot* Material::slot(u32 field) const
+{
+    for (const TextureSlot& texture : textures) {
+        if (texture.field == field) {
+            return &texture;
+        }
+    }
+    return nullptr;
+}
 
 int Skeleton::findBone(const std::string& boneName) const
 {
@@ -1018,10 +1093,23 @@ Result<Animation> GeometryLoader::loadAnimation(const std::string& chunk) const
 
 Result<Material> GeometryLoader::loadMaterial(const std::string& chunk) const
 {
-    if (!find(chunk)) {
+    const container::AssetRecord* record = find(chunk);
+    if (!record) {
         return Error("material chunk not found: " + chunk);
     }
-    return kNotImplemented;
+    if (!recordClass::isMaterial(record->record.flag)) {
+        return Error("not a material record: " + chunk + " " + record->record.flagText());
+    }
+
+    Material material;
+    try {
+        if (Status s = parseMaterial(m_pack, *record, material); !s) {
+            return Error("malformed material " + chunk + ": " + s.error().message);
+        }
+    } catch (const ReadError& e) {
+        return Error("malformed material " + chunk + ": " + e.what());
+    }
+    return material;
 }
 
 } // namespace th::geometry
