@@ -11,6 +11,7 @@ add_executable(th_tests
     unit/game_files_tests.cpp
     unit/mesh_tests.cpp
     unit/model_tests.cpp
+    unit/cross_pack_tests.cpp
     unit/material_tests.cpp
     unit/image_tests.cpp
     unit/skeleton_tests.cpp

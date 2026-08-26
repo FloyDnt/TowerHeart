@@ -757,9 +757,8 @@ Status parseAnimation(ByteSpan file, const container::AssetRecord& record, Anima
 /// A material stores its slots and numbers straight in the record list: a
 /// slot is the usual {20 chunk, 21 name} block, a number four bytes, and an
 /// unused slot the one byte empty list.
-Status parseMaterial(const container::Pack& pack, const container::AssetRecord& record, Material& material)
+Status parseMaterial(ByteSpan file, const container::AssetRecord& record, Material& material)
 {
-    const ByteSpan file = pack.bytes();
     material.chunk = record.chunk;
     material.name = record.name;
     material.shaderClass = record.record.flag[0];
@@ -792,23 +791,16 @@ Status parseMaterial(const container::Pack& pack, const container::AssetRecord& 
         slot.field = field.id;
         slot.chunk = resolveChunk(named.chunk, material.chunk);
         slot.name = named.name;
-        if (!slot.chunk.empty()) {
-            if (const container::AssetRecord* target = pack.findRecord(slot.chunk)) {
-                if (!recordClass::isTexture(target->record.flag)) {
-                    return Error("texture slot " + slot.chunk + " points at a " + target->record.flagText() +
-                                 " record");
-                }
-                slot.resolved = true; // a slot of another pack simply stays unresolved
-            }
-        }
-        material.textures.push_back(std::move(slot));
+        material.textures.push_back(std::move(slot)); // the loader resolves the chunk
     }
     return Status::success();
 }
 
-Status parseModel(const container::Pack& pack, const container::AssetRecord& record, Model& model)
+/// Everything the model record itself carries. The meshes its slots name are
+/// records of their own and are attached by the loader, which can reach packs
+/// this function knows nothing about.
+Status parseModel(ByteSpan file, const container::AssetRecord& record, Model& model)
 {
-    const ByteSpan file = pack.bytes();
     model.chunk = record.chunk;
     model.name = record.name;
 
@@ -875,37 +867,27 @@ Status parseModel(const container::Pack& pack, const container::AssetRecord& rec
     }
 
     for (size_t i = 0; i < model.meshes.size(); ++i) {
-        ModelMesh& slot = model.meshes[i];
-        slot.skinIds = std::move(palettes[i]);
-        model.skinned = model.skinned || slot.skinIds.size() > 1;
+        model.meshes[i].skinIds = std::move(palettes[i]);
+        model.skinned = model.skinned || model.meshes[i].skinIds.size() > 1;
+    }
+    return Status::success();
+}
 
-        const container::AssetRecord* target = slot.chunk.empty() ? nullptr : pack.findRecord(slot.chunk);
-        if (!target) {
-            continue; // the mesh belongs to another pack, or the slot names none
-        }
-        if (!flagIs(*target, recordClass::kMesh)) {
-            return Error("mesh reference " + slot.chunk + " points at a " + target->record.flagText() + " record");
-        }
-
-        Mesh mesh;
-        if (Status s = parseMesh(file, *target, mesh); !s) {
-            return Error("malformed mesh " + slot.chunk + ": " + s.error().message);
-        }
-
-        // a palette either has one entry per inverse bind matrix, or one single
-        // entry and no matrices, which is a mesh rigidly tied to one bone
-        const bool rigid = mesh.inverseBind.empty() && slot.skinIds.size() == 1;
-        if (!rigid && slot.skinIds.size() != mesh.inverseBind.size()) {
-            return Error("bone map of " + slot.chunk + " holds " + std::to_string(slot.skinIds.size()) +
-                         " skin ids for " + std::to_string(mesh.inverseBind.size()) + " inverse bind matrices");
-        }
-        mesh.skinIds = slot.skinIds;
-        // such a mesh is stored the way a skinned one is: its vertices sit in
-        // the space of its bone, so the box of the game space misses them
-        if (rigid && !holds(mesh.gameBounds, mesh.vertices)) {
-            mesh.space = Space::Skin;
-        }
-        slot.mesh = std::move(mesh);
+/// Puts the bone palette of one model slot on a parsed mesh record.
+Status applyPalette(const std::vector<i32>& skinIds, Mesh& mesh)
+{
+    // a palette either has one entry per inverse bind matrix, or one single
+    // entry and no matrices, which is a mesh rigidly tied to one bone
+    const bool rigid = mesh.inverseBind.empty() && skinIds.size() == 1;
+    if (!rigid && skinIds.size() != mesh.inverseBind.size()) {
+        return Error("bone map of " + mesh.chunk + " holds " + std::to_string(skinIds.size()) + " skin ids for " +
+                     std::to_string(mesh.inverseBind.size()) + " inverse bind matrices");
+    }
+    mesh.skinIds = skinIds;
+    // such a mesh is stored the way a skinned one is: its vertices sit in the
+    // space of its bone, so the box of the game space misses them
+    if (rigid && !holds(mesh.gameBounds, mesh.vertices)) {
+        mesh.space = Space::Skin;
     }
     return Status::success();
 }
@@ -952,7 +934,11 @@ std::vector<int> bind(const Animation& animation, const Skeleton& skeleton)
     return out;
 }
 
-GeometryLoader::GeometryLoader(const container::Pack& pack) : m_pack(pack), m_records(pack.assetRecords()) {}
+GeometryLoader::GeometryLoader(const container::Pack& pack, const PackSource* source)
+    : m_pack(pack), m_source(source), m_records(pack.assetRecords())
+{}
+
+GeometryLoader::~GeometryLoader() = default;
 
 std::vector<const container::AssetRecord*> GeometryLoader::models() const
 {
@@ -998,70 +984,250 @@ std::vector<const container::AssetRecord*> GeometryLoader::materials() const
     return out;
 }
 
-const container::AssetRecord* GeometryLoader::find(const std::string& chunk) const
+GeometryLoader::Located GeometryLoader::locate(const std::string& chunk) const
 {
-    return m_pack.findRecord(chunk);
+    if (const container::AssetRecord* record = m_pack.findRecord(chunk)) {
+        return {&m_pack, record};
+    }
+    // shared packs hold the vegetation, the editor markers and the clips that
+    // several models use; the own pack always wins over them
+    if (m_source) {
+        if (const container::Pack* pack = m_source->packFor(chunk)) {
+            if (const container::AssetRecord* record = pack->findRecord(chunk)) {
+                return {pack, record};
+            }
+        }
+    }
+    return {};
+}
+
+Result<std::shared_ptr<const Mesh>> GeometryLoader::mesh(const std::string& chunk,
+                                                         const std::vector<i32>& skinIds) const
+{
+    const Located located = locate(chunk);
+    if (!located) {
+        return Error("mesh chunk not found: " + chunk);
+    }
+    return meshOf(located, chunk, skinIds);
+}
+
+Result<std::shared_ptr<const Mesh>> GeometryLoader::meshOf(const Located& located, const std::string& chunk,
+                                                           const std::vector<i32>& skinIds) const
+{
+    if (!flagIs(*located.record, recordClass::kMesh)) {
+        return Error("mesh reference " + chunk + " points at a " + located.record->record.flagText() + " record");
+    }
+
+    std::shared_ptr<const Mesh> parsed = cachedMesh(chunk);
+    if (!parsed) {
+        Mesh value;
+        try {
+            if (Status s = parseMesh(located.pack->bytes(), *located.record, value); !s) {
+                return Error("malformed mesh " + chunk + ": " + s.error().message);
+            }
+        } catch (const ReadError& e) {
+            return Error("malformed mesh " + chunk + ": " + e.what());
+        }
+        parsed = publishMesh(chunk, std::make_shared<const Mesh>(std::move(value)));
+    }
+    if (skinIds.empty()) {
+        return parsed;
+    }
+    if (std::shared_ptr<const Mesh> variant = cachedPalette(chunk, skinIds)) {
+        return variant;
+    }
+
+    Mesh copy = *parsed;
+    if (Status s = applyPalette(skinIds, copy); !s) {
+        return Error(s.error().message);
+    }
+    return publishPalette(chunk, std::make_shared<const Mesh>(std::move(copy)));
+}
+
+Result<std::shared_ptr<const Material>> GeometryLoader::material(const std::string& chunk) const
+{
+    const Located located = locate(chunk);
+    if (!located) {
+        return Error("material chunk not found: " + chunk);
+    }
+    return materialOf(located, chunk);
+}
+
+Result<std::shared_ptr<const Material>> GeometryLoader::materialOf(const Located& located,
+                                                                   const std::string& chunk) const
+{
+    if (!recordClass::isMaterial(located.record->record.flag)) {
+        return Error("not a material record: " + chunk + " " + located.record->record.flagText());
+    }
+    if (std::shared_ptr<const Material> cached = cachedMaterial(chunk)) {
+        return cached;
+    }
+
+    Material value;
+    try {
+        if (Status s = parseMaterial(located.pack->bytes(), *located.record, value); !s) {
+            return Error("malformed material " + chunk + ": " + s.error().message);
+        }
+    } catch (const ReadError& e) {
+        return Error("malformed material " + chunk + ": " + e.what());
+    }
+
+    for (TextureSlot& slot : value.textures) {
+        if (slot.chunk.empty()) {
+            continue; // one slot of the game carries a name and no chunk
+        }
+        const Located target = locate(slot.chunk);
+        if (!target) {
+            // either the record is in a pack out of reach, or in none at all:
+            // the game ships texture slots whose chunk it no longer holds
+            continue;
+        }
+        if (!recordClass::isTexture(target.record->record.flag)) {
+            return Error("malformed material " + chunk + ": texture slot " + slot.chunk + " points at a " +
+                         target.record->record.flagText() + " record");
+        }
+        slot.resolved = true;
+    }
+    return publishMaterial(chunk, std::make_shared<const Material>(std::move(value)));
+}
+
+std::shared_ptr<const Mesh> GeometryLoader::cachedMesh(const std::string& chunk) const
+{
+    const std::lock_guard lock(m_cache->mutex);
+    const auto it = m_cache->meshes.find(chunk);
+    return it == m_cache->meshes.end() ? nullptr : it->second.parsed;
+}
+
+std::shared_ptr<const Mesh> GeometryLoader::publishMesh(const std::string& chunk,
+                                                        std::shared_ptr<const Mesh> parsed) const
+{
+    const std::lock_guard lock(m_cache->mutex);
+    std::shared_ptr<const Mesh>& slot = m_cache->meshes[chunk].parsed;
+    if (!slot) {
+        slot = std::move(parsed);
+    }
+    return slot;
+}
+
+std::shared_ptr<const Mesh> GeometryLoader::cachedPalette(const std::string& chunk,
+                                                          const std::vector<i32>& skinIds) const
+{
+    const std::lock_guard lock(m_cache->mutex);
+    const auto it = m_cache->meshes.find(chunk);
+    if (it == m_cache->meshes.end()) {
+        return nullptr;
+    }
+    for (const std::shared_ptr<const Mesh>& variant : it->second.palettes) {
+        if (variant->skinIds == skinIds) {
+            return variant;
+        }
+    }
+    return nullptr;
+}
+
+std::shared_ptr<const Mesh> GeometryLoader::publishPalette(const std::string& chunk,
+                                                           std::shared_ptr<const Mesh> variant) const
+{
+    const std::lock_guard lock(m_cache->mutex);
+    std::vector<std::shared_ptr<const Mesh>>& palettes = m_cache->meshes[chunk].palettes;
+    for (const std::shared_ptr<const Mesh>& known : palettes) {
+        if (known->skinIds == variant->skinIds) {
+            return known;
+        }
+    }
+    palettes.push_back(std::move(variant));
+    return palettes.back();
+}
+
+std::shared_ptr<const Material> GeometryLoader::cachedMaterial(const std::string& chunk) const
+{
+    const std::lock_guard lock(m_cache->mutex);
+    const auto it = m_cache->materials.find(chunk);
+    return it == m_cache->materials.end() ? nullptr : it->second;
+}
+
+std::shared_ptr<const Material> GeometryLoader::publishMaterial(const std::string& chunk,
+                                                                std::shared_ptr<const Material> parsed) const
+{
+    const std::lock_guard lock(m_cache->mutex);
+    std::shared_ptr<const Material>& slot = m_cache->materials[chunk];
+    if (!slot) {
+        slot = std::move(parsed);
+    }
+    return slot;
 }
 
 Result<Model> GeometryLoader::loadModel(const std::string& chunk) const
 {
-    const container::AssetRecord* record = find(chunk);
-    if (!record) {
+    const Located located = locate(chunk);
+    if (!located) {
         return Error("model chunk not found: " + chunk);
     }
-    if (!flagIs(*record, recordClass::kModel)) {
-        return Error("not a model record: " + chunk + " " + record->record.flagText());
+    if (!flagIs(*located.record, recordClass::kModel)) {
+        return Error("not a model record: " + chunk + " " + located.record->record.flagText());
     }
 
     Model model;
     try {
-        if (Status s = parseModel(m_pack, *record, model); !s) {
+        if (Status s = parseModel(located.pack->bytes(), *located.record, model); !s) {
             return Error("malformed model " + chunk + ": " + s.error().message);
         }
     } catch (const ReadError& e) {
         return Error("malformed model " + chunk + ": " + e.what());
+    }
+
+    for (ModelMesh& slot : model.meshes) {
+        if (slot.chunk.empty()) {
+            continue; // six references of the game name no mesh at all
+        }
+        const Located target = locate(slot.chunk);
+        if (!target) {
+            // the mesh sits in a pack out of reach, or in none at all: the game
+            // ships mesh references whose record it no longer holds
+            continue;
+        }
+        Result<std::shared_ptr<const Mesh>> resolved = meshOf(target, slot.chunk, slot.skinIds);
+        if (!resolved) {
+            return Error("malformed model " + chunk + ": " + resolved.error().message);
+        }
+        slot.mesh = *resolved;
     }
     return model;
 }
 
 Result<Mesh> GeometryLoader::loadMesh(const std::string& chunk) const
 {
-    const container::AssetRecord* record = find(chunk);
-    if (!record) {
+    const Located located = locate(chunk);
+    if (!located) {
         return Error("mesh chunk not found: " + chunk);
     }
-    if (!flagIs(*record, recordClass::kMesh)) {
-        return Error("not a mesh record: " + chunk + " " + record->record.flagText());
+    if (!flagIs(*located.record, recordClass::kMesh)) {
+        return Error("not a mesh record: " + chunk + " " + located.record->record.flagText());
     }
-
-    Mesh mesh;
-    try {
-        if (Status s = parseMesh(m_pack.bytes(), *record, mesh); !s) {
-            return Error("malformed mesh " + chunk + ": " + s.error().message);
-        }
-    } catch (const ReadError& e) {
-        return Error("malformed mesh " + chunk + ": " + e.what());
+    Result<std::shared_ptr<const Mesh>> parsed = meshOf(located, chunk, {});
+    if (!parsed) {
+        return parsed.error();
     }
-    return mesh;
+    return **parsed;
 }
 
 Result<Skeleton> GeometryLoader::loadSkeleton(const std::string& modelChunk) const
 {
-    const container::AssetRecord* record = find(modelChunk);
-    if (!record) {
+    const Located located = locate(modelChunk);
+    if (!located) {
         return Error("model chunk not found: " + modelChunk);
     }
-    if (!flagIs(*record, recordClass::kModel)) {
-        return Error("not a model record: " + modelChunk + " " + record->record.flagText());
+    if (!flagIs(*located.record, recordClass::kModel)) {
+        return Error("not a model record: " + modelChunk + " " + located.record->record.flagText());
     }
 
-    const Entry* entry = record->record.list.find(modelField::kSkeleton);
+    const Entry* entry = located.record->record.list.find(modelField::kSkeleton);
     if (!entry || entry->size() <= 1) {
         return Error("model has no skeleton: " + modelChunk);
     }
     Skeleton skeleton;
     try {
-        if (Status s = parseSkeleton(m_pack.bytes(), *entry, skeleton); !s) {
+        if (Status s = parseSkeleton(located.pack->bytes(), *entry, skeleton); !s) {
             return Error("malformed skeleton of " + modelChunk + ": " + s.error().message);
         }
     } catch (const ReadError& e) {
@@ -1072,17 +1238,17 @@ Result<Skeleton> GeometryLoader::loadSkeleton(const std::string& modelChunk) con
 
 Result<Animation> GeometryLoader::loadAnimation(const std::string& chunk) const
 {
-    const container::AssetRecord* record = find(chunk);
-    if (!record) {
+    const Located located = locate(chunk);
+    if (!located) {
         return Error("animation chunk not found: " + chunk);
     }
-    if (!flagIs(*record, recordClass::kAnimation)) {
-        return Error("not an animation record: " + chunk + " " + record->record.flagText());
+    if (!flagIs(*located.record, recordClass::kAnimation)) {
+        return Error("not an animation record: " + chunk + " " + located.record->record.flagText());
     }
 
     Animation animation;
     try {
-        if (Status s = parseAnimation(m_pack.bytes(), *record, animation); !s) {
+        if (Status s = parseAnimation(located.pack->bytes(), *located.record, animation); !s) {
             return Error("malformed animation " + chunk + ": " + s.error().message);
         }
     } catch (const ReadError& e) {
@@ -1093,23 +1259,11 @@ Result<Animation> GeometryLoader::loadAnimation(const std::string& chunk) const
 
 Result<Material> GeometryLoader::loadMaterial(const std::string& chunk) const
 {
-    const container::AssetRecord* record = find(chunk);
-    if (!record) {
-        return Error("material chunk not found: " + chunk);
+    Result<std::shared_ptr<const Material>> parsed = material(chunk);
+    if (!parsed) {
+        return parsed.error();
     }
-    if (!recordClass::isMaterial(record->record.flag)) {
-        return Error("not a material record: " + chunk + " " + record->record.flagText());
-    }
-
-    Material material;
-    try {
-        if (Status s = parseMaterial(m_pack, *record, material); !s) {
-            return Error("malformed material " + chunk + ": " + s.error().message);
-        }
-    } catch (const ReadError& e) {
-        return Error("malformed material " + chunk + ": " + e.what());
-    }
-    return material;
+    return **parsed;
 }
 
 } // namespace th::geometry

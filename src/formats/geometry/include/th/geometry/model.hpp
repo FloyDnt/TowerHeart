@@ -2,6 +2,7 @@
 
 #include <th/core/types.hpp>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -135,7 +136,7 @@ struct TextureSlot
     u32 field = 0;
     std::string chunk;     // "[FIRE_BEETLE]TX\9", a leading "[]" already substituted
     std::string name;      // "Green_Beetle_Color copy.DDS"; one slot of the game carries only this
-    bool resolved = false; // the chunk names a record of the same pack
+    bool resolved = false; // a record of that chunk was found (own pack, or another one)
 };
 
 /// Numeric material parameter under its field id. The numbers reach the
@@ -247,9 +248,11 @@ struct ModelMesh
     /// a mesh rigidly tied to one bone. Held here as well as in `mesh` so that
     /// a slot naming a mesh of another pack keeps its palette.
     std::vector<i32> skinIds;
-    /// Empty when the chunk names a mesh that this pack does not hold; such a
-    /// slot is not an error, the mesh lives in a pack loaded separately.
-    std::optional<Mesh> mesh;
+    /// Null when the chunk names a mesh no reachable pack holds: without a pack
+    /// source the loader sees its own pack only, and the mesh of a shared pack
+    /// then stays out of reach. Meshes are shared because one record may be
+    /// named by several models.
+    std::shared_ptr<const Mesh> mesh;
 };
 
 /// Model record: the object that groups meshes and, for characters, a skeleton.

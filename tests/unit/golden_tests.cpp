@@ -288,7 +288,7 @@ TEST_CASE("the Beetle Run frame 5 matches the golden numbers", "[geometry][game]
             }
         }
         REQUIRE(slot != nullptr);
-        REQUIRE(slot->mesh.has_value());
+        REQUIRE(slot->mesh != nullptr);
 
         const std::vector<Vec3> positions = geometry::skinVertices(*slot->mesh, skeleton, worlds);
         REQUIRE(positions.size() == static_cast<size_t>(golden.get("vertexCount").asInt()));
