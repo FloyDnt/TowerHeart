@@ -154,6 +154,9 @@ Status Renderer::initialize(const ProcLoader& loader)
     if (Status s = m_pickShader.build(shaders::kMeshVertex, shaders::kPickFragment); !s) {
         return s;
     }
+    if (Status s = m_outlineShader.build(shaders::kMeshVertex, shaders::kFlatFragment); !s) {
+        return s;
+    }
     // stands in for a missing diffuse map: mid grey in linear space
     if (Status s = m_neutralTexture.uploadSolid(128, 128, 128); !s) {
         return s;
@@ -189,6 +192,7 @@ void Renderer::shutdown()
     m_meshShader.destroy();
     m_lineShader.destroy();
     m_pickShader.destroy();
+    m_outlineShader.destroy();
     m_neutralTexture.destroy();
     m_pickTarget.destroy();
     if (m_lineVbo) {
@@ -222,33 +226,58 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
 
-    drawItems(scene, viewProj, false);
+    drawItems(scene, viewProj, Pass::Main, glm::vec2(0.0f));
+    const bool anySelected = std::any_of(scene.items.begin(), scene.items.end(),
+                                         [](const DrawItem& item) { return item.selected && item.visible; });
+    if (anySelected && scene.selectionWidth > 0.0f) {
+        // clip space spans two units over the frame, so this is the wanted
+        // border width in pixels, the same on both axes
+        const glm::vec2 outline(2.0f * scene.selectionWidth / static_cast<float>(width),
+                                2.0f * scene.selectionWidth / static_cast<float>(height));
+        drawItems(scene, viewProj, Pass::Outline, outline);
+    }
     drawLines(scene, viewProj);
 }
 
-void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, bool pickPass)
+void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline)
 {
-    const ShaderProgram& shader = pickPass ? m_pickShader : m_meshShader;
+    const ShaderProgram& shader =
+        pass == Pass::Pick ? m_pickShader : (pass == Pass::Outline ? m_outlineShader : m_meshShader);
     shader.use();
     shader.set("uViewProj", viewProj);
-    if (!pickPass) {
+    if (pass == Pass::Main) {
         shader.set("uLightDir", glm::normalize(scene.light.direction));
         shader.set("uLightColor", scene.light.color * scene.light.intensity);
         shader.set("uAmbient", scene.light.ambient);
         shader.set("uDiffuse", 0);
+        shader.set("uSelectTint", glm::vec3(scene.selectionColor));
     }
+    glUniform2f(shader.uniform("uOutline"), outline.x, outline.y);
     // the files wind triangles clockwise seen from outside and the space
     // rotation of skinned data keeps that handedness, so the front face is CW
     // and index buffers stay in file order
     glFrontFace(GL_CW);
-    glCullFace(GL_BACK);
+    if (pass == Pass::Outline) {
+        // only the far side of the grown hull is kept, which leaves a border
+        // exactly where the item itself does not cover the frame; it must not
+        // stamp depth, or the overlays behind it would be cut away
+        shader.set("uColor", scene.selectionColor);
+        glCullFace(GL_FRONT);
+        glEnable(GL_CULL_FACE);
+        glDepthMask(GL_FALSE);
+    } else {
+        glCullFace(GL_BACK);
+    }
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boneUbo);
 
     for (const DrawItem& item : scene.items) {
         if (!item.visible || !item.mesh || !item.mesh->valid()) {
             continue;
         }
-        if (pickPass && item.pickId == 0) {
+        if (pass == Pass::Pick && item.pickId == 0) {
+            continue;
+        }
+        if (pass == Pass::Outline && !item.selected) {
             continue;
         }
         const std::vector<glm::mat4>& palette = item.skinMatrices;
@@ -275,9 +304,9 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, bool pic
             glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
                             palette.data());
         }
-        if (pickPass) {
+        if (pass == Pass::Pick) {
             glUniform1ui(shader.uniform("uPickId"), item.pickId);
-        } else {
+        } else if (pass == Pass::Main) {
             const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
                                             ? item.material.diffuse.get()
                                             : &m_neutralTexture;
@@ -288,10 +317,14 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, bool pic
             shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
             shader.set("uSelected", item.selected ? 1 : 0);
         }
-        if (item.material.doubleSided) {
-            glDisable(GL_CULL_FACE);
-        } else {
-            glEnable(GL_CULL_FACE);
+        // a border is a silhouette, so the two sided switch of the material has
+        // no say in the outline pass
+        if (pass != Pass::Outline) {
+            if (item.material.doubleSided) {
+                glDisable(GL_CULL_FACE);
+            } else {
+                glEnable(GL_CULL_FACE);
+            }
         }
 
         glBindVertexArray(item.mesh->vao());
@@ -306,6 +339,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, bool pic
     }
     glBindVertexArray(0);
     glDisable(GL_CULL_FACE);
+    glDepthMask(GL_TRUE);
 }
 
 void Renderer::drawLines(const Scene& scene, const glm::mat4& viewProj)
@@ -379,7 +413,9 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
 
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
-    drawItems(scene, viewProj, true);
+    // the same vertex stage as the shaded pass, fed the same bone palette: a
+    // posed item is picked in its pose, not in its rest shape
+    drawItems(scene, viewProj, Pass::Pick, glm::vec2(0.0f));
 
     u8 pixel[4] = {0, 0, 0, 0};
     glReadPixels(static_cast<GLint>(x), static_cast<GLint>(height - 1 - y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);

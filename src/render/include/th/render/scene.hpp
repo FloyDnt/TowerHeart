@@ -64,6 +64,11 @@ struct Scene
     std::vector<LineBatch> lines;
     Light light;
     glm::vec4 background{0.12f, 0.13f, 0.16f, 1.0f};
+    /// Display colour of the selection: the border around a selected item and,
+    /// mixed into the shading, the tint on the item itself.
+    glm::vec4 selectionColor{1.0f, 0.8f, 0.2f, 1.0f};
+    /// Width of that border in pixels; zero leaves the tint alone.
+    float selectionWidth = 3.0f;
     bool showGrid = true;
     float gridSize = 10.0f;
 
@@ -85,5 +90,17 @@ struct Scene
 
 /// Wire box helper.
 [[nodiscard]] LineBatch makeBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color);
+
+/// The twelve edges of an oriented box, corners spanned by the axes and the
+/// half sizes around the centre. Meshes and models store their bounds this way.
+[[nodiscard]] LineBatch makeObb(const geometry::Obb& box, const glm::vec4& color);
+
+/// Wire skeleton of a pose: a segment from every bone to its parent plus a
+/// cross of `jointSize` on every joint. The positions are the translation rows
+/// of the poseSkeleton() world matrices, so the batch lands in game space
+/// beside the meshes the palette of the same pose deforms. The batch comes back
+/// without depth test: bones sit inside their mesh and would never show.
+[[nodiscard]] LineBatch makeSkeleton(const geometry::Skeleton& skeleton, const std::vector<Mat4>& worlds,
+                                     float jointSize, const glm::vec4& boneColor, const glm::vec4& jointColor);
 
 } // namespace th::render

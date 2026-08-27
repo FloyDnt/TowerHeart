@@ -8,7 +8,7 @@
 // bytes. Shading therefore runs in linear space and the mesh pass encodes the
 // result back to sRGB itself instead of relying on GL_FRAMEBUFFER_SRGB: the
 // pick pass writes exact ids into a target of the same kind, and the grid, the
-// background and the selection tint are authored as display colours which a
+// background and the selection hull are authored as display colours which a
 // framebuffer wide encode would brighten.
 namespace th::render::shaders {
 
@@ -22,6 +22,7 @@ layout(location = 4) in vec2 aWeights; // two weight bytes, normalised to byte /
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform int uSkinned;
+uniform vec2 uOutline; // clip space silhouette growth, zero on a plain draw
 
 // One entry per palette slot, inverseBind * world of the named bone. The
 // row-vector matrices went up with their bytes kept, so mat4 * vec4 here IS
@@ -50,6 +51,13 @@ void main()
     vNormal = mat3(uModel) * nrm;
     vUv = aUv;
     gl_Position = uViewProj * world;
+    // the selection hull grows along the projected normal and scales with w, so
+    // its border keeps the same pixel width whatever the distance
+    vec2 grow = (uViewProj * vec4(vNormal, 0.0)).xy;
+    float len = length(grow);
+    if (len > 1e-6) {
+        gl_Position.xy += grow / len * uOutline * gl_Position.w;
+    }
 }
 )";
 
@@ -65,6 +73,7 @@ uniform vec3 uAmbient;
 uniform int uUnlit;
 uniform int uAlphaTest;
 uniform int uSelected;
+uniform vec3 uSelectTint;
 
 out vec4 fragColor;
 
@@ -91,7 +100,9 @@ void main()
         color = base.rgb * (uAmbient + uLightColor * lambert);
     }
     if (uSelected != 0) {
-        color = mix(color, vec3(1.0, 0.8, 0.2), 0.35);
+        // light enough that the map of the item still reads under the tint; the
+        // border around the silhouette is what says which item is selected
+        color = mix(color, uSelectTint, 0.22);
     }
     fragColor = vec4(encodeSrgb(color), base.a);
 }
@@ -116,6 +127,17 @@ out vec4 fragColor;
 void main()
 {
     fragColor = vColor;
+}
+)";
+
+/// Flat colour for the selection hull: the vertex stage grew the silhouette,
+/// the fragment only fills it with the display colour of the selection.
+inline constexpr const char* kFlatFragment = R"(#version 450 core
+uniform vec4 uColor;
+out vec4 fragColor;
+void main()
+{
+    fragColor = uColor;
 }
 )";
 

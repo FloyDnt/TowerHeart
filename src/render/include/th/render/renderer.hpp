@@ -53,13 +53,25 @@ public:
     [[nodiscard]] const std::string& glVersion() const { return m_glVersion; }
 
 private:
-    void drawItems(const Scene& scene, const glm::mat4& viewProj, bool pickPass);
+    /// What a walk over the scene items draws: the shaded image, the pick ids,
+    /// or the grown silhouette that borders selected items.
+    enum class Pass
+    {
+        Main,
+        Pick,
+        Outline
+    };
+
+    /// `outline` is the silhouette growth in clip space units, used by the
+    /// outline pass alone; the other passes pass zero and draw unchanged.
+    void drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline);
     void drawLines(const Scene& scene, const glm::mat4& viewProj);
 
     bool m_ready = false;
     ShaderProgram m_meshShader;
     ShaderProgram m_lineShader;
     ShaderProgram m_pickShader;
+    ShaderProgram m_outlineShader;
     GpuTexture m_neutralTexture;
     unsigned m_lineVao = 0;
     unsigned m_lineVbo = 0;

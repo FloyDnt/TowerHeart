@@ -11,11 +11,13 @@
 #include <th/render/renderer.hpp>
 
 #include <glad/glad.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -146,7 +148,11 @@ TEST_CASE("the grid renders offscreen and the result is deterministic", "[render
 
     Result<Bytes> second = gl.renderer().renderToImage(scene, camera, kSize, kSize);
     REQUIRE(second);
-    CHECK(*first == *second);
+    // compared as a single answer: expanding a failed comparison of two 256 KB
+    // buffers is what overflows the stack of the reporter, not the buffers
+    const bool identical =
+        first->size() == second->size() && std::memcmp(first->data(), second->data(), first->size()) == 0;
+    CHECK(identical);
 
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "towerheart_render";
     std::filesystem::create_directories(dir);
@@ -305,6 +311,7 @@ TEST_CASE("the renderer puts the pipeline state back", "[render][gl]")
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_ALWAYS);
+    glDepthMask(GL_FALSE); // the outline pass of a selected item turns this off itself
     glClearColor(0.25f, 0.5f, 0.75f, 1.0f);
     glViewport(0, 0, 17, 19);
     GLuint uniformBuffer = 0;
@@ -316,9 +323,15 @@ TEST_CASE("the renderer puts the pipeline state back", "[render][gl]")
     item.mesh = std::make_shared<render::GpuMesh>();
     REQUIRE(item.mesh->upload(quadMesh(1.0f)));
     item.material.doubleSided = false;
+    item.selected = true; // so that the outline pass runs as well
+    item.pickId = 3;
     scene.items.push_back(item);
     const render::Camera camera;
     REQUIRE(gl.renderer().renderToImage(scene, camera, 64, 64, 0));
+    // and the pick pass, which binds a framebuffer of its own on top; what it
+    // answers is the subject of another test, the state it leaves is this one
+    const u32 picked = gl.renderer().pick(scene, camera, 64, 64, 32, 32);
+    CHECK((picked == 0 || picked == item.pickId));
 
     GLint value = 0;
     glGetIntegerv(GL_FRONT_FACE, &value);
@@ -330,6 +343,9 @@ TEST_CASE("the renderer puts the pipeline state back", "[render][gl]")
     CHECK(glIsEnabled(GL_CULL_FACE) == GL_TRUE);
     CHECK(glIsEnabled(GL_BLEND) == GL_FALSE);
     CHECK(glIsEnabled(GL_DEPTH_TEST) == GL_TRUE);
+    GLboolean depthWrite = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWrite);
+    CHECK(depthWrite == GL_FALSE);
     GLfloat color[4] = {0, 0, 0, 0};
     glGetFloatv(GL_COLOR_CLEAR_VALUE, color);
     CHECK(color[0] == 0.25f);
@@ -350,6 +366,7 @@ TEST_CASE("the renderer puts the pipeline state back", "[render][gl]")
     glDeleteBuffers(1, &uniformBuffer);
     glDisable(GL_CULL_FACE);
     glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
     glCullFace(GL_BACK);
 }
 
@@ -578,6 +595,185 @@ TEST_CASE("GpuMesh refuses what the skin shader cannot hold", "[render][gl]")
     const Status apart = gpu.upload(torn);
     REQUIRE_FALSE(apart);
     CHECK(apart.error().message.find("consecutive") != std::string::npos);
+}
+
+// ------------------------------------------------------ picking and selection
+
+namespace {
+
+constexpr u32 kLeftId = 7;
+constexpr u32 kRightId = 0x90A0B0C0u; // an id that fills all four channels of the buffer
+
+/// Closed box, `halfXY` across and `halfZ` deep, wound clockwise seen from
+/// outside the way the files wind their triangles; the corner normals point
+/// away from the centre. The selection border is made of the far side of an
+/// item, so a synthetic target needs a back, not only a face.
+geometry::Mesh boxMesh(float halfXY, float halfZ)
+{
+    geometry::Mesh mesh;
+    mesh.name = "box";
+    mesh.layout.stride = 32;
+    mesh.layout.attributes = {
+        {0, 0, geometry::AttributeUsage::Position, 2, 0, 12},
+        {0, 0, geometry::AttributeUsage::Normal, 2, 12, 12},
+        {0, 0, geometry::AttributeUsage::TexCoord, 1, 24, 8},
+    };
+    const f32 sign[8][3] = {{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1},
+                            {-1, -1, 1},  {1, -1, 1},  {1, 1, 1},  {-1, 1, 1}};
+    for (const auto& s : sign) {
+        geometry::Vertex v;
+        v.position = {s[0] * halfXY, s[1] * halfXY, s[2] * halfZ};
+        const f32 length = std::sqrt(3.0f);
+        v.normal = {s[0] / length, s[1] / length, s[2] / length};
+        v.uv = {s[0] * 0.5f + 0.5f, s[1] * 0.5f + 0.5f};
+        mesh.vertices.push_back(v);
+    }
+    // one quad per face, corners listed clockwise seen from outside
+    const u32 faces[6][4] = {{4, 7, 6, 5}, {0, 1, 2, 3}, {1, 5, 6, 2}, {0, 3, 7, 4}, {3, 2, 6, 7}, {0, 4, 5, 1}};
+    for (const auto& f : faces) {
+        mesh.indices.insert(mesh.indices.end(), {f[0], f[1], f[2], f[0], f[2], f[3]});
+    }
+    return mesh;
+}
+
+/// Where a world point lands in the frame, in the window coordinates pick()
+/// takes: x to the right, y down from the top row.
+glm::ivec2 projectToScreen(const glm::mat4& viewProj, const glm::vec3& world, u32 width, u32 height)
+{
+    const glm::vec4 clip = viewProj * glm::vec4(world, 1.0f);
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    return {static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(width)),
+            static_cast<int>((0.5f - ndc.y * 0.5f) * static_cast<float>(height))};
+}
+
+bool isBackground(const Bytes& rgba, u32 size, int x, int y, const glm::vec4& background)
+{
+    const u8 clear[3] = {static_cast<u8>(background.r * 255.0f + 0.5f), static_cast<u8>(background.g * 255.0f + 0.5f),
+                         static_cast<u8>(background.b * 255.0f + 0.5f)};
+    const size_t i = (static_cast<size_t>(y) * size + static_cast<size_t>(x)) * 4;
+    return std::abs(static_cast<int>(rgba[i]) - clear[0]) <= 2 &&
+           std::abs(static_cast<int>(rgba[i + 1]) - clear[1]) <= 2 &&
+           std::abs(static_cast<int>(rgba[i + 2]) - clear[2]) <= 2;
+}
+
+/// Two boxes side by side, each with its own pick id, and a third one above
+/// them that carries no id and is therefore not pickable.
+render::Scene twoBoxScene(const std::shared_ptr<render::GpuMesh>& mesh)
+{
+    render::Scene scene;
+    scene.showGrid = false;
+    const glm::vec3 places[3] = {{-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.2f, 0.0f}};
+    const u32 ids[3] = {kLeftId, kRightId, 0};
+    for (int i = 0; i < 3; ++i) {
+        render::DrawItem item;
+        item.mesh = mesh;
+        item.material.doubleSided = false;
+        item.transform = glm::translate(glm::mat4(1.0f), places[i]);
+        item.pickId = ids[i];
+        scene.items.push_back(std::move(item));
+    }
+    return scene;
+}
+
+render::Camera boxCamera()
+{
+    render::Camera camera;
+    camera.setTarget(glm::vec3(0.0f));
+    camera.setDistance(5.0f);
+    camera.setAngles(0.0f, 0.0f); // straight down -Z, so the boxes face the frame
+    camera.setFov(50.0f);
+    return camera;
+}
+
+constexpr float kBoxHalf = 0.5f;
+constexpr float kBoxDepth = 0.05f;
+
+} // namespace
+
+TEST_CASE("the pick buffer answers with the id of the item under the point", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(boxMesh(kBoxHalf, kBoxDepth)));
+    const render::Scene scene = twoBoxScene(mesh);
+    const render::Camera camera = boxCamera();
+    constexpr u32 kSize = 256;
+    const glm::mat4 viewProj = camera.projection(1.0f) * camera.view();
+
+    const glm::ivec2 left = projectToScreen(viewProj, glm::vec3(-1.0f, 0.0f, kBoxDepth), kSize, kSize);
+    const glm::ivec2 right = projectToScreen(viewProj, glm::vec3(1.0f, 0.0f, kBoxDepth), kSize, kSize);
+    const glm::ivec2 idless = projectToScreen(viewProj, glm::vec3(0.0f, 1.2f, kBoxDepth), kSize, kSize);
+    INFO("left at " << left.x << ", " << left.y << "; right at " << right.x << ", " << right.y);
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, static_cast<u32>(left.x), static_cast<u32>(left.y)) ==
+          kLeftId);
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, static_cast<u32>(right.x), static_cast<u32>(right.y)) ==
+          kRightId);
+    // the gap between the boxes and a corner of the frame hold nothing
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, kSize / 2, kSize / 2) == 0);
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, 2, 2) == 0);
+    // an item without an id is drawn but never answers
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, static_cast<u32>(idless.x), static_cast<u32>(idless.y)) == 0);
+    // outside the frame there is nothing to read
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, kSize, 0) == 0);
+}
+
+TEST_CASE("a selected item is drawn with a border around its silhouette", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(boxMesh(kBoxHalf, kBoxDepth)));
+    const render::Camera camera = boxCamera();
+    constexpr u32 kSize = 256;
+
+    render::Scene plain = twoBoxScene(mesh);
+    plain.selectionWidth = 12.0f; // wide enough for the border to hold a sample
+    render::Scene selected = plain;
+    selected.items[1].selected = true;
+
+    const Result<Bytes> plainFrame = gl.renderer().renderToImage(plain, camera, kSize, kSize, 0);
+    REQUIRE(plainFrame);
+    const Result<Bytes> selectedFrame = gl.renderer().renderToImage(selected, camera, kSize, kSize, 0);
+    REQUIRE(selectedFrame);
+
+    const FrameDiff diff = compareFrames(*plainFrame, *selectedFrame, 6);
+    INFO("pixels changed by the selection: " << diff.over << " of " << diff.total);
+    CHECK(diff.over > 0);
+
+    // the tint reaches the face of the item itself
+    const glm::mat4 viewProj = camera.projection(1.0f) * camera.view();
+    const glm::ivec2 centre = projectToScreen(viewProj, glm::vec3(1.0f, 0.0f, kBoxDepth), kSize, kSize);
+    CHECK_FALSE(isBackground(*selectedFrame, kSize, centre.x, centre.y, plain.background));
+    const Rgb tinted = pixelAt(*selectedFrame, kSize, static_cast<u32>(centre.x), static_cast<u32>(centre.y));
+    const Rgb untinted = pixelAt(*plainFrame, kSize, static_cast<u32>(centre.x), static_cast<u32>(centre.y));
+    CHECK(tinted.r > untinted.r);
+    CHECK(tinted.b < untinted.b);
+
+    // and the border itself lands beside the silhouette, where the plain frame
+    // holds nothing: the right edge of the box plus a few pixels
+    const glm::ivec2 edge = projectToScreen(viewProj, glm::vec3(1.0f + kBoxHalf, 0.0f, kBoxDepth), kSize, kSize);
+    INFO("silhouette edge at " << edge.x << ", sampled at " << edge.x + 3);
+    CHECK(isBackground(*plainFrame, kSize, edge.x + 3, centre.y, plain.background));
+    CHECK_FALSE(isBackground(*selectedFrame, kSize, edge.x + 3, centre.y, plain.background));
+    // the border is a border, not a halo over the whole frame
+    CHECK(isBackground(*selectedFrame, kSize, edge.x + 20, centre.y, plain.background));
+
+    // the unselected neighbour keeps its pixels
+    const glm::ivec2 other = projectToScreen(viewProj, glm::vec3(-1.0f, 0.0f, kBoxDepth), kSize, kSize);
+    const Rgb before = pixelAt(*plainFrame, kSize, static_cast<u32>(other.x), static_cast<u32>(other.y));
+    const Rgb after = pixelAt(*selectedFrame, kSize, static_cast<u32>(other.x), static_cast<u32>(other.y));
+    CHECK(before.r == after.r);
+    CHECK(before.g == after.g);
+    CHECK(before.b == after.b);
 }
 
 namespace {
@@ -865,4 +1061,204 @@ TEST_CASE("GPU skinning of the Beetle matches the CPU reference frame", "[render
     const FrameDiff poseDiff = compareFrames(gpuRun, gpuRest, 6);
     INFO("run against rest: " << poseDiff.over << " differing pixels");
     CHECK(poseDiff.over > poseDiff.total / 100);
+}
+
+TEST_CASE("the posed Beetle is picked in its pose and drawn under the overlays", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Beetle.prp");
+    REQUIRE(pack);
+    const geometry::GeometryLoader geometryLoader(*pack);
+    const image::TextureLoader textureLoader(*pack);
+
+    const Result<geometry::Model> model = geometryLoader.loadModel("[FIRE_BEETLE]OBJ\\10");
+    REQUIRE(model);
+    REQUIRE(model->hasSkeleton());
+    const geometry::Skeleton& skeleton = *model->skeleton;
+
+    std::optional<geometry::Animation> run;
+    for (const std::string& chunk : model->animations) {
+        Result<geometry::Animation> clip = geometryLoader.loadAnimation(chunk);
+        REQUIRE(clip);
+        if (clip->name == "Run") {
+            run = std::move(*clip);
+            break;
+        }
+    }
+    REQUIRE(run.has_value());
+    REQUIRE(run->fps.has_value());
+    const u64 timeUs = static_cast<u64>(std::llround(5.0 * 1e6 / static_cast<f64>(*run->fps)));
+
+    // the ids belong to the draw item, so any two distinct values do
+    constexpr u32 kBodyId = 12;
+    constexpr u32 kPropId = 34;
+
+    struct Slot
+    {
+        const geometry::ModelMesh* source = nullptr;
+        std::shared_ptr<render::GpuMesh> mesh;
+        std::shared_ptr<render::GpuTexture> texture;
+        u32 pickId = 0;
+    };
+    std::vector<Slot> slots;
+    for (const geometry::ModelMesh& candidate : model->meshes) {
+        REQUIRE(candidate.mesh != nullptr);
+        Slot slot;
+        slot.source = &candidate;
+        slot.pickId = candidate.chunk == "[FIRE_BEETLE]MESH\\12" ? kBodyId : kPropId;
+        slot.mesh = std::make_shared<render::GpuMesh>();
+        REQUIRE(slot.mesh->upload(*candidate.mesh));
+        const std::string materialChunk =
+            candidate.materialChunk.empty() ? candidate.mesh->materialChunk : candidate.materialChunk;
+        if (!materialChunk.empty()) {
+            const Result<std::shared_ptr<const geometry::Material>> material = geometryLoader.material(materialChunk);
+            REQUIRE(material);
+            const geometry::TextureSlot* diffuse = (*material)->diffuse();
+            if (diffuse != nullptr && diffuse->resolved) {
+                const Result<image::Image> picture = textureLoader.load(diffuse->chunk);
+                REQUIRE(picture);
+                slot.texture = std::make_shared<render::GpuTexture>();
+                REQUIRE(slot.texture->upload(*picture, true));
+            }
+        }
+        slots.push_back(std::move(slot));
+    }
+    REQUIRE(slots.size() == 2);
+    const Slot* body = nullptr;
+    for (const Slot& slot : slots) {
+        if (slot.pickId == kBodyId) {
+            body = &slot;
+        }
+    }
+    REQUIRE(body != nullptr);
+
+    const std::vector<Mat4> runWorlds = geometry::poseSkeleton(skeleton, *run, geometry::bind(*run, skeleton), timeUs);
+    const std::vector<Mat4> restWorlds = geometry::poseSkeleton(skeleton, geometry::Animation{}, {}, 0);
+
+    const auto sceneFor = [&](const std::vector<Mat4>& worlds, bool selectBody) {
+        render::Scene scene;
+        scene.showGrid = false;
+        for (const Slot& slot : slots) {
+            render::DrawItem item;
+            item.mesh = slot.mesh;
+            item.material.diffuse = slot.texture;
+            item.material.doubleSided = false;
+            item.pickId = slot.pickId;
+            item.selected = selectBody && slot.pickId == kBodyId;
+            item.skinMatrices = render::skinPalette(*slot.source->mesh, skeleton, worlds);
+            scene.items.push_back(std::move(item));
+        }
+        return scene;
+    };
+
+    glm::vec3 boundsMin(0.0f);
+    glm::vec3 boundsMax(0.0f);
+    render::obbBounds(model->bounds, boundsMin, boundsMax);
+    render::Camera camera;
+    camera.frame(boundsMin, boundsMax);
+    constexpr u32 kSize = 512;
+    const glm::mat4 viewProj = camera.projection(1.0f) * camera.view();
+
+    const render::Scene runScene = sceneFor(runWorlds, false);
+    const render::Scene restScene = sceneFor(restWorlds, false);
+    // no multisampling: a background pixel of these frames really is empty
+    const Result<Bytes> runFrame = gl.renderer().renderToImage(runScene, camera, kSize, kSize, 0);
+    REQUIRE(runFrame);
+    const Result<Bytes> restFrame = gl.renderer().renderToImage(restScene, camera, kSize, kSize, 0);
+    REQUIRE(restFrame);
+
+    // the middle of the back: the centre of the posed body, seen by a camera
+    // that looks down at the shell
+    const std::vector<Vec3> posed = geometry::skinVertices(*body->source->mesh, skeleton, runWorlds);
+    REQUIRE_FALSE(posed.empty());
+    glm::vec3 centre(0.0f);
+    for (const Vec3& p : posed) {
+        centre += glm::vec3(p.x, p.y, p.z);
+    }
+    centre /= static_cast<float>(posed.size());
+    const glm::ivec2 back = projectToScreen(viewProj, centre, kSize, kSize);
+    INFO("the back of the beetle at " << back.x << ", " << back.y);
+    CHECK(gl.renderer().pick(runScene, camera, kSize, kSize, static_cast<u32>(back.x), static_cast<u32>(back.y)) ==
+          kBodyId);
+
+    // a place the body filled in the rest shape and left in the pose: the pick
+    // there answers the body before the pose and nothing after it, which a pick
+    // pass drawing the rest shape could not do
+    std::optional<glm::ivec2> vacated;
+    int tried = 0;
+    for (u32 y = 1; y + 1 < kSize && !vacated.has_value(); ++y) {
+        for (u32 x = 1; x + 1 < kSize && !vacated.has_value(); ++x) {
+            bool wasBody = true;
+            bool isEmpty = true;
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int px = static_cast<int>(x) + dx;
+                    const int py = static_cast<int>(y) + dy;
+                    wasBody = wasBody && !isBackground(*restFrame, kSize, px, py, restScene.background);
+                    isEmpty = isEmpty && isBackground(*runFrame, kSize, px, py, runScene.background);
+                }
+            }
+            if (!wasBody || !isEmpty || ++tried > 24) {
+                continue;
+            }
+            // and the rest pixel has to be the body, not the prop beside it
+            if (gl.renderer().pick(restScene, camera, kSize, kSize, x, y) == kBodyId) {
+                vacated = glm::ivec2(static_cast<int>(x), static_cast<int>(y));
+            }
+        }
+    }
+    REQUIRE(vacated.has_value());
+    INFO("left behind by the pose at " << vacated->x << ", " << vacated->y);
+    CHECK(gl.renderer().pick(runScene, camera, kSize, kSize, static_cast<u32>(vacated->x),
+                             static_cast<u32>(vacated->y)) == 0);
+
+    // the overlays: the box of the model record and the posed skeleton
+    render::Scene overlays = sceneFor(runWorlds, false);
+    overlays.lines.push_back(render::makeObb(model->bounds, glm::vec4(0.25f, 0.9f, 0.45f, 1.0f)));
+    overlays.lines.push_back(render::makeSkeleton(skeleton, runWorlds, glm::length(boundsMax - boundsMin) * 0.012f,
+                                                  glm::vec4(1.0f, 0.4f, 0.2f, 1.0f),
+                                                  glm::vec4(0.4f, 0.85f, 1.0f, 1.0f)));
+    CHECK(overlays.lines[0].points.size() == 24); // twelve edges
+    CHECK_FALSE(overlays.lines[1].depthTest);     // bones sit inside the mesh
+    const size_t joints = static_cast<size_t>(std::count_if(
+        skeleton.bones.begin(), skeleton.bones.end(), [](const geometry::Bone& bone) { return bone.parent >= 0; }));
+    CHECK(overlays.lines[1].points.size() == (joints + skeleton.bones.size() * 3) * 2);
+    const Result<Bytes> overlayFrame = gl.renderer().renderToImage(overlays, camera, kSize, kSize, 0);
+    REQUIRE(overlayFrame);
+    CHECK(writeTga(renderDumpDir() / "beetle_overlays.tga", kSize, kSize, *overlayFrame));
+
+    // the skeleton lands over the beetle and not only beside it: without the
+    // depth test the bones show through the shell they sit inside
+    size_t insideBody = 0;
+    for (u32 y = 0; y < kSize; ++y) {
+        for (u32 x = 0; x < kSize; ++x) {
+            const size_t i = (static_cast<size_t>(y) * kSize + x) * 4;
+            const bool covered =
+                !isBackground(*runFrame, kSize, static_cast<int>(x), static_cast<int>(y), runScene.background);
+            if (covered && ((*overlayFrame)[i] != (*runFrame)[i] || (*overlayFrame)[i + 1] != (*runFrame)[i + 1])) {
+                ++insideBody;
+            }
+        }
+    }
+    INFO("overlay pixels over the body: " << insideBody);
+    CHECK(insideBody > 200);
+
+    // the selection widens the silhouette instead of only tinting it
+    const render::Scene selectedScene = sceneFor(runWorlds, true);
+    const Result<Bytes> selectedFrame = gl.renderer().renderToImage(selectedScene, camera, kSize, kSize, 0);
+    REQUIRE(selectedFrame);
+    CHECK(writeTga(renderDumpDir() / "beetle_selected.tga", kSize, kSize, *selectedFrame));
+    const size_t plainCover = nonBackground(*runFrame, runScene.background);
+    const size_t selectedCover = nonBackground(*selectedFrame, runScene.background);
+    INFO("covered pixels: " << plainCover << " plain, " << selectedCover << " selected");
+    CHECK(selectedCover > plainCover);
 }

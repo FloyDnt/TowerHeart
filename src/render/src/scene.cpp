@@ -18,6 +18,20 @@ glm::mat4 columnTransform(const Mat4& matrix)
     return out;
 }
 
+/// Corners in the order min/max per axis, the near face first:
+/// 0 (---), 1 (+--), 2 (++-), 3 (-+-), 4 (--+), 5 (+-+), 6 (+++), 7 (-++).
+void appendBoxEdges(LineBatch& batch, const glm::vec3 (&corners)[8], const glm::vec4& color)
+{
+    const int edges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                              {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    for (const auto& e : edges) {
+        batch.points.push_back(corners[e[0]]);
+        batch.points.push_back(corners[e[1]]);
+        batch.colors.push_back(color);
+        batch.colors.push_back(color);
+    }
+}
+
 } // namespace
 
 void Scene::clear()
@@ -85,13 +99,60 @@ LineBatch makeBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& c
         {min.x, min.y, min.z}, {max.x, min.y, min.z}, {max.x, max.y, min.z}, {min.x, max.y, min.z},
         {min.x, min.y, max.z}, {max.x, min.y, max.z}, {max.x, max.y, max.z}, {min.x, max.y, max.z},
     };
-    const int edges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
-                              {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-    for (const auto& e : edges) {
-        batch.points.push_back(c[e[0]]);
-        batch.points.push_back(c[e[1]]);
-        batch.colors.push_back(color);
-        batch.colors.push_back(color);
+    appendBoxEdges(batch, c, color);
+    return batch;
+}
+
+LineBatch makeObb(const geometry::Obb& box, const glm::vec4& color)
+{
+    const glm::vec3 center(box.center.x, box.center.y, box.center.z);
+    const glm::vec3 axis[3] = {
+        glm::vec3(box.axes[0].x, box.axes[0].y, box.axes[0].z) * box.halfSize.x,
+        glm::vec3(box.axes[1].x, box.axes[1].y, box.axes[1].z) * box.halfSize.y,
+        glm::vec3(box.axes[2].x, box.axes[2].y, box.axes[2].z) * box.halfSize.z,
+    };
+    const int sign[8][3] = {{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1},
+                            {-1, -1, 1},  {1, -1, 1},  {1, 1, 1},  {-1, 1, 1}};
+    glm::vec3 c[8];
+    for (int i = 0; i < 8; ++i) {
+        c[i] = center + axis[0] * static_cast<float>(sign[i][0]) + axis[1] * static_cast<float>(sign[i][1]) +
+               axis[2] * static_cast<float>(sign[i][2]);
+    }
+    LineBatch batch;
+    appendBoxEdges(batch, c, color);
+    return batch;
+}
+
+LineBatch makeSkeleton(const geometry::Skeleton& skeleton, const std::vector<Mat4>& worlds, float jointSize,
+                       const glm::vec4& boneColor, const glm::vec4& jointColor)
+{
+    LineBatch batch;
+    batch.depthTest = false;
+    const size_t count = std::min(skeleton.bones.size(), worlds.size());
+    // the last row of a world matrix is where the bone sits
+    const auto positionOf = [&worlds](size_t index) {
+        return glm::vec3(worlds[index].at(3, 0), worlds[index].at(3, 1), worlds[index].at(3, 2));
+    };
+    for (size_t i = 0; i < count; ++i) {
+        const glm::vec3 joint = positionOf(i);
+        const i32 parent = skeleton.bones[i].parent;
+        if (parent >= 0 && static_cast<size_t>(parent) < count) {
+            batch.points.push_back(positionOf(static_cast<size_t>(parent)));
+            batch.points.push_back(joint);
+            batch.colors.push_back(boneColor);
+            batch.colors.push_back(boneColor);
+        }
+        if (jointSize <= 0.0f) {
+            continue;
+        }
+        for (int axis = 0; axis < 3; ++axis) {
+            glm::vec3 arm(0.0f);
+            arm[axis] = jointSize;
+            batch.points.push_back(joint - arm);
+            batch.points.push_back(joint + arm);
+            batch.colors.push_back(jointColor);
+            batch.colors.push_back(jointColor);
+        }
     }
     return batch;
 }
