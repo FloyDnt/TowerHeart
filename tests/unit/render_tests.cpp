@@ -159,6 +159,33 @@ TEST_CASE("the grid renders offscreen and the result is deterministic", "[render
     CHECK(writeTga(dir / "grid_256.tga", kSize, kSize, *first));
 }
 
+TEST_CASE("reloading shaders without touching the files is a no-op", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const render::Scene scene;
+    const render::Camera camera;
+    constexpr u32 kSize = 64;
+
+    Result<Bytes> before = gl.renderer().renderToImage(scene, camera, kSize, kSize);
+    REQUIRE(before);
+
+    // in a debug build this walks shaders/*.vert|*.frag and finds every mtime
+    // unchanged since Renderer::initialize(); in release the call does nothing
+    gl.renderer().reloadChangedShaders();
+    gl.renderer().reloadChangedShaders();
+
+    Result<Bytes> after = gl.renderer().renderToImage(scene, camera, kSize, kSize);
+    REQUIRE(after);
+    const bool identical =
+        before->size() == after->size() && std::memcmp(before->data(), after->data(), before->size()) == 0;
+    CHECK(identical);
+}
+
 // ------------------------------------------------------------- static meshes
 
 namespace {

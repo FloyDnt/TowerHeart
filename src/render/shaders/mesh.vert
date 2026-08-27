@@ -1,0 +1,51 @@
+#version 450 core
+
+// Shared vertex stage: also builds the pick and outline programs, paired with
+// pick.frag and outline.frag respectively.
+
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in uvec3 aBones;  // three bone bytes, indices into the palette
+layout(location = 4) in vec2 aWeights; // two weight bytes, normalised to byte / 255
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform int uSkinned;
+uniform vec2 uOutline; // clip space silhouette growth, zero on a plain draw
+
+// One entry per palette slot, inverseBind * world of the named bone. The
+// row-vector matrices went up with their bytes kept, so mat4 * vec4 here IS
+// the row product vertex * matrix; the matrix stands left of the vector.
+layout(std140, binding = 0) uniform BonePalette
+{
+    mat4 uBones[128];
+};
+
+out vec3 vNormal;
+out vec2 vUv;
+
+void main()
+{
+    vec4 pos = vec4(aPosition, 1.0);
+    vec3 nrm = aNormal;
+    if (uSkinned != 0) {
+        // the files store two weights; the third completes the sum to one, and
+        // a bone repeated across influences folds because matrices blend
+        float last = 1.0 - aWeights.x - aWeights.y;
+        mat4 skin = uBones[aBones.x] * aWeights.x + uBones[aBones.y] * aWeights.y + uBones[aBones.z] * last;
+        pos = skin * pos;
+        nrm = mat3(skin) * nrm;
+    }
+    vec4 world = uModel * pos;
+    vNormal = mat3(uModel) * nrm;
+    vUv = aUv;
+    gl_Position = uViewProj * world;
+    // the selection hull grows along the projected normal and scales with w, so
+    // its border keeps the same pixel width whatever the distance
+    vec2 grow = (uViewProj * vec4(vNormal, 0.0)).xy;
+    float len = length(grow);
+    if (len > 1e-6) {
+        gl_Position.xy += grow / len * uOutline * gl_Position.w;
+    }
+}

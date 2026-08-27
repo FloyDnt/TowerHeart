@@ -1,4 +1,4 @@
-#include "shaders.hpp"
+#include "shaders_embedded.hpp"
 
 #include <th/core/log.hpp>
 #include <th/render/renderer.hpp>
@@ -7,6 +7,10 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+
+#ifndef NDEBUG
+#include <th/core/file.hpp>
+#endif
 
 namespace th::render {
 
@@ -154,13 +158,22 @@ Status Renderer::initialize(const ProcLoader& loader)
     if (Status s = m_pickShader.build(shaders::kMeshVertex, shaders::kPickFragment); !s) {
         return s;
     }
-    if (Status s = m_outlineShader.build(shaders::kMeshVertex, shaders::kFlatFragment); !s) {
+    if (Status s = m_outlineShader.build(shaders::kMeshVertex, shaders::kOutlineFragment); !s) {
         return s;
     }
     // stands in for a missing diffuse map: mid grey in linear space
     if (Status s = m_neutralTexture.uploadSolid(128, 128, 128); !s) {
         return s;
     }
+
+#ifndef NDEBUG
+    m_reloadEntries.clear();
+    watchForReload(m_meshShader, "mesh.vert", "mesh.frag", "mesh");
+    watchForReload(m_lineShader, "line.vert", "line.frag", "line");
+    watchForReload(m_pickShader, "mesh.vert", "pick.frag", "pick");
+    watchForReload(m_outlineShader, "mesh.vert", "outline.frag", "outline");
+    m_lastReloadCheck = std::chrono::steady_clock::now();
+#endif
 
     glGenVertexArrays(1, &m_lineVao);
     glGenBuffers(1, &m_lineVbo);
@@ -195,6 +208,9 @@ void Renderer::shutdown()
     m_outlineShader.destroy();
     m_neutralTexture.destroy();
     m_pickTarget.destroy();
+#ifndef NDEBUG
+    m_reloadEntries.clear();
+#endif
     if (m_lineVbo) {
         glDeleteBuffers(1, &m_lineVbo);
     }
@@ -450,5 +466,80 @@ Result<Bytes> Renderer::renderToImage(const Scene& scene, const Camera& camera, 
     restore();
     return pixels;
 }
+
+#ifndef NDEBUG
+
+void Renderer::watchForReload(ShaderProgram& program, const char* vertexFile, const char* fragmentFile,
+                              const char* name)
+{
+    ReloadEntry entry;
+    entry.program = &program;
+    entry.vertexPath = std::filesystem::path(TH_SHADER_SOURCE_DIR) / vertexFile;
+    entry.fragmentPath = std::filesystem::path(TH_SHADER_SOURCE_DIR) / fragmentFile;
+    entry.name = name;
+    std::error_code vertexEc;
+    std::error_code fragmentEc;
+    const auto vertexMtime = std::filesystem::last_write_time(entry.vertexPath, vertexEc);
+    const auto fragmentMtime = std::filesystem::last_write_time(entry.fragmentPath, fragmentEc);
+    if (!vertexEc && !fragmentEc) {
+        entry.vertexMtime = vertexMtime;
+        entry.fragmentMtime = fragmentMtime;
+    }
+    // a missing file (built binary run from a folder without the source tree)
+    // leaves both mtimes at the epoch, and the check below never rebuilds it
+    m_reloadEntries.push_back(entry);
+}
+
+void Renderer::reloadChangedShaders()
+{
+    if (m_reloadEntries.empty()) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - m_lastReloadCheck < std::chrono::milliseconds(500)) {
+        return;
+    }
+    m_lastReloadCheck = now;
+
+    for (ReloadEntry& entry : m_reloadEntries) {
+        std::error_code vertexEc;
+        std::error_code fragmentEc;
+        const auto vertexMtime = std::filesystem::last_write_time(entry.vertexPath, vertexEc);
+        const auto fragmentMtime = std::filesystem::last_write_time(entry.fragmentPath, fragmentEc);
+        if (vertexEc || fragmentEc) {
+            continue; // shaders/ is not next to the binary; leave the built-in program alone
+        }
+        if (vertexMtime == entry.vertexMtime && fragmentMtime == entry.fragmentMtime) {
+            continue;
+        }
+        entry.vertexMtime = vertexMtime;
+        entry.fragmentMtime = fragmentMtime;
+
+        Result<Bytes> vertexBytes = file::readAll(entry.vertexPath);
+        Result<Bytes> fragmentBytes = file::readAll(entry.fragmentPath);
+        if (!vertexBytes || !fragmentBytes) {
+            log::error(kLog, "shader reload of {} failed: could not read the source file", entry.name);
+            continue;
+        }
+        const std::string vertexSource(vertexBytes->begin(), vertexBytes->end());
+        const std::string fragmentSource(fragmentBytes->begin(), fragmentBytes->end());
+
+        ShaderProgram rebuilt;
+        Status status = rebuilt.build(vertexSource, fragmentSource);
+        if (!status) {
+            log::error(kLog, "shader reload of {} failed, keeping the program already running: {}", entry.name,
+                       status.error().message);
+            continue;
+        }
+        *entry.program = std::move(rebuilt);
+        log::info(kLog, "reloaded shader: {}", entry.name);
+    }
+}
+
+#else
+
+void Renderer::reloadChangedShaders() {}
+
+#endif
 
 } // namespace th::render

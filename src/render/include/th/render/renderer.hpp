@@ -9,6 +9,12 @@
 #include <functional>
 #include <string>
 
+#ifndef NDEBUG
+#include <chrono>
+#include <filesystem>
+#include <vector>
+#endif
+
 namespace th::render {
 
 /// Function that resolves OpenGL entry points (wglGetProcAddress, Qt's
@@ -52,7 +58,31 @@ public:
     [[nodiscard]] const std::string& gpuName() const { return m_gpuName; }
     [[nodiscard]] const std::string& glVersion() const { return m_glVersion; }
 
+    /// Debug builds only: rebuilds any built-in program whose shaders/*.vert or
+    /// *.frag changed on disk since the last check (throttled to a couple of
+    /// times a second internally, so it is safe to call once per redraw). A
+    /// compile error is logged and the program already running keeps going.
+    /// Release builds embed every shader at build time and this call is a
+    /// no-op.
+    void reloadChangedShaders();
+
 private:
+#ifndef NDEBUG
+    /// One built-in program tracked for hot reload, with the file mtimes seen
+    /// at its last successful (re)build.
+    struct ReloadEntry
+    {
+        ShaderProgram* program;
+        std::filesystem::path vertexPath;
+        std::filesystem::path fragmentPath;
+        std::filesystem::file_time_type vertexMtime{};
+        std::filesystem::file_time_type fragmentMtime{};
+        const char* name;
+    };
+
+    void watchForReload(ShaderProgram& program, const char* vertexFile, const char* fragmentFile, const char* name);
+#endif
+
     /// What a walk over the scene items draws: the shaded image, the pick ids,
     /// or the grown silhouette that borders selected items.
     enum class Pass
@@ -80,6 +110,10 @@ private:
     RenderStats m_stats;
     std::string m_gpuName;
     std::string m_glVersion;
+#ifndef NDEBUG
+    std::vector<ReloadEntry> m_reloadEntries;
+    std::chrono::steady_clock::time_point m_lastReloadCheck{};
+#endif
 };
 
 } // namespace th::render

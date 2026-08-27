@@ -48,6 +48,7 @@ void ViewportWidget::paintGL()
     const auto w = static_cast<u32>(width() * dpr);
     const auto h = static_cast<u32>(height() * dpr);
     render::RenderTarget::bindDefault(defaultFramebufferObject());
+    m_renderer.reloadChangedShaders(); // debug builds only; throttled internally
     m_renderer.render(m_scene, m_camera, w, h);
     emit statsChanged(m_renderer.stats().drawCalls, m_renderer.stats().triangles);
 }
