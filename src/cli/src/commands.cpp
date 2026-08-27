@@ -3,19 +3,27 @@
 #include <th/container/file_kind.hpp>
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
+#include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
+#include <th/geometry/loader.hpp>
+#include <th/image/loader.hpp>
 #include <th/map/map.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/chunk_index.hpp>
+#include <th/project/pack_cache.hpp>
 #include <th/video/video.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <cxxopts.hpp>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <unordered_map>
 
 namespace th::cli {
 
@@ -56,7 +64,8 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
 constexpr const char* kBoolOptions[] = {"verbose", "quiet", "json", "help", "list", "entities", "unknown", "expansion"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log", "offset", "end", "depth", "children", "kind", "search", "cache", "all"};
+constexpr const char* kValueOptions[] = {"log",    "offset", "end", "depth", "children", "kind",
+                                         "search", "cache",  "all", "root",  "face",     "mip"};
 
 /// Chunk name turned into a filesystem-safe file name: reserved Windows path
 /// characters replaced with '_'.
@@ -69,6 +78,91 @@ std::string safeFileName(const std::string& chunk)
         }
     }
     return out;
+}
+
+/// Pack source over a whole installation for `thcli model --root`: the chunk
+/// index names the packs a chunk could sit in, the pack cache reads them once.
+/// A pack handed out is kept open for the life of the source, since the loader
+/// stores the bare pointer.
+class CliPackSource final : public geometry::PackSource
+{
+public:
+    CliPackSource(const project::ChunkIndex& index, project::PackCache& cache) : m_index(index), m_cache(cache) {}
+
+    [[nodiscard]] const container::Pack* packFor(const std::string& chunk) const override
+    {
+        // the files of a chunk come sorted, so the pick is the same on every run
+        for (const std::filesystem::path* file : m_index.filesOf(chunk)) {
+            const std::shared_ptr<const container::Pack> pack = open(*file);
+            if (pack && pack->findRecord(chunk)) {
+                return pack.get();
+            }
+        }
+        return nullptr;
+    }
+
+private:
+    [[nodiscard]] std::shared_ptr<const container::Pack> open(const std::filesystem::path& file) const
+    {
+        const std::string key = file::toUtf8(file);
+        const auto known = m_open.find(key);
+        if (known != m_open.end()) {
+            return known->second;
+        }
+        Result<std::shared_ptr<const container::Pack>> pack = m_cache.open(file);
+        return m_open.emplace(key, pack ? *pack : nullptr).first->second;
+    }
+
+    const project::ChunkIndex& m_index;
+    project::PackCache& m_cache;
+    mutable std::unordered_map<std::string, std::shared_ptr<const container::Pack>> m_open;
+};
+
+/// Uncompressed 32 bit TGA, first row on top: BGRA bytes as the decoder hands
+/// them out, no conversion needed.
+Status writeTga(const std::filesystem::path& path, u32 width, u32 height, const Bytes& rgba)
+{
+    ByteWriter w;
+    w.u8v(0);
+    w.u8v(0);
+    w.u8v(2); // uncompressed true colour
+    for (u32 i = 0; i < 5; ++i) {
+        w.u8v(0);
+    }
+    w.u16v(0);
+    w.u16v(0);
+    w.u16v(static_cast<u16>(width));
+    w.u16v(static_cast<u16>(height));
+    w.u8v(32);
+    w.u8v(0x28); // eight alpha bits, first row on top
+    for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
+        w.u8v(rgba[i + 2]);
+        w.u8v(rgba[i + 1]);
+        w.u8v(rgba[i]);
+        w.u8v(rgba[i + 3]);
+    }
+    return file::writeAll(path, w.buffer());
+}
+
+/// The material chunk that governs a model mesh slot: the slot's own override
+/// when it names one, otherwise the material named by the mesh record itself.
+std::string effectiveMaterial(const geometry::ModelMesh& slot)
+{
+    if (!slot.materialChunk.empty()) {
+        return slot.materialChunk;
+    }
+    return slot.mesh ? slot.mesh->materialChunk : std::string();
+}
+
+/// Highest frame count among the tracks of an animation: tracks may disagree,
+/// and the loader keeps every one as read rather than picking a single count.
+size_t maxFrameCount(const geometry::Animation& animation)
+{
+    size_t frames = 0;
+    for (const geometry::BoneTrack& track : animation.tracks) {
+        frames = std::max(frames, track.rotations.size());
+    }
+    return frames;
 }
 
 } // namespace
@@ -120,6 +214,9 @@ Args parseArgs(int argc, char** argv)
                                                                                 cxxopts::value<std::string>())(
         "cache", "catalog: folder holding catalog.bin",
         cxxopts::value<std::string>())("all", "extract: every record of the main list", cxxopts::value<std::string>())(
+        "root", "model: game root, resolves meshes/materials/clips of other packs", cxxopts::value<std::string>())(
+        "face", "texture: cube map face to read", cxxopts::value<std::string>())("mip", "texture: mip level to read",
+                                                                                 cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
@@ -168,6 +265,10 @@ int runHelp(const Args&)
     line("                            [--kind name] [--search text] [--cache dir] [--json]");
     line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
     line("  thcli extract <pack> --all <outDir> [--json] raw bytes of every main list record");
+    line("  thcli model <pack> <chunk> [--json]          model: skeleton, mesh slots, animations");
+    line("             [--root <gameRoot>]                --root resolves slots of other packs");
+    line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
+    line("               [--face N] [--mip N] [--json]    <out.tga> writes the chosen face/mip");
     return 0;
 }
 
@@ -716,6 +817,216 @@ int runExtract(const Args& args)
         printJson(result);
     } else {
         line("{}  {} bytes  ->  {}", record->chunk, bytes.size(), file::toUtf8(out));
+    }
+    return 0;
+}
+
+int runModel(const Args& args)
+{
+    if (args.positional.size() < 2) {
+        return fail("usage: thcli model <pack> <chunk> [--root <gameRoot>] [--json]");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    const std::string& chunk = args.positional[1];
+    Result<container::Pack> pack = container::Pack::open(path);
+    if (!pack) {
+        return fail(pack.error().message);
+    }
+
+    // With --root the loader also reaches into every other pack the chunk
+    // index knows about; without it a slot naming another pack's record just
+    // stays unresolved, the way a chunk-only lookup always has.
+    std::unique_ptr<project::Catalog> catalog;
+    std::unique_ptr<project::ChunkIndex> index;
+    std::unique_ptr<project::PackCache> cache;
+    std::unique_ptr<CliPackSource> source;
+    if (args.has("root")) {
+        ContentRoot root{file::fromUtf8(args.get("root"))};
+        if (!root.valid()) {
+            return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));
+        }
+        Result<project::Catalog> built = project::Catalog::build(root);
+        if (!built) {
+            return fail(built.error().message);
+        }
+        catalog = std::make_unique<project::Catalog>(std::move(*built));
+        index = std::make_unique<project::ChunkIndex>(project::ChunkIndex::build(*catalog));
+        cache = std::make_unique<project::PackCache>();
+        source = std::make_unique<CliPackSource>(*index, *cache);
+    }
+
+    const geometry::GeometryLoader loader(*pack, source.get());
+    Result<geometry::Model> model = loader.loadModel(chunk);
+    if (!model) {
+        return fail(model.error().message);
+    }
+
+    std::vector<std::string> roots;
+    if (model->hasSkeleton()) {
+        for (const geometry::Bone& bone : model->skeleton->bones) {
+            if (bone.parent < 0) {
+                roots.push_back(bone.name);
+            }
+        }
+    }
+
+    if (args.has("json")) {
+        json::Value meshes = json::Value::array();
+        for (const geometry::ModelMesh& slot : model->meshes) {
+            const std::string material = effectiveMaterial(slot);
+            json::Value item = json::Value::object();
+            item.set("chunk", slot.chunk);
+            item.set("name", slot.name);
+            item.set("resolved", slot.mesh != nullptr);
+            item.set("vertices", slot.mesh ? slot.mesh->vertices.size() : 0);
+            item.set("triangles", slot.mesh ? slot.mesh->indices.size() / 3 : 0);
+            item.set("skinned", slot.mesh ? slot.mesh->skinned : false);
+            item.set("materialChunk", material);
+            item.set("materialResolved", !material.empty() && bool(loader.material(material)));
+            meshes.push(std::move(item));
+        }
+        json::Value animations = json::Value::array();
+        for (const std::string& clip : model->animations) {
+            Result<geometry::Animation> anim = loader.loadAnimation(clip);
+            json::Value item = json::Value::object();
+            item.set("chunk", clip);
+            item.set("resolved", bool(anim));
+            if (anim) {
+                item.set("name", anim->name);
+                item.set("durationUs", anim->durationUs);
+                if (anim->fps) {
+                    item.set("fps", *anim->fps);
+                }
+                item.set("frames", maxFrameCount(*anim));
+                item.set("tracks", anim->tracks.size());
+            }
+            animations.push(std::move(item));
+        }
+        json::Value skeleton;
+        if (model->hasSkeleton()) {
+            skeleton = json::Value::object();
+            skeleton.set("boneCount", model->skeleton->bones.size());
+            json::Value rootNames = json::Value::array();
+            for (const std::string& name : roots) {
+                rootNames.push(name);
+            }
+            skeleton.set("roots", std::move(rootNames));
+        }
+        json::Value out = json::Value::object();
+        out.set("pack", file::toUtf8(path));
+        out.set("chunk", model->chunk);
+        out.set("name", model->name);
+        out.set("skinned", model->skinned);
+        out.set("hasSkeleton", model->hasSkeleton());
+        out.set("skeleton", std::move(skeleton));
+        out.set("meshes", std::move(meshes));
+        out.set("animations", std::move(animations));
+        printJson(out);
+        return 0;
+    }
+
+    line("model      : {}  ({})", model->name, model->chunk);
+    if (model->hasSkeleton()) {
+        std::string rootList;
+        for (const std::string& name : roots) {
+            rootList += (rootList.empty() ? "" : ", ") + name;
+        }
+        line("skeleton   : {} bones, roots {}, {}", model->skeleton->bones.size(), rootList,
+             model->skinned ? "skinned" : "not skinned");
+    } else {
+        line("skeleton   : none");
+    }
+
+    line("meshes     : {}", model->meshes.size());
+    for (const geometry::ModelMesh& slot : model->meshes) {
+        if (!slot.mesh) {
+            line("  {}  {}  unresolved", slot.chunk, slot.name);
+            continue;
+        }
+        const std::string material = effectiveMaterial(slot);
+        const bool materialResolved = !material.empty() && bool(loader.material(material));
+        line("  {}  {}  {} vertices, {} triangles, {}  material {} ({})", slot.chunk, slot.name,
+             slot.mesh->vertices.size(), slot.mesh->indices.size() / 3, slot.mesh->skinned ? "skinned" : "rigid",
+             material.empty() ? "none" : material, materialResolved ? "resolved" : "unresolved");
+    }
+
+    line("animations : {}", model->animations.size());
+    for (const std::string& clip : model->animations) {
+        Result<geometry::Animation> anim = loader.loadAnimation(clip);
+        if (!anim) {
+            line("  {}  unresolved", clip);
+            continue;
+        }
+        line("  {}  {}  {} frames, {} tracks{}", clip, anim->name, maxFrameCount(*anim), anim->tracks.size(),
+             anim->fps ? (" at " + std::to_string(*anim->fps) + " fps") : std::string());
+    }
+    return 0;
+}
+
+int runTexture(const Args& args)
+{
+    if (args.positional.size() < 2) {
+        return fail("usage: thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    const std::string& chunk = args.positional[1];
+    Result<container::Pack> pack = container::Pack::open(path);
+    if (!pack) {
+        return fail(pack.error().message);
+    }
+
+    const image::TextureLoader loader(*pack);
+    Result<image::Image> texture = loader.load(chunk);
+    if (!texture) {
+        return fail(texture.error().message);
+    }
+
+    const container::AssetRecord* record = pack->findRecord(chunk);
+    const bool hasColourKey = record && record->record.flag == image::recordClass::kInterfaceImageKeyed;
+    const u32 face = static_cast<u32>(args.getInt("face", 0));
+    const u32 mip = static_cast<u32>(args.getInt("mip", 0));
+
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("pack", file::toUtf8(path));
+        out.set("chunk", chunk);
+        out.set("name", texture->name);
+        out.set("width", texture->width);
+        out.set("height", texture->height);
+        out.set("format", image::pixelFormatName(texture->format));
+        out.set("source", image::sourceFormatName(texture->source));
+        out.set("faces", texture->faces());
+        out.set("mips", texture->mipCount());
+        out.set("cubeMap", texture->cubeMap);
+        out.set("colourKeyed", hasColourKey);
+        printJson(out);
+    } else {
+        line("texture    : {}  ({})", texture->name, chunk);
+        line("size       : {} x {}", texture->width, texture->height);
+        line("stored as  : {}  (source {})", image::pixelFormatName(texture->format),
+             image::sourceFormatName(texture->source));
+        line("mips       : {}", texture->mipCount());
+        line("faces      : {}{}", texture->faces(), texture->cubeMap ? "  (cube map)" : "");
+        line("colour key : {}", hasColourKey ? "yes" : "no");
+    }
+
+    if (args.positional.size() < 3) {
+        return 0;
+    }
+    const image::MipLevel* level = texture->level(face, mip);
+    if (level == nullptr) {
+        return fail("no such face/mip: face " + std::to_string(face) + " mip " + std::to_string(mip));
+    }
+    Result<Bytes> rgba = image::toRgba8(*texture, face, mip);
+    if (!rgba) {
+        return fail(rgba.error().message);
+    }
+    const std::filesystem::path out = file::fromUtf8(args.positional[2]);
+    if (const Status status = writeTga(out, level->width, level->height, *rgba); !status) {
+        return fail(status.error().message);
+    }
+    if (!args.has("json")) {
+        line("wrote      : {} x {}  ->  {}", level->width, level->height, file::toUtf8(out));
     }
     return 0;
 }

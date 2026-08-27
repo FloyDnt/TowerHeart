@@ -1,0 +1,51 @@
+#pragma once
+
+#include <th/container/pack.hpp>
+#include <th/core/result.hpp>
+#include <th/image/image.hpp>
+
+#include <array>
+#include <string>
+#include <vector>
+
+namespace th::image {
+
+/// Record classes of the main asset list that hold pictures.
+namespace recordClass {
+inline constexpr std::array<u8, 4> kTexture{61, 0, 65, 0};              // TX: mip chain
+inline constexpr std::array<u8, 4> kReflectionMap{153, 0, 65, 0};       // TX: six faces of a cube map
+inline constexpr std::array<u8, 4> kIcon{152, 0, 65, 0};                // IMG: 32 bit interface icons
+inline constexpr std::array<u8, 4> kInterfaceImage{118, 0, 65, 0};      // IMG: 16 bit, no colour key
+inline constexpr std::array<u8, 4> kInterfaceImageKeyed{119, 0, 65, 0}; // IMG: 16 bit with a colour key
+
+[[nodiscard]] inline bool isPicture(const std::array<u8, 4>& flag)
+{
+    return flag == kTexture || flag == kReflectionMap || flag == kIcon || flag == kInterfaceImage ||
+           flag == kInterfaceImageKeyed;
+}
+} // namespace recordClass
+
+/// Reads the picture stored in a texture record. The pixels sit in the record
+/// itself, not in an embedded file: field 1 wraps a list of level records, one
+/// per mip, six chains in a row for a cube map.
+[[nodiscard]] Result<Image> loadTexture(const container::AssetRecord& record, ByteSpan file);
+
+/// Reads pictures out of a pack. One loader per open pack; results are plain
+/// value types that the caller may cache.
+class TextureLoader
+{
+public:
+    explicit TextureLoader(const container::Pack& pack);
+
+    /// Every record of the five picture classes, in file order.
+    [[nodiscard]] std::vector<const container::AssetRecord*> textures() const;
+
+    [[nodiscard]] Result<Image> load(const std::string& chunk) const;
+    [[nodiscard]] Result<Image> load(const container::AssetRecord& record) const;
+
+private:
+    const container::Pack& m_pack;
+    std::vector<container::AssetRecord> m_records;
+};
+
+} // namespace th::image

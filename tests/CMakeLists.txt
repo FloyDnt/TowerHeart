@@ -9,14 +9,24 @@ add_executable(th_tests
     unit/json_tests.cpp
     unit/catalog_cache_tests.cpp
     unit/game_files_tests.cpp
+    unit/mesh_tests.cpp
+    unit/model_tests.cpp
+    unit/cross_pack_tests.cpp
+    unit/material_tests.cpp
+    unit/image_tests.cpp
+    unit/skeleton_tests.cpp
+    unit/animation_tests.cpp
+    unit/golden_tests.cpp
+    unit/pipeline_tests.cpp
     unit/log_tests.cpp
     unit/paths_tests.cpp
     unit/project_tests.cpp
     # the job registry is free of Qt on purpose, so it is tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::map Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
+target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 set_target_properties(th_tests PROPERTIES FOLDER "Tests")
 
 include(Catch)

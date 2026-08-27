@@ -1,6 +1,8 @@
 #include <th/core/byte_reader.hpp>
 #include <th/image/dds.hpp>
 
+#include <algorithm>
+
 namespace th::image {
 
 namespace {
@@ -58,18 +60,23 @@ Result<Image> decodeDds(ByteSpan data, const std::string& name)
         if (pfFlags & kDdpfFourCc) {
             if (code == fourCc('D', 'X', 'T', '1')) {
                 image.format = PixelFormat::Bc1;
+                image.source = SourceFormat::Dxt1;
             } else if (code == fourCc('D', 'X', 'T', '3')) {
                 image.format = PixelFormat::Bc2;
+                image.source = SourceFormat::Dxt3;
             } else if (code == fourCc('D', 'X', 'T', '5')) {
                 image.format = PixelFormat::Bc3;
+                image.source = SourceFormat::Dxt5;
             } else {
                 return Error("unsupported DDS four character code");
             }
         } else if (pfFlags & kDdpfRgb) {
             if (bitCount == 32) {
                 image.format = rMask == 0x00FF0000 ? PixelFormat::Bgra8 : PixelFormat::Rgba8;
+                image.source = SourceFormat::Bgra32;
             } else if (bitCount == 24) {
                 image.format = rMask == 0x00FF0000 ? PixelFormat::Bgr8 : PixelFormat::Rgb8;
+                image.source = SourceFormat::Rgb24;
             } else {
                 return Error("unsupported DDS bit depth");
             }
@@ -82,27 +89,46 @@ Result<Image> decodeDds(ByteSpan data, const std::string& name)
 
         const u32 faces = image.cubeMap ? 6 : 1;
         const u32 mips = mipCount == 0 ? 1 : mipCount;
+        u32 shortest = mips;
         for (u32 face = 0; face < faces; ++face) {
             u32 w = width;
             u32 h = height;
+            u32 read = 0;
             for (u32 level = 0; level < mips; ++level) {
-                MipLevel mip;
-                mip.width = w;
-                mip.height = h;
                 const u64 size = levelByteSize(image.format, w, h);
-                if (size > r.remaining()) {
+                if (size == 0 || size > r.remaining()) {
                     // some files are truncated after the top levels; keep what we have
                     break;
                 }
+                MipLevel mip;
+                mip.width = w;
+                mip.height = h;
                 ByteSpan raw = r.bytes(size);
                 mip.data.assign(raw.begin(), raw.end());
                 image.levels.push_back(std::move(mip));
+                ++read;
                 w = w > 1 ? w / 2 : 1;
                 h = h > 1 ? h / 2 : 1;
             }
+            shortest = std::min(shortest, read);
         }
-        if (image.levels.empty()) {
+        if (shortest == 0) {
             return Error("DDS file holds no pixel data");
+        }
+        // Every face carries the same number of levels, so a file that runs out
+        // in the middle keeps only the levels all of them have.
+        if (shortest != mips) {
+            std::vector<MipLevel> kept;
+            kept.reserve(static_cast<size_t>(faces) * shortest);
+            size_t at = 0;
+            for (u32 face = 0; face < faces; ++face) {
+                const size_t stored = image.levels.size() / faces;
+                for (u32 level = 0; level < shortest; ++level) {
+                    kept.push_back(std::move(image.levels[at + level]));
+                }
+                at += stored;
+            }
+            image.levels = std::move(kept);
         }
         return image;
     } catch (const ReadError& e) {
@@ -164,6 +190,7 @@ Result<Image> decodeTga(ByteSpan data, const std::string& name)
         image.width = width;
         image.height = height;
         image.format = bpp == 4 ? PixelFormat::Bgra8 : PixelFormat::Bgr8;
+        image.source = bpp == 4 ? SourceFormat::Bgra32 : SourceFormat::Rgb24;
         MipLevel mip;
         mip.width = width;
         mip.height = height;
@@ -182,12 +209,6 @@ Result<Image> decodeTga(ByteSpan data, const std::string& name)
     } catch (const ReadError& e) {
         return Error(std::string("malformed TGA: ") + e.what());
     }
-}
-
-Result<Image> loadTexture(const container::Pack& pack, const container::AssetRecord& record)
-{
-    (void)pack;
-    return Error("texture records are not decoded yet: " + record.name + " (see the plan: Phase 3)");
 }
 
 } // namespace th::image

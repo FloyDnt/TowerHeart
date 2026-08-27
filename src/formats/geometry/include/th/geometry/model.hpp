@@ -2,6 +2,8 @@
 
 #include <th/core/types.hpp>
 
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,40 +14,48 @@ namespace th::geometry {
 
 /// Coordinate space of stored vertex data.
 ///  * Game: Y up, +Z forward, right handed (skeletons, animations, static props)
-///  * Skin: the storage space of skinned meshes: Y forward, Z down; bring it
-///          into game space with (x, y, z) -> (x, -z, y)
+///  * Skin: the storage space of skinned meshes and of meshes tied to a single
+///          bone: Y forward, Z down; bring it into game space with
+///          (x, y, z) -> (x, -z, y)
 enum class Space
 {
     Game,
     Skin
 };
 
+/// Usage byte of a declaration element. Other values occur as well (6 is a
+/// four byte colour, 13 a twelve byte block of unknown meaning), so the byte
+/// is kept as read instead of being folded into an "unknown" value.
 enum class AttributeUsage : u8
 {
     Position = 1,
     Normal = 4,
     TexCoord = 5,
+    Color = 6,
     Tangent = 9,
     BoneWeights = 10,
-    BoneIndices = 11,
-    Unknown = 255
+    BoneIndices = 11
 };
 
-/// One element of the vertex declaration: (usage index, stream, usage, type).
+/// One element of the vertex declaration, the four bytes as stored plus the
+/// place they take in a vertex.
 struct VertexAttribute
 {
     u8 usageIndex = 0;
-    u8 stream = 0;
-    AttributeUsage usage = AttributeUsage::Unknown;
-    u8 type = 0;    // 2 -> 12 bytes (3 floats), 1 -> 8, 3 -> 16, 4 -> 1, 7 -> 1, 15 -> 4
+    u8 stream = 0; // does not split the data: one buffer holds every stream
+    AttributeUsage usage = static_cast<AttributeUsage>(0);
+    u8 type = 0;    // 1 -> 8 bytes, 2 -> 12, 3 -> 16, 4 -> 1, 7 -> 1, 15 -> 4
     u32 offset = 0; // byte offset inside the vertex
     u32 size = 0;   // byte size of the element
 };
 
+/// Elements follow one another inside every vertex in declaration order and
+/// the stride is the sum of their sizes.
 struct VertexLayout
 {
     std::vector<VertexAttribute> attributes;
     u32 stride = 0;
+    u8 kind = 1; // declaration byte: 1, or 2 on 119 meshes (meaning unknown)
 };
 
 struct Vertex
@@ -54,14 +64,17 @@ struct Vertex
     Vec3 normal;
     Vec2 uv;
     Vec4 tangent;
-    u8 boneIndex[4] = {0, 0, 0, 0}; // indices into Mesh::boneMap
+    u8 boneIndex[4] = {0, 0, 0, 0}; // indices into Mesh::skinIds
     f32 boneWeight[4] = {0, 0, 0, 0};
 };
 
-struct Bounds
+/// Oriented box, 15 floats in the files: three orthonormal axes, half sizes
+/// and the centre. The same block bounds meshes, models and bones.
+struct Obb
 {
-    Vec3 min;
-    Vec3 max;
+    Vec3 axes[3];
+    Vec3 halfSize;
+    Vec3 center;
 };
 
 /// Triangle mesh of one material. Triangles are stored clockwise when seen
@@ -75,12 +88,22 @@ struct Mesh
     bool skinned = false;
     VertexLayout layout;
     std::vector<Vertex> vertices;
-    std::vector<u32> indices; // triangle list, already unrolled from strips
-    std::vector<i32> boneMap; // vertex bone index -> skeleton skin id
-    Bounds bounds;
+    std::vector<u32> indices; // triangle list, three indices per face
+    /// Bone palette: a vertex bone index selects an entry here, the entry is a
+    /// skeleton skin id. The values live in the model record, so they are
+    /// filled in when a model is loaded, not by loadMesh.
+    std::vector<i32> skinIds;
+    std::vector<Mat4> inverseBind; // one matrix per palette entry, empty for rigid meshes
+    Obb bounds;                    // in the space the vertices are stored in
+    Obb gameBounds;                // the same box in game space
 };
 
-/// 144 byte bone record.
+/// 144 byte bone record. The matrix is the local rest transform: its upper
+/// 3x3 equals the rotation of the quaternion (row-vector form) and its last
+/// row is the translation, except on 14 bones of the game whose quaternion is
+/// not unit; there scale is baked into the matrix and the matrix is the
+/// authoritative value. The world transform of a bone is
+/// localRest * world(parent), row vectors.
 struct Bone
 {
     std::string name; // char[32]
@@ -88,34 +111,72 @@ struct Bone
     Quat rotation;    // same rest transform split into rotation ...
     Vec3 translation; // ... and translation
     i32 skinId = -1;  // index used by mesh bone maps, -1 for helper bones
-    i32 parent = -1;
+    i32 parent = -1;  // always smaller than the own index; a skeleton may hold several roots
     i32 nextSibling = -1;
     i32 firstChild = -1;
-    i32 flags = 0;
 };
 
+/// The bones of one model. A skeleton is embedded in its model record and has
+/// no chunk of its own.
 struct Skeleton
 {
-    std::string chunk;
-    std::string name;
     std::vector<Bone> bones; // parents always precede their children
 
     [[nodiscard]] int findBone(const std::string& boneName) const;
     [[nodiscard]] int findSkinId(i32 skinId) const;
 };
 
-/// Material: texture slots by field id plus the shader class from the record flag.
+/// One texture slot of a material, kept under the field id that held it. Only
+/// field 30 means the same thing in every shader class; the rest changes with
+/// the class, which is why the slots are not folded into named members: on
+/// class 36 field 42 is a normal map, on class 42 it is a number and the
+/// normal map sits in field 50.
+struct TextureSlot
+{
+    u32 field = 0;
+    std::string chunk;     // "[FIRE_BEETLE]TX\9", a leading "[]" already substituted
+    std::string name;      // "Green_Beetle_Color copy.DDS"; one slot of the game carries only this
+    bool resolved = false; // a record of that chunk was found (own pack, or another one)
+};
+
+/// Numeric material parameter under its field id. The numbers reach the
+/// shader; what each of them does is not established.
+struct MaterialScalar
+{
+    u32 field = 0;
+    f32 value = 0;
+};
+
+/// Field ids of the texture slots. Field 30 carries the same meaning in every
+/// shader class; the other names describe the layout of class 36 and do not
+/// hold for every class.
+namespace materialSlot {
+inline constexpr u32 kDiffuse = 30;
+inline constexpr u32 kNormalMap = 42;
+inline constexpr u32 kReflectionMap = 43; // the slot that holds the cube maps
+inline constexpr u32 kSpecularMask = 44;
+inline constexpr u32 kSpecularColor = 49;
+inline constexpr u32 kSecondMap = 50; // the normal map of classes 10, 18 and 42
+} // namespace materialSlot
+
+/// Material record: the shader class out of the record flag, the texture slots
+/// and the numbers, each under the field id it was stored in.
 struct Material
 {
     std::string chunk;
     std::string name;
-    u8 shaderClass = 0;        // first flag byte: 8, 10, 15, 18, 22, 27, 32, 36, 38, 40, 42, 48, 50, 54, 55
-    std::string diffuse;       // field 30 -> texture chunk
-    std::string normalMap;     // field 42
-    std::string reflectionMap; // field 43
-    std::string specularMask;  // field 44
-    Vec4 specularColor;        // field 49
-    std::vector<u32> flags;    // the 17 material flags
+    /// First flag byte: 8, 10, 15, 18, 22, 27, 32, 36, 38, 40, 42, 48, 50, 54, 55.
+    /// Which shading model each one selects is not established.
+    u8 shaderClass = 0;
+    /// Field 40 as read; 852 records of the game carry no such field. Only the
+    /// values 0x00, 0x01, 0x06 and 0x7f occur, so the bits are left unnamed.
+    std::optional<u8> flags;
+    std::vector<TextureSlot> textures;
+    std::vector<MaterialScalar> scalars;
+
+    /// The slot of that field id, or null when the material leaves it empty.
+    [[nodiscard]] const TextureSlot* slot(u32 field) const;
+    [[nodiscard]] const TextureSlot* diffuse() const { return slot(materialSlot::kDiffuse); }
 };
 
 struct PositionKey
@@ -124,35 +185,91 @@ struct PositionKey
     Vec3 value;
 };
 
-/// One animated bone: sparse positions, one rotation per frame. Keys are
-/// absolute local transforms (not deltas from the rest pose).
+/// One animated bone: sparse position keys, one rotation per frame. Keys are
+/// absolute local transforms (not deltas from the rest pose). Rotations are
+/// stored packed (i16 x, y, z over 32767 plus a sign bit restoring w) and are
+/// decoded on load; consecutive frames may be antipodal (q and -q), so an
+/// interpolator has to take the short arc.
 struct BoneTrack
 {
     std::string bone;
-    std::vector<PositionKey> positions;
-    std::vector<Quat> rotations; // frameCount entries
+    u64 durationUs = 0; // microseconds; may be shorter than the animation
+    /// Frame scale. Where it disagrees with the record fps, the scale wins;
+    /// zero on the degenerate single frame tracks that store no scale at all.
+    f32 framesPerUs = 0;
+    std::vector<PositionKey> positions; // sparse, times never decrease; interpolate linearly
+    std::vector<Quat> rotations;        // one per frame, frame i sits at i / framesPerUs
 };
 
 struct Animation
 {
     std::string chunk;
     std::string name;
-    f32 fps = 15.0f;
-    u32 durationUs = 0;
+    u64 durationUs = 0;     // microseconds
+    std::optional<f32> fps; // 96 records of the game carry no fps field
     std::vector<BoneTrack> tracks;
-
-    [[nodiscard]] u32 frameCount() const;
 };
 
-/// Model record: the object that groups meshes, an optional skeleton and LODs.
+/// Bone index of every track of the animation, matched by name. -1 when the
+/// skeleton holds no bone of that name; such a track is simply ignored, since
+/// a shared animation may drive a larger skeleton than this model owns.
+[[nodiscard]] std::vector<int> bind(const Animation& animation, const Skeleton& skeleton);
+
+/// World matrix of every bone at the given time, in game space, row vectors:
+/// world = local * world(parent). Rotations are sampled by frame index,
+/// round(timeUs * fps / 1e6) with the fps of the animation record; the track
+/// scale substitutes only when the record stores no fps. Sparse position keys
+/// interpolate linearly and a single key holds for the whole clip. A bone
+/// without a track keeps its whole local rest matrix, a track without
+/// position keys keeps the rest translation. `boneIndices` comes from bind();
+/// an empty animation poses the plain rest skeleton.
+[[nodiscard]] std::vector<Mat4> poseSkeleton(const Skeleton& skeleton, const Animation& animation,
+                                             const std::vector<int>& boneIndices, u64 timeUs);
+
+/// Deformed vertex positions in game space: the sum over the influences of a
+/// vertex of weight * position * inverseBind(entry) * world(bone of entry),
+/// where a vertex bone index selects a palette entry and the entry names a
+/// skeleton bone by skin id. A vertex may name the same bone twice; the
+/// weights then add. A rigid mesh (palette of one, no inverse bind matrices)
+/// rides the world matrix of its bone whole, and a mesh without a palette
+/// comes back unchanged. `worlds` is the poseSkeleton() result.
+[[nodiscard]] std::vector<Vec3> skinVertices(const Mesh& mesh, const Skeleton& skeleton,
+                                             const std::vector<Mat4>& worlds);
+
+/// One mesh slot of a model. The model names the mesh, picks the material for
+/// it and carries its bone palette; the mesh record itself holds no palette.
+struct ModelMesh
+{
+    std::string chunk; // "[]MESH\1" already carries the namespace of the model
+    std::string name;
+    std::string materialChunk; // overrides the material named by the mesh itself
+    /// Bone palette: a vertex bone index selects an entry here, the entry is a
+    /// skeleton skin id. Empty on models without a skeleton, a single entry on
+    /// a mesh rigidly tied to one bone. Held here as well as in `mesh` so that
+    /// a slot naming a mesh of another pack keeps its palette.
+    std::vector<i32> skinIds;
+    /// Null when the chunk names a mesh no reachable pack holds: without a pack
+    /// source the loader sees its own pack only, and the mesh of a shared pack
+    /// then stays out of reach. Meshes are shared because one record may be
+    /// named by several models.
+    std::shared_ptr<const Mesh> mesh;
+};
+
+/// Model record: the object that groups meshes and, for characters, a skeleton.
 struct Model
 {
     std::string chunk;
     std::string name;
-    bool skinned = false;
-    std::vector<std::string> meshChunks;
-    std::string skeletonChunk; // empty for static props
-    Bounds bounds;
+    bool skinned = false; // a slot blends its vertices across several bones
+    Vec3 scale{1.0f, 1.0f, 1.0f};
+    std::vector<ModelMesh> meshes;
+    std::optional<Skeleton> skeleton;
+    /// ANIM chunks the model names, "[]" references already resolved. The
+    /// records may live in another pack; most models name none.
+    std::vector<std::string> animations;
+    Obb bounds;
+
+    [[nodiscard]] bool hasSkeleton() const { return skeleton.has_value(); }
 };
 
 } // namespace th::geometry

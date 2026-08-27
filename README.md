@@ -19,7 +19,7 @@ src/render      OpenGL 4.5 renderer (no Qt)
 src/export      exporters (glTF, images, media, tables)
 src/project     project files and the asset catalog
 src/app         Qt 6 application (launcher, main window, panels, viewport)
-src/cli         thcli — scan / info / dump / map / catalog / extract
+src/cli         thcli — scan / info / dump / map / catalog / extract / model / texture
 tests           Catch2 unit tests and tests over a real installation
 scripts         environment setup (setup_env.ps1, install_qt.py)
 ```
@@ -59,8 +59,10 @@ thcli map <file.omp> [--entities] [--json]   terrain, groups, entities, camera, 
 thcli catalog <game root> [--unknown] [--json]   asset catalog of the whole installation
 thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
 thcli extract <pack> --all <outDir>      raw bytes of every main list record
+thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
+thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 
-global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract)
+global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / model / texture)
 ```
 
 `--json` replaces the text report with a single machine readable JSON document on stdout, for
