@@ -3,19 +3,10 @@
 #include <glad/glad.h>
 #include <glm/gtc/type_ptr.hpp>
 
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <utility>
-
-// S3TC / sRGB enums in case the loader was generated without the extensions
-#ifndef GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
-#define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT 0x83F1
-#define GL_COMPRESSED_RGBA_S3TC_DXT3_EXT 0x83F2
-#define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT 0x83F3
-#endif
-#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT
-#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4D
-#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT 0x8C4E
-#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4F
-#endif
 
 namespace th::render {
 
@@ -52,6 +43,78 @@ GLenum uploadFormatOf(image::PixelFormat format)
     }
 }
 
+/// Highest sample count worth asking for; drivers cap it themselves.
+constexpr GLfloat kMaxAnisotropy = 8.0f;
+
+void applySampling(u32 levels)
+{
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(levels - 1));
+    // trilinear once the file brings a chain; a lone level has nothing to blend
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    if (levels > 1 && GLAD_GL_EXT_texture_filter_anisotropic) {
+        GLfloat limit = 1.0f;
+        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &limit);
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, std::min(limit, kMaxAnisotropy));
+    }
+}
+
+/// Vertex buffer with the stride and the element offsets of the file. Only the
+/// elements the parser decodes are written; the rest keep their place so that a
+/// mesh that later carries its raw buffer can be handed to the GPU untouched.
+Bytes vertexBufferOf(const geometry::Mesh& mesh)
+{
+    const size_t stride = mesh.layout.stride;
+    Bytes buffer(mesh.vertices.size() * stride, 0);
+    for (const geometry::VertexAttribute& element : mesh.layout.attributes) {
+        const size_t offset = element.offset;
+        for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+            const geometry::Vertex& v = mesh.vertices[i];
+            u8* target = buffer.data() + i * stride + offset;
+            switch (element.usage) {
+            case geometry::AttributeUsage::Position: std::memcpy(target, &v.position, sizeof(Vec3)); break;
+            case geometry::AttributeUsage::Normal: std::memcpy(target, &v.normal, sizeof(Vec3)); break;
+            case geometry::AttributeUsage::TexCoord:
+                if (element.usageIndex == 0) {
+                    std::memcpy(target, &v.uv, sizeof(Vec2));
+                }
+                break;
+            default: break; // bone columns land in the skinning task, colour is not decoded
+            }
+        }
+    }
+    return buffer;
+}
+
+/// Binds the declaration elements the shaders read. Everything else stays
+/// disabled, so the shader sees its own default for a missing element.
+void bindAttributes(const geometry::VertexLayout& layout)
+{
+    const GLsizei stride = static_cast<GLsizei>(layout.stride);
+    for (const geometry::VertexAttribute& element : layout.attributes) {
+        void* offset = reinterpret_cast<void*>(static_cast<uintptr_t>(element.offset));
+        switch (element.usage) {
+        case geometry::AttributeUsage::Position:
+            glEnableVertexAttribArray(attribute::kPosition);
+            glVertexAttribPointer(attribute::kPosition, 3, GL_FLOAT, GL_FALSE, stride, offset);
+            break;
+        case geometry::AttributeUsage::Normal:
+            glEnableVertexAttribArray(attribute::kNormal);
+            glVertexAttribPointer(attribute::kNormal, 3, GL_FLOAT, GL_FALSE, stride, offset);
+            break;
+        case geometry::AttributeUsage::TexCoord:
+            if (element.usageIndex == 0) {
+                glEnableVertexAttribArray(attribute::kTexCoord);
+                glVertexAttribPointer(attribute::kTexCoord, 2, GL_FLOAT, GL_FALSE, stride, offset);
+            }
+            break;
+        default: break;
+        }
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------- GpuMesh
@@ -79,40 +142,43 @@ GpuMesh& GpuMesh::operator=(GpuMesh&& other) noexcept
     return *this;
 }
 
-Status GpuMesh::upload(const std::vector<GpuVertex>& vertices, const std::vector<u32>& indices)
+Status GpuMesh::upload(const geometry::Mesh& mesh)
 {
     destroy();
-    if (vertices.empty()) {
+    if (mesh.vertices.empty()) {
         return Error("mesh without vertices");
     }
+    if (mesh.layout.stride == 0) {
+        return Error("mesh without a vertex declaration");
+    }
+    const Bytes buffer = vertexBufferOf(mesh);
+
+    GLint previousVao = 0;
+    GLint previousBuffer = 0;
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVao);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousBuffer);
+
     glGenVertexArrays(1, &m_vao);
     glGenBuffers(1, &m_vbo);
     glBindVertexArray(m_vao);
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(GpuVertex)), vertices.data(),
-                 GL_STATIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(buffer.size()), buffer.data(), GL_STATIC_DRAW);
+    bindAttributes(mesh.layout);
 
-    const GLsizei stride = sizeof(GpuVertex);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(GpuVertex, position)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(GpuVertex, normal)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(GpuVertex, uv)));
-    glEnableVertexAttribArray(3);
-    glVertexAttribIPointer(3, 4, GL_UNSIGNED_INT, stride, reinterpret_cast<void*>(offsetof(GpuVertex, bones)));
-    glEnableVertexAttribArray(4);
-    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(GpuVertex, weights)));
-
-    if (!indices.empty()) {
+    // the triangle list goes up in file order: triangle n of the buffer stays
+    // triangle n of the record, which is what picking and the stored per
+    // triangle order rely on
+    if (!mesh.indices.empty()) {
         glGenBuffers(1, &m_ibo);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_ibo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size() * sizeof(u32)), indices.data(),
-                     GL_STATIC_DRAW);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(u32)),
+                     mesh.indices.data(), GL_STATIC_DRAW);
     }
-    glBindVertexArray(0);
-    m_indexCount = static_cast<u32>(indices.size());
-    m_vertexCount = static_cast<u32>(vertices.size());
+    glBindVertexArray(static_cast<GLuint>(previousVao));
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previousBuffer));
+
+    m_indexCount = static_cast<u32>(mesh.indices.size());
+    m_vertexCount = static_cast<u32>(mesh.vertices.size());
     return Status::success();
 }
 
@@ -150,6 +216,7 @@ GpuTexture& GpuTexture::operator=(GpuTexture&& other) noexcept
         m_id = std::exchange(other.m_id, 0u);
         m_width = std::exchange(other.m_width, 0u);
         m_height = std::exchange(other.m_height, 0u);
+        m_levels = std::exchange(other.m_levels, 0u);
     }
     return *this;
 }
@@ -160,18 +227,29 @@ Status GpuTexture::upload(const image::Image& image, bool srgb)
     if (image.empty()) {
         return Error("image without pixel data");
     }
+    const bool compressed = image::isCompressed(image.format);
+    if (compressed && !GLAD_GL_EXT_texture_compression_s3tc) {
+        return Error("the driver has no S3TC support");
+    }
     const GLenum internalFormat = internalFormatOf(image.format, srgb);
     if (internalFormat == 0) {
         return Error("unsupported pixel format for the GPU");
     }
+
+    GLint previousTexture = 0;
+    GLint previousAlignment = 4;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousAlignment);
+
     glGenTextures(1, &m_id);
     glBindTexture(GL_TEXTURE_2D, m_id);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // MipLevel rows are packed
 
-    const size_t levelCount = image.cubeMap ? image.levels.size() / 6 : image.levels.size();
-    for (size_t level = 0; level < levelCount; ++level) {
+    // only the first face; cube maps reach the renderer with reflection mapping
+    const u32 levels = image.mipCount();
+    for (u32 level = 0; level < levels; ++level) {
         const image::MipLevel& mip = image.levels[level];
-        if (image::isCompressed(image.format)) {
+        if (compressed) {
             glCompressedTexImage2D(GL_TEXTURE_2D, static_cast<GLint>(level), internalFormat,
                                    static_cast<GLsizei>(mip.width), static_cast<GLsizei>(mip.height), 0,
                                    static_cast<GLsizei>(mip.data.size()), mip.data.data());
@@ -181,19 +259,13 @@ Status GpuTexture::upload(const image::Image& image, bool srgb)
                          uploadFormatOf(image.format), GL_UNSIGNED_BYTE, mip.data.data());
         }
     }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(levelCount - 1));
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levelCount > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    if (levelCount == 1) {
-        glGenerateMipmap(GL_TEXTURE_2D);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    }
-    glBindTexture(GL_TEXTURE_2D, 0);
+    applySampling(levels);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
     m_width = image.width;
     m_height = image.height;
+    m_levels = levels;
     return Status::success();
 }
 
@@ -215,7 +287,7 @@ void GpuTexture::destroy()
         glDeleteTextures(1, &m_id);
     }
     m_id = 0;
-    m_width = m_height = 0;
+    m_width = m_height = m_levels = 0;
 }
 
 // ---------------------------------------------------------- ShaderProgram
@@ -479,38 +551,29 @@ Bytes RenderTarget::readPixels() const
 
 // -------------------------------------------------------------- converters
 
-std::vector<GpuVertex> toGpuVertices(const geometry::Mesh& mesh)
+glm::mat4 spaceToGame(geometry::Space space)
 {
-    std::vector<GpuVertex> out;
-    out.reserve(mesh.vertices.size());
-    for (const geometry::Vertex& v : mesh.vertices) {
-        GpuVertex g;
-        if (mesh.space == geometry::Space::Skin) {
-            g.position = glm::vec3(v.position.x, -v.position.z, v.position.y);
-            g.normal = glm::vec3(v.normal.x, -v.normal.z, v.normal.y);
-        } else {
-            g.position = glm::vec3(v.position.x, v.position.y, v.position.z);
-            g.normal = glm::vec3(v.normal.x, v.normal.y, v.normal.z);
-        }
-        g.uv = glm::vec2(v.uv.x, v.uv.y);
-        g.bones = glm::uvec4(v.boneIndex[0], v.boneIndex[1], v.boneIndex[2], v.boneIndex[3]);
-        g.weights = glm::vec4(v.boneWeight[0], v.boneWeight[1], v.boneWeight[2], v.boneWeight[3]);
-        out.push_back(g);
+    if (space != geometry::Space::Skin) {
+        return glm::mat4(1.0f);
     }
-    return out;
+    // (x, y, z) -> (x, -z, y): a quarter turn about X, columns as glm stores them
+    glm::mat4 rotation(1.0f);
+    rotation[1] = glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
+    rotation[2] = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
+    return rotation;
 }
 
-std::vector<u32> toGpuIndices(const geometry::Mesh& mesh)
+void obbBounds(const geometry::Obb& box, glm::vec3& outMin, glm::vec3& outMax)
 {
-    std::vector<u32> out;
-    out.reserve(mesh.indices.size());
-    // files store clockwise triangles; OpenGL front faces are counter clockwise
-    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        out.push_back(mesh.indices[i]);
-        out.push_back(mesh.indices[i + 2]);
-        out.push_back(mesh.indices[i + 1]);
+    const glm::vec3 center(box.center.x, box.center.y, box.center.z);
+    glm::vec3 extent(0.0f);
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 direction(box.axes[axis].x, box.axes[axis].y, box.axes[axis].z);
+        const float half = axis == 0 ? box.halfSize.x : (axis == 1 ? box.halfSize.y : box.halfSize.z);
+        extent += glm::abs(direction * half);
     }
-    return out;
+    outMin = center - extent;
+    outMax = center + extent;
 }
 
 } // namespace th::render

@@ -20,6 +20,84 @@ struct LineVertex
     glm::vec4 color;
 };
 
+/// Saves the pieces of pipeline state a pass touches and puts them back, so the
+/// host that owns the context (the viewport widget, a thumbnail job) finds it
+/// exactly as it left it.
+class StateGuard
+{
+public:
+    StateGuard()
+    {
+        glGetIntegerv(GL_VIEWPORT, m_viewport);
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, m_clearColor);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &m_program);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &m_vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &m_arrayBuffer);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &m_activeTexture);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &m_texture);
+        glGetIntegerv(GL_DEPTH_FUNC, &m_depthFunc);
+        glGetIntegerv(GL_CULL_FACE_MODE, &m_cullMode);
+        glGetIntegerv(GL_FRONT_FACE, &m_frontFace);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &m_blendSrc);
+        glGetIntegerv(GL_BLEND_DST_RGB, &m_blendDst);
+        m_depthTest = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+        m_depthWrite = GL_TRUE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &m_depthWrite);
+        m_blend = glIsEnabled(GL_BLEND) == GL_TRUE;
+        m_cull = glIsEnabled(GL_CULL_FACE) == GL_TRUE;
+    }
+
+    ~StateGuard()
+    {
+        glViewport(m_viewport[0], m_viewport[1], m_viewport[2], m_viewport[3]);
+        glClearColor(m_clearColor[0], m_clearColor[1], m_clearColor[2], m_clearColor[3]);
+        glUseProgram(static_cast<GLuint>(m_program));
+        glBindVertexArray(static_cast<GLuint>(m_vao));
+        glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(m_arrayBuffer));
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(m_texture));
+        glActiveTexture(static_cast<GLenum>(m_activeTexture));
+        glDepthFunc(static_cast<GLenum>(m_depthFunc));
+        glDepthMask(m_depthWrite);
+        glCullFace(static_cast<GLenum>(m_cullMode));
+        glFrontFace(static_cast<GLenum>(m_frontFace));
+        glBlendFunc(static_cast<GLenum>(m_blendSrc), static_cast<GLenum>(m_blendDst));
+        setEnabled(GL_DEPTH_TEST, m_depthTest);
+        setEnabled(GL_BLEND, m_blend);
+        setEnabled(GL_CULL_FACE, m_cull);
+    }
+
+    StateGuard(const StateGuard&) = delete;
+    StateGuard& operator=(const StateGuard&) = delete;
+
+private:
+    static void setEnabled(GLenum capability, bool on)
+    {
+        if (on) {
+            glEnable(capability);
+        } else {
+            glDisable(capability);
+        }
+    }
+
+    GLint m_viewport[4] = {0, 0, 0, 0};
+    GLfloat m_clearColor[4] = {0, 0, 0, 0};
+    GLint m_program = 0;
+    GLint m_vao = 0;
+    GLint m_arrayBuffer = 0;
+    GLint m_activeTexture = GL_TEXTURE0;
+    GLint m_texture = 0;
+    GLint m_depthFunc = GL_LESS;
+    GLint m_cullMode = GL_BACK;
+    GLint m_frontFace = GL_CCW;
+    GLint m_blendSrc = GL_ONE;
+    GLint m_blendDst = GL_ZERO;
+    GLboolean m_depthWrite = GL_TRUE;
+    bool m_depthTest = false;
+    bool m_blend = false;
+    bool m_cull = false;
+};
+
 } // namespace
 
 Renderer::~Renderer()
@@ -46,6 +124,9 @@ Status Renderer::initialize(const ProcLoader& loader)
     m_gpuName = renderer ? reinterpret_cast<const char*>(renderer) : "?";
     m_glVersion = version ? reinterpret_cast<const char*>(version) : "?";
     log::info(kLog, "OpenGL {} on {}", m_glVersion, m_gpuName);
+    if (!GLAD_GL_EXT_texture_compression_s3tc) {
+        log::warning(kLog, "no S3TC support: block compressed textures cannot be uploaded");
+    }
 
     if (Status s = m_meshShader.build(shaders::kMeshVertex, shaders::kMeshFragment); !s) {
         return s;
@@ -56,7 +137,8 @@ Status Renderer::initialize(const ProcLoader& loader)
     if (Status s = m_pickShader.build(shaders::kMeshVertex, shaders::kPickFragment); !s) {
         return s;
     }
-    if (Status s = m_whiteTexture.uploadSolid(255, 255, 255); !s) {
+    // stands in for a missing diffuse map: mid grey in linear space
+    if (Status s = m_neutralTexture.uploadSolid(128, 128, 128); !s) {
         return s;
     }
 
@@ -84,7 +166,7 @@ void Renderer::shutdown()
     m_meshShader.destroy();
     m_lineShader.destroy();
     m_pickShader.destroy();
-    m_whiteTexture.destroy();
+    m_neutralTexture.destroy();
     m_pickTarget.destroy();
     if (m_lineVbo) {
         glDeleteBuffers(1, &m_lineVbo);
@@ -101,6 +183,7 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     if (!m_ready || width == 0 || height == 0) {
         return;
     }
+    const StateGuard guard;
     m_stats = {};
     glViewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
     glClearColor(scene.background.r, scene.background.g, scene.background.b, scene.background.a);
@@ -113,11 +196,11 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
 
-    drawItems(scene, camera, viewProj, false);
+    drawItems(scene, viewProj, false);
     drawLines(scene, viewProj);
 }
 
-void Renderer::drawItems(const Scene& scene, const Camera& camera, const glm::mat4& viewProj, bool pickPass)
+void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, bool pickPass)
 {
     const ShaderProgram& shader = pickPass ? m_pickShader : m_meshShader;
     shader.use();
@@ -126,9 +209,13 @@ void Renderer::drawItems(const Scene& scene, const Camera& camera, const glm::ma
         shader.set("uLightDir", glm::normalize(scene.light.direction));
         shader.set("uLightColor", scene.light.color * scene.light.intensity);
         shader.set("uAmbient", scene.light.ambient);
-        shader.set("uCameraPos", camera.position());
         shader.set("uDiffuse", 0);
     }
+    // the files wind triangles clockwise seen from outside and the space
+    // rotation of skinned data keeps that handedness, so the front face is CW
+    // and index buffers stay in file order
+    glFrontFace(GL_CW);
+    glCullFace(GL_BACK);
 
     for (const DrawItem& item : scene.items) {
         if (!item.visible || !item.mesh || !item.mesh->valid()) {
@@ -146,11 +233,11 @@ void Renderer::drawItems(const Scene& scene, const Camera& camera, const glm::ma
         if (pickPass) {
             glUniform1ui(shader.uniform("uPickId"), item.pickId);
         } else {
-            const GpuTexture* texture =
-                item.material.diffuse && item.material.diffuse->valid() ? item.material.diffuse.get() : &m_whiteTexture;
+            const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
+                                            ? item.material.diffuse.get()
+                                            : &m_neutralTexture;
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, texture->id());
-            shader.set("uHasTexture", 1);
             shader.set("uColor", item.material.color);
             shader.set("uUnlit", item.material.unlit ? 1 : 0);
             shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
@@ -160,7 +247,6 @@ void Renderer::drawItems(const Scene& scene, const Camera& camera, const glm::ma
             glDisable(GL_CULL_FACE);
         } else {
             glEnable(GL_CULL_FACE);
-            glCullFace(GL_BACK);
         }
 
         glBindVertexArray(item.mesh->vao());
@@ -230,6 +316,7 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
     if (!m_ready || width == 0 || height == 0 || x >= width || y >= height) {
         return 0;
     }
+    const StateGuard guard;
     GLint previous = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
     if (!m_pickTarget.valid() || m_pickTarget.width() != width || m_pickTarget.height() != height) {
@@ -242,16 +329,16 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
     glDisable(GL_BLEND);
 
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
-    drawItems(scene, camera, viewProj, true);
+    drawItems(scene, viewProj, true);
 
     u8 pixel[4] = {0, 0, 0, 0};
     glReadPixels(static_cast<GLint>(x), static_cast<GLint>(height - 1 - y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
-    glEnable(GL_BLEND);
     return static_cast<u32>(pixel[0]) | (static_cast<u32>(pixel[1]) << 8) | (static_cast<u32>(pixel[2]) << 16) |
            (static_cast<u32>(pixel[3]) << 24);
 }

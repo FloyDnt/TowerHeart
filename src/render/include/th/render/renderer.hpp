@@ -53,14 +53,14 @@ public:
     [[nodiscard]] const std::string& glVersion() const { return m_glVersion; }
 
 private:
-    void drawItems(const Scene& scene, const Camera& camera, const glm::mat4& viewProj, bool pickPass);
+    void drawItems(const Scene& scene, const glm::mat4& viewProj, bool pickPass);
     void drawLines(const Scene& scene, const glm::mat4& viewProj);
 
     bool m_ready = false;
     ShaderProgram m_meshShader;
     ShaderProgram m_lineShader;
     ShaderProgram m_pickShader;
-    GpuTexture m_whiteTexture;
+    GpuTexture m_neutralTexture;
     unsigned m_lineVao = 0;
     unsigned m_lineVbo = 0;
     RenderTarget m_pickTarget;

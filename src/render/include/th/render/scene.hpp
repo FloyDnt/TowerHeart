@@ -11,12 +11,14 @@
 
 namespace th::render {
 
-/// Material as the renderer sees it: a diffuse texture (or colour) plus
-/// a few switches. Texture pointers are shared between draw items.
+/// Material as the renderer sees it: the diffuse map of the material record
+/// plus a few switches. Texture pointers are shared between draw items. An
+/// empty diffuse slot draws against a neutral grey the renderer keeps; `color`
+/// is a linear tint on top of the map.
 struct DrawMaterial
 {
     std::shared_ptr<GpuTexture> diffuse;
-    glm::vec4 color{0.8f, 0.8f, 0.8f, 1.0f};
+    glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     bool alphaTest = false;
     bool doubleSided = true;
     bool unlit = false;

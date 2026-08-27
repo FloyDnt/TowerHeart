@@ -2,6 +2,14 @@
 
 // Built-in GLSL sources (OpenGL 4.5 core). Kept in code so the renderer has
 // no run-time file dependencies; larger effects can move to resources later.
+//
+// Colour spaces: a diffuse map is uploaded with an sRGB internal format, so the
+// sampler hands the shader linear values and mip filtering averages light, not
+// bytes. Shading therefore runs in linear space and the mesh pass encodes the
+// result back to sRGB itself instead of relying on GL_FRAMEBUFFER_SRGB: the
+// pick pass writes exact ids into a target of the same kind, and the grid, the
+// background and the selection tint are authored as display colours which a
+// framebuffer wide encode would brighten.
 namespace th::render::shaders {
 
 inline constexpr const char* kMeshVertex = R"(#version 450 core
@@ -18,7 +26,6 @@ uniform mat4 uBones[128];
 
 out vec3 vNormal;
 out vec2 vUv;
-out vec3 vWorldPos;
 
 void main()
 {
@@ -31,8 +38,7 @@ void main()
         nrm = mat3(skin) * nrm;
     }
     vec4 world = uModel * pos;
-    vWorldPos = world.xyz;
-    vNormal = normalize(mat3(uModel) * nrm);
+    vNormal = mat3(uModel) * nrm;
     vUv = aUv;
     gl_Position = uViewProj * world;
 }
@@ -41,10 +47,8 @@ void main()
 inline constexpr const char* kMeshFragment = R"(#version 450 core
 in vec3 vNormal;
 in vec2 vUv;
-in vec3 vWorldPos;
 
 uniform sampler2D uDiffuse;
-uniform int uHasTexture;
 uniform vec4 uColor;
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
@@ -52,36 +56,35 @@ uniform vec3 uAmbient;
 uniform int uUnlit;
 uniform int uAlphaTest;
 uniform int uSelected;
-uniform vec3 uCameraPos;
 
 out vec4 fragColor;
 
+vec3 encodeSrgb(vec3 linear)
+{
+    vec3 low = linear * 12.92;
+    vec3 high = 1.055 * pow(max(linear, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(low, high, step(vec3(0.0031308), linear));
+}
+
 void main()
 {
-    vec4 base = uColor;
-    if (uHasTexture != 0) {
-        base *= texture(uDiffuse, vUv);
-    }
+    vec4 base = uColor * texture(uDiffuse, vUv);
     if (uAlphaTest != 0 && base.a < 0.5) {
         discard;
     }
-    vec3 n = normalize(vNormal);
-    if (!gl_FrontFacing) {
-        n = -n;
-    }
     vec3 color = base.rgb;
     if (uUnlit == 0) {
-        vec3 l = normalize(-uLightDir);
-        float diffuse = max(dot(n, l), 0.0);
-        vec3 v = normalize(uCameraPos - vWorldPos);
-        vec3 h = normalize(l + v);
-        float spec = pow(max(dot(n, h), 0.0), 32.0) * 0.15;
-        color = base.rgb * (uAmbient + uLightColor * diffuse) + uLightColor * spec;
+        vec3 n = normalize(vNormal);
+        if (!gl_FrontFacing) {
+            n = -n;
+        }
+        float lambert = max(dot(n, normalize(-uLightDir)), 0.0);
+        color = base.rgb * (uAmbient + uLightColor * lambert);
     }
     if (uSelected != 0) {
         color = mix(color, vec3(1.0, 0.8, 0.2), 0.35);
     }
-    fragColor = vec4(color, base.a);
+    fragColor = vec4(encodeSrgb(color), base.a);
 }
 )";
 
@@ -111,7 +114,6 @@ void main()
 inline constexpr const char* kPickFragment = R"(#version 450 core
 in vec3 vNormal;
 in vec2 vUv;
-in vec3 vWorldPos;
 uniform uint uPickId;
 out vec4 fragColor;
 void main()
