@@ -63,6 +63,7 @@ private:
     GpuTexture m_neutralTexture;
     unsigned m_lineVao = 0;
     unsigned m_lineVbo = 0;
+    unsigned m_boneUbo = 0;
     RenderTarget m_pickTarget;
     RenderStats m_stats;
     std::string m_gpuName;

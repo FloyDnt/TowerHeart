@@ -26,6 +26,11 @@ inline constexpr unsigned kBoneIndices = 3;
 inline constexpr unsigned kBoneWeights = 4;
 } // namespace attribute
 
+/// Bone palette entries a draw can carry, the size of the uBones array of the
+/// shaders. The largest palette of the game holds 59 entries, so no mesh needs
+/// splitting; a larger one is refused with an error instead of being distorted.
+inline constexpr u32 kMaxPalette = 128;
+
 class GpuMesh
 {
 public:
@@ -48,6 +53,9 @@ public:
     [[nodiscard]] unsigned vao() const { return m_vao; }
     [[nodiscard]] u32 indexCount() const { return m_indexCount; }
     [[nodiscard]] u32 vertexCount() const { return m_vertexCount; }
+    /// The declaration carries bone index and weight columns, so a draw with a
+    /// palette can deform the mesh per vertex.
+    [[nodiscard]] bool skinned() const { return m_skinned; }
 
 private:
     unsigned m_vao = 0;
@@ -55,6 +63,7 @@ private:
     unsigned m_ibo = 0;
     u32 m_indexCount = 0;
     u32 m_vertexCount = 0;
+    bool m_skinned = false;
 };
 
 class GpuTexture
@@ -111,7 +120,6 @@ public:
     void set(const char* name, const glm::vec4& value) const;
     void set(const char* name, float value) const;
     void set(const char* name, int value) const;
-    void setMatrices(const char* name, const std::vector<glm::mat4>& values) const;
 
 private:
     unsigned m_id = 0;

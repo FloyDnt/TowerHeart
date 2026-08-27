@@ -81,7 +81,18 @@ Bytes vertexBufferOf(const geometry::Mesh& mesh)
                     std::memcpy(target, &v.uv, sizeof(Vec2));
                 }
                 break;
-            default: break; // bone columns land in the skinning task, colour is not decoded
+            case geometry::AttributeUsage::BoneIndices:
+                if (element.usageIndex < 4) {
+                    *target = v.boneIndex[element.usageIndex];
+                }
+                break;
+            case geometry::AttributeUsage::BoneWeights:
+                // the parser normalised byte / 255, so this recovers the byte
+                if (element.usageIndex < 4) {
+                    *target = static_cast<u8>(v.boneWeight[element.usageIndex] * 255.0f + 0.5f);
+                }
+                break;
+            default: break; // colour and the unknown usage 13 are not decoded
             }
         }
     }
@@ -110,9 +121,53 @@ void bindAttributes(const geometry::VertexLayout& layout)
                 glVertexAttribPointer(attribute::kTexCoord, 2, GL_FLOAT, GL_FALSE, stride, offset);
             }
             break;
+        case geometry::AttributeUsage::BoneIndices:
+            // three consecutive bytes read as one integer attribute
+            if (element.usageIndex == 0) {
+                glEnableVertexAttribArray(attribute::kBoneIndices);
+                glVertexAttribIPointer(attribute::kBoneIndices, 3, GL_UNSIGNED_BYTE, stride, offset);
+            }
+            break;
+        case geometry::AttributeUsage::BoneWeights:
+            // normalised: the shader sees byte / 255, the weight rule of the files
+            if (element.usageIndex == 0) {
+                glEnableVertexAttribArray(attribute::kBoneWeights);
+                glVertexAttribPointer(attribute::kBoneWeights, 2, GL_UNSIGNED_BYTE, GL_TRUE, stride, offset);
+            }
+            break;
         default: break;
         }
     }
+}
+
+/// The shaders read the bone bytes and the weight bytes as one attribute each,
+/// which requires the columns of a usage to sit next to each other in usage
+/// index order. Every declaration of the game does; anything else is refused
+/// here instead of being bound wrong.
+Status checkBoneColumns(const geometry::VertexLayout& layout, geometry::AttributeUsage usage, u32 wanted,
+                        const char* what)
+{
+    u32 count = 0;
+    u32 base = 0;
+    for (const geometry::VertexAttribute& element : layout.attributes) {
+        if (element.usage != usage) {
+            continue;
+        }
+        if (element.size != 1 || element.usageIndex != count) {
+            return Error(std::string(what) + " columns out of usage index order in the vertex declaration");
+        }
+        if (count == 0) {
+            base = element.offset;
+        } else if (element.offset != base + count) {
+            return Error(std::string(what) + " columns are not consecutive bytes in the vertex declaration");
+        }
+        ++count;
+    }
+    if (count != 0 && count != wanted) {
+        return Error(std::string(what) + " columns: expected " + std::to_string(wanted) + ", the declaration holds " +
+                     std::to_string(count));
+    }
+    return Status::success();
 }
 
 } // namespace
@@ -138,6 +193,7 @@ GpuMesh& GpuMesh::operator=(GpuMesh&& other) noexcept
         m_ibo = std::exchange(other.m_ibo, 0u);
         m_indexCount = std::exchange(other.m_indexCount, 0u);
         m_vertexCount = std::exchange(other.m_vertexCount, 0u);
+        m_skinned = std::exchange(other.m_skinned, false);
     }
     return *this;
 }
@@ -150,6 +206,26 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
     }
     if (mesh.layout.stride == 0) {
         return Error("mesh without a vertex declaration");
+    }
+    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneIndices, 3, "bone index"); !s) {
+        return s;
+    }
+    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneWeights, 2, "bone weight"); !s) {
+        return s;
+    }
+    const size_t palette = std::max(mesh.skinIds.size(), mesh.inverseBind.size());
+    if (palette > kMaxPalette) {
+        return Error("bone palette of " + std::to_string(palette) + " entries exceeds the limit of " +
+                     std::to_string(kMaxPalette) + " (the game never goes past 59)");
+    }
+    bool hasIndices = false;
+    bool hasWeights = false;
+    for (const geometry::VertexAttribute& element : mesh.layout.attributes) {
+        hasIndices = hasIndices || element.usage == geometry::AttributeUsage::BoneIndices;
+        hasWeights = hasWeights || element.usage == geometry::AttributeUsage::BoneWeights;
+    }
+    if (hasIndices != hasWeights) {
+        return Error("bone index and weight columns have to come together in the vertex declaration");
     }
     const Bytes buffer = vertexBufferOf(mesh);
 
@@ -179,6 +255,7 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
 
     m_indexCount = static_cast<u32>(mesh.indices.size());
     m_vertexCount = static_cast<u32>(mesh.vertices.size());
+    m_skinned = hasIndices;
     return Status::success();
 }
 
@@ -195,6 +272,7 @@ void GpuMesh::destroy()
     }
     m_vao = m_vbo = m_ibo = 0;
     m_indexCount = m_vertexCount = 0;
+    m_skinned = false;
 }
 
 // ------------------------------------------------------------- GpuTexture
@@ -404,14 +482,6 @@ void ShaderProgram::set(const char* name, float value) const
 void ShaderProgram::set(const char* name, int value) const
 {
     glUniform1i(uniform(name), value);
-}
-
-void ShaderProgram::setMatrices(const char* name, const std::vector<glm::mat4>& values) const
-{
-    if (!values.empty()) {
-        glUniformMatrix4fv(uniform(name), static_cast<GLsizei>(values.size()), GL_FALSE,
-                           glm::value_ptr(values.front()));
-    }
 }
 
 // ----------------------------------------------------------- RenderTarget

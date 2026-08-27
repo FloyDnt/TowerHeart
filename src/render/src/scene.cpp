@@ -1,9 +1,24 @@
 #include <th/render/scene.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 namespace th::render {
+
+namespace {
+
+/// The row-vector matrices of the files keep their bytes on the way into
+/// column-major glm: that reinterpretation is the transpose which turns the
+/// row product v * M into the column product M * v.
+glm::mat4 columnTransform(const Mat4& matrix)
+{
+    glm::mat4 out;
+    std::memcpy(&out, matrix.m, sizeof(matrix.m));
+    return out;
+}
+
+} // namespace
 
 void Scene::clear()
 {
@@ -25,6 +40,23 @@ bool Scene::bounds(glm::vec3& outMin, glm::vec3& outMax) const
         }
     }
     return any;
+}
+
+std::vector<glm::mat4> skinPalette(const geometry::Mesh& mesh, const geometry::Skeleton& skeleton,
+                                   const std::vector<Mat4>& worlds)
+{
+    std::vector<glm::mat4> palette;
+    palette.reserve(mesh.skinIds.size());
+    for (size_t i = 0; i < mesh.skinIds.size(); ++i) {
+        glm::mat4 world(1.0f);
+        const int bone = skeleton.findSkinId(mesh.skinIds[i]);
+        if (bone >= 0 && static_cast<size_t>(bone) < worlds.size()) {
+            world = columnTransform(worlds[static_cast<size_t>(bone)]);
+        }
+        // the row product inverseBind * world reads world * inverseBind on columns
+        palette.push_back(i < mesh.inverseBind.size() ? world * columnTransform(mesh.inverseBind[i]) : world);
+    }
+    return palette;
 }
 
 LineBatch makeGrid(float extent, float step, const glm::vec4& color, const glm::vec4& axisColor)

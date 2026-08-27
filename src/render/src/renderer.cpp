@@ -40,6 +40,10 @@ public:
         glGetIntegerv(GL_FRONT_FACE, &m_frontFace);
         glGetIntegerv(GL_BLEND_SRC_RGB, &m_blendSrc);
         glGetIntegerv(GL_BLEND_DST_RGB, &m_blendDst);
+        glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &m_uniformBuffer);
+        glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, 0, &m_uniformBufferBase);
+        glGetInteger64i_v(GL_UNIFORM_BUFFER_START, 0, &m_uniformBufferStart);
+        glGetInteger64i_v(GL_UNIFORM_BUFFER_SIZE, 0, &m_uniformBufferSize);
         m_depthTest = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
         m_depthWrite = GL_TRUE;
         glGetBooleanv(GL_DEPTH_WRITEMASK, &m_depthWrite);
@@ -62,6 +66,15 @@ public:
         glCullFace(static_cast<GLenum>(m_cullMode));
         glFrontFace(static_cast<GLenum>(m_frontFace));
         glBlendFunc(static_cast<GLenum>(m_blendSrc), static_cast<GLenum>(m_blendDst));
+        // the indexed bind also moves the generic binding, so it goes first
+        if (m_uniformBufferSize > 0) {
+            glBindBufferRange(GL_UNIFORM_BUFFER, 0, static_cast<GLuint>(m_uniformBufferBase),
+                              static_cast<GLintptr>(m_uniformBufferStart),
+                              static_cast<GLsizeiptr>(m_uniformBufferSize));
+        } else {
+            glBindBufferBase(GL_UNIFORM_BUFFER, 0, static_cast<GLuint>(m_uniformBufferBase));
+        }
+        glBindBuffer(GL_UNIFORM_BUFFER, static_cast<GLuint>(m_uniformBuffer));
         setEnabled(GL_DEPTH_TEST, m_depthTest);
         setEnabled(GL_BLEND, m_blend);
         setEnabled(GL_CULL_FACE, m_cull);
@@ -92,6 +105,10 @@ private:
     GLint m_frontFace = GL_CCW;
     GLint m_blendSrc = GL_ONE;
     GLint m_blendDst = GL_ZERO;
+    GLint m_uniformBuffer = 0;
+    GLint m_uniformBufferBase = 0;
+    GLint64 m_uniformBufferStart = 0;
+    GLint64 m_uniformBufferSize = 0;
     GLboolean m_depthWrite = GL_TRUE;
     bool m_depthTest = false;
     bool m_blend = false;
@@ -154,6 +171,12 @@ Status Renderer::initialize(const ProcLoader& loader)
                           reinterpret_cast<void*>(offsetof(LineVertex, color)));
     glBindVertexArray(0);
 
+    // bone palette of the current draw item, refilled per skinned draw
+    glGenBuffers(1, &m_boneUbo);
+    glBindBuffer(GL_UNIFORM_BUFFER, m_boneUbo);
+    glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(kMaxPalette * sizeof(glm::mat4)), nullptr, GL_STREAM_DRAW);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+
     m_ready = true;
     return Status::success();
 }
@@ -174,7 +197,10 @@ void Renderer::shutdown()
     if (m_lineVao) {
         glDeleteVertexArrays(1, &m_lineVao);
     }
-    m_lineVao = m_lineVbo = 0;
+    if (m_boneUbo) {
+        glDeleteBuffers(1, &m_boneUbo);
+    }
+    m_lineVao = m_lineVbo = m_boneUbo = 0;
     m_ready = false;
 }
 
@@ -216,6 +242,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, bool pic
     // and index buffers stay in file order
     glFrontFace(GL_CW);
     glCullFace(GL_BACK);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boneUbo);
 
     for (const DrawItem& item : scene.items) {
         if (!item.visible || !item.mesh || !item.mesh->valid()) {
@@ -224,11 +251,29 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, bool pic
         if (pickPass && item.pickId == 0) {
             continue;
         }
-        shader.set("uModel", item.transform);
-        const bool skinned = !item.skinMatrices.empty();
+        const std::vector<glm::mat4>& palette = item.skinMatrices;
+        if (palette.size() > kMaxPalette) {
+            log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}", palette.size(),
+                       kMaxPalette);
+            continue;
+        }
+        bool skinned = !palette.empty();
+        glm::mat4 model = item.transform;
+        if (skinned && !item.mesh->skinned()) {
+            if (palette.size() != 1) {
+                log::error(kLog, "draw item skipped: a palette of {} entries on a mesh without bone columns",
+                           palette.size());
+                continue;
+            }
+            // a mesh without bone columns rides its single palette entry whole
+            model = item.transform * palette.front();
+            skinned = false;
+        }
+        shader.set("uModel", model);
         shader.set("uSkinned", skinned ? 1 : 0);
         if (skinned) {
-            shader.setMatrices("uBones", item.skinMatrices);
+            glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
+                            palette.data());
         }
         if (pickPass) {
             glUniform1ui(shader.uniform("uPickId"), item.pickId);

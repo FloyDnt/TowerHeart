@@ -24,8 +24,11 @@ struct DrawMaterial
     bool unlit = false;
 };
 
-/// One thing to draw: a mesh with a transform and, for skinned meshes, the
-/// palette of bone matrices (mesh bone index -> final skin matrix).
+/// One thing to draw: a mesh with a transform and, for posed meshes, the bone
+/// palette (see skinPalette). A palette already lands in game space, so the
+/// transform of a posed item stays identity: no spaceToGame on top. A palette
+/// of one entry on a mesh without bone columns rides that matrix whole (a
+/// prop tied to a single bone).
 struct DrawItem
 {
     std::shared_ptr<GpuMesh> mesh;
@@ -67,6 +70,15 @@ struct Scene
     void clear();
     [[nodiscard]] bool bounds(glm::vec3& outMin, glm::vec3& outMax) const;
 };
+
+/// Bone palette for DrawItem::skinMatrices, mirroring the palette of
+/// geometry::skinVertices: entry i is inverseBind[i] * world(bone named by
+/// skin id i), identity for a bone the skeleton misses, and the world matrix
+/// whole for a rigid palette that stores no matrices. The space change from
+/// skin to game is baked into the inverse bind matrices. `worlds` is the
+/// geometry::poseSkeleton result; empty when the mesh carries no palette.
+[[nodiscard]] std::vector<glm::mat4> skinPalette(const geometry::Mesh& mesh, const geometry::Skeleton& skeleton,
+                                                 const std::vector<Mat4>& worlds);
 
 /// Builds the reference grid on the XZ plane (Y up) centred at the origin.
 [[nodiscard]] LineBatch makeGrid(float extent, float step, const glm::vec4& color, const glm::vec4& axisColor);

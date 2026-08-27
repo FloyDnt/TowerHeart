@@ -19,8 +19,10 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace th;
 
@@ -305,6 +307,9 @@ TEST_CASE("the renderer puts the pipeline state back", "[render][gl]")
     glDepthFunc(GL_ALWAYS);
     glClearColor(0.25f, 0.5f, 0.75f, 1.0f);
     glViewport(0, 0, 17, 19);
+    GLuint uniformBuffer = 0;
+    glGenBuffers(1, &uniformBuffer);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, uniformBuffer); // the bone palette slot
 
     render::Scene scene;
     render::DrawItem item;
@@ -335,10 +340,244 @@ TEST_CASE("the renderer puts the pipeline state back", "[render][gl]")
     CHECK(viewport[3] == 19);
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &value);
     CHECK(value == 0);
+    glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &value);
+    CHECK(static_cast<GLuint>(value) == uniformBuffer);
+    glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, 0, &value);
+    CHECK(static_cast<GLuint>(value) == uniformBuffer);
 
-    glDisable(GL_CULL_FACE); // back to the defaults the other tests expect
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, 0); // back to the defaults the other tests expect
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+    glDeleteBuffers(1, &uniformBuffer);
+    glDisable(GL_CULL_FACE);
     glDepthFunc(GL_LESS);
     glCullFace(GL_BACK);
+}
+
+// -------------------------------------------------------------- GPU skinning
+
+namespace {
+
+/// Two bones for the synthetic skin: bone 0 keeps the identity rest, bone 1
+/// turns a quarter around Z. The rest matrix is row-vector form, rows are the
+/// images of the axes: (x, y) -> (-y, x), every value exact in float.
+geometry::Skeleton twoBoneSkeleton()
+{
+    geometry::Bone still;
+    still.name = "still";
+    still.skinId = 0;
+    geometry::Bone turned;
+    turned.name = "turned";
+    turned.skinId = 1;
+    turned.localRest.at(0, 0) = 0.0f;
+    turned.localRest.at(0, 1) = 1.0f;
+    turned.localRest.at(1, 0) = -1.0f;
+    turned.localRest.at(1, 1) = 0.0f;
+    geometry::Skeleton skeleton;
+    skeleton.bones = {still, turned};
+    return skeleton;
+}
+
+/// Vertex the way the parser leaves it: weights byte / 255 with the third one
+/// completing the sum to one.
+geometry::Vertex skinnedCorner(f32 x, f32 y, f32 u, f32 v, u8 b0, u8 b1, u8 b2, u8 w0, u8 w1)
+{
+    geometry::Vertex out;
+    out.position = {x, y, 0.0f};
+    out.normal = {0.0f, 0.0f, 1.0f};
+    out.uv = {u, v};
+    out.boneIndex[0] = b0;
+    out.boneIndex[1] = b1;
+    out.boneIndex[2] = b2;
+    out.boneWeight[0] = static_cast<f32>(w0) / 255.0f;
+    out.boneWeight[1] = static_cast<f32>(w1) / 255.0f;
+    const f32 sum = out.boneWeight[0] + out.boneWeight[1];
+    out.boneWeight[2] = sum < 1.0f ? 1.0f - sum : 0.0f;
+    return out;
+}
+
+/// Unit quad with the skinned declaration of the files: position, normal, uv,
+/// three bone bytes and two weight bytes (the real records append a tangent).
+/// The corners cover the stored weight pairs 255/0 and 128/127, a completed
+/// third weight and a bone repeated across influences.
+geometry::Mesh skinnedQuad(float half)
+{
+    geometry::Mesh mesh;
+    mesh.name = "skinned quad";
+    mesh.skinned = true;
+    mesh.layout.stride = 37;
+    mesh.layout.attributes = {
+        {0, 0, geometry::AttributeUsage::Position, 2, 0, 12},
+        {0, 0, geometry::AttributeUsage::Normal, 2, 12, 12},
+        {0, 0, geometry::AttributeUsage::TexCoord, 1, 24, 8},
+        {0, 1, geometry::AttributeUsage::BoneIndices, 4, 32, 1},
+        {1, 1, geometry::AttributeUsage::BoneIndices, 4, 33, 1},
+        {2, 1, geometry::AttributeUsage::BoneIndices, 4, 34, 1},
+        {0, 1, geometry::AttributeUsage::BoneWeights, 7, 35, 1},
+        {1, 1, geometry::AttributeUsage::BoneWeights, 7, 36, 1},
+    };
+    mesh.skinIds = {0, 1};
+    mesh.inverseBind = {Mat4{}, Mat4{}};
+    mesh.vertices = {
+        skinnedCorner(-half, -half, 0, 1, 0, 0, 0, 255, 0), // whole weight on the still bone
+        skinnedCorner(-half, half, 0, 0, 0, 1, 0, 128, 127),
+        skinnedCorner(half, half, 1, 0, 0, 0, 1, 100, 100), // the still bone twice, 55 completed on the turned one
+        skinnedCorner(half, -half, 1, 1, 1, 0, 0, 255, 0),  // whole weight on the turned bone
+    };
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    return mesh;
+}
+
+/// Positions from the CPU reference wrapped into a plain static declaration,
+/// so the same shader draws them without a palette.
+geometry::Mesh staticCopy(const geometry::Mesh& source, const std::vector<Vec3>& positions)
+{
+    geometry::Mesh mesh;
+    mesh.name = source.name;
+    mesh.layout.stride = 32;
+    mesh.layout.attributes = {
+        {0, 0, geometry::AttributeUsage::Position, 2, 0, 12},
+        {0, 0, geometry::AttributeUsage::Normal, 2, 12, 12},
+        {0, 0, geometry::AttributeUsage::TexCoord, 1, 24, 8},
+    };
+    mesh.vertices = source.vertices;
+    for (size_t i = 0; i < mesh.vertices.size() && i < positions.size(); ++i) {
+        mesh.vertices[i].position = positions[i];
+    }
+    mesh.indices = source.indices;
+    return mesh;
+}
+
+struct FrameDiff
+{
+    int maxChannel = 0; // largest single channel difference
+    int maxSum = 0;     // largest |dR| + |dG| + |dB| of one pixel
+    size_t over = 0;    // pixels whose sum exceeds the threshold
+    size_t total = 0;
+};
+
+FrameDiff compareFrames(const Bytes& a, const Bytes& b, int sumThreshold)
+{
+    FrameDiff diff;
+    diff.total = std::min(a.size(), b.size()) / 4;
+    for (size_t i = 0; i + 3 < a.size() && i + 3 < b.size(); i += 4) {
+        int sum = 0;
+        for (size_t c = 0; c < 3; ++c) {
+            const int d = std::abs(static_cast<int>(a[i + c]) - static_cast<int>(b[i + c]));
+            diff.maxChannel = std::max(diff.maxChannel, d);
+            sum += d;
+        }
+        diff.maxSum = std::max(diff.maxSum, sum);
+        if (sum > sumThreshold) {
+            ++diff.over;
+        }
+    }
+    return diff;
+}
+
+size_t nonBackground(const Bytes& rgba, const glm::vec4& background)
+{
+    const u8 clear[3] = {static_cast<u8>(background.r * 255.0f + 0.5f), static_cast<u8>(background.g * 255.0f + 0.5f),
+                         static_cast<u8>(background.b * 255.0f + 0.5f)};
+    size_t covered = 0;
+    for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
+        if (std::abs(static_cast<int>(rgba[i]) - clear[0]) > 2 ||
+            std::abs(static_cast<int>(rgba[i + 1]) - clear[1]) > 2 ||
+            std::abs(static_cast<int>(rgba[i + 2]) - clear[2]) > 2) {
+            ++covered;
+        }
+    }
+    return covered;
+}
+
+} // namespace
+
+TEST_CASE("GPU skinning matches the CPU reference on a synthetic quad", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const geometry::Skeleton skeleton = twoBoneSkeleton();
+    const std::vector<Mat4> worlds = geometry::poseSkeleton(skeleton, geometry::Animation{}, {}, 0);
+    const geometry::Mesh quad = skinnedQuad(1.0f);
+
+    auto texture = std::make_shared<render::GpuTexture>();
+    REQUIRE(texture->upload(quadrantTexture(), true));
+
+    render::Camera camera;
+    camera.setTarget(glm::vec3(0.0f));
+    camera.setDistance(5.0f);
+    camera.setAngles(0.0f, 0.0f);
+    camera.setFov(50.0f);
+
+    const auto renderOne = [&](const render::DrawItem& item) {
+        render::Scene scene;
+        scene.showGrid = false;
+        scene.items.push_back(item);
+        Result<Bytes> pixels = gl.renderer().renderToImage(scene, camera, 128, 128, 0);
+        REQUIRE(pixels);
+        return std::move(*pixels);
+    };
+
+    render::DrawItem gpuItem;
+    gpuItem.mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(gpuItem.mesh->upload(quad));
+    CHECK(gpuItem.mesh->skinned());
+    gpuItem.material.diffuse = texture;
+    gpuItem.material.unlit = true;
+    gpuItem.material.doubleSided = false;
+    gpuItem.skinMatrices = render::skinPalette(quad, skeleton, worlds);
+    REQUIRE(gpuItem.skinMatrices.size() == 2);
+
+    const std::vector<Vec3> positions = geometry::skinVertices(quad, skeleton, worlds);
+    REQUIRE(positions.size() == 4);
+    render::DrawItem cpuItem;
+    cpuItem.mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(cpuItem.mesh->upload(staticCopy(quad, positions)));
+    CHECK_FALSE(cpuItem.mesh->skinned());
+    cpuItem.material = gpuItem.material;
+
+    const Bytes gpuFrame = renderOne(gpuItem);
+    const Bytes cpuFrame = renderOne(cpuItem);
+
+    // the deformed quad really covers pixels, so equal frames mean something
+    const render::Scene defaults;
+    const size_t covered = nonBackground(gpuFrame, defaults.background);
+    INFO("covered pixels: " << covered << " of " << gpuFrame.size() / 4);
+    CHECK(covered > gpuFrame.size() / 4 / 100);
+
+    const FrameDiff diff = compareFrames(gpuFrame, cpuFrame, 6);
+    INFO("max channel difference: " << diff.maxChannel << ", pixels over: " << diff.over);
+    CHECK(diff.maxChannel <= 2);
+}
+
+TEST_CASE("GpuMesh refuses what the skin shader cannot hold", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    render::GpuMesh gpu;
+
+    geometry::Mesh oversized = skinnedQuad(1.0f);
+    oversized.skinIds.assign(render::kMaxPalette + 1, 0);
+    oversized.inverseBind.assign(render::kMaxPalette + 1, Mat4{});
+    const Status tooMany = gpu.upload(oversized);
+    REQUIRE_FALSE(tooMany);
+    CHECK(tooMany.error().message.find("palette") != std::string::npos);
+
+    // weight bytes torn apart by a gap; binding them as one attribute would
+    // read the wrong byte, so the upload has to refuse
+    geometry::Mesh torn = skinnedQuad(1.0f);
+    torn.layout.stride = 38;
+    torn.layout.attributes[7].offset = 37;
+    const Status apart = gpu.upload(torn);
+    REQUIRE_FALSE(apart);
+    CHECK(apart.error().message.find("consecutive") != std::string::npos);
 }
 
 namespace {
@@ -490,4 +729,140 @@ TEST_CASE("a static Beetle mesh renders with its own texture", "[render][gl][gam
     const int spread = std::max({mean[0], mean[1], mean[2]}) - std::min({mean[0], mean[1], mean[2]});
     CHECK(spread > 8);   // the texture landed: the average is not a grey
     CHECK(mean[0] > 20); // and it is not a black silhouette either
+}
+
+TEST_CASE("GPU skinning of the Beetle matches the CPU reference frame", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Beetle.prp");
+    REQUIRE(pack);
+    const geometry::GeometryLoader geometryLoader(*pack);
+    const image::TextureLoader textureLoader(*pack);
+
+    const Result<geometry::Model> model = geometryLoader.loadModel("[FIRE_BEETLE]OBJ\\10");
+    REQUIRE(model);
+    REQUIRE(model->hasSkeleton());
+    const geometry::Skeleton& skeleton = *model->skeleton;
+
+    // the Run clip sampled at game frame 5 on the record fps, the way the
+    // golden numbers of the CPU reference were taken
+    std::optional<geometry::Animation> run;
+    for (const std::string& chunk : model->animations) {
+        Result<geometry::Animation> clip = geometryLoader.loadAnimation(chunk);
+        REQUIRE(clip);
+        if (clip->name == "Run") {
+            run = std::move(*clip);
+            break;
+        }
+    }
+    REQUIRE(run.has_value());
+    REQUIRE(run->fps.has_value());
+    const u64 timeUs = static_cast<u64>(std::llround(5.0 * 1e6 / static_cast<f64>(*run->fps)));
+
+    // both slots go up once: the skinned body and the prop tied to one bone
+    struct Slot
+    {
+        const geometry::ModelMesh* source = nullptr;
+        std::shared_ptr<render::GpuMesh> mesh;
+        std::shared_ptr<render::GpuTexture> texture;
+    };
+    std::vector<Slot> slots;
+    for (const geometry::ModelMesh& candidate : model->meshes) {
+        REQUIRE(candidate.mesh != nullptr);
+        Slot slot;
+        slot.source = &candidate;
+        slot.mesh = std::make_shared<render::GpuMesh>();
+        REQUIRE(slot.mesh->upload(*candidate.mesh));
+        const std::string materialChunk =
+            candidate.materialChunk.empty() ? candidate.mesh->materialChunk : candidate.materialChunk;
+        if (!materialChunk.empty()) {
+            const Result<std::shared_ptr<const geometry::Material>> material = geometryLoader.material(materialChunk);
+            REQUIRE(material);
+            const geometry::TextureSlot* diffuse = (*material)->diffuse();
+            if (diffuse != nullptr && diffuse->resolved) {
+                const Result<image::Image> picture = textureLoader.load(diffuse->chunk);
+                REQUIRE(picture);
+                slot.texture = std::make_shared<render::GpuTexture>();
+                REQUIRE(slot.texture->upload(*picture, true));
+            }
+        }
+        slots.push_back(std::move(slot));
+    }
+    REQUIRE(slots.size() == 2);
+
+    glm::vec3 boundsMin(0.0f);
+    glm::vec3 boundsMax(0.0f);
+    render::obbBounds(model->bounds, boundsMin, boundsMax);
+    render::Camera camera;
+    camera.frame(boundsMin, boundsMax);
+    constexpr u32 kSize = 512;
+
+    // one camera, one shader: the GPU path deforms in the vertex stage, the
+    // CPU path uploads the skinVertices result and draws it statically; both
+    // run unlit because the CPU reference produces no posed normals
+    const auto renderPose = [&](const std::vector<Mat4>& worlds, bool gpuPath) {
+        render::Scene scene;
+        scene.showGrid = false;
+        for (const Slot& slot : slots) {
+            render::DrawItem item;
+            item.material.diffuse = slot.texture;
+            item.material.unlit = true;
+            item.material.doubleSided = false;
+            if (gpuPath) {
+                item.mesh = slot.mesh;
+                item.skinMatrices = render::skinPalette(*slot.source->mesh, skeleton, worlds);
+            } else {
+                const std::vector<Vec3> positions = geometry::skinVertices(*slot.source->mesh, skeleton, worlds);
+                item.mesh = std::make_shared<render::GpuMesh>();
+                REQUIRE(item.mesh->upload(staticCopy(*slot.source->mesh, positions)));
+            }
+            scene.items.push_back(std::move(item));
+        }
+        Result<Bytes> pixels = gl.renderer().renderToImage(scene, camera, kSize, kSize);
+        REQUIRE(pixels);
+        return std::move(*pixels);
+    };
+
+    const std::vector<Mat4> runWorlds = geometry::poseSkeleton(skeleton, *run, geometry::bind(*run, skeleton), timeUs);
+    const std::vector<Mat4> restWorlds = geometry::poseSkeleton(skeleton, geometry::Animation{}, {}, 0);
+
+    const Bytes gpuRun = renderPose(runWorlds, true);
+    const Bytes cpuRun = renderPose(runWorlds, false);
+    const Bytes gpuRest = renderPose(restWorlds, true);
+    const Bytes cpuRest = renderPose(restWorlds, false);
+
+    const std::filesystem::path dir = renderDumpDir();
+    CHECK(writeTga(dir / "beetle_skin_gpu.tga", kSize, kSize, gpuRun));
+    CHECK(writeTga(dir / "beetle_skin_cpu.tga", kSize, kSize, cpuRun));
+    CHECK(writeTga(dir / "beetle_rest_gpu.tga", kSize, kSize, gpuRest));
+    CHECK(writeTga(dir / "beetle_rest_cpu.tga", kSize, kSize, cpuRest));
+
+    const render::Scene defaults;
+    const size_t covered = nonBackground(gpuRun, defaults.background);
+    INFO("covered pixels: " << covered << " of " << static_cast<size_t>(kSize) * kSize);
+    CHECK(covered > static_cast<size_t>(kSize) * kSize / 50);
+
+    // fewer than 0.5 percent of the pixels may disagree past the sum
+    // threshold of 6; those are the MSAA edges resolving fractionally
+    // different coverage of almost equal triangles
+    const FrameDiff runDiff = compareFrames(gpuRun, cpuRun, 6);
+    INFO("run frame: " << runDiff.over << " of " << runDiff.total << " pixels over 6, max sum " << runDiff.maxSum);
+    CHECK(runDiff.over * 200 < runDiff.total);
+    const FrameDiff restDiff = compareFrames(gpuRest, cpuRest, 6);
+    INFO("rest frame: " << restDiff.over << " of " << restDiff.total << " pixels over 6, max sum " << restDiff.maxSum);
+    CHECK(restDiff.over * 200 < restDiff.total);
+
+    // the pose actually landed: the run frame differs visibly from the rest
+    const FrameDiff poseDiff = compareFrames(gpuRun, gpuRest, 6);
+    INFO("run against rest: " << poseDiff.over << " differing pixels");
+    CHECK(poseDiff.over > poseDiff.total / 100);
 }
