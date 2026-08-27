@@ -360,6 +360,7 @@ RenderTarget& RenderTarget::operator=(RenderTarget&& other) noexcept
         destroy();
         m_fbo = std::exchange(other.m_fbo, 0u);
         m_color = std::exchange(other.m_color, 0u);
+        m_colorTexture = std::exchange(other.m_colorTexture, 0u);
         m_depth = std::exchange(other.m_depth, 0u);
         m_width = std::exchange(other.m_width, 0u);
         m_height = std::exchange(other.m_height, 0u);
@@ -371,21 +372,35 @@ RenderTarget& RenderTarget::operator=(RenderTarget&& other) noexcept
 Status RenderTarget::create(u32 width, u32 height, int samples)
 {
     destroy();
+    if (width == 0 || height == 0) {
+        return Error("render target with a zero size");
+    }
     m_width = width;
     m_height = height;
     m_samples = samples;
     glGenFramebuffers(1, &m_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
 
-    glGenRenderbuffers(1, &m_color);
-    glBindRenderbuffer(GL_RENDERBUFFER, m_color);
     if (samples > 0) {
+        // multisampled attachments have to be renderbuffers
+        glGenRenderbuffers(1, &m_color);
+        glBindRenderbuffer(GL_RENDERBUFFER, m_color);
         glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, static_cast<GLsizei>(width),
                                          static_cast<GLsizei>(height));
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, m_color);
     } else {
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+        // a texture, so the result can also be sampled (thumbnails)
+        glGenTextures(1, &m_colorTexture);
+        glBindTexture(GL_TEXTURE_2D, m_colorTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_colorTexture, 0);
     }
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, m_color);
 
     glGenRenderbuffers(1, &m_depth);
     glBindRenderbuffer(GL_RENDERBUFFER, m_depth);
@@ -415,10 +430,13 @@ void RenderTarget::destroy()
     if (m_color) {
         glDeleteRenderbuffers(1, &m_color);
     }
+    if (m_colorTexture) {
+        glDeleteTextures(1, &m_colorTexture);
+    }
     if (m_fbo) {
         glDeleteFramebuffers(1, &m_fbo);
     }
-    m_fbo = m_color = m_depth = 0;
+    m_fbo = m_color = m_colorTexture = m_depth = 0;
     m_width = m_height = 0;
 }
 

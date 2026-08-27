@@ -76,7 +76,7 @@
     },
     {
       "name": "ci",
-      "displayName": "CI: Visual Studio 2026 x64 + vcpkg (core only, no app/renderer)",
+      "displayName": "CI: Visual Studio 2026 x64 + vcpkg (no Qt application)",
       "inherits": [
         "base",
         "vcpkg"
@@ -88,8 +88,7 @@
       },
       "binaryDir": "${sourceDir}/build/ci",
       "cacheVariables": {
-        "TH_BUILD_APP": "OFF",
-        "TH_BUILD_RENDER": "OFF"
+        "TH_BUILD_APP": "OFF"
       }
     },
     {

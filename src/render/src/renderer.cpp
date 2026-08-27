@@ -230,13 +230,14 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
     if (!m_ready || width == 0 || height == 0 || x >= width || y >= height) {
         return 0;
     }
+    GLint previous = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
     if (!m_pickTarget.valid() || m_pickTarget.width() != width || m_pickTarget.height() != height) {
         if (!m_pickTarget.create(width, height, 0)) {
+            glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
             return 0;
         }
     }
-    GLint previous = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
     m_pickTarget.bind();
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -260,16 +261,25 @@ Result<Bytes> Renderer::renderToImage(const Scene& scene, const Camera& camera, 
     if (!m_ready) {
         return Error("renderer is not initialised");
     }
+    // the caller's framebuffer and viewport come back on every path
+    GLint previousFbo = 0;
+    GLint previousViewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    const auto restore = [&] {
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+        glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+    };
+
     RenderTarget target;
     if (Status s = target.create(width, height, samples); !s) {
+        restore();
         return s.error();
     }
-    GLint previous = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
     target.bind();
     render(scene, camera, width, height);
     Bytes pixels = target.readPixels();
-    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
+    restore();
     return pixels;
 }
 

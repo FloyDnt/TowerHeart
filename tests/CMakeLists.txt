@@ -26,6 +26,13 @@ add_executable(th_tests
 )
 target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
+
+# [gl] tests need the renderer; they skip themselves at run time when the
+# machine cannot create an OpenGL 4.5 context.
+if(TH_HAVE_RENDER)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp)
+    target_link_libraries(th_tests PRIVATE th::render)
+endif()
 target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 set_target_properties(th_tests PROPERTIES FOLDER "Tests")
 

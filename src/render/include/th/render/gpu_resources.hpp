@@ -109,6 +109,8 @@ private:
 
 /// Colour + depth render target used for offscreen rendering (thumbnails,
 /// picking buffers) and for the viewport itself when it needs MSAA resolve.
+/// Single sampled targets render into a colour texture; multisampled ones
+/// use renderbuffers and resolve on read.
 class RenderTarget
 {
 public:
@@ -130,10 +132,13 @@ public:
     [[nodiscard]] bool valid() const { return m_fbo != 0; }
     [[nodiscard]] u32 width() const { return m_width; }
     [[nodiscard]] u32 height() const { return m_height; }
+    /// Colour texture of a single sampled target; 0 when multisampled.
+    [[nodiscard]] unsigned colorTexture() const { return m_colorTexture; }
 
 private:
     unsigned m_fbo = 0;
     unsigned m_color = 0;
+    unsigned m_colorTexture = 0;
     unsigned m_depth = 0;
     u32 m_width = 0;
     u32 m_height = 0;
