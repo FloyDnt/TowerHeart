@@ -5,13 +5,16 @@
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
 #include <th/project/project.hpp>
+#include <th/render/model_scene.hpp>
 
 #include <QObject>
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -70,6 +73,27 @@ public:
     /// useCatalogCache takes effect the next time the project is opened.
     void applyProjectSettings(const project::ProjectFile& project);
 
+    /// Reads the model asset into a scene on the worker pool (a row in Jobs)
+    /// and publishes it with modelOpened(); whoever owns an OpenGL context
+    /// uploads it from there. A second call replaces the model that is open.
+    void openModel(const AssetRef& ref);
+
+    /// The same, held back until there is a catalog to resolve the key
+    /// against. Entry point of the --open switch and of the deep links to come.
+    void openModelWhenReady(const AssetRef& ref);
+    void closeModel();
+
+    /// The open model, or null. Shared: the panels read its parts, the
+    /// viewport keeps the items it uploaded from them.
+    [[nodiscard]] const std::shared_ptr<render::ModelScene>& modelScene() const { return m_modelScene; }
+    [[nodiscard]] const std::optional<AssetRef>& modelRef() const { return m_modelRef; }
+
+    /// Switches one part of the open model on or off.
+    void setPartVisible(int index, bool visible);
+    /// Highlights one part of the open model; -1 clears the highlight.
+    void selectPart(int index);
+    [[nodiscard]] int selectedPart() const { return m_selectedPart; }
+
     /// Asset the user selected anywhere in the UI (browser, tree, viewport).
     /// Stored as a stable key, not a pointer into the catalog: a catalog
     /// rebuild reallocates its asset vector, so a raw pointer would dangle.
@@ -86,6 +110,12 @@ signals:
     void selectionChanged(const th::project::AssetEntry* asset);
     void statusMessage(const QString& message, int timeoutMs);
 
+    void modelOpened(const QString& name);
+    void modelClosed();
+    void modelFailed(const QString& message);
+    void modelPartVisibilityChanged(int index, bool visible);
+    void modelPartSelected(int index);
+
     /// Emitted on the UI thread, whichever thread reported the change.
     void jobStarted(quint64 id);
     void jobUpdated(quint64 id);
@@ -99,9 +129,23 @@ private:
         std::shared_ptr<project::Catalog> catalog;
     };
 
+    /// Result slot of the model job, written by the worker and read on the UI
+    /// thread after the job reports itself finished, like the catalog above.
+    struct ModelSlot
+    {
+        std::shared_ptr<render::ModelScene> scene;
+        AssetRef ref;
+    };
+
     void onJobUpdated(quint64 id);
     void onJobFinished(quint64 id);
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
+    void adoptModel(quint64 id);
+
+    /// Chunk index of that catalog, built once and kept until the catalog is
+    /// replaced. Called from worker threads, hence the lock.
+    [[nodiscard]] std::shared_ptr<const project::ChunkIndex>
+    chunkIndexFor(const std::shared_ptr<const project::Catalog>& catalog);
 
     JobSystem m_jobs;
     JobRegistry m_jobRegistry;
@@ -114,6 +158,15 @@ private:
     std::optional<th::AssetRef> m_selectedRef;
     std::shared_ptr<CatalogSlot> m_catalogSlot;
     u64 m_catalogJob = 0;
+    std::shared_ptr<render::ModelScene> m_modelScene;
+    std::optional<AssetRef> m_modelRef;
+    std::optional<AssetRef> m_pendingModelRef;
+    std::shared_ptr<ModelSlot> m_modelSlot;
+    u64 m_modelJob = 0;
+    int m_selectedPart = -1;
+    std::mutex m_indexMutex;
+    std::shared_ptr<const project::Catalog> m_indexCatalog;
+    std::shared_ptr<const project::ChunkIndex> m_chunkIndex;
 };
 
 } // namespace th::app

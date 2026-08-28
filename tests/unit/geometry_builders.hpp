@@ -18,7 +18,7 @@ inline constexpr u32 kSkinnedStride = 51;
 /// The same vertex without the bone columns.
 inline constexpr u32 kRigidStride = 48;
 /// Position 12 + normal 12 + uv 8 + three bone indices + two weights + tangent
-/// 16: the bone columns of the game, which is what the renderer binds.
+/// 16: the wider of the two bone column shapes of the game.
 inline constexpr u32 kGameSkinnedStride = 53;
 inline constexpr i32 kVertexCount = 3;
 
@@ -54,9 +54,9 @@ inline void element(ByteWriter& w, u8 usageIndex, u8 stream, u8 usage, u8 type)
     w.u8v(type);
 }
 
-/// `gameBoneColumns` writes the five bone columns every skinned record of the
-/// game carries (three indices, two weights) instead of the three the parser
-/// tests get by with; the renderer accepts only the former.
+/// `gameBoneColumns` writes five bone columns (three indices, two weights)
+/// instead of three (two and one). Both shapes occur in the installation, on
+/// 1332 and 62 skinned meshes; the last weight is never stored.
 inline Bytes declarationBytes(bool skinned, bool gameBoneColumns = false)
 {
     ByteWriter w;

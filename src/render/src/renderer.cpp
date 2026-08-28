@@ -388,7 +388,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
             skinned = false;
         }
         shader.set("uModel", model);
-        shader.set("uSkinned", skinned ? 1 : 0);
+        shader.set("uInfluences", skinned ? static_cast<int>(item.mesh->influences()) : 0);
         if (skinned) {
             glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
                             palette.data());

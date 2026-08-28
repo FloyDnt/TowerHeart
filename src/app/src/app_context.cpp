@@ -3,6 +3,7 @@
 #include "thumbnail_provider.hpp"
 
 #include <th/core/log.hpp>
+#include <th/project/installation_packs.hpp>
 
 #include <QMetaObject>
 #include <QString>
@@ -127,16 +128,140 @@ void AppContext::applyProjectSettings(const project::ProjectFile& project)
 
 void AppContext::closeProject()
 {
+    closeModel();
     cancelJob(m_catalogJob);
     m_catalogJob = 0;
     m_catalogSlot.reset();
     m_selectedRef.reset();
     m_catalog.reset();
+    {
+        const std::lock_guard lock(m_indexMutex);
+        m_indexCatalog.reset();
+        m_chunkIndex.reset();
+    }
     m_packs.clear();
     if (m_project) {
         m_project.reset();
         emit projectClosed();
     }
+}
+
+void AppContext::openModel(const AssetRef& ref)
+{
+    m_pendingModelRef.reset();
+    if (!m_project) {
+        return;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    if (!catalog) {
+        m_pendingModelRef = ref; // opened as soon as the catalog arrives
+        return;
+    }
+    const project::AssetEntry* entry = catalog->find(ref);
+    if (entry == nullptr) {
+        emit modelFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
+        return;
+    }
+    if (entry->kind != AssetKind::Model) {
+        emit modelFailed(
+            QStringLiteral("%1 is a %2, not a model")
+                .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
+        return;
+    }
+
+    cancelJob(m_modelJob);
+    auto slot = std::make_shared<ModelSlot>();
+    slot->ref = catalog->refOf(*entry);
+    m_modelSlot = slot;
+    const std::filesystem::path packFile = entry->file;
+    m_modelJob = runTracked(QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
+                            [this, catalog, packFile, slot](const JobProgress& progress, const CancelToken& cancel) {
+                                progress(0.05f, "reading the pack");
+                                const Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(packFile);
+                                if (!pack) {
+                                    return Status(pack.error());
+                                }
+                                if (cancel.cancelled()) {
+                                    return Status(Error(kCancelledMessage));
+                                }
+                                progress(0.25f, "locating the chunks of the installation");
+                                const std::shared_ptr<const project::ChunkIndex> index = chunkIndexFor(catalog);
+                                if (cancel.cancelled()) {
+                                    return Status(Error(kCancelledMessage));
+                                }
+                                progress(0.5f, "reading meshes, materials and textures");
+                                // built per job, so the packs it opens fall back to the cache and
+                                // its eviction as soon as the model is read
+                                const project::InstallationPacks source(*index, m_packs);
+                                Result<render::ModelScene> built =
+                                    render::loadModelScene(**pack, slot->ref.chunk, &source);
+                                if (!built) {
+                                    return Status(built.error());
+                                }
+                                slot->scene = std::make_shared<render::ModelScene>(std::move(*built));
+                                progress(1.0f, "done");
+                                return Status::success();
+                            });
+}
+
+void AppContext::openModelWhenReady(const AssetRef& ref)
+{
+    if (m_catalog) {
+        openModel(ref);
+        return;
+    }
+    m_pendingModelRef = ref;
+}
+
+void AppContext::closeModel()
+{
+    cancelJob(m_modelJob);
+    m_modelJob = 0;
+    m_modelSlot.reset();
+    m_pendingModelRef.reset();
+    m_selectedPart = -1;
+    if (!m_modelScene) {
+        return;
+    }
+    m_modelScene.reset();
+    m_modelRef.reset();
+    emit modelClosed();
+}
+
+void AppContext::setPartVisible(int index, bool visible)
+{
+    if (!m_modelScene || index < 0 || index >= static_cast<int>(m_modelScene->parts.size())) {
+        return;
+    }
+    render::ModelPart& part = m_modelScene->parts[static_cast<size_t>(index)];
+    if (part.visible == visible) {
+        return;
+    }
+    part.visible = visible;
+    emit modelPartVisibilityChanged(index, visible);
+}
+
+void AppContext::selectPart(int index)
+{
+    if (!m_modelScene || index < 0 || index >= static_cast<int>(m_modelScene->parts.size())) {
+        index = -1;
+    }
+    if (m_selectedPart == index) {
+        return;
+    }
+    m_selectedPart = index;
+    emit modelPartSelected(index);
+}
+
+std::shared_ptr<const project::ChunkIndex>
+AppContext::chunkIndexFor(const std::shared_ptr<const project::Catalog>& catalog)
+{
+    const std::lock_guard lock(m_indexMutex);
+    if (m_indexCatalog != catalog) {
+        m_chunkIndex = std::make_shared<project::ChunkIndex>(project::ChunkIndex::build(*catalog));
+        m_indexCatalog = catalog;
+    }
+    return m_chunkIndex;
 }
 
 void AppContext::onJobUpdated(quint64 id)
@@ -151,6 +276,10 @@ void AppContext::onJobUpdated(quint64 id)
 
 void AppContext::onJobFinished(quint64 id)
 {
+    if (id == m_modelJob) {
+        adoptModel(id);
+        return;
+    }
     if (id != m_catalogJob) {
         return;
     }
@@ -176,6 +305,25 @@ void AppContext::onJobFinished(quint64 id)
     adoptCatalog(slot->catalog);
 }
 
+void AppContext::adoptModel(quint64 id)
+{
+    m_modelJob = 0;
+    const std::shared_ptr<ModelSlot> slot = std::move(m_modelSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->scene) {
+        emit modelFailed(info->message.empty() ? QStringLiteral("the model produced nothing")
+                                               : QString::fromStdString(info->message));
+        return;
+    }
+    m_modelScene = slot->scene;
+    m_modelRef = slot->ref;
+    m_selectedPart = -1;
+    emit modelOpened(QString::fromStdString(m_modelRef->name));
+}
+
 void AppContext::adoptCatalog(std::shared_ptr<project::Catalog> catalog)
 {
     m_catalog = std::move(catalog);
@@ -188,6 +336,11 @@ void AppContext::adoptCatalog(std::shared_ptr<project::Catalog> catalog)
             m_selectedRef.reset();
         }
         emit selectionChanged(resolved);
+    }
+    if (m_pendingModelRef) {
+        const AssetRef pending = *m_pendingModelRef;
+        m_pendingModelRef.reset();
+        openModel(pending);
     }
 }
 

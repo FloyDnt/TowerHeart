@@ -12,6 +12,7 @@
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
+#include <th/render/model_scene.hpp>
 #include <th/render/offscreen.hpp>
 #include <th/render/renderer.hpp>
 #include <th/render/thumbnail.hpp>
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -446,34 +448,57 @@ geometry::Vertex skinnedCorner(f32 x, f32 y, f32 u, f32 v, u8 b0, u8 b1, u8 b2, 
     return out;
 }
 
-/// Unit quad with the skinned declaration of the files: position, normal, uv,
-/// three bone bytes and two weight bytes (the real records append a tangent).
-/// The corners cover the stored weight pairs 255/0 and 128/127, a completed
-/// third weight and a bone repeated across influences.
-geometry::Mesh skinnedQuad(float half)
+/// The same corner for a declaration of two influences: one stored weight, the
+/// second completing the sum to one and no third bone at all.
+geometry::Vertex skinnedCorner2(f32 x, f32 y, f32 u, f32 v, u8 b0, u8 b1, u8 w0)
+{
+    geometry::Vertex out = skinnedCorner(x, y, u, v, b0, b1, 0, w0, 0);
+    out.boneWeight[1] = 1.0f - out.boneWeight[0];
+    out.boneWeight[2] = 0.0f;
+    return out;
+}
+
+/// Unit quad with a skinned declaration of the files: position, normal, uv and
+/// the bone columns, the real records appending a tangent. `influences` picks
+/// the shape: three index and two weight bytes, which 1332 skinned meshes of
+/// the installation carry, or the two and one of the other 62. The corners
+/// cover the stored weight pairs 255/0 and 128/127, a completed last weight
+/// and a bone repeated across influences.
+geometry::Mesh skinnedQuad(float half, u32 influences = 3)
 {
     geometry::Mesh mesh;
     mesh.name = "skinned quad";
     mesh.skinned = true;
-    mesh.layout.stride = 37;
+    mesh.layout.stride = 32 + 2 * influences - 1;
     mesh.layout.attributes = {
         {0, 0, geometry::AttributeUsage::Position, 2, 0, 12},
         {0, 0, geometry::AttributeUsage::Normal, 2, 12, 12},
         {0, 0, geometry::AttributeUsage::TexCoord, 1, 24, 8},
-        {0, 1, geometry::AttributeUsage::BoneIndices, 4, 32, 1},
-        {1, 1, geometry::AttributeUsage::BoneIndices, 4, 33, 1},
-        {2, 1, geometry::AttributeUsage::BoneIndices, 4, 34, 1},
-        {0, 1, geometry::AttributeUsage::BoneWeights, 7, 35, 1},
-        {1, 1, geometry::AttributeUsage::BoneWeights, 7, 36, 1},
     };
+    for (u32 i = 0; i < influences; ++i) {
+        mesh.layout.attributes.push_back({static_cast<u8>(i), 1, geometry::AttributeUsage::BoneIndices, 4, 32 + i, 1});
+    }
+    for (u32 i = 0; i + 1 < influences; ++i) {
+        mesh.layout.attributes.push_back(
+            {static_cast<u8>(i), 1, geometry::AttributeUsage::BoneWeights, 7, 32 + influences + i, 1});
+    }
     mesh.skinIds = {0, 1};
     mesh.inverseBind = {Mat4{}, Mat4{}};
-    mesh.vertices = {
-        skinnedCorner(-half, -half, 0, 1, 0, 0, 0, 255, 0), // whole weight on the still bone
-        skinnedCorner(-half, half, 0, 0, 0, 1, 0, 128, 127),
-        skinnedCorner(half, half, 1, 0, 0, 0, 1, 100, 100), // the still bone twice, 55 completed on the turned one
-        skinnedCorner(half, -half, 1, 1, 1, 0, 0, 255, 0),  // whole weight on the turned bone
-    };
+    if (influences == 3) {
+        mesh.vertices = {
+            skinnedCorner(-half, -half, 0, 1, 0, 0, 0, 255, 0), // whole weight on the still bone
+            skinnedCorner(-half, half, 0, 0, 0, 1, 0, 128, 127),
+            skinnedCorner(half, half, 1, 0, 0, 0, 1, 100, 100), // the still bone twice, 55 left to the turned one
+            skinnedCorner(half, -half, 1, 1, 1, 0, 0, 255, 0),  // whole weight on the turned bone
+        };
+    } else {
+        mesh.vertices = {
+            skinnedCorner2(-half, -half, 0, 1, 0, 1, 255), // whole weight on the still bone
+            skinnedCorner2(-half, half, 0, 0, 0, 1, 128),
+            skinnedCorner2(half, half, 1, 0, 1, 1, 100),  // the turned bone twice, the weights fold
+            skinnedCorner2(half, -half, 1, 1, 1, 0, 255), // whole weight on the turned bone
+        };
+    }
     mesh.indices = {0, 1, 2, 0, 2, 3};
     return mesh;
 }
@@ -550,9 +575,12 @@ TEST_CASE("GPU skinning matches the CPU reference on a synthetic quad", "[render
     }
     REQUIRE(gl.context().makeCurrent());
 
+    // both declaration shapes of the installation, three influences and two
+    const u32 influences = GENERATE(3u, 2u);
+    INFO("bone influences per vertex: " << influences);
     const geometry::Skeleton skeleton = twoBoneSkeleton();
     const std::vector<Mat4> worlds = geometry::poseSkeleton(skeleton, geometry::Animation{}, {}, 0);
-    const geometry::Mesh quad = skinnedQuad(1.0f);
+    const geometry::Mesh quad = skinnedQuad(1.0f, influences);
 
     auto texture = std::make_shared<render::GpuTexture>();
     REQUIRE(texture->upload(quadrantTexture(), true));
@@ -576,6 +604,7 @@ TEST_CASE("GPU skinning matches the CPU reference on a synthetic quad", "[render
     gpuItem.mesh = std::make_shared<render::GpuMesh>();
     REQUIRE(gpuItem.mesh->upload(quad));
     CHECK(gpuItem.mesh->skinned());
+    CHECK(gpuItem.mesh->influences() == influences);
     gpuItem.material.diffuse = texture;
     gpuItem.material.unlit = true;
     gpuItem.material.doubleSided = false;
@@ -629,6 +658,20 @@ TEST_CASE("GpuMesh refuses what the skin shader cannot hold", "[render][gl]")
     const Status apart = gpu.upload(torn);
     REQUIRE_FALSE(apart);
     CHECK(apart.error().message.find("consecutive") != std::string::npos);
+
+    // the weight columns are one fewer than the bones, always: the last weight
+    // is the one the format leaves out
+    geometry::Mesh unbalanced = skinnedQuad(1.0f);
+    unbalanced.layout.attributes.pop_back();
+    const Status columns = gpu.upload(unbalanced);
+    REQUIRE_FALSE(columns);
+    CHECK(columns.error().message.find("bone columns") != std::string::npos);
+
+    // bone columns without weights are the same mismatch seen from the other side
+    geometry::Mesh weightless = skinnedQuad(1.0f);
+    weightless.layout.attributes.pop_back();
+    weightless.layout.attributes.pop_back();
+    CHECK_FALSE(gpu.upload(weightless));
 }
 
 // ------------------------------------------------------ picking and selection
@@ -1829,4 +1872,115 @@ TEST_CASE("a thumbnail draws a mesh that lives in another pack", "[render][gl][g
     const size_t covered = opaquePixels(*pixels);
     INFO("covered pixels: " << covered << " of " << total);
     CHECK(covered > total / 40);
+}
+
+TEST_CASE("five models of the game reach the screen through the shared builder", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const ContentRoot content(root);
+    REQUIRE(content.valid());
+    const Result<project::Catalog> catalog = project::Catalog::build(content);
+    REQUIRE(catalog);
+    const project::ChunkIndex index = project::ChunkIndex::build(*catalog);
+    project::PackCache packs;
+    const project::InstallationPacks source(index, packs);
+
+    // the chunks are looked up in the catalog rather than written down here: a
+    // model is addressed by the pack that holds it and the name of its record
+    struct Wanted
+    {
+        const char* pack;
+        const char* name;
+    };
+    const Wanted wanted[] = {
+        {"Character Beetle.prp", "Green_Beetle"},
+        {"Character Minion Master.prp", "Minion master"},
+        {"Character Peasant.prp", "PeasantA"},
+        {"Character Sheep.prp", "Sheep"},
+        {"Structures Ancient Ruins.prp", "LargeStatue_01"},
+    };
+
+    constexpr u32 kSize = 256;
+    const size_t total = static_cast<size_t>(kSize) * kSize;
+    for (const Wanted& want : wanted) {
+        INFO("model " << want.name << " of " << want.pack);
+        const project::AssetEntry* entry = nullptr;
+        for (const project::AssetEntry* candidate : catalog->byKind(AssetKind::Model)) {
+            if (candidate->name == want.name && file::toUtf8(candidate->file.filename()) == want.pack) {
+                entry = candidate;
+                break;
+            }
+        }
+        REQUIRE(entry != nullptr);
+
+        const Result<std::shared_ptr<const container::Pack>> pack = packs.open(entry->file);
+        REQUIRE(pack);
+        Result<render::ModelScene> built = render::loadModelScene(**pack, entry->chunk, &source);
+        REQUIRE(built);
+
+        render::Scene scene;
+        scene.showGrid = false;
+        scene.background = glm::vec4(0.12f, 0.13f, 0.16f, 1.0f); // the clear colour of the viewport
+        const Status uploaded = render::uploadModelScene(*built, scene);
+        std::string notes;
+        for (const render::ModelPart& part : built->parts) {
+            if (!part.note.empty()) {
+                notes += part.name + ": " + part.note + "; ";
+            }
+        }
+        INFO("parts left out: " << notes);
+        REQUIRE(uploaded);
+        REQUIRE(scene.items.size() == built->drawableParts());
+        CHECK(built->triangleCount() > 0);
+        INFO("parts " << built->drawableParts() << " of " << built->parts.size() << ", vertices "
+                      << built->vertexCount() << ", triangles " << built->triangleCount() << ", textures "
+                      << built->textureCount());
+
+        // every part knows the item it became, the pick id names it back, and a
+        // part that is not drawn says why instead of failing the load
+        for (size_t i = 0; i < built->parts.size(); ++i) {
+            const render::ModelPart& part = built->parts[i];
+            if (!part.drawable) {
+                CHECK(part.item == -1);
+                CHECK_FALSE(part.note.empty());
+                continue;
+            }
+            REQUIRE(part.item >= 0);
+            REQUIRE(static_cast<size_t>(part.item) < scene.items.size());
+            CHECK(scene.items[static_cast<size_t>(part.item)].pickId == static_cast<u32>(i + 1));
+        }
+
+        render::Camera camera;
+        camera.frame(built->boundsMin, built->boundsMax);
+        const Result<Bytes> pixels = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+        REQUIRE(pixels);
+        REQUIRE(pixels->size() == total * 4);
+
+        const u8 clear[3] = {static_cast<u8>(scene.background.r * 255.0f + 0.5f),
+                             static_cast<u8>(scene.background.g * 255.0f + 0.5f),
+                             static_cast<u8>(scene.background.b * 255.0f + 0.5f)};
+        size_t covered = 0;
+        for (size_t i = 0; i < pixels->size(); i += 4) {
+            const int d0 = std::abs(static_cast<int>((*pixels)[i]) - clear[0]);
+            const int d1 = std::abs(static_cast<int>((*pixels)[i + 1]) - clear[1]);
+            const int d2 = std::abs(static_cast<int>((*pixels)[i + 2]) - clear[2]);
+            covered += (d0 + d1 + d2 > 6) ? 1 : 0;
+        }
+        INFO("covered pixels: " << covered << " of " << total);
+        CHECK(covered > total / 20); // a framed model fills a good part of the frame
+        CHECK(covered < total * 19 / 20);
+
+        std::string file = std::string("model_") + want.name + ".tga";
+        std::replace(file.begin(), file.end(), ' ', '_');
+        CHECK(writeTga(renderDumpDir() / file, kSize, kSize, *pixels));
+    }
 }

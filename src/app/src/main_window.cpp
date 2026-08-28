@@ -9,6 +9,7 @@
 #include "viewport_widget.hpp"
 
 #include <th/core/log.hpp>
+#include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 
 #include <QAction>
@@ -87,6 +88,29 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(m_viewport, &ViewportWidget::statsChanged, this, [this](unsigned drawCalls, unsigned triangles) {
         m_stats->setText(QStringLiteral("%1 draw calls, %2 triangles").arg(drawCalls).arg(triangles));
     });
+    connect(&m_context, &AppContext::modelOpened, this, [this](const QString& name) {
+        const std::shared_ptr<render::ModelScene>& model = m_context.modelScene();
+        m_viewport->setModel(model);
+        const auto counted = [](size_t count, const QString& noun) {
+            return QStringLiteral("%1 %2%3").arg(count).arg(noun, count == 1 ? QString() : QStringLiteral("s"));
+        };
+        m_status->setText(QStringLiteral("%1 - %2 of %3, %4 triangles, %5")
+                              .arg(name)
+                              .arg(model->drawableParts())
+                              .arg(counted(model->parts.size(), QStringLiteral("part")),
+                                   QString::fromStdString(str::groupDigits(model->triangleCount())),
+                                   counted(model->textureCount(), QStringLiteral("texture"))));
+    });
+    connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
+    connect(&m_context, &AppContext::modelFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("model", "{}", message.toStdString());
+    });
+    connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
+            [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
+    connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
+    connect(m_viewport, &ViewportWidget::picked, this,
+            [this](unsigned id) { m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1); });
 
     m_defaultState = saveState();
     restoreLayout();

@@ -18,6 +18,7 @@ ViewportWidget::~ViewportWidget()
 {
     makeCurrent();
     m_scene.clear();
+    m_model.reset();
     m_renderer.shutdown();
     doneCurrent();
 }
@@ -34,6 +35,50 @@ void ViewportWidget::initializeGL()
     emit rendererReady(QString::fromStdString(m_renderer.gpuName()), QString::fromStdString(m_renderer.glVersion()));
 }
 
+void ViewportWidget::setModel(std::shared_ptr<render::ModelScene> model)
+{
+    m_model = std::move(model);
+    m_modelPending = true;
+    if (!m_renderer.ready()) {
+        update(); // the first paint has the context and does the upload
+        return;
+    }
+    makeCurrent();
+    uploadModel();
+    frameCamera();
+    doneCurrent();
+    update();
+}
+
+void ViewportWidget::uploadModel()
+{
+    m_modelPending = false;
+    m_scene.items.clear(); // the GPU objects of the model before go here
+    if (!m_model) {
+        return;
+    }
+    if (Status status = render::uploadModelScene(*m_model, m_scene); !status) {
+        log::error("viewport", "{}", status.error().message);
+    }
+}
+
+void ViewportWidget::syncParts(int selectedPart)
+{
+    if (!m_model) {
+        return;
+    }
+    for (size_t i = 0; i < m_model->parts.size(); ++i) {
+        const render::ModelPart& part = m_model->parts[i];
+        if (part.item < 0 || part.item >= static_cast<int>(m_scene.items.size())) {
+            continue;
+        }
+        render::DrawItem& item = m_scene.items[static_cast<size_t>(part.item)];
+        item.visible = part.visible;
+        item.selected = static_cast<int>(i) == selectedPart;
+    }
+    update();
+}
+
 void ViewportWidget::resizeGL(int, int)
 {
     update();
@@ -47,6 +92,10 @@ void ViewportWidget::paintGL()
     const qreal dpr = devicePixelRatioF();
     const auto w = static_cast<u32>(width() * dpr);
     const auto h = static_cast<u32>(height() * dpr);
+    if (m_modelPending) {
+        uploadModel();
+        frameCamera();
+    }
     render::RenderTarget::bindDefault(defaultFramebufferObject());
     m_renderer.reloadChangedShaders(); // debug builds only; throttled internally
     const int msaa = m_renderer.settings().msaaSamples;
@@ -62,13 +111,22 @@ void ViewportWidget::paintGL()
 
 void ViewportWidget::frameScene()
 {
+    frameCamera();
+    update();
+}
+
+void ViewportWidget::frameCamera()
+{
     glm::vec3 lo, hi;
-    if (m_scene.bounds(lo, hi)) {
+    if (m_model) {
+        // the box of the drawn positions; Scene::bounds() only sees the line
+        // batches, mesh vertices live on the GPU by then
+        m_camera.frame(m_model->boundsMin, m_model->boundsMax);
+    } else if (m_scene.bounds(lo, hi)) {
         m_camera.frame(lo, hi);
     } else {
         m_camera.frame(glm::vec3(-1.0f, 0.0f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
     }
-    update();
 }
 
 void ViewportWidget::mousePressEvent(QMouseEvent* event)

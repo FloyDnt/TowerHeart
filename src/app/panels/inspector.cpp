@@ -8,6 +8,7 @@
 
 #include <QHeaderView>
 #include <QLabel>
+#include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -28,13 +29,94 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     m_tree->setRootIsDecorated(true);
     m_tree->setAlternatingRowColors(true);
 
+    m_partsTitle = new QLabel;
+    m_partsTitle->setWordWrap(true);
+    m_partsTitle->setStyleSheet(QStringLiteral("font-weight: bold; padding: 4px;"));
+    m_partsTitle->setVisible(false);
+
+    m_parts = new QTreeWidget;
+    m_parts->setHeaderLabels(
+        {QStringLiteral("Part"), QStringLiteral("Verts"), QStringLiteral("Tris"), QStringLiteral("Material")});
+    // the name takes what the counts and the material leave: the dock is
+    // narrow and the numbers are what a part list is read for
+    m_parts->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    for (int column = 1; column < 4; ++column) {
+        m_parts->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    }
+    m_parts->header()->setStretchLastSection(false);
+    m_parts->setRootIsDecorated(false);
+    m_parts->setAlternatingRowColors(true);
+    m_parts->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_parts->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_parts->setVisible(false);
+
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(m_title);
-    layout->addWidget(m_tree, 1);
+    layout->addWidget(m_tree, 2);
+    layout->addWidget(m_partsTitle);
+    layout->addWidget(m_parts, 1);
 
     connect(&m_context, &AppContext::selectionChanged, this, &Inspector::show);
     connect(&m_context, &AppContext::projectClosed, this, [this]() { show(nullptr); });
+    connect(&m_context, &AppContext::modelOpened, this, [this](const QString&) { showParts(); });
+    connect(&m_context, &AppContext::modelClosed, this, &Inspector::showParts);
+    connect(&m_context, &AppContext::modelPartSelected, this, &Inspector::highlightPart);
+    connect(m_parts, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
+        if (column == 0) {
+            m_context.setPartVisible(m_parts->indexOfTopLevelItem(item), item->checkState(0) == Qt::Checked);
+        }
+    });
+    connect(m_parts, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
+        m_context.selectPart(current ? m_parts->indexOfTopLevelItem(current) : -1);
+    });
+}
+
+void Inspector::showParts()
+{
+    // the rows are filled in, not edited: itemChanged would read every one of
+    // them back as a visibility the user asked for
+    const QSignalBlocker blocker(m_parts);
+    m_parts->clear();
+    const std::shared_ptr<render::ModelScene>& model = m_context.modelScene();
+    m_partsTitle->setVisible(model != nullptr);
+    m_parts->setVisible(model != nullptr);
+    if (!model) {
+        return;
+    }
+    const std::optional<AssetRef>& ref = m_context.modelRef();
+    m_partsTitle->setText(QStringLiteral("Parts of %1 (%2)")
+                              .arg(QString::fromStdString(ref ? ref->name : model->model.name))
+                              .arg(model->parts.size()));
+    for (const render::ModelPart& part : model->parts) {
+        QString label = QString::fromStdString(part.name.empty() ? part.chunk : part.name);
+        if (part.skinned) {
+            label += QStringLiteral(" (skinned)");
+        }
+        if (!part.note.empty()) {
+            label += QStringLiteral(" - %1").arg(QString::fromStdString(part.note));
+        }
+        auto* item = new QTreeWidgetItem(m_parts, {label, part.drawable ? QString::number(part.vertexCount) : QString(),
+                                                   part.drawable ? QString::number(part.triangleCount) : QString(),
+                                                   QString::fromStdString(part.materialChunk)});
+        if (part.drawable) {
+            item->setCheckState(0, part.visible ? Qt::Checked : Qt::Unchecked);
+        } else {
+            // nothing to switch off, so no box; the note in the label says why
+            item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
+            item->setDisabled(true);
+        }
+        item->setToolTip(0, QString::fromStdString(part.chunk));
+        item->setToolTip(3, QString::fromStdString(part.textureChunk));
+    }
+    highlightPart(m_context.selectedPart());
+}
+
+void Inspector::highlightPart(int index)
+{
+    const QSignalBlocker blocker(m_parts);
+    m_parts->setCurrentItem(index >= 0 && index < m_parts->topLevelItemCount() ? m_parts->topLevelItem(index)
+                                                                               : nullptr);
 }
 
 void Inspector::addRow(const QString& key, const QString& value, const QString& group)

@@ -53,9 +53,13 @@ public:
     [[nodiscard]] unsigned vao() const { return m_vao; }
     [[nodiscard]] u32 indexCount() const { return m_indexCount; }
     [[nodiscard]] u32 vertexCount() const { return m_vertexCount; }
+    /// Bones blended into one vertex, out of the declaration: 3 where it holds
+    /// three index and two weight columns, 2 where it holds two and one (both
+    /// shapes occur in the game), 0 on a mesh a palette cannot deform.
+    [[nodiscard]] u32 influences() const { return m_influences; }
     /// The declaration carries bone index and weight columns, so a draw with a
     /// palette can deform the mesh per vertex.
-    [[nodiscard]] bool skinned() const { return m_skinned; }
+    [[nodiscard]] bool skinned() const { return m_influences != 0; }
 
 private:
     unsigned m_vao = 0;
@@ -63,7 +67,7 @@ private:
     unsigned m_ibo = 0;
     u32 m_indexCount = 0;
     u32 m_vertexCount = 0;
-    bool m_skinned = false;
+    u32 m_influences = 0;
 };
 
 class GpuTexture

@@ -3,6 +3,7 @@
 #include "main_window.hpp"
 #include "theme.hpp"
 
+#include <th/core/asset.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/version.hpp>
@@ -48,13 +49,23 @@ int main(int argc, char** argv)
     th::log::info("app", "{} {} started", th::kProductName, th::kVersionString);
     th::log::info("app", "user data directory: {}", th::file::toUtf8(th::file::userDataDir()));
 
-    // TowerHeart.exe <project.thproj> skips the launcher
+    // TowerHeart.exe <project.thproj> skips the launcher; --open "<file>|<chunk>"
+    // shows that asset as soon as the catalog can resolve the key
     const QStringList arguments = QCoreApplication::arguments();
+    QString openKey;
+    for (int i = 1; i + 1 < arguments.size(); ++i) {
+        if (arguments.at(i) == QStringLiteral("--open")) {
+            openKey = arguments.at(i + 1);
+        }
+    }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
         th::Result<th::project::ProjectFile> project =
             th::project::ProjectFile::load(std::filesystem::path(arguments.at(1).toStdWString()));
         if (project) {
             openMainWindow(*project);
+            if (!openKey.isEmpty()) {
+                context.openModelWhenReady(th::AssetRef::fromString(openKey.toStdString()));
+            }
             return app.exec();
         }
         th::log::error("app", "{}", project.error().message);

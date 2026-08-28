@@ -1,18 +1,15 @@
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
-#include <th/image/loader.hpp>
 #include <th/render/camera.hpp>
+#include <th/render/model_scene.hpp>
 #include <th/render/renderer.hpp>
 #include <th/render/scene.hpp>
 #include <th/render/thumbnail.hpp>
 
-#include <algorithm>
 #include <cctype>
-#include <limits>
-#include <memory>
+#include <string_view>
 #include <system_error>
 #include <utility>
-#include <vector>
 
 namespace th::render {
 
@@ -41,62 +38,6 @@ constexpr int kThumbnailSamples = 4;
         hash *= 0x100000001b3ull;
     }
     return hash;
-}
-
-/// Grows a box over the positions of a mesh in game space, deformed by the
-/// pose when the mesh carries a palette.
-void growBounds(const geometry::Mesh& mesh, const geometry::Skeleton* skeleton, const std::vector<Mat4>& worlds,
-                const glm::mat4& transform, glm::vec3& min, glm::vec3& max)
-{
-    if (skeleton != nullptr && !mesh.skinIds.empty()) {
-        for (const Vec3& p : geometry::skinVertices(mesh, *skeleton, worlds)) {
-            const glm::vec3 v(p.x, p.y, p.z);
-            min = glm::min(min, v);
-            max = glm::max(max, v);
-        }
-        return;
-    }
-    for (const geometry::Vertex& vertex : mesh.vertices) {
-        const glm::vec3 v(transform * glm::vec4(vertex.position.x, vertex.position.y, vertex.position.z, 1.0f));
-        min = glm::min(min, v);
-        max = glm::max(max, v);
-    }
-}
-
-/// Diffuse map of a mesh slot, or null when the material, the slot or the
-/// picture is missing: the renderer then draws the neutral grey it keeps,
-/// which is a better thumbnail than none.
-[[nodiscard]] std::shared_ptr<GpuTexture> loadDiffuse(const geometry::GeometryLoader& loader,
-                                                      const container::Pack& pack, const geometry::PackSource* source,
-                                                      const std::string& materialChunk)
-{
-    if (materialChunk.empty()) {
-        return nullptr;
-    }
-    const Result<std::shared_ptr<const geometry::Material>> material = loader.material(materialChunk);
-    if (!material) {
-        return nullptr;
-    }
-    const geometry::TextureSlot* diffuse = (*material)->diffuse();
-    if (diffuse == nullptr || !diffuse->resolved || diffuse->chunk.empty()) {
-        return nullptr;
-    }
-    const container::Pack* home = pack.findRecord(diffuse->chunk) != nullptr ? &pack : nullptr;
-    if (home == nullptr && source != nullptr) {
-        home = source->packFor(diffuse->chunk);
-    }
-    if (home == nullptr) {
-        return nullptr;
-    }
-    const Result<image::Image> picture = image::TextureLoader(*home).load(diffuse->chunk);
-    if (!picture) {
-        return nullptr;
-    }
-    auto texture = std::make_shared<GpuTexture>();
-    if (Status status = texture->upload(*picture, true); !status) { // a colour map, so sRGB
-        return nullptr;
-    }
-    return texture;
 }
 
 constexpr size_t kTgaHeaderSize = 18;
@@ -133,70 +74,20 @@ Result<Bytes> renderModelThumbnail(Renderer& renderer, const container::Pack& pa
     if (size == 0) {
         return Error("a thumbnail needs a size");
     }
-    const geometry::GeometryLoader loader(pack, source);
-    const Result<geometry::Model> model = loader.loadModel(chunk);
-    if (!model) {
-        return model.error();
-    }
-
-    // no clip: every bone keeps its rest local matrix, which is the pose a
-    // thumbnail wants
-    std::vector<Mat4> worlds;
-    const geometry::Skeleton* skeleton = model->hasSkeleton() ? &*model->skeleton : nullptr;
-    if (skeleton != nullptr) {
-        worlds = geometry::poseSkeleton(*skeleton, geometry::Animation{}, {}, 0);
+    Result<ModelScene> built = loadModelScene(pack, chunk, source);
+    if (!built) {
+        return built.error();
     }
 
     Scene scene;
     scene.showGrid = false;
     scene.background = glm::vec4(0.0f); // see the header: the tile is composited by the caller
-
-    // framed by the positions that are actually drawn, not by the box of the
-    // model record: that box bounds the whole model with room to spare, and a
-    // tile of a few dozen pixels cannot afford the empty margin. It costs a
-    // pass over the vertices, once, before the image goes into the cache.
-    glm::vec3 min(std::numeric_limits<float>::max());
-    glm::vec3 max(std::numeric_limits<float>::lowest());
-    bool anyVertex = false;
-    for (const geometry::ModelMesh& slot : model->meshes) {
-        if (!slot.mesh || slot.mesh->vertices.empty() || slot.mesh->indices.empty()) {
-            continue;
-        }
-        const geometry::Mesh& mesh = *slot.mesh;
-        DrawItem item;
-        item.mesh = std::make_shared<GpuMesh>();
-        if (Status status = item.mesh->upload(mesh); !status) {
-            continue;
-        }
-        const bool posed = skeleton != nullptr && !mesh.skinIds.empty();
-        if (posed) {
-            item.skinMatrices = skinPalette(mesh, *skeleton, worlds);
-            if (item.skinMatrices.size() > kMaxPalette) {
-                continue;
-            }
-        } else {
-            item.transform = spaceToGame(mesh.space);
-        }
-        // faces are not culled: a thumbnail of a mesh wound the other way round
-        // is worth more than an empty tile, and a closed mesh looks the same
-        item.material.doubleSided = true;
-        item.material.diffuse =
-            loadDiffuse(loader, pack, source, slot.materialChunk.empty() ? mesh.materialChunk : slot.materialChunk);
-        growBounds(mesh, posed ? skeleton : nullptr, worlds, item.transform, min, max);
-        anyVertex = true;
-        scene.items.push_back(std::move(item));
-    }
-    if (scene.items.empty()) {
-        return Error("nothing to draw in the model " + chunk);
+    if (Status status = uploadModelScene(*built, scene); !status) {
+        return status.error();
     }
 
-    glm::vec3 boundsMin = min;
-    glm::vec3 boundsMax = max;
-    if (!anyVertex) {
-        obbBounds(model->bounds, boundsMin, boundsMax);
-    }
     Camera camera;
-    camera.frame(boundsMin, boundsMax);
+    camera.frame(built->boundsMin, built->boundsMax);
     return renderer.renderToImage(scene, camera, size, size, kThumbnailSamples);
 }
 

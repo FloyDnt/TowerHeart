@@ -101,7 +101,10 @@ Bytes vertexBufferOf(const geometry::Mesh& mesh)
 
 /// Binds the declaration elements the shaders read. Everything else stays
 /// disabled, so the shader sees its own default for a missing element.
-void bindAttributes(const geometry::VertexLayout& layout)
+/// `influences` is the bone count per vertex: the index columns are bound as
+/// that many bytes and the weight columns as one fewer, the last weight being
+/// implied by the format.
+void bindAttributes(const geometry::VertexLayout& layout, u32 influences)
 {
     const GLsizei stride = static_cast<GLsizei>(layout.stride);
     for (const geometry::VertexAttribute& element : layout.attributes) {
@@ -122,17 +125,19 @@ void bindAttributes(const geometry::VertexLayout& layout)
             }
             break;
         case geometry::AttributeUsage::BoneIndices:
-            // three consecutive bytes read as one integer attribute
-            if (element.usageIndex == 0) {
+            // consecutive bytes read as one integer attribute
+            if (element.usageIndex == 0 && influences != 0) {
                 glEnableVertexAttribArray(attribute::kBoneIndices);
-                glVertexAttribIPointer(attribute::kBoneIndices, 3, GL_UNSIGNED_BYTE, stride, offset);
+                glVertexAttribIPointer(attribute::kBoneIndices, static_cast<GLint>(influences), GL_UNSIGNED_BYTE,
+                                       stride, offset);
             }
             break;
         case geometry::AttributeUsage::BoneWeights:
             // normalised: the shader sees byte / 255, the weight rule of the files
-            if (element.usageIndex == 0) {
+            if (element.usageIndex == 0 && influences != 0) {
                 glEnableVertexAttribArray(attribute::kBoneWeights);
-                glVertexAttribPointer(attribute::kBoneWeights, 2, GL_UNSIGNED_BYTE, GL_TRUE, stride, offset);
+                glVertexAttribPointer(attribute::kBoneWeights, static_cast<GLint>(influences - 1), GL_UNSIGNED_BYTE,
+                                      GL_TRUE, stride, offset);
             }
             break;
         default: break;
@@ -143,9 +148,9 @@ void bindAttributes(const geometry::VertexLayout& layout)
 /// The shaders read the bone bytes and the weight bytes as one attribute each,
 /// which requires the columns of a usage to sit next to each other in usage
 /// index order. Every declaration of the game does; anything else is refused
-/// here instead of being bound wrong.
-Status checkBoneColumns(const geometry::VertexLayout& layout, geometry::AttributeUsage usage, u32 wanted,
-                        const char* what)
+/// here instead of being bound wrong. `outCount` takes the number of columns.
+Status checkBoneColumns(const geometry::VertexLayout& layout, geometry::AttributeUsage usage, const char* what,
+                        u32& outCount)
 {
     u32 count = 0;
     u32 base = 0;
@@ -163,10 +168,7 @@ Status checkBoneColumns(const geometry::VertexLayout& layout, geometry::Attribut
         }
         ++count;
     }
-    if (count != 0 && count != wanted) {
-        return Error(std::string(what) + " columns: expected " + std::to_string(wanted) + ", the declaration holds " +
-                     std::to_string(count));
-    }
+    outCount = count;
     return Status::success();
 }
 
@@ -193,7 +195,7 @@ GpuMesh& GpuMesh::operator=(GpuMesh&& other) noexcept
         m_ibo = std::exchange(other.m_ibo, 0u);
         m_indexCount = std::exchange(other.m_indexCount, 0u);
         m_vertexCount = std::exchange(other.m_vertexCount, 0u);
-        m_skinned = std::exchange(other.m_skinned, false);
+        m_influences = std::exchange(other.m_influences, 0u);
     }
     return *this;
 }
@@ -207,25 +209,28 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
     if (mesh.layout.stride == 0) {
         return Error("mesh without a vertex declaration");
     }
-    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneIndices, 3, "bone index"); !s) {
+    u32 indexColumns = 0;
+    u32 weightColumns = 0;
+    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneIndices, "bone index", indexColumns);
+        !s) {
         return s;
     }
-    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneWeights, 2, "bone weight"); !s) {
+    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneWeights, "bone weight", weightColumns);
+        !s) {
         return s;
     }
+    // A vertex carries one weight column fewer than it has bones: the last
+    // weight completes the sum to one and is not stored. The installation
+    // writes two shapes, 3 + 2 on 1332 skinned meshes and 2 + 1 on the other 62.
+    if (indexColumns + weightColumns != 0 && (indexColumns != weightColumns + 1 || indexColumns > 3)) {
+        return Error("bone columns the skin shader cannot hold: " + std::to_string(indexColumns) + " index and " +
+                     std::to_string(weightColumns) + " weight");
+    }
+    const u32 influences = indexColumns;
     const size_t palette = std::max(mesh.skinIds.size(), mesh.inverseBind.size());
     if (palette > kMaxPalette) {
         return Error("bone palette of " + std::to_string(palette) + " entries exceeds the limit of " +
                      std::to_string(kMaxPalette) + " (the game never goes past 59)");
-    }
-    bool hasIndices = false;
-    bool hasWeights = false;
-    for (const geometry::VertexAttribute& element : mesh.layout.attributes) {
-        hasIndices = hasIndices || element.usage == geometry::AttributeUsage::BoneIndices;
-        hasWeights = hasWeights || element.usage == geometry::AttributeUsage::BoneWeights;
-    }
-    if (hasIndices != hasWeights) {
-        return Error("bone index and weight columns have to come together in the vertex declaration");
     }
     const Bytes buffer = vertexBufferOf(mesh);
 
@@ -239,7 +244,7 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
     glBindVertexArray(m_vao);
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(buffer.size()), buffer.data(), GL_STATIC_DRAW);
-    bindAttributes(mesh.layout);
+    bindAttributes(mesh.layout, influences);
 
     // the triangle list goes up in file order: triangle n of the buffer stays
     // triangle n of the record, which is what picking and the stored per
@@ -255,7 +260,7 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
 
     m_indexCount = static_cast<u32>(mesh.indices.size());
     m_vertexCount = static_cast<u32>(mesh.vertices.size());
-    m_skinned = hasIndices;
+    m_influences = influences;
     return Status::success();
 }
 
@@ -272,7 +277,7 @@ void GpuMesh::destroy()
     }
     m_vao = m_vbo = m_ibo = 0;
     m_indexCount = m_vertexCount = 0;
-    m_skinned = false;
+    m_influences = 0;
 }
 
 // ------------------------------------------------------------- GpuTexture
