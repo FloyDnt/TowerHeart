@@ -49,7 +49,14 @@ void ViewportWidget::paintGL()
     const auto h = static_cast<u32>(height() * dpr);
     render::RenderTarget::bindDefault(defaultFramebufferObject());
     m_renderer.reloadChangedShaders(); // debug builds only; throttled internally
-    m_renderer.render(m_scene, m_camera, w, h);
+    const int msaa = m_renderer.settings().msaaSamples;
+    if (msaa > 0) {
+        // QOpenGLWidget's own framebuffer is not multisampled, so this goes
+        // through an internal MSAA target and resolves into it instead
+        m_renderer.renderResolved(m_scene, m_camera, w, h, msaa);
+    } else {
+        m_renderer.render(m_scene, m_camera, w, h);
+    }
     emit statsChanged(m_renderer.stats().drawCalls, m_renderer.stats().triangles);
 }
 

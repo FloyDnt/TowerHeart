@@ -18,6 +18,8 @@ uniform int uUnlit;
 uniform int uAlphaTest;
 uniform int uSelected;
 uniform vec3 uSelectTint;
+// 0 = lit, 1 = unlit (overrides the material switch below), 2 = normals debug
+uniform int uViewMode;
 
 out vec4 fragColor;
 
@@ -30,12 +32,22 @@ vec3 encodeSrgb(vec3 linear)
 
 void main()
 {
+    if (uViewMode == 2) {
+        // vNormal already carries the skin deformation of mesh.vert, so a
+        // posed mesh shows its posed normals, not its rest ones
+        vec3 n = normalize(vNormal);
+        if (!gl_FrontFacing) {
+            n = -n;
+        }
+        fragColor = vec4(n * 0.5 + 0.5, 1.0);
+        return;
+    }
     vec4 base = uColor * texture(uDiffuse, vUv);
     if (uAlphaTest != 0 && base.a < 0.5) {
         discard;
     }
     vec3 color = base.rgb;
-    if (uUnlit == 0) {
+    if (uUnlit == 0 && uViewMode != 1) {
         vec3 n = normalize(vNormal);
         if (!gl_FrontFacing) {
             n = -n;

@@ -803,6 +803,198 @@ TEST_CASE("a selected item is drawn with a border around its silhouette", "[rend
     CHECK(before.b == after.b);
 }
 
+// -------------------------------------------------------------- view settings
+
+TEST_CASE("wireframe changes only the main pass", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+    const render::RenderSettings saved = gl.renderer().settings();
+
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(boxMesh(kBoxHalf, kBoxHalf)));
+    render::Scene scene;
+    scene.showGrid = false;
+    render::DrawItem item;
+    item.mesh = mesh;
+    item.material.unlit = true;
+    item.material.doubleSided = false;
+    item.pickId = kLeftId;
+    scene.items.push_back(item);
+    const render::Camera camera = boxCamera();
+    constexpr u32 kSize = 128;
+
+    gl.renderer().settings().wireframe = false;
+    const Result<Bytes> filled = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(filled);
+    gl.renderer().settings().wireframe = true;
+    const Result<Bytes> wire = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(wire);
+
+    const FrameDiff diff = compareFrames(*filled, *wire, 6);
+    INFO("pixels changed by wireframe: " << diff.over << " of " << diff.total);
+    CHECK(diff.over > 0);
+
+    const render::Scene defaults;
+    const size_t filledCovered = nonBackground(*filled, defaults.background);
+    const size_t wireCovered = nonBackground(*wire, defaults.background);
+    INFO("covered pixels: " << filledCovered << " filled, " << wireCovered << " wire");
+    CHECK(wireCovered < filledCovered); // the wire hull leaves most of the face at the clear colour
+
+    // the switch never reaches the pick pass, so the box drawn in wireframe
+    // still answers with its id
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, kSize / 2, kSize / 2) == kLeftId);
+
+    gl.renderer().settings() = saved;
+}
+
+TEST_CASE("the view mode switches between lit, unlit and normals shading", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+    const render::RenderSettings saved = gl.renderer().settings();
+
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(boxMesh(kBoxHalf, kBoxHalf)));
+    render::Scene scene;
+    scene.showGrid = false;
+    render::DrawItem item;
+    item.mesh = mesh;
+    item.material.doubleSided = false; // material.unlit stays false: the mode alone drives shading here
+    scene.items.push_back(item);
+    render::Camera camera = boxCamera();
+    camera.setAngles(0.5f, 0.3f); // angled, so more than one face is lit differently
+    constexpr u32 kSize = 96;
+
+    const auto renderMode = [&](render::ViewMode mode) {
+        gl.renderer().settings().viewMode = mode;
+        Result<Bytes> pixels = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+        REQUIRE(pixels);
+        return std::move(*pixels);
+    };
+    const Bytes lit = renderMode(render::ViewMode::Lit);
+    const Bytes unlit = renderMode(render::ViewMode::Unlit);
+    const Bytes normals = renderMode(render::ViewMode::Normals);
+
+    const FrameDiff litVsUnlit = compareFrames(lit, unlit, 6);
+    const FrameDiff litVsNormals = compareFrames(lit, normals, 6);
+    const FrameDiff unlitVsNormals = compareFrames(unlit, normals, 6);
+    INFO("differing pixels of " << litVsUnlit.total << ": lit/unlit " << litVsUnlit.over << ", lit/normals "
+                                << litVsNormals.over << ", unlit/normals " << unlitVsNormals.over);
+    CHECK(litVsUnlit.over > 0);
+    CHECK(litVsNormals.over > 0);
+    CHECK(unlitVsNormals.over > 0);
+
+    gl.renderer().settings() = saved;
+}
+
+TEST_CASE("MSAA leaves a diagonal edge with pixels a single sample never produces", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+    const render::RenderSettings saved = gl.renderer().settings();
+
+    // half small enough that the corners of the rotated quad still fit the frame
+    const float half = 5.0f * std::tan(glm::radians(25.0f)) * 0.6f;
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(quadMesh(half)));
+
+    render::Camera camera;
+    camera.setTarget(glm::vec3(0.0f));
+    camera.setDistance(5.0f);
+    camera.setAngles(0.0f, 0.0f);
+    camera.setFov(50.0f);
+
+    render::Scene scene;
+    scene.showGrid = false;
+    render::DrawItem item;
+    item.mesh = mesh;
+    item.material.unlit = true;
+    item.material.doubleSided = false;
+    // a diagonal edge in screen space, which an axis aligned quad never gives
+    item.transform = glm::rotate(glm::mat4(1.0f), glm::radians(37.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    scene.items.push_back(item);
+
+    constexpr u32 kSize = 64;
+    const auto renderMsaa = [&](int samples) {
+        render::RenderTarget dest;
+        REQUIRE(dest.create(kSize, kSize, 0));
+        dest.bind();
+        gl.renderer().renderResolved(scene, camera, kSize, kSize, samples);
+        return dest.readPixels();
+    };
+    const Bytes plain = renderMsaa(0);
+    const Bytes smoothed = renderMsaa(4);
+
+    // deep inside the shape, so untouched by antialiasing in either frame
+    const Rgb foreground = pixelAt(plain, kSize, kSize / 2, kSize / 2);
+    const auto intermediatePixels = [&](const Bytes& frame) {
+        size_t count = 0;
+        for (u32 y = 0; y < kSize; ++y) {
+            for (u32 x = 0; x < kSize; ++x) {
+                if (isBackground(frame, kSize, static_cast<int>(x), static_cast<int>(y), scene.background)) {
+                    continue;
+                }
+                const Rgb p = pixelAt(frame, kSize, x, y);
+                const bool matchesForeground = std::abs(p.r - foreground.r) <= 2 && std::abs(p.g - foreground.g) <= 2 &&
+                                               std::abs(p.b - foreground.b) <= 2;
+                if (!matchesForeground) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    };
+
+    const size_t plainIntermediate = intermediatePixels(plain);
+    const size_t smoothedIntermediate = intermediatePixels(smoothed);
+    INFO("intermediate edge pixels: " << plainIntermediate << " without MSAA, " << smoothedIntermediate << " with 4x");
+    // one sample per pixel is a binary choice between the two colours; four
+    // samples resolve to a blend wherever the edge crosses a pixel
+    CHECK(plainIntermediate == 0);
+    CHECK(smoothedIntermediate > 0);
+
+    gl.renderer().settings() = saved;
+}
+
+TEST_CASE("renderResolved at zero samples matches a direct render byte for byte", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const render::Scene scene; // the default scene shows only the grid
+    const render::Camera camera;
+    constexpr u32 kSize = 128;
+
+    render::RenderTarget direct;
+    REQUIRE(direct.create(kSize, kSize, 0));
+    direct.bind();
+    gl.renderer().render(scene, camera, kSize, kSize);
+    const Bytes directFrame = direct.readPixels();
+
+    render::RenderTarget resolved;
+    REQUIRE(resolved.create(kSize, kSize, 0));
+    resolved.bind();
+    gl.renderer().renderResolved(scene, camera, kSize, kSize, 0);
+    const Bytes resolvedFrame = resolved.readPixels();
+
+    REQUIRE(directFrame.size() == resolvedFrame.size());
+    const bool identical = std::memcmp(directFrame.data(), resolvedFrame.data(), directFrame.size()) == 0;
+    CHECK(identical);
+}
+
 namespace {
 
 std::filesystem::path gameRoot()

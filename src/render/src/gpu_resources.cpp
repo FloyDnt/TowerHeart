@@ -602,10 +602,7 @@ Bytes RenderTarget::readPixels() const
         if (!resolved.create(m_width, m_height, 0)) {
             return pixels;
         }
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, m_fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolved.m_fbo);
-        glBlitFramebuffer(0, 0, static_cast<GLint>(m_width), static_cast<GLint>(m_height), 0, 0,
-                          static_cast<GLint>(m_width), static_cast<GLint>(m_height), GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        blitTo(resolved.m_fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, resolved.m_fbo);
         glReadPixels(0, 0, static_cast<GLsizei>(m_width), static_cast<GLsizei>(m_height), GL_RGBA, GL_UNSIGNED_BYTE,
                      pixels.data());
@@ -617,6 +614,14 @@ Bytes RenderTarget::readPixels() const
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     image::flipRgba8(pixels, m_width, m_height); // GL reads bottom-up
     return pixels;
+}
+
+void RenderTarget::blitTo(unsigned destFramebuffer) const
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(destFramebuffer));
+    glBlitFramebuffer(0, 0, static_cast<GLint>(m_width), static_cast<GLint>(m_height), 0, 0,
+                      static_cast<GLint>(m_width), static_cast<GLint>(m_height), GL_COLOR_BUFFER_BIT, GL_NEAREST);
 }
 
 // -------------------------------------------------------------- converters

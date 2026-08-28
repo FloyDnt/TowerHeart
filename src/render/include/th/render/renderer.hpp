@@ -28,6 +28,33 @@ struct RenderStats
     u32 lines = 0;
 };
 
+/// What the main pass shades a fragment with. Unlit and Normals both skip
+/// lighting; Normals also skips the texture and shows the (possibly skinned)
+/// world space normal as a colour instead.
+enum class ViewMode
+{
+    Lit,
+    Unlit,
+    Normals
+};
+
+/// Display switches a viewport offers that are not part of the scene itself:
+/// they live on the Renderer, last only for the session, and are never saved
+/// to a project. Scene::background stays where it always has, next to the
+/// other display state (selection colour and width) it already carried.
+struct RenderSettings
+{
+    /// Only the main pass draws in wireframe; picking, the outline pass and
+    /// the line overlays are unaffected.
+    bool wireframe = false;
+    ViewMode viewMode = ViewMode::Lit;
+    /// 0 disables the internal MSAA target: render() then draws straight into
+    /// whatever framebuffer is bound, the cheapest path and the one offscreen
+    /// callers (thumbnails, picking) always take. A positive count is only
+    /// consumed by renderResolved().
+    int msaaSamples = 0;
+};
+
 /// Forward renderer for the viewport and for offscreen thumbnails. One
 /// instance per OpenGL context; all calls happen on the context thread.
 class Renderer
@@ -43,8 +70,20 @@ public:
     void shutdown();
     [[nodiscard]] bool ready() const { return m_ready; }
 
+    [[nodiscard]] RenderSettings& settings() { return m_settings; }
+    [[nodiscard]] const RenderSettings& settings() const { return m_settings; }
+
     /// Renders the scene into the currently bound framebuffer.
     void render(const Scene& scene, const Camera& camera, u32 width, u32 height);
+
+    /// Renders into an internal target of the given sample count (recreated
+    /// when the size or the count changes) and blits the result into the
+    /// framebuffer that is bound when this is called. This is the MSAA path
+    /// for the viewport, which cannot get multisampling from QOpenGLWidget's
+    /// own framebuffer; `samples == 0` still goes through the internal target
+    /// and the blit, which is what the byte-for-byte regression against
+    /// render() below exercises.
+    void renderResolved(const Scene& scene, const Camera& camera, u32 width, u32 height, int samples);
 
     /// Renders the pick ids of `scene` and returns the id under (x, y)
     /// (window coordinates, top-left origin); 0 when nothing is hit.
@@ -107,6 +146,9 @@ private:
     unsigned m_lineVbo = 0;
     unsigned m_boneUbo = 0;
     RenderTarget m_pickTarget;
+    RenderTarget m_resolveTarget; // renderResolved()'s internal MSAA-or-not target
+    int m_resolveSamples = -1;    // forces a rebuild on the first call
+    RenderSettings m_settings;
     RenderStats m_stats;
     std::string m_gpuName;
     std::string m_glVersion;

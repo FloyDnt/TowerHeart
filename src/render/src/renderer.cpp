@@ -39,6 +39,7 @@ public:
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &m_arrayBuffer);
         glGetIntegerv(GL_ACTIVE_TEXTURE, &m_activeTexture);
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &m_texture);
+        glGetIntegerv(GL_POLYGON_MODE, m_polygonMode);
         glGetIntegerv(GL_DEPTH_FUNC, &m_depthFunc);
         glGetIntegerv(GL_CULL_FACE_MODE, &m_cullMode);
         glGetIntegerv(GL_FRONT_FACE, &m_frontFace);
@@ -60,6 +61,9 @@ public:
         glViewport(m_viewport[0], m_viewport[1], m_viewport[2], m_viewport[3]);
         glClearColor(m_clearColor[0], m_clearColor[1], m_clearColor[2], m_clearColor[3]);
         glUseProgram(static_cast<GLuint>(m_program));
+        // core profile only accepts GL_FRONT_AND_BACK; the two values the query
+        // returns are always equal in practice
+        glPolygonMode(GL_FRONT_AND_BACK, static_cast<GLenum>(m_polygonMode[0]));
         glBindVertexArray(static_cast<GLuint>(m_vao));
         glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(m_arrayBuffer));
         glActiveTexture(GL_TEXTURE0);
@@ -104,6 +108,7 @@ private:
     GLint m_arrayBuffer = 0;
     GLint m_activeTexture = GL_TEXTURE0;
     GLint m_texture = 0;
+    GLint m_polygonMode[2] = {GL_FILL, GL_FILL};
     GLint m_depthFunc = GL_LESS;
     GLint m_cullMode = GL_BACK;
     GLint m_frontFace = GL_CCW;
@@ -208,6 +213,8 @@ void Renderer::shutdown()
     m_outlineShader.destroy();
     m_neutralTexture.destroy();
     m_pickTarget.destroy();
+    m_resolveTarget.destroy();
+    m_resolveSamples = -1;
 #ifndef NDEBUG
     m_reloadEntries.clear();
 #endif
@@ -255,6 +262,37 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     drawLines(scene, viewProj);
 }
 
+void Renderer::renderResolved(const Scene& scene, const Camera& camera, u32 width, u32 height, int samples)
+{
+    if (!m_ready || width == 0 || height == 0) {
+        return;
+    }
+    GLint previousFbo = 0;
+    GLint previousViewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+
+    if (!m_resolveTarget.valid() || m_resolveTarget.width() != width || m_resolveTarget.height() != height ||
+        m_resolveSamples != samples) {
+        if (!m_resolveTarget.create(width, height, samples)) {
+            // draw straight into what was already bound rather than leave the
+            // viewport blank over a target the driver would not give us
+            log::error(kLog, "MSAA target of {} samples could not be created, drawing without it", samples);
+            glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+            glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+            render(scene, camera, width, height);
+            return;
+        }
+        m_resolveSamples = samples;
+    }
+    m_resolveTarget.bind();
+    render(scene, camera, width, height);
+    m_resolveTarget.blitTo(static_cast<unsigned>(previousFbo));
+
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+}
+
 void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline)
 {
     const ShaderProgram& shader =
@@ -267,6 +305,10 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         shader.set("uAmbient", scene.light.ambient);
         shader.set("uDiffuse", 0);
         shader.set("uSelectTint", glm::vec3(scene.selectionColor));
+        shader.set("uViewMode", static_cast<int>(m_settings.viewMode));
+        if (m_settings.wireframe) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        }
     }
     glUniform2f(shader.uniform("uOutline"), outline.x, outline.y);
     // the files wind triangles clockwise seen from outside and the space
@@ -356,6 +398,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
     glBindVertexArray(0);
     glDisable(GL_CULL_FACE);
     glDepthMask(GL_TRUE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); // wireframe never leaks into the next pass
 }
 
 void Renderer::drawLines(const Scene& scene, const glm::mat4& viewProj)

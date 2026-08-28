@@ -147,6 +147,12 @@ public:
     /// Reads the colour attachment as RGBA8, top row first.
     [[nodiscard]] Bytes readPixels() const;
 
+    /// Resolves (if multisampled) and blits the colour attachment into
+    /// `destFramebuffer`, sized to this target. Leaves GL_DRAW_FRAMEBUFFER
+    /// bound to the destination and GL_READ_FRAMEBUFFER bound to this target;
+    /// the caller restores whatever binding it wants afterwards.
+    void blitTo(unsigned destFramebuffer) const;
+
     [[nodiscard]] bool valid() const { return m_fbo != 0; }
     [[nodiscard]] u32 width() const { return m_width; }
     [[nodiscard]] u32 height() const { return m_height; }
