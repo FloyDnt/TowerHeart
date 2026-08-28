@@ -57,7 +57,9 @@ struct ModelScene
     std::vector<ModelPart> parts;
     /// Clips the model names, read in record order; empty without a skeleton,
     /// which is the only thing a clip could pose. A chunk no reachable pack
-    /// holds is left out of the list.
+    /// holds is left out of the list. The application may append shared clips
+    /// matched to the skeleton after the record's own, so the list can grow
+    /// while the model stays open.
     std::vector<std::shared_ptr<const geometry::Animation>> animations;
     /// Box over the positions that are drawn, deformed by the rest pose. Not
     /// the box of the record: that one bounds the model with room to spare and

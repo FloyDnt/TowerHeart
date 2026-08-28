@@ -3,6 +3,7 @@
 #include "thumbnail_provider.hpp"
 
 #include <th/core/log.hpp>
+#include <th/geometry/loader.hpp>
 #include <th/project/installation_packs.hpp>
 
 #include <QMetaObject>
@@ -11,6 +12,9 @@
 #include <algorithm>
 #include <exception>
 #include <filesystem>
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace th::app {
@@ -140,6 +144,11 @@ void AppContext::closeProject()
         m_indexCatalog.reset();
         m_chunkIndex.reset();
     }
+    {
+        const std::lock_guard lock(m_animationIndexMutex);
+        m_animationIndexCatalog.reset();
+        m_animationIndex.reset();
+    }
     m_packs.clear();
     if (m_project) {
         m_project.reset();
@@ -171,6 +180,7 @@ void AppContext::openModel(const AssetRef& ref)
     }
 
     cancelJob(m_modelJob);
+    cancelJob(m_matchJob); // the shared clips of the previous model are stale
     auto slot = std::make_shared<ModelSlot>();
     slot->ref = catalog->refOf(*entry);
     m_modelSlot = slot;
@@ -219,6 +229,10 @@ void AppContext::closeModel()
     cancelJob(m_modelJob);
     m_modelJob = 0;
     m_modelSlot.reset();
+    cancelJob(m_matchJob);
+    m_matchJob = 0;
+    m_matchSlot.reset();
+    m_animationMatch.clear();
     m_pendingModelRef.reset();
     m_pendingAnimation.clear();
     m_selectedPart = -1;
@@ -351,6 +365,10 @@ void AppContext::onJobFinished(quint64 id)
         adoptModel(id);
         return;
     }
+    if (id == m_matchJob) {
+        adoptSharedAnimations(id);
+        return;
+    }
     if (id != m_catalogJob) {
         return;
     }
@@ -392,23 +410,170 @@ void AppContext::adoptModel(quint64 id)
     m_modelScene = slot->scene;
     m_modelRef = slot->ref;
     m_selectedPart = -1;
+    // the record's own clips; the shared ones the match job appends carry a share
+    m_animationMatch.assign(m_modelScene->animations.size(), -1.0f);
     m_player.setModel(m_modelScene);
     emit modelOpened(QString::fromStdString(m_modelRef->name));
     emit playbackChanged();
+    matchSharedAnimations();
 
     if (m_pendingAnimation.empty()) {
         return;
     }
     // the panels have rebuilt their lists by now, so the clip lands on a row
+    const int index = m_player.findClip(m_pendingAnimation);
+    if (index >= 0) {
+        m_pendingAnimation.clear();
+        selectAnimation(index);
+        setPlaying(true);
+        return;
+    }
+    if (m_matchJob != 0) {
+        return; // the name may be a shared clip; adoptSharedAnimations() retries
+    }
+    const std::string wanted = std::exchange(m_pendingAnimation, std::string());
+    emit modelFailed(QStringLiteral("no animation %1 in %2")
+                         .arg(QString::fromStdString(wanted), QString::fromStdString(m_modelRef->name)));
+}
+
+void AppContext::matchSharedAnimations()
+{
+    if (!m_modelScene || m_modelScene->skeleton() == nullptr || !m_catalog || !m_project) {
+        return;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    const std::filesystem::path cacheFile = m_project->animationIndexCacheFile();
+    auto slot = std::make_shared<MatchSlot>();
+    slot->scene = m_modelScene;
+    m_matchSlot = slot;
+    m_matchJob = runTracked(QStringLiteral("Matching shared animations"), [this, catalog, cacheFile,
+                                                                           slot](const JobProgress& progress,
+                                                                                 const CancelToken& cancel) {
+        // the index pass owns the first stretch of the bar, reading the
+        // matched clips the rest
+        const Result<std::shared_ptr<const project::AnimationIndex>> index = animationIndexFor(
+            catalog, cacheFile,
+            [&progress](float fraction, const std::string& message) { progress(fraction * 0.7f, message); }, cancel);
+        if (!index) {
+            return Status(index.error());
+        }
+        if (cancel.cancelled()) {
+            return Status(Error(kCancelledMessage));
+        }
+
+        const geometry::Skeleton* skeleton = slot->scene->skeleton();
+        const std::vector<project::AnimationMatch> matches = (*index)->match(*skeleton);
+        std::unordered_set<std::string> own;
+        for (const std::shared_ptr<const geometry::Animation>& clip : slot->scene->animations) {
+            own.insert(clip->chunk);
+        }
+
+        // one loader per pack the candidates come from; the pack pointer a
+        // loader keeps has to stay alive alongside it
+        struct OpenPack
+        {
+            std::shared_ptr<const container::Pack> pack;
+            std::unique_ptr<geometry::GeometryLoader> loader;
+        };
+        std::unordered_map<u32, OpenPack> loaders;
+
+        size_t done = 0;
+        for (const project::AnimationMatch& matched : matches) {
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            ++done;
+            const project::AnimationSignature& sig = (*index)->clips()[matched.clip];
+            if (own.count(sig.chunk) != 0) {
+                continue; // the model names this clip itself
+            }
+            auto opened = loaders.find(sig.file);
+            if (opened == loaders.end()) {
+                OpenPack entry;
+                const std::filesystem::path& file = (*index)->files()[sig.file];
+                Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(file);
+                if (pack) {
+                    entry.pack = *pack;
+                    entry.loader = std::make_unique<geometry::GeometryLoader>(*entry.pack);
+                } else {
+                    log::warning("animations", "{}: {}", file.string(), pack.error().message);
+                }
+                opened = loaders.emplace(sig.file, std::move(entry)).first;
+            }
+            if (!opened->second.loader) {
+                continue;
+            }
+            Result<geometry::Animation> clip = opened->second.loader->loadAnimation(sig.chunk);
+            if (!clip) {
+                log::warning("animations", "{}: {}", sig.chunk, clip.error().message);
+                continue;
+            }
+            slot->clips.push_back(std::make_shared<const geometry::Animation>(std::move(*clip)));
+            slot->share.push_back(matched.share);
+            progress(0.7f + 0.3f * static_cast<float>(done) / static_cast<float>(matches.size()), sig.name);
+        }
+        progress(1.0f, "done");
+        return Status::success();
+    });
+}
+
+void AppContext::adoptSharedAnimations(quint64 id)
+{
+    m_matchJob = 0;
+    const std::shared_ptr<MatchSlot> slot = std::move(m_matchSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled || !slot || !m_modelScene || slot->scene != m_modelScene) {
+        return; // the model this matching ran for is closed or replaced
+    }
+    if (info->state == JobState::Failed) {
+        emit statusMessage(
+            QStringLiteral("Matching shared animations failed: %1").arg(QString::fromStdString(info->message)), 8000);
+    } else if (!slot->clips.empty()) {
+        for (size_t i = 0; i < slot->clips.size(); ++i) {
+            m_modelScene->animations.push_back(slot->clips[i]);
+            m_animationMatch.push_back(slot->share[i]);
+        }
+        emit sharedAnimationsAdded();
+    }
+
+    if (m_pendingAnimation.empty()) {
+        return;
+    }
+    // --play waited for the shared list; the name either landed on a row now
+    // or is in no clip this model can play
     const std::string wanted = std::exchange(m_pendingAnimation, std::string());
     const int index = m_player.findClip(wanted);
     if (index < 0) {
         emit modelFailed(QStringLiteral("no animation %1 in %2")
-                             .arg(QString::fromStdString(wanted), QString::fromStdString(m_modelRef->name)));
+                             .arg(QString::fromStdString(wanted),
+                                  QString::fromStdString(m_modelRef ? m_modelRef->name : std::string())));
         return;
     }
     selectAnimation(index);
     setPlaying(true);
+}
+
+Result<std::shared_ptr<const project::AnimationIndex>>
+AppContext::animationIndexFor(const std::shared_ptr<const project::Catalog>& catalog,
+                              const std::filesystem::path& cacheFile, const JobProgress& progress,
+                              const CancelToken& cancel)
+{
+    const std::lock_guard lock(m_animationIndexMutex);
+    if (m_animationIndexCatalog == catalog && m_animationIndex) {
+        return m_animationIndex;
+    }
+    Result<project::AnimationIndex> built = project::AnimationIndex::buildCached(
+        *catalog, m_packs, cacheFile,
+        [&progress](size_t done, size_t total, const std::string& current) {
+            progress(total != 0 ? static_cast<float>(done) / static_cast<float>(total) : 1.0f, current);
+        },
+        &cancel);
+    if (!built) {
+        return built.error();
+    }
+    m_animationIndex = std::make_shared<const project::AnimationIndex>(std::move(*built));
+    m_animationIndexCatalog = catalog;
+    return m_animationIndex;
 }
 
 void AppContext::adoptCatalog(std::shared_ptr<project::Catalog> catalog)

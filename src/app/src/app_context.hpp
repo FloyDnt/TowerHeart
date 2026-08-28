@@ -4,6 +4,7 @@
 
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
+#include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
@@ -99,6 +100,13 @@ public:
     /// the viewport copies into its draw items every frame.
     [[nodiscard]] const render::AnimationPlayer& player() const { return m_player; }
 
+    /// Match of every clip of the open model against its skeleton, aligned
+    /// with ModelScene::animations: the share of tracks that found a bone for
+    /// a shared clip, -1 for a clip the model names itself.
+    [[nodiscard]] const std::vector<float>& animationMatches() const { return m_animationMatch; }
+    /// Shared clips are still being matched and the timeline list may grow.
+    [[nodiscard]] bool matchingAnimations() const { return m_matchJob != 0; }
+
     /// Binds clip `index` of the open model to its skeleton and rewinds;
     /// -1 goes back to the rest pose.
     void selectAnimation(int index);
@@ -137,6 +145,10 @@ signals:
     void modelPartVisibilityChanged(int index, bool visible);
     void modelPartSelected(int index);
 
+    /// Shared clips matched to the skeleton were appended to the open model's
+    /// list; the panels showing that list rebuild it.
+    void sharedAnimationsAdded();
+
     /// The clip changed: index in ModelScene::animations, -1 for the rest pose.
     void animationSelected(int index);
     /// Play, pause, loop or speed changed.
@@ -165,15 +177,38 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the shared animation match job: the clips that fit the
+    /// skeleton, read and sorted by match, with the model they were matched
+    /// for so a result of a replaced model is dropped.
+    struct MatchSlot
+    {
+        std::shared_ptr<render::ModelScene> scene;
+        std::vector<std::shared_ptr<const geometry::Animation>> clips;
+        std::vector<float> share; // aligned with clips
+    };
+
     void onJobUpdated(quint64 id);
     void onJobFinished(quint64 id);
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
     void adoptModel(quint64 id);
 
+    /// Starts the background job that scores the skeleton of the open model
+    /// against the animation index and reads the clips that fit.
+    void matchSharedAnimations();
+    void adoptSharedAnimations(quint64 id);
+
     /// Chunk index of that catalog, built once and kept until the catalog is
     /// replaced. Called from worker threads, hence the lock.
     [[nodiscard]] std::shared_ptr<const project::ChunkIndex>
     chunkIndexFor(const std::shared_ptr<const project::Catalog>& catalog);
+
+    /// Animation index of that catalog, built (through its disk cache) once
+    /// and kept until the catalog is replaced. Called from worker threads;
+    /// its own lock, because a cold build reads every animation pack and would
+    /// hold the chunk index away from a model being opened meanwhile.
+    [[nodiscard]] Result<std::shared_ptr<const project::AnimationIndex>>
+    animationIndexFor(const std::shared_ptr<const project::Catalog>& catalog, const std::filesystem::path& cacheFile,
+                      const JobProgress& progress, const CancelToken& cancel);
 
     JobSystem m_jobs;
     JobRegistry m_jobRegistry;
@@ -191,12 +226,18 @@ private:
     std::optional<AssetRef> m_pendingModelRef;
     std::shared_ptr<ModelSlot> m_modelSlot;
     u64 m_modelJob = 0;
+    std::shared_ptr<MatchSlot> m_matchSlot;
+    u64 m_matchJob = 0;
+    std::vector<float> m_animationMatch;
     int m_selectedPart = -1;
     render::AnimationPlayer m_player;
     std::string m_pendingAnimation;
     std::mutex m_indexMutex;
     std::shared_ptr<const project::Catalog> m_indexCatalog;
     std::shared_ptr<const project::ChunkIndex> m_chunkIndex;
+    std::mutex m_animationIndexMutex;
+    std::shared_ptr<const project::Catalog> m_animationIndexCatalog;
+    std::shared_ptr<const project::AnimationIndex> m_animationIndex;
 };
 
 } // namespace th::app

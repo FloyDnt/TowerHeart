@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 
 #include <memory>
+#include <vector>
 
 namespace th::app {
 namespace {
@@ -38,10 +39,12 @@ TimelinePanel::TimelinePanel(AppContext& context, QWidget* parent) : QWidget(par
     m_placeholder->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
 
     m_clips = new QTreeWidget;
-    m_clips->setHeaderLabels({QStringLiteral("Animation"), QStringLiteral("Frames"), QStringLiteral("FPS")});
+    m_clips->setHeaderLabels(
+        {QStringLiteral("Animation"), QStringLiteral("Match"), QStringLiteral("Frames"), QStringLiteral("FPS")});
     m_clips->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_clips->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_clips->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_clips->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_clips->header()->setStretchLastSection(false);
     m_clips->setRootIsDecorated(false);
     m_clips->setAlternatingRowColors(true);
@@ -97,6 +100,7 @@ TimelinePanel::TimelinePanel(AppContext& context, QWidget* parent) : QWidget(par
     layout->addWidget(m_slider);
 
     connect(&m_context, &AppContext::modelOpened, this, [this](const QString&) { rebuild(); });
+    connect(&m_context, &AppContext::sharedAnimationsAdded, this, &TimelinePanel::rebuild);
     connect(&m_context, &AppContext::modelClosed, this, &TimelinePanel::rebuild);
     connect(&m_context, &AppContext::projectClosed, this, &TimelinePanel::rebuild);
     connect(&m_context, &AppContext::animationSelected, this, &TimelinePanel::onAnimationSelected);
@@ -128,20 +132,30 @@ void TimelinePanel::rebuild()
         empty = QStringLiteral("%1 has no skeleton to pose")
                     .arg(QString::fromStdString(model->model.name.empty() ? model->model.chunk : model->model.name));
     } else if (model->animations.empty()) {
-        empty = QStringLiteral("%1 names no animations")
-                    .arg(QString::fromStdString(model->model.name.empty() ? model->model.chunk : model->model.name));
+        const QString name = QString::fromStdString(model->model.name.empty() ? model->model.chunk : model->model.name);
+        empty = m_context.matchingAnimations()
+                    ? QStringLiteral("Matching shared animations for %1").arg(name)
+                    : QStringLiteral("%1 names no animations and no shared clip fits").arg(name);
     }
     m_placeholder->setText(empty);
     m_placeholder->setVisible(!empty.isEmpty());
     m_clips->setVisible(empty.isEmpty());
 
     if (empty.isEmpty()) {
-        for (const std::shared_ptr<const geometry::Animation>& clip : model->animations) {
+        const std::vector<float>& matches = m_context.animationMatches();
+        for (size_t i = 0; i < model->animations.size(); ++i) {
+            const std::shared_ptr<const geometry::Animation>& clip = model->animations[i];
+            // a clip the record names itself carries no share: the model binds
+            // it by right, not by how many track names fit
+            const float match = i < matches.size() ? matches[i] : -1.0f;
+            const QString matchText =
+                match < 0.0f ? QStringLiteral("own") : QStringLiteral("%1%").arg(qRound(match * 100.0f));
             auto* item = new QTreeWidgetItem(
-                m_clips, {QString::fromStdString(clip->name), QString::number(render::clipFrameCount(*clip)),
+                m_clips, {QString::fromStdString(clip->name), matchText, QString::number(render::clipFrameCount(*clip)),
                           QString::number(static_cast<double>(render::clipFps(*clip)), 'g', 4)});
             item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
             item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+            item->setTextAlignment(3, Qt::AlignRight | Qt::AlignVCenter);
             item->setToolTip(0, QStringLiteral("%1, %2 tracks, %3 ms")
                                     .arg(QString::fromStdString(clip->chunk))
                                     .arg(clip->tracks.size())
