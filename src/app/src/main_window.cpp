@@ -6,6 +6,7 @@
 #include "panels/content_tree.hpp"
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
+#include "panels/timeline_panel.hpp"
 #include "viewport_widget.hpp"
 
 #include <th/core/log.hpp>
@@ -46,7 +47,7 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
-    m_viewport = new ViewportWidget;
+    m_viewport = new ViewportWidget(m_context);
     setCentralWidget(m_viewport);
 
     buildMenus();
@@ -259,6 +260,7 @@ void MainWindow::buildDocks()
     m_inspector = new Inspector(m_context);
     m_console = new ConsolePanel;
     m_jobs = new JobsPanel(m_context);
+    m_timeline = new TimelinePanel(m_context);
 
     QDockWidget* content =
         makeDock(QStringLiteral("Content"), QStringLiteral("dockContent"), m_contentTree, Qt::LeftDockWidgetArea);
@@ -269,14 +271,20 @@ void MainWindow::buildDocks()
     QDockWidget* inspector =
         makeDock(QStringLiteral("Inspector"), QStringLiteral("dockInspector"), m_inspector, Qt::RightDockWidgetArea);
     QDockWidget* jobs = makeDock(QStringLiteral("Jobs"), QStringLiteral("dockJobs"), m_jobs, Qt::LeftDockWidgetArea);
+    QDockWidget* timeline =
+        makeDock(QStringLiteral("Timeline"), QStringLiteral("dockTimeline"), m_timeline, Qt::RightDockWidgetArea);
     tabifyDockWidget(assets, console);
     assets->raise();
     splitDockWidget(content, jobs, Qt::Vertical);
+    // under the Inspector: both belong to the open model and stay side by side
+    splitDockWidget(inspector, timeline, Qt::Vertical);
     resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
     resizeDocks({content, jobs}, {560, 200}, Qt::Vertical);
+    resizeDocks({inspector, timeline}, {480, 280}, Qt::Vertical);
     resizeDocks({assets}, {260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
+    connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
 }
 
 void MainWindow::buildStatusBar()

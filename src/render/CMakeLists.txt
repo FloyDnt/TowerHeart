@@ -30,6 +30,7 @@ th_add_library(th_render
         include/th/render/gpu_resources.hpp
         include/th/render/model_scene.hpp
         include/th/render/offscreen.hpp
+        include/th/render/playback.hpp
         include/th/render/scene.hpp
         include/th/render/renderer.hpp
         include/th/render/thumbnail.hpp
@@ -38,6 +39,7 @@ th_add_library(th_render
         src/gpu_resources.cpp
         src/model_scene.cpp
         src/offscreen.cpp
+        src/playback.cpp
         src/scene.cpp
         src/renderer.cpp
         src/thumbnail.cpp

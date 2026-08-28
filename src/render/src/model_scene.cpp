@@ -1,3 +1,4 @@
+#include <th/core/log.hpp>
 #include <th/image/loader.hpp>
 #include <th/render/gpu_resources.hpp>
 #include <th/render/model_scene.hpp>
@@ -10,6 +11,8 @@
 namespace th::render {
 
 namespace {
+
+constexpr const char* kLog = "model";
 
 /// Grows a box over the positions of a mesh in game space, deformed by the
 /// pose when the mesh carries a palette.
@@ -166,6 +169,16 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
         // no clip: every bone keeps its rest local matrix, which is the pose a
         // model opens in
         built.worlds = geometry::poseSkeleton(*skeleton, geometry::Animation{}, {}, 0);
+        built.animations.reserve(built.model.animations.size());
+        for (const std::string& animationChunk : built.model.animations) {
+            Result<geometry::Animation> clip = loader.loadAnimation(animationChunk);
+            if (!clip) {
+                // a clip of a shared animation pack the source does not reach
+                log::warning(kLog, "{}", clip.error().message);
+                continue;
+            }
+            built.animations.push_back(std::make_shared<const geometry::Animation>(std::move(*clip)));
+        }
     }
 
     glm::vec3 min(std::numeric_limits<float>::max());

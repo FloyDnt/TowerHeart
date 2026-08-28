@@ -16,9 +16,11 @@ class AssetBrowser;
 class Inspector;
 class ConsolePanel;
 class JobsPanel;
+class TimelinePanel;
 
 /// Editor style main window: viewport in the centre, dockable panels around
-/// it (Content, Jobs, Assets, Inspector, Console), menus, tool bar and status bar.
+/// it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool bar and
+/// status bar.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -47,6 +49,7 @@ private:
     Inspector* m_inspector = nullptr;
     ConsolePanel* m_console = nullptr;
     JobsPanel* m_jobs = nullptr;
+    TimelinePanel* m_timeline = nullptr;
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_stats = nullptr;

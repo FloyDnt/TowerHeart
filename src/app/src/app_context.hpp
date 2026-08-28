@@ -9,6 +9,7 @@
 #include <th/project/pack_cache.hpp>
 #include <th/project/project.hpp>
 #include <th/render/model_scene.hpp>
+#include <th/render/playback.hpp>
 
 #include <QObject>
 
@@ -94,6 +95,26 @@ public:
     void selectPart(int index);
     [[nodiscard]] int selectedPart() const { return m_selectedPart; }
 
+    /// Playback of the open model: the clip, the clock and the bone palettes
+    /// the viewport copies into its draw items every frame.
+    [[nodiscard]] const render::AnimationPlayer& player() const { return m_player; }
+
+    /// Binds clip `index` of the open model to its skeleton and rewinds;
+    /// -1 goes back to the rest pose.
+    void selectAnimation(int index);
+    void setPlaying(bool playing);
+    void setLooping(bool looping);
+    void setPlaybackSpeed(float speed);
+    void seekFrame(int frame);
+
+    /// Moves the clock by that much wall time. The frame timer lives in the
+    /// viewport, which owns the paint loop; this only turns time into a pose.
+    void advancePlayback(u64 dtUs);
+
+    /// Plays the clip of that name as soon as a model is open, the way
+    /// openModelWhenReady() waits for the catalog. Entry point of --play.
+    void playAnimationWhenOpened(const QString& name);
+
     /// Asset the user selected anywhere in the UI (browser, tree, viewport).
     /// Stored as a stable key, not a pointer into the catalog: a catalog
     /// rebuild reallocates its asset vector, so a raw pointer would dangle.
@@ -115,6 +136,13 @@ signals:
     void modelFailed(const QString& message);
     void modelPartVisibilityChanged(int index, bool visible);
     void modelPartSelected(int index);
+
+    /// The clip changed: index in ModelScene::animations, -1 for the rest pose.
+    void animationSelected(int index);
+    /// Play, pause, loop or speed changed.
+    void playbackChanged();
+    /// The clock moved and the palettes hold a new pose.
+    void playbackTimeChanged();
 
     /// Emitted on the UI thread, whichever thread reported the change.
     void jobStarted(quint64 id);
@@ -164,6 +192,8 @@ private:
     std::shared_ptr<ModelSlot> m_modelSlot;
     u64 m_modelJob = 0;
     int m_selectedPart = -1;
+    render::AnimationPlayer m_player;
+    std::string m_pendingAnimation;
     std::mutex m_indexMutex;
     std::shared_ptr<const project::Catalog> m_indexCatalog;
     std::shared_ptr<const project::ChunkIndex> m_chunkIndex;

@@ -1,21 +1,45 @@
 #include "viewport_widget.hpp"
 
+#include "app_context.hpp"
+
 #include <th/core/log.hpp>
 
 #include <QMouseEvent>
 #include <QOpenGLContext>
+#include <QTimer>
 #include <QWheelEvent>
 
-namespace th::app {
+#include <algorithm>
 
-ViewportWidget::ViewportWidget(QWidget* parent) : QOpenGLWidget(parent)
+namespace th::app {
+namespace {
+
+/// Frame timer interval: the clock is read from the wall, so this only sets
+/// how often the pose is resampled, not how fast a clip runs.
+constexpr int kFrameIntervalMs = 16;
+
+/// How often the painted frame rate is reported.
+constexpr qint64 kRateWindowMs = 500;
+
+} // namespace
+
+ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWidget(parent), m_context(context)
 {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+
+    m_frameTimer = new QTimer(this);
+    m_frameTimer->setInterval(kFrameIntervalMs);
+    connect(m_frameTimer, &QTimer::timeout, this, &ViewportWidget::onFrameTick);
+
+    connect(&m_context, &AppContext::playbackTimeChanged, this, &ViewportWidget::applyPose);
+    connect(&m_context, &AppContext::animationSelected, this, [this](int) { applyPose(); });
+    connect(&m_context, &AppContext::playbackChanged, this, &ViewportWidget::syncFrameTimer);
 }
 
 ViewportWidget::~ViewportWidget()
 {
+    m_frameTimer->stop();
     makeCurrent();
     m_scene.clear();
     m_model.reset();
@@ -60,6 +84,53 @@ void ViewportWidget::uploadModel()
     if (Status status = render::uploadModelScene(*m_model, m_scene); !status) {
         log::error("viewport", "{}", status.error().message);
     }
+    copyPose(); // a model uploaded while a clip is running goes up in its pose
+}
+
+void ViewportWidget::applyPose()
+{
+    copyPose();
+    update();
+}
+
+void ViewportWidget::copyPose()
+{
+    if (!m_model) {
+        return;
+    }
+    const render::AnimationPlayer& player = m_context.player();
+    for (size_t i = 0; i < m_model->parts.size(); ++i) {
+        const render::ModelPart& part = m_model->parts[i];
+        if (part.item < 0 || part.item >= static_cast<int>(m_scene.items.size())) {
+            continue;
+        }
+        const std::vector<glm::mat4>& palette = player.palette(i);
+        if (!palette.empty()) {
+            m_scene.items[static_cast<size_t>(part.item)].skinMatrices = palette;
+        }
+    }
+}
+
+void ViewportWidget::syncFrameTimer()
+{
+    if (m_context.player().playing()) {
+        if (!m_frameTimer->isActive()) {
+            m_frameClock.start();
+            m_frameTimer->start();
+        }
+        return;
+    }
+    m_frameTimer->stop();
+    m_paintedFrames = 0;
+    emit frameRateChanged(0.0);
+}
+
+void ViewportWidget::onFrameTick()
+{
+    const qint64 elapsedNs = m_frameClock.isValid() ? m_frameClock.nsecsElapsed() : 0;
+    m_frameClock.restart();
+    const u64 dtUs = std::min(static_cast<u64>(std::max<qint64>(elapsedNs, 0) / 1000), kMaxFrameStepUs);
+    m_context.advancePlayback(dtUs);
 }
 
 void ViewportWidget::syncParts(int selectedPart)
@@ -107,6 +178,22 @@ void ViewportWidget::paintGL()
         m_renderer.render(m_scene, m_camera, w, h);
     }
     emit statsChanged(m_renderer.stats().drawCalls, m_renderer.stats().triangles);
+
+    if (!m_frameTimer->isActive()) {
+        // a viewport that only repaints on a mouse move has no frame rate to
+        // report; the panel shows a dash until a clip runs
+        m_paintedFrames = 0;
+        m_rateClock.invalidate();
+        return;
+    }
+    ++m_paintedFrames;
+    if (!m_rateClock.isValid()) {
+        m_rateClock.start();
+    } else if (const qint64 window = m_rateClock.elapsed(); window >= kRateWindowMs) {
+        emit frameRateChanged(static_cast<double>(m_paintedFrames) * 1000.0 / static_cast<double>(window));
+        m_paintedFrames = 0;
+        m_rateClock.restart();
+    }
 }
 
 void ViewportWidget::frameScene()

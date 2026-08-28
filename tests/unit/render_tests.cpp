@@ -14,6 +14,7 @@
 #include <th/project/installation_packs.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/offscreen.hpp>
+#include <th/render/playback.hpp>
 #include <th/render/renderer.hpp>
 #include <th/render/thumbnail.hpp>
 
@@ -1983,4 +1984,139 @@ TEST_CASE("five models of the game reach the screen through the shared builder",
         std::replace(file.begin(), file.end(), ' ', '_');
         CHECK(writeTga(renderDumpDir() / file, kSize, kSize, *pixels));
     }
+}
+
+TEST_CASE("the Beetle plays its Run clip through the shared builder", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const ContentRoot content(root);
+    REQUIRE(content.valid());
+    const Result<project::Catalog> catalog = project::Catalog::build(content);
+    REQUIRE(catalog);
+    const project::ChunkIndex index = project::ChunkIndex::build(*catalog);
+    project::PackCache packs;
+    const project::InstallationPacks source(index, packs);
+
+    const project::AssetEntry* entry = nullptr;
+    for (const project::AssetEntry* candidate : catalog->byKind(AssetKind::Model)) {
+        if (candidate->name == "Green_Beetle" && file::toUtf8(candidate->file.filename()) == "Character Beetle.prp") {
+            entry = candidate;
+            break;
+        }
+    }
+    REQUIRE(entry != nullptr);
+    const Result<std::shared_ptr<const container::Pack>> pack = packs.open(entry->file);
+    REQUIRE(pack);
+    Result<render::ModelScene> loaded = render::loadModelScene(**pack, entry->chunk, &source);
+    REQUIRE(loaded);
+    auto built = std::make_shared<render::ModelScene>(std::move(*loaded));
+
+    render::Scene scene;
+    scene.showGrid = false;
+    REQUIRE(render::uploadModelScene(*built, scene));
+
+    // the clips reach the panel through the scene the viewport already holds
+    REQUIRE_FALSE(built->animations.empty());
+    render::AnimationPlayer player;
+    player.setModel(built);
+    const int runIndex = player.findClip("Run");
+    REQUIRE(runIndex >= 0);
+    player.selectClip(runIndex);
+    const geometry::Animation* run = player.current();
+    REQUIRE(run != nullptr);
+    INFO("Run: " << player.frameCount() << " frames at " << player.fps() << " fps, " << player.boundTracks() << " of "
+                 << player.trackCount() << " tracks on bones");
+    // the record stores 15.0001, not a round 15
+    CHECK(std::abs(player.fps() - 15.0f) < 0.001f);
+    CHECK(player.frameCount() > 1);
+    CHECK(player.boundTracks() > 0);
+
+    render::Camera camera;
+    camera.frame(built->boundsMin, built->boundsMax);
+    constexpr u32 kSize = 512;
+    const size_t total = static_cast<size_t>(kSize) * kSize;
+
+    // what the viewport does on every frame: the palettes of the pose go onto
+    // the items that were uploaded from the same parts
+    const auto applyPose = [&]() {
+        for (size_t i = 0; i < built->parts.size(); ++i) {
+            const render::ModelPart& part = built->parts[i];
+            const std::vector<glm::mat4>& palette = player.palette(i);
+            if (part.item >= 0 && !palette.empty()) {
+                scene.items[static_cast<size_t>(part.item)].skinMatrices = palette;
+            }
+        }
+    };
+    const auto renderScene = [&](const render::Scene& drawn) {
+        Result<Bytes> pixels = gl.renderer().renderToImage(drawn, camera, kSize, kSize, 0);
+        REQUIRE(pixels);
+        REQUIRE(pixels->size() == total * 4);
+        return std::move(*pixels);
+    };
+
+    player.seek(0);
+    CHECK(player.frame() == 0);
+    applyPose();
+    const Bytes first = renderScene(scene);
+
+    // the time the golden reference of the CPU skinning was taken at, frame 5
+    // of the clip on its own rate
+    player.seek(333333);
+    CHECK(player.timeUs() == 333333);
+    CHECK(player.frame() == 5);
+    applyPose();
+    const Bytes fifth = renderScene(scene);
+
+    CHECK(writeTga(renderDumpDir() / "beetle_run_frame0.tga", kSize, kSize, first));
+    CHECK(writeTga(renderDumpDir() / "beetle_run_frame5.tga", kSize, kSize, fifth));
+
+    const size_t covered = nonBackground(fifth, scene.background);
+    INFO("covered pixels: " << covered << " of " << total);
+    CHECK(covered > total / 50);
+
+    const FrameDiff moved = compareFrames(first, fifth, 6);
+    INFO("frame 0 against frame 5: " << moved.over << " differing pixels of " << moved.total);
+    CHECK(moved.over > moved.total / 100);
+
+    // the pose of the player is the pose of the reference: the CPU skinning of
+    // the same time covers the same share of the frame. Both go up unlit,
+    // since the reference deforms positions and leaves the normals at rest.
+    const geometry::Skeleton* skeleton = built->skeleton();
+    REQUIRE(skeleton != nullptr);
+    const std::vector<Mat4> worlds = geometry::poseSkeleton(*skeleton, *run, geometry::bind(*run, *skeleton), 333333);
+    render::Scene reference;
+    reference.showGrid = false;
+    for (const render::ModelPart& part : built->parts) {
+        if (part.item < 0) {
+            continue;
+        }
+        render::DrawItem item = scene.items[static_cast<size_t>(part.item)];
+        item.material.unlit = true;
+        if (!part.skinMatrices.empty()) {
+            const std::vector<Vec3> positions = geometry::skinVertices(*part.mesh, *skeleton, worlds);
+            item.mesh = std::make_shared<render::GpuMesh>();
+            REQUIRE(item.mesh->upload(staticCopy(*part.mesh, positions)));
+            item.skinMatrices.clear();
+            item.transform = glm::mat4(1.0f);
+        }
+        reference.items.push_back(std::move(item));
+    }
+    for (render::DrawItem& item : scene.items) {
+        item.material.unlit = true;
+    }
+    const size_t gpuCovered = nonBackground(renderScene(scene), scene.background);
+    const size_t cpuCovered = nonBackground(renderScene(reference), reference.background);
+    INFO("covered pixels: " << gpuCovered << " on the GPU, " << cpuCovered << " on the CPU reference");
+    REQUIRE(cpuCovered > 0);
+    CHECK(gpuCovered * 10 > cpuCovered * 9);
+    CHECK(gpuCovered * 10 < cpuCovered * 11);
 }

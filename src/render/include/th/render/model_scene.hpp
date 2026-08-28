@@ -55,6 +55,10 @@ struct ModelScene
     std::vector<Mat4> worlds;
     /// One entry per mesh slot of the record, in record order.
     std::vector<ModelPart> parts;
+    /// Clips the model names, read in record order; empty without a skeleton,
+    /// which is the only thing a clip could pose. A chunk no reachable pack
+    /// holds is left out of the list.
+    std::vector<std::shared_ptr<const geometry::Animation>> animations;
     /// Box over the positions that are drawn, deformed by the rest pose. Not
     /// the box of the record: that one bounds the model with room to spare and
     /// leaves a framed model small in its frame.
@@ -69,12 +73,12 @@ struct ModelScene
     [[nodiscard]] size_t textureCount() const;
 };
 
-/// Reads the model record `chunk` of `pack` with its meshes, materials and
-/// diffuse maps, poses the skeleton in its rest pose and prepares the palette
-/// of every skinned part. `source` resolves what other packs hold and may be
-/// null; a slot that stays unresolved becomes a part with a note instead of
-/// an error. Fails when the record is not a model, or when no part of it can
-/// be drawn.
+/// Reads the model record `chunk` of `pack` with its meshes, materials,
+/// diffuse maps and clips, poses the skeleton in its rest pose and prepares
+/// the palette of every skinned part. `source` resolves what other packs hold
+/// and may be null; a slot that stays unresolved becomes a part with a note
+/// instead of an error. Fails when the record is not a model, or when no part
+/// of it can be drawn.
 [[nodiscard]] Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string& chunk,
                                                 const geometry::PackSource* source);
 

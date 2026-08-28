@@ -34,6 +34,8 @@ th_add_executable(th_app
         panels/console_panel.cpp
         panels/jobs_panel.hpp
         panels/jobs_panel.cpp
+        panels/timeline_panel.hpp
+        panels/timeline_panel.cpp
         resources/app.qrc
     DEPS th::project th::render th::map Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )

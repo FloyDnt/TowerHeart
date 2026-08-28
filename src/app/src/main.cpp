@@ -50,12 +50,16 @@ int main(int argc, char** argv)
     th::log::info("app", "user data directory: {}", th::file::toUtf8(th::file::userDataDir()));
 
     // TowerHeart.exe <project.thproj> skips the launcher; --open "<file>|<chunk>"
-    // shows that asset as soon as the catalog can resolve the key
+    // shows that asset as soon as the catalog can resolve the key, and --play
+    // "<name>" starts one of its animations as soon as it is open
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
+    QString playName;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
             openKey = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--play")) {
+            playName = arguments.at(i + 1);
         }
     }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
@@ -64,6 +68,9 @@ int main(int argc, char** argv)
         if (project) {
             openMainWindow(*project);
             if (!openKey.isEmpty()) {
+                if (!playName.isEmpty()) {
+                    context.playAnimationWhenOpened(playName);
+                }
                 context.openModelWhenReady(th::AssetRef::fromString(openKey.toStdString()));
             }
             return app.exec();

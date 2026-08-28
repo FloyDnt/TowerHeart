@@ -8,6 +8,7 @@
 #include <QMetaObject>
 #include <QString>
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <utility>
@@ -189,7 +190,7 @@ void AppContext::openModel(const AssetRef& ref)
                                 if (cancel.cancelled()) {
                                     return Status(Error(kCancelledMessage));
                                 }
-                                progress(0.5f, "reading meshes, materials and textures");
+                                progress(0.5f, "reading meshes, materials, textures and clips");
                                 // built per job, so the packs it opens fall back to the cache and
                                 // its eviction as soon as the model is read
                                 const project::InstallationPacks source(*index, m_packs);
@@ -219,13 +220,83 @@ void AppContext::closeModel()
     m_modelJob = 0;
     m_modelSlot.reset();
     m_pendingModelRef.reset();
+    m_pendingAnimation.clear();
     m_selectedPart = -1;
     if (!m_modelScene) {
         return;
     }
+    m_player.setModel(nullptr);
     m_modelScene.reset();
     m_modelRef.reset();
     emit modelClosed();
+    emit playbackChanged(); // the frame timer of the viewport stops with it
+}
+
+void AppContext::selectAnimation(int index)
+{
+    if (m_player.selectedClip() == index) {
+        return;
+    }
+    m_player.selectClip(index);
+    emit animationSelected(m_player.selectedClip());
+    emit playbackChanged();
+    emit playbackTimeChanged();
+}
+
+void AppContext::setPlaying(bool playing)
+{
+    if (m_player.playing() == playing) {
+        return;
+    }
+    const u64 before = m_player.timeUs();
+    m_player.setPlaying(playing);
+    emit playbackChanged();
+    if (m_player.timeUs() != before) {
+        // pressing play at the end of a clip that does not loop rewinds it
+        emit playbackTimeChanged();
+    }
+}
+
+void AppContext::setLooping(bool looping)
+{
+    if (m_player.looping() == looping) {
+        return;
+    }
+    m_player.setLooping(looping);
+    emit playbackChanged();
+}
+
+void AppContext::setPlaybackSpeed(float speed)
+{
+    if (m_player.speed() == speed) {
+        return;
+    }
+    m_player.setSpeed(speed);
+    emit playbackChanged();
+}
+
+void AppContext::seekFrame(int frame)
+{
+    if (m_player.seekFrame(static_cast<u32>(std::max(frame, 0)))) {
+        emit playbackTimeChanged();
+    }
+}
+
+void AppContext::advancePlayback(u64 dtUs)
+{
+    const bool wasPlaying = m_player.playing();
+    if (m_player.advance(dtUs)) {
+        emit playbackTimeChanged();
+    }
+    if (m_player.playing() != wasPlaying) {
+        // the end of a clip that does not loop stops the clock by itself
+        emit playbackChanged();
+    }
+}
+
+void AppContext::playAnimationWhenOpened(const QString& name)
+{
+    m_pendingAnimation = name.toStdString();
 }
 
 void AppContext::setPartVisible(int index, bool visible)
@@ -321,7 +392,23 @@ void AppContext::adoptModel(quint64 id)
     m_modelScene = slot->scene;
     m_modelRef = slot->ref;
     m_selectedPart = -1;
+    m_player.setModel(m_modelScene);
     emit modelOpened(QString::fromStdString(m_modelRef->name));
+    emit playbackChanged();
+
+    if (m_pendingAnimation.empty()) {
+        return;
+    }
+    // the panels have rebuilt their lists by now, so the clip lands on a row
+    const std::string wanted = std::exchange(m_pendingAnimation, std::string());
+    const int index = m_player.findClip(wanted);
+    if (index < 0) {
+        emit modelFailed(QStringLiteral("no animation %1 in %2")
+                             .arg(QString::fromStdString(wanted), QString::fromStdString(m_modelRef->name)));
+        return;
+    }
+    selectAnimation(index);
+    setPlaying(true);
 }
 
 void AppContext::adoptCatalog(std::shared_ptr<project::Catalog> catalog)
