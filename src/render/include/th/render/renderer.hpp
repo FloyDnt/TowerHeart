@@ -52,7 +52,7 @@ struct RenderSettings
     /// whatever framebuffer is bound, the cheapest path and the one offscreen
     /// callers (thumbnails, picking) always take. A positive count is only
     /// consumed by renderResolved().
-    int msaaSamples = 0;
+    int msaaSamples = 4;
 };
 
 /// Forward renderer for the viewport and for offscreen thumbnails. One

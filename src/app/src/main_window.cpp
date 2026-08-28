@@ -162,10 +162,11 @@ void MainWindow::buildMenus()
             m_viewport->update();
         });
     };
-    addMsaaOption(QStringLiteral("&Off"), 0, true);
-    addMsaaOption(QStringLiteral("&2x"), 2, false);
-    addMsaaOption(QStringLiteral("&4x"), 4, false);
-    addMsaaOption(QStringLiteral("&8x"), 8, false);
+    const int msaaDefault = m_viewport->renderer().settings().msaaSamples;
+    addMsaaOption(QStringLiteral("&Off"), 0, msaaDefault == 0);
+    addMsaaOption(QStringLiteral("&2x"), 2, msaaDefault == 2);
+    addMsaaOption(QStringLiteral("&4x"), 4, msaaDefault == 4);
+    addMsaaOption(QStringLiteral("&8x"), 8, msaaDefault == 8);
 
     QMenu* backgroundMenu = view->addMenu(QStringLiteral("&Background"));
     const auto setBackground = [this](const glm::vec4& color) {

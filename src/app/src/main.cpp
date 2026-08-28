@@ -23,7 +23,8 @@ int main(int argc, char** argv)
     format.setProfile(QSurfaceFormat::CoreProfile);
     format.setDepthBufferSize(24);
     format.setStencilBufferSize(8);
-    format.setSamples(4);
+    // no samples here: a multisampled widget framebuffer cannot be the target
+    // of the renderer's MSAA resolve blit; the resolve target supplies the AA
     QSurfaceFormat::setDefaultFormat(format);
 
     QApplication app(argc, argv);
