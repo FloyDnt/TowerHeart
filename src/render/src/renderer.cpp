@@ -45,6 +45,8 @@ public:
         glGetIntegerv(GL_FRONT_FACE, &m_frontFace);
         glGetIntegerv(GL_BLEND_SRC_RGB, &m_blendSrc);
         glGetIntegerv(GL_BLEND_DST_RGB, &m_blendDst);
+        glGetFloatv(GL_DEPTH_CLEAR_VALUE, &m_depthClear);
+        glGetBooleanv(GL_COLOR_WRITEMASK, m_colorMask);
         glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &m_uniformBuffer);
         glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, 0, &m_uniformBufferBase);
         glGetInteger64i_v(GL_UNIFORM_BUFFER_START, 0, &m_uniformBufferStart);
@@ -54,6 +56,7 @@ public:
         glGetBooleanv(GL_DEPTH_WRITEMASK, &m_depthWrite);
         m_blend = glIsEnabled(GL_BLEND) == GL_TRUE;
         m_cull = glIsEnabled(GL_CULL_FACE) == GL_TRUE;
+        m_scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
     }
 
     ~StateGuard()
@@ -71,6 +74,8 @@ public:
         glActiveTexture(static_cast<GLenum>(m_activeTexture));
         glDepthFunc(static_cast<GLenum>(m_depthFunc));
         glDepthMask(m_depthWrite);
+        glClearDepth(static_cast<GLdouble>(m_depthClear));
+        glColorMask(m_colorMask[0], m_colorMask[1], m_colorMask[2], m_colorMask[3]);
         glCullFace(static_cast<GLenum>(m_cullMode));
         glFrontFace(static_cast<GLenum>(m_frontFace));
         glBlendFunc(static_cast<GLenum>(m_blendSrc), static_cast<GLenum>(m_blendDst));
@@ -86,6 +91,7 @@ public:
         setEnabled(GL_DEPTH_TEST, m_depthTest);
         setEnabled(GL_BLEND, m_blend);
         setEnabled(GL_CULL_FACE, m_cull);
+        setEnabled(GL_SCISSOR_TEST, m_scissor);
     }
 
     StateGuard(const StateGuard&) = delete;
@@ -118,11 +124,28 @@ private:
     GLint m_uniformBufferBase = 0;
     GLint64 m_uniformBufferStart = 0;
     GLint64 m_uniformBufferSize = 0;
+    GLfloat m_depthClear = 1.0f;
     GLboolean m_depthWrite = GL_TRUE;
+    GLboolean m_colorMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
     bool m_depthTest = false;
     bool m_blend = false;
     bool m_cull = false;
+    bool m_scissor = false;
 };
+
+/// The masks and the clip of the host decide what a clear reaches, and a host
+/// is free to leave them anywhere: a widget hands the context back with depth
+/// writes off after it has composited. A depth clear that inherits that is a
+/// no-op, and a colour or depth attachment created for the new size then keeps
+/// whatever the driver had in that memory, which rejects every fragment of the
+/// pass. StateGuard hands all of it back to the host.
+void takeWriteState()
+{
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glClearDepth(1.0);
+}
 
 } // namespace
 
@@ -238,6 +261,7 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     }
     const StateGuard guard;
     m_stats = {};
+    takeWriteState();
     glViewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
     glClearColor(scene.background.r, scene.background.g, scene.background.b, scene.background.a);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -287,7 +311,14 @@ void Renderer::renderResolved(const Scene& scene, const Camera& camera, u32 widt
     }
     m_resolveTarget.bind();
     render(scene, camera, width, height);
+    // render() has handed the clip of the host back by now, and a blit obeys
+    // the scissor of its destination just like a draw would
+    const bool scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
+    glDisable(GL_SCISSOR_TEST);
     m_resolveTarget.blitTo(static_cast<unsigned>(previousFbo));
+    if (scissor) {
+        glEnable(GL_SCISSOR_TEST);
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
     glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
@@ -464,6 +495,7 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
         }
     }
     m_pickTarget.bind();
+    takeWriteState();
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);

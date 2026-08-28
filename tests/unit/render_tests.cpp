@@ -995,6 +995,123 @@ TEST_CASE("renderResolved at zero samples matches a direct render byte for byte"
     CHECK(identical);
 }
 
+TEST_CASE("a pass clears its own depth under a host that masks the writes", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const render::Scene scene; // the default scene shows only the grid
+    const render::Camera camera;
+    constexpr u32 kSize = 128;
+    constexpr size_t kTotal = static_cast<size_t>(kSize) * kSize;
+
+    // a host is free to hand the context over with its own masks and clip in
+    // place: a widget leaves depth writes off after it has composited
+    const auto frameUnderHost = [&](bool maskColourAndClip) {
+        render::RenderTarget target;
+        REQUIRE(target.create(kSize, kSize, 0));
+        target.bind();
+        // what a freshly created attachment may hold, said out loud: the near
+        // plane everywhere, which rejects the whole scene under GL_LEQUAL
+        glDepthMask(GL_TRUE);
+        glClearDepth(0.0);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glDepthMask(GL_FALSE);
+        if (maskColourAndClip) {
+            glColorMask(GL_FALSE, GL_TRUE, GL_TRUE, GL_FALSE);
+            glScissor(3, 5, 7, 9);
+            glEnable(GL_SCISSOR_TEST);
+        }
+        gl.renderer().render(scene, camera, kSize, kSize);
+        return target.readPixels();
+    };
+
+    const Bytes depthOnly = frameUnderHost(false);
+    const size_t depthOnlyCovered = nonBackground(depthOnly, scene.background);
+    INFO("pixels away from the background: " << depthOnlyCovered << " of " << kTotal);
+    CHECK(depthOnlyCovered > 0);          // the grid passed the depth test, so the clear ran
+    CHECK(depthOnlyCovered < kTotal / 2); // over a frame the clear reached everywhere
+
+    const Bytes masked = frameUnderHost(true);
+    // the pass borrowed the write state of the host, it did not keep it
+    GLboolean depthWrite = GL_TRUE;
+    GLboolean colourMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+    GLfloat depthClear = 1.0f;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWrite);
+    glGetBooleanv(GL_COLOR_WRITEMASK, colourMask);
+    glGetFloatv(GL_DEPTH_CLEAR_VALUE, &depthClear);
+    const bool scissorBack = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
+
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearDepth(1.0);
+    glDepthMask(GL_TRUE);
+
+    CHECK(depthWrite == GL_FALSE);
+    CHECK(colourMask[0] == GL_FALSE);
+    CHECK(colourMask[3] == GL_FALSE);
+    CHECK(depthClear == 0.0f);
+    CHECK(scissorBack);
+
+    // a colour mask or a scissor rectangle of the host must not reach the frame
+    REQUIRE(masked.size() == depthOnly.size());
+    const bool identical = std::memcmp(masked.data(), depthOnly.data(), masked.size()) == 0;
+    CHECK(identical);
+}
+
+TEST_CASE("renderResolved fills the destination again after a change of size", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const render::Scene scene; // the default scene shows only the grid
+    const render::Camera camera;
+
+    // the state a host hands the context over in: a Qt widget leaves depth
+    // writes off after compositing, and a colour mask or a scissor rectangle
+    // of the host is just as much outside the control of the renderer
+    glDepthMask(GL_FALSE);
+    glColorMask(GL_FALSE, GL_TRUE, GL_TRUE, GL_FALSE);
+    glScissor(3, 5, 7, 9);
+    glEnable(GL_SCISSOR_TEST);
+
+    // the destination is thrown away and made again for every size, the way
+    // the framebuffer of a host widget is recreated when its window is resized
+    const auto frameAt = [&](u32 width, u32 height) {
+        render::RenderTarget dest;
+        REQUIRE(dest.create(width, height, 0));
+        dest.bind();
+        gl.renderer().renderResolved(scene, camera, width, height, 4);
+        return dest.readPixels();
+    };
+
+    const Bytes first = frameAt(96, 64);
+    const Bytes second = frameAt(160, 112);
+    const Bytes again = frameAt(160, 112);
+
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+
+    // a depth attachment the renderer never cleared keeps whatever the driver
+    // left in it, and the grid is then rejected everywhere
+    const size_t firstCover = nonBackground(first, scene.background);
+    const size_t secondCover = nonBackground(second, scene.background);
+    INFO("grid pixels: " << firstCover << " at the first size, " << secondCover << " after the resize");
+    CHECK(firstCover > 0);
+    CHECK(secondCover > 0);
+
+    const bool identical =
+        second.size() == again.size() && std::memcmp(second.data(), again.data(), second.size()) == 0;
+    CHECK(identical);
+}
+
 namespace {
 
 std::filesystem::path gameRoot()
