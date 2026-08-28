@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QTimer>
+#include <QToolTip>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -20,6 +21,27 @@ constexpr int kFrameIntervalMs = 16;
 
 /// How often the painted frame rate is reported.
 constexpr qint64 kRateWindowMs = 500;
+
+/// Overlay colours. Warm bones read against the cool default background and
+/// against the diffuse maps of the game, which are mostly earth and stone; the
+/// box of the record stays green so the two never blend into one drawing.
+const glm::vec4 kBoneColor(1.0f, 0.45f, 0.15f, 1.0f);
+const glm::vec4 kJointColor(1.0f, 0.78f, 0.35f, 1.0f);
+const glm::vec4 kBoundsColor(0.25f, 0.9f, 0.45f, 1.0f);
+
+/// Arm of a joint cross as a share of the model box diagonal, so a beetle and
+/// a statue get crosses of the same apparent size in a framed viewport.
+constexpr float kJointSize = 0.012f;
+
+/// How near the cursor a joint has to project for its bone to be named.
+constexpr float kBoneHoverRadius = 8.0f;
+
+/// Longest side of a box, the size the grid step follows.
+float longestSide(const glm::vec3& min, const glm::vec3& max)
+{
+    const glm::vec3 span = max - min;
+    return std::max({span.x, span.y, span.z});
+}
 
 } // namespace
 
@@ -78,6 +100,7 @@ void ViewportWidget::uploadModel()
 {
     m_modelPending = false;
     m_scene.items.clear(); // the GPU objects of the model before go here
+    rebuildOverlays();
     if (!m_model) {
         return;
     }
@@ -90,6 +113,9 @@ void ViewportWidget::uploadModel()
 void ViewportWidget::applyPose()
 {
     copyPose();
+    if (m_skeletonOverlay == SkeletonOverlay::Current) {
+        refreshSkeleton(); // the bones follow the palettes they were sampled with
+    }
     update();
 }
 
@@ -109,6 +135,104 @@ void ViewportWidget::copyPose()
             m_scene.items[static_cast<size_t>(part.item)].skinMatrices = palette;
         }
     }
+}
+
+void ViewportWidget::setSkeletonOverlay(SkeletonOverlay mode)
+{
+    if (m_skeletonOverlay == mode) {
+        return;
+    }
+    m_skeletonOverlay = mode;
+    rebuildOverlays();
+    update();
+}
+
+void ViewportWidget::setBoundsOverlay(bool on)
+{
+    if (m_boundsOverlay == on) {
+        return;
+    }
+    m_boundsOverlay = on;
+    rebuildOverlays();
+    update();
+}
+
+void ViewportWidget::rebuildOverlays()
+{
+    m_scene.lines.clear();
+    m_skeletonLine = -1;
+    if (!m_model) {
+        m_scene.gridSize = render::kGridCellsPerSide * render::gridStep(0.0f);
+        return;
+    }
+    // the grid keeps its line count, so the step it is drawn with also sets
+    // how far it reaches
+    m_scene.gridSize =
+        render::kGridCellsPerSide * render::gridStep(longestSide(m_model->boundsMin, m_model->boundsMax));
+    if (m_skeletonOverlay != SkeletonOverlay::Off && m_model->skeleton() != nullptr) {
+        m_skeletonLine = static_cast<int>(m_scene.lines.size());
+        m_scene.lines.emplace_back();
+        refreshSkeleton();
+    }
+    if (m_boundsOverlay) {
+        // the box of the record never moves with the pose, so it is built once
+        m_scene.lines.push_back(render::makeObb(m_model->model.bounds, kBoundsColor));
+    }
+}
+
+void ViewportWidget::refreshSkeleton()
+{
+    if (m_skeletonLine < 0 || !m_model) {
+        return;
+    }
+    const geometry::Skeleton* skeleton = m_model->skeleton();
+    if (skeleton == nullptr) {
+        return;
+    }
+    const float arm = glm::length(m_model->boundsMax - m_model->boundsMin) * kJointSize;
+    m_scene.lines[static_cast<size_t>(m_skeletonLine)] =
+        render::makeSkeleton(*skeleton, overlayWorlds(), arm, kBoneColor, kJointColor);
+}
+
+const std::vector<Mat4>& ViewportWidget::overlayWorlds() const
+{
+    // the player holds the rest pose too, but only once it has been given the
+    // model; the record's own rest pose is always there
+    const std::vector<Mat4>& posed = m_context.player().worlds();
+    if (m_skeletonOverlay == SkeletonOverlay::Current && !posed.empty()) {
+        return posed;
+    }
+    return m_model->worlds;
+}
+
+void ViewportWidget::showBoneName(const QPointF& local, const QPoint& global)
+{
+    const auto forget = [this]() {
+        if (m_hoverBone >= 0) {
+            QToolTip::hideText();
+            m_hoverBone = -1;
+        }
+    };
+    const geometry::Skeleton* skeleton = m_model ? m_model->skeleton() : nullptr;
+    // the names follow the drawn overlay: a tip over bones nobody can see
+    // would name joints the viewport is not showing
+    if (skeleton == nullptr || m_skeletonOverlay == SkeletonOverlay::Off || width() <= 0 || height() <= 0) {
+        forget();
+        return;
+    }
+    // the joints are projected here rather than picked on the GPU: a line has
+    // no silhouette to read an id out of, and a pose is a few hundred points
+    const auto size = glm::vec2(static_cast<float>(width()), static_cast<float>(height()));
+    const glm::mat4 viewProj = m_camera.projection(size.x / size.y) * m_camera.view();
+    const int bone = render::nearestJoint(overlayWorlds(), viewProj,
+                                          glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), size,
+                                          kBoneHoverRadius);
+    if (bone < 0 || static_cast<size_t>(bone) >= skeleton->bones.size()) {
+        forget();
+        return;
+    }
+    m_hoverBone = bone;
+    QToolTip::showText(global, QString::fromStdString(skeleton->bones[static_cast<size_t>(bone)].name), this);
 }
 
 void ViewportWidget::syncFrameTimer()
@@ -227,6 +351,7 @@ void ViewportWidget::mousePressEvent(QMouseEvent* event)
 void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 {
     if (m_buttons == Qt::NoButton) {
+        showBoneName(event->position(), event->globalPosition().toPoint());
         return;
     }
     const QPoint delta = event->pos() - m_lastMouse;

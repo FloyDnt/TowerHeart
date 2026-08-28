@@ -88,6 +88,22 @@ struct Scene
 /// Builds the reference grid on the XZ plane (Y up) centred at the origin.
 [[nodiscard]] LineBatch makeGrid(float extent, float step, const glm::vec4& color, const glm::vec4& axisColor);
 
+/// Cells the reference grid of a Scene lays to each side of the origin: the
+/// renderer spaces its lines by a tenth of Scene::gridSize, so the extent and
+/// the step of that grid are one number.
+inline constexpr float kGridCellsPerSide = 10.0f;
+
+/// Cells gridStep() fits across the model it is chosen for.
+inline constexpr float kGridCellsAcrossModel = 4.0f;
+
+/// Step of the reference grid under a model spanning `span` game units on its
+/// longest axis: the coarsest of one unit, a half and a tenth that still lays
+/// kGridCellsAcrossModel cells across it. Whole unit squares say nothing under
+/// a model narrower than one, and a tenth of a unit under a large one draws a
+/// grid ten times smaller than the model, which reads as a plain floor tile.
+/// A model without a size keeps the default step of one.
+[[nodiscard]] float gridStep(float span);
+
 /// Wire box helper.
 [[nodiscard]] LineBatch makeBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color);
 
@@ -102,5 +118,15 @@ struct Scene
 /// without depth test: bones sit inside their mesh and would never show.
 [[nodiscard]] LineBatch makeSkeleton(const geometry::Skeleton& skeleton, const std::vector<Mat4>& worlds,
                                      float jointSize, const glm::vec4& boneColor, const glm::vec4& jointColor);
+
+/// Bone of a pose whose joint lands nearest to `point` on the screen, or -1
+/// when none of them falls within `radius` of it. `viewProj` and `viewport`
+/// (width and height in the pixels `point` is given in) turn a world position
+/// into window coordinates, y downwards the way a widget reports the cursor;
+/// a joint behind the camera is left out and a tie goes to the lower bone.
+/// The scan is linear over the pose, a hundred or two of matrices, which is
+/// what a mouse move can afford.
+[[nodiscard]] int nearestJoint(const std::vector<Mat4>& worlds, const glm::mat4& viewProj, const glm::vec2& point,
+                               const glm::vec2& viewport, float radius);
 
 } // namespace th::render

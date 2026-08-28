@@ -4,6 +4,7 @@
 
 #include <QMainWindow>
 
+class QAction;
 class QProgressBar;
 class QLabel;
 
@@ -30,6 +31,13 @@ public:
 
     void openProject(const project::ProjectFile& project);
 
+    /// Switches viewer overlays on from a comma separated list, the way the
+    /// --overlays switch spells them: "skeleton" (the pose that is playing),
+    /// "rest" (the rest pose), "bounds", "grid", and "no-skeleton" / "no-grid"
+    /// for the other way. An unknown name is reported and left out; the menu
+    /// follows the list either way.
+    void applyOverlays(const QString& names);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -53,6 +61,13 @@ private:
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_stats = nullptr;
+    // overlay switches of the View menu, kept so --overlays moves the same
+    // checkmarks the user would
+    QAction* m_skeletonOff = nullptr;
+    QAction* m_skeletonRest = nullptr;
+    QAction* m_skeletonCurrent = nullptr;
+    QAction* m_bounds = nullptr;
+    QAction* m_grid = nullptr;
     QByteArray m_defaultState;
 };
 

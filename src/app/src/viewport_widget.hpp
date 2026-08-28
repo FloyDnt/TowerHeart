@@ -8,8 +8,10 @@
 #include <QElapsedTimer>
 #include <QOpenGLWidget>
 #include <QPoint>
+#include <QPointF>
 
 #include <memory>
+#include <vector>
 
 class QTimer;
 
@@ -31,6 +33,15 @@ public:
     /// window that was dragged or hidden resumes instead of jumping ahead.
     static constexpr u64 kMaxFrameStepUs = 100000;
 
+    /// Skeleton overlay: nothing, the rest pose the skeleton stores, or the
+    /// pose the player holds, which follows the clip while it runs.
+    enum class SkeletonOverlay
+    {
+        Off,
+        Rest,
+        Current
+    };
+
     [[nodiscard]] render::Scene& scene() { return m_scene; }
     [[nodiscard]] render::Camera& camera() { return m_camera; }
     [[nodiscard]] render::Renderer& renderer() { return m_renderer; }
@@ -44,6 +55,14 @@ public:
     /// Copies the visibility of the parts and the highlighted one onto the
     /// items the model was uploaded into.
     void syncParts(int selectedPart);
+
+    /// Overlays of the viewer. They are line batches beside the draw items, so
+    /// the pick pass, which draws items alone, never answers with one of them.
+    void setSkeletonOverlay(SkeletonOverlay mode);
+    [[nodiscard]] SkeletonOverlay skeletonOverlay() const { return m_skeletonOverlay; }
+    /// The oriented box the model record carries.
+    void setBoundsOverlay(bool on);
+    [[nodiscard]] bool boundsOverlay() const { return m_boundsOverlay; }
 
     void frameScene();
 
@@ -77,6 +96,14 @@ private:
     /// not keep the process busy.
     void syncFrameTimer();
     void onFrameTick();
+    /// Rebuilds both overlay batches and the grid step from the open model.
+    void rebuildOverlays();
+    /// The skeleton batch alone, for the frames of a running clip.
+    void refreshSkeleton();
+    /// The pose the overlay draws and the bone names are read off.
+    [[nodiscard]] const std::vector<Mat4>& overlayWorlds() const;
+    /// Names the joint under the cursor, or takes the tip down.
+    void showBoneName(const QPointF& local, const QPoint& global);
 
     AppContext& m_context;
     render::Renderer m_renderer;
@@ -91,6 +118,13 @@ private:
     QElapsedTimer m_frameClock;
     QElapsedTimer m_rateClock;
     unsigned m_paintedFrames = 0;
+    SkeletonOverlay m_skeletonOverlay = SkeletonOverlay::Off;
+    bool m_boundsOverlay = false;
+    /// Place of the skeleton batch in Scene::lines, -1 while there is none;
+    /// a playback frame rewrites that one entry.
+    int m_skeletonLine = -1;
+    /// Bone the tool tip is showing, -1 when none is.
+    int m_hoverBone = -1;
 };
 
 } // namespace th::app

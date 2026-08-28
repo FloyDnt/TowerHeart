@@ -124,6 +124,28 @@ void MainWindow::openProject(const project::ProjectFile& project)
     m_context.openProject(project);
 }
 
+void MainWindow::applyOverlays(const QString& names)
+{
+    for (const QString& raw : names.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QString name = raw.trimmed().toLower();
+        if (name == QLatin1String("skeleton")) {
+            m_skeletonCurrent->setChecked(true);
+        } else if (name == QLatin1String("rest")) {
+            m_skeletonRest->setChecked(true);
+        } else if (name == QLatin1String("no-skeleton")) {
+            m_skeletonOff->setChecked(true);
+        } else if (name == QLatin1String("bounds")) {
+            m_bounds->setChecked(true);
+        } else if (name == QLatin1String("grid")) {
+            m_grid->setChecked(true);
+        } else if (name == QLatin1String("no-grid")) {
+            m_grid->setChecked(false);
+        } else {
+            log::warning("app", "unknown overlay: {}", name.toStdString());
+        }
+    }
+}
+
 void MainWindow::buildMenus()
 {
     QMenu* file = menuBar()->addMenu(QStringLiteral("&File"));
@@ -142,13 +164,41 @@ void MainWindow::buildMenus()
     QAction* frame = view->addAction(QStringLiteral("&Frame scene"));
     frame->setShortcut(QKeySequence(Qt::Key_F));
     connect(frame, &QAction::triggered, this, [this]() { m_viewport->frameScene(); });
+
+    view->addSection(QStringLiteral("Overlays"));
+    QMenu* skeletonMenu = view->addMenu(QStringLiteral("S&keleton"));
+    auto* skeletonGroup = new QActionGroup(this);
+    const auto addSkeletonMode = [this, skeletonMenu, skeletonGroup](const QString& label,
+                                                                     ViewportWidget::SkeletonOverlay mode) {
+        QAction* action = skeletonMenu->addAction(label);
+        action->setCheckable(true);
+        action->setChecked(mode == m_viewport->skeletonOverlay());
+        skeletonGroup->addAction(action);
+        connect(action, &QAction::toggled, this, [this, mode](bool on) {
+            if (on) {
+                m_viewport->setSkeletonOverlay(mode);
+            }
+        });
+        return action;
+    };
+    m_skeletonOff = addSkeletonMode(QStringLiteral("&Off"), ViewportWidget::SkeletonOverlay::Off);
+    m_skeletonRest = addSkeletonMode(QStringLiteral("&Rest pose"), ViewportWidget::SkeletonOverlay::Rest);
+    m_skeletonCurrent = addSkeletonMode(QStringLiteral("&Current pose"), ViewportWidget::SkeletonOverlay::Current);
+
+    m_bounds = view->addAction(QStringLiteral("&Bounds"));
+    m_bounds->setCheckable(true);
+    m_bounds->setToolTip(QStringLiteral("The oriented box the model record carries"));
+    connect(m_bounds, &QAction::toggled, this, [this](bool on) { m_viewport->setBoundsOverlay(on); });
+
     QAction* grid = view->addAction(QStringLiteral("Show &grid"));
     grid->setCheckable(true);
     grid->setChecked(true);
+    grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
     connect(grid, &QAction::toggled, this, [this](bool on) {
         m_viewport->scene().showGrid = on;
         m_viewport->update();
     });
+    m_grid = grid;
 
     view->addSeparator();
     QAction* wireframe = view->addAction(QStringLiteral("&Wireframe"));

@@ -1165,6 +1165,88 @@ TEST_CASE("renderResolved fills the destination again after a change of size", "
 
 namespace {
 
+/// A world matrix that carries a translation alone, the row layout the files
+/// and poseSkeleton use.
+Mat4 jointAt(const glm::vec3& position)
+{
+    Mat4 matrix;
+    matrix.at(3, 0) = position.x;
+    matrix.at(3, 1) = position.y;
+    matrix.at(3, 2) = position.z;
+    return matrix;
+}
+
+} // namespace
+
+TEST_CASE("the grid step follows the size of the model", "[render]")
+{
+    // the coarsest of the three that still lays four cells across the model
+    CHECK(render::gridStep(40.0f) == 1.0f);
+    CHECK(render::gridStep(4.0f) == 1.0f);
+    CHECK(render::gridStep(3.9f) == 0.5f);
+    CHECK(render::gridStep(2.0f) == 0.5f);
+    CHECK(render::gridStep(1.9f) == 0.1f);
+    CHECK(render::gridStep(0.2f) == 0.1f);
+    // a model with no size keeps the grid an empty viewport draws
+    CHECK(render::gridStep(0.0f) == 1.0f);
+    CHECK(render::gridStep(-1.0f) == 1.0f);
+
+    // the step also sets the extent, so the grid keeps its line count and a
+    // tenth of a unit never turns into a filled plane
+    for (const float span : {40.0f, 3.0f, 0.5f}) {
+        const float step = render::gridStep(span);
+        const render::LineBatch grid =
+            render::makeGrid(step * render::kGridCellsPerSide, step, glm::vec4(0.5f), glm::vec4(1.0f));
+        INFO("span " << span << ", step " << step);
+        CHECK(grid.points.size() == 84); // 21 lines each way, two points each
+        CHECK(grid.colors.size() == grid.points.size());
+    }
+}
+
+TEST_CASE("the joint nearest the cursor is the one a name is read off", "[render]")
+{
+    constexpr u32 kSize = 512;
+    const glm::vec2 viewport(static_cast<float>(kSize), static_cast<float>(kSize));
+    render::Camera camera;
+    camera.frame(glm::vec3(-1.0f, 0.0f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+    const glm::mat4 viewProj = camera.projection(1.0f) * camera.view();
+
+    const glm::vec3 stack[] = {glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 2.0f, 0.0f)};
+    std::vector<Mat4> worlds;
+    for (const glm::vec3& position : stack) {
+        worlds.push_back(jointAt(position));
+    }
+
+    CHECK(render::nearestJoint({}, viewProj, glm::vec2(0.0f), viewport, 8.0f) == -1);
+    for (size_t i = 0; i < worlds.size(); ++i) {
+        const glm::ivec2 screen = projectToScreen(viewProj, stack[i], kSize, kSize);
+        const glm::vec2 point(static_cast<float>(screen.x), static_cast<float>(screen.y));
+        INFO("joint " << i << " at " << screen.x << ", " << screen.y);
+        CHECK(render::nearestJoint(worlds, viewProj, point, viewport, 8.0f) == static_cast<int>(i));
+        // a few pixels beside it is still that joint, thirty is none at all
+        CHECK(render::nearestJoint(worlds, viewProj, point + glm::vec2(3.0f, 0.0f), viewport, 8.0f) ==
+              static_cast<int>(i));
+        CHECK(render::nearestJoint(worlds, viewProj, point + glm::vec2(30.0f, 0.0f), viewport, 8.0f) == -1);
+    }
+
+    // two joints on the same spot: the lower bone wins, so the tip does not
+    // flicker between them while the cursor stands still
+    const std::vector<Mat4> doubled = {worlds[1], worlds[1]};
+    const glm::ivec2 middle = projectToScreen(viewProj, stack[1], kSize, kSize);
+    CHECK(render::nearestJoint(doubled, viewProj, glm::vec2(static_cast<float>(middle.x), static_cast<float>(middle.y)),
+                               viewport, 8.0f) == 0);
+
+    // a joint behind the camera projects onto the frame with a negative w and
+    // is left out however near the cursor its mirror image lands
+    const std::vector<Mat4> behind = {jointAt(camera.position() - camera.forward() * 5.0f)};
+    for (int x = 0; x < static_cast<int>(kSize); x += 64) {
+        CHECK(render::nearestJoint(behind, viewProj, glm::vec2(static_cast<float>(x), viewport.y * 0.5f), viewport,
+                                   1000.0f) == -1);
+    }
+}
+
+namespace {
+
 std::filesystem::path gameRoot()
 {
     const char* env = std::getenv("TH_GAME_ROOT");
@@ -1960,6 +2042,14 @@ TEST_CASE("five models of the game reach the screen through the shared builder",
             CHECK(scene.items[static_cast<size_t>(part.item)].pickId == static_cast<u32>(i + 1));
         }
 
+        // the floor the viewer puts under this model: the step is the coarsest
+        // that still lays kGridCellsAcrossModel cells across it
+        const glm::vec3 span = built->boundsMax - built->boundsMin;
+        const float longest = std::max({span.x, span.y, span.z});
+        const float step = render::gridStep(longest);
+        INFO("box " << span.x << " x " << span.y << " x " << span.z << ", grid step " << step);
+        CHECK(longest / step >= render::kGridCellsAcrossModel);
+
         render::Camera camera;
         camera.frame(built->boundsMin, built->boundsMax);
         const Result<Bytes> pixels = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
@@ -2086,6 +2176,49 @@ TEST_CASE("the Beetle plays its Run clip through the shared builder", "[render][
     const FrameDiff moved = compareFrames(first, fifth, 6);
     INFO("frame 0 against frame 5: " << moved.over << " differing pixels of " << moved.total);
     CHECK(moved.over > moved.total / 100);
+
+    // the overlays of the viewer over the same frame: the skeleton in the pose
+    // the player holds and the oriented box of the record, both line batches
+    // beside the items rather than items of their own
+    const geometry::Skeleton* posedSkeleton = built->skeleton();
+    REQUIRE(posedSkeleton != nullptr);
+    REQUIRE_FALSE(player.worlds().empty());
+    const glm::vec3 modelSpan = built->boundsMax - built->boundsMin;
+    const float longest = std::max({modelSpan.x, modelSpan.y, modelSpan.z});
+    INFO("model box " << modelSpan.x << " x " << modelSpan.y << " x " << modelSpan.z << ", grid step "
+                      << render::gridStep(longest));
+    render::Scene overlaid = scene;
+    overlaid.lines.push_back(render::makeSkeleton(*posedSkeleton, player.worlds(), glm::length(modelSpan) * 0.012f,
+                                                  glm::vec4(1.0f, 0.45f, 0.15f, 1.0f),
+                                                  glm::vec4(1.0f, 0.78f, 0.35f, 1.0f)));
+    overlaid.lines.push_back(render::makeObb(built->model.bounds, glm::vec4(0.25f, 0.9f, 0.45f, 1.0f)));
+    const Bytes overlayFrame = renderScene(overlaid);
+    CHECK(writeTga(renderDumpDir() / "beetle_run_frame5_overlays.tga", kSize, kSize, overlayFrame));
+
+    const size_t overlayCovered = nonBackground(overlayFrame, overlaid.background);
+    const FrameDiff drawn = compareFrames(fifth, overlayFrame, 6);
+    INFO("covered pixels: " << covered << " plain, " << overlayCovered << " with the overlays; " << drawn.over
+                            << " changed");
+    CHECK(overlayCovered > covered); // the box reaches past the beetle
+    CHECK(drawn.over > 0);
+
+    // a line the overlays put on empty background answers nothing: the pick
+    // pass draws items alone, so a batch can never take an id
+    std::optional<glm::ivec2> onLine;
+    for (u32 y = 0; y < kSize && !onLine.has_value(); ++y) {
+        for (u32 x = 0; x < kSize && !onLine.has_value(); ++x) {
+            const int px = static_cast<int>(x);
+            const int py = static_cast<int>(y);
+            if (isBackground(fifth, kSize, px, py, scene.background) &&
+                !isBackground(overlayFrame, kSize, px, py, scene.background)) {
+                onLine = glm::ivec2(px, py);
+            }
+        }
+    }
+    REQUIRE(onLine.has_value());
+    INFO("an overlay line over the background at " << onLine->x << ", " << onLine->y);
+    CHECK(gl.renderer().pick(overlaid, camera, kSize, kSize, static_cast<u32>(onLine->x),
+                             static_cast<u32>(onLine->y)) == 0);
 
     // the pose of the player is the pose of the reference: the CPU skinning of
     // the same time covers the same share of the frame. Both go up unlit,

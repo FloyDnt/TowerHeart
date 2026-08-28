@@ -92,6 +92,18 @@ LineBatch makeGrid(float extent, float step, const glm::vec4& color, const glm::
     return batch;
 }
 
+float gridStep(float span)
+{
+    if (!(span > 0.0f)) {
+        return 1.0f;
+    }
+    const float wanted = span / kGridCellsAcrossModel;
+    if (wanted >= 1.0f) {
+        return 1.0f;
+    }
+    return wanted >= 0.5f ? 0.5f : 0.1f;
+}
+
 LineBatch makeBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color)
 {
     LineBatch batch;
@@ -155,6 +167,30 @@ LineBatch makeSkeleton(const geometry::Skeleton& skeleton, const std::vector<Mat
         }
     }
     return batch;
+}
+
+int nearestJoint(const std::vector<Mat4>& worlds, const glm::mat4& viewProj, const glm::vec2& point,
+                 const glm::vec2& viewport, float radius)
+{
+    if (viewport.x <= 0.0f || viewport.y <= 0.0f || radius <= 0.0f) {
+        return -1;
+    }
+    int best = -1;
+    float bestDistance = radius * radius;
+    for (size_t i = 0; i < worlds.size(); ++i) {
+        const glm::vec4 clip = viewProj * glm::vec4(worlds[i].at(3, 0), worlds[i].at(3, 1), worlds[i].at(3, 2), 1.0f);
+        if (clip.w <= 0.0f) {
+            continue;
+        }
+        const glm::vec2 screen((clip.x / clip.w * 0.5f + 0.5f) * viewport.x,
+                               (0.5f - clip.y / clip.w * 0.5f) * viewport.y);
+        const glm::vec2 offset = screen - point;
+        if (const float distance = glm::dot(offset, offset); distance < bestDistance) {
+            bestDistance = distance;
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
 }
 
 } // namespace th::render
