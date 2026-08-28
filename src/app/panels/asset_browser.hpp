@@ -5,9 +5,12 @@
 #include <th/project/catalog.hpp>
 
 #include <QAbstractTableModel>
+#include <QPixmap>
 #include <QWidget>
 
 #include <filesystem>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 class QLineEdit;
@@ -19,12 +22,14 @@ namespace th::app {
 
 class AppContext;
 
-/// Table model over a filtered view of the catalog.
+/// Table model over a filtered view of the catalog. Model rows carry a
+/// rendered thumbnail, asked for while the row paints and filled in when the
+/// provider reports it ready.
 class AssetModel : public QAbstractTableModel
 {
     Q_OBJECT
 public:
-    explicit AssetModel(QObject* parent = nullptr);
+    explicit AssetModel(AppContext& context, QObject* parent = nullptr);
 
     void setEntries(std::vector<const project::AssetEntry*> entries);
     [[nodiscard]] const project::AssetEntry* at(int row) const;
@@ -35,7 +40,16 @@ public:
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
 
 private:
+    void onThumbnailReady(const QString& key);
+
+    AppContext& m_context;
     std::vector<const project::AssetEntry*> m_entries;
+    /// Keeps every row the same width of icon, so the names line up whatever
+    /// the kind of the asset is.
+    QPixmap m_blank;
+    /// Rows waiting for a thumbnail, by asset key. Filled while painting, so
+    /// mutable; dropped whenever the row set changes.
+    mutable std::unordered_map<std::string, int> m_pending;
 };
 
 /// Bottom "Assets" panel: searchable list of everything in the catalog,

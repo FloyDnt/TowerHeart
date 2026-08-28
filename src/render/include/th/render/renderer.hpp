@@ -9,6 +9,12 @@
 #include <functional>
 #include <string>
 
+#ifndef NDEBUG
+#include <chrono>
+#include <filesystem>
+#include <vector>
+#endif
+
 namespace th::render {
 
 /// Function that resolves OpenGL entry points (wglGetProcAddress, Qt's
@@ -20,6 +26,33 @@ struct RenderStats
     u32 drawCalls = 0;
     u32 triangles = 0;
     u32 lines = 0;
+};
+
+/// What the main pass shades a fragment with. Unlit and Normals both skip
+/// lighting; Normals also skips the texture and shows the (possibly skinned)
+/// world space normal as a colour instead.
+enum class ViewMode
+{
+    Lit,
+    Unlit,
+    Normals
+};
+
+/// Display switches a viewport offers that are not part of the scene itself:
+/// they live on the Renderer, last only for the session, and are never saved
+/// to a project. Scene::background stays where it always has, next to the
+/// other display state (selection colour and width) it already carried.
+struct RenderSettings
+{
+    /// Only the main pass draws in wireframe; picking, the outline pass and
+    /// the line overlays are unaffected.
+    bool wireframe = false;
+    ViewMode viewMode = ViewMode::Lit;
+    /// 0 disables the internal MSAA target: render() then draws straight into
+    /// whatever framebuffer is bound, the cheapest path and the one offscreen
+    /// callers (thumbnails, picking) always take. A positive count is only
+    /// consumed by renderResolved().
+    int msaaSamples = 4;
 };
 
 /// Forward renderer for the viewport and for offscreen thumbnails. One
@@ -37,8 +70,20 @@ public:
     void shutdown();
     [[nodiscard]] bool ready() const { return m_ready; }
 
+    [[nodiscard]] RenderSettings& settings() { return m_settings; }
+    [[nodiscard]] const RenderSettings& settings() const { return m_settings; }
+
     /// Renders the scene into the currently bound framebuffer.
     void render(const Scene& scene, const Camera& camera, u32 width, u32 height);
+
+    /// Renders into an internal target of the given sample count (recreated
+    /// when the size or the count changes) and blits the result into the
+    /// framebuffer that is bound when this is called. This is the MSAA path
+    /// for the viewport, which cannot get multisampling from QOpenGLWidget's
+    /// own framebuffer; `samples == 0` still goes through the internal target
+    /// and the blit, which is what the byte-for-byte regression against
+    /// render() below exercises.
+    void renderResolved(const Scene& scene, const Camera& camera, u32 width, u32 height, int samples);
 
     /// Renders the pick ids of `scene` and returns the id under (x, y)
     /// (window coordinates, top-left origin); 0 when nothing is hit.
@@ -52,21 +97,65 @@ public:
     [[nodiscard]] const std::string& gpuName() const { return m_gpuName; }
     [[nodiscard]] const std::string& glVersion() const { return m_glVersion; }
 
+    /// Debug builds only: rebuilds any built-in program whose shaders/*.vert or
+    /// *.frag changed on disk since the last check (throttled to a couple of
+    /// times a second internally, so it is safe to call once per redraw). A
+    /// compile error is logged and the program already running keeps going.
+    /// Release builds embed every shader at build time and this call is a
+    /// no-op.
+    void reloadChangedShaders();
+
 private:
-    void drawItems(const Scene& scene, const Camera& camera, const glm::mat4& viewProj, bool pickPass);
+#ifndef NDEBUG
+    /// One built-in program tracked for hot reload, with the file mtimes seen
+    /// at its last successful (re)build.
+    struct ReloadEntry
+    {
+        ShaderProgram* program;
+        std::filesystem::path vertexPath;
+        std::filesystem::path fragmentPath;
+        std::filesystem::file_time_type vertexMtime{};
+        std::filesystem::file_time_type fragmentMtime{};
+        const char* name;
+    };
+
+    void watchForReload(ShaderProgram& program, const char* vertexFile, const char* fragmentFile, const char* name);
+#endif
+
+    /// What a walk over the scene items draws: the shaded image, the pick ids,
+    /// or the grown silhouette that borders selected items.
+    enum class Pass
+    {
+        Main,
+        Pick,
+        Outline
+    };
+
+    /// `outline` is the silhouette growth in clip space units, used by the
+    /// outline pass alone; the other passes pass zero and draw unchanged.
+    void drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline);
     void drawLines(const Scene& scene, const glm::mat4& viewProj);
 
     bool m_ready = false;
     ShaderProgram m_meshShader;
     ShaderProgram m_lineShader;
     ShaderProgram m_pickShader;
-    GpuTexture m_whiteTexture;
+    ShaderProgram m_outlineShader;
+    GpuTexture m_neutralTexture;
     unsigned m_lineVao = 0;
     unsigned m_lineVbo = 0;
+    unsigned m_boneUbo = 0;
     RenderTarget m_pickTarget;
+    RenderTarget m_resolveTarget; // renderResolved()'s internal MSAA-or-not target
+    int m_resolveSamples = -1;    // forces a rebuild on the first call
+    RenderSettings m_settings;
     RenderStats m_stats;
     std::string m_gpuName;
     std::string m_glVersion;
+#ifndef NDEBUG
+    std::vector<ReloadEntry> m_reloadEntries;
+    std::chrono::steady_clock::time_point m_lastReloadCheck{};
+#endif
 };
 
 } // namespace th::render

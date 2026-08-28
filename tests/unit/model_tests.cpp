@@ -4,6 +4,7 @@
 #include <th/core/content_root.hpp>
 #include <th/geometry/loader.hpp>
 
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
@@ -241,6 +242,7 @@ TEST_CASE("every model of the installation parses", "[geometry][game]")
     size_t otherPack = 0;      // references this pack cannot resolve
     size_t pairs = 0;          // references resolved inside the same pack
     size_t paletteMatches = 0; // palette size == number of inverse bind matrices
+    size_t maxPalette = 0;     // the largest bone palette of any slot
     size_t rigidPairs = 0;     // one palette entry, no matrices: the mesh hangs off one bone
     size_t skinSpacePairs = 0; // of those, the ones the loader moves into skin space
     size_t skinSpaceMeshes = 0;
@@ -270,6 +272,7 @@ TEST_CASE("every model of the installation parses", "[geometry][game]")
             slots += model.meshes.size();
 
             for (const geometry::ModelMesh& slot : model.meshes) {
+                maxPalette = std::max(maxPalette, slot.skinIds.size());
                 if (!slot.mesh) {
                     (slot.chunk.empty() ? nameless : otherPack) += 1;
                     continue;
@@ -308,6 +311,10 @@ TEST_CASE("every model of the installation parses", "[geometry][game]")
     // and no matrices at all, which is a mesh rigidly tied to one bone
     CHECK(paletteMatches == 24997);
     CHECK(rigidPairs == 658);
+
+    // the largest palette of the game; the renderer holds 128 entries, so no
+    // mesh ever needs splitting
+    CHECK(maxPalette == 59);
 
     // most of those single bone meshes are stored the way skinned ones are
     CHECK(skinSpacePairs == 520);

@@ -43,6 +43,10 @@ struct ProjectFile
     /// whoever writes the cache, so opening a project never touches the disk.
     [[nodiscard]] std::filesystem::path catalogCacheFile() const { return cacheDir / "catalog.bin"; }
 
+    /// Where the rendered asset thumbnails of this project are kept, one file
+    /// per asset. Created by whoever writes the first thumbnail.
+    [[nodiscard]] std::filesystem::path thumbnailCacheDir() const { return cacheDir / "thumbs"; }
+
 private:
     /// Document as last loaded (or empty for a freshly created project), so
     /// save() keeps keys this version does not know about at the root and

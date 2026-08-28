@@ -15,14 +15,21 @@
 // GLuint values stored as unsigned so the headers stay free of GL includes.
 namespace th::render {
 
-struct GpuVertex
-{
-    glm::vec3 position;
-    glm::vec3 normal;
-    glm::vec2 uv;
-    glm::uvec4 bones; // indices into the skin matrices (0 when unused)
-    glm::vec4 weights;
-};
+/// Attribute locations the built-in shaders declare. A mesh binds the elements
+/// of its own declaration to these, so a mesh without an element simply leaves
+/// the attribute disabled and the shader falls back to a constant.
+namespace attribute {
+inline constexpr unsigned kPosition = 0;
+inline constexpr unsigned kNormal = 1;
+inline constexpr unsigned kTexCoord = 2;
+inline constexpr unsigned kBoneIndices = 3;
+inline constexpr unsigned kBoneWeights = 4;
+} // namespace attribute
+
+/// Bone palette entries a draw can carry, the size of the uBones array of the
+/// shaders. The largest palette of the game holds 59 entries, so no mesh needs
+/// splitting; a larger one is refused with an error instead of being distorted.
+inline constexpr u32 kMaxPalette = 128;
 
 class GpuMesh
 {
@@ -34,14 +41,21 @@ public:
     GpuMesh(const GpuMesh&) = delete;
     GpuMesh& operator=(const GpuMesh&) = delete;
 
-    /// Uploads a triangle list. `indices` may be empty for non-indexed data.
-    [[nodiscard]] Status upload(const std::vector<GpuVertex>& vertices, const std::vector<u32>& indices);
+    /// Uploads the mesh as one interleaved buffer laid out by its own vertex
+    /// declaration, plus the triangle list in file order. Positions stay in the
+    /// space the file stores them in; bringing them into game space is the job
+    /// of the draw transform (spaceToGame) or, for skinned draws, of the bone
+    /// palette.
+    [[nodiscard]] Status upload(const geometry::Mesh& mesh);
     void destroy();
 
     [[nodiscard]] bool valid() const { return m_vao != 0; }
     [[nodiscard]] unsigned vao() const { return m_vao; }
     [[nodiscard]] u32 indexCount() const { return m_indexCount; }
     [[nodiscard]] u32 vertexCount() const { return m_vertexCount; }
+    /// The declaration carries bone index and weight columns, so a draw with a
+    /// palette can deform the mesh per vertex.
+    [[nodiscard]] bool skinned() const { return m_skinned; }
 
 private:
     unsigned m_vao = 0;
@@ -49,6 +63,7 @@ private:
     unsigned m_ibo = 0;
     u32 m_indexCount = 0;
     u32 m_vertexCount = 0;
+    bool m_skinned = false;
 };
 
 class GpuTexture
@@ -61,7 +76,9 @@ public:
     GpuTexture(const GpuTexture&) = delete;
     GpuTexture& operator=(const GpuTexture&) = delete;
 
-    /// Uploads every mip level; block compressed formats stay compressed.
+    /// Uploads every mip level of the first face. Block compressed levels go up
+    /// compressed; `srgb` picks the sRGB internal format, which is what colour
+    /// maps want and what normal or mask maps must not have.
     [[nodiscard]] Status upload(const image::Image& image, bool srgb = false);
     /// Solid colour 1x1 texture (fallback for missing maps).
     [[nodiscard]] Status uploadSolid(u8 r, u8 g, u8 b, u8 a = 255);
@@ -71,11 +88,13 @@ public:
     [[nodiscard]] unsigned id() const { return m_id; }
     [[nodiscard]] u32 width() const { return m_width; }
     [[nodiscard]] u32 height() const { return m_height; }
+    [[nodiscard]] u32 levels() const { return m_levels; }
 
 private:
     unsigned m_id = 0;
     u32 m_width = 0;
     u32 m_height = 0;
+    u32 m_levels = 0;
 };
 
 class ShaderProgram
@@ -101,7 +120,6 @@ public:
     void set(const char* name, const glm::vec4& value) const;
     void set(const char* name, float value) const;
     void set(const char* name, int value) const;
-    void setMatrices(const char* name, const std::vector<glm::mat4>& values) const;
 
 private:
     unsigned m_id = 0;
@@ -109,6 +127,8 @@ private:
 
 /// Colour + depth render target used for offscreen rendering (thumbnails,
 /// picking buffers) and for the viewport itself when it needs MSAA resolve.
+/// Single sampled targets render into a colour texture; multisampled ones
+/// use renderbuffers and resolve on read.
 class RenderTarget
 {
 public:
@@ -127,22 +147,34 @@ public:
     /// Reads the colour attachment as RGBA8, top row first.
     [[nodiscard]] Bytes readPixels() const;
 
+    /// Resolves (if multisampled) and blits the colour attachment into
+    /// `destFramebuffer`, sized to this target. Leaves GL_DRAW_FRAMEBUFFER
+    /// bound to the destination and GL_READ_FRAMEBUFFER bound to this target;
+    /// the caller restores whatever binding it wants afterwards.
+    void blitTo(unsigned destFramebuffer) const;
+
     [[nodiscard]] bool valid() const { return m_fbo != 0; }
     [[nodiscard]] u32 width() const { return m_width; }
     [[nodiscard]] u32 height() const { return m_height; }
+    /// Colour texture of a single sampled target; 0 when multisampled.
+    [[nodiscard]] unsigned colorTexture() const { return m_colorTexture; }
 
 private:
     unsigned m_fbo = 0;
     unsigned m_color = 0;
+    unsigned m_colorTexture = 0;
     unsigned m_depth = 0;
     u32 m_width = 0;
     u32 m_height = 0;
     int m_samples = 0;
 };
 
-/// Converts a parsed mesh into GPU vertices in game space (skinned meshes
-/// are rotated out of their storage space, triangles are flipped to CCW).
-[[nodiscard]] std::vector<GpuVertex> toGpuVertices(const geometry::Mesh& mesh);
-[[nodiscard]] std::vector<u32> toGpuIndices(const geometry::Mesh& mesh);
+/// Rotation that carries the storage space of a mesh into game space (Y up,
+/// +Z forward): identity for game space data, (x, y, z) -> (x, -z, y) for the
+/// skin space of skinned meshes and of meshes tied to a single bone.
+[[nodiscard]] glm::mat4 spaceToGame(geometry::Space space);
+
+/// Axis aligned box of an oriented box, corners included.
+void obbBounds(const geometry::Obb& box, glm::vec3& outMin, glm::vec3& outMax);
 
 } // namespace th::render

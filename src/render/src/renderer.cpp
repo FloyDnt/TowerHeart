@@ -1,4 +1,4 @@
-#include "shaders.hpp"
+#include "shaders_embedded.hpp"
 
 #include <th/core/log.hpp>
 #include <th/render/renderer.hpp>
@@ -7,6 +7,10 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+
+#ifndef NDEBUG
+#include <th/core/file.hpp>
+#endif
 
 namespace th::render {
 
@@ -19,6 +23,129 @@ struct LineVertex
     glm::vec3 position;
     glm::vec4 color;
 };
+
+/// Saves the pieces of pipeline state a pass touches and puts them back, so the
+/// host that owns the context (the viewport widget, a thumbnail job) finds it
+/// exactly as it left it.
+class StateGuard
+{
+public:
+    StateGuard()
+    {
+        glGetIntegerv(GL_VIEWPORT, m_viewport);
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, m_clearColor);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &m_program);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &m_vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &m_arrayBuffer);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &m_activeTexture);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &m_texture);
+        glGetIntegerv(GL_POLYGON_MODE, m_polygonMode);
+        glGetIntegerv(GL_DEPTH_FUNC, &m_depthFunc);
+        glGetIntegerv(GL_CULL_FACE_MODE, &m_cullMode);
+        glGetIntegerv(GL_FRONT_FACE, &m_frontFace);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &m_blendSrc);
+        glGetIntegerv(GL_BLEND_DST_RGB, &m_blendDst);
+        glGetFloatv(GL_DEPTH_CLEAR_VALUE, &m_depthClear);
+        glGetBooleanv(GL_COLOR_WRITEMASK, m_colorMask);
+        glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &m_uniformBuffer);
+        glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, 0, &m_uniformBufferBase);
+        glGetInteger64i_v(GL_UNIFORM_BUFFER_START, 0, &m_uniformBufferStart);
+        glGetInteger64i_v(GL_UNIFORM_BUFFER_SIZE, 0, &m_uniformBufferSize);
+        m_depthTest = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+        m_depthWrite = GL_TRUE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &m_depthWrite);
+        m_blend = glIsEnabled(GL_BLEND) == GL_TRUE;
+        m_cull = glIsEnabled(GL_CULL_FACE) == GL_TRUE;
+        m_scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
+    }
+
+    ~StateGuard()
+    {
+        glViewport(m_viewport[0], m_viewport[1], m_viewport[2], m_viewport[3]);
+        glClearColor(m_clearColor[0], m_clearColor[1], m_clearColor[2], m_clearColor[3]);
+        glUseProgram(static_cast<GLuint>(m_program));
+        // core profile only accepts GL_FRONT_AND_BACK; the two values the query
+        // returns are always equal in practice
+        glPolygonMode(GL_FRONT_AND_BACK, static_cast<GLenum>(m_polygonMode[0]));
+        glBindVertexArray(static_cast<GLuint>(m_vao));
+        glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(m_arrayBuffer));
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(m_texture));
+        glActiveTexture(static_cast<GLenum>(m_activeTexture));
+        glDepthFunc(static_cast<GLenum>(m_depthFunc));
+        glDepthMask(m_depthWrite);
+        glClearDepth(static_cast<GLdouble>(m_depthClear));
+        glColorMask(m_colorMask[0], m_colorMask[1], m_colorMask[2], m_colorMask[3]);
+        glCullFace(static_cast<GLenum>(m_cullMode));
+        glFrontFace(static_cast<GLenum>(m_frontFace));
+        glBlendFunc(static_cast<GLenum>(m_blendSrc), static_cast<GLenum>(m_blendDst));
+        // the indexed bind also moves the generic binding, so it goes first
+        if (m_uniformBufferSize > 0) {
+            glBindBufferRange(GL_UNIFORM_BUFFER, 0, static_cast<GLuint>(m_uniformBufferBase),
+                              static_cast<GLintptr>(m_uniformBufferStart),
+                              static_cast<GLsizeiptr>(m_uniformBufferSize));
+        } else {
+            glBindBufferBase(GL_UNIFORM_BUFFER, 0, static_cast<GLuint>(m_uniformBufferBase));
+        }
+        glBindBuffer(GL_UNIFORM_BUFFER, static_cast<GLuint>(m_uniformBuffer));
+        setEnabled(GL_DEPTH_TEST, m_depthTest);
+        setEnabled(GL_BLEND, m_blend);
+        setEnabled(GL_CULL_FACE, m_cull);
+        setEnabled(GL_SCISSOR_TEST, m_scissor);
+    }
+
+    StateGuard(const StateGuard&) = delete;
+    StateGuard& operator=(const StateGuard&) = delete;
+
+private:
+    static void setEnabled(GLenum capability, bool on)
+    {
+        if (on) {
+            glEnable(capability);
+        } else {
+            glDisable(capability);
+        }
+    }
+
+    GLint m_viewport[4] = {0, 0, 0, 0};
+    GLfloat m_clearColor[4] = {0, 0, 0, 0};
+    GLint m_program = 0;
+    GLint m_vao = 0;
+    GLint m_arrayBuffer = 0;
+    GLint m_activeTexture = GL_TEXTURE0;
+    GLint m_texture = 0;
+    GLint m_polygonMode[2] = {GL_FILL, GL_FILL};
+    GLint m_depthFunc = GL_LESS;
+    GLint m_cullMode = GL_BACK;
+    GLint m_frontFace = GL_CCW;
+    GLint m_blendSrc = GL_ONE;
+    GLint m_blendDst = GL_ZERO;
+    GLint m_uniformBuffer = 0;
+    GLint m_uniformBufferBase = 0;
+    GLint64 m_uniformBufferStart = 0;
+    GLint64 m_uniformBufferSize = 0;
+    GLfloat m_depthClear = 1.0f;
+    GLboolean m_depthWrite = GL_TRUE;
+    GLboolean m_colorMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+    bool m_depthTest = false;
+    bool m_blend = false;
+    bool m_cull = false;
+    bool m_scissor = false;
+};
+
+/// The masks and the clip of the host decide what a clear reaches, and a host
+/// is free to leave them anywhere: a widget hands the context back with depth
+/// writes off after it has composited. A depth clear that inherits that is a
+/// no-op, and a colour or depth attachment created for the new size then keeps
+/// whatever the driver had in that memory, which rejects every fragment of the
+/// pass. StateGuard hands all of it back to the host.
+void takeWriteState()
+{
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glClearDepth(1.0);
+}
 
 } // namespace
 
@@ -46,6 +173,9 @@ Status Renderer::initialize(const ProcLoader& loader)
     m_gpuName = renderer ? reinterpret_cast<const char*>(renderer) : "?";
     m_glVersion = version ? reinterpret_cast<const char*>(version) : "?";
     log::info(kLog, "OpenGL {} on {}", m_glVersion, m_gpuName);
+    if (!GLAD_GL_EXT_texture_compression_s3tc) {
+        log::warning(kLog, "no S3TC support: block compressed textures cannot be uploaded");
+    }
 
     if (Status s = m_meshShader.build(shaders::kMeshVertex, shaders::kMeshFragment); !s) {
         return s;
@@ -56,9 +186,22 @@ Status Renderer::initialize(const ProcLoader& loader)
     if (Status s = m_pickShader.build(shaders::kMeshVertex, shaders::kPickFragment); !s) {
         return s;
     }
-    if (Status s = m_whiteTexture.uploadSolid(255, 255, 255); !s) {
+    if (Status s = m_outlineShader.build(shaders::kMeshVertex, shaders::kOutlineFragment); !s) {
         return s;
     }
+    // stands in for a missing diffuse map: mid grey in linear space
+    if (Status s = m_neutralTexture.uploadSolid(128, 128, 128); !s) {
+        return s;
+    }
+
+#ifndef NDEBUG
+    m_reloadEntries.clear();
+    watchForReload(m_meshShader, "mesh.vert", "mesh.frag", "mesh");
+    watchForReload(m_lineShader, "line.vert", "line.frag", "line");
+    watchForReload(m_pickShader, "mesh.vert", "pick.frag", "pick");
+    watchForReload(m_outlineShader, "mesh.vert", "outline.frag", "outline");
+    m_lastReloadCheck = std::chrono::steady_clock::now();
+#endif
 
     glGenVertexArrays(1, &m_lineVao);
     glGenBuffers(1, &m_lineVbo);
@@ -72,6 +215,12 @@ Status Renderer::initialize(const ProcLoader& loader)
                           reinterpret_cast<void*>(offsetof(LineVertex, color)));
     glBindVertexArray(0);
 
+    // bone palette of the current draw item, refilled per skinned draw
+    glGenBuffers(1, &m_boneUbo);
+    glBindBuffer(GL_UNIFORM_BUFFER, m_boneUbo);
+    glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(kMaxPalette * sizeof(glm::mat4)), nullptr, GL_STREAM_DRAW);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+
     m_ready = true;
     return Status::success();
 }
@@ -84,15 +233,24 @@ void Renderer::shutdown()
     m_meshShader.destroy();
     m_lineShader.destroy();
     m_pickShader.destroy();
-    m_whiteTexture.destroy();
+    m_outlineShader.destroy();
+    m_neutralTexture.destroy();
     m_pickTarget.destroy();
+    m_resolveTarget.destroy();
+    m_resolveSamples = -1;
+#ifndef NDEBUG
+    m_reloadEntries.clear();
+#endif
     if (m_lineVbo) {
         glDeleteBuffers(1, &m_lineVbo);
     }
     if (m_lineVao) {
         glDeleteVertexArrays(1, &m_lineVao);
     }
-    m_lineVao = m_lineVbo = 0;
+    if (m_boneUbo) {
+        glDeleteBuffers(1, &m_boneUbo);
+    }
+    m_lineVao = m_lineVbo = m_boneUbo = 0;
     m_ready = false;
 }
 
@@ -101,7 +259,9 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     if (!m_ready || width == 0 || height == 0) {
         return;
     }
+    const StateGuard guard;
     m_stats = {};
+    takeWriteState();
     glViewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
     glClearColor(scene.background.r, scene.background.g, scene.background.b, scene.background.a);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -113,54 +273,147 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
 
-    drawItems(scene, camera, viewProj, false);
+    drawItems(scene, viewProj, Pass::Main, glm::vec2(0.0f));
+    const bool anySelected = std::any_of(scene.items.begin(), scene.items.end(),
+                                         [](const DrawItem& item) { return item.selected && item.visible; });
+    if (anySelected && scene.selectionWidth > 0.0f) {
+        // clip space spans two units over the frame, so this is the wanted
+        // border width in pixels, the same on both axes
+        const glm::vec2 outline(2.0f * scene.selectionWidth / static_cast<float>(width),
+                                2.0f * scene.selectionWidth / static_cast<float>(height));
+        drawItems(scene, viewProj, Pass::Outline, outline);
+    }
     drawLines(scene, viewProj);
 }
 
-void Renderer::drawItems(const Scene& scene, const Camera& camera, const glm::mat4& viewProj, bool pickPass)
+void Renderer::renderResolved(const Scene& scene, const Camera& camera, u32 width, u32 height, int samples)
 {
-    const ShaderProgram& shader = pickPass ? m_pickShader : m_meshShader;
+    if (!m_ready || width == 0 || height == 0) {
+        return;
+    }
+    GLint previousFbo = 0;
+    GLint previousViewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+
+    if (!m_resolveTarget.valid() || m_resolveTarget.width() != width || m_resolveTarget.height() != height ||
+        m_resolveSamples != samples) {
+        if (!m_resolveTarget.create(width, height, samples)) {
+            // draw straight into what was already bound rather than leave the
+            // viewport blank over a target the driver would not give us
+            log::error(kLog, "MSAA target of {} samples could not be created, drawing without it", samples);
+            glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+            glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+            render(scene, camera, width, height);
+            return;
+        }
+        m_resolveSamples = samples;
+    }
+    m_resolveTarget.bind();
+    render(scene, camera, width, height);
+    // render() has handed the clip of the host back by now, and a blit obeys
+    // the scissor of its destination just like a draw would
+    const bool scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
+    glDisable(GL_SCISSOR_TEST);
+    m_resolveTarget.blitTo(static_cast<unsigned>(previousFbo));
+    if (scissor) {
+        glEnable(GL_SCISSOR_TEST);
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+}
+
+void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline)
+{
+    const ShaderProgram& shader =
+        pass == Pass::Pick ? m_pickShader : (pass == Pass::Outline ? m_outlineShader : m_meshShader);
     shader.use();
     shader.set("uViewProj", viewProj);
-    if (!pickPass) {
+    if (pass == Pass::Main) {
         shader.set("uLightDir", glm::normalize(scene.light.direction));
         shader.set("uLightColor", scene.light.color * scene.light.intensity);
         shader.set("uAmbient", scene.light.ambient);
-        shader.set("uCameraPos", camera.position());
         shader.set("uDiffuse", 0);
+        shader.set("uSelectTint", glm::vec3(scene.selectionColor));
+        shader.set("uViewMode", static_cast<int>(m_settings.viewMode));
+        if (m_settings.wireframe) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        }
     }
+    glUniform2f(shader.uniform("uOutline"), outline.x, outline.y);
+    // the files wind triangles clockwise seen from outside and the space
+    // rotation of skinned data keeps that handedness, so the front face is CW
+    // and index buffers stay in file order
+    glFrontFace(GL_CW);
+    if (pass == Pass::Outline) {
+        // only the far side of the grown hull is kept, which leaves a border
+        // exactly where the item itself does not cover the frame; it must not
+        // stamp depth, or the overlays behind it would be cut away
+        shader.set("uColor", scene.selectionColor);
+        glCullFace(GL_FRONT);
+        glEnable(GL_CULL_FACE);
+        glDepthMask(GL_FALSE);
+    } else {
+        glCullFace(GL_BACK);
+    }
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boneUbo);
 
     for (const DrawItem& item : scene.items) {
         if (!item.visible || !item.mesh || !item.mesh->valid()) {
             continue;
         }
-        if (pickPass && item.pickId == 0) {
+        if (pass == Pass::Pick && item.pickId == 0) {
             continue;
         }
-        shader.set("uModel", item.transform);
-        const bool skinned = !item.skinMatrices.empty();
+        if (pass == Pass::Outline && !item.selected) {
+            continue;
+        }
+        const std::vector<glm::mat4>& palette = item.skinMatrices;
+        if (palette.size() > kMaxPalette) {
+            log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}", palette.size(),
+                       kMaxPalette);
+            continue;
+        }
+        bool skinned = !palette.empty();
+        glm::mat4 model = item.transform;
+        if (skinned && !item.mesh->skinned()) {
+            if (palette.size() != 1) {
+                log::error(kLog, "draw item skipped: a palette of {} entries on a mesh without bone columns",
+                           palette.size());
+                continue;
+            }
+            // a mesh without bone columns rides its single palette entry whole
+            model = item.transform * palette.front();
+            skinned = false;
+        }
+        shader.set("uModel", model);
         shader.set("uSkinned", skinned ? 1 : 0);
         if (skinned) {
-            shader.setMatrices("uBones", item.skinMatrices);
+            glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
+                            palette.data());
         }
-        if (pickPass) {
+        if (pass == Pass::Pick) {
             glUniform1ui(shader.uniform("uPickId"), item.pickId);
-        } else {
-            const GpuTexture* texture =
-                item.material.diffuse && item.material.diffuse->valid() ? item.material.diffuse.get() : &m_whiteTexture;
+        } else if (pass == Pass::Main) {
+            const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
+                                            ? item.material.diffuse.get()
+                                            : &m_neutralTexture;
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, texture->id());
-            shader.set("uHasTexture", 1);
             shader.set("uColor", item.material.color);
             shader.set("uUnlit", item.material.unlit ? 1 : 0);
             shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
             shader.set("uSelected", item.selected ? 1 : 0);
         }
-        if (item.material.doubleSided) {
-            glDisable(GL_CULL_FACE);
-        } else {
-            glEnable(GL_CULL_FACE);
-            glCullFace(GL_BACK);
+        // a border is a silhouette, so the two sided switch of the material has
+        // no say in the outline pass
+        if (pass != Pass::Outline) {
+            if (item.material.doubleSided) {
+                glDisable(GL_CULL_FACE);
+            } else {
+                glEnable(GL_CULL_FACE);
+            }
         }
 
         glBindVertexArray(item.mesh->vao());
@@ -175,6 +428,8 @@ void Renderer::drawItems(const Scene& scene, const Camera& camera, const glm::ma
     }
     glBindVertexArray(0);
     glDisable(GL_CULL_FACE);
+    glDepthMask(GL_TRUE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); // wireframe never leaks into the next pass
 }
 
 void Renderer::drawLines(const Scene& scene, const glm::mat4& viewProj)
@@ -230,27 +485,32 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
     if (!m_ready || width == 0 || height == 0 || x >= width || y >= height) {
         return 0;
     }
+    const StateGuard guard;
+    GLint previous = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
     if (!m_pickTarget.valid() || m_pickTarget.width() != width || m_pickTarget.height() != height) {
         if (!m_pickTarget.create(width, height, 0)) {
+            glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
             return 0;
         }
     }
-    GLint previous = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
     m_pickTarget.bind();
+    takeWriteState();
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
     glDisable(GL_BLEND);
 
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
-    drawItems(scene, camera, viewProj, true);
+    // the same vertex stage as the shaded pass, fed the same bone palette: a
+    // posed item is picked in its pose, not in its rest shape
+    drawItems(scene, viewProj, Pass::Pick, glm::vec2(0.0f));
 
     u8 pixel[4] = {0, 0, 0, 0};
     glReadPixels(static_cast<GLint>(x), static_cast<GLint>(height - 1 - y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
-    glEnable(GL_BLEND);
     return static_cast<u32>(pixel[0]) | (static_cast<u32>(pixel[1]) << 8) | (static_cast<u32>(pixel[2]) << 16) |
            (static_cast<u32>(pixel[3]) << 24);
 }
@@ -260,17 +520,101 @@ Result<Bytes> Renderer::renderToImage(const Scene& scene, const Camera& camera, 
     if (!m_ready) {
         return Error("renderer is not initialised");
     }
+    // the caller's framebuffer and viewport come back on every path
+    GLint previousFbo = 0;
+    GLint previousViewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    const auto restore = [&] {
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+        glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+    };
+
     RenderTarget target;
     if (Status s = target.create(width, height, samples); !s) {
+        restore();
         return s.error();
     }
-    GLint previous = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
     target.bind();
     render(scene, camera, width, height);
     Bytes pixels = target.readPixels();
-    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
+    restore();
     return pixels;
 }
+
+#ifndef NDEBUG
+
+void Renderer::watchForReload(ShaderProgram& program, const char* vertexFile, const char* fragmentFile,
+                              const char* name)
+{
+    ReloadEntry entry;
+    entry.program = &program;
+    entry.vertexPath = std::filesystem::path(TH_SHADER_SOURCE_DIR) / vertexFile;
+    entry.fragmentPath = std::filesystem::path(TH_SHADER_SOURCE_DIR) / fragmentFile;
+    entry.name = name;
+    std::error_code vertexEc;
+    std::error_code fragmentEc;
+    const auto vertexMtime = std::filesystem::last_write_time(entry.vertexPath, vertexEc);
+    const auto fragmentMtime = std::filesystem::last_write_time(entry.fragmentPath, fragmentEc);
+    if (!vertexEc && !fragmentEc) {
+        entry.vertexMtime = vertexMtime;
+        entry.fragmentMtime = fragmentMtime;
+    }
+    // a missing file (built binary run from a folder without the source tree)
+    // leaves both mtimes at the epoch, and the check below never rebuilds it
+    m_reloadEntries.push_back(entry);
+}
+
+void Renderer::reloadChangedShaders()
+{
+    if (m_reloadEntries.empty()) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - m_lastReloadCheck < std::chrono::milliseconds(500)) {
+        return;
+    }
+    m_lastReloadCheck = now;
+
+    for (ReloadEntry& entry : m_reloadEntries) {
+        std::error_code vertexEc;
+        std::error_code fragmentEc;
+        const auto vertexMtime = std::filesystem::last_write_time(entry.vertexPath, vertexEc);
+        const auto fragmentMtime = std::filesystem::last_write_time(entry.fragmentPath, fragmentEc);
+        if (vertexEc || fragmentEc) {
+            continue; // shaders/ is not next to the binary; leave the built-in program alone
+        }
+        if (vertexMtime == entry.vertexMtime && fragmentMtime == entry.fragmentMtime) {
+            continue;
+        }
+        entry.vertexMtime = vertexMtime;
+        entry.fragmentMtime = fragmentMtime;
+
+        Result<Bytes> vertexBytes = file::readAll(entry.vertexPath);
+        Result<Bytes> fragmentBytes = file::readAll(entry.fragmentPath);
+        if (!vertexBytes || !fragmentBytes) {
+            log::error(kLog, "shader reload of {} failed: could not read the source file", entry.name);
+            continue;
+        }
+        const std::string vertexSource(vertexBytes->begin(), vertexBytes->end());
+        const std::string fragmentSource(fragmentBytes->begin(), fragmentBytes->end());
+
+        ShaderProgram rebuilt;
+        Status status = rebuilt.build(vertexSource, fragmentSource);
+        if (!status) {
+            log::error(kLog, "shader reload of {} failed, keeping the program already running: {}", entry.name,
+                       status.error().message);
+            continue;
+        }
+        *entry.program = std::move(rebuilt);
+        log::info(kLog, "reloaded shader: {}", entry.name);
+    }
+}
+
+#else
+
+void Renderer::reloadChangedShaders() {}
+
+#endif
 
 } // namespace th::render

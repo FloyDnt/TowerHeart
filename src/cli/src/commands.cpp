@@ -14,6 +14,7 @@
 #include <th/map/map.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
+#include <th/project/installation_packs.hpp>
 #include <th/project/pack_cache.hpp>
 #include <th/video/video.hpp>
 
@@ -23,7 +24,6 @@
 #include <iostream>
 #include <map>
 #include <memory>
-#include <unordered_map>
 
 namespace th::cli {
 
@@ -79,44 +79,6 @@ std::string safeFileName(const std::string& chunk)
     }
     return out;
 }
-
-/// Pack source over a whole installation for `thcli model --root`: the chunk
-/// index names the packs a chunk could sit in, the pack cache reads them once.
-/// A pack handed out is kept open for the life of the source, since the loader
-/// stores the bare pointer.
-class CliPackSource final : public geometry::PackSource
-{
-public:
-    CliPackSource(const project::ChunkIndex& index, project::PackCache& cache) : m_index(index), m_cache(cache) {}
-
-    [[nodiscard]] const container::Pack* packFor(const std::string& chunk) const override
-    {
-        // the files of a chunk come sorted, so the pick is the same on every run
-        for (const std::filesystem::path* file : m_index.filesOf(chunk)) {
-            const std::shared_ptr<const container::Pack> pack = open(*file);
-            if (pack && pack->findRecord(chunk)) {
-                return pack.get();
-            }
-        }
-        return nullptr;
-    }
-
-private:
-    [[nodiscard]] std::shared_ptr<const container::Pack> open(const std::filesystem::path& file) const
-    {
-        const std::string key = file::toUtf8(file);
-        const auto known = m_open.find(key);
-        if (known != m_open.end()) {
-            return known->second;
-        }
-        Result<std::shared_ptr<const container::Pack>> pack = m_cache.open(file);
-        return m_open.emplace(key, pack ? *pack : nullptr).first->second;
-    }
-
-    const project::ChunkIndex& m_index;
-    project::PackCache& m_cache;
-    mutable std::unordered_map<std::string, std::shared_ptr<const container::Pack>> m_open;
-};
 
 /// Uncompressed 32 bit TGA, first row on top: BGRA bytes as the decoder hands
 /// them out, no conversion needed.
@@ -839,7 +801,7 @@ int runModel(const Args& args)
     std::unique_ptr<project::Catalog> catalog;
     std::unique_ptr<project::ChunkIndex> index;
     std::unique_ptr<project::PackCache> cache;
-    std::unique_ptr<CliPackSource> source;
+    std::unique_ptr<project::InstallationPacks> source;
     if (args.has("root")) {
         ContentRoot root{file::fromUtf8(args.get("root"))};
         if (!root.valid()) {
@@ -852,7 +814,7 @@ int runModel(const Args& args)
         catalog = std::make_unique<project::Catalog>(std::move(*built));
         index = std::make_unique<project::ChunkIndex>(project::ChunkIndex::build(*catalog));
         cache = std::make_unique<project::PackCache>();
-        source = std::make_unique<CliPackSource>(*index, *cache);
+        source = std::make_unique<project::InstallationPacks>(*index, *cache);
     }
 
     const geometry::GeometryLoader loader(*pack, source.get());

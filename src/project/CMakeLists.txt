@@ -4,11 +4,13 @@ th_add_library(th_project
         include/th/project/project.hpp
         include/th/project/catalog.hpp
         include/th/project/chunk_index.hpp
+        include/th/project/installation_packs.hpp
         include/th/project/pack_cache.hpp
     SOURCES
         src/project.cpp
         src/catalog.cpp
         src/chunk_index.cpp
+        src/installation_packs.cpp
         src/pack_cache.cpp
-    PUBLIC_DEPS th::container
+    PUBLIC_DEPS th::container th::geometry
 )

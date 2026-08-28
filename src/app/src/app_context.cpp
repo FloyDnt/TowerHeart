@@ -1,5 +1,7 @@
 #include "app_context.hpp"
 
+#include "thumbnail_provider.hpp"
+
 #include <th/core/log.hpp>
 
 #include <QMetaObject>
@@ -35,10 +37,14 @@ AppContext::AppContext(QObject* parent) : QObject(parent)
             },
             Qt::QueuedConnection);
     });
+
+    m_thumbnails = std::make_unique<ThumbnailProvider>(*this);
 }
 
 AppContext::~AppContext()
 {
+    // its worker thread reads through the pack cache below, so it goes first
+    m_thumbnails.reset();
     m_jobRegistry.cancelAll();
     m_jobs.waitIdle();
     m_jobRegistry.setListener(nullptr);

@@ -11,19 +11,24 @@
 
 namespace th::render {
 
-/// Material as the renderer sees it: a diffuse texture (or colour) plus
-/// a few switches. Texture pointers are shared between draw items.
+/// Material as the renderer sees it: the diffuse map of the material record
+/// plus a few switches. Texture pointers are shared between draw items. An
+/// empty diffuse slot draws against a neutral grey the renderer keeps; `color`
+/// is a linear tint on top of the map.
 struct DrawMaterial
 {
     std::shared_ptr<GpuTexture> diffuse;
-    glm::vec4 color{0.8f, 0.8f, 0.8f, 1.0f};
+    glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     bool alphaTest = false;
     bool doubleSided = true;
     bool unlit = false;
 };
 
-/// One thing to draw: a mesh with a transform and, for skinned meshes, the
-/// palette of bone matrices (mesh bone index -> final skin matrix).
+/// One thing to draw: a mesh with a transform and, for posed meshes, the bone
+/// palette (see skinPalette). A palette already lands in game space, so the
+/// transform of a posed item stays identity: no spaceToGame on top. A palette
+/// of one entry on a mesh without bone columns rides that matrix whole (a
+/// prop tied to a single bone).
 struct DrawItem
 {
     std::shared_ptr<GpuMesh> mesh;
@@ -59,6 +64,11 @@ struct Scene
     std::vector<LineBatch> lines;
     Light light;
     glm::vec4 background{0.12f, 0.13f, 0.16f, 1.0f};
+    /// Display colour of the selection: the border around a selected item and,
+    /// mixed into the shading, the tint on the item itself.
+    glm::vec4 selectionColor{1.0f, 0.8f, 0.2f, 1.0f};
+    /// Width of that border in pixels; zero leaves the tint alone.
+    float selectionWidth = 3.0f;
     bool showGrid = true;
     float gridSize = 10.0f;
 
@@ -66,10 +76,31 @@ struct Scene
     [[nodiscard]] bool bounds(glm::vec3& outMin, glm::vec3& outMax) const;
 };
 
+/// Bone palette for DrawItem::skinMatrices, mirroring the palette of
+/// geometry::skinVertices: entry i is inverseBind[i] * world(bone named by
+/// skin id i), identity for a bone the skeleton misses, and the world matrix
+/// whole for a rigid palette that stores no matrices. The space change from
+/// skin to game is baked into the inverse bind matrices. `worlds` is the
+/// geometry::poseSkeleton result; empty when the mesh carries no palette.
+[[nodiscard]] std::vector<glm::mat4> skinPalette(const geometry::Mesh& mesh, const geometry::Skeleton& skeleton,
+                                                 const std::vector<Mat4>& worlds);
+
 /// Builds the reference grid on the XZ plane (Y up) centred at the origin.
 [[nodiscard]] LineBatch makeGrid(float extent, float step, const glm::vec4& color, const glm::vec4& axisColor);
 
 /// Wire box helper.
 [[nodiscard]] LineBatch makeBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color);
+
+/// The twelve edges of an oriented box, corners spanned by the axes and the
+/// half sizes around the centre. Meshes and models store their bounds this way.
+[[nodiscard]] LineBatch makeObb(const geometry::Obb& box, const glm::vec4& color);
+
+/// Wire skeleton of a pose: a segment from every bone to its parent plus a
+/// cross of `jointSize` on every joint. The positions are the translation rows
+/// of the poseSkeleton() world matrices, so the batch lands in game space
+/// beside the meshes the palette of the same pose deforms. The batch comes back
+/// without depth test: bones sit inside their mesh and would never show.
+[[nodiscard]] LineBatch makeSkeleton(const geometry::Skeleton& skeleton, const std::vector<Mat4>& worlds,
+                                     float jointSize, const glm::vec4& boneColor, const glm::vec4& jointColor);
 
 } // namespace th::render

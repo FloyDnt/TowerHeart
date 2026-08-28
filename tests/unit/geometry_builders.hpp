@@ -17,6 +17,9 @@ namespace th::test {
 inline constexpr u32 kSkinnedStride = 51;
 /// The same vertex without the bone columns.
 inline constexpr u32 kRigidStride = 48;
+/// Position 12 + normal 12 + uv 8 + three bone indices + two weights + tangent
+/// 16: the bone columns of the game, which is what the renderer binds.
+inline constexpr u32 kGameSkinnedStride = 53;
 inline constexpr i32 kVertexCount = 3;
 
 inline Bytes u8Bytes(u8 value)
@@ -51,7 +54,10 @@ inline void element(ByteWriter& w, u8 usageIndex, u8 stream, u8 usage, u8 type)
     w.u8v(type);
 }
 
-inline Bytes declarationBytes(bool skinned)
+/// `gameBoneColumns` writes the five bone columns every skinned record of the
+/// game carries (three indices, two weights) instead of the three the parser
+/// tests get by with; the renderer accepts only the former.
+inline Bytes declarationBytes(bool skinned, bool gameBoneColumns = false)
 {
     ByteWriter w;
     element(w, 0, 0, 1, 2); // position
@@ -60,15 +66,21 @@ inline Bytes declarationBytes(bool skinned)
     if (skinned) {
         element(w, 0, 0, 11, 4); // bone index 0
         element(w, 1, 0, 11, 4); // bone index 1
-        element(w, 0, 1, 10, 7); // bone weight 0, the second weight is implied
+        if (gameBoneColumns) {
+            element(w, 2, 0, 11, 4); // bone index 2
+        }
+        element(w, 0, 1, 10, 7); // bone weight 0, the last weight is implied
+        if (gameBoneColumns) {
+            element(w, 1, 1, 10, 7); // bone weight 1
+        }
     }
     element(w, 0, 0, 9, 3); // tangent
     return w.take();
 }
 
-inline ListBuilder declarationBlock(i32 stride, bool skinned)
+inline ListBuilder declarationBlock(i32 stride, bool skinned, bool gameBoneColumns = false)
 {
-    const Bytes elements = declarationBytes(skinned);
+    const Bytes elements = declarationBytes(skinned, gameBoneColumns);
     ListBuilder block;
     block.add(20, u8Bytes(1));
     block.add(21, i32Bytes(stride));

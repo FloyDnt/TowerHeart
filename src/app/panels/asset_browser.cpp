@@ -1,6 +1,7 @@
 #include "asset_browser.hpp"
 
 #include "src/app_context.hpp"
+#include "src/thumbnail_provider.hpp"
 
 #include <th/core/strings.hpp>
 
@@ -9,6 +10,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSize>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -16,13 +18,36 @@ namespace th::app {
 
 // ---------------------------------------------------------------- AssetModel
 
-AssetModel::AssetModel(QObject* parent) : QAbstractTableModel(parent) {}
+AssetModel::AssetModel(AppContext& context, QObject* parent)
+    : QAbstractTableModel(parent), m_context(context),
+      m_blank(ThumbnailProvider::kIconSize, ThumbnailProvider::kIconSize)
+{
+    m_blank.fill(Qt::transparent);
+    connect(&m_context.thumbnails(), &ThumbnailProvider::thumbnailReady, this, &AssetModel::onThumbnailReady);
+}
 
 void AssetModel::setEntries(std::vector<const project::AssetEntry*> entries)
 {
     beginResetModel();
     m_entries = std::move(entries);
+    m_pending.clear();
+    // whatever is queued was asked for by rows that no longer exist
+    m_context.thumbnails().dropPending();
     endResetModel();
+}
+
+void AssetModel::onThumbnailReady(const QString& key)
+{
+    const auto row = m_pending.find(key.toStdString());
+    if (row == m_pending.end()) {
+        return;
+    }
+    const int index = row->second;
+    m_pending.erase(row);
+    if (index >= 0 && index < static_cast<int>(m_entries.size())) {
+        const QModelIndex cell = createIndex(index, 0);
+        emit dataChanged(cell, cell, {Qt::DecorationRole});
+    }
 }
 
 const project::AssetEntry* AssetModel::at(int row) const
@@ -55,6 +80,20 @@ QVariant AssetModel::data(const QModelIndex& index, int role) const
         default: break;
         }
     }
+    if (role == Qt::DecorationRole && index.column() == 0) {
+        const project::Catalog* catalog = m_context.catalog();
+        if (e->kind != AssetKind::Model || catalog == nullptr) {
+            return m_blank;
+        }
+        const AssetRef ref = catalog->refOf(*e);
+        const QPixmap icon = m_context.thumbnails().icon(ref);
+        if (!icon.isNull()) {
+            return icon;
+        }
+        // not rendered yet (or not renderable): the row waits for the answer
+        m_pending[ref.toString()] = index.row();
+        return m_context.thumbnails().placeholder();
+    }
     if (role == Qt::ToolTipRole) {
         return QStringLiteral("%1\n%2 bytes at offset %3")
             .arg(QString::fromStdWString(e->file.wstring()))
@@ -82,7 +121,7 @@ QVariant AssetModel::headerData(int section, Qt::Orientation orientation, int ro
 
 AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(parent), m_context(context)
 {
-    m_model = new AssetModel(this);
+    m_model = new AssetModel(context, this);
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search assets (name or chunk)..."));
     m_search->setClearButtonEnabled(true);
@@ -98,7 +137,9 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     m_view->setSelectionMode(QAbstractItemView::SingleSelection);
     m_view->setAlternatingRowColors(true);
     m_view->verticalHeader()->setVisible(false);
-    m_view->verticalHeader()->setDefaultSectionSize(20);
+    // room for a thumbnail: models show one, the other kinds keep the width
+    m_view->setIconSize(QSize(ThumbnailProvider::kIconSize, ThumbnailProvider::kIconSize));
+    m_view->verticalHeader()->setDefaultSectionSize(ThumbnailProvider::kIconSize + 4);
     m_view->horizontalHeader()->setStretchLastSection(true);
     m_view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
     m_view->setColumnWidth(0, 260);

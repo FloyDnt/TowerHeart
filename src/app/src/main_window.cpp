@@ -12,9 +12,11 @@
 #include <th/core/version.hpp>
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QColorDialog>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -121,6 +123,76 @@ void MainWindow::buildMenus()
     connect(grid, &QAction::toggled, this, [this](bool on) {
         m_viewport->scene().showGrid = on;
         m_viewport->update();
+    });
+
+    view->addSeparator();
+    QAction* wireframe = view->addAction(QStringLiteral("&Wireframe"));
+    wireframe->setCheckable(true);
+    connect(wireframe, &QAction::toggled, this, [this](bool on) {
+        m_viewport->renderer().settings().wireframe = on;
+        m_viewport->update();
+    });
+
+    // exclusive: Unlit stays a global override even though DrawMaterial also
+    // carries its own per-item switch (used by thumbnails, not this menu)
+    auto* shadingGroup = new QActionGroup(this);
+    const auto addShadingMode = [this, view, shadingGroup](const QString& label, render::ViewMode mode, bool checked) {
+        QAction* action = view->addAction(label);
+        action->setCheckable(true);
+        action->setChecked(checked);
+        shadingGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, mode]() {
+            m_viewport->renderer().settings().viewMode = mode;
+            m_viewport->update();
+        });
+    };
+    addShadingMode(QStringLiteral("&Lit"), render::ViewMode::Lit, true);
+    addShadingMode(QStringLiteral("&Unlit"), render::ViewMode::Unlit, false);
+    addShadingMode(QStringLiteral("&Normals"), render::ViewMode::Normals, false);
+
+    QMenu* msaaMenu = view->addMenu(QStringLiteral("&MSAA"));
+    auto* msaaGroup = new QActionGroup(this);
+    const auto addMsaaOption = [this, msaaMenu, msaaGroup](const QString& label, int samples, bool checked) {
+        QAction* action = msaaMenu->addAction(label);
+        action->setCheckable(true);
+        action->setChecked(checked);
+        msaaGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, samples]() {
+            m_viewport->renderer().settings().msaaSamples = samples;
+            m_viewport->update();
+        });
+    };
+    const int msaaDefault = m_viewport->renderer().settings().msaaSamples;
+    addMsaaOption(QStringLiteral("&Off"), 0, msaaDefault == 0);
+    addMsaaOption(QStringLiteral("&2x"), 2, msaaDefault == 2);
+    addMsaaOption(QStringLiteral("&4x"), 4, msaaDefault == 4);
+    addMsaaOption(QStringLiteral("&8x"), 8, msaaDefault == 8);
+
+    QMenu* backgroundMenu = view->addMenu(QStringLiteral("&Background"));
+    const auto setBackground = [this](const glm::vec4& color) {
+        m_viewport->scene().background = color;
+        m_viewport->update();
+    };
+    QAction* darkBackground = backgroundMenu->addAction(QStringLiteral("&Dark (default)"));
+    connect(darkBackground, &QAction::triggered, this,
+            [setBackground]() { setBackground(glm::vec4(0.12f, 0.13f, 0.16f, 1.0f)); });
+    // a neutral mid grey to judge the diffuse colour of a model against
+    QAction* greyBackground = backgroundMenu->addAction(QStringLiteral("&Grey"));
+    connect(greyBackground, &QAction::triggered, this,
+            [setBackground]() { setBackground(glm::vec4(0.5f, 0.5f, 0.5f, 1.0f)); });
+    backgroundMenu->addSeparator();
+    QAction* customBackground = backgroundMenu->addAction(QStringLiteral("&Custom..."));
+    connect(customBackground, &QAction::triggered, this, [this, setBackground]() {
+        const glm::vec4& current = m_viewport->scene().background;
+        // the clear colour is a screen colour already (see spaceToGame/sRGB in
+        // th_render), so the dialog's sRGB values map straight across
+        const QColor initial = QColor::fromRgbF(static_cast<double>(current.r), static_cast<double>(current.g),
+                                                static_cast<double>(current.b));
+        const QColor chosen = QColorDialog::getColor(initial, this, QStringLiteral("Background Color"));
+        if (chosen.isValid()) {
+            setBackground(glm::vec4(static_cast<float>(chosen.redF()), static_cast<float>(chosen.greenF()),
+                                    static_cast<float>(chosen.blueF()), 1.0f));
+        }
     });
 
     QMenu* window = menuBar()->addMenu(QStringLiteral("&Window"));

@@ -17,6 +17,8 @@
 
 namespace th::app {
 
+class ThumbnailProvider;
+
 /// Shared state of the running application: the open project, its catalog
 /// and the worker pool. Panels observe it through signals instead of
 /// talking to each other.
@@ -50,6 +52,13 @@ public:
     [[nodiscard]] project::PackCache& packs() { return m_packs; }
     [[nodiscard]] const std::optional<project::ProjectFile>& project() const { return m_project; }
     [[nodiscard]] const project::Catalog* catalog() const { return m_catalog.get(); }
+
+    /// The catalog as a shared owner, for background work that has to keep it
+    /// alive across a rebuild on the UI thread.
+    [[nodiscard]] std::shared_ptr<const project::Catalog> sharedCatalog() const { return m_catalog; }
+
+    /// Rendered thumbnails of model assets.
+    [[nodiscard]] ThumbnailProvider& thumbnails() { return *m_thumbnails; }
 
     /// Opens the project and starts indexing the installation in the background.
     void openProject(const project::ProjectFile& project);
@@ -97,6 +106,9 @@ private:
     JobSystem m_jobs;
     JobRegistry m_jobRegistry;
     project::PackCache m_packs;
+    // its worker thread reads through m_packs, so it stands after the cache
+    // and the destructor lets it go before anything else
+    std::unique_ptr<ThumbnailProvider> m_thumbnails;
     std::optional<project::ProjectFile> m_project;
     std::shared_ptr<project::Catalog> m_catalog;
     std::optional<th::AssetRef> m_selectedRef;
