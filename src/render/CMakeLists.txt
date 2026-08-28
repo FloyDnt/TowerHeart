@@ -31,12 +31,14 @@ th_add_library(th_render
         include/th/render/offscreen.hpp
         include/th/render/scene.hpp
         include/th/render/renderer.hpp
+        include/th/render/thumbnail.hpp
     SOURCES
         src/camera.cpp
         src/gpu_resources.cpp
         src/offscreen.cpp
         src/scene.cpp
         src/renderer.cpp
+        src/thumbnail.cpp
     PUBLIC_DEPS th::geometry th::image glm::glm
     PRIVATE_DEPS glad::glad opengl32
 )

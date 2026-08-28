@@ -20,6 +20,8 @@ th_add_executable(th_app
         src/main_window.cpp
         src/viewport_widget.hpp
         src/viewport_widget.cpp
+        src/thumbnail_provider.hpp
+        src/thumbnail_provider.cpp
         src/theme.hpp
         src/theme.cpp
         panels/asset_browser.hpp

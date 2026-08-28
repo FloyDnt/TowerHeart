@@ -2,10 +2,10 @@
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
-#include <th/core/file.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
+#include <th/project/installation_packs.hpp>
 #include <th/project/pack_cache.hpp>
 
 #include <atomic>
@@ -305,45 +305,6 @@ std::filesystem::path gameRoot()
     return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
-/// Pack source over the whole installation: the chunk index names the packs
-/// holding a chunk and the pack cache reads them. A pack handed out stays open
-/// for the life of the source, since the loader keeps the bare pointer.
-class InstallationPacks final : public geometry::PackSource
-{
-public:
-    InstallationPacks(const project::ChunkIndex& index, project::PackCache& cache) : m_index(index), m_cache(cache) {}
-
-    [[nodiscard]] const container::Pack* packFor(const std::string& chunk) const override
-    {
-        // the files of a chunk come sorted, so the pick is the same on every run
-        for (const std::filesystem::path* file : m_index.filesOf(chunk)) {
-            const std::shared_ptr<const container::Pack> pack = open(*file);
-            if (pack && pack->findRecord(chunk)) {
-                return pack.get();
-            }
-        }
-        return nullptr;
-    }
-
-private:
-    [[nodiscard]] std::shared_ptr<const container::Pack> open(const std::filesystem::path& file) const
-    {
-        const std::string key = file::toUtf8(file);
-        const std::lock_guard lock(m_mutex);
-        const auto known = m_open.find(key);
-        if (known != m_open.end()) {
-            return known->second;
-        }
-        Result<std::shared_ptr<const container::Pack>> pack = m_cache.open(file);
-        return m_open.emplace(key, pack ? *pack : nullptr).first->second;
-    }
-
-    const project::ChunkIndex& m_index;
-    project::PackCache& m_cache;
-    mutable std::mutex m_mutex;
-    mutable std::unordered_map<std::string, std::shared_ptr<const container::Pack>> m_open;
-};
-
 } // namespace
 
 TEST_CASE("every geometry reference of the installation resolves", "[geometry][game]")
@@ -393,7 +354,7 @@ TEST_CASE("every geometry reference of the installation resolves", "[geometry][g
 
         // one source per pack: it holds every pack it opened, so only the packs
         // this one reaches into have to stay in memory
-        const InstallationPacks source(index, packs);
+        const project::InstallationPacks source(index, packs);
         const geometry::GeometryLoader loader(**pack, &source);
         std::map<std::string, std::shared_ptr<const geometry::Mesh>> firstMesh;
 

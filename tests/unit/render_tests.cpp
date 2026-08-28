@@ -2,19 +2,26 @@
 // so every [gl] test skips itself when the context cannot be created (the CI
 // runner has no GPU and stops at the legacy 1.1 software context).
 
+#include "mini_pack.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/loader.hpp>
+#include <th/project/catalog.hpp>
+#include <th/project/chunk_index.hpp>
+#include <th/project/installation_packs.hpp>
 #include <th/render/offscreen.hpp>
 #include <th/render/renderer.hpp>
+#include <th/render/thumbnail.hpp>
 
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -1597,4 +1604,229 @@ TEST_CASE("the posed Beetle is picked in its pose and drawn under the overlays",
     const size_t selectedCover = nonBackground(*selectedFrame, runScene.background);
     INFO("covered pixels: " << plainCover << " plain, " << selectedCover << " selected");
     CHECK(selectedCover > plainCover);
+}
+
+namespace {
+
+/// Pixels a thumbnail actually covered: the clear is fully transparent, so
+/// anything the model wrote carries alpha.
+size_t opaquePixels(const Bytes& rgba)
+{
+    size_t covered = 0;
+    for (size_t i = 3; i < rgba.size(); i += 4) {
+        covered += rgba[i] > 0 ? 1 : 0;
+    }
+    return covered;
+}
+
+} // namespace
+
+TEST_CASE("a thumbnail file name is safe and follows the asset key", "[render]")
+{
+    AssetRef ref;
+    ref.kind = AssetKind::Model;
+    ref.file = "Resources/Character Beetle.prp";
+    ref.chunk = "[FIRE_BEETLE]OBJ\\10";
+    ref.name = "Beetle: body/head";
+    const std::string name = render::thumbnailFileName(ref);
+    INFO(name);
+
+    CHECK(name.size() <= 45); // 24 of prefix, an underscore, 16 of hash, ".tga"
+    CHECK(name.rfind(".tga") == name.size() - 4);
+    for (const char c : name) {
+        // nothing a file system or a shell would read as anything but a name
+        CHECK(static_cast<unsigned char>(c) < 128);
+        CHECK(c != '\\');
+        CHECK(c != '/');
+        CHECK(c != ':');
+        CHECK(c != ' ');
+        CHECK(c != '[');
+        CHECK(c != ']');
+    }
+    CHECK(render::thumbnailFileName(ref) == name); // same key, same file
+
+    AssetRef renamed = ref;
+    renamed.name = "something else";
+    renamed.kind = AssetKind::Unknown;
+    CHECK(render::thumbnailFileName(renamed) == name); // display fields play no part
+
+    AssetRef otherChunk = ref;
+    otherChunk.chunk = "[FIRE_BEETLE]OBJ\\11";
+    CHECK(render::thumbnailFileName(otherChunk) != name);
+
+    AssetRef otherFile = ref;
+    otherFile.file = "Expansion/Resources/Character Beetle.prp";
+    CHECK(render::thumbnailFileName(otherFile) != name);
+
+    AssetRef looseFile;
+    looseFile.file = "Maps/Level 01.omp"; // no chunk: the file name carries the prefix
+    const std::string mapName = render::thumbnailFileName(looseFile);
+    INFO(mapName);
+    CHECK(mapName.find("Level") == 0);
+    CHECK(mapName != name);
+}
+
+TEST_CASE("a synthetic model renders into a thumbnail and back out of the store", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    Result<container::Pack> pack = container::Pack::fromMemory(test::miniPack());
+    REQUIRE(pack);
+
+    const Result<Bytes> pixels = render::renderModelThumbnail(gl.renderer(), *pack, "[TEST]OBJ\\0", nullptr);
+    REQUIRE(pixels);
+    const size_t total = static_cast<size_t>(render::kThumbnailSize) * render::kThumbnailSize;
+    REQUIRE(pixels->size() == total * 4);
+
+    // the model of the mini pack stores no extent, so the frame comes from the
+    // rest posed positions. What it draws is one thin triangle spanning three
+    // bones, a few dozen pixels seen at an angle: the point is that it lands on
+    // the tile at all and leaves the rest of it clear.
+    const size_t covered = opaquePixels(*pixels);
+    INFO("covered pixels: " << covered << " of " << total);
+    CHECK(covered > 30);
+    CHECK(covered < total);   // and the tile is not filled edge to edge
+    CHECK((*pixels)[3] == 0); // the top left corner stays fully transparent
+
+    AssetRef ref;
+    ref.kind = AssetKind::Model;
+    ref.file = "Synthetic/mini.prp";
+    ref.chunk = "[TEST]OBJ\\0";
+    const std::filesystem::path dir = renderDumpDir() / "thumbs_synthetic";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    const render::ThumbnailStore store(dir);
+
+    REQUIRE(store.write(ref, render::kThumbnailSize, *pixels));
+    CHECK(std::filesystem::exists(store.fileOf(ref)));
+    const Result<Bytes> stored = store.read(ref, render::kThumbnailSize);
+    REQUIRE(stored);
+    REQUIRE(stored->size() == pixels->size());
+    CHECK(std::memcmp(stored->data(), pixels->data(), stored->size()) == 0);
+
+    // a store asked for a size it does not hold answers with an error, not with
+    // half an image
+    CHECK_FALSE(store.read(ref, render::kThumbnailSize / 2));
+}
+
+TEST_CASE("the thumbnail of a model is rendered once and read back after", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const std::filesystem::path packFile = root / "Resources" / "Character Beetle.prp";
+    Result<container::Pack> pack = container::Pack::open(packFile);
+    REQUIRE(pack);
+
+    AssetRef ref;
+    ref.kind = AssetKind::Model;
+    ref.file = "Resources/Character Beetle.prp";
+    ref.chunk = "[FIRE_BEETLE]OBJ\\10";
+    ref.name = "Beetle";
+
+    const std::filesystem::path dir = renderDumpDir() / "thumbs";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    render::ThumbnailStore store(dir);
+
+    bool fromDisk = true;
+    const auto renderStart = std::chrono::steady_clock::now();
+    const Result<Bytes> rendered = store.load(gl.renderer(), ref, *pack, nullptr, render::kThumbnailSize, &fromDisk);
+    const auto renderUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - renderStart).count();
+    REQUIRE(rendered);
+    CHECK_FALSE(fromDisk);
+    CHECK(std::filesystem::exists(store.fileOf(ref)));
+
+    const size_t total = static_cast<size_t>(render::kThumbnailSize) * render::kThumbnailSize;
+    REQUIRE(rendered->size() == total * 4);
+    const size_t covered = opaquePixels(*rendered);
+    INFO("covered pixels: " << covered << " of " << total);
+    CHECK(covered > total / 20); // the beetle fills a good part of the tile
+    CHECK(covered < total * 9 / 10);
+    CHECK((*rendered)[3] == 0); // around it the tile stays transparent
+
+    // and it is a picture of something, not one flat colour
+    u64 sum[3] = {0, 0, 0};
+    for (size_t i = 0; i < rendered->size(); i += 4) {
+        if ((*rendered)[i + 3] == 0) {
+            continue;
+        }
+        sum[0] += (*rendered)[i];
+        sum[1] += (*rendered)[i + 1];
+        sum[2] += (*rendered)[i + 2];
+    }
+    const int mean[3] = {static_cast<int>(sum[0] / covered), static_cast<int>(sum[1] / covered),
+                         static_cast<int>(sum[2] / covered)};
+    INFO("mean colour: " << mean[0] << ", " << mean[1] << ", " << mean[2]);
+    CHECK(std::max({mean[0], mean[1], mean[2]}) - std::min({mean[0], mean[1], mean[2]}) > 8);
+
+    // the first read of a file that was just written pays for the write still
+    // settling (ten milliseconds here, against a third of one after that), so
+    // the steady state a later session sees is the second read
+    long long cacheUs = 0;
+    Result<Bytes> cached = Error("nothing read");
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const auto cacheStart = std::chrono::steady_clock::now();
+        cached = store.load(gl.renderer(), ref, *pack, nullptr, render::kThumbnailSize, &fromDisk);
+        cacheUs = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - cacheStart)
+                      .count();
+    }
+    REQUIRE(cached);
+    CHECK(fromDisk);
+    REQUIRE(cached->size() == rendered->size());
+    CHECK(std::memcmp(cached->data(), rendered->data(), cached->size()) == 0);
+    INFO("rendered in " << renderUs << " us, read back in " << cacheUs << " us");
+    CHECK(cacheUs * 2 < renderUs);
+}
+
+TEST_CASE("a thumbnail draws a mesh that lives in another pack", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    // this model names its only mesh in a pack of its own namespace, which is
+    // the path the application takes for one mesh slot of every twenty eight
+    const std::filesystem::path packFile =
+        root / "Expansion" / "SplitScreenPack" / "Resources" / "Exp - Props MP Lite.prp";
+    Result<container::Pack> pack = container::Pack::open(packFile);
+    REQUIRE(pack);
+    const std::string chunk = "[MINION_BLACK]OBJ\\0";
+
+    // without a source the mesh stays unresolved and there is nothing to draw
+    CHECK_FALSE(render::renderModelThumbnail(gl.renderer(), *pack, chunk, nullptr));
+
+    const ContentRoot content(root);
+    REQUIRE(content.valid());
+    Result<project::Catalog> catalog = project::Catalog::build(content);
+    REQUIRE(catalog);
+    const project::ChunkIndex index = project::ChunkIndex::build(*catalog);
+    project::PackCache packs;
+    const project::InstallationPacks source(index, packs);
+
+    const Result<Bytes> pixels = render::renderModelThumbnail(gl.renderer(), *pack, chunk, &source);
+    REQUIRE(pixels);
+    CHECK(writeTga(renderDumpDir() / "minion_thumbnail.tga", render::kThumbnailSize, render::kThumbnailSize, *pixels));
+    const size_t total = static_cast<size_t>(render::kThumbnailSize) * render::kThumbnailSize;
+    const size_t covered = opaquePixels(*pixels);
+    INFO("covered pixels: " << covered << " of " << total);
+    CHECK(covered > total / 40);
 }
