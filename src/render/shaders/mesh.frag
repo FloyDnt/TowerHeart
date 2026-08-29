@@ -8,6 +8,7 @@
 
 in vec3 vNormal;
 in vec2 vUv;
+in vec3 vWorld;
 
 uniform sampler2D uDiffuse;
 uniform vec4 uColor;
@@ -21,7 +22,96 @@ uniform vec3 uSelectTint;
 // 0 = lit, 1 = unlit (overrides the material switch below), 2 = normals debug
 uniform int uViewMode;
 
+// The terrain path: the item is a tile of a map, uDiffuse holds the 4 x 4
+// tile atlas of its texture set and the albedo is picked per cell instead of
+// by the vertex uv. One cell of the map is one world unit, so the cell plane
+// is addressed by the world position directly.
+uniform int uTerrain;
+uniform sampler2D uCells; // per cell bytes: palette, flags, side weights
+uniform sampler2D uSideA; // colour of the side textures B1..B4, cliff faces
+uniform sampler2D uSideB;
+uniform sampler2D uSideC;
+uniform sampler2D uSideD;
+uniform float uTileSpan; // world units one atlas tile repeat covers
+uniform float uSideSpan; // world units one side texture repeat covers
+
+// keeps a tile sample off its neighbours in the atlas: four texels of a 512
+// texel tile, enough for the trilinear footprint of a ground level view
+const float kTileInset = 4.0 / 512.0;
+
 out vec4 fragColor;
+
+vec3 sideColour(int side, vec2 uv, vec2 gradX, vec2 gradY)
+{
+    if (side == 0) {
+        return textureGrad(uSideA, uv, gradX, gradY).rgb;
+    }
+    if (side == 1) {
+        return textureGrad(uSideB, uv, gradX, gradY).rgb;
+    }
+    if (side == 2) {
+        return textureGrad(uSideC, uv, gradX, gradY).rgb;
+    }
+    return textureGrad(uSideD, uv, gradX, gradY).rgb;
+}
+
+vec3 terrainCellColour(ivec2 cell, vec2 tileGradX, vec2 tileGradY, vec2 sideGradX, vec2 sideGradY)
+{
+    vec4 data = texelFetch(uCells, cell, 0);
+    int flags = int(data.g * 255.0 + 0.5);
+    if ((flags & 2) != 0) {
+        // ground: the atlas tile of the palette index, repeating every
+        // uTileSpan units. The gradients come from the caller so mip selection
+        // ignores the wrap seams of fract().
+        int tile = int(data.r * 255.0 + 0.5) & 15;
+        vec2 inner = clamp(fract(vWorld.xz / uTileSpan), vec2(kTileInset), vec2(1.0 - kTileInset));
+        vec2 uv = (vec2(tile & 3, tile >> 2) + inner) * 0.25;
+        return textureGrad(uDiffuse, uv, tileGradX, tileGradY).rgb;
+    }
+    // a cliff face: the side texture the 2 bit weights pick, laid along the
+    // face (the horizontal tangent of the normal) and down the world height
+    int weights = int(data.b * 255.0 + 0.5);
+    int side = 0;
+    int best = weights & 3;
+    for (int slot = 1; slot < 4; ++slot) {
+        int w = (weights >> (slot * 2)) & 3;
+        if (w > best) {
+            side = slot;
+            best = w;
+        }
+    }
+    vec3 n = vNormal;
+    float len = length(n.xz);
+    vec2 tangent = len > 1e-4 ? vec2(-n.z, n.x) / len : vec2(1.0, 0.0);
+    vec2 uv = vec2(dot(vWorld.xz, tangent), -vWorld.y) / uSideSpan;
+    return sideColour(side, uv, sideGradX, sideGradY);
+}
+
+vec3 terrainColour()
+{
+    // Both gradients are taken here, in uniform control flow, and handed down:
+    // the branches below diverge per fragment, where implicit derivatives are
+    // undefined. The side gradient rides a proxy coordinate (distance instead
+    // of the face tangent), which keeps the right magnitude for mip selection.
+    vec2 tile = vWorld.xz / (uTileSpan * 4.0);
+    vec2 tileGradX = dFdx(tile);
+    vec2 tileGradY = dFdy(tile);
+    vec2 side = vec2(length(vWorld.xz), -vWorld.y) / uSideSpan;
+    vec2 sideGradX = dFdx(side);
+    vec2 sideGradY = dFdy(side);
+
+    // the paint sits on the cells, which are the vertices of the grid; a
+    // fragment between four of them blends their colours bilinearly, the
+    // soft transition the game shows between two kinds of ground
+    ivec2 last = textureSize(uCells, 0) - 2;
+    ivec2 cell = clamp(ivec2(floor(vWorld.xz)), ivec2(0), last);
+    vec2 f = clamp(vWorld.xz - vec2(cell), 0.0, 1.0);
+    vec3 c00 = terrainCellColour(cell, tileGradX, tileGradY, sideGradX, sideGradY);
+    vec3 c10 = terrainCellColour(cell + ivec2(1, 0), tileGradX, tileGradY, sideGradX, sideGradY);
+    vec3 c01 = terrainCellColour(cell + ivec2(0, 1), tileGradX, tileGradY, sideGradX, sideGradY);
+    vec3 c11 = terrainCellColour(cell + ivec2(1, 1), tileGradX, tileGradY, sideGradX, sideGradY);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
 
 vec3 encodeSrgb(vec3 linear)
 {
@@ -42,7 +132,9 @@ void main()
         fragColor = vec4(n * 0.5 + 0.5, 1.0);
         return;
     }
-    vec4 base = uColor * texture(uDiffuse, vUv);
+    // the alpha of the atlas is a specular mask, not coverage, so the terrain
+    // path answers opaque
+    vec4 base = uColor * (uTerrain != 0 ? vec4(terrainColour(), 1.0) : texture(uDiffuse, vUv));
     if (uAlphaTest != 0 && base.a < 0.5) {
         discard;
     }

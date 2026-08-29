@@ -27,6 +27,8 @@ layout(std140, binding = 0) uniform BonePalette
 
 out vec3 vNormal;
 out vec2 vUv;
+// world position, read by the terrain path of the shaded stage
+out vec3 vWorld;
 // read by the pick stage alone; the shaded and outline stages ignore it
 flat out uint vInstanceId;
 
@@ -53,6 +55,7 @@ void main()
     vec4 world = model * pos;
     vNormal = mat3(model) * nrm;
     vUv = aUv;
+    vWorld = world.xyz;
     vInstanceId = aInstanceId;
     gl_Position = uViewProj * world;
     // the selection hull grows along the projected normal and scales with w, so

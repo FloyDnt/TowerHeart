@@ -3,12 +3,16 @@
 // themselves when the machine cannot create an OpenGL 4.5 context.
 
 #include "gl_fixture.hpp"
+#include "map_fixture.hpp"
 
+#include <th/image/image.hpp>
 #include <th/map/map.hpp>
+#include <th/map/texture_set.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/renderer.hpp>
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
@@ -358,6 +362,348 @@ TEST_CASE("the landscape of SlaveCamp matches its height grid", "[render][gl][ga
     size_t background = 0;
     for (size_t i = 0; i < static_cast<size_t>(kSize) * kSize; ++i) {
         if (luminance(*plan, i) < 8.0) {
+            ++background;
+        }
+    }
+    CHECK(background == 0);
+}
+
+TEST_CASE("terrain cells answer their texture fields", "[map]")
+{
+    map::TerrainCell cell;
+    // bit 1 of the flags tells ground from cliff; the other bits do not
+    cell.flags = 0x2;
+    CHECK(cell.ground());
+    cell.flags = 0xA;
+    CHECK(cell.ground());
+    cell.flags = 0x0;
+    CHECK_FALSE(cell.ground());
+    cell.flags = 0x8;
+    CHECK_FALSE(cell.ground());
+
+    // the four one hot weight bytes the maps store, and a tie
+    cell.sideWeights = 0x03;
+    CHECK(cell.sideIndex() == 0);
+    cell.sideWeights = 0x0C;
+    CHECK(cell.sideIndex() == 1);
+    cell.sideWeights = 0x30;
+    CHECK(cell.sideIndex() == 2);
+    cell.sideWeights = 0xC0;
+    CHECK(cell.sideIndex() == 3);
+    cell.sideWeights = 0x00;
+    CHECK(cell.sideIndex() == 0); // no weight at all falls back to B1
+    cell.sideWeights = 0xCC;
+    CHECK(cell.sideIndex() == 1); // a tie goes to the earlier slot
+
+    map::Terrain terrain;
+    terrain.width = 4;
+    terrain.height = 2;
+    // 8 x 4 samples, one byte per row of eight, low bit first
+    terrain.coverMask = {0x01, 0x80, 0x00, 0x10};
+    CHECK(terrain.coverBit(0, 0));
+    CHECK_FALSE(terrain.coverBit(1, 0));
+    CHECK(terrain.coverBit(7, 1));
+    CHECK(terrain.coverBit(4, 3));
+    CHECK_FALSE(terrain.coverBit(8, 0)); // outside the sample grid
+    CHECK_FALSE(terrain.coverBit(0, 4));
+    map::Terrain bare;
+    bare.width = 4;
+    bare.height = 2;
+    CHECK_FALSE(bare.coverBit(0, 0)); // no mask at all answers false
+}
+
+TEST_CASE("the cell plane of a map scene carries the raw texture bytes", "[render][map]")
+{
+    map::Map source = syntheticMap(0.0f);
+    map::TerrainCell& painted = source.terrain.cells[5]; // cell (1, 1)
+    painted.paletteIndex = 7;
+    painted.flags = 0x2;
+    painted.sideWeights = 0x0C;
+    painted.coverVariant = 1;
+
+    const render::MapScene built = render::buildMapScene(source);
+    const image::Image& cells = built.terrain.cells;
+    REQUIRE_FALSE(cells.empty());
+    CHECK(cells.width == kGrid);
+    CHECK(cells.height == kGrid);
+    CHECK(cells.format == image::PixelFormat::Rgba8);
+    REQUIRE(cells.levels.size() == 1);
+    const Bytes& data = cells.levels[0].data;
+    REQUIRE(data.size() == static_cast<size_t>(kGrid) * kGrid * 4);
+    CHECK(data[5 * 4 + 0] == 7);
+    CHECK(data[5 * 4 + 1] == 0x2);
+    CHECK(data[5 * 4 + 2] == 0x0C);
+    CHECK(data[5 * 4 + 3] == 1);
+    CHECK(data[0] == 0); // an untouched cell stays zero on every plane
+    CHECK_FALSE(built.terrain.ready);
+}
+
+TEST_CASE("the texture fields of SlaveCamp match the survey", "[map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<map::Map> loaded = map::loadMap(slaveCamp(root));
+    REQUIRE(loaded);
+    const map::Terrain& terrain = loaded->terrain;
+    REQUIRE(terrain.cells.size() == 512 * 512);
+
+    // the numbers below were measured by the stage one survey scripts over the
+    // raw bytes, independently of this parser
+    std::array<size_t, 16> palette{};
+    std::array<size_t, 4> side{};
+    size_t ground = 0;
+    for (const map::TerrainCell& cell : terrain.cells) {
+        ++palette[cell.paletteIndex];
+        ++side[cell.sideIndex()];
+        if (cell.ground()) {
+            ++ground;
+        }
+    }
+    CHECK(palette[0] == 235138); // grass, the untouched default
+    CHECK(palette[7] == 18321);  // "Forest B", the floor of the camp
+    CHECK(palette[9] == 1612);   // "river bank to dirt"
+    CHECK(palette[15] == 0);     // the black tile is never painted here
+    CHECK(ground == 242897);
+    CHECK(512 * 512 - ground == 19247); // the cliff faces of the bowl
+    CHECK(side[0] == 259977);
+    CHECK(side[1] == 2160); // canyon walls painted with the second side set
+    CHECK(side[2] == 7);
+    CHECK(side[3] == 0);
+
+    // item 37: 2 * width x 2 * height one bit samples, 36 661 of them set
+    REQUIRE(terrain.coverMask.size() == 512 * 512 / 2);
+    size_t bits = 0;
+    for (u32 sz = 0; sz < 1024; ++sz) {
+        for (u32 sx = 0; sx < 1024; ++sx) {
+            bits += terrain.coverBit(sx, sz) ? 1 : 0;
+        }
+    }
+    CHECK(bits == 36661);
+    CHECK(terrain.coverBit(562, 229)); // inside the western field patch
+    CHECK_FALSE(terrain.coverBit(0, 0));
+}
+
+TEST_CASE("the terrain texture set of an environment pack parses", "[map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Env Halfling - Work Camp.prp");
+    REQUIRE(pack);
+    const Result<map::TerrainTextureSet> set = map::parseTerrainTextureSet(*pack);
+    REQUIRE(set);
+    CHECK(set->chunk == "[4878]TS\\0");
+    CHECK(set->name == "Terrain Textures Workcamp");
+    CHECK(set->atlasColour.chunk == "[TERRAINTEXTURES_HALFLING_MAIN]TX\\4");
+    CHECK(set->atlasColour.name == "TexC_NEW copy.dds");
+    CHECK(set->atlasNormal.chunk == "[TERRAINTEXTURES_HALFLING_MAIN]TX\\9");
+    CHECK(set->sideColour[0].chunk == "[TERRAINTEXTURES_HALFLING_MAIN]TX\\0"); // TextB1, the rock face
+    CHECK(set->sideColour[1].chunk == "[TERRAINTEXTURES_HALFLING_MAIN]TX\\1"); // B2
+    // B3 and B4 are stored as names only
+    CHECK(set->sideColour[2].chunk.empty());
+    CHECK(set->sideColour[2].name == "Cliff3");
+    CHECK(set->sideColour[3].empty()); // field 51 is an empty byte in this set
+    CHECK(set->sideNormal[3].name == "cliff4_colour_v003 _nm.dds");
+    CHECK(set->soil.chunk == "[TERRAINTEXTURES_HALFLING_MAIN]TX\\24");
+    CHECK(set->minimap == "1048_map_halfling.BMP");
+
+    // the 64 rows of the palette table: sixteen tiles, then the same sixteen
+    // with a vegetation cover definition, then spare rows
+    REQUIRE(set->entries.size() == 64);
+    CHECK(set->entries[0].name == "Grass");
+    CHECK(set->entries[2].name == "Path");
+    CHECK(set->entries[10].name == "Rock");
+    CHECK(set->entries[15].name == "Black");
+    CHECK(set->entries[15].tile == 15);
+    CHECK_FALSE(set->entries[0].hasCover);
+    CHECK(set->entries[16].name == "Grass_SOIL");
+    CHECK(set->entries[16].tile == 0);
+    CHECK(set->entries[16].hasCover);
+    CHECK(set->entries[17].tile == 1);
+    CHECK(set->entries[23].name == "Forest B");
+    CHECK(set->entries[23].tile == 7);
+    CHECK(set->entries[36].name == "noname");
+
+    // no record of this pack is named Cliff3, so the reference stays a name
+    CHECK(map::resolveTextureChunk(*pack, set->sideColour[2]).empty());
+
+    // the Quarry set names its sides b3 / b4 and those records exist, so the
+    // name alone resolves; the comparison drops case and extension
+    const Result<container::Pack> quarry = container::Pack::open(root / "Resources" / "Env Dwarf - Quarry.prp");
+    REQUIRE(quarry);
+    const Result<map::TerrainTextureSet> quarrySet = map::parseTerrainTextureSet(*quarry);
+    REQUIRE(quarrySet);
+    CHECK(quarrySet->sideColour[2].name == "b3");
+    CHECK(map::resolveTextureChunk(*quarry, quarrySet->sideColour[2]) == "[TERRAINTEXTURES_DWARF]TX\\2");
+    CHECK(map::resolveTextureChunk(*quarry, quarrySet->sideColour[3]) == "[TERRAINTEXTURES_DWARF]TX\\3");
+}
+
+TEST_CASE("the terrain of SlaveCamp paints its texture set", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    const Result<map::Map> loaded = map::loadMap(slaveCamp(root));
+    REQUIRE(loaded);
+    render::MapScene built = render::buildMapScene(*loaded);
+
+    project::PackCache cache;
+    CachePacks opener(cache);
+    REQUIRE(render::buildTerrainTextures(*loaded, *templates.index(), opener, built));
+    REQUIRE(built.terrain.ready);
+    CHECK(built.terrain.setName == "Terrain Textures Workcamp");
+    CHECK(built.terrain.atlas.width == 2048);
+    CHECK(built.terrain.atlas.height == 2048);
+    CHECK(built.terrain.sides[0].width == 512);
+    CHECK(built.terrain.sides[1].width == 512);
+    CHECK(built.terrain.sides[2].empty()); // named Cliff3, which this pack does not hold
+
+    REQUIRE(gl.context().makeCurrent());
+    render::Scene scene;
+    scene.showGrid = false;
+    scene.background = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(render::uploadMapScene(built, scene));
+    REQUIRE(scene.items.size() == 17);
+    CHECK(scene.items.front().material.terrain != nullptr);
+
+    constexpr u32 kSize = 256;
+    render::Camera camera;
+    camera.setProjectionMode(render::Camera::Projection::Orthographic);
+    camera.framePreset(render::Camera::Preset::Top, built.boundsMin, built.boundsMax);
+    camera.setOrthoHeight(static_cast<float>(loaded->terrain.width - 1));
+    camera.setDistance(2000.0f);
+    camera.setClip(1.0f, 4000.0f);
+    const Result<Bytes> frame = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(frame);
+    CHECK(writeTga(renderDumpDir() / "slavecamp_atlas_top.tga", kSize, kSize, *frame));
+
+    // mean colour of every atlas tile and of the two resolved side textures,
+    // out of the same pictures the shader samples
+    const Result<Bytes> atlasRgba = image::toRgba8(built.terrain.atlas);
+    REQUIRE(atlasRgba);
+    std::array<glm::dvec3, 16> tileMean{};
+    const u32 tile = built.terrain.atlas.width / map::kAtlasTilesPerSide;
+    for (u32 t = 0; t < 16; ++t) {
+        glm::dvec3 sum(0.0);
+        size_t count = 0;
+        for (u32 y = (t / 4) * tile; y < (t / 4 + 1) * tile; y += 8) {
+            for (u32 x = (t % 4) * tile; x < (t % 4 + 1) * tile; x += 8) {
+                const size_t o = (static_cast<size_t>(y) * built.terrain.atlas.width + x) * 4;
+                sum += glm::dvec3((*atlasRgba)[o], (*atlasRgba)[o + 1], (*atlasRgba)[o + 2]);
+                ++count;
+            }
+        }
+        tileMean[t] = sum / static_cast<f64>(count);
+    }
+    std::array<glm::dvec3, 4> sideMean;
+    sideMean.fill(glm::dvec3(128.0)); // the neutral grey of an empty slot
+    for (size_t side = 0; side < built.terrain.sides.size(); ++side) {
+        const image::Image& picture = built.terrain.sides[side];
+        if (picture.empty()) {
+            continue;
+        }
+        const Result<Bytes> rgba = image::toRgba8(picture);
+        REQUIRE(rgba);
+        glm::dvec3 sum(0.0);
+        size_t count = 0;
+        for (size_t o = 0; o + 3 < rgba->size(); o += 4 * 16) {
+            sum += glm::dvec3((*rgba)[o], (*rgba)[o + 1], (*rgba)[o + 2]);
+            ++count;
+        }
+        sideMean[side] = sum / static_cast<f64>(count);
+    }
+
+    // the frame against the class picture of the cell fields, both averaged
+    // into blocks; a control reads the palette out of the flags nibble, which
+    // is what the format note used to claim, and a second control mirrors the
+    // right classes along x
+    constexpr u32 kBlocks = 128;
+    constexpr u32 kBlockPixels = kSize / kBlocks;
+    const size_t blocks = static_cast<size_t>(kBlocks) * kBlocks;
+    std::vector<f64> frameChannels(blocks * 3, 0.0);
+    for (u32 row = 0; row < kSize; ++row) {
+        for (u32 col = 0; col < kSize; ++col) {
+            const size_t block = static_cast<size_t>(row / kBlockPixels) * kBlocks + col / kBlockPixels;
+            const size_t o = (static_cast<size_t>(row) * kSize + col) * 4;
+            for (size_t c = 0; c < 3; ++c) {
+                frameChannels[block * 3 + c] += (*frame)[o + c];
+            }
+        }
+    }
+    std::vector<f64> classes(blocks * 3, 0.0);
+    std::vector<f64> flagsReading(blocks * 3, 0.0);
+    std::vector<f64> mirrored(blocks * 3, 0.0);
+    // blocks where the class picture says anything at all: most of the map is
+    // the untouched grass outside the playable bowl, and any reading of any
+    // mirror agrees on it, so it would only water the comparison down
+    std::vector<bool> informative(blocks, false);
+    const map::Terrain& terrain = loaded->terrain;
+    const u32 cellsPerBlock = terrain.width / kBlocks;
+    for (u32 z = 0; z < terrain.height; ++z) {
+        for (u32 x = 0; x < terrain.width; ++x) {
+            const map::TerrainCell& cell = terrain.at(x, z);
+            const glm::dvec3 expected = cell.ground() ? tileMean[cell.paletteIndex] : sideMean[cell.sideIndex()];
+            const glm::dvec3 wrong = tileMean[cell.flags & 15];
+            const size_t block = static_cast<size_t>(z / cellsPerBlock) * kBlocks + x / cellsPerBlock;
+            const size_t flipped =
+                static_cast<size_t>(z / cellsPerBlock) * kBlocks + (terrain.width - 1 - x) / cellsPerBlock;
+            if (cell.paletteIndex != 0 || !cell.ground()) {
+                informative[block] = true;
+                informative[flipped] = true; // the mirror reads it from here
+            }
+            for (size_t c = 0; c < 3; ++c) {
+                classes[block * 3 + c] += expected[static_cast<glm::length_t>(c)];
+                flagsReading[block * 3 + c] += wrong[static_cast<glm::length_t>(c)];
+                mirrored[flipped * 3 + c] += expected[static_cast<glm::length_t>(c)];
+            }
+        }
+    }
+    std::vector<f64> frameOf;
+    std::vector<f64> classOf;
+    std::vector<f64> flagsOf;
+    std::vector<f64> mirrorOf;
+    for (size_t block = 0; block < blocks; ++block) {
+        if (!informative[block]) {
+            continue;
+        }
+        for (size_t c = 0; c < 3; ++c) {
+            frameOf.push_back(frameChannels[block * 3 + c]);
+            classOf.push_back(classes[block * 3 + c]);
+            flagsOf.push_back(flagsReading[block * 3 + c]);
+            mirrorOf.push_back(mirrored[block * 3 + c]);
+        }
+    }
+    const f64 fit = correlation(frameOf, classOf);
+    const f64 flagsControl = correlation(frameOf, flagsOf);
+    const f64 mirrorControl = correlation(frameOf, mirrorOf);
+    // measured on this machine: 3 250 informative blocks, fit 0.770 against
+    // 0.465 for the palette read out of the flags nibble (the reading the
+    // format note used to claim) and 0.398 for the right classes mirrored
+    // along x. The thresholds sit inside those gaps: the fit is not one
+    // because the frame is lit (lambert over the slopes) while the class
+    // picture is flat colour.
+    INFO("blocks " << frameOf.size() / 3 << ", class correlation " << fit << ", flags reading " << flagsControl
+                   << ", mirrored " << mirrorControl);
+    CHECK(fit > 0.7);
+    CHECK(fit - flagsControl > 0.25);
+    CHECK(fit - mirrorControl > 0.25);
+
+    // and nothing of the frame is left unpainted
+    size_t background = 0;
+    for (size_t i = 0; i < static_cast<size_t>(kSize) * kSize; ++i) {
+        if (luminance(*frame, i) < 8.0) {
             ++background;
         }
     }

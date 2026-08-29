@@ -117,18 +117,18 @@ void parseTerrain(ByteSpan d, const Entry& entry, Map& map)
             for (u64 i = 0; i < cells; ++i, p += 4) {
                 TerrainCell& c = t.cells[static_cast<size_t>(i)];
                 c.rawHeight = static_cast<u16>(p[0] | ((p[1] & 0x0F) << 8));
-                c.mainTexture = static_cast<u8>(p[1] >> 4);
-                c.foliage = static_cast<u8>(p[2] & 0x0F);
-                c.wallTexture = static_cast<u8>(p[2] >> 4);
-                c.unknown = static_cast<u8>(p[3] & 0x0F);
+                c.flags = static_cast<u8>(p[1] >> 4);
+                c.paletteIndex = static_cast<u8>(p[2] & 0x0F);
+                c.coverVariant = static_cast<u8>(p[2] >> 4);
+                c.sideWeights = p[3];
             }
         } else {
             map.warnings.push_back("terrain grid is smaller than width * height * 4");
         }
     }
     if (const Entry* second = list->find(37)) {
-        t.secondaryMap.assign(d.begin() + static_cast<std::ptrdiff_t>(second->offset()),
-                              d.begin() + static_cast<std::ptrdiff_t>(std::min<u64>(second->data.end, d.size())));
+        t.coverMask.assign(d.begin() + static_cast<std::ptrdiff_t>(second->offset()),
+                           d.begin() + static_cast<std::ptrdiff_t>(std::min<u64>(second->data.end, d.size())));
     }
 }
 
@@ -283,6 +283,35 @@ void parseScripts(ByteSpan d, const Entry& entry, Map& map)
 f32 TerrainCell::height() const
 {
     return static_cast<f32>(rawHeight) / 32.0f;
+}
+
+u8 TerrainCell::sideIndex() const
+{
+    u8 best = 0;
+    u8 bestWeight = static_cast<u8>(sideWeights & 3);
+    for (u8 slot = 1; slot < 4; ++slot) {
+        const u8 weight = static_cast<u8>((sideWeights >> (slot * 2)) & 3);
+        if (weight > bestWeight) {
+            best = slot;
+            bestWeight = weight;
+        }
+    }
+    return best;
+}
+
+bool Terrain::coverBit(u32 sx, u32 sz) const
+{
+    const u32 sw = width * 2;
+    if (sx >= sw || sz >= height * 2) {
+        return false;
+    }
+    // eight samples per byte, low bit first, 2*width samples per row
+    const u64 bit = static_cast<u64>(sz) * sw + sx;
+    const u64 byte = bit / 8;
+    if (byte >= coverMask.size()) {
+        return false;
+    }
+    return (coverMask[static_cast<size_t>(byte)] >> (bit % 8)) & 1;
 }
 
 size_t Map::entityCount() const

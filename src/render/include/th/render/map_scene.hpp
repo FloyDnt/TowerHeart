@@ -5,12 +5,15 @@
 #include <th/geometry/model.hpp>
 #include <th/image/image.hpp>
 #include <th/map/map.hpp>
+#include <th/map/template_index.hpp>
+#include <th/map/texture_set.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_objects.hpp>
 #include <th/render/scene.hpp>
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <vector>
 
 namespace th::render {
@@ -25,6 +28,31 @@ inline constexpr u32 kTerrainTiles = 4;
 /// visible on a terrain of a hundred units, small enough to stay one texture
 /// fetch away from free.
 inline constexpr u32 kTerrainRampSteps = 64;
+
+/// World units one atlas tile repeat covers on the ground. The file stores no
+/// scale; this one was picked against screenshots of the game.
+inline constexpr f32 kTerrainTileSpan = 4.0f;
+
+/// World units one side texture repeat covers on a cliff face.
+inline constexpr f32 kTerrainSideSpan = 8.0f;
+
+/// The texture set of a map read into pictures, everything CPU side. The cell
+/// plane always builds with the scene; the atlas and the side textures need
+/// the environment pack, which buildTerrainTextures() reads.
+struct TerrainTextures
+{
+    /// width x height RGBA8 data plane: R = palette index, G = flags,
+    /// B = side weights, A = cover variant, raw byte values per cell.
+    image::Image cells;
+    /// Field 40 of the set: the colour atlas, a 4 x 4 sheet of tiles.
+    image::Image atlas;
+    /// B1..B4 colour maps (fields 42, 45 and the named 48, 51). A side the
+    /// set does not resolve stays empty and draws neutral grey.
+    std::array<image::Image, 4> sides;
+    std::string setName; // display name of the record
+    /// The atlas was found and decoded; false keeps the height ramp fallback.
+    bool ready = false;
+};
 
 /// One tile of the terrain: a plain game space mesh, positions at the cell
 /// coordinates of the grid. Neighbouring tiles repeat the vertices of their
@@ -76,11 +104,13 @@ struct MapScene
     /// the map lies under that level.
     geometry::Mesh water;
     /// Colour of the fallback shading: a ramp from the lowest cell of the map
-    /// to the highest, looked up by the u coordinate of a terrain vertex. The
-    /// texture set of the map names its own maps, but how their atlas is laid
-    /// out is not known, so the tint stands in for it and says nothing it
-    /// cannot back up.
+    /// to the highest, looked up by the u coordinate of a terrain vertex. It
+    /// stands in when the texture set of the map cannot be read (an indoor set
+    /// without an atlas, a missing pack).
     image::Image palette;
+    /// The texture set resolved into pictures; terrain.ready says whether the
+    /// tiles draw the atlas or the ramp above.
+    TerrainTextures terrain;
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
     u32 width = 0; // cells of the height grid
@@ -110,8 +140,18 @@ struct MapScene
 /// on both horizontal axes and its height is the y of the vertex: entity
 /// positions of the same map land on this surface, which is how the units are
 /// known. Normals come from the height differences of the neighbouring cells
-/// over the whole grid, so the tiles agree along their shared borders.
+/// over the whole grid, so the tiles agree along their shared borders. The
+/// cell data plane of the texture shading is built here too; the pictures of
+/// the texture set come with buildTerrainTextures().
 [[nodiscard]] MapScene buildMapScene(const map::Map& map);
+
+/// Reads the terrain texture set the map names (main list item 26, the record
+/// sits in the pack of `textureSetId >> 22`) and decodes its colour atlas and
+/// side textures into `built.terrain`. Nothing here touches OpenGL. A map
+/// whose set cannot be read keeps the height ramp: the miss is logged and the
+/// scene stays usable, so the status is informational.
+[[nodiscard]] Status buildTerrainTextures(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
+                                          MapScene& built);
 
 /// Uploads the tiles and the water plane of `built` and appends them to
 /// `scene`, noting on every tile the item it became. Needs the OpenGL context

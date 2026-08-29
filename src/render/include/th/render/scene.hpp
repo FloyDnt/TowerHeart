@@ -12,6 +12,20 @@
 
 namespace th::render {
 
+/// Textures of a terrain draw beyond the tile atlas, which rides in the
+/// diffuse slot: the per cell data plane (palette index, flags, side weights
+/// as raw bytes, read with texelFetch) and the four side textures that paint
+/// cliff faces. The sixteen tiles of a map share one of these.
+struct TerrainMaps
+{
+    GpuTexture cells;
+    std::array<GpuTexture, 4> sides;
+    /// World units one atlas tile repeat covers on the ground.
+    float tileSpan = 4.0f;
+    /// World units one side texture repeat covers on a cliff face.
+    float sideSpan = 8.0f;
+};
+
 /// Material as the renderer sees it: the diffuse map of the material record
 /// plus a few switches. Texture pointers are shared between draw items. An
 /// empty diffuse slot draws against a neutral grey the renderer keeps; `color`
@@ -19,6 +33,10 @@ namespace th::render {
 struct DrawMaterial
 {
     std::shared_ptr<GpuTexture> diffuse;
+    /// Set on the terrain tiles of a map: the fragment stage then picks its
+    /// colour per cell out of the atlas in `diffuse` and the maps here instead
+    /// of sampling `diffuse` by the vertex uv.
+    std::shared_ptr<TerrainMaps> terrain;
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     bool alphaTest = false;
     bool doubleSided = true;

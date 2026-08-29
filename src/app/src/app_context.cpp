@@ -453,6 +453,12 @@ void AppContext::openMap(const AssetRef& ref)
             if (cancel.cancelled()) {
                 return Status(Error(kCancelledMessage));
             }
+            progress(0.96f, "reading the terrain textures");
+            // a set that cannot be read keeps the height ramp; the miss is
+            // logged, not raised: the map is still worth showing
+            if (Status status = render::buildTerrainTextures(*parsed, **templates, opener, *scene); !status) {
+                log::warning("app", "terrain textures of {}: {}", parsed->mapId, status.error().message);
+            }
             progress(0.97f, "sorting the markers");
             scene->markers = render::buildMapMarkers(*parsed, scene->objects);
             // every instance and every marker gets its own pick id, so a click

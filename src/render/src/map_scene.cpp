@@ -1,4 +1,5 @@
 #include <th/core/log.hpp>
+#include <th/image/loader.hpp>
 #include <th/render/map_scene.hpp>
 
 #include <algorithm>
@@ -72,6 +73,30 @@ u8 toByte(float value)
     return static_cast<u8>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
+/// The per cell plane the terrain shader reads with texelFetch: raw bytes of
+/// the palette index, the flags, the side weights and the cover variant.
+image::Image buildCellPlane(const map::Terrain& terrain)
+{
+    image::Image cells;
+    cells.name = "terrain cells";
+    cells.format = image::PixelFormat::Rgba8;
+    cells.width = terrain.width;
+    cells.height = terrain.height;
+    image::MipLevel level;
+    level.width = cells.width;
+    level.height = cells.height;
+    level.data.resize(static_cast<size_t>(terrain.width) * terrain.height * 4);
+    for (size_t i = 0; i < terrain.cells.size(); ++i) {
+        const map::TerrainCell& cell = terrain.cells[i];
+        level.data[i * 4 + 0] = cell.paletteIndex;
+        level.data[i * 4 + 1] = cell.flags;
+        level.data[i * 4 + 2] = cell.sideWeights;
+        level.data[i * 4 + 3] = cell.coverVariant;
+    }
+    cells.levels.push_back(std::move(level));
+    return cells;
+}
+
 } // namespace
 
 u32 MapScene::vertexCount() const
@@ -127,6 +152,8 @@ MapScene buildMapScene(const map::Map& source)
         log::warning(kLog, "map {} carries no usable height grid", source.mapId);
         return built;
     }
+
+    built.terrain.cells = buildCellPlane(terrain);
 
     const u32 gridW = terrain.width;
     const u32 gridH = terrain.height;
@@ -249,6 +276,53 @@ MapScene buildMapScene(const map::Map& source)
     return built;
 }
 
+Status buildTerrainTextures(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
+                            MapScene& built)
+{
+    built.terrain.ready = false;
+    if (map.textureSetId == 0) {
+        return Error("map " + map.mapId + " names no terrain texture set");
+    }
+    const u32 packId = map.textureSetId >> 22;
+    const auto file = templates.packFiles().find(packId);
+    if (file == templates.packFiles().end()) {
+        return Error("no pack of the installation carries the texture set id " + std::to_string(packId));
+    }
+    Result<std::shared_ptr<const container::Pack>> pack = packs.open(file->second);
+    if (!pack) {
+        return pack.error();
+    }
+    Result<map::TerrainTextureSet> set = map::parseTerrainTextureSet(**pack);
+    if (!set) {
+        return set.error();
+    }
+    built.terrain.setName = set->name;
+    if (set->atlasColour.chunk.empty()) {
+        // the indoor sets ("Sky Dome Only") name no atlas; the ramp stays
+        return Error("texture set " + set->name + " names no colour atlas");
+    }
+    const image::TextureLoader loader(**pack);
+    Result<image::Image> atlas = loader.load(set->atlasColour.chunk);
+    if (!atlas) {
+        return atlas.error();
+    }
+    built.terrain.atlas = std::move(*atlas);
+    for (u32 side = 0; side < 4; ++side) {
+        const std::string chunk = map::resolveTextureChunk(**pack, set->sideColour[side]);
+        if (chunk.empty()) {
+            continue;
+        }
+        Result<image::Image> picture = loader.load(chunk);
+        if (picture) {
+            built.terrain.sides[side] = std::move(*picture);
+        } else {
+            log::warning(kLog, "side texture {} of {}: {}", chunk, set->name, picture.error().message);
+        }
+    }
+    built.terrain.ready = true;
+    return Status::success();
+}
+
 Status uploadMapScene(MapScene& built, Scene& scene)
 {
     for (TerrainTile& tile : built.tiles) {
@@ -264,6 +338,32 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         return status;
     }
 
+    // the texture set path: the atlas rides the diffuse slot and the shader
+    // picks the tile per cell; without it the tiles keep the height ramp
+    std::shared_ptr<GpuTexture> atlas;
+    std::shared_ptr<TerrainMaps> terrain;
+    if (built.terrain.ready && !built.terrain.atlas.empty() && !built.terrain.cells.empty()) {
+        atlas = std::make_shared<GpuTexture>();
+        if (Status status = atlas->upload(built.terrain.atlas, true); !status) {
+            return status;
+        }
+        terrain = std::make_shared<TerrainMaps>();
+        terrain->tileSpan = kTerrainTileSpan;
+        terrain->sideSpan = kTerrainSideSpan;
+        // raw data, so no sRGB; the shader reads it with texelFetch only
+        if (Status status = terrain->cells.upload(built.terrain.cells, false); !status) {
+            return status;
+        }
+        for (size_t side = 0; side < built.terrain.sides.size(); ++side) {
+            if (built.terrain.sides[side].empty()) {
+                continue; // an empty slot binds the neutral grey of the renderer
+            }
+            if (Status status = terrain->sides[side].upload(built.terrain.sides[side], true); !status) {
+                return status;
+            }
+        }
+    }
+
     for (TerrainTile& tile : built.tiles) {
         auto gpu = std::make_shared<GpuMesh>();
         if (Status status = gpu->upload(tile.mesh); !status) {
@@ -271,7 +371,8 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         }
         DrawItem item;
         item.mesh = std::move(gpu);
-        item.material.diffuse = palette;
+        item.material.diffuse = terrain ? atlas : palette;
+        item.material.terrain = terrain;
         // a height field is closed from above and the winding is built here,
         // so the far side of it is never worth drawing
         item.material.doubleSided = false;

@@ -368,6 +368,11 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         shader.set("uLightColor", scene.light.color * scene.light.intensity);
         shader.set("uAmbient", scene.light.ambient);
         shader.set("uDiffuse", 0);
+        shader.set("uCells", 1);
+        shader.set("uSideA", 2);
+        shader.set("uSideB", 3);
+        shader.set("uSideC", 4);
+        shader.set("uSideD", 5);
         shader.set("uSelectTint", glm::vec3(scene.selectionColor));
         shader.set("uViewMode", static_cast<int>(m_settings.viewMode));
         if (m_settings.wireframe) {
@@ -468,6 +473,22 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
                                                 : &m_neutralTexture;
                 glActiveTexture(GL_TEXTURE0);
                 glBindTexture(GL_TEXTURE_2D, texture->id());
+                const TerrainMaps* terrain = item.material.terrain.get();
+                shader.set("uTerrain", terrain ? 1 : 0);
+                if (terrain) {
+                    const auto bindUnit = [this](unsigned unit, const GpuTexture& map) {
+                        glActiveTexture(GL_TEXTURE0 + unit);
+                        glBindTexture(GL_TEXTURE_2D, map.valid() ? map.id() : m_neutralTexture.id());
+                    };
+                    bindUnit(1, terrain->cells);
+                    for (unsigned side = 0; side < terrain->sides.size(); ++side) {
+                        // a side the set does not carry paints neutral grey
+                        bindUnit(2 + side, terrain->sides[side]);
+                    }
+                    glActiveTexture(GL_TEXTURE0);
+                    shader.set("uTileSpan", terrain->tileSpan);
+                    shader.set("uSideSpan", terrain->sideSpan);
+                }
                 shader.set("uColor", item.material.color);
                 shader.set("uUnlit", item.material.unlit ? 1 : 0);
                 shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);

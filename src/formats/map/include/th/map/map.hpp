@@ -30,11 +30,11 @@ inline constexpr u32 kCameras = 102;
 /// One cell of the 512 x 512 terrain grid (4 bytes in the file).
 struct TerrainCell
 {
-    u16 rawHeight = 0;  // 12 bit
-    u8 mainTexture = 0; // 4 bit palette index
-    u8 foliage = 0;     // 4 bit
-    u8 wallTexture = 0; // 4 bit
-    u8 unknown = 0;     // 4 bit, purpose unknown
+    u16 rawHeight = 0;   // 12 bit, bytes 0 and 1
+    u8 flags = 0;        // high nibble of byte 1; bit 1 = ground, clear on cliff faces
+    u8 paletteIndex = 0; // low nibble of byte 2: tile of the texture set atlas (0..15)
+    u8 coverVariant = 0; // high nibble of byte 2: 0..2, vegetation cover selector
+    u8 sideWeights = 0;  // byte 3: four 2 bit weights of the side textures B1..B4
 
     /// Height in world units. The twelve raw bits are a fixed point value of
     /// a thirty-second of a unit: ((16 * (b1 & 0xF) + (b0 >> 4) + (b0 & 0xF) / 16) / 2)
@@ -42,6 +42,17 @@ struct TerrainCell
     /// One cell is one unit on both horizontal axes, so an entity standing on
     /// the ground has this height, sampled between the four cells around it.
     [[nodiscard]] f32 height() const;
+
+    /// The cell is painted with its atlas tile. Cells with the bit clear are
+    /// cliff faces and take a side texture instead: over the whole game their
+    /// slope median is above one unit per cell while ground cells sit near
+    /// zero, which is how the bit was told apart.
+    [[nodiscard]] bool ground() const { return (flags & 0x2) != 0; }
+
+    /// Side texture the weights pick: the slot whose 2 bit weight is largest,
+    /// a tie going to the earlier slot. The maps only ever store one non zero
+    /// weight (0x03, 0x0C, 0x30 or 0xC0), so this is the selector in practice.
+    [[nodiscard]] u8 sideIndex() const;
 };
 
 struct Terrain
@@ -52,9 +63,16 @@ struct Terrain
     std::string outdoorSet;
     f32 waterLevel = 0;
     std::vector<TerrainCell> cells; // width * height, row major (z, x)
-    Bytes secondaryMap;             // width * height / 2 bytes, purpose unknown
+    /// Item 37: a one bit mask of 2*width x 2*height samples (four per cell),
+    /// row major, eight samples per byte starting at the low bit. Semantics
+    /// are a hypothesis (vegetation cover); the layout is proven.
+    Bytes coverMask;
 
     [[nodiscard]] const TerrainCell& at(u32 x, u32 z) const { return cells[static_cast<size_t>(z) * width + x]; }
+
+    /// One sample of the cover mask; sx and sz run over 2*width and 2*height.
+    /// False when the map carries no mask or the sample lies outside it.
+    [[nodiscard]] bool coverBit(u32 sx, u32 sz) const;
 };
 
 /// Family of a placed object, taken from the second flag byte of its record.
