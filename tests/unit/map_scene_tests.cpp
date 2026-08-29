@@ -368,6 +368,54 @@ TEST_CASE("the landscape of SlaveCamp matches its height grid", "[render][gl][ga
     CHECK(background == 0);
 }
 
+TEST_CASE("SlaveCamp's own camera is not the one that would frame its box", "[map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<map::Map> loaded = map::loadMap(slaveCamp(root));
+    REQUIRE(loaded);
+    const render::MapScene built = render::buildMapScene(*loaded);
+
+    const glm::vec3 filePosition(loaded->cameraPosition.x, loaded->cameraPosition.y, loaded->cameraPosition.z);
+    const glm::vec3 fileForward =
+        loaded->cameraForward.x == 0.0f && loaded->cameraForward.y == 0.0f && loaded->cameraForward.z == 0.0f
+            ? glm::vec3(0.0f, 0.0f, 1.0f)
+            : glm::normalize(glm::vec3(loaded->cameraForward.x, loaded->cameraForward.y, loaded->cameraForward.z));
+
+    render::Camera fromBox;
+    fromBox.setMode(render::Camera::Mode::Fly);
+    fromBox.frame(built.boundsMin, built.boundsMax);
+
+    // the map maker's chosen shot, not a guess centred on the landscape box:
+    // this is the whole point of opening a map with the file's own camera
+    // rather than 7.2's box frame, so the two have to disagree by a wide margin
+    CHECK(glm::distance(filePosition, fromBox.position()) > 50.0f);
+
+    render::Camera fromFile;
+    fromFile.setMode(render::Camera::Mode::Fly);
+    fromFile.setPosition(filePosition);
+    fromFile.setLookDirection(fileForward);
+    CHECK(fromFile.forward().x == Approx(fileForward.x).margin(1e-4f));
+    CHECK(fromFile.forward().y == Approx(fileForward.y).margin(1e-4f));
+    CHECK(fromFile.forward().z == Approx(fileForward.z).margin(1e-4f));
+
+    // inside the map's own footprint and near the ground it stands over: a
+    // director's shot of one place in the camp, not a box-centred guess
+    // floating outside it (298.22, 28.64, 143.74 against bounds 0..511,
+    // 10.5..56.66, 0..511 on this map)
+    CHECK(filePosition.x > built.boundsMin.x);
+    CHECK(filePosition.x < built.boundsMax.x);
+    CHECK(filePosition.z > built.boundsMin.z);
+    CHECK(filePosition.z < built.boundsMax.z);
+    CHECK(filePosition.y > built.boundsMin.y - 5.0f);
+    CHECK(filePosition.y < built.boundsMax.y + 5.0f);
+    // looking down at that ground rather than up at the sky: the signature of
+    // an establishing shot, not aimed at the box centre the way frame() would
+    CHECK(fileForward.y < -0.3f);
+}
+
 TEST_CASE("terrain cells answer their texture fields", "[map]")
 {
     map::TerrainCell cell;

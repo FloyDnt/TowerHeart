@@ -35,6 +35,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -330,6 +331,24 @@ void MainWindow::buildMenus()
     addCameraPreset(QStringLiteral("&Front"), Qt::Key_1, render::Camera::Preset::Front);
     addCameraPreset(QStringLiteral("&Side"), Qt::Key_3, render::Camera::Preset::Side);
     addCameraPreset(QStringLiteral("&Top"), Qt::Key_7, render::Camera::Preset::Top);
+
+    cameraMenu->addSeparator();
+    QAction* flyMode = cameraMenu->addAction(QStringLiteral("F&ly"));
+    flyMode->setCheckable(true);
+    flyMode->setToolTip(QStringLiteral("WASD moves, Q/E up and down, right button looks, wheel sets speed"));
+    flyMode->setShortcut(QKeySequence(Qt::Key_F5));
+    flyMode->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_viewport->addAction(flyMode);
+    connect(flyMode, &QAction::toggled, this, [this](bool on) {
+        m_viewport->setCameraMode(on ? render::Camera::Mode::Fly : render::Camera::Mode::Orbit);
+    });
+    connect(m_viewport, &ViewportWidget::cameraModeChanged, this, [flyMode](render::Camera::Mode mode) {
+        const QSignalBlocker blocker(flyMode); // opening a document flips this without the user clicking it
+        flyMode->setChecked(mode == render::Camera::Mode::Fly);
+    });
+    connect(m_viewport, &ViewportWidget::flySpeedChanged, this, [this](double unitsPerSecond) {
+        statusBar()->showMessage(QStringLiteral("Fly speed: %1 units/s").arg(unitsPerSecond, 0, 'f', 1), 1000);
+    });
 
     view->addSection(QStringLiteral("Overlays"));
     QMenu* skeletonMenu = view->addMenu(QStringLiteral("S&keleton"));

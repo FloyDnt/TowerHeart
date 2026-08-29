@@ -16,6 +16,8 @@
 #include <vector>
 
 class QTimer;
+class QKeyEvent;
+class QFocusEvent;
 
 namespace th::app {
 
@@ -42,6 +44,11 @@ public:
     /// Wall time between two ticks of the frame timer is capped at this, so a
     /// window that was dragged or hidden resumes instead of jumping ahead.
     static constexpr u64 kMaxFrameStepUs = 100000;
+
+    /// Base fly speed a freshly opened map starts at, in world units per
+    /// second: fast enough to cross a 500 unit map in under a minute, slow
+    /// enough that the first press of W does not fling the camera past it.
+    static constexpr float kDefaultFlySpeed = 15.0f;
 
     /// Skeleton overlay: nothing, the rest pose the skeleton stores, or the
     /// pose the player holds, which follows the clip while it runs.
@@ -97,6 +104,11 @@ public:
     /// frameScene() would.
     void applyCameraPreset(render::Camera::Preset preset);
 
+    /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
+    /// F5 shortcut); a no-op, with no signal, when the camera is there already.
+    void setCameraMode(render::Camera::Mode mode);
+    [[nodiscard]] render::Camera::Mode cameraMode() const { return m_camera.mode(); }
+
 signals:
     void picked(unsigned pickId);
     void rendererReady(const QString& gpu, const QString& version);
@@ -107,6 +119,12 @@ signals:
     /// Frames per second the viewport actually paints, measured over the last
     /// window; zero once it stops repainting.
     void frameRateChanged(double fps);
+    /// The camera switched Orbit and Fly, whether from opening a document, the
+    /// menu, or the F5 shortcut; the Camera menu's checkbox follows this.
+    void cameraModeChanged(render::Camera::Mode mode);
+    /// The mouse wheel picked a new base fly speed; the status bar names it
+    /// for a moment the way a DCC viewport's own overlay would.
+    void flySpeedChanged(double unitsPerSecond);
 
 protected:
     void initializeGL() override;
@@ -116,6 +134,9 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
 
 private:
     /// Uploads the document that was just set, now or at the first paint.
@@ -131,6 +152,20 @@ private:
     /// map, or the scene's line batches (a bare grid), or a default when there
     /// is nothing at all.
     void framingBounds(glm::vec3& lo, glm::vec3& hi) const;
+    /// Puts the camera where a freshly opened document wants it: Orbit framed
+    /// on the box for a model, Fly at the file's own camera for a map (Fly
+    /// with a box frame instead when the file carries no usable direction).
+    /// Called once per document, unlike frameCamera(), which the F key and a
+    /// deferred upload also call on a document already open.
+    void applyDocumentCamera();
+    /// One WASD/Q/E/Shift key of the fly input, true if `key` was one of them
+    /// (and m_flyInput was updated to `down`).
+    bool setFlyKey(int key, bool down);
+    /// The fly movement of one frame timer tick.
+    void stepFly(u64 dtUs);
+    /// Any WASD/Q/E key of m_flyInput is down; Shift alone does not count,
+    /// since it only scales a movement that is already happening.
+    [[nodiscard]] bool flying() const;
     /// Copies the bone palettes of the pose onto the draw items and repaints.
     void applyPose();
     /// The copy alone, for the paths that repaint anyway.
@@ -164,6 +199,12 @@ private:
     QPoint m_lastMouse;
     Qt::MouseButtons m_buttons;
     bool m_dragged = false;
+    /// Held WASD/Q/E/Shift keys of Fly mode; sampled by the frame timer, which
+    /// runs while any movement key of it is down (see syncFrameTimer()).
+    render::FlyInput m_flyInput;
+    /// Base fly speed in world units per second, before the Shift boost;
+    /// stepped by the mouse wheel while Fly is active.
+    float m_flySpeed = kDefaultFlySpeed;
     QTimer* m_frameTimer = nullptr;
     QElapsedTimer m_frameClock;
     QElapsedTimer m_rateClock;

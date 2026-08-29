@@ -1278,6 +1278,161 @@ TEST_CASE("camera presets frame a box along an axis", "[render]")
     CHECK(dragged.yaw() != Approx(top.yaw()));
 }
 
+TEST_CASE("fly frames and presets place the eye outside the box, facing the same way Orbit's would", "[render]")
+{
+    const glm::vec3 lo(-1.0f, 0.0f, -1.0f);
+    const glm::vec3 hi(1.0f, 2.0f, 1.0f);
+    const glm::vec3 centre = (lo + hi) * 0.5f;
+
+    render::Camera orbitRef;
+    orbitRef.frame(lo, hi);
+    const float distance = orbitRef.distance();
+
+    // frame(): fly has no target of its own to send to the centre, so it
+    // places the eye the same distance away frame() would put an orbit
+    // camera, back along whatever direction it already faced
+    render::Camera fly;
+    fly.setMode(render::Camera::Mode::Fly);
+    fly.frame(lo, hi);
+    CHECK(glm::length(fly.position() - centre) == Approx(distance).margin(1e-3f));
+    CHECK(glm::distance(fly.position() + fly.forward() * distance, centre) < 1e-3f);
+
+    // framePreset(): the same axis, from the same side, looking the same way
+    // an Orbit camera framed with the identical preset would - Front/Side/Top
+    // are not supposed to read differently just because the mode differs
+    for (const render::Camera::Preset preset :
+         {render::Camera::Preset::Front, render::Camera::Preset::Side, render::Camera::Preset::Top}) {
+        render::Camera orbitPreset;
+        orbitPreset.framePreset(preset, lo, hi);
+
+        render::Camera flyPreset;
+        flyPreset.setMode(render::Camera::Mode::Fly);
+        flyPreset.framePreset(preset, lo, hi);
+
+        INFO("preset " << static_cast<int>(preset));
+        CHECK(flyPreset.position().x == Approx(orbitPreset.position().x).margin(1e-3f));
+        CHECK(flyPreset.position().y == Approx(orbitPreset.position().y).margin(1e-3f));
+        CHECK(flyPreset.position().z == Approx(orbitPreset.position().z).margin(1e-3f));
+        CHECK(flyPreset.forward().x == Approx(orbitPreset.forward().x).margin(1e-3f));
+        CHECK(flyPreset.forward().y == Approx(orbitPreset.forward().y).margin(1e-3f));
+        CHECK(flyPreset.forward().z == Approx(orbitPreset.forward().z).margin(1e-3f));
+    }
+}
+
+TEST_CASE("switching camera mode keeps the eye where it was and facing the same way", "[render]")
+{
+    render::Camera camera;
+    camera.orbit(0.4f, -0.2f);
+    camera.setDistance(7.5f);
+    const glm::vec3 eyeBefore = camera.position();
+    const glm::vec3 forwardBefore = camera.forward();
+
+    camera.setMode(render::Camera::Mode::Fly);
+    CHECK(glm::distance(camera.position(), eyeBefore) < 1e-4f);
+    CHECK(glm::distance(camera.forward(), forwardBefore) < 1e-4f);
+
+    // and back again: the round trip lands on the same eye and direction,
+    // not wherever the leftover distance happens to place an orbit camera
+    camera.setMode(render::Camera::Mode::Orbit);
+    CHECK(glm::distance(camera.position(), eyeBefore) < 1e-3f);
+    CHECK(glm::distance(camera.forward(), forwardBefore) < 1e-3f);
+
+    // same mode again is a no-op: nothing about the eye moves
+    const glm::vec3 eyeNow = camera.position();
+    camera.setMode(render::Camera::Mode::Orbit);
+    CHECK(camera.position() == eyeNow);
+}
+
+TEST_CASE("setLookDirection points forward() at the given direction", "[render]")
+{
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    for (const glm::vec3& direction : {glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f),
+                                       glm::vec3(0.3f, 0.6f, -0.2f), glm::vec3(-0.5f, -0.85f, 0.4f)}) {
+        camera.setLookDirection(direction);
+        const glm::vec3 expected = glm::normalize(direction);
+        INFO("direction " << direction.x << ", " << direction.y << ", " << direction.z);
+        CHECK(camera.forward().x == Approx(expected.x).margin(1e-4f));
+        CHECK(camera.forward().y == Approx(expected.y).margin(1e-4f));
+        CHECK(camera.forward().z == Approx(expected.z).margin(1e-4f));
+    }
+
+    // exactly straight up clamps to kPitchLimit instead of 90 degrees, the
+    // same guard framePreset(Top) relies on: forward() stays shy of world up
+    // rather than running parallel to it, which is what would send view()'s
+    // glm::lookAt into a degenerate cross product
+    camera.setLookDirection(glm::vec3(0.0f, 1.0f, 0.0f));
+    CHECK(camera.forward().y < 1.0f);
+    CHECK(camera.forward().y > 0.999f);
+}
+
+TEST_CASE("a fly step moves along the camera's own forward and right, boosted by Shift", "[render]")
+{
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    camera.setLookDirection(glm::vec3(1.0f, 0.0f, 0.0f)); // facing +X
+    const glm::vec3 start = camera.position();
+
+    render::FlyInput input;
+    input.forward = true;
+    const float speed = 10.0f;
+    const float dt = 0.5f;
+    camera.move(render::flyStep(input, speed, dt));
+    CHECK(glm::distance(camera.position(), start + glm::vec3(speed * dt, 0.0f, 0.0f)) < 1e-4f);
+
+    // holding forward and right at once is one direction, not a diagonal that
+    // outruns a straight press: the step still covers speed * dt in total
+    input.right = true;
+    const glm::vec3 step = render::flyStep(input, speed, dt);
+    CHECK(glm::length(step) == Approx(speed * dt).margin(1e-4f));
+
+    // Shift multiplies the whole step by kFlySpeedBoost
+    input = render::FlyInput{};
+    input.up = true;
+    input.boost = true;
+    CHECK(glm::length(render::flyStep(input, speed, dt)) == Approx(speed * dt * render::kFlySpeedBoost).margin(1e-4f));
+
+    // nothing held moves nothing
+    CHECK(render::flyStep(render::FlyInput{}, speed, dt) == glm::vec3(0.0f));
+}
+
+TEST_CASE("the wheel steps fly speed on a geometric ladder, clamped to a sane range", "[render]")
+{
+    const float speed = 10.0f;
+    const float steppedUp = render::flySpeedStep(speed, 1);
+    const float steppedDown = render::flySpeedStep(speed, -1);
+    CHECK(steppedUp == Approx(speed * render::kFlySpeedStepFactor));
+    CHECK(steppedDown == Approx(speed / render::kFlySpeedStepFactor));
+    // three notches up and back down lands within rounding of where it began
+    CHECK(render::flySpeedStep(render::flySpeedStep(render::flySpeedStep(speed, 1), 1), -2) == Approx(speed));
+    CHECK(render::flySpeedStep(0.001f, -50) == Approx(render::kFlySpeedMin));
+    CHECK(render::flySpeedStep(1'000'000.0f, 50) == Approx(render::kFlySpeedMax));
+}
+
+TEST_CASE("flying is clamped to a frame around the map box, but F always finds the way back", "[render]")
+{
+    const glm::vec3 lo(0.0f, 10.0f, 0.0f);
+    const glm::vec3 hi(100.0f, 40.0f, 200.0f);
+    const glm::vec3 centre = (lo + hi) * 0.5f;
+
+    // inside the box already: nothing moves
+    const glm::vec3 inside(50.0f, 25.0f, 100.0f);
+    CHECK(render::clampFlyPosition(inside, lo, hi) == inside);
+
+    // horizontal: clamped to the box widened 2x from its centre
+    const glm::vec3 farAway(1'000'000.0f, 25.0f, -1'000'000.0f);
+    const glm::vec3 clampedFar = render::clampFlyPosition(farAway, lo, hi);
+    CHECK(clampedFar.x == Approx(centre.x + (hi.x - lo.x))); // centre + half-width * 2
+    CHECK(clampedFar.z == Approx(centre.z - (hi.z - lo.z))); // centre - half-depth * 2
+    CHECK(clampedFar.y == Approx(25.0f));                    // y was already inside, untouched
+
+    // vertical: the ceiling and floor sit kFlyVerticalMargin off the box
+    CHECK(render::clampFlyPosition(glm::vec3(50.0f, 1'000.0f, 100.0f), lo, hi).y ==
+          Approx(hi.y + render::kFlyVerticalMargin));
+    CHECK(render::clampFlyPosition(glm::vec3(50.0f, -1'000.0f, 100.0f), lo, hi).y ==
+          Approx(lo.y - render::kFlyVerticalMargin));
+}
+
 namespace {
 
 /// Largest overshoot of a point out of an oriented box, along the axes of the

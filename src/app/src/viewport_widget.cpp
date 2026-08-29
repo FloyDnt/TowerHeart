@@ -3,7 +3,10 @@
 #include "app_context.hpp"
 
 #include <th/core/log.hpp>
+#include <th/map/map.hpp>
 
+#include <QFocusEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QTimer>
@@ -147,7 +150,7 @@ void ViewportWidget::showContent()
     }
     makeCurrent();
     uploadContent();
-    frameCamera();
+    applyDocumentCamera();
     doneCurrent();
     update();
 }
@@ -340,7 +343,9 @@ void ViewportWidget::showBoneName(const QPointF& local, const QPoint& global)
 
 void ViewportWidget::syncFrameTimer()
 {
-    if (m_context.player().playing()) {
+    // the timer serves two clocks now: a playing clip and a held fly key,
+    // either one enough to keep it running the way playback alone used to
+    if (m_context.player().playing() || flying()) {
         if (!m_frameTimer->isActive()) {
             m_frameClock.start();
             m_frameTimer->start();
@@ -357,7 +362,51 @@ void ViewportWidget::onFrameTick()
     const qint64 elapsedNs = m_frameClock.isValid() ? m_frameClock.nsecsElapsed() : 0;
     m_frameClock.restart();
     const u64 dtUs = std::min(static_cast<u64>(std::max<qint64>(elapsedNs, 0) / 1000), kMaxFrameStepUs);
-    m_context.advancePlayback(dtUs);
+    if (m_context.player().playing()) {
+        m_context.advancePlayback(dtUs);
+    }
+    if (flying() && m_camera.mode() == render::Camera::Mode::Fly) {
+        stepFly(dtUs);
+    }
+}
+
+bool ViewportWidget::flying() const
+{
+    return m_flyInput.forward || m_flyInput.backward || m_flyInput.left || m_flyInput.right || m_flyInput.up ||
+           m_flyInput.down;
+}
+
+bool ViewportWidget::setFlyKey(int key, bool down)
+{
+    bool* flag = nullptr;
+    switch (key) {
+    case Qt::Key_W: flag = &m_flyInput.forward; break;
+    case Qt::Key_S: flag = &m_flyInput.backward; break;
+    case Qt::Key_A: flag = &m_flyInput.left; break;
+    case Qt::Key_D: flag = &m_flyInput.right; break;
+    // Q/E rather than Space/Ctrl: the down/up pair most editor fly cameras
+    // settle on, which leaves Space and Ctrl free of a second meaning here
+    case Qt::Key_E: flag = &m_flyInput.up; break;
+    case Qt::Key_Q: flag = &m_flyInput.down; break;
+    case Qt::Key_Shift: flag = &m_flyInput.boost; break;
+    default: return false;
+    }
+    *flag = down;
+    return true;
+}
+
+void ViewportWidget::stepFly(u64 dtUs)
+{
+    const float dtSeconds = static_cast<float>(dtUs) / 1'000'000.0f;
+    const glm::vec3 delta = render::flyStep(m_flyInput, m_flySpeed, dtSeconds);
+    if (delta == glm::vec3(0.0f)) {
+        return;
+    }
+    m_camera.move(delta);
+    glm::vec3 lo, hi;
+    framingBounds(lo, hi);
+    m_camera.setPosition(render::clampFlyPosition(m_camera.position(), lo, hi));
+    update();
 }
 
 void ViewportWidget::syncParts(int selectedPart)
@@ -392,7 +441,7 @@ void ViewportWidget::paintGL()
     const auto h = static_cast<u32>(height() * dpr);
     if (m_uploadPending) {
         uploadContent();
-        frameCamera();
+        applyDocumentCamera();
     }
     render::RenderTarget::bindDefault(defaultFramebufferObject());
     m_renderer.reloadChangedShaders(); // debug builds only; throttled internally
@@ -461,6 +510,41 @@ void ViewportWidget::frameCamera()
     m_camera.frame(lo, hi);
 }
 
+void ViewportWidget::setCameraMode(render::Camera::Mode mode)
+{
+    if (m_camera.mode() == mode) {
+        return;
+    }
+    m_camera.setMode(mode);
+    emit cameraModeChanged(mode);
+}
+
+void ViewportWidget::applyDocumentCamera()
+{
+    if (!m_map) {
+        // a model resets to Orbit even if a map left the camera flying, and
+        // frames on its box the way it always has
+        setCameraMode(render::Camera::Mode::Orbit);
+        frameCamera();
+        return;
+    }
+    setCameraMode(render::Camera::Mode::Fly);
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const glm::vec3 forward =
+        file ? glm::vec3(file->cameraForward.x, file->cameraForward.y, file->cameraForward.z) : glm::vec3(0.0f);
+    if (file && glm::length(forward) > 1e-4f) {
+        // the shot the map maker chose, not a box-centred guess: this is the
+        // whole point of 7.6, so it wins whenever the file carries one
+        m_camera.setPosition(glm::vec3(file->cameraPosition.x, file->cameraPosition.y, file->cameraPosition.z));
+        m_camera.setLookDirection(forward);
+        return;
+    }
+    // no usable camera in the file (should not happen on a real map): fall
+    // back to framing the box, still in Fly, from whatever direction the
+    // camera already faces
+    frameCamera();
+}
+
 void ViewportWidget::mousePressEvent(QMouseEvent* event)
 {
     m_lastMouse = event->pos();
@@ -481,7 +565,18 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
         m_dragged = true;
     }
     const float sensitivity = 0.008f;
-    if (m_buttons & Qt::LeftButton) {
+    if (m_camera.mode() == render::Camera::Mode::Fly) {
+        // fly only rotates on the right button, and only while it stays down:
+        // no cursor grab or recentring, so a look this frame is just the
+        // delta since the last one, the same as orbit's drag below
+        if (m_buttons & Qt::RightButton) {
+            // the opposite sign of orbit's drag below: orbit's yaw/pitch are
+            // the direction from the target to the camera, so dragging right
+            // turns the box away from the cursor, while fly's are the look
+            // direction itself, so dragging right has to turn toward it
+            m_camera.look(static_cast<float>(delta.x()) * sensitivity, -static_cast<float>(delta.y()) * sensitivity);
+        }
+    } else if (m_buttons & Qt::LeftButton) {
         m_camera.orbit(-static_cast<float>(delta.x()) * sensitivity, static_cast<float>(delta.y()) * sensitivity);
     } else if (m_buttons & (Qt::MiddleButton | Qt::RightButton)) {
         const float panScale = 0.0015f;
@@ -506,9 +601,49 @@ void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 
 void ViewportWidget::wheelEvent(QWheelEvent* event)
 {
-    const float steps = static_cast<float>(event->angleDelta().y()) / 120.0f;
-    m_camera.dolly(steps > 0 ? 0.85f : 1.0f / 0.85f);
+    const int notch = event->angleDelta().y();
+    if (notch == 0) {
+        return; // a horizontal-only wheel (trackpad) says nothing to either mode
+    }
+    if (m_camera.mode() == render::Camera::Mode::Fly) {
+        // the wheel sets the base fly speed instead of dollying: WASD already
+        // covers distance, so the wheel is free for a second axis of control
+        m_flySpeed = render::flySpeedStep(m_flySpeed, notch > 0 ? 1 : -1);
+        emit flySpeedChanged(m_flySpeed);
+        return;
+    }
+    m_camera.dolly(notch > 0 ? 0.85f : 1.0f / 0.85f);
     update();
+}
+
+void ViewportWidget::keyPressEvent(QKeyEvent* event)
+{
+    // auto-repeat would otherwise refire this same key over and over while it
+    // is held, which is not a new press; the flag it would set is already set
+    if (event->isAutoRepeat() || !setFlyKey(event->key(), true)) {
+        QOpenGLWidget::keyPressEvent(event);
+        return;
+    }
+    syncFrameTimer();
+}
+
+void ViewportWidget::keyReleaseEvent(QKeyEvent* event)
+{
+    if (event->isAutoRepeat() || !setFlyKey(event->key(), false)) {
+        QOpenGLWidget::keyReleaseEvent(event);
+        return;
+    }
+    syncFrameTimer();
+}
+
+void ViewportWidget::focusOutEvent(QFocusEvent* event)
+{
+    // losing focus mid key-down never delivers the matching release (alt-tab,
+    // a click into another dock); without this, that key would read as held
+    // forever and the camera would drift off on its own
+    m_flyInput = render::FlyInput{};
+    syncFrameTimer();
+    QOpenGLWidget::focusOutEvent(event);
 }
 
 } // namespace th::app
