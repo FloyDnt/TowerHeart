@@ -36,7 +36,11 @@ struct TerrainCell
     u8 wallTexture = 0; // 4 bit
     u8 unknown = 0;     // 4 bit, purpose unknown
 
-    /// Height in world units: ((16 * (b1 & 0xF) + (b0 >> 4) + (b0 & 0xF) / 16) / 2).
+    /// Height in world units. The twelve raw bits are a fixed point value of
+    /// a thirty-second of a unit: ((16 * (b1 & 0xF) + (b0 >> 4) + (b0 & 0xF) / 16) / 2)
+    /// is the same number as rawHeight / 32, and the grid spans 0 .. 127.97.
+    /// One cell is one unit on both horizontal axes, so an entity standing on
+    /// the ground has this height, sampled between the four cells around it.
     [[nodiscard]] f32 height() const;
 };
 

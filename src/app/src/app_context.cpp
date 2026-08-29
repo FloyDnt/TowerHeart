@@ -7,6 +7,7 @@
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
+#include <th/map/map.hpp>
 #include <th/project/installation_packs.hpp>
 
 #include <QMetaObject>
@@ -137,6 +138,7 @@ void AppContext::applyProjectSettings(const project::ProjectFile& project)
 void AppContext::closeProject()
 {
     closeModel();
+    closeMap();
     closeTexture();
     cancelJob(m_catalogJob);
     m_catalogJob = 0;
@@ -176,6 +178,7 @@ void AppContext::openAsset(const AssetRef& ref)
     switch (entry->kind) {
     case AssetKind::Model: openModel(ref); return;
     case AssetKind::Texture: openTexture(ref); return;
+    case AssetKind::Map: openMap(ref); return;
     default: break;
     }
     emit statusMessage(QStringLiteral("%1 is a %2; no document reads that kind yet")
@@ -215,6 +218,7 @@ void AppContext::openModel(const AssetRef& ref)
         return;
     }
 
+    closeMap(); // one viewport, one document: the map that was open lets go
     cancelJob(m_modelJob);
     cancelJob(m_matchJob); // the shared clips of the previous model are stale
     auto slot = std::make_shared<ModelSlot>();
@@ -349,6 +353,89 @@ void AppContext::openTexture(const AssetRef& ref)
                        progress(1.0f, "done");
                        return Status::success();
                    });
+}
+
+void AppContext::openMap(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    if (!m_project) {
+        return;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    if (!catalog) {
+        m_pendingAssetRef = ref; // opened as soon as the catalog arrives
+        return;
+    }
+    const project::AssetEntry* entry = catalog->find(ref);
+    if (entry == nullptr) {
+        emit mapFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
+        return;
+    }
+    if (entry->kind != AssetKind::Map) {
+        emit mapFailed(QStringLiteral("%1 is a %2, not a map")
+                           .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
+        return;
+    }
+
+    closeModel(); // the viewport is shared, so the model that was open lets go
+    cancelJob(m_mapJob);
+    auto slot = std::make_shared<MapSlot>();
+    slot->ref = catalog->refOf(*entry);
+    m_mapSlot = slot;
+    const std::filesystem::path path = entry->file;
+    m_mapJob = runTracked(QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
+                          [path, slot](const JobProgress& progress, const CancelToken& cancel) {
+                              progress(0.1f, "reading the map file");
+                              Result<map::Map> parsed = map::loadMap(path);
+                              if (!parsed) {
+                                  return Status(parsed.error());
+                              }
+                              if (cancel.cancelled()) {
+                                  return Status(Error(kCancelledMessage));
+                              }
+                              progress(0.6f, "building the terrain");
+                              auto scene = std::make_shared<render::MapScene>(render::buildMapScene(*parsed));
+                              if (scene->tiles.empty()) {
+                                  return Status(Error("no terrain in " + file::toUtf8(path)));
+                              }
+                              slot->scene = std::move(scene);
+                              slot->map = std::make_shared<const map::Map>(std::move(*parsed));
+                              progress(1.0f, "done");
+                              return Status::success();
+                          });
+}
+
+void AppContext::closeMap()
+{
+    cancelJob(m_mapJob);
+    m_mapJob = 0;
+    m_mapSlot.reset();
+    if (!m_mapScene) {
+        return;
+    }
+    m_mapScene.reset();
+    m_map.reset();
+    m_mapRef.reset();
+    emit mapClosed();
+}
+
+void AppContext::adoptMap(quint64 id)
+{
+    m_mapJob = 0;
+    const std::shared_ptr<MapSlot> slot = std::move(m_mapSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->scene) {
+        emit mapFailed(info->message.empty() ? QStringLiteral("the map produced nothing")
+                                             : QString::fromStdString(info->message));
+        return;
+    }
+    m_mapScene = slot->scene;
+    m_map = slot->map;
+    m_mapRef = slot->ref;
+    emit mapOpened(QString::fromStdString(m_mapRef->name));
 }
 
 void AppContext::closeTexture()
@@ -691,6 +778,10 @@ void AppContext::onJobFinished(quint64 id)
     }
     if (id == m_textureJob) {
         adoptTexture(id);
+        return;
+    }
+    if (id == m_mapJob) {
+        adoptMap(id);
         return;
     }
     if (id == m_matchJob) {

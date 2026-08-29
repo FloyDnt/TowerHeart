@@ -11,6 +11,7 @@
 #include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
 #include <th/project/project.hpp>
+#include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/playback.hpp>
 
@@ -99,6 +100,18 @@ public:
     /// uploads it from there. A second call replaces the model that is open.
     void openModel(const AssetRef& ref);
     void closeModel();
+
+    /// Reads the map file into a landscape on the worker pool (a row in Jobs)
+    /// and publishes it with mapOpened(); the viewport uploads it from there.
+    /// A map is a loose file, so the key of the asset carries no chunk.
+    void openMap(const AssetRef& ref);
+    void closeMap();
+
+    /// The open map and its landscape, or null. The parsed file rides along:
+    /// the entities of it belong to the tasks that place objects.
+    [[nodiscard]] const std::shared_ptr<const map::Map>& mapFile() const { return m_map; }
+    [[nodiscard]] const std::shared_ptr<render::MapScene>& mapScene() const { return m_mapScene; }
+    [[nodiscard]] const std::optional<AssetRef>& mapRef() const { return m_mapRef; }
 
     /// Reads the picture into an Image on the worker pool and publishes it
     /// with textureOpened(). Both a record of a picture class and a loose
@@ -204,6 +217,10 @@ signals:
     void textureClosed();
     void textureFailed(const QString& message);
 
+    void mapOpened(const QString& name);
+    void mapClosed();
+    void mapFailed(const QString& message);
+
     /// Shared clips matched to the skeleton were appended to the open model's
     /// list; the panels showing that list rebuild it.
     void sharedAnimationsAdded();
@@ -233,6 +250,14 @@ private:
     struct ModelSlot
     {
         std::shared_ptr<render::ModelScene> scene;
+        AssetRef ref;
+    };
+
+    /// Result slot of the map job, read on the UI thread the same way.
+    struct MapSlot
+    {
+        std::shared_ptr<const map::Map> map;
+        std::shared_ptr<render::MapScene> scene;
         AssetRef ref;
     };
 
@@ -273,6 +298,7 @@ private:
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
     void adoptModel(quint64 id);
     void adoptTexture(quint64 id);
+    void adoptMap(quint64 id);
 
     /// Points the Material section at whatever the UI selected: a material
     /// asset picked in the browser wins, otherwise the material of the
@@ -321,6 +347,11 @@ private:
     std::optional<AssetRef> m_pendingAssetRef;
     std::shared_ptr<ModelSlot> m_modelSlot;
     u64 m_modelJob = 0;
+    std::shared_ptr<const map::Map> m_map;
+    std::shared_ptr<render::MapScene> m_mapScene;
+    std::optional<AssetRef> m_mapRef;
+    std::shared_ptr<MapSlot> m_mapSlot;
+    u64 m_mapJob = 0;
     std::shared_ptr<const OpenTexture> m_texture;
     std::optional<AssetRef> m_textureRef;
     std::shared_ptr<TextureSlot> m_textureSlot;

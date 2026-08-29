@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/render/camera.hpp>
+#include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/renderer.hpp>
 #include <th/render/scene.hpp>
@@ -22,6 +23,14 @@ class AppContext;
 /// The 3D viewport: owns the OpenGL context, the renderer and the camera.
 /// Scene content is supplied by the main window. It also owns the frame timer
 /// of the playback: the clock lives in the context, the paint loop here.
+///
+/// A model and a map are two documents over one widget rather than two
+/// widgets: a second QOpenGLWidget would mean a second context, and with it a
+/// second renderer and a second copy of every texture. So the viewport holds
+/// at most one of the two at a time - setModel() and setMap() each drop what
+/// the other put in the scene - and the parts that only a model has (the pose,
+/// the skeleton and bounds overlays, the bone names) simply do nothing while a
+/// map is open.
 class ViewportWidget : public QOpenGLWidget
 {
     Q_OBJECT
@@ -52,6 +61,12 @@ public:
     void setModel(std::shared_ptr<render::ModelScene> model);
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& model() const { return m_model; }
 
+    /// Shows that map, releasing the GPU objects of whatever was open before.
+    /// Null empties the viewport. The upload waits for the first paint when
+    /// the context is not up yet.
+    void setMap(std::shared_ptr<render::MapScene> map);
+    [[nodiscard]] const std::shared_ptr<render::MapScene>& map() const { return m_map; }
+
     /// Copies the visibility of the parts and the highlighted one onto the
     /// items the model was uploaded into.
     void syncParts(int selectedPart);
@@ -63,6 +78,11 @@ public:
     /// The oriented box the model record carries.
     void setBoundsOverlay(bool on);
     [[nodiscard]] bool boundsOverlay() const { return m_boundsOverlay; }
+
+    /// Reference grid switch of the View menu. A map hides the grid whatever
+    /// this says; the wish is remembered and applies again to the next model.
+    void setGridVisible(bool on);
+    [[nodiscard]] bool gridVisible() const { return m_gridWanted; }
 
     void frameScene();
     /// Points the camera at one of the axis presets, framing the same box
@@ -87,12 +107,15 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
 
 private:
-    /// Needs a current context: it drops the GPU objects of the model before
-    /// and creates the ones of the model now.
-    void uploadModel();
+    /// Uploads the document that was just set, now or at the first paint.
+    void showContent();
+    /// Needs a current context: it drops the GPU objects of the document
+    /// before and creates the ones of the document now.
+    void uploadContent();
     void frameCamera();
-    /// The box frameCamera() and applyCameraPreset() frame: the model, or the
-    /// scene's line batches (a bare grid), or a default when both are empty.
+    /// The box frameCamera() and applyCameraPreset() frame: the open model or
+    /// map, or the scene's line batches (a bare grid), or a default when there
+    /// is nothing at all.
     void framingBounds(glm::vec3& lo, glm::vec3& hi) const;
     /// Copies the bone palettes of the pose onto the draw items and repaints.
     void applyPose();
@@ -114,7 +137,8 @@ private:
     AppContext& m_context;
     render::Renderer m_renderer;
     std::shared_ptr<render::ModelScene> m_model;
-    bool m_modelPending = false;
+    std::shared_ptr<render::MapScene> m_map;
+    bool m_uploadPending = false;
     render::Scene m_scene;
     render::Camera m_camera;
     QPoint m_lastMouse;
@@ -126,6 +150,7 @@ private:
     unsigned m_paintedFrames = 0;
     SkeletonOverlay m_skeletonOverlay = SkeletonOverlay::Off;
     bool m_boundsOverlay = false;
+    bool m_gridWanted = true;
     /// Place of the skeleton batch in Scene::lines, -1 while there is none;
     /// a playback frame rewrites that one entry.
     int m_skeletonLine = -1;

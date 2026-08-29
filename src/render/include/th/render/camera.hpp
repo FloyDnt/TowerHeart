@@ -15,6 +15,15 @@ public:
         Fly
     };
 
+    /// Shape of the frustum. Orthographic is what a plan view of a map wants:
+    /// no perspective to read the relief against, and every cell of the height
+    /// grid the same size on screen.
+    enum class Projection
+    {
+        Perspective,
+        Orthographic
+    };
+
     /// Axis-aligned framing directions, the numpad convention DCC tools use.
     enum class Preset
     {
@@ -55,6 +64,13 @@ public:
     /// look direction.
     void framePreset(Preset preset, const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
+    void setProjectionMode(Projection projection) { m_projection = projection; }
+    [[nodiscard]] Projection projectionMode() const { return m_projection; }
+    /// World units the frame covers vertically in the orthographic mode;
+    /// frame() and framePreset() set it from the box they are given.
+    void setOrthoHeight(float height);
+    [[nodiscard]] float orthoHeight() const { return m_orthoHeight; }
+
     void setFov(float degrees) { m_fovDegrees = degrees; }
     void setClip(float near, float far)
     {
@@ -74,8 +90,10 @@ private:
     void frameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
     Mode m_mode = Mode::Orbit;
+    Projection m_projection = Projection::Perspective;
     glm::vec3 m_target{0.0f, 1.0f, 0.0f};
     float m_distance = 5.0f;
+    float m_orthoHeight = 10.0f;
     float m_yaw = 0.6f;    // radians around Y
     float m_pitch = 0.35f; // radians above the horizon
     float m_fovDegrees = 50.0f;

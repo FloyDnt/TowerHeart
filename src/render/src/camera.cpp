@@ -42,7 +42,17 @@ glm::mat4 Camera::view() const
 
 glm::mat4 Camera::projection(float aspect) const
 {
-    return glm::perspective(glm::radians(m_fovDegrees), std::max(aspect, 0.01f), m_near, m_far);
+    const float safeAspect = std::max(aspect, 0.01f);
+    if (m_projection == Projection::Orthographic) {
+        const float half = m_orthoHeight * 0.5f;
+        return glm::ortho(-half * safeAspect, half * safeAspect, -half, half, m_near, m_far);
+    }
+    return glm::perspective(glm::radians(m_fovDegrees), safeAspect, m_near, m_far);
+}
+
+void Camera::setOrthoHeight(float height)
+{
+    m_orthoHeight = std::max(height, 0.01f);
 }
 
 void Camera::setDistance(float distance)
@@ -113,6 +123,9 @@ void Camera::frameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax)
     m_mode = Mode::Orbit;
     m_target = centre;
     m_distance = radius / std::sin(glm::radians(m_fovDegrees) * 0.5f) * 1.1f;
+    // the same box seen without perspective: the frame is the diameter, with
+    // the margin the perspective distance above also leaves
+    m_orthoHeight = radius * 2.2f;
     m_near = std::max(m_distance * 0.001f, 0.01f);
     m_far = std::max(m_distance * 20.0f, 100.0f);
 }

@@ -23,8 +23,10 @@ class TextureDocument;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
-/// bar and status bar. The centre holds the model viewport and the texture
-/// document and shows whichever kind was opened last.
+/// bar and status bar. The centre holds the viewport and the texture document
+/// and shows whichever kind was opened last; a model and a map are both
+/// documents of the viewport, which keeps the application on one OpenGL
+/// context (see ViewportWidget).
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -62,7 +64,7 @@ private:
     void saveLayout();
     void resetLayout();
     void openProjectSettings();
-    /// Applies and clears m_pendingCameraView, once a model is open to frame.
+    /// Applies and clears m_pendingCameraView, once there is a box to frame.
     void applyPendingCameraView();
 
     AppContext& m_context;
@@ -85,7 +87,7 @@ private:
     QAction* m_skeletonCurrent = nullptr;
     QAction* m_bounds = nullptr;
     QAction* m_grid = nullptr;
-    /// Camera view named by --view, waiting for the model it frames to open.
+    /// Camera view named by --view, waiting for the document it frames to open.
     QString m_pendingCameraView;
     QByteArray m_defaultState;
 };

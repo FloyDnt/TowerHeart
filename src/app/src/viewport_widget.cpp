@@ -65,6 +65,7 @@ ViewportWidget::~ViewportWidget()
     makeCurrent();
     m_scene.clear();
     m_model.reset();
+    m_map.reset();
     m_renderer.shutdown();
     doneCurrent();
 }
@@ -84,23 +85,46 @@ void ViewportWidget::initializeGL()
 void ViewportWidget::setModel(std::shared_ptr<render::ModelScene> model)
 {
     m_model = std::move(model);
-    m_modelPending = true;
+    if (m_model) {
+        m_map.reset();
+    }
+    showContent();
+}
+
+void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
+{
+    m_map = std::move(map);
+    if (m_map) {
+        m_model.reset();
+    }
+    showContent();
+}
+
+void ViewportWidget::showContent()
+{
+    m_uploadPending = true;
     if (!m_renderer.ready()) {
         update(); // the first paint has the context and does the upload
         return;
     }
     makeCurrent();
-    uploadModel();
+    uploadContent();
     frameCamera();
     doneCurrent();
     update();
 }
 
-void ViewportWidget::uploadModel()
+void ViewportWidget::uploadContent()
 {
-    m_modelPending = false;
-    m_scene.items.clear(); // the GPU objects of the model before go here
+    m_uploadPending = false;
+    m_scene.items.clear(); // the GPU objects of the document before go here
     rebuildOverlays();
+    if (m_map) {
+        if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {
+            log::error("viewport", "{}", status.error().message);
+        }
+        return;
+    }
     if (!m_model) {
         return;
     }
@@ -157,10 +181,20 @@ void ViewportWidget::setBoundsOverlay(bool on)
     update();
 }
 
+void ViewportWidget::setGridVisible(bool on)
+{
+    m_gridWanted = on;
+    m_scene.showGrid = on && !m_map;
+    update();
+}
+
 void ViewportWidget::rebuildOverlays()
 {
     m_scene.lines.clear();
     m_skeletonLine = -1;
+    // the landscape is the floor of a map, and a reference grid the size of a
+    // model would sit inside it saying nothing
+    m_scene.showGrid = !m_map && m_gridWanted;
     if (!m_model) {
         m_scene.gridSize = render::kGridCellsPerSide * render::gridStep(0.0f);
         return;
@@ -287,8 +321,8 @@ void ViewportWidget::paintGL()
     const qreal dpr = devicePixelRatioF();
     const auto w = static_cast<u32>(width() * dpr);
     const auto h = static_cast<u32>(height() * dpr);
-    if (m_modelPending) {
-        uploadModel();
+    if (m_uploadPending) {
+        uploadContent();
         frameCamera();
     }
     render::RenderTarget::bindDefault(defaultFramebufferObject());
@@ -336,7 +370,10 @@ void ViewportWidget::applyCameraPreset(render::Camera::Preset preset)
 
 void ViewportWidget::framingBounds(glm::vec3& lo, glm::vec3& hi) const
 {
-    if (m_model) {
+    if (m_map) {
+        lo = m_map->boundsMin;
+        hi = m_map->boundsMax;
+    } else if (m_model) {
         // the box of the drawn positions; Scene::bounds() only sees the line
         // batches, mesh vertices live on the GPU by then
         lo = m_model->boundsMin;

@@ -1,0 +1,300 @@
+#include <th/core/log.hpp>
+#include <th/render/map_scene.hpp>
+
+#include <algorithm>
+#include <limits>
+#include <memory>
+#include <string>
+
+namespace th::render {
+
+namespace {
+
+constexpr const char* kLog = "map";
+
+/// Position, normal and one texture coordinate, the layout the built-in mesh
+/// shader reads. Terrain vertices are built here rather than read from a file,
+/// so the stride is the tight one.
+constexpr u32 kTerrainStride = 32;
+
+/// Stops of the fallback ramp as screen colours, low ground first: grass into
+/// olive, then rock and bare stone. Evenly spaced over the height range of the
+/// map, so a flat map is tinted as widely as a mountainous one.
+constexpr glm::vec3 kRampStops[] = {
+    {0.16f, 0.21f, 0.13f}, {0.28f, 0.37f, 0.19f}, {0.44f, 0.42f, 0.26f}, {0.48f, 0.43f, 0.39f}, {0.73f, 0.72f, 0.69f}};
+
+geometry::VertexLayout terrainLayout()
+{
+    geometry::VertexLayout layout;
+    layout.stride = kTerrainStride;
+    // type codes of a declaration: 2 is a twelve byte element, 1 an eight byte one
+    layout.attributes.push_back({0, 0, geometry::AttributeUsage::Position, 2, 0, 12});
+    layout.attributes.push_back({0, 0, geometry::AttributeUsage::Normal, 2, 12, 12});
+    layout.attributes.push_back({0, 0, geometry::AttributeUsage::TexCoord, 1, 24, 8});
+    return layout;
+}
+
+/// Axis aligned box written as the oriented box a mesh carries.
+geometry::Obb boxOf(const glm::vec3& lo, const glm::vec3& hi)
+{
+    geometry::Obb box;
+    box.axes[0] = Vec3{1.0f, 0.0f, 0.0f};
+    box.axes[1] = Vec3{0.0f, 1.0f, 0.0f};
+    box.axes[2] = Vec3{0.0f, 0.0f, 1.0f};
+    const glm::vec3 half = (hi - lo) * 0.5f;
+    const glm::vec3 centre = (hi + lo) * 0.5f;
+    box.halfSize = Vec3{half.x, half.y, half.z};
+    box.center = Vec3{centre.x, centre.y, centre.z};
+    return box;
+}
+
+/// First cell of tile `index` along an axis of `cells` cells cut into `tiles`
+/// tiles. The last vertex column of a tile is the first of the next one, so
+/// the quads split evenly even when the count leaves a remainder (511 quads
+/// over four tiles).
+u32 tileStart(u32 cells, u32 index, u32 tiles)
+{
+    const u32 quads = cells - 1;
+    return static_cast<u32>(static_cast<u64>(quads) * index / tiles);
+}
+
+glm::vec3 rampColour(float t)
+{
+    constexpr size_t kStops = sizeof(kRampStops) / sizeof(kRampStops[0]);
+    const float scaled = std::clamp(t, 0.0f, 1.0f) * static_cast<float>(kStops - 1);
+    const auto low = static_cast<size_t>(scaled);
+    const size_t high = std::min(low + 1, kStops - 1);
+    return glm::mix(kRampStops[low], kRampStops[high], scaled - static_cast<float>(low));
+}
+
+u8 toByte(float value)
+{
+    return static_cast<u8>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+} // namespace
+
+u32 MapScene::vertexCount() const
+{
+    u32 total = static_cast<u32>(water.vertices.size());
+    for (const TerrainTile& tile : tiles) {
+        total += static_cast<u32>(tile.mesh.vertices.size());
+    }
+    return total;
+}
+
+u32 MapScene::triangleCount() const
+{
+    u32 total = static_cast<u32>(water.indices.size() / 3);
+    for (const TerrainTile& tile : tiles) {
+        total += static_cast<u32>(tile.mesh.indices.size() / 3);
+    }
+    return total;
+}
+
+image::Image terrainPalette()
+{
+    image::Image ramp;
+    ramp.name = "terrain height ramp";
+    ramp.format = image::PixelFormat::Rgba8;
+    ramp.width = kTerrainRampSteps;
+    ramp.height = 1;
+    image::MipLevel level;
+    level.width = ramp.width;
+    level.height = ramp.height;
+    level.data.resize(static_cast<size_t>(kTerrainRampSteps) * 4);
+    for (u32 i = 0; i < kTerrainRampSteps; ++i) {
+        const glm::vec3 colour = rampColour(static_cast<float>(i) / static_cast<float>(kTerrainRampSteps - 1));
+        level.data[i * 4 + 0] = toByte(colour.r);
+        level.data[i * 4 + 1] = toByte(colour.g);
+        level.data[i * 4 + 2] = toByte(colour.b);
+        level.data[i * 4 + 3] = 255;
+    }
+    ramp.levels.push_back(std::move(level));
+    return ramp;
+}
+
+MapScene buildMapScene(const map::Map& source)
+{
+    const map::Terrain& terrain = source.terrain;
+    MapScene built;
+    built.width = terrain.width;
+    built.height = terrain.height;
+    built.waterLevel = terrain.waterLevel;
+    built.palette = terrainPalette();
+    if (terrain.width < 2 || terrain.height < 2 ||
+        terrain.cells.size() < static_cast<size_t>(terrain.width) * terrain.height) {
+        log::warning(kLog, "map {} carries no usable height grid", source.mapId);
+        return built;
+    }
+
+    const u32 gridW = terrain.width;
+    const u32 gridH = terrain.height;
+    std::vector<f32> heights(static_cast<size_t>(gridW) * gridH);
+    built.minHeight = std::numeric_limits<f32>::max();
+    built.maxHeight = std::numeric_limits<f32>::lowest();
+    for (size_t i = 0; i < heights.size(); ++i) {
+        const f32 h = terrain.cells[i].height();
+        heights[i] = h;
+        built.minHeight = std::min(built.minHeight, h);
+        built.maxHeight = std::max(built.maxHeight, h);
+        if (h < terrain.waterLevel) {
+            ++built.submergedCells;
+        }
+    }
+    const f32 span = built.maxHeight > built.minHeight ? built.maxHeight - built.minHeight : 1.0f;
+    const auto at = [&](u32 x, u32 z) { return heights[static_cast<size_t>(z) * gridW + x]; };
+
+    // one texel of the ramp is half a step wide at each end, so the lowest and
+    // the highest cell get their own colour instead of a blend with the wrap
+    const auto rampU = [&](f32 h) {
+        const f32 t = std::clamp((h - built.minHeight) / span, 0.0f, 1.0f);
+        return (0.5f + t * static_cast<f32>(kTerrainRampSteps - 1)) / static_cast<f32>(kTerrainRampSteps);
+    };
+
+    // a grid with fewer quads than tiles would leave empty tiles behind; the
+    // maps of the game are 512 cells square and always take the full cut
+    built.tilesX = std::min(kTerrainTiles, gridW - 1);
+    built.tilesZ = std::min(kTerrainTiles, gridH - 1);
+
+    const geometry::VertexLayout layout = terrainLayout();
+    built.tiles.reserve(static_cast<size_t>(built.tilesX) * built.tilesZ);
+    for (u32 tz = 0; tz < built.tilesZ; ++tz) {
+        for (u32 tx = 0; tx < built.tilesX; ++tx) {
+            const u32 x0 = tileStart(gridW, tx, built.tilesX);
+            const u32 x1 = tileStart(gridW, tx + 1, built.tilesX);
+            const u32 z0 = tileStart(gridH, tz, built.tilesZ);
+            const u32 z1 = tileStart(gridH, tz + 1, built.tilesZ);
+            const u32 columns = x1 - x0 + 1;
+            const u32 rows = z1 - z0 + 1;
+
+            TerrainTile tile;
+            tile.gridX = tx;
+            tile.gridZ = tz;
+            tile.cellX = x0;
+            tile.cellZ = z0;
+            tile.mesh.name = "terrain " + std::to_string(tx) + "," + std::to_string(tz);
+            tile.mesh.space = geometry::Space::Game;
+            tile.mesh.layout = layout;
+            tile.mesh.vertices.resize(static_cast<size_t>(columns) * rows);
+            glm::vec3 lo(std::numeric_limits<float>::max());
+            glm::vec3 hi(std::numeric_limits<float>::lowest());
+            for (u32 r = 0; r < rows; ++r) {
+                for (u32 c = 0; c < columns; ++c) {
+                    const u32 x = x0 + c;
+                    const u32 z = z0 + r;
+                    const f32 h = at(x, z);
+                    // central differences over the whole grid, one sided at the
+                    // border: the borders of two tiles are the same cells and
+                    // so get the same normal
+                    const u32 xl = x > 0 ? x - 1 : x;
+                    const u32 xr = x + 1 < gridW ? x + 1 : x;
+                    const u32 zl = z > 0 ? z - 1 : z;
+                    const u32 zr = z + 1 < gridH ? z + 1 : z;
+                    const f32 dx = (at(xr, z) - at(xl, z)) / static_cast<f32>(xr - xl);
+                    const f32 dz = (at(x, zr) - at(x, zl)) / static_cast<f32>(zr - zl);
+                    const glm::vec3 normal = glm::normalize(glm::vec3(-dx, 1.0f, -dz));
+
+                    geometry::Vertex& v = tile.mesh.vertices[static_cast<size_t>(r) * columns + c];
+                    v.position = Vec3{static_cast<f32>(x), h, static_cast<f32>(z)};
+                    v.normal = Vec3{normal.x, normal.y, normal.z};
+                    v.uv = Vec2{rampU(h), 0.5f};
+                    lo = glm::min(lo, glm::vec3(static_cast<f32>(x), h, static_cast<f32>(z)));
+                    hi = glm::max(hi, glm::vec3(static_cast<f32>(x), h, static_cast<f32>(z)));
+                }
+            }
+            tile.mesh.indices.reserve(static_cast<size_t>(columns - 1) * (rows - 1) * 6);
+            for (u32 r = 0; r + 1 < rows; ++r) {
+                for (u32 c = 0; c + 1 < columns; ++c) {
+                    const u32 a = r * columns + c;
+                    const u32 b = a + 1;
+                    const u32 d = a + columns;
+                    const u32 e = d + 1;
+                    // clockwise seen from above, the winding the renderer takes
+                    // as front facing
+                    tile.mesh.indices.insert(tile.mesh.indices.end(), {a, b, d, b, e, d});
+                }
+            }
+            tile.boundsMin = lo;
+            tile.boundsMax = hi;
+            tile.mesh.bounds = boxOf(lo, hi);
+            tile.mesh.gameBounds = tile.mesh.bounds;
+            built.tiles.push_back(std::move(tile));
+        }
+    }
+
+    built.boundsMin = glm::vec3(0.0f, built.minHeight, 0.0f);
+    built.boundsMax = glm::vec3(static_cast<f32>(gridW - 1), std::max(built.maxHeight, terrain.waterLevel),
+                                static_cast<f32>(gridH - 1));
+
+    if (built.submergedCells > 0) {
+        const f32 y = terrain.waterLevel;
+        const f32 xMax = static_cast<f32>(gridW - 1);
+        const f32 zMax = static_cast<f32>(gridH - 1);
+        built.water.name = "water";
+        built.water.space = geometry::Space::Game;
+        built.water.layout = layout;
+        built.water.vertices.resize(4);
+        const Vec3 up{0.0f, 1.0f, 0.0f};
+        const Vec3 corners[4] = {{0.0f, y, 0.0f}, {xMax, y, 0.0f}, {0.0f, y, zMax}, {xMax, y, zMax}};
+        for (u32 i = 0; i < 4; ++i) {
+            built.water.vertices[i].position = corners[i];
+            built.water.vertices[i].normal = up;
+            built.water.vertices[i].uv = Vec2{0.5f, 0.5f};
+        }
+        built.water.indices = {0, 1, 2, 1, 3, 2};
+        built.water.bounds = boxOf(glm::vec3(0.0f, y, 0.0f), glm::vec3(xMax, y, zMax));
+        built.water.gameBounds = built.water.bounds;
+    }
+    return built;
+}
+
+Status uploadMapScene(MapScene& built, Scene& scene)
+{
+    for (TerrainTile& tile : built.tiles) {
+        tile.item = -1;
+    }
+    built.waterItem = -1;
+    if (built.tiles.empty()) {
+        return Error("the map carries no terrain to draw");
+    }
+
+    auto palette = std::make_shared<GpuTexture>();
+    if (Status status = palette->upload(built.palette, true); !status) {
+        return status;
+    }
+
+    for (TerrainTile& tile : built.tiles) {
+        auto gpu = std::make_shared<GpuMesh>();
+        if (Status status = gpu->upload(tile.mesh); !status) {
+            return status;
+        }
+        DrawItem item;
+        item.mesh = std::move(gpu);
+        item.material.diffuse = palette;
+        // a height field is closed from above and the winding is built here,
+        // so the far side of it is never worth drawing
+        item.material.doubleSided = false;
+        tile.item = static_cast<int>(scene.items.size());
+        scene.items.push_back(std::move(item));
+    }
+
+    if (built.hasWater()) {
+        auto gpu = std::make_shared<GpuMesh>();
+        if (Status status = gpu->upload(built.water); !status) {
+            return status;
+        }
+        DrawItem item;
+        item.mesh = std::move(gpu);
+        item.material.color = glm::vec4(0.16f, 0.34f, 0.45f, 0.55f);
+        item.material.blend = true;
+        // seen from below as well: the camera dives under the surface as soon
+        // as it is pushed into a valley
+        item.material.doubleSided = true;
+        built.waterItem = static_cast<int>(scene.items.size());
+        scene.items.push_back(std::move(item));
+    }
+    return Status::success();
+}
+
+} // namespace th::render

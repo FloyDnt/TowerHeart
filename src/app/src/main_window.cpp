@@ -13,6 +13,7 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
+#include <th/map/map.hpp>
 
 #include <QAction>
 #include <QActionGroup>
@@ -113,6 +114,27 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         applyPendingCameraView();
     });
     connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
+    connect(&m_context, &AppContext::mapOpened, this, [this](const QString& name) {
+        const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
+        m_centre->setCurrentWidget(m_viewport);
+        m_viewport->setMap(built);
+        const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+        const QString title = file && !file->displayName.empty() ? QString::fromStdString(file->displayName) : name;
+        m_status->setText(QStringLiteral("%1 - %2 x %3 cells, height %4 to %5, water level %6, %7 triangles")
+                              .arg(title)
+                              .arg(built->width)
+                              .arg(built->height)
+                              .arg(built->minHeight, 0, 'f', 2)
+                              .arg(built->maxHeight, 0, 'f', 2)
+                              .arg(built->waterLevel, 0, 'f', 2)
+                              .arg(QString::fromStdString(str::groupDigits(built->triangleCount()))));
+        applyPendingCameraView();
+    });
+    connect(&m_context, &AppContext::mapClosed, this, [this]() { m_viewport->setMap(nullptr); });
+    connect(&m_context, &AppContext::mapFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("map", "{}", message.toStdString());
+    });
     connect(&m_context, &AppContext::modelFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("model", "{}", message.toStdString());
@@ -271,10 +293,7 @@ void MainWindow::buildMenus()
     grid->setCheckable(true);
     grid->setChecked(true);
     grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
-    connect(grid, &QAction::toggled, this, [this](bool on) {
-        m_viewport->scene().showGrid = on;
-        m_viewport->update();
-    });
+    connect(grid, &QAction::toggled, this, [this](bool on) { m_viewport->setGridVisible(on); });
     m_grid = grid;
 
     view->addSeparator();

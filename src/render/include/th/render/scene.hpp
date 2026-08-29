@@ -22,6 +22,11 @@ struct DrawMaterial
     bool alphaTest = false;
     bool doubleSided = true;
     bool unlit = false;
+    /// The alpha of the item is coverage, not a cutout: it is drawn after the
+    /// opaque items and leaves the depth buffer alone. Items of one scene are
+    /// not sorted against each other, so this is for the few surfaces that do
+    /// not overlap (the water plane of a map).
+    bool blend = false;
 };
 
 /// One thing to draw: a mesh with a transform and, for posed meshes, the bone

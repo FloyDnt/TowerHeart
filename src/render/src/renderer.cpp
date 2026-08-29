@@ -359,72 +359,84 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
     }
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boneUbo);
 
-    for (const DrawItem& item : scene.items) {
-        if (!item.visible || !item.mesh || !item.mesh->valid()) {
-            continue;
+    // blended items come after the opaque ones and leave the depth buffer
+    // alone; the pick and outline passes have one round and ignore the switch
+    const int rounds = pass == Pass::Main ? 2 : 1;
+    for (int round = 0; round < rounds; ++round) {
+        const bool blended = round == 1;
+        if (blended) {
+            glDepthMask(GL_FALSE);
         }
-        if (pass == Pass::Pick && item.pickId == 0) {
-            continue;
-        }
-        if (pass == Pass::Outline && !item.selected) {
-            continue;
-        }
-        const std::vector<glm::mat4>& palette = item.skinMatrices;
-        if (palette.size() > kMaxPalette) {
-            log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}", palette.size(),
-                       kMaxPalette);
-            continue;
-        }
-        bool skinned = !palette.empty();
-        glm::mat4 model = item.transform;
-        if (skinned && !item.mesh->skinned()) {
-            if (palette.size() != 1) {
-                log::error(kLog, "draw item skipped: a palette of {} entries on a mesh without bone columns",
-                           palette.size());
+        for (const DrawItem& item : scene.items) {
+            if (pass == Pass::Main && item.material.blend != blended) {
                 continue;
             }
-            // a mesh without bone columns rides its single palette entry whole
-            model = item.transform * palette.front();
-            skinned = false;
-        }
-        shader.set("uModel", model);
-        shader.set("uInfluences", skinned ? static_cast<int>(item.mesh->influences()) : 0);
-        if (skinned) {
-            glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
-                            palette.data());
-        }
-        if (pass == Pass::Pick) {
-            glUniform1ui(shader.uniform("uPickId"), item.pickId);
-        } else if (pass == Pass::Main) {
-            const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
-                                            ? item.material.diffuse.get()
-                                            : &m_neutralTexture;
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, texture->id());
-            shader.set("uColor", item.material.color);
-            shader.set("uUnlit", item.material.unlit ? 1 : 0);
-            shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
-            shader.set("uSelected", item.selected ? 1 : 0);
-        }
-        // a border is a silhouette, so the two sided switch of the material has
-        // no say in the outline pass
-        if (pass != Pass::Outline) {
-            if (item.material.doubleSided) {
-                glDisable(GL_CULL_FACE);
-            } else {
-                glEnable(GL_CULL_FACE);
+            if (!item.visible || !item.mesh || !item.mesh->valid()) {
+                continue;
             }
-        }
+            if (pass == Pass::Pick && item.pickId == 0) {
+                continue;
+            }
+            if (pass == Pass::Outline && !item.selected) {
+                continue;
+            }
+            const std::vector<glm::mat4>& palette = item.skinMatrices;
+            if (palette.size() > kMaxPalette) {
+                log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}",
+                           palette.size(), kMaxPalette);
+                continue;
+            }
+            bool skinned = !palette.empty();
+            glm::mat4 model = item.transform;
+            if (skinned && !item.mesh->skinned()) {
+                if (palette.size() != 1) {
+                    log::error(kLog, "draw item skipped: a palette of {} entries on a mesh without bone columns",
+                               palette.size());
+                    continue;
+                }
+                // a mesh without bone columns rides its single palette entry whole
+                model = item.transform * palette.front();
+                skinned = false;
+            }
+            shader.set("uModel", model);
+            shader.set("uInfluences", skinned ? static_cast<int>(item.mesh->influences()) : 0);
+            if (skinned) {
+                glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
+                                palette.data());
+            }
+            if (pass == Pass::Pick) {
+                glUniform1ui(shader.uniform("uPickId"), item.pickId);
+            } else if (pass == Pass::Main) {
+                const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
+                                                ? item.material.diffuse.get()
+                                                : &m_neutralTexture;
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, texture->id());
+                shader.set("uColor", item.material.color);
+                shader.set("uUnlit", item.material.unlit ? 1 : 0);
+                shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
+                shader.set("uSelected", item.selected ? 1 : 0);
+            }
+            // a border is a silhouette, so the two sided switch of the material has
+            // no say in the outline pass
+            if (pass != Pass::Outline) {
+                if (item.material.doubleSided) {
+                    glDisable(GL_CULL_FACE);
+                } else {
+                    glEnable(GL_CULL_FACE);
+                }
+            }
 
-        glBindVertexArray(item.mesh->vao());
-        if (item.mesh->indexCount() > 0) {
-            glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()), GL_UNSIGNED_INT, nullptr);
-            m_stats.triangles += item.mesh->indexCount() / 3;
-        } else {
-            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()));
-            m_stats.triangles += item.mesh->vertexCount() / 3;
+            glBindVertexArray(item.mesh->vao());
+            if (item.mesh->indexCount() > 0) {
+                glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()), GL_UNSIGNED_INT, nullptr);
+                m_stats.triangles += item.mesh->indexCount() / 3;
+            } else {
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()));
+                m_stats.triangles += item.mesh->vertexCount() / 3;
+            }
+            ++m_stats.drawCalls;
         }
-        ++m_stats.drawCalls;
     }
     glBindVertexArray(0);
     glDisable(GL_CULL_FACE);

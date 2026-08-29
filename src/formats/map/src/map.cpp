@@ -282,9 +282,7 @@ void parseScripts(ByteSpan d, const Entry& entry, Map& map)
 
 f32 TerrainCell::height() const
 {
-    const u32 b0 = rawHeight & 0xFF;
-    const u32 b1 = (rawHeight >> 8) & 0x0F;
-    return (16.0f * static_cast<f32>(b1) + static_cast<f32>(b0 >> 4) + static_cast<f32>(b0 & 0x0F) / 16.0f) / 2.0f;
+    return static_cast<f32>(rawHeight) / 32.0f;
 }
 
 size_t Map::entityCount() const
