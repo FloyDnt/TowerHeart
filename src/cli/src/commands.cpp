@@ -1,5 +1,7 @@
 #include "commands.hpp"
 
+#include "map_report.hpp"
+
 #include <th/container/file_kind.hpp>
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
@@ -12,6 +14,7 @@
 #include <th/geometry/loader.hpp>
 #include <th/image/loader.hpp>
 #include <th/map/map.hpp>
+#include <th/map/template_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
@@ -64,8 +67,8 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
 constexpr const char* kBoolOptions[] = {"verbose", "quiet", "json", "help", "list", "entities", "unknown", "expansion"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log",    "offset", "end", "depth", "children", "kind",
-                                         "search", "cache",  "all", "root",  "face",     "mip"};
+constexpr const char* kValueOptions[] = {"log",   "offset", "end",  "depth", "children", "kind", "search",
+                                         "cache", "all",    "root", "face",  "mip",      "csv"};
 
 /// Chunk name turned into a filesystem-safe file name: reserved Windows path
 /// characters replaced with '_'.
@@ -176,9 +179,10 @@ Args parseArgs(int argc, char** argv)
                                                                                 cxxopts::value<std::string>())(
         "cache", "catalog: folder holding catalog.bin",
         cxxopts::value<std::string>())("all", "extract: every record of the main list", cxxopts::value<std::string>())(
-        "root", "model: game root, resolves meshes/materials/clips of other packs", cxxopts::value<std::string>())(
+        "root", "model/map: game root, resolves other packs / map template ids", cxxopts::value<std::string>())(
         "face", "texture: cube map face to read", cxxopts::value<std::string>())("mip", "texture: mip level to read",
                                                                                  cxxopts::value<std::string>())(
+        "csv", "map: write entities as CSV to this file (needs --root)", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
@@ -223,6 +227,7 @@ int runHelp(const Args&)
     line("  thcli dump <file> [--offset N] [--end N]     structure tree of any list based file");
     line("                     [--depth N] [--children N]");
     line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
+    line("           [--root <gameRoot>] [--csv <out>]    --root resolves template names, --csv writes entities");
     line("  thcli catalog <game root> [--unknown]        asset catalog of the whole installation");
     line("                            [--kind name] [--search text] [--cache dir] [--json]");
     line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
@@ -452,7 +457,7 @@ int runDump(const Args& args)
 int runMap(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli map <file.omp> [--entities]");
+        return fail("usage: thcli map <file.omp> [--entities] [--json] [--root <gameRoot>] [--csv <out.csv>]");
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<map::Map> loaded = map::loadMap(path);
@@ -464,6 +469,44 @@ int runMap(const Args& args)
     for (const map::EntityGroup& g : m.groups) {
         for (const map::Entity& e : g.entities) {
             ++families[e.flag[1]];
+        }
+    }
+
+    // --root resolves the template ids of the entities against the whole
+    // installation; --csv needs that resolution to name templates and models,
+    // so it requires --root too. The index is cached under the system temp
+    // directory (the CLI has no per-project cache directory of its own),
+    // keyed by pack size and mtime the same way the application's is.
+    if (args.has("csv") && !args.has("root")) {
+        return fail("--csv needs --root to resolve template names");
+    }
+    std::unique_ptr<map::TemplateIndex> templates;
+    if (args.has("root")) {
+        ContentRoot root{file::fromUtf8(args.get("root"))};
+        if (!root.valid()) {
+            return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));
+        }
+        std::vector<ContentFile> packs;
+        for (const ContentFile& cf : root.scan()) {
+            if (cf.kind == ContentKind::ResourcePack) {
+                packs.push_back(cf);
+            }
+        }
+        const std::filesystem::path cacheFile = std::filesystem::temp_directory_path() / "th_cli" / "templates.bin";
+        Result<map::TemplateIndex> built = map::TemplateIndex::buildCached(packs, cacheFile);
+        if (!built) {
+            return fail(built.error().message);
+        }
+        templates = std::make_unique<map::TemplateIndex>(std::move(*built));
+    }
+
+    if (args.has("csv")) {
+        const std::filesystem::path out = file::fromUtf8(args.get("csv"));
+        if (const Status status = file::writeText(out, cli::buildEntityCsv(m, *templates)); !status) {
+            return fail(status.error().message);
+        }
+        if (!args.has("json")) {
+            line("wrote      : {} entities  ->  {}", m.entityCount(), file::toUtf8(out));
         }
     }
 
@@ -504,6 +547,9 @@ int runMap(const Args& args)
                     entity.set("target", e.targetId);
                     entity.set("link", e.linkId);
                     entity.set("script", e.scriptName);
+                    if (templates) {
+                        cli::addResolvedEntityFields(entity, e, m, *templates);
+                    }
                     entities.push(std::move(entity));
                 }
                 group.set("entities", std::move(entities));
@@ -517,6 +563,17 @@ int runMap(const Args& args)
         json::Value warnings = json::Value::array();
         for (const std::string& w : m.warnings) {
             warnings.push(w);
+        }
+        json::Value counts;
+        if (templates) {
+            const cli::MapTemplateCounts c = cli::computeMapTemplateCounts(m, *templates);
+            counts = json::Value::object();
+            counts.set("entities", c.entities);
+            counts.set("resolved", c.resolved);
+            counts.set("families", c.families);
+            counts.set("groups", c.groups);
+            counts.set("spawnGroups", c.spawnGroups);
+            counts.set("cameras", c.cameras);
         }
         json::Value terrain = json::Value::object();
         terrain.set("width", m.terrain.width);
@@ -550,6 +607,9 @@ int runMap(const Args& args)
         out.set("groups", std::move(groups));
         out.set("families", std::move(familiesJson));
         out.set("warnings", std::move(warnings));
+        if (templates) {
+            out.set("counts", std::move(counts));
+        }
         printJson(out);
         return 0;
     }
@@ -583,6 +643,11 @@ int runMap(const Args& args)
     line("families   :");
     for (const auto& [family, count] : families) {
         line("  kind {}: {}", static_cast<int>(family), count);
+    }
+    if (templates) {
+        const cli::MapTemplateCounts c = cli::computeMapTemplateCounts(m, *templates);
+        line("summary    : entities: {}, resolved: {}, families: {}, groups: {}, spawn groups: {}, cameras: {}",
+             c.entities, c.resolved, c.families, c.groups, c.spawnGroups, c.cameras);
     }
     for (const std::string& w : m.warnings) {
         line("warning    : {}", w);
