@@ -2,8 +2,11 @@
 
 #include "thumbnail_provider.hpp"
 
+#include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/geometry/loader.hpp>
+#include <th/image/dds.hpp>
+#include <th/image/loader.hpp>
 #include <th/project/installation_packs.hpp>
 
 #include <QMetaObject>
@@ -134,6 +137,7 @@ void AppContext::applyProjectSettings(const project::ProjectFile& project)
 void AppContext::closeProject()
 {
     closeModel();
+    closeTexture();
     cancelJob(m_catalogJob);
     m_catalogJob = 0;
     m_catalogSlot.reset();
@@ -156,15 +160,46 @@ void AppContext::closeProject()
     }
 }
 
+void AppContext::openAsset(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    const project::AssetEntry* entry = m_catalog ? m_catalog->find(ref) : nullptr;
+    if (entry == nullptr) {
+        // no kind to report against, so this goes to the status bar and the log
+        // rather than to one document's failed signal
+        log::error("app", "no asset {} in the catalog", ref.toString());
+        emit statusMessage(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())),
+                           8000);
+        return;
+    }
+    switch (entry->kind) {
+    case AssetKind::Model: openModel(ref); return;
+    case AssetKind::Texture: openTexture(ref); return;
+    default: break;
+    }
+    emit statusMessage(QStringLiteral("%1 is a %2; no document reads that kind yet")
+                           .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))),
+                       8000);
+}
+
+void AppContext::openAssetWhenReady(const AssetRef& ref)
+{
+    if (m_catalog) {
+        openAsset(ref);
+        return;
+    }
+    m_pendingAssetRef = ref;
+}
+
 void AppContext::openModel(const AssetRef& ref)
 {
-    m_pendingModelRef.reset();
+    m_pendingAssetRef.reset();
     if (!m_project) {
         return;
     }
     const std::shared_ptr<const project::Catalog> catalog = m_catalog;
     if (!catalog) {
-        m_pendingModelRef = ref; // opened as soon as the catalog arrives
+        m_pendingAssetRef = ref; // opened as soon as the catalog arrives
         return;
     }
     const project::AssetEntry* entry = catalog->find(ref);
@@ -215,15 +250,6 @@ void AppContext::openModel(const AssetRef& ref)
                             });
 }
 
-void AppContext::openModelWhenReady(const AssetRef& ref)
-{
-    if (m_catalog) {
-        openModel(ref);
-        return;
-    }
-    m_pendingModelRef = ref;
-}
-
 void AppContext::closeModel()
 {
     cancelJob(m_modelJob);
@@ -233,7 +259,7 @@ void AppContext::closeModel()
     m_matchJob = 0;
     m_matchSlot.reset();
     m_animationMatch.clear();
-    m_pendingModelRef.reset();
+    m_pendingAssetRef.reset();
     m_pendingAnimation.clear();
     m_selectedPart = -1;
     if (!m_modelScene) {
@@ -244,6 +270,95 @@ void AppContext::closeModel()
     m_modelRef.reset();
     emit modelClosed();
     emit playbackChanged(); // the frame timer of the viewport stops with it
+}
+
+void AppContext::openTexture(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    if (!m_project) {
+        return;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    if (!catalog) {
+        m_pendingAssetRef = ref; // opened as soon as the catalog arrives
+        return;
+    }
+    const project::AssetEntry* entry = catalog->find(ref);
+    if (entry == nullptr) {
+        emit textureFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
+        return;
+    }
+    if (entry->kind != AssetKind::Texture) {
+        emit textureFailed(
+            QStringLiteral("%1 is a %2, not a picture")
+                .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
+        return;
+    }
+
+    cancelJob(m_textureJob);
+    auto slot = std::make_shared<TextureSlot>();
+    slot->ref = catalog->refOf(*entry);
+    m_textureSlot = slot;
+    const std::filesystem::path path = entry->file;
+    m_textureJob =
+        runTracked(QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
+                   [this, path, slot](const JobProgress& progress, const CancelToken& cancel) {
+                       auto texture = std::make_shared<OpenTexture>();
+                       if (slot->ref.chunk.empty()) {
+                           // no chunk: a loose .dds beside the packs, the only place the
+                           // installation keeps a real DDS file
+                           progress(0.2f, "reading the file");
+                           Result<Bytes> data = file::readAll(path);
+                           if (!data) {
+                               return Status(data.error());
+                           }
+                           if (cancel.cancelled()) {
+                               return Status(Error(kCancelledMessage));
+                           }
+                           progress(0.6f, "decoding the levels");
+                           Result<image::Image> decoded = image::decodeDds(*data, file::toUtf8(path.filename()));
+                           if (!decoded) {
+                               return Status(decoded.error());
+                           }
+                           texture->image = std::move(*decoded);
+                       } else {
+                           progress(0.2f, "reading the pack");
+                           const Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(path);
+                           if (!pack) {
+                               return Status(pack.error());
+                           }
+                           if (cancel.cancelled()) {
+                               return Status(Error(kCancelledMessage));
+                           }
+                           const container::AssetRecord* record = (*pack)->findRecord(slot->ref.chunk);
+                           if (record == nullptr) {
+                               return Status(Error("no record " + slot->ref.chunk + " in " + file::toUtf8(path)));
+                           }
+                           progress(0.6f, "decoding the levels");
+                           Result<image::Image> decoded = image::loadTexture(*record, (*pack)->bytes());
+                           if (!decoded) {
+                               return Status(decoded.error());
+                           }
+                           texture->image = std::move(*decoded);
+                           texture->recordClass = record->record.flagText();
+                       }
+                       slot->texture = std::move(texture);
+                       progress(1.0f, "done");
+                       return Status::success();
+                   });
+}
+
+void AppContext::closeTexture()
+{
+    cancelJob(m_textureJob);
+    m_textureJob = 0;
+    m_textureSlot.reset();
+    if (!m_texture) {
+        return;
+    }
+    m_texture.reset();
+    m_textureRef.reset();
+    emit textureClosed();
 }
 
 void AppContext::selectAnimation(int index)
@@ -365,6 +480,10 @@ void AppContext::onJobFinished(quint64 id)
         adoptModel(id);
         return;
     }
+    if (id == m_textureJob) {
+        adoptTexture(id);
+        return;
+    }
     if (id == m_matchJob) {
         adoptSharedAnimations(id);
         return;
@@ -434,6 +553,24 @@ void AppContext::adoptModel(quint64 id)
     const std::string wanted = std::exchange(m_pendingAnimation, std::string());
     emit modelFailed(QStringLiteral("no animation %1 in %2")
                          .arg(QString::fromStdString(wanted), QString::fromStdString(m_modelRef->name)));
+}
+
+void AppContext::adoptTexture(quint64 id)
+{
+    m_textureJob = 0;
+    const std::shared_ptr<TextureSlot> slot = std::move(m_textureSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->texture) {
+        emit textureFailed(info->message.empty() ? QStringLiteral("the picture produced nothing")
+                                                 : QString::fromStdString(info->message));
+        return;
+    }
+    m_texture = slot->texture;
+    m_textureRef = slot->ref;
+    emit textureOpened(QString::fromStdString(m_textureRef->name));
 }
 
 void AppContext::matchSharedAnimations()
@@ -589,10 +726,10 @@ void AppContext::adoptCatalog(std::shared_ptr<project::Catalog> catalog)
         }
         emit selectionChanged(resolved);
     }
-    if (m_pendingModelRef) {
-        const AssetRef pending = *m_pendingModelRef;
-        m_pendingModelRef.reset();
-        openModel(pending);
+    if (m_pendingAssetRef) {
+        const AssetRef pending = *m_pendingAssetRef;
+        m_pendingAssetRef.reset();
+        openAsset(pending);
     }
 }
 

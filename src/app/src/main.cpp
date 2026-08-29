@@ -50,13 +50,15 @@ int main(int argc, char** argv)
     th::log::info("app", "user data directory: {}", th::file::toUtf8(th::file::userDataDir()));
 
     // TowerHeart.exe <project.thproj> skips the launcher; --open "<file>|<chunk>"
-    // shows that asset as soon as the catalog can resolve the key, --play
-    // "<name>" starts one of its animations as soon as it is open, and
-    // --overlays "skeleton,bounds" switches viewer overlays on beforehand
+    // opens the document that fits that asset as soon as the catalog can resolve
+    // the key, --play "<name>" starts one of its animations as soon as it is
+    // open, --overlays "skeleton,bounds" switches viewer overlays on beforehand
+    // and --texture "channel=a,face=3" says how the picture is to be shown
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
     QString overlays;
+    QString textureView;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
             openKey = arguments.at(i + 1);
@@ -64,6 +66,8 @@ int main(int argc, char** argv)
             playName = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--overlays")) {
             overlays = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--texture")) {
+            textureView = arguments.at(i + 1);
         }
     }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
@@ -74,11 +78,14 @@ int main(int argc, char** argv)
             if (!overlays.isEmpty()) {
                 mainWindow->applyOverlays(overlays);
             }
+            if (!textureView.isEmpty()) {
+                mainWindow->applyTextureView(textureView);
+            }
             if (!openKey.isEmpty()) {
                 if (!playName.isEmpty()) {
                     context.playAnimationWhenOpened(playName);
                 }
-                context.openModelWhenReady(th::AssetRef::fromString(openKey.toStdString()));
+                context.openAssetWhenReady(th::AssetRef::fromString(openKey.toStdString()));
             }
             return app.exec();
         }

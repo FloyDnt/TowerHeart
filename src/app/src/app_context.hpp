@@ -4,6 +4,7 @@
 
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
+#include <th/image/image.hpp>
 #include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
@@ -75,15 +76,39 @@ public:
     /// useCatalogCache takes effect the next time the project is opened.
     void applyProjectSettings(const project::ProjectFile& project);
 
+    /// The picture the texture document holds, plus what only the record
+    /// around it knows.
+    struct OpenTexture
+    {
+        image::Image image;
+        std::string recordClass; // "(61,0,65,0)"; empty for a loose .dds
+    };
+
+    /// Opens whichever document fits the asset that key names: the viewport
+    /// for a model, the texture document for a picture. An asset of a kind no
+    /// document reads yet only says so in the status bar.
+    void openAsset(const AssetRef& ref);
+
+    /// The same, held back until there is a catalog to resolve the key
+    /// against. Entry point of the --open switch and of the deep links to come.
+    void openAssetWhenReady(const AssetRef& ref);
+
     /// Reads the model asset into a scene on the worker pool (a row in Jobs)
     /// and publishes it with modelOpened(); whoever owns an OpenGL context
     /// uploads it from there. A second call replaces the model that is open.
     void openModel(const AssetRef& ref);
-
-    /// The same, held back until there is a catalog to resolve the key
-    /// against. Entry point of the --open switch and of the deep links to come.
-    void openModelWhenReady(const AssetRef& ref);
     void closeModel();
+
+    /// Reads the picture into an Image on the worker pool and publishes it
+    /// with textureOpened(). Both a record of a picture class and a loose
+    /// .dds file next to the packs land here.
+    void openTexture(const AssetRef& ref);
+    void closeTexture();
+
+    /// The open picture, or null. Shared: the document reads it while the
+    /// next one is already being read on a worker.
+    [[nodiscard]] const std::shared_ptr<const OpenTexture>& texture() const { return m_texture; }
+    [[nodiscard]] const std::optional<AssetRef>& textureRef() const { return m_textureRef; }
 
     /// The open model, or null. Shared: the panels read its parts, the
     /// viewport keeps the items it uploaded from them.
@@ -120,7 +145,7 @@ public:
     void advancePlayback(u64 dtUs);
 
     /// Plays the clip of that name as soon as a model is open, the way
-    /// openModelWhenReady() waits for the catalog. Entry point of --play.
+    /// openAssetWhenReady() waits for the catalog. Entry point of --play.
     void playAnimationWhenOpened(const QString& name);
 
     /// Asset the user selected anywhere in the UI (browser, tree, viewport).
@@ -144,6 +169,10 @@ signals:
     void modelFailed(const QString& message);
     void modelPartVisibilityChanged(int index, bool visible);
     void modelPartSelected(int index);
+
+    void textureOpened(const QString& name);
+    void textureClosed();
+    void textureFailed(const QString& message);
 
     /// Shared clips matched to the skeleton were appended to the open model's
     /// list; the panels showing that list rebuild it.
@@ -177,6 +206,13 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the texture job, read on the UI thread the same way.
+    struct TextureSlot
+    {
+        std::shared_ptr<OpenTexture> texture;
+        AssetRef ref;
+    };
+
     /// Result slot of the shared animation match job: the clips that fit the
     /// skeleton, read and sorted by match, with the model they were matched
     /// for so a result of a replaced model is dropped.
@@ -191,6 +227,7 @@ private:
     void onJobFinished(quint64 id);
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
     void adoptModel(quint64 id);
+    void adoptTexture(quint64 id);
 
     /// Starts the background job that scores the skeleton of the open model
     /// against the animation index and reads the clips that fit.
@@ -223,9 +260,13 @@ private:
     u64 m_catalogJob = 0;
     std::shared_ptr<render::ModelScene> m_modelScene;
     std::optional<AssetRef> m_modelRef;
-    std::optional<AssetRef> m_pendingModelRef;
+    std::optional<AssetRef> m_pendingAssetRef;
     std::shared_ptr<ModelSlot> m_modelSlot;
     u64 m_modelJob = 0;
+    std::shared_ptr<const OpenTexture> m_texture;
+    std::optional<AssetRef> m_textureRef;
+    std::shared_ptr<TextureSlot> m_textureSlot;
+    u64 m_textureJob = 0;
     std::shared_ptr<MatchSlot> m_matchSlot;
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;

@@ -7,6 +7,7 @@
 class QAction;
 class QProgressBar;
 class QLabel;
+class QStackedWidget;
 
 namespace th::app {
 
@@ -18,10 +19,12 @@ class Inspector;
 class ConsolePanel;
 class JobsPanel;
 class TimelinePanel;
+class TextureDocument;
 
-/// Editor style main window: viewport in the centre, dockable panels around
-/// it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool bar and
-/// status bar.
+/// Editor style main window: the open document in the centre, dockable panels
+/// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
+/// bar and status bar. The centre holds the model viewport and the texture
+/// document and shows whichever kind was opened last.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -38,6 +41,10 @@ public:
     /// follows the list either way.
     void applyOverlays(const QString& names);
 
+    /// Hands the texture document the view settings of the --texture switch;
+    /// see TextureDocument::applyView().
+    void applyTextureView(const QString& settings);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -51,7 +58,9 @@ private:
     void openProjectSettings();
 
     AppContext& m_context;
+    QStackedWidget* m_centre = nullptr;
     ViewportWidget* m_viewport = nullptr;
+    TextureDocument* m_texture = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
     Inspector* m_inspector = nullptr;

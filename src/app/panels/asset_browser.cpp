@@ -170,8 +170,9 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     connect(m_view, &QAbstractItemView::doubleClicked, this, [this](const QModelIndex& index) {
         const project::AssetEntry* entry = m_model->at(index.row());
         const project::Catalog* catalog = m_context.catalog();
-        if (entry != nullptr && catalog != nullptr && entry->kind == AssetKind::Model) {
-            m_context.openModel(catalog->refOf(*entry));
+        if (entry != nullptr && catalog != nullptr) {
+            // the context picks the document that fits the kind
+            m_context.openAsset(catalog->refOf(*entry));
         }
     });
     connect(&m_context, &AppContext::catalogReady, this, &AssetBrowser::refresh);

@@ -7,6 +7,7 @@
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
 #include "panels/timeline_panel.hpp"
+#include "texture_document.hpp"
 #include "viewport_widget.hpp"
 
 #include <th/core/log.hpp>
@@ -33,6 +34,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -47,8 +49,14 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
+    // one document at a time in the centre, picked by the kind that was
+    // opened; tabs are a shell question, not a viewer one
+    m_centre = new QStackedWidget;
     m_viewport = new ViewportWidget(m_context);
-    setCentralWidget(m_viewport);
+    m_texture = new TextureDocument(m_context);
+    m_centre->addWidget(m_viewport);
+    m_centre->addWidget(m_texture);
+    setCentralWidget(m_centre);
 
     buildMenus();
     buildDocks();
@@ -91,6 +99,7 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     });
     connect(&m_context, &AppContext::modelOpened, this, [this](const QString& name) {
         const std::shared_ptr<render::ModelScene>& model = m_context.modelScene();
+        m_centre->setCurrentWidget(m_viewport);
         m_viewport->setModel(model);
         const auto counted = [](size_t count, const QString& noun) {
             return QStringLiteral("%1 %2%3").arg(count).arg(noun, count == 1 ? QString() : QStringLiteral("s"));
@@ -106,6 +115,27 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(&m_context, &AppContext::modelFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("model", "{}", message.toStdString());
+    });
+    connect(&m_context, &AppContext::textureOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_texture);
+        const std::shared_ptr<const AppContext::OpenTexture>& picture = m_context.texture();
+        if (!picture) {
+            return;
+        }
+        const image::Image& image = picture->image;
+        m_status->setText(QStringLiteral("%1 - %2 x %3, %4, %5 mips, %6 face%7")
+                              .arg(name)
+                              .arg(image.width)
+                              .arg(image.height)
+                              .arg(QString::fromLatin1(image::sourceFormatName(image.source)))
+                              .arg(image.mipCount())
+                              .arg(image.faces())
+                              .arg(image.faces() == 1 ? QString() : QStringLiteral("s")));
+    });
+    connect(&m_context, &AppContext::textureClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::textureFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("texture", "{}", message.toStdString());
     });
     connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
             [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
@@ -144,6 +174,11 @@ void MainWindow::applyOverlays(const QString& names)
             log::warning("app", "unknown overlay: {}", name.toStdString());
         }
     }
+}
+
+void MainWindow::applyTextureView(const QString& settings)
+{
+    m_texture->applyView(settings);
 }
 
 void MainWindow::buildMenus()
