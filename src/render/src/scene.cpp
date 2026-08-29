@@ -104,6 +104,60 @@ float gridStep(float span)
     return wanted >= 0.5f ? 0.5f : 0.1f;
 }
 
+Frustum frustumOf(const glm::mat4& viewProj)
+{
+    // rows of the matrix, since glm keeps columns: row i is the dot product
+    // that produces clip component i
+    const glm::vec4 row[4] = {
+        {viewProj[0][0], viewProj[1][0], viewProj[2][0], viewProj[3][0]},
+        {viewProj[0][1], viewProj[1][1], viewProj[2][1], viewProj[3][1]},
+        {viewProj[0][2], viewProj[1][2], viewProj[2][2], viewProj[3][2]},
+        {viewProj[0][3], viewProj[1][3], viewProj[2][3], viewProj[3][3]},
+    };
+    // -w <= clip.i <= w on the inside, which is the pair of planes w +- clip.i
+    Frustum out;
+    out.planes[0] = row[3] + row[0];
+    out.planes[1] = row[3] - row[0];
+    out.planes[2] = row[3] + row[1];
+    out.planes[3] = row[3] - row[1];
+    out.planes[4] = row[3] + row[2];
+    out.planes[5] = row[3] - row[2];
+    for (glm::vec4& plane : out.planes) {
+        const float length = glm::length(glm::vec3(plane));
+        if (length > 0.0f) {
+            plane /= length;
+        }
+    }
+    return out;
+}
+
+bool intersects(const Frustum& frustum, const glm::vec3& min, const glm::vec3& max)
+{
+    for (const glm::vec4& plane : frustum.planes) {
+        // corner of the box that reaches furthest along the plane normal: if
+        // even that one is behind, the whole box is
+        const glm::vec3 corner(plane.x >= 0.0f ? max.x : min.x, plane.y >= 0.0f ? max.y : min.y,
+                               plane.z >= 0.0f ? max.z : min.z);
+        if (glm::dot(glm::vec3(plane), corner) + plane.w < 0.0f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void transformBounds(const glm::mat4& transform, const glm::vec3& min, const glm::vec3& max, glm::vec3& outMin,
+                     glm::vec3& outMax)
+{
+    outMin = glm::vec3(std::numeric_limits<float>::max());
+    outMax = glm::vec3(std::numeric_limits<float>::lowest());
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 corner((i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z);
+        const glm::vec3 moved(transform * glm::vec4(corner, 1.0f));
+        outMin = glm::min(outMin, moved);
+        outMax = glm::max(outMax, moved);
+    }
+}
+
 LineBatch makeBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color)
 {
     LineBatch batch;

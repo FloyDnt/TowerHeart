@@ -9,6 +9,7 @@
 #include <th/image/loader.hpp>
 #include <th/map/map.hpp>
 #include <th/project/installation_packs.hpp>
+#include <th/render/map_objects.hpp>
 
 #include <QMetaObject>
 #include <QString>
@@ -25,6 +26,27 @@ namespace th::app {
 namespace {
 
 constexpr const char* kCancelledMessage = "cancelled";
+
+/// Template index cache of a project, beside the catalog cache. The path is
+/// built here because the project file only knows the folder.
+constexpr const char* kTemplateIndexCacheName = "templates.bin";
+
+/// The pack cache of the application seen as the opener the object builder of
+/// a map asks for. The cache hands out shared pointers, so a pack stays alive
+/// as long as the builder holds it, even when the cache evicts its own entry.
+class CachePacks final : public render::PackOpener
+{
+public:
+    explicit CachePacks(project::PackCache& cache) : m_cache(cache) {}
+
+    [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& file) override
+    {
+        return m_cache.open(file);
+    }
+
+private:
+    project::PackCache& m_cache;
+};
 
 } // namespace
 
@@ -155,6 +177,11 @@ void AppContext::closeProject()
         const std::lock_guard lock(m_animationIndexMutex);
         m_animationIndexCatalog.reset();
         m_animationIndex.reset();
+    }
+    {
+        const std::lock_guard lock(m_templateIndexMutex);
+        m_templateIndexCatalog.reset();
+        m_templateIndex.reset();
     }
     m_packs.clear();
     if (m_project) {
@@ -383,26 +410,55 @@ void AppContext::openMap(const AssetRef& ref)
     slot->ref = catalog->refOf(*entry);
     m_mapSlot = slot;
     const std::filesystem::path path = entry->file;
-    m_mapJob = runTracked(QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
-                          [path, slot](const JobProgress& progress, const CancelToken& cancel) {
-                              progress(0.1f, "reading the map file");
-                              Result<map::Map> parsed = map::loadMap(path);
-                              if (!parsed) {
-                                  return Status(parsed.error());
-                              }
-                              if (cancel.cancelled()) {
-                                  return Status(Error(kCancelledMessage));
-                              }
-                              progress(0.6f, "building the terrain");
-                              auto scene = std::make_shared<render::MapScene>(render::buildMapScene(*parsed));
-                              if (scene->tiles.empty()) {
-                                  return Status(Error("no terrain in " + file::toUtf8(path)));
-                              }
-                              slot->scene = std::move(scene);
-                              slot->map = std::make_shared<const map::Map>(std::move(*parsed));
-                              progress(1.0f, "done");
-                              return Status::success();
-                          });
+    const std::filesystem::path cacheFile = m_project->cacheDir / kTemplateIndexCacheName;
+    m_mapJob = runTracked(
+        QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
+        [this, catalog, path, cacheFile, slot](const JobProgress& progress, const CancelToken& cancel) {
+            progress(0.02f, "reading the map file");
+            Result<map::Map> parsed = map::loadMap(path);
+            if (!parsed) {
+                return Status(parsed.error());
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            progress(0.08f, "building the terrain");
+            auto scene = std::make_shared<render::MapScene>(render::buildMapScene(*parsed));
+            if (scene->tiles.empty()) {
+                return Status(Error("no terrain in " + file::toUtf8(path)));
+            }
+
+            const Result<std::shared_ptr<const map::TemplateIndex>> templates = templateIndexFor(
+                catalog, cacheFile,
+                [&progress](float fraction, const std::string& message) { progress(0.1f + fraction * 0.3f, message); },
+                cancel);
+            if (!templates) {
+                return Status(templates.error());
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            const std::shared_ptr<const project::ChunkIndex> chunks = chunkIndexFor(catalog);
+            // built per job, so the packs it opens fall back to the cache and
+            // its eviction as soon as the map is read
+            const project::InstallationPacks source(*chunks, m_packs);
+            CachePacks opener(m_packs);
+            scene->objects = render::buildMapObjects(
+                *parsed, **templates, opener, &source,
+                [&progress](size_t done, size_t total) {
+                    progress(0.45f + 0.5f * (total != 0 ? static_cast<float>(done) / static_cast<float>(total) : 1.0f),
+                             std::to_string(done) + " of " + std::to_string(total) + " entities");
+                },
+                &cancel);
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+
+            slot->scene = std::move(scene);
+            slot->map = std::make_shared<const map::Map>(std::move(*parsed));
+            progress(1.0f, "done");
+            return Status::success();
+        });
 }
 
 void AppContext::closeMap()
@@ -1024,6 +1080,35 @@ AppContext::animationIndexFor(const std::shared_ptr<const project::Catalog>& cat
     m_animationIndex = std::make_shared<const project::AnimationIndex>(std::move(*built));
     m_animationIndexCatalog = catalog;
     return m_animationIndex;
+}
+
+Result<std::shared_ptr<const map::TemplateIndex>>
+AppContext::templateIndexFor(const std::shared_ptr<const project::Catalog>& catalog,
+                             const std::filesystem::path& cacheFile, const JobProgress& progress,
+                             const CancelToken& cancel)
+{
+    const std::lock_guard lock(m_templateIndexMutex);
+    if (m_templateIndexCatalog == catalog && m_templateIndex) {
+        return m_templateIndex;
+    }
+    std::vector<ContentFile> packs;
+    for (const ContentFile& content : catalog->files()) {
+        if (content.kind == ContentKind::ResourcePack) {
+            packs.push_back(content);
+        }
+    }
+    Result<map::TemplateIndex> built = map::TemplateIndex::buildCached(
+        packs, cacheFile,
+        [&progress](size_t done, size_t total, const std::string& current) {
+            progress(total != 0 ? static_cast<float>(done) / static_cast<float>(total) : 1.0f, current);
+        },
+        &cancel);
+    if (!built) {
+        return built.error();
+    }
+    m_templateIndex = std::make_shared<const map::TemplateIndex>(std::move(*built));
+    m_templateIndexCatalog = catalog;
+    return m_templateIndex;
 }
 
 void AppContext::adoptCatalog(std::shared_ptr<project::Catalog> catalog)

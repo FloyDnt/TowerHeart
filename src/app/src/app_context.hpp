@@ -6,6 +6,7 @@
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/image/image.hpp>
+#include <th/map/template_index.hpp>
 #include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
@@ -331,6 +332,13 @@ private:
     animationIndexFor(const std::shared_ptr<const project::Catalog>& catalog, const std::filesystem::path& cacheFile,
                       const JobProgress& progress, const CancelToken& cancel);
 
+    /// Template index of that catalog, built (through its disk cache) once and
+    /// kept until the catalog is replaced. Its own lock, for the same reason
+    /// the animation index has one: a cold build reads every pack.
+    [[nodiscard]] Result<std::shared_ptr<const map::TemplateIndex>>
+    templateIndexFor(const std::shared_ptr<const project::Catalog>& catalog, const std::filesystem::path& cacheFile,
+                     const JobProgress& progress, const CancelToken& cancel);
+
     JobSystem m_jobs;
     JobRegistry m_jobRegistry;
     project::PackCache m_packs;
@@ -376,6 +384,9 @@ private:
     std::mutex m_animationIndexMutex;
     std::shared_ptr<const project::Catalog> m_animationIndexCatalog;
     std::shared_ptr<const project::AnimationIndex> m_animationIndex;
+    std::mutex m_templateIndexMutex;
+    std::shared_ptr<const project::Catalog> m_templateIndexCatalog;
+    std::shared_ptr<const map::TemplateIndex> m_templateIndex;
 };
 
 } // namespace th::app

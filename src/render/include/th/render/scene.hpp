@@ -40,7 +40,17 @@ struct DrawItem
     DrawMaterial material;
     glm::mat4 transform{1.0f};
     std::vector<glm::mat4> skinMatrices; // empty for static meshes
-    u32 pickId = 0;                      // 0 = not pickable
+    /// Per instance transforms. When set, the item is one instanced draw of
+    /// `instances->count()` copies and `transform` is the matrix applied
+    /// before each of them, so a mesh keeps its own space change while the
+    /// instance matrix places the copy in the world.
+    std::shared_ptr<GpuInstances> instances;
+    /// World box of everything the item draws, instances included. An item
+    /// that carries one is left out of a frame its box misses entirely.
+    glm::vec3 boundsMin{0.0f};
+    glm::vec3 boundsMax{0.0f};
+    bool hasBounds = false;
+    u32 pickId = 0; // 0 = not pickable
     bool visible = true;
     bool selected = false;
 };
@@ -80,6 +90,29 @@ struct Scene
     void clear();
     [[nodiscard]] bool bounds(glm::vec3& outMin, glm::vec3& outMax) const;
 };
+
+/// The six clip planes of a view projection matrix in world space, each as
+/// (nx, ny, nz, d) with the inside on the positive side.
+struct Frustum
+{
+    glm::vec4 planes[6];
+};
+
+/// Planes of the volume `viewProj` maps onto the clip cube, in the order
+/// left, right, bottom, top, near, far. Normals point inwards and are
+/// normalised, so plane . (p, 1) is the signed distance of a world point.
+[[nodiscard]] Frustum frustumOf(const glm::mat4& viewProj);
+
+/// Does the axis aligned box touch the frustum? A box that lies fully behind
+/// one plane is out; anything else is in, which lets a few boxes near a corner
+/// through. That is the cheap half of the test and the safe half: it rejects
+/// nothing that could show.
+[[nodiscard]] bool intersects(const Frustum& frustum, const glm::vec3& min, const glm::vec3& max);
+
+/// Box of `min`..`max` carried through `transform`, as the axis aligned box of
+/// the eight moved corners.
+void transformBounds(const glm::mat4& transform, const glm::vec3& min, const glm::vec3& max, glm::vec3& outMin,
+                     glm::vec3& outMax);
 
 /// Bone palette for DrawItem::skinMatrices, mirroring the palette of
 /// geometry::skinVertices: entry i is inverseBind[i] * world(bone named by

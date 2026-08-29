@@ -123,6 +123,9 @@ void ViewportWidget::uploadContent()
         if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {
             log::error("viewport", "{}", status.error().message);
         }
+        if (Status status = render::uploadMapObjects(m_map->objects, m_scene); !status) {
+            log::error("viewport", "{}", status.error().message);
+        }
         return;
     }
     if (!m_model) {
@@ -335,7 +338,8 @@ void ViewportWidget::paintGL()
     } else {
         m_renderer.render(m_scene, m_camera, w, h);
     }
-    emit statsChanged(m_renderer.stats().drawCalls, m_renderer.stats().triangles);
+    const render::RenderStats& stats = m_renderer.stats();
+    emit statsChanged(stats.drawCalls, stats.triangles, stats.culled);
 
     if (!m_frameTimer->isActive()) {
         // a viewport that only repaints on a mouse move has no frame rate to

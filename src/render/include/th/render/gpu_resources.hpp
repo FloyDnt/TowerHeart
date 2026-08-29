@@ -24,6 +24,11 @@ inline constexpr unsigned kNormal = 1;
 inline constexpr unsigned kTexCoord = 2;
 inline constexpr unsigned kBoneIndices = 3;
 inline constexpr unsigned kBoneWeights = 4;
+/// First of the four locations a per instance mat4 takes (5, 6, 7, 8), one
+/// column each. Bound with a divisor of one, so a draw walks the mesh once per
+/// entry of the instance buffer.
+inline constexpr unsigned kInstance = 5;
+inline constexpr unsigned kInstanceColumns = 4;
 } // namespace attribute
 
 /// Bone palette entries a draw can carry, the size of the uBones array of the
@@ -42,10 +47,12 @@ public:
     GpuMesh& operator=(const GpuMesh&) = delete;
 
     /// Uploads the mesh as one interleaved buffer laid out by its own vertex
-    /// declaration, plus the triangle list in file order. Positions stay in the
-    /// space the file stores them in; bringing them into game space is the job
-    /// of the draw transform (spaceToGame) or, for skinned draws, of the bone
-    /// palette.
+    /// declaration, plus the triangle list in file order. A mesh that carries
+    /// its raw block goes up in one call; one built in memory is written out
+    /// from its decoded vertices at the same stride and offsets. Positions stay
+    /// in the space the file stores them in; bringing them into game space is
+    /// the job of the draw transform (spaceToGame) or, for skinned draws, of
+    /// the bone palette.
     [[nodiscard]] Status upload(const geometry::Mesh& mesh);
     void destroy();
 
@@ -68,6 +75,31 @@ private:
     u32 m_indexCount = 0;
     u32 m_vertexCount = 0;
     u32 m_influences = 0;
+};
+
+/// Per instance transforms of one batch: a buffer of mat4 bound to the four
+/// instance attribute locations with a divisor of one. Several draw items may
+/// share it, which is what the parts of one model do.
+class GpuInstances
+{
+public:
+    GpuInstances() = default;
+    ~GpuInstances();
+    GpuInstances(GpuInstances&& other) noexcept;
+    GpuInstances& operator=(GpuInstances&& other) noexcept;
+    GpuInstances(const GpuInstances&) = delete;
+    GpuInstances& operator=(const GpuInstances&) = delete;
+
+    [[nodiscard]] Status upload(const std::vector<glm::mat4>& transforms);
+    void destroy();
+
+    [[nodiscard]] bool valid() const { return m_vbo != 0; }
+    [[nodiscard]] unsigned buffer() const { return m_vbo; }
+    [[nodiscard]] u32 count() const { return m_count; }
+
+private:
+    unsigned m_vbo = 0;
+    u32 m_count = 0;
 };
 
 class GpuTexture

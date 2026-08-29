@@ -95,9 +95,16 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(m_viewport, &ViewportWidget::rendererReady, this, [this](const QString& gpu, const QString& version) {
         log::info("viewport", "{} ({})", gpu.toStdString(), version.toStdString());
     });
-    connect(m_viewport, &ViewportWidget::statsChanged, this, [this](unsigned drawCalls, unsigned triangles) {
-        m_stats->setText(QStringLiteral("%1 draw calls, %2 triangles").arg(drawCalls).arg(triangles));
-    });
+    connect(m_viewport, &ViewportWidget::statsChanged, this,
+            [this](unsigned drawCalls, quint64 triangles, unsigned culled) {
+                QString text = QStringLiteral("%1 draw calls, %2 triangles")
+                                   .arg(drawCalls)
+                                   .arg(QString::fromStdString(str::groupDigits(triangles)));
+                if (culled > 0) {
+                    text += QStringLiteral(", %1 culled").arg(culled);
+                }
+                m_stats->setText(text);
+            });
     connect(&m_context, &AppContext::modelOpened, this, [this](const QString& name) {
         const std::shared_ptr<render::ModelScene>& model = m_context.modelScene();
         m_centre->setCurrentWidget(m_viewport);
@@ -120,14 +127,21 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         m_viewport->setMap(built);
         const std::shared_ptr<const map::Map>& file = m_context.mapFile();
         const QString title = file && !file->displayName.empty() ? QString::fromStdString(file->displayName) : name;
-        m_status->setText(QStringLiteral("%1 - %2 x %3 cells, height %4 to %5, water level %6, %7 triangles")
+        const render::MapObjectStats& objects = built->objects.stats;
+        const size_t skipped = objects.entities - objects.placed;
+        m_status->setText(QStringLiteral("%1 - %2 x %3 cells, height %4 to %5, water level %6, %7 terrain triangles; "
+                                         "%8 instances in %9 batches, %10 models, %11 entities skipped")
                               .arg(title)
                               .arg(built->width)
                               .arg(built->height)
                               .arg(built->minHeight, 0, 'f', 2)
                               .arg(built->maxHeight, 0, 'f', 2)
                               .arg(built->waterLevel, 0, 'f', 2)
-                              .arg(QString::fromStdString(str::groupDigits(built->triangleCount()))));
+                              .arg(QString::fromStdString(str::groupDigits(built->triangleCount())),
+                                   QString::fromStdString(str::groupDigits(built->objects.instanceCount())),
+                                   QString::fromStdString(str::groupDigits(built->objects.batchCount())),
+                                   QString::fromStdString(str::groupDigits(built->objects.models.size())),
+                                   QString::fromStdString(str::groupDigits(skipped))));
         applyPendingCameraView();
     });
     connect(&m_context, &AppContext::mapClosed, this, [this]() { m_viewport->setMap(nullptr); });

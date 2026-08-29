@@ -317,6 +317,13 @@ Status parseVertices(ByteSpan file, const Entry& entry, Mesh& mesh)
     mesh.skinned = boneIndexCount > 0;
 
     ByteReader r = container::readerFor(file, *data);
+    // the block as stored, for the renderer: the decoded vertices below drop
+    // the elements no tool reads (colour, the twelve byte usage 13)
+    const u64 end = std::min<u64>(data->data.end, file.size());
+    if (end > data->offset()) {
+        mesh.rawVertices.assign(file.begin() + static_cast<std::ptrdiff_t>(data->offset()),
+                                file.begin() + static_cast<std::ptrdiff_t>(end));
+    }
     mesh.vertices.assign(static_cast<size_t>(vertexCount), Vertex{});
     for (i32 i = 0; i < vertexCount; ++i) {
         Vertex& v = mesh.vertices[static_cast<size_t>(i)];

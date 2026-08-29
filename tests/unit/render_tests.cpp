@@ -1138,6 +1138,52 @@ TEST_CASE("the grid step follows the size of the model", "[render]")
     }
 }
 
+TEST_CASE("a box outside the view pyramid is rejected and one inside is kept", "[render]")
+{
+    render::Camera camera;
+    camera.setTarget(glm::vec3(0.0f));
+    camera.setDistance(20.0f);
+    camera.setAngles(0.0f, 0.0f);
+    camera.setClip(0.5f, 100.0f);
+    const glm::mat4 viewProj = camera.projection(1.0f) * camera.view();
+    const render::Frustum frustum = render::frustumOf(viewProj);
+
+    // the camera sits on +z looking at the origin, so a box at the origin is
+    // in front of it and one far along an axis is not
+    CHECK(render::intersects(frustum, glm::vec3(-1.0f), glm::vec3(1.0f)));
+    CHECK_FALSE(render::intersects(frustum, glm::vec3(400.0f, 0.0f, 0.0f), glm::vec3(402.0f, 2.0f, 2.0f)));
+    CHECK_FALSE(render::intersects(frustum, glm::vec3(-1.0f, 400.0f, -1.0f), glm::vec3(1.0f, 402.0f, 1.0f)));
+    // behind the camera, and past the far plane
+    CHECK_FALSE(render::intersects(frustum, glm::vec3(-1.0f, -1.0f, 40.0f), glm::vec3(1.0f, 1.0f, 42.0f)));
+    CHECK_FALSE(render::intersects(frustum, glm::vec3(-1.0f, -1.0f, -200.0f), glm::vec3(1.0f, 1.0f, -198.0f)));
+    // a box that reaches into the pyramid from far away is kept whole
+    CHECK(render::intersects(frustum, glm::vec3(-400.0f), glm::vec3(400.0f)));
+
+    // every plane normal points inwards, so the centre of the view is on the
+    // positive side of all six
+    for (const glm::vec4& plane : frustum.planes) {
+        CHECK(glm::dot(glm::vec3(plane), glm::vec3(0.0f)) + plane.w > 0.0f);
+        CHECK(glm::length(glm::vec3(plane)) == Approx(1.0f));
+    }
+
+    SECTION("a box carried by a transform keeps every moved corner")
+    {
+        glm::mat4 transform(1.0f);
+        transform = glm::translate(transform, glm::vec3(10.0f, 0.0f, 0.0f));
+        transform = glm::rotate(transform, glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::vec3 lo(0.0f);
+        glm::vec3 hi(0.0f);
+        render::transformBounds(transform, glm::vec3(-1.0f, -2.0f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f), lo, hi);
+        const float diagonal = std::sqrt(2.0f);
+        CHECK(lo.x == Approx(10.0f - diagonal).margin(1e-5));
+        CHECK(hi.x == Approx(10.0f + diagonal).margin(1e-5));
+        CHECK(lo.y == Approx(-2.0f));
+        CHECK(hi.y == Approx(2.0f));
+        CHECK(lo.z == Approx(-diagonal).margin(1e-5));
+        CHECK(hi.z == Approx(diagonal).margin(1e-5));
+    }
+}
+
 TEST_CASE("the joint nearest the cursor is the one a name is read off", "[render]")
 {
     constexpr u32 kSize = 512;

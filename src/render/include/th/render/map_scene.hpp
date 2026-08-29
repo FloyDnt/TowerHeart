@@ -5,6 +5,7 @@
 #include <th/geometry/model.hpp>
 #include <th/image/image.hpp>
 #include <th/map/map.hpp>
+#include <th/render/map_objects.hpp>
 #include <th/render/scene.hpp>
 
 #include <glm/glm.hpp>
@@ -46,6 +47,9 @@ struct TerrainTile
 struct MapScene
 {
     std::vector<TerrainTile> tiles;
+    /// The placed entities of the map. buildMapScene() leaves them empty:
+    /// they need the packs of the installation, which buildMapObjects() reads.
+    MapObjects objects;
     /// One quad at the water level over the whole grid; empty when no cell of
     /// the map lies under that level.
     geometry::Mesh water;
@@ -73,6 +77,8 @@ struct MapScene
     int waterItem = -1;
 
     [[nodiscard]] bool hasWater() const { return !water.vertices.empty(); }
+    /// Vertices and triangles of the landscape alone; the objects count their
+    /// own, instance copies included.
     [[nodiscard]] u32 vertexCount() const;
     [[nodiscard]] u32 triangleCount() const;
 };

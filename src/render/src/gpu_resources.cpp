@@ -61,9 +61,11 @@ void applySampling(u32 levels)
     }
 }
 
-/// Vertex buffer with the stride and the element offsets of the file. Only the
-/// elements the parser decodes are written; the rest keep their place so that a
-/// mesh that later carries its raw buffer can be handed to the GPU untouched.
+/// Vertex buffer with the stride and the element offsets of the file, written
+/// out from the decoded vertices. Only the elements the parser decodes are
+/// written; the rest keep their place. Used for a mesh built in memory (a
+/// terrain tile, a baked rest pose): a mesh read from a record hands over its
+/// own block instead.
 Bytes vertexBufferOf(const geometry::Mesh& mesh)
 {
     const size_t stride = mesh.layout.stride;
@@ -232,7 +234,11 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
         return Error("bone palette of " + std::to_string(palette) + " entries exceeds the limit of " +
                      std::to_string(kMaxPalette) + " (the game never goes past 59)");
     }
-    const Bytes buffer = vertexBufferOf(mesh);
+    // the block of a record goes up as it lies; only a mesh built in memory
+    // has to be written out first
+    const bool raw = mesh.rawVertices.size() == mesh.vertices.size() * mesh.layout.stride;
+    const Bytes written = raw ? Bytes{} : vertexBufferOf(mesh);
+    const Bytes& buffer = raw ? mesh.rawVertices : written;
 
     GLint previousVao = 0;
     GLint previousBuffer = 0;
@@ -278,6 +284,54 @@ void GpuMesh::destroy()
     m_vao = m_vbo = m_ibo = 0;
     m_indexCount = m_vertexCount = 0;
     m_influences = 0;
+}
+
+// ----------------------------------------------------------- GpuInstances
+
+GpuInstances::~GpuInstances()
+{
+    destroy();
+}
+
+GpuInstances::GpuInstances(GpuInstances&& other) noexcept
+{
+    *this = std::move(other);
+}
+
+GpuInstances& GpuInstances::operator=(GpuInstances&& other) noexcept
+{
+    if (this != &other) {
+        destroy();
+        m_vbo = std::exchange(other.m_vbo, 0u);
+        m_count = std::exchange(other.m_count, 0u);
+    }
+    return *this;
+}
+
+Status GpuInstances::upload(const std::vector<glm::mat4>& transforms)
+{
+    destroy();
+    if (transforms.empty()) {
+        return Error("no instances to upload");
+    }
+    GLint previousBuffer = 0;
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousBuffer);
+    glGenBuffers(1, &m_vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(transforms.size() * sizeof(glm::mat4)), transforms.data(),
+                 GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previousBuffer));
+    m_count = static_cast<u32>(transforms.size());
+    return Status::success();
+}
+
+void GpuInstances::destroy()
+{
+    if (m_vbo) {
+        glDeleteBuffers(1, &m_vbo);
+    }
+    m_vbo = 0;
+    m_count = 0;
 }
 
 // ------------------------------------------------------------- GpuTexture

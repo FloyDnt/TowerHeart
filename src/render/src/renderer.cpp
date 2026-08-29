@@ -133,6 +133,29 @@ private:
     bool m_scissor = false;
 };
 
+/// Binds the instance buffer to the four mat4 attribute locations of the
+/// vertex stage, one column each, stepping once per instance. The state lands
+/// on the vertex array of the mesh, so it is taken down again after the draw:
+/// the same mesh may be drawn without instances by the next item.
+void bindInstanceBuffer(unsigned buffer)
+{
+    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    for (unsigned column = 0; column < attribute::kInstanceColumns; ++column) {
+        const unsigned location = attribute::kInstance + column;
+        glEnableVertexAttribArray(location);
+        glVertexAttribPointer(location, 4, GL_FLOAT, GL_FALSE, static_cast<GLsizei>(sizeof(glm::mat4)),
+                              reinterpret_cast<void*>(static_cast<uintptr_t>(column * sizeof(glm::vec4))));
+        glVertexAttribDivisor(location, 1);
+    }
+}
+
+void unbindInstanceBuffer()
+{
+    for (unsigned column = 0; column < attribute::kInstanceColumns; ++column) {
+        glDisableVertexAttribArray(attribute::kInstance + column);
+    }
+}
+
 /// The masks and the clip of the host decide what a clear reaches, and a host
 /// is free to leave them anywhere: a widget hands the context back with depth
 /// writes off after it has composited. A depth clear that inherits that is a
@@ -359,6 +382,11 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
     }
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boneUbo);
 
+    // a box that misses the frame costs nothing but this test. The outline
+    // pass is left out: its silhouette grows a few pixels past the box
+    const Frustum frustum = frustumOf(viewProj);
+    const bool cull = pass != Pass::Outline;
+
     // blended items come after the opaque ones and leave the depth buffer
     // alone; the pick and outline passes have one round and ignore the switch
     const int rounds = pass == Pass::Main ? 2 : 1;
@@ -380,6 +408,14 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
             if (pass == Pass::Outline && !item.selected) {
                 continue;
             }
+            if (cull && item.hasBounds && !intersects(frustum, item.boundsMin, item.boundsMax)) {
+                ++m_stats.culled;
+                continue;
+            }
+            const u32 instances = item.instances ? item.instances->count() : 0;
+            if (item.instances && instances == 0) {
+                continue; // a batch whose instances went away draws nothing
+            }
             const std::vector<glm::mat4>& palette = item.skinMatrices;
             if (palette.size() > kMaxPalette) {
                 log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}",
@@ -400,6 +436,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
             }
             shader.set("uModel", model);
             shader.set("uInfluences", skinned ? static_cast<int>(item.mesh->influences()) : 0);
+            shader.set("uInstanced", instances > 0 ? 1 : 0);
             if (skinned) {
                 glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
                                 palette.data());
@@ -428,12 +465,31 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
             }
 
             glBindVertexArray(item.mesh->vao());
+            if (instances > 0) {
+                bindInstanceBuffer(item.instances->buffer());
+            }
+            const u32 copies = instances > 0 ? instances : 1;
             if (item.mesh->indexCount() > 0) {
-                glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()), GL_UNSIGNED_INT, nullptr);
-                m_stats.triangles += item.mesh->indexCount() / 3;
+                if (instances > 0) {
+                    glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()),
+                                            GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instances));
+                } else {
+                    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()), GL_UNSIGNED_INT,
+                                   nullptr);
+                }
+                m_stats.triangles += static_cast<u64>(item.mesh->indexCount() / 3) * copies;
             } else {
-                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()));
-                m_stats.triangles += item.mesh->vertexCount() / 3;
+                if (instances > 0) {
+                    glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()),
+                                          static_cast<GLsizei>(instances));
+                } else {
+                    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()));
+                }
+                m_stats.triangles += static_cast<u64>(item.mesh->vertexCount() / 3) * copies;
+            }
+            if (instances > 0) {
+                unbindInstanceBuffer();
+                m_stats.instances += instances;
             }
             ++m_stats.drawCalls;
         }

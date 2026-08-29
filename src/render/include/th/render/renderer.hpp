@@ -24,8 +24,14 @@ using ProcLoader = std::function<void*(const char*)>;
 struct RenderStats
 {
     u32 drawCalls = 0;
-    u32 triangles = 0;
+    /// Triangles submitted, instance copies counted: an instanced batch pays
+    /// its index count once per instance.
+    u64 triangles = 0;
     u32 lines = 0;
+    /// Instance copies of the instanced draws of the frame.
+    u32 instances = 0;
+    /// Draw items the frustum rejected before they cost a draw call.
+    u32 culled = 0;
 };
 
 /// What the main pass shades a fragment with. Unlit and Normals both skip

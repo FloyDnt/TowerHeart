@@ -1,0 +1,548 @@
+// Placing the entities of a map as instanced models: the instance matrix and
+// the seed scale on their own, then two maps of the game resolved against the
+// template index and rendered offscreen. The [gl] tests skip themselves when
+// the machine cannot create an OpenGL 4.5 context.
+
+#include "gl_fixture.hpp"
+
+#include <th/core/content_root.hpp>
+#include <th/geometry/model.hpp>
+#include <th/map/map.hpp>
+#include <th/map/template_index.hpp>
+#include <th/project/catalog.hpp>
+#include <th/project/chunk_index.hpp>
+#include <th/project/installation_packs.hpp>
+#include <th/project/pack_cache.hpp>
+#include <th/render/map_objects.hpp>
+#include <th/render/map_scene.hpp>
+#include <th/render/renderer.hpp>
+
+#include <algorithm>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace th;
+using namespace th::test;
+using Catch::Approx;
+
+namespace {
+
+/// Rotation of a quaternion in row-vector form, [row][column], the
+/// composition the bone records of the game use. Written out here rather than
+/// taken from glm, so the instance matrix is checked against the convention
+/// and not against itself.
+struct RowRotation
+{
+    float m[3][3];
+};
+
+RowRotation rowRotation(const Quat& q)
+{
+    RowRotation r{};
+    r.m[0][0] = 1 - 2 * (q.y * q.y + q.z * q.z);
+    r.m[0][1] = 2 * (q.x * q.y + q.z * q.w);
+    r.m[0][2] = 2 * (q.x * q.z - q.y * q.w);
+    r.m[1][0] = 2 * (q.x * q.y - q.z * q.w);
+    r.m[1][1] = 1 - 2 * (q.x * q.x + q.z * q.z);
+    r.m[1][2] = 2 * (q.y * q.z + q.x * q.w);
+    r.m[2][0] = 2 * (q.x * q.z + q.y * q.w);
+    r.m[2][1] = 2 * (q.y * q.z - q.x * q.w);
+    r.m[2][2] = 1 - 2 * (q.x * q.x + q.y * q.y);
+    return r;
+}
+
+map::Entity entityAt(const Vec3& position, const Quat& rotation)
+{
+    map::Entity entity;
+    entity.hasTransform = true;
+    entity.position = position;
+    entity.rotation = rotation;
+    return entity;
+}
+
+std::filesystem::path mapFile(const std::filesystem::path& root, const char* folder, const char* name)
+{
+    return root / "Maps" / folder / name;
+}
+
+/// The template index of the installation, built once for the whole run: a
+/// cold pass reads every pack of three gigabytes.
+class TemplateFixture
+{
+public:
+    static TemplateFixture& instance()
+    {
+        static TemplateFixture fixture;
+        return fixture;
+    }
+
+    [[nodiscard]] const map::TemplateIndex* index() const { return m_index.get(); }
+    [[nodiscard]] const std::string& failure() const { return m_failure; }
+
+private:
+    TemplateFixture()
+    {
+        const std::filesystem::path root = gameRoot();
+        if (root.empty()) {
+            m_failure = "TH_GAME_ROOT is not set";
+            return;
+        }
+        std::vector<ContentFile> packs;
+        for (const ContentFile& content : ContentRoot(root).scan()) {
+            if (content.kind == ContentKind::ResourcePack) {
+                packs.push_back(content);
+            }
+        }
+        Result<map::TemplateIndex> built =
+            map::TemplateIndex::buildCached(packs, renderDumpDir() / "map_objects_templates.bin");
+        if (!built) {
+            m_failure = built.error().message;
+            return;
+        }
+        m_index = std::make_unique<map::TemplateIndex>(std::move(*built));
+    }
+
+    std::unique_ptr<map::TemplateIndex> m_index;
+    std::string m_failure;
+};
+
+/// The pack cache of the test run seen as the opener the builder asks for.
+class CachePacks final : public render::PackOpener
+{
+public:
+    explicit CachePacks(project::PackCache& cache) : m_cache(cache) {}
+
+    [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& file) override
+    {
+        return m_cache.open(file);
+    }
+
+private:
+    project::PackCache& m_cache;
+};
+
+/// Everything a [game] test needs to place one map: the catalog behind the
+/// chunk index, the caches and the two indexes.
+struct Installation
+{
+    std::unique_ptr<project::Catalog> catalog;
+    std::unique_ptr<project::ChunkIndex> chunks;
+    project::PackCache packs;
+    std::unique_ptr<project::InstallationPacks> source;
+};
+
+std::unique_ptr<Installation> openInstallation(const std::filesystem::path& root)
+{
+    auto out = std::make_unique<Installation>();
+    Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
+    if (!catalog) {
+        return nullptr;
+    }
+    out->catalog = std::make_unique<project::Catalog>(std::move(*catalog));
+    out->chunks = std::make_unique<project::ChunkIndex>(project::ChunkIndex::build(*out->catalog));
+    out->source = std::make_unique<project::InstallationPacks>(*out->chunks, out->packs);
+    return out;
+}
+
+/// Entities of the two families that carry the world geometry of a map: the
+/// objects and the structures. The plan of phase 7 counts those.
+size_t worldEntities(const map::Map& map)
+{
+    size_t count = 0;
+    for (const map::EntityGroup& group : map.groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (entity.family() == map::EntityFamily::Object || entity.family() == map::EntityFamily::Structure) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+/// The same, counted over the instances that were actually placed.
+size_t placedWorldEntities(const map::Map& map, const render::MapObjects& objects)
+{
+    size_t count = 0;
+    for (const render::MapModel& model : objects.models) {
+        for (const render::MapInstance& instance : model.instances) {
+            const map::Entity& entity = map.groups[instance.group].entities[instance.entity];
+            if (entity.family() == map::EntityFamily::Object || entity.family() == map::EntityFamily::Structure) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+/// How well the copies of one model line up end to end: over every pair of
+/// copies standing within reach of each other, the average of |cos| between
+/// the line joining them and the long axis of the model, turned by the
+/// rotation of the entity. A run of fence panels scores near one; a model
+/// whose copies are scattered scores around the 0.64 of random angles.
+///
+/// This is what pins down how the rotation quaternion of an entity is read:
+/// the other reading (the conjugate) turns every copy the opposite way. Pass
+/// `conjugate` to score that reading instead.
+struct RunAlignment
+{
+    size_t pairs = 0;
+    double alongAxis = 0.0;
+};
+
+RunAlignment runAlignment(const map::Map& map, const render::MapModel& model, bool conjugate)
+{
+    const glm::vec3 span = model.boundsMax - model.boundsMin;
+    const glm::vec4 axis = span.x > span.z ? glm::vec4(1.0f, 0.0f, 0.0f, 0.0f) : glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
+    const float reach = std::max(span.x, span.z) * 1.4f;
+    RunAlignment out;
+    for (size_t a = 0; a < model.instances.size(); ++a) {
+        map::Entity first = map.groups[model.instances[a].group].entities[model.instances[a].entity];
+        if (conjugate) {
+            first.rotation.x = -first.rotation.x;
+            first.rotation.y = -first.rotation.y;
+            first.rotation.z = -first.rotation.z;
+        }
+        const glm::vec3 turned(render::instanceTransform(first, 1.0f) * axis);
+        const glm::vec2 flat(turned.x, turned.z);
+        if (glm::length(flat) < 1e-4f) {
+            continue;
+        }
+        const glm::vec2 direction = glm::normalize(flat);
+        for (size_t b = a + 1; b < model.instances.size(); ++b) {
+            const map::Entity& second = map.groups[model.instances[b].group].entities[model.instances[b].entity];
+            const glm::vec2 offset(second.position.x - first.position.x, second.position.z - first.position.z);
+            const float distance = glm::length(offset);
+            if (distance < 0.5f || distance > reach) {
+                continue;
+            }
+            out.alongAxis += std::abs(glm::dot(direction, offset / distance));
+            ++out.pairs;
+        }
+    }
+    if (out.pairs > 0) {
+        out.alongAxis /= static_cast<double>(out.pairs);
+    }
+    return out;
+}
+
+const render::MapModel* modelNamed(const render::MapObjects& objects, const std::string& name)
+{
+    for (const render::MapModel& model : objects.models) {
+        if (model.name == name) {
+            return &model;
+        }
+    }
+    return nullptr;
+}
+
+size_t nonBackground(const Bytes& frame)
+{
+    size_t count = 0;
+    for (size_t i = 0; i + 3 < frame.size(); i += 4) {
+        if (frame[i] != 0 || frame[i + 1] != 0 || frame[i + 2] != 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+size_t differingPixels(const Bytes& a, const Bytes& b)
+{
+    size_t count = 0;
+    for (size_t i = 0; i + 3 < a.size() && i + 3 < b.size(); i += 4) {
+        if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+} // namespace
+
+TEST_CASE("the instance matrix of an entity is its position, rotation and scale", "[render][map]")
+{
+    // a quarter turn about the up axis, the rotation the structures of the
+    // game are placed with
+    const float half = std::sqrt(0.5f);
+    const Quat quarter{0.0f, half, 0.0f, half};
+    const Vec3 position{12.0f, 3.5f, -7.25f};
+    const map::Entity entity = entityAt(position, quarter);
+
+    const glm::mat4 matrix = render::instanceTransform(entity, 2.0f);
+
+    // T * R * S written out by hand. The rotation of the file is the
+    // row-vector one, and its transpose is the column-vector matrix, so
+    // element (row, column) of the result is element (column, row) of the
+    // hand written one - which in glm, where a matrix is indexed
+    // [column][row], is the same index pair
+    const RowRotation rotation = rowRotation(quarter);
+    for (int column = 0; column < 3; ++column) {
+        for (int row = 0; row < 3; ++row) {
+            INFO("element " << row << ", " << column);
+            CHECK(matrix[column][row] == Approx(rotation.m[column][row] * 2.0f).margin(1e-6));
+        }
+        CHECK(matrix[column][3] == Approx(0.0f).margin(1e-6));
+    }
+    CHECK(matrix[3][0] == Approx(position.x));
+    CHECK(matrix[3][1] == Approx(position.y));
+    CHECK(matrix[3][2] == Approx(position.z));
+    CHECK(matrix[3][3] == Approx(1.0f));
+
+    // and what that does to a point: a quarter turn about the up axis takes
+    // the +x arm of the model onto -z, twice as long, and puts it at the
+    // position of the entity
+    const glm::vec3 arm(matrix * glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+    CHECK(arm.x == Approx(position.x).margin(1e-5));
+    CHECK(arm.y == Approx(position.y).margin(1e-5));
+    CHECK(arm.z == Approx(position.z - 2.0f).margin(1e-5));
+
+    SECTION("an entity without a rotation is placed upright")
+    {
+        const map::Entity plain = entityAt(position, Quat{0.0f, 0.0f, 0.0f, 1.0f});
+        const glm::mat4 identity = render::instanceTransform(plain, 1.0f);
+        const glm::vec3 moved(identity * glm::vec4(1.0f, 2.0f, 3.0f, 1.0f));
+        CHECK(moved.x == Approx(position.x + 1.0f));
+        CHECK(moved.y == Approx(position.y + 2.0f));
+        CHECK(moved.z == Approx(position.z + 3.0f));
+    }
+
+    SECTION("a quaternion of the wrong length is normalised before it rotates")
+    {
+        map::Entity scaled = entityAt(position, Quat{0.0f, half * 4.0f, 0.0f, half * 4.0f});
+        const glm::mat4 matrix4 = render::instanceTransform(scaled, 1.0f);
+        const glm::vec3 moved(matrix4 * glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+        CHECK(moved.z == Approx(position.z - 1.0f).margin(1e-5));
+    }
+}
+
+TEST_CASE("the scale of an instance comes out of the template range and the seed", "[render][map]")
+{
+    map::ObjectTemplate tpl;
+    tpl.scaleMin = 0.9f;
+    tpl.scaleMax = 1.1f;
+
+    map::Entity entity;
+    entity.seedPresent = true;
+    entity.seed = 0;
+    CHECK(render::instanceScale(tpl, entity) == Approx(0.9f));
+    entity.seed = 255;
+    CHECK(render::instanceScale(tpl, entity) == Approx(1.1f));
+    entity.seed = 128;
+    CHECK(render::instanceScale(tpl, entity) == Approx(0.9f + 0.2f * 128.0f / 255.0f));
+
+    SECTION("a template without a range leaves the model at its own size")
+    {
+        map::ObjectTemplate plain;
+        entity.seed = 200;
+        CHECK(render::instanceScale(plain, entity) == Approx(1.0f));
+    }
+
+    SECTION("an entity that carries no seed stands at its stored size")
+    {
+        map::Entity unseeded;
+        CHECK(render::instanceScale(tpl, unseeded) == Approx(1.0f));
+
+        // ... clamped into the range when the range does not hold one
+        map::ObjectTemplate large;
+        large.scaleMin = 1.5f;
+        large.scaleMax = 2.5f;
+        CHECK(render::instanceScale(large, unseeded) == Approx(1.5f));
+    }
+}
+
+TEST_CASE("the objects of SlaveCamp become instanced batches on the landscape", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+
+    const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_01/Sub 01 - Slave Camp", "SlaveCamp.omp"));
+    REQUIRE(loaded);
+    render::MapScene built = render::buildMapScene(*loaded);
+    CachePacks opener(installation->packs);
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+
+    const render::MapObjectStats& stats = built.objects.stats;
+    INFO("entities " << stats.entities << ", placed " << stats.placed << ", models " << built.objects.models.size()
+                     << ", batches " << built.objects.batchCount());
+    CHECK(stats.entities == 1505);
+    CHECK(stats.noTemplateId == 40);
+    CHECK(stats.unresolvedTemplate == 0);
+    CHECK(stats.templateWithoutModel == 0);
+    CHECK(stats.modelMissing == 0);
+    CHECK(stats.placed == 1465);
+    CHECK(built.objects.instanceCount() == 1465);
+    CHECK(built.objects.models.size() == 125);
+    CHECK(stats.fromEnvironmentPack == 571);
+    // the ranges of the game are a tenth of a unit wide around one
+    CHECK(stats.scaleRanges == 571);
+    CHECK(stats.minScale >= 0.4f);
+    CHECK(stats.maxScale <= 3.5f);
+
+    REQUIRE(gl.context().makeCurrent());
+    render::Scene scene;
+    scene.showGrid = false;
+    scene.background = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(render::uploadMapScene(built, scene));
+    const size_t terrainItems = scene.items.size();
+    REQUIRE(render::uploadMapObjects(built.objects, scene));
+    CHECK(scene.items.size() - terrainItems == built.objects.batchCount());
+
+    // the camp itself, seen from the south east the way the start camera of
+    // the map looks at it
+    constexpr u32 kSize = 512;
+    render::Camera camera;
+    camera.frame(glm::vec3(150.0f, 10.0f, 150.0f), glm::vec3(300.0f, 40.0f, 300.0f));
+    const Result<Bytes> withObjects = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(withObjects);
+    CHECK(writeTga(renderDumpDir() / "slavecamp_objects.tga", kSize, kSize, *withObjects));
+    const render::RenderStats drawn = gl.renderer().stats();
+    INFO("draw calls " << drawn.drawCalls << ", instances " << drawn.instances << ", culled " << drawn.culled);
+    CHECK(drawn.instances > 0);
+    CHECK(drawn.drawCalls <= terrainItems + built.objects.batchCount() + 1);
+
+    for (size_t i = terrainItems; i < scene.items.size(); ++i) {
+        scene.items[i].visible = false;
+    }
+    const Result<Bytes> bare = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(bare);
+
+    // the frame is not empty and the objects are what changed it
+    const size_t covered = nonBackground(*withObjects);
+    const size_t changed = differingPixels(*withObjects, *bare);
+    INFO("covered " << covered << " pixels, objects changed " << changed);
+    CHECK(covered > static_cast<size_t>(kSize) * kSize / 2);
+    CHECK(changed > static_cast<size_t>(kSize) * kSize / 20);
+}
+
+TEST_CASE("Heaven's Peak places its world entities as models", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+
+    const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_03/Main Domain", "PaladinMain.omp"));
+    REQUIRE(loaded);
+    CHECK(loaded->displayName == "Heaven's Peak");
+    render::MapScene built = render::buildMapScene(*loaded);
+    CachePacks opener(installation->packs);
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+
+    const render::MapObjectStats& stats = built.objects.stats;
+    INFO("entities " << stats.entities << ", placed " << stats.placed << ", models " << built.objects.models.size());
+    CHECK(stats.entities == 5866);
+    // the plan of the phase asks for 4 819 models on this map: that is the
+    // count of the two families that carry the world geometry, objects and
+    // structures. Seventeen of them name templates the packs no longer hold
+    CHECK(worldEntities(*loaded) == 4819);
+    CHECK(placedWorldEntities(*loaded, built.objects) == 4802);
+    // every other family that names a model is placed as well, so the map
+    // shows more than the plan counted
+    CHECK(stats.placed == 5755);
+    CHECK(stats.noTemplateId == 82);
+    CHECK(stats.unresolvedTemplate == 29);
+    CHECK(built.objects.models.size() == 318);
+    CHECK(stats.fromEnvironmentPack == 1426);
+
+    // the fences of the city stand in runs, panel after panel along their own
+    // long axis. That is what pins the reading of the rotation quaternion
+    // down: the conjugate turns every copy the other way and the runs fall
+    // apart, while the wall pieces, which are placed at multiples of ninety
+    // degrees, read the same either way and say nothing
+    const render::MapModel* fence = modelNamed(built.objects, "Fence");
+    REQUIRE(fence != nullptr);
+    CHECK(fence->instances.size() == 31);
+    const RunAlignment own = runAlignment(*loaded, *fence, false);
+    const RunAlignment conjugate = runAlignment(*loaded, *fence, true);
+    INFO("fence runs: " << own.pairs << " pairs, " << own.alongAxis << " along the axis, " << conjugate.alongAxis
+                        << " for the conjugate");
+    CHECK(own.pairs == 20);
+    CHECK(own.alongAxis > 0.95);
+    CHECK(own.alongAxis - conjugate.alongAxis > 0.3);
+
+    REQUIRE(gl.context().makeCurrent());
+    render::Scene scene;
+    scene.showGrid = false;
+    scene.background = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(render::uploadMapScene(built, scene));
+    const size_t terrainItems = scene.items.size();
+    REQUIRE(render::uploadMapObjects(built.objects, scene));
+    CHECK(scene.items.size() - terrainItems == built.objects.batchCount());
+
+    constexpr u32 kSize = 512;
+    render::Camera camera;
+    camera.frame(built.boundsMin, built.boundsMax);
+    const Result<Bytes> whole = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(whole);
+    CHECK(writeTga(renderDumpDir() / "heavenspeak_objects.tga", kSize, kSize, *whole));
+    const render::RenderStats far = gl.renderer().stats();
+    INFO("whole map: draw calls " << far.drawCalls << ", instance draws " << far.instances << ", culled " << far.culled
+                                  << ", triangles " << far.triangles);
+    CHECK(far.instances > 0);
+    // a map of half a million terrain triangles seen whole is a flat diamond
+    // in the frame; what matters is that the objects are on it
+    for (size_t i = terrainItems; i < scene.items.size(); ++i) {
+        scene.items[i].visible = false;
+    }
+    const Result<Bytes> bare = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(bare);
+    for (size_t i = terrainItems; i < scene.items.size(); ++i) {
+        scene.items[i].visible = true;
+    }
+    const size_t changed = differingPixels(*whole, *bare);
+    INFO("objects changed " << changed << " of " << nonBackground(*whole) << " covered pixels");
+    CHECK(nonBackground(*whole) > static_cast<size_t>(kSize) * kSize / 10);
+    CHECK(changed > static_cast<size_t>(kSize) * kSize / 40);
+
+    SECTION("standing where the map puts its camera, most batches fall outside the frame")
+    {
+        // the start camera of the map file, turned into the orbit the viewport
+        // uses: it looks down a street of the city, so everything the rest of
+        // the map holds is behind or beside the frame
+        const glm::vec3 eye(loaded->cameraPosition.x, loaded->cameraPosition.y, loaded->cameraPosition.z);
+        glm::vec3 ahead(loaded->cameraForward.x, loaded->cameraForward.y, loaded->cameraForward.z);
+        ahead = glm::normalize(ahead);
+        constexpr float kReach = 60.0f;
+        camera.setTarget(eye + ahead * kReach);
+        camera.setDistance(kReach);
+        camera.setAngles(std::atan2(-ahead.x, -ahead.z), std::asin(-ahead.y));
+        camera.setClip(0.5f, 2000.0f);
+        const Result<Bytes> street = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+        REQUIRE(street);
+        CHECK(writeTga(renderDumpDir() / "heavenspeak_street.tga", kSize, kSize, *street));
+        const render::RenderStats near = gl.renderer().stats();
+        INFO("street: draw calls " << near.drawCalls << ", instance draws " << near.instances << ", culled "
+                                   << near.culled);
+        CHECK(near.culled > 0);
+        CHECK(near.drawCalls < far.drawCalls);
+        CHECK(nonBackground(*street) > static_cast<size_t>(kSize) * kSize / 4);
+    }
+}

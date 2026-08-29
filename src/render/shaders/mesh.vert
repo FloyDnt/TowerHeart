@@ -8,10 +8,12 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 layout(location = 3) in uvec3 aBones;  // bone bytes, indices into the palette
 layout(location = 4) in vec2 aWeights; // weight bytes, normalised to byte / 255
+layout(location = 5) in mat4 aInstance; // takes locations 5..8, one per instance
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform int uInfluences; // bones blended per vertex: 0 (static), 2 or 3
+uniform int uInstanced;  // the draw carries aInstance, uModel is its local part
 uniform vec2 uOutline; // clip space silhouette growth, zero on a plain draw
 
 // One entry per palette slot, inverseBind * world of the named bone. The
@@ -42,8 +44,11 @@ void main()
         pos = skin * pos;
         nrm = mat3(skin) * nrm;
     }
-    vec4 world = uModel * pos;
-    vNormal = mat3(uModel) * nrm;
+    // the instance matrix places the copy, uModel keeps the space change of
+    // the mesh, so the copy is placed after the mesh has been brought upright
+    mat4 model = uInstanced != 0 ? aInstance * uModel : uModel;
+    vec4 world = model * pos;
+    vNormal = mat3(model) * nrm;
     vUv = aUv;
     gl_Position = uViewProj * world;
     // the selection hull grows along the projected normal and scales with w, so

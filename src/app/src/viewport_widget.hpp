@@ -92,7 +92,7 @@ public:
 signals:
     void picked(unsigned pickId);
     void rendererReady(const QString& gpu, const QString& version);
-    void statsChanged(unsigned drawCalls, unsigned triangles);
+    void statsChanged(unsigned drawCalls, quint64 triangles, unsigned culled);
     /// Frames per second the viewport actually paints, measured over the last
     /// window; zero once it stops repainting.
     void frameRateChanged(double fps);
