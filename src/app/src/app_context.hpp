@@ -1,6 +1,7 @@
 #pragma once
 
 #include "job_registry.hpp"
+#include "material_view.hpp"
 
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
@@ -121,6 +122,30 @@ public:
     void selectPart(int index);
     [[nodiscard]] int selectedPart() const { return m_selectedPart; }
 
+    /// Selects part `index` as soon as a model is open, the way
+    /// playAnimationWhenOpened() waits for one. Entry point of --part.
+    void selectPartWhenOpened(int index);
+
+    /// The material the inspector shows: the record with its texture slots
+    /// resolved, plus the key of every slot a pack of the installation holds.
+    struct OpenMaterial
+    {
+        geometry::Material material;
+        AssetRef ref; // the material record itself
+        /// Aligned with `material.textures`; an empty file means the slot
+        /// names no asset of the catalog, which the game itself does.
+        std::vector<AssetRef> slotRefs;
+    };
+
+    /// The material of the selected material asset, or of the selected model
+    /// part; null when neither names one.
+    [[nodiscard]] const std::shared_ptr<const OpenMaterial>& material() const { return m_material; }
+
+    /// Top level of every texture slot, scaled to kMaterialThumbnailSize and
+    /// aligned with material()->material.textures. Read in the background, so
+    /// an entry stays empty until it arrives.
+    [[nodiscard]] const std::vector<TextureFrame>& materialThumbnails() const { return m_materialThumbnails; }
+
     /// Playback of the open model: the clip, the clock and the bone palettes
     /// the viewport copies into its draw items every frame.
     [[nodiscard]] const render::AnimationPlayer& player() const { return m_player; }
@@ -170,6 +195,11 @@ signals:
     void modelPartVisibilityChanged(int index, bool visible);
     void modelPartSelected(int index);
 
+    /// The inspected material changed; null material() means there is none.
+    void materialChanged();
+    /// Slot thumbnails arrived for the material that is already shown.
+    void materialThumbnailsChanged();
+
     void textureOpened(const QString& name);
     void textureClosed();
     void textureFailed(const QString& message);
@@ -213,6 +243,21 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the material job, and of the second job that decodes the
+    /// pictures its slots name. They are two jobs because a class 36 material
+    /// names five maps of up to 1024 squared: the rows are worth showing
+    /// before the block decoding of the last of them is done.
+    struct MaterialSlot
+    {
+        std::shared_ptr<OpenMaterial> material;
+    };
+
+    struct MaterialThumbnailSlot
+    {
+        std::shared_ptr<const OpenMaterial> material;
+        std::vector<TextureFrame> frames; // aligned with material->material.textures
+    };
+
     /// Result slot of the shared animation match job: the clips that fit the
     /// skeleton, read and sorted by match, with the model they were matched
     /// for so a result of a replaced model is dropped.
@@ -228,6 +273,19 @@ private:
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
     void adoptModel(quint64 id);
     void adoptTexture(quint64 id);
+
+    /// Points the Material section at whatever the UI selected: a material
+    /// asset picked in the browser wins, otherwise the material of the
+    /// selected model part, otherwise nothing.
+    void refreshMaterial();
+    /// Reads that material record in the background. `packFile` may be empty,
+    /// and the chunk index then says which pack holds the chunk.
+    void openMaterial(const std::string& chunk, const std::filesystem::path& packFile);
+    void closeMaterial();
+    void adoptMaterial(quint64 id);
+    /// Second stage: the top level of every resolved slot, scaled for a row.
+    void readMaterialThumbnails();
+    void adoptMaterialThumbnails(quint64 id);
 
     /// Starts the background job that scores the skeleton of the open model
     /// against the animation index and reads the clips that fit.
@@ -270,7 +328,15 @@ private:
     std::shared_ptr<MatchSlot> m_matchSlot;
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;
+    std::shared_ptr<const OpenMaterial> m_material;
+    std::string m_materialChunk; // chunk of m_material, or the one being read
+    std::shared_ptr<MaterialSlot> m_materialSlot;
+    u64 m_materialJob = 0;
+    std::vector<TextureFrame> m_materialThumbnails;
+    std::shared_ptr<MaterialThumbnailSlot> m_materialThumbnailSlot;
+    u64 m_materialThumbnailJob = 0;
     int m_selectedPart = -1;
+    int m_pendingPart = -1;
     render::AnimationPlayer m_player;
     std::string m_pendingAnimation;
     std::mutex m_indexMutex;

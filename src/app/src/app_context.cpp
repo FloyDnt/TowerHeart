@@ -143,6 +143,7 @@ void AppContext::closeProject()
     m_catalogSlot.reset();
     m_selectedRef.reset();
     m_catalog.reset();
+    closeMaterial(); // after the selection, so nothing reopens it
     {
         const std::lock_guard lock(m_indexMutex);
         m_indexCatalog.reset();
@@ -262,6 +263,7 @@ void AppContext::closeModel()
     m_pendingAssetRef.reset();
     m_pendingAnimation.clear();
     m_selectedPart = -1;
+    m_pendingPart = -1;
     if (!m_modelScene) {
         return;
     }
@@ -270,6 +272,7 @@ void AppContext::closeModel()
     m_modelRef.reset();
     emit modelClosed();
     emit playbackChanged(); // the frame timer of the viewport stops with it
+    refreshMaterial();
 }
 
 void AppContext::openTexture(const AssetRef& ref)
@@ -451,6 +454,212 @@ void AppContext::selectPart(int index)
     }
     m_selectedPart = index;
     emit modelPartSelected(index);
+    refreshMaterial();
+}
+
+void AppContext::selectPartWhenOpened(int index)
+{
+    if (m_modelScene) {
+        selectPart(index);
+        return;
+    }
+    m_pendingPart = index;
+}
+
+void AppContext::refreshMaterial()
+{
+    // a material picked in the browser is the more explicit ask, so it wins
+    // over the part the viewport or the part list highlights
+    if (const project::AssetEntry* asset = selected(); asset != nullptr && asset->kind == AssetKind::Material) {
+        openMaterial(asset->chunk, asset->file);
+        return;
+    }
+    if (m_modelScene && m_selectedPart >= 0 && m_selectedPart < static_cast<int>(m_modelScene->parts.size())) {
+        const std::string& chunk = m_modelScene->parts[m_selectedPart].materialChunk;
+        if (!chunk.empty()) {
+            openMaterial(chunk, {});
+            return;
+        }
+    }
+    closeMaterial();
+}
+
+void AppContext::openMaterial(const std::string& chunk, const std::filesystem::path& packFile)
+{
+    if (m_materialChunk == chunk && (m_material || m_materialJob != 0)) {
+        return; // the same record is already shown, or already on its way
+    }
+    closeMaterial();
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    if (!catalog || !m_project) {
+        return;
+    }
+    m_materialChunk = chunk;
+    const std::filesystem::path root = m_project->gameRoot;
+    auto slot = std::make_shared<MaterialSlot>();
+    m_materialSlot = slot;
+    m_materialJob = runTracked(
+        QStringLiteral("Reading material %1").arg(QString::fromStdString(chunk)),
+        [this, catalog, chunk, packFile, root, slot](const JobProgress& progress, const CancelToken& cancel) {
+            progress(0.1f, "locating the chunks of the installation");
+            const std::shared_ptr<const project::ChunkIndex> index = chunkIndexFor(catalog);
+            std::filesystem::path file = packFile;
+            if (file.empty()) {
+                const std::filesystem::path* found = index->file(chunk);
+                if (found == nullptr) {
+                    return Status(Error("no pack of the installation holds " + chunk));
+                }
+                file = *found;
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            progress(0.4f, "reading the pack");
+            const Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(file);
+            if (!pack) {
+                return Status(pack.error());
+            }
+            progress(0.7f, "resolving the texture slots");
+            const project::InstallationPacks source(*index, m_packs);
+            const geometry::GeometryLoader loader(**pack, &source);
+            Result<geometry::Material> parsed = loader.loadMaterial(chunk);
+            if (!parsed) {
+                return Status(parsed.error());
+            }
+
+            auto open = std::make_shared<OpenMaterial>();
+            open->ref = AssetRef::makeRef(AssetKind::Material, file, chunk, parsed->name, root);
+            if (const project::AssetEntry* entry = catalog->find(open->ref); entry != nullptr) {
+                open->ref = catalog->refOf(*entry);
+            }
+            open->slotRefs.resize(parsed->textures.size());
+            for (size_t i = 0; i < parsed->textures.size(); ++i) {
+                const geometry::TextureSlot& texture = parsed->textures[i];
+                if (!texture.resolved) {
+                    continue;
+                }
+                const std::filesystem::path* held = index->file(texture.chunk);
+                if (held == nullptr) {
+                    continue;
+                }
+                const AssetRef key = AssetRef::makeRef(AssetKind::Texture, *held, texture.chunk, texture.name, root);
+                if (const project::AssetEntry* entry = catalog->find(key); entry != nullptr) {
+                    open->slotRefs[i] = catalog->refOf(*entry);
+                }
+            }
+            open->material = std::move(*parsed);
+            slot->material = std::move(open);
+            progress(1.0f, "done");
+            return Status::success();
+        });
+}
+
+void AppContext::closeMaterial()
+{
+    cancelJob(m_materialJob);
+    m_materialJob = 0;
+    m_materialSlot.reset();
+    cancelJob(m_materialThumbnailJob);
+    m_materialThumbnailJob = 0;
+    m_materialThumbnailSlot.reset();
+    m_materialChunk.clear();
+    m_materialThumbnails.clear();
+    if (!m_material) {
+        return;
+    }
+    m_material.reset();
+    emit materialChanged();
+}
+
+void AppContext::adoptMaterial(quint64 id)
+{
+    m_materialJob = 0;
+    const std::shared_ptr<MaterialSlot> slot = std::move(m_materialSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->material) {
+        // a material the packs do not hold is data, not a broken document
+        log::warning("app", "material {}: {}", m_materialChunk, info->message);
+        emit statusMessage(QString::fromStdString(info->message), 8000);
+        m_materialChunk.clear();
+        return;
+    }
+    m_material = slot->material;
+    m_materialThumbnails.assign(m_material->material.textures.size(), TextureFrame{});
+    emit materialChanged();
+    readMaterialThumbnails();
+}
+
+void AppContext::readMaterialThumbnails()
+{
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    if (!m_material || !catalog) {
+        return;
+    }
+    const bool anything = std::any_of(m_material->slotRefs.begin(), m_material->slotRefs.end(),
+                                      [](const AssetRef& ref) { return !ref.file.empty(); });
+    if (!anything) {
+        return;
+    }
+    auto slot = std::make_shared<MaterialThumbnailSlot>();
+    slot->material = m_material;
+    slot->frames.resize(m_material->material.textures.size());
+    m_materialThumbnailSlot = slot;
+    m_materialThumbnailJob =
+        runTracked(QStringLiteral("Slot thumbnails of %1").arg(QString::fromStdString(m_material->material.name)),
+                   [this, catalog, slot](const JobProgress& progress, const CancelToken& cancel) {
+                       const size_t count = slot->frames.size();
+                       for (size_t i = 0; i < count; ++i) {
+                           if (cancel.cancelled()) {
+                               return Status(Error(kCancelledMessage));
+                           }
+                           progress(static_cast<float>(i) / static_cast<float>(count), "decoding the top level");
+                           const AssetRef& ref = slot->material->slotRefs[i];
+                           if (ref.file.empty()) {
+                               continue;
+                           }
+                           const project::AssetEntry* entry = catalog->find(ref);
+                           if (entry == nullptr) {
+                               continue;
+                           }
+                           const Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(entry->file);
+                           if (!pack) {
+                               continue;
+                           }
+                           const container::AssetRecord* record = (*pack)->findRecord(ref.chunk);
+                           if (record == nullptr) {
+                               continue;
+                           }
+                           Result<image::Image> picture = image::loadTexture(*record, (*pack)->bytes());
+                           if (!picture) {
+                               log::warning("app", "slot {}: {}", ref.chunk, picture.error().message);
+                               continue;
+                           }
+                           // the same composer the texture document draws with,
+                           // so a cut out map shows its board here as well
+                           Result<TextureFrame> frame = composeTextureFrame(*picture, 0, 0, TextureChannels::Rgb);
+                           if (!frame) {
+                               continue;
+                           }
+                           slot->frames[i] = scaleFrame(*frame, kMaterialThumbnailSize);
+                       }
+                       progress(1.0f, "done");
+                       return Status::success();
+                   });
+}
+
+void AppContext::adoptMaterialThumbnails(quint64 id)
+{
+    m_materialThumbnailJob = 0;
+    const std::shared_ptr<MaterialThumbnailSlot> slot = std::move(m_materialThumbnailSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state != JobState::Finished || !slot || slot->material != m_material) {
+        return;
+    }
+    m_materialThumbnails = std::move(slot->frames);
+    emit materialThumbnailsChanged();
 }
 
 std::shared_ptr<const project::ChunkIndex>
@@ -486,6 +695,14 @@ void AppContext::onJobFinished(quint64 id)
     }
     if (id == m_matchJob) {
         adoptSharedAnimations(id);
+        return;
+    }
+    if (id == m_materialJob) {
+        adoptMaterial(id);
+        return;
+    }
+    if (id == m_materialThumbnailJob) {
+        adoptMaterialThumbnails(id);
         return;
     }
     if (id != m_catalogJob) {
@@ -535,6 +752,11 @@ void AppContext::adoptModel(quint64 id)
     emit modelOpened(QString::fromStdString(m_modelRef->name));
     emit playbackChanged();
     matchSharedAnimations();
+    if (m_pendingPart >= 0) {
+        selectPart(std::exchange(m_pendingPart, -1));
+    } else {
+        refreshMaterial(); // the parts of the previous model are gone
+    }
 
     if (m_pendingAnimation.empty()) {
         return;
@@ -749,6 +971,7 @@ void AppContext::select(const project::AssetEntry* asset)
     }
     m_selectedRef = std::move(ref);
     emit selectionChanged(asset);
+    refreshMaterial();
 }
 
 } // namespace th::app

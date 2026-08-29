@@ -52,18 +52,23 @@ int main(int argc, char** argv)
     // TowerHeart.exe <project.thproj> skips the launcher; --open "<file>|<chunk>"
     // opens the document that fits that asset as soon as the catalog can resolve
     // the key, --play "<name>" starts one of its animations as soon as it is
-    // open, --overlays "skeleton,bounds" switches viewer overlays on beforehand
-    // and --texture "channel=a,face=3" says how the picture is to be shown
+    // open, --part N highlights one part of it (the Material section of the
+    // inspector follows that highlight), --overlays "skeleton,bounds" switches
+    // viewer overlays on beforehand and --texture "channel=a,face=3" says how
+    // the picture is to be shown
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
     QString overlays;
     QString textureView;
+    int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
             openKey = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--play")) {
             playName = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--part")) {
+            part = arguments.at(i + 1).toInt();
         } else if (arguments.at(i) == QStringLiteral("--overlays")) {
             overlays = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--texture")) {
@@ -84,6 +89,9 @@ int main(int argc, char** argv)
             if (!openKey.isEmpty()) {
                 if (!playName.isEmpty()) {
                     context.playAnimationWhenOpened(playName);
+                }
+                if (part >= 0) {
+                    context.selectPartWhenOpened(part);
                 }
                 context.openAssetWhenReady(th::AssetRef::fromString(openKey.toStdString()));
             }

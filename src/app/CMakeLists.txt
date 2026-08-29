@@ -20,6 +20,8 @@ th_add_executable(th_app
         src/main_window.cpp
         src/viewport_widget.hpp
         src/viewport_widget.cpp
+        src/material_view.hpp
+        src/material_view.cpp
         src/texture_frame.hpp
         src/texture_frame.cpp
         src/texture_view.hpp
