@@ -356,7 +356,6 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
             instance.group = static_cast<u32>(g);
             instance.entity = static_cast<u32>(e);
             instance.family = entity.family();
-            instance.enabled = entity.enabled;
             instance.scale = instanceScale(*tpl, entity);
             instance.seeded = entity.seedPresent && tpl->scaleMax > tpl->scaleMin;
             instance.editorHelper = isEditorHelperModel(tpl->modelChunk);

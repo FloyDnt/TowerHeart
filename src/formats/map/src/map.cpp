@@ -3,6 +3,7 @@
 #include <th/map/map.hpp>
 
 #include <cstring>
+#include <unordered_map>
 
 namespace th::map {
 
@@ -41,6 +42,24 @@ bool readVec3(ByteSpan d, const List& list, u32 id, Vec3& out)
     ByteReader r = container::readerFor(d, *e);
     out = r.vec3();
     return true;
+}
+
+/// A reference field: `list { 10 -> u32 }`. Zero when the entry is not one.
+u32 refField(ByteSpan d, const Entry& entry)
+{
+    std::optional<List> list = container::parseList(d, entry);
+    if (!list) {
+        return 0;
+    }
+    const Entry* id = list->find(10);
+    if (!id || id->size() < 4) {
+        return 0;
+    }
+    try {
+        return container::readU32(d, *id);
+    } catch (const ReadError&) {
+        return 0;
+    }
 }
 
 /// Most blocks of the main list share one shape: list -> [1] -> list of
@@ -166,8 +185,13 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
             en.seed = d[static_cast<size_t>(e->offset())];
             en.seedPresent = true;
         }
-        if (const Entry* e = f.find(42); e && e->size() >= 1) {
-            en.enabled = d[static_cast<size_t>(e->offset())] != 0;
+        // field 42 is one byte (always 1, so it carries nothing) except on
+        // spawners, where it is the id of the entity they belong to
+        if (const Entry* e = f.find(42); e && e->size() >= 4) {
+            en.targetId = container::readU32(d, *e);
+        }
+        if (const Entry* e = f.find(70)) {
+            en.linkId = refField(d, *e);
         }
         if (const Entry* e = f.find(60); e && e->size() >= 5) {
             // a string for logic entities, a vector for others
@@ -227,6 +251,107 @@ void parseGroups(ByteSpan d, const Entry& entry, Map& map)
                 }
                 map.groups.push_back(std::move(group));
             }
+        }
+    }
+}
+
+void parseSpawnGroups(ByteSpan d, const Entry& entry, Map& map)
+{
+    forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
+        SpawnGroup group;
+        if (const Entry* e = record.list.find(10); e && e->size() >= 4) {
+            group.id = container::readU32(d, *e);
+        }
+        group.name = stringField(d, record.list, 12);
+        if (const Entry* units = record.list.find(21)) {
+            forEachWrappedRecord(d, *units, [&](const Record& unit, const Entry&) {
+                group.units.push_back(stringField(d, unit.list, 20));
+            });
+        }
+        map.spawnGroups.push_back(std::move(group));
+    });
+}
+
+void parseCameras(ByteSpan d, const Entry& entry, Map& map)
+{
+    forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
+        MapCamera camera;
+        if (const Entry* e = record.list.find(10); e && e->size() >= 4) {
+            camera.id = container::readU32(d, *e);
+        }
+        camera.name = stringField(d, record.list, 12);
+        // the same triple as main list items 22 to 24: position, forward, up
+        if (readVec3(d, record.list, 20, camera.position) && readVec3(d, record.list, 21, camera.forward)) {
+            camera.hasTransform = true;
+            readVec3(d, record.list, 22, camera.up);
+        }
+        map.cameras.push_back(std::move(camera));
+    });
+}
+
+void parseCutscenes(ByteSpan d, const Entry& entry, Map& map)
+{
+    // record class 49 is a cut list, 59 a camera rail; both hold their steps
+    // in field 20 and reference the cameras of item 102
+    constexpr u8 kRailClass = 59;
+    forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
+        Cutscene scene;
+        scene.rail = record.flag[0] == kRailClass;
+        if (const Entry* e = record.list.find(10); e && e->size() >= 4) {
+            scene.id = container::readU32(d, *e);
+        }
+        scene.name = stringField(d, record.list, 12);
+        if (const Entry* e = record.list.find(50); scene.rail && e && e->size() >= 4) {
+            scene.duration = readF32At(d, *e);
+        }
+        if (const Entry* steps = record.list.find(20)) {
+            forEachWrappedRecord(d, *steps, [&](const Record& step, const Entry&) {
+                CutsceneShot shot;
+                if (const Entry* e = step.list.find(50)) {
+                    shot.fromCamera = refField(d, *e);
+                }
+                if (const Entry* e = step.list.find(51)) {
+                    shot.toCamera = refField(d, *e);
+                }
+                if (const Entry* e = step.list.find(52); e && e->size() >= 4) {
+                    shot.duration = readF32At(d, *e);
+                }
+                scene.shots.push_back(shot);
+            });
+        }
+        map.cutscenes.push_back(std::move(scene));
+    });
+}
+
+/// Fills the points of every spawn group: a spawn point is an entity whose
+/// field 70 names the group. The group records carry no position of their own.
+void resolveSpawnPoints(Map& map)
+{
+    if (map.spawnGroups.empty()) {
+        return;
+    }
+    std::unordered_map<u32, size_t> byId;
+    byId.reserve(map.spawnGroups.size());
+    for (size_t i = 0; i < map.spawnGroups.size(); ++i) {
+        byId.emplace(map.spawnGroups[i].id, i);
+    }
+    for (size_t g = 0; g < map.groups.size(); ++g) {
+        const EntityGroup& group = map.groups[g];
+        for (size_t e = 0; e < group.entities.size(); ++e) {
+            const Entity& entity = group.entities[e];
+            if (entity.linkId == 0 || !entity.hasTransform) {
+                continue;
+            }
+            const auto found = byId.find(entity.linkId);
+            if (found == byId.end()) {
+                continue;
+            }
+            SpawnPoint point;
+            point.entityId = entity.id;
+            point.group = static_cast<u32>(g);
+            point.entity = static_cast<u32>(e);
+            point.position = entity.position;
+            map.spawnGroups[found->second].points.push_back(point);
         }
     }
 }
@@ -396,6 +521,9 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
             case mapItem::kTextureSetRef: parseReference(d, e, map.textureSetId, map.textureSetName); break;
             case mapItem::kEnvironmentRef: parseReference(d, e, map.environmentId, map.environmentName); break;
             case mapItem::kResourceTable: parseResources(d, e, map); break;
+            case mapItem::kSpawnGroups: parseSpawnGroups(d, e, map); break;
+            case mapItem::kCameras: parseCameras(d, e, map); break;
+            case mapItem::kCutscenes: parseCutscenes(d, e, map); break;
             case mapItem::kMapId:
                 if (e.size() >= 5) {
                     map.mapId = container::readLengthString(d, e);
@@ -404,6 +532,9 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
             default: break;
             }
         }
+        // the spawn groups take their places from the entities that name
+        // them, so they are filled once both blocks have been read
+        resolveSpawnPoints(map);
     } catch (const ReadError& e) {
         return Error(std::string("malformed map: ") + e.what());
     }

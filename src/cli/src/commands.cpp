@@ -501,7 +501,8 @@ int runMap(const Args& args)
                     entity.set("position", vec3(e.position));
                     entity.set("rotation", vec4(e.rotation.x, e.rotation.y, e.rotation.z, e.rotation.w));
                     entity.set("seed", e.seed);
-                    entity.set("enabled", e.enabled);
+                    entity.set("target", e.targetId);
+                    entity.set("link", e.linkId);
                     entity.set("script", e.scriptName);
                     entities.push(std::move(entity));
                 }

@@ -258,7 +258,22 @@ void Inspector::showEntity()
         scale = QString::number(render::instanceScale(*tpl, *entity), 'f', 3);
     }
     row(QStringLiteral("Scale"), scale);
-    row(QStringLiteral("Enabled"), entity->enabled ? QStringLiteral("yes") : QStringLiteral("no"));
+    if (entity->targetId != 0) {
+        // spawners alone carry field 42 as an id, and it always names another
+        // entity of the same map
+        row(QStringLiteral("Target"), QString::number(entity->targetId));
+    }
+    if (entity->linkId != 0) {
+        const map::SpawnGroup* spawn = nullptr;
+        for (const map::SpawnGroup& group : file->spawnGroups) {
+            if (group.id == entity->linkId) {
+                spawn = &group;
+                break;
+            }
+        }
+        row(spawn != nullptr ? QStringLiteral("Spawn group") : QStringLiteral("Link"),
+            spawn != nullptr ? QString::fromStdString(spawn->name) : QString::number(entity->linkId));
+    }
     row(QStringLiteral("Script"),
         entity->scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity->scriptName));
 }

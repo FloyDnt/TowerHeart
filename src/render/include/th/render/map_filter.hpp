@@ -27,6 +27,14 @@ struct MapFilter
     /// disappearing.
     bool editorHelpers = true;
 
+    /// Show the spawn point layer: one marker wherever a spawn group of the
+    /// map file puts its units.
+    bool spawnGroups = true;
+
+    /// Show the cutscene camera layer: one marker per camera of the map file,
+    /// pointing the way the camera looks.
+    bool cameras = true;
+
     /// One switch per group of the map, in the order of map.groups. An empty
     /// vector lets every group through, which is what a filter says before it
     /// has been told how many groups the map has.
@@ -37,6 +45,9 @@ struct MapFilter
 
     [[nodiscard]] bool showsFamily(map::EntityFamily family) const;
     [[nodiscard]] bool showsGroup(u32 group) const;
+    /// Whether a batch of that kind is drawn at all; the family batches ask
+    /// showsFamily() with their own family on top of this.
+    [[nodiscard]] bool showsKind(MarkerKind kind) const;
     /// Everything but the editor switch, which the two kinds of batch read in
     /// opposite directions.
     [[nodiscard]] bool shows(map::EntityFamily family, u32 group) const;
@@ -45,10 +56,12 @@ struct MapFilter
 /// What came through the filter, for the counters of the status bar.
 struct MapFilterCounts
 {
-    size_t models = 0;   // instances of a real model that are drawn
-    size_t markers = 0;  // markers that are drawn
-    size_t batches = 0;  // draw items of both kinds that hold something
-    size_t entities = 0; // entities of the file, whatever the filter says
+    size_t models = 0;      // instances of a real model that are drawn
+    size_t markers = 0;     // markers that are drawn
+    size_t batches = 0;     // draw items of every kind that hold something
+    size_t spawnPoints = 0; // spawn point markers that are drawn
+    size_t cameras = 0;     // camera markers that are drawn
+    size_t entities = 0;    // entities of the file, whatever the filter says
     /// Entities the map cannot show at all: they carry no position, or the
     /// record their template names would not read.
     size_t skipped = 0;

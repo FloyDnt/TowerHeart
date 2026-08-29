@@ -25,6 +25,10 @@ inline constexpr u32 kResourceTable = 32;
 inline constexpr u32 kMapId = 34;
 inline constexpr u32 kSpawnGroups = 100;
 inline constexpr u32 kCameras = 102;
+inline constexpr u32 kCutscenes = 103;
+/// Item 120 holds the bodies of the cutscenes (dialogue, actor tracks); its
+/// records are read as far as their names and left there.
+inline constexpr u32 kCutsceneBodies = 120;
 } // namespace mapItem
 
 /// One cell of the 512 x 512 terrain grid (4 bytes in the file).
@@ -101,17 +105,90 @@ struct Entity
     u8 priority = 0;
     u8 seed = 0;
     bool seedPresent = false;
-    bool enabled = true;
+    /// Field 42 where it is four bytes wide: the id of another entity of the
+    /// same map, which every one of them resolves to. Spawners carry it and
+    /// nothing else does; zero means the entity carries no such link. The one
+    /// byte form of the same field is 1 on every entity of every map, so it
+    /// says nothing and is not read.
+    u32 targetId = 0;
+    /// Field 70: `list { 10 -> id }`. On a spawn point (record class 60) the
+    /// id names a spawn group of item 100; other classes point it at another
+    /// entity. Zero when the entity carries no field 70.
+    u32 linkId = 0;
     Span span; // record bytes inside the file
 
     [[nodiscard]] EntityFamily family() const { return static_cast<EntityFamily>(flag[1]); }
     [[nodiscard]] u8 entityClass() const { return flag[0]; }
 };
 
+/// The group holding the static part of the level. Every map of the game has
+/// exactly one group of this name and it is the first of the file, so it is
+/// the one layer that is never switched off.
+inline constexpr const char* kBaseGroupName = "BASE";
+
 struct EntityGroup
 {
     std::string name; // "BASE", "A1_DEFAULT", "CS1_ON", ...
     std::vector<Entity> entities;
+
+    [[nodiscard]] bool isBase() const { return name == kBaseGroupName; }
+};
+
+/// One place a spawn group puts its units: the entity of record class 60 that
+/// named the group through its field 70. The group record itself carries no
+/// position, so this is where a spawn group stands on the map.
+struct SpawnPoint
+{
+    u32 entityId = 0;
+    u32 group = 0;  // index into Map::groups
+    u32 entity = 0; // index into the entities of that group
+    Vec3 position;
+};
+
+/// A spawn group of main list item 100: a named list of units plus the points
+/// the map spawns them at.
+struct SpawnGroup
+{
+    u32 id = 0;       // field 10, an id of its own, not an entity id
+    std::string name; // field 12, "HALFLING_THROWER", "A_SPWN_BACKUP"
+    /// Field 21: the units of the group, one name per record ("Halfling
+    /// Sword"). A group repeats a unit once per copy it spawns.
+    std::vector<std::string> units;
+    std::vector<SpawnPoint> points;
+};
+
+/// A camera of main list item 102, the ones the cutscenes cut between. The
+/// three vectors are the same triple the map itself carries in items 22 to 24.
+struct MapCamera
+{
+    u32 id = 0;       // field 10, referenced by the cutscenes of item 103
+    std::string name; // field 12, "C_CAM_TROLL2", "A_CAM_START1"
+    Vec3 position;
+    Vec3 forward;
+    Vec3 up;
+    bool hasTransform = false; // a few cameras of the game carry no vectors
+};
+
+/// One step of a cutscene: a cut from one camera to another over `duration`
+/// seconds. A rail lists its cameras one per step, with `toCamera` left at
+/// zero.
+struct CutsceneShot
+{
+    u32 fromCamera = 0;
+    u32 toCamera = 0;
+    f32 duration = 0.0f;
+};
+
+/// A cutscene or a camera rail of main list item 103. Both are lists of
+/// camera references; the bodies of the scenes (dialogue, actor tracks) live
+/// in item 120 and are not read.
+struct Cutscene
+{
+    u32 id = 0;
+    std::string name;    // field 12, "C_TROLL_INTRO", "C_RAILCAM1"
+    bool rail = false;   // record class 59 rather than 49
+    f32 duration = 0.0f; // rails only: field 50
+    std::vector<CutsceneShot> shots;
 };
 
 struct ResourceRef
@@ -145,6 +222,9 @@ struct Map
     std::string environmentName;
     std::vector<ResourceRef> resources;
     std::vector<EntityGroup> groups;
+    std::vector<SpawnGroup> spawnGroups;
+    std::vector<MapCamera> cameras;
+    std::vector<Cutscene> cutscenes;
     std::vector<ScriptEntry> scripts;
     std::vector<std::string> warnings;
 

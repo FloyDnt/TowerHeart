@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/project/project.hpp>
+#include <th/render/map_filter.hpp>
 
 #include <QMainWindow>
 
@@ -75,7 +76,7 @@ private:
     /// The same for m_pendingMapShow, once a map is open.
     void applyPendingMapShow();
     /// Writes the status line of the open map with the counts the filter left.
-    void showMapStatus(quint64 models, quint64 markers, quint64 batches);
+    void showMapStatus(const render::MapFilterCounts& counts);
 
     AppContext& m_context;
     QStackedWidget* m_centre = nullptr;

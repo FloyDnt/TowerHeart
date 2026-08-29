@@ -12,10 +12,13 @@
 #include <th/render/map_scene.hpp>
 #include <th/render/renderer.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -37,11 +40,23 @@ map::Entity entityOf(map::EntityFamily family, u32 templateId, bool placed)
     return entity;
 }
 
-/// Markers of one family in `built`, zero when it holds no batch for it.
+/// Markers of one family in `built`, zero when it holds no batch for it. The
+/// layer batches carry no family and are skipped by the kind.
 size_t markersOf(const render::MapMarkers& built, map::EntityFamily family)
 {
     for (const render::MapMarkerBatch& batch : built.batches) {
-        if (batch.family == family) {
+        if (batch.kind == render::MarkerKind::Family && batch.family == family) {
+            return batch.markers.size();
+        }
+    }
+    return 0;
+}
+
+/// Markers of one layer, zero when the map carries none.
+size_t layerMarkersOf(const render::MapMarkers& built, render::MarkerKind kind)
+{
+    for (const render::MapMarkerBatch& batch : built.batches) {
+        if (batch.kind == kind) {
             return batch.markers.size();
         }
     }
@@ -53,12 +68,34 @@ size_t helperMarkersOf(const render::MapMarkers& built, map::EntityFamily family
 {
     size_t count = 0;
     for (const render::MapMarkerBatch& batch : built.batches) {
-        if (batch.family != family) {
+        if (batch.kind != render::MarkerKind::Family || batch.family != family) {
             continue;
         }
         for (const render::MapMarker& marker : batch.markers) {
             count += marker.fromHelper ? 1 : 0;
         }
+    }
+    return count;
+}
+
+/// Pixels of a frame wearing `colour`, which the shader encoded to sRGB on
+/// its way out. Multisampled edges blend into what is behind them, so this
+/// counts the body of a marker rather than its outline.
+size_t pixelsColored(const Bytes& frame, const glm::vec4& colour)
+{
+    const auto encode = [](float linear) {
+        const float value = linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+        return static_cast<int>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+    };
+    const int want[3] = {encode(colour.r), encode(colour.g), encode(colour.b)};
+    constexpr int kTolerance = 12;
+    size_t count = 0;
+    for (size_t i = 0; i + 3 < frame.size(); i += 4) {
+        bool same = true;
+        for (int c = 0; c < 3; ++c) {
+            same = same && std::abs(static_cast<int>(frame[i + static_cast<size_t>(c)]) - want[c]) <= kTolerance;
+        }
+        count += same ? 1 : 0;
     }
     return count;
 }
@@ -276,9 +313,18 @@ TEST_CASE("the entities a map does not place become markers of their family", "[
             CHECK(render::familyIndex(built.batches[i - 1].family) < render::familyIndex(built.batches[i].family));
         }
         for (const render::MapMarkerBatch& batch : built.batches) {
+            CHECK(batch.kind == render::MarkerKind::Family);
             CHECK(batch.transforms.size() == batch.markers.size());
             CHECK(batch.color == render::familyColor(batch.family));
         }
+    }
+
+    SECTION("a map with no layer data grows no layer batches")
+    {
+        CHECK(built.stats.spawnPoints == 0);
+        CHECK(built.stats.cameras == 0);
+        CHECK(layerMarkersOf(built, render::MarkerKind::SpawnPoint) == 0);
+        CHECK(layerMarkersOf(built, render::MarkerKind::CutsceneCamera) == 0);
     }
 
     SECTION("a marker stands where its entity does")
@@ -289,6 +335,88 @@ TEST_CASE("the entities a map does not place become markers of their family", "[
         CHECK(transform[3][1] == Approx(2.0f));
         CHECK(transform[3][2] == Approx(3.0f));
     }
+}
+
+TEST_CASE("the spawn points and the cameras of a map become layer batches", "[render][map]")
+{
+    map::Map file;
+    file.groups.resize(1);
+    file.groups[0].name = "BASE";
+    file.groups[0].entities.push_back(entityOf(map::EntityFamily::Object, 10, true));
+
+    map::SpawnGroup spawn;
+    spawn.id = 7;
+    spawn.name = "A_SPWN_BACKUP";
+    spawn.points.push_back({11, 0, 0, Vec3{10.0f, 1.0f, 20.0f}});
+    spawn.points.push_back({12, 0, 0, Vec3{30.0f, 2.0f, 40.0f}});
+    file.spawnGroups.push_back(spawn);
+    file.spawnGroups.push_back({8, "EMPTY", {}, {}}); // a group nothing places
+
+    map::MapCamera camera;
+    camera.id = 21;
+    camera.name = "C_CAM_TROLL1";
+    camera.position = Vec3{100.0f, 20.0f, 50.0f};
+    camera.forward = Vec3{0.0f, 0.0f, 1.0f};
+    camera.up = Vec3{0.0f, 1.0f, 0.0f};
+    camera.hasTransform = true;
+    file.cameras.push_back(camera);
+    map::MapCamera placeless;
+    placeless.id = 22;
+    placeless.name = "C_CAM_NOWHERE";
+    file.cameras.push_back(placeless); // hasTransform stays false
+
+    const render::MapMarkers built = render::buildMapMarkers(file, render::MapObjects());
+    CHECK(built.stats.spawnPoints == 2);
+    CHECK(built.stats.cameras == 1); // the camera that stands nowhere draws nothing
+    REQUIRE(built.batches.size() == 3);
+    // the layers come after the families, spawn points first
+    CHECK(built.batches[0].kind == render::MarkerKind::Family);
+    CHECK(built.batches[1].kind == render::MarkerKind::SpawnPoint);
+    CHECK(built.batches[2].kind == render::MarkerKind::CutsceneCamera);
+    CHECK(built.batches[1].color == render::spawnPointColor());
+    CHECK(built.batches[2].color == render::cameraColor());
+    // a camera marker reaches along the way it looks, so its box is not the
+    // cube of a diamond
+    CHECK(built.batches[1].localMax.z == Approx(render::kMarkerRadius));
+    CHECK(built.batches[2].localMax.z == Approx(render::kMarkerRadius * render::kCameraNeedle));
+
+    const render::MapMarker& point = built.batches[1].markers[1];
+    CHECK(point.entityId == 12);
+    CHECK(point.layer == 0); // both points belong to the first spawn group
+    CHECK(built.batches[1].transforms[1][3][0] == Approx(30.0f));
+    CHECK(built.batches[2].markers[0].layer == 0);
+    CHECK(built.batches[2].markers[0].entityId == 0); // a camera is no entity
+}
+
+TEST_CASE("a camera marker points the way its camera looks", "[render][map]")
+{
+    const glm::mat4 straight =
+        render::cameraMarkerTransform(Vec3{5.0f, 6.0f, 7.0f}, Vec3{0.0f, 0.0f, 1.0f}, Vec3{0.0f, 1.0f, 0.0f});
+    CHECK(straight[3][0] == Approx(5.0f));
+    CHECK(straight[3][2] == Approx(7.0f));
+    CHECK(straight[2][2] == Approx(1.0f)); // local +Z is the forward vector
+    CHECK(straight[1][1] == Approx(1.0f));
+
+    const Vec3 forward{-0.375f, -0.311f, 0.873f};
+    const glm::mat4 turned = render::cameraMarkerTransform(Vec3{}, forward, Vec3{-0.123f, 0.950f, 0.286f});
+    const glm::vec3 ahead(turned[2]);
+    CHECK(glm::length(ahead) == Approx(1.0f));
+    // the basis is orthonormal and right handed, so the marker keeps its
+    // winding whichever way the camera looks
+    CHECK(glm::dot(glm::vec3(turned[0]), ahead) == Approx(0.0f).margin(1e-5));
+    CHECK(glm::dot(glm::vec3(turned[0]), glm::vec3(turned[1])) == Approx(0.0f).margin(1e-5));
+    CHECK(glm::length(glm::vec3(turned[0])) == Approx(1.0f));
+    CHECK(glm::determinant(glm::mat3(turned)) == Approx(1.0f));
+    const glm::vec3 unit = glm::normalize(glm::vec3(forward.x, forward.y, forward.z));
+    CHECK(glm::dot(ahead, unit) == Approx(1.0f));
+
+    // a forward vector of no length, or one lying on the up vector, leaves
+    // the marker unturned rather than building a degenerate basis
+    const glm::mat4 none = render::cameraMarkerTransform(Vec3{1.0f, 2.0f, 3.0f}, Vec3{}, Vec3{0.0f, 1.0f, 0.0f});
+    CHECK(none == glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f)));
+    const glm::mat4 upward = render::cameraMarkerTransform(Vec3{}, Vec3{0.0f, 1.0f, 0.0f}, Vec3{0.0f, 1.0f, 0.0f});
+    CHECK(glm::determinant(glm::mat3(upward)) == Approx(1.0f));
+    CHECK(glm::vec3(upward[2]) == glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
 TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[render][gl][game]")
@@ -333,7 +461,13 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
     CHECK(stats.fromHelper == 207);
     CHECK(helperMarkersOf(built.markers, map::EntityFamily::LightOrZone) == 62);
     CHECK(helperMarkersOf(built.markers, map::EntityFamily::Object) == 145);
-    CHECK(built.markers.batches.size() == 3);
+    // three family batches plus the two layers of the file: the spawn points
+    // of its four spawn groups and its nineteen cutscene cameras
+    CHECK(built.markers.batches.size() == 5);
+    CHECK(layerMarkersOf(built.markers, render::MarkerKind::SpawnPoint) == 3);
+    CHECK(layerMarkersOf(built.markers, render::MarkerKind::CutsceneCamera) == 19);
+    CHECK(built.markers.stats.spawnPoints == 3);
+    CHECK(built.markers.stats.cameras == 19);
 
     REQUIRE(gl.context().makeCurrent());
     render::Scene scene;
@@ -353,9 +487,11 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
     CHECK(shown->markers == 1);
     CHECK(shown->entities == 1505);
     CHECK(shown->skipped == 39);
-    // the 269 batches of the objects plus the one marker batch that holds
-    // something while the stand-ins are drawn
-    CHECK(shown->batches == 270);
+    CHECK(shown->spawnPoints == 3);
+    CHECK(shown->cameras == 19);
+    // the 269 batches of the objects, the one marker batch that holds
+    // something while the stand-ins are drawn, and the two layers
+    CHECK(shown->batches == 272);
 
     constexpr u32 kSize = 512;
     render::Camera camera;
@@ -375,9 +511,9 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         INFO("models " << counts->models << ", markers " << counts->markers << ", batches " << counts->batches);
         CHECK(counts->models == 1465 - 207);
         CHECK(counts->markers == 208);
-        // the thirteen batches of the stand-in models go quiet and all three
-        // marker batches light up
-        CHECK(counts->batches == 269 - 13 + 3);
+        // the thirteen batches of the stand-in models go quiet, all three
+        // family marker batches light up, and the two layers stay as they were
+        CHECK(counts->batches == 269 - 13 + 3 + 2);
 
         const Result<Bytes> marked = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
         REQUIRE(marked);
@@ -385,6 +521,64 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         const size_t changed = differingPixels(*withHelpers, *marked);
         INFO("the markers changed " << changed << " of " << nonBackground(*marked) << " covered pixels");
         CHECK(changed > static_cast<size_t>(kSize) * kSize / 500);
+    }
+
+    SECTION("the layers are drawn and each switch takes its own off")
+    {
+        // a marker of a layer is the only thing in the frame wearing its
+        // colour, and counting those pixels says whether it was drawn without
+        // asking two frames to agree pixel for pixel
+        glm::vec3 low(std::numeric_limits<float>::max());
+        glm::vec3 high(std::numeric_limits<float>::lowest());
+        for (const map::SpawnGroup& group : loaded->spawnGroups) {
+            for (const map::SpawnPoint& point : group.points) {
+                const glm::vec3 place(point.position.x, point.position.y, point.position.z);
+                low = glm::min(low, place - 6.0f);
+                high = glm::max(high, place + 6.0f);
+            }
+        }
+        REQUIRE(low.x < high.x);
+        render::Camera above;
+        above.framePreset(render::Camera::Preset::Top, low, high);
+
+        // the stand-in models of the editor stand at the spawn points too
+        render::MapFilter layers;
+        layers.editorHelpers = false;
+        REQUIRE(render::applyMapFilter(built, scene, layers));
+        const Result<Bytes> withLayers = gl.renderer().renderToImage(scene, above, kSize, kSize, 4);
+        REQUIRE(withLayers);
+        CHECK(writeTga(renderDumpDir() / "slavecamp_layers.tga", kSize, kSize, *withLayers));
+        const size_t spawnPixels = pixelsColored(*withLayers, render::spawnPointColor());
+        const size_t cameraPixels = pixelsColored(*withLayers, render::cameraColor());
+        INFO("spawn pixels " << spawnPixels << ", camera pixels " << cameraPixels);
+        CHECK(spawnPixels > 60);
+        CHECK(cameraPixels > 60);
+
+        render::MapFilter noSpawns = layers;
+        noSpawns.spawnGroups = false;
+        const Result<render::MapFilterCounts> without = render::applyMapFilter(built, scene, noSpawns);
+        REQUIRE(without);
+        CHECK(without->spawnPoints == 0);
+        CHECK(without->cameras == 19);
+        CHECK(without->markers == 208); // a spawn point keeps the marker of its family
+        const Result<Bytes> hidden = gl.renderer().renderToImage(scene, above, kSize, kSize, 4);
+        REQUIRE(hidden);
+        CHECK(writeTga(renderDumpDir() / "slavecamp_no_spawns.tga", kSize, kSize, *hidden));
+        CHECK(pixelsColored(*hidden, render::spawnPointColor()) == 0);
+        CHECK(pixelsColored(*hidden, render::cameraColor()) == cameraPixels);
+
+        render::MapFilter noLayers = noSpawns;
+        noLayers.cameras = false;
+        const Result<render::MapFilterCounts> bare = render::applyMapFilter(built, scene, noLayers);
+        REQUIRE(bare);
+        CHECK(bare->cameras == 0);
+        // the two layer batches release their buffers and go quiet
+        CHECK(bare->batches == 269 - 13 + 3);
+        const Result<Bytes> plain = gl.renderer().renderToImage(scene, above, kSize, kSize, 4);
+        REQUIRE(plain);
+        CHECK(pixelsColored(*plain, render::cameraColor()) == 0);
+
+        REQUIRE(render::applyMapFilter(built, scene, everything));
     }
 
     SECTION("a filter of one family leaves only the batches that family touches")
@@ -395,7 +589,10 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         INFO("models " << counts->models << ", batches " << counts->batches);
         CHECK(counts->models == 117); // every structure of the map is placed
         CHECK(counts->markers == 0);  // and none of them is missing a model
-        CHECK(counts->batches == 91);
+        // the layers answer to their own switches, not to the family ones
+        CHECK(counts->spawnPoints == 3);
+        CHECK(counts->cameras == 19);
+        CHECK(counts->batches == 91 + 2);
 
         const Result<Bytes> structures = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
         REQUIRE(structures);
@@ -404,10 +601,10 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         INFO("draw calls " << drawn.drawCalls << ", instance draws " << drawn.instances);
         // the terrain tiles keep their own draw calls, and every part of a
         // model draws every copy of it, so 91 batches of 117 structures cost
-        // 398 instance draws
+        // 398 instance draws, and the two layers add their 22 markers
         CHECK(drawn.drawCalls == terrainItems + counts->batches);
         CHECK(drawn.drawCalls < whole.drawCalls);
-        CHECK(drawn.instances == 398);
+        CHECK(drawn.instances == 398 + 22);
         CHECK(drawn.instances < whole.instances);
         CHECK(differingPixels(*withHelpers, *structures) > static_cast<size_t>(kSize) * kSize / 20);
     }
@@ -429,12 +626,16 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         CHECK(counts->models > 1200);
 
         render::MapFilter none;
+        none.spawnGroups = false;
+        none.cameras = false;
         none.resizeGroups(loaded->groups.size());
         std::fill(none.groups.begin(), none.groups.end(), false);
         const Result<render::MapFilterCounts> empty = render::applyMapFilter(built, scene, none);
         REQUIRE(empty);
         CHECK(empty->models == 0);
         CHECK(empty->markers == 0);
+        CHECK(empty->spawnPoints == 0);
+        CHECK(empty->cameras == 0);
         CHECK(empty->batches == 0);
         const Result<Bytes> bare = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
         REQUIRE(bare);

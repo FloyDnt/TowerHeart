@@ -138,7 +138,7 @@ void ViewportWidget::applyMapFilter()
         log::error("viewport", "{}", counts.error().message);
         return;
     }
-    emit mapCountsChanged(counts->models, counts->markers, counts->batches);
+    emit mapCountsChanged(*counts);
 }
 
 void ViewportWidget::showContent()

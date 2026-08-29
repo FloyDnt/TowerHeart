@@ -57,8 +57,9 @@ int main(int argc, char** argv)
     // viewer overlays on beforehand, --texture "channel=a,face=3" says how the
     // picture is to be shown, --view front|side|top points the camera at a
     // preset once the model of --open finishes loading and --map-show
-    // "no-helpers,no-spawners" moves the switches of the Map panel once a map
-    // is open (all of them stand in for the addressed keyboard and mouse input
+    // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
+    // once a map is open, families by their labels plus helpers, spawns and
+    // cameras (all of them stand in for the addressed keyboard and mouse input
     // the GUI automation rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;

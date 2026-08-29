@@ -425,6 +425,12 @@ void numberMapPicks(MapScene& built)
     }
     for (size_t b = 0; b < built.markers.batches.size(); ++b) {
         MapMarkerBatch& batch = built.markers.batches[b];
+        // the camera layer stands for no entity, so a click there answers
+        // nothing rather than the entity that happens to be numbered zero
+        if (batch.kind == MarkerKind::CutsceneCamera) {
+            batch.pickBase = 0;
+            continue;
+        }
         number(batch.pickBase);
         for (size_t i = 0; i < batch.markers.size(); ++i) {
             const MapMarker& marker = batch.markers[i];
@@ -459,7 +465,7 @@ geometry::Obb mapPickBounds(const MapScene& built, const MapPick& pick)
     if (pick.markerBatch >= 0 && static_cast<size_t>(pick.markerBatch) < built.markers.batches.size()) {
         const MapMarkerBatch& batch = built.markers.batches[static_cast<size_t>(pick.markerBatch)];
         if (pick.instance < batch.transforms.size()) {
-            return transformedObb(batch.transforms[pick.instance], glm::vec3(-kMarkerRadius), glm::vec3(kMarkerRadius));
+            return transformedObb(batch.transforms[pick.instance], batch.localMin, batch.localMax);
         }
     }
     return {};

@@ -190,11 +190,10 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         }
         m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1);
     });
-    connect(m_viewport, &ViewportWidget::mapCountsChanged, this,
-            [this](quint64 models, quint64 markers, quint64 batches) {
-                m_map->setCounts(models, markers, batches);
-                showMapStatus(models, markers, batches);
-            });
+    connect(m_viewport, &ViewportWidget::mapCountsChanged, this, [this](const render::MapFilterCounts& counts) {
+        m_map->setCounts(counts);
+        showMapStatus(counts);
+    });
     connect(m_map, &MapPanel::filterChanged, this,
             [this](const render::MapFilter& filter) { m_viewport->setMapFilter(filter); });
 
@@ -256,25 +255,27 @@ void MainWindow::applyPendingMapShow()
     m_map->applyShow(names);
 }
 
-void MainWindow::showMapStatus(quint64 models, quint64 markers, quint64 batches)
+void MainWindow::showMapStatus(const render::MapFilterCounts& counts)
 {
     if (m_mapStatusHead.isEmpty()) {
         return;
-    }
-    const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
-    render::MapMarkerStats stats;
-    if (built) {
-        stats = built->markers.stats;
     }
     const auto grouped = [](quint64 value) { return QString::fromStdString(str::groupDigits(value)); };
     const auto plural = [&grouped](quint64 value, const QString& one, const QString& many) {
         return QStringLiteral("%1 %2").arg(grouped(value), value == 1 ? one : many);
     };
-    m_status->setText(QStringLiteral("%1; %2 + %3 of %4 entities, %5 skipped, in %6")
-                          .arg(m_mapStatusHead, plural(models, QStringLiteral("model"), QStringLiteral("models")),
-                               plural(markers, QStringLiteral("marker"), QStringLiteral("markers")),
-                               grouped(stats.entities), grouped(stats.placeless),
-                               plural(batches, QStringLiteral("batch"), QStringLiteral("batches"))));
+    QString line =
+        QStringLiteral("%1; %2 + %3 of %4 entities, %5 skipped, in %6")
+            .arg(m_mapStatusHead, plural(counts.models, QStringLiteral("model"), QStringLiteral("models")),
+                 plural(counts.markers, QStringLiteral("marker"), QStringLiteral("markers")), grouped(counts.entities),
+                 grouped(counts.skipped), plural(counts.batches, QStringLiteral("batch"), QStringLiteral("batches")));
+    // the layers stand beside the entity counts: a camera is no entity, and a
+    // spawn point is one that has been counted already
+    if (counts.spawnPoints != 0 || counts.cameras != 0) {
+        line += QStringLiteral("; %1 spawn and %2 camera markers")
+                    .arg(grouped(counts.spawnPoints), grouped(counts.cameras));
+    }
+    m_status->setText(line);
 }
 
 void MainWindow::applyPendingCameraView()

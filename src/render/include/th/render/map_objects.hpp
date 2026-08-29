@@ -47,7 +47,6 @@ struct MapInstance
     u32 entity = 0; // index into the entities of that group
     f32 scale = 1.0f;
     map::EntityFamily family = map::EntityFamily::Object;
-    bool enabled = true;
     /// The template carries a random scale range and the entity a seed byte,
     /// so the scale above came out of the two rather than being the plain one.
     bool seeded = false;

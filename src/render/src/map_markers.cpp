@@ -30,6 +30,11 @@ constexpr glm::vec3 kFamilyColors[kFamilyCount] = {
 /// A family byte no map of the game carries; loud enough to be reported.
 constexpr glm::vec3 kUnknownColor{0.85f, 0.05f, 0.55f};
 
+/// The two layers take hues the families leave free: a spawn point is teal,
+/// a cutscene camera pale yellow.
+constexpr glm::vec3 kSpawnColor{0.04f, 0.68f, 0.66f};
+constexpr glm::vec3 kCameraColor{0.95f, 0.88f, 0.20f};
+
 constexpr const char* kFamilyLabels[kFamilyCount] = {
     "Objects", "Structures", "Props", "Items", "Spawners", "Lights and zones", "Logic",
 };
@@ -83,6 +88,16 @@ glm::vec4 familyColor(map::EntityFamily family)
     return glm::vec4(colour, 1.0f);
 }
 
+glm::vec4 spawnPointColor()
+{
+    return glm::vec4(kSpawnColor, 1.0f);
+}
+
+glm::vec4 cameraColor()
+{
+    return glm::vec4(kCameraColor, 1.0f);
+}
+
 geometry::Mesh markerMesh(f32 radius)
 {
     // the six tips of the diamond, then the eight faces between them, wound
@@ -123,6 +138,67 @@ geometry::Mesh markerMesh(f32 radius)
     return mesh;
 }
 
+geometry::Mesh cameraMarkerMesh(f32 radius)
+{
+    geometry::Mesh mesh = markerMesh(radius);
+    mesh.name = "camera marker";
+    // a four sided spike from the waist of the diamond to the point the
+    // camera looks at, so the direction reads from any side
+    const f32 tip = radius * kCameraNeedle;
+    const f32 side = radius * 0.35f;
+    const glm::vec3 corners[4] = {{side, 0.0f, 0.0f}, {0.0f, side, 0.0f}, {-side, 0.0f, 0.0f}, {0.0f, -side, 0.0f}};
+    const glm::vec3 point{0.0f, 0.0f, tip};
+    for (u32 i = 0; i < 4; ++i) {
+        const glm::vec3 a = corners[i];
+        const glm::vec3 b = corners[(i + 1) % 4];
+        glm::vec3 normal = a + b + point;
+        const f32 length = glm::length(normal);
+        normal = length > 0.0f ? normal / length : glm::vec3(0.0f, 1.0f, 0.0f);
+        for (const glm::vec3& corner : {a, b, point}) {
+            geometry::Vertex vertex;
+            vertex.position = Vec3{corner.x, corner.y, corner.z};
+            vertex.normal = Vec3{normal.x, normal.y, normal.z};
+            vertex.uv = Vec2{0.5f, 0.5f};
+            mesh.indices.push_back(static_cast<u32>(mesh.vertices.size()));
+            mesh.vertices.push_back(vertex);
+        }
+    }
+    mesh.bounds = boxOf(glm::vec3(-radius, -radius, -radius), glm::vec3(radius, radius, tip));
+    mesh.gameBounds = mesh.bounds;
+    return mesh;
+}
+
+glm::mat4 cameraMarkerTransform(const Vec3& position, const Vec3& forward, const Vec3& up)
+{
+    const glm::vec3 origin(position.x, position.y, position.z);
+    glm::vec3 ahead(forward.x, forward.y, forward.z);
+    glm::vec3 above(up.x, up.y, up.z);
+    if (glm::length(ahead) <= 0.0f) {
+        return glm::translate(glm::mat4(1.0f), origin);
+    }
+    ahead = glm::normalize(ahead);
+    if (glm::length(above) <= 0.0f) {
+        above = glm::vec3(0.0f, 1.0f, 0.0f);
+    }
+    // right = up x forward keeps the basis right handed, so the marker faces
+    // wind the way the renderer expects whichever way a camera looks
+    glm::vec3 right = glm::cross(glm::normalize(above), ahead);
+    if (glm::length(right) <= 1e-4f) {
+        right = glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), ahead);
+    }
+    if (glm::length(right) <= 1e-4f) {
+        return glm::translate(glm::mat4(1.0f), origin);
+    }
+    right = glm::normalize(right);
+    const glm::vec3 fixedUp = glm::cross(ahead, right);
+    glm::mat4 matrix(1.0f);
+    matrix[0] = glm::vec4(right, 0.0f);
+    matrix[1] = glm::vec4(fixedUp, 0.0f);
+    matrix[2] = glm::vec4(ahead, 0.0f);
+    matrix[3] = glm::vec4(origin, 1.0f);
+    return matrix;
+}
+
 size_t MapMarkers::markerCount() const
 {
     size_t count = 0;
@@ -150,16 +226,20 @@ MapMarkers buildMapMarkers(const map::Map& map, const MapObjects& objects)
     }
 
     MapMarkers built;
-    built.batches.reserve(kFamilyCount);
-    const auto batchFor = [&built](map::EntityFamily family) -> MapMarkerBatch& {
+    built.batches.reserve(kFamilyCount + 2);
+    const glm::vec3 diamondMin(-kMarkerRadius);
+    const glm::vec3 diamondMax(kMarkerRadius);
+    const auto batchFor = [&](map::EntityFamily family) -> MapMarkerBatch& {
         for (MapMarkerBatch& batch : built.batches) {
-            if (batch.family == family) {
+            if (batch.kind == MarkerKind::Family && batch.family == family) {
                 return batch;
             }
         }
         MapMarkerBatch batch;
         batch.family = family;
         batch.color = familyColor(family);
+        batch.localMin = diamondMin;
+        batch.localMax = diamondMax;
         built.batches.push_back(std::move(batch));
         return built.batches.back();
     };
@@ -182,7 +262,6 @@ MapMarkers buildMapMarkers(const map::Map& map, const MapObjects& objects)
             marker.templateId = entity.templateId;
             marker.group = static_cast<u32>(g);
             marker.entity = static_cast<u32>(e);
-            marker.enabled = entity.enabled;
             marker.fromHelper = state == 2;
             if (marker.fromHelper) {
                 ++built.stats.fromHelper;
@@ -201,6 +280,51 @@ MapMarkers buildMapMarkers(const map::Map& map, const MapObjects& objects)
     std::sort(built.batches.begin(), built.batches.end(), [](const MapMarkerBatch& a, const MapMarkerBatch& b) {
         return familyIndex(a.family) < familyIndex(b.family);
     });
+
+    // the two layers come after the families, in that order, so a panel can
+    // walk the batches and know what it is looking at from the kind alone
+    MapMarkerBatch spawns;
+    spawns.kind = MarkerKind::SpawnPoint;
+    spawns.color = spawnPointColor();
+    spawns.localMin = diamondMin;
+    spawns.localMax = diamondMax;
+    for (size_t s = 0; s < map.spawnGroups.size(); ++s) {
+        const map::SpawnGroup& group = map.spawnGroups[s];
+        for (const map::SpawnPoint& point : group.points) {
+            MapMarker marker;
+            marker.entityId = point.entityId;
+            marker.group = point.group;
+            marker.entity = point.entity;
+            marker.layer = static_cast<u32>(s);
+            spawns.transforms.push_back(
+                glm::translate(glm::mat4(1.0f), glm::vec3(point.position.x, point.position.y, point.position.z)));
+            spawns.markers.push_back(marker);
+        }
+    }
+    built.stats.spawnPoints = spawns.markers.size();
+    if (!spawns.markers.empty()) {
+        built.batches.push_back(std::move(spawns));
+    }
+
+    MapMarkerBatch cameras;
+    cameras.kind = MarkerKind::CutsceneCamera;
+    cameras.color = cameraColor();
+    cameras.localMin = glm::vec3(-kMarkerRadius, -kMarkerRadius, -kMarkerRadius);
+    cameras.localMax = glm::vec3(kMarkerRadius, kMarkerRadius, kMarkerRadius * kCameraNeedle);
+    for (size_t c = 0; c < map.cameras.size(); ++c) {
+        const map::MapCamera& camera = map.cameras[c];
+        if (!camera.hasTransform) {
+            continue; // a few cameras of the game stand nowhere
+        }
+        MapMarker marker;
+        marker.layer = static_cast<u32>(c);
+        cameras.transforms.push_back(cameraMarkerTransform(camera.position, camera.forward, camera.up));
+        cameras.markers.push_back(marker);
+    }
+    built.stats.cameras = cameras.markers.size();
+    if (!cameras.markers.empty()) {
+        built.batches.push_back(std::move(cameras));
+    }
     return built;
 }
 
@@ -213,9 +337,20 @@ Status uploadMapMarkers(MapMarkers& built, Scene& scene)
         return Status::success();
     }
 
-    auto mesh = std::make_shared<GpuMesh>();
-    if (Status status = mesh->upload(markerMesh(kMarkerRadius)); !status) {
+    auto diamond = std::make_shared<GpuMesh>();
+    if (Status status = diamond->upload(markerMesh(kMarkerRadius)); !status) {
         return status;
+    }
+    std::shared_ptr<GpuMesh> camera;
+    for (const MapMarkerBatch& batch : built.batches) {
+        if (batch.kind != MarkerKind::CutsceneCamera) {
+            continue;
+        }
+        camera = std::make_shared<GpuMesh>();
+        if (Status status = camera->upload(cameraMarkerMesh(kMarkerRadius)); !status) {
+            return status;
+        }
+        break;
     }
     // the shader multiplies the colour of the material by the map, and the
     // stand-in of a missing map is mid grey, which would halve the palette
@@ -226,7 +361,7 @@ Status uploadMapMarkers(MapMarkers& built, Scene& scene)
 
     for (MapMarkerBatch& batch : built.batches) {
         DrawItem item;
-        item.mesh = mesh;
+        item.mesh = batch.kind == MarkerKind::CutsceneCamera ? camera : diamond;
         item.instances = std::make_shared<GpuInstances>();
         item.material.diffuse = white;
         item.material.color = batch.color;

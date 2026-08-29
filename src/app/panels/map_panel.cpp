@@ -97,6 +97,22 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
                                          "their family marker instead."));
     switches->addWidget(m_helpers);
 
+    auto* layersLabel = new QLabel(QStringLiteral("Layers"));
+    layersLabel->setObjectName(QStringLiteral("hint"));
+    switches->addWidget(layersLabel);
+    m_spawns = new QCheckBox;
+    m_spawns->setChecked(true);
+    m_spawns->setIcon(swatch(render::spawnPointColor()));
+    // the label and the tooltip of this one carry counts, so refresh() writes them
+    switches->addWidget(m_spawns);
+    m_cameras = new QCheckBox;
+    m_cameras->setChecked(true);
+    m_cameras->setIcon(swatch(render::cameraColor()));
+    m_cameras->setToolTip(
+        QStringLiteral("Cameras the cutscenes of the map cut between. The needle of a marker points the way that "
+                       "camera looks."));
+    switches->addWidget(m_cameras);
+
     auto* groupsLabel = new QLabel(QStringLiteral("Groups"));
     groupsLabel->setObjectName(QStringLiteral("hint"));
     auto* all = new QPushButton(QStringLiteral("Select all"));
@@ -138,6 +154,8 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
         connect(box, &QCheckBox::toggled, this, [this](bool) { publish(); });
     }
     connect(m_helpers, &QCheckBox::toggled, this, [this](bool) { publish(); });
+    connect(m_spawns, &QCheckBox::toggled, this, [this](bool) { publish(); });
+    connect(m_cameras, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_groups, &QListWidget::itemChanged, this, [this](QListWidgetItem*) { publish(); });
     connect(all, &QPushButton::clicked, this, [this]() { setAllGroups(true); });
     connect(none, &QPushButton::clicked, this, [this]() { setAllGroups(false); });
@@ -173,13 +191,40 @@ void MapPanel::refresh()
             QStringLiteral("%1 (%2)").arg(QString::fromLatin1(render::familyLabel(family)), counted(perFamily[i])));
     }
 
+    size_t spawnGroups = 0;
+    size_t spawnPoints = 0;
+    size_t cameras = 0;
+    if (open) {
+        spawnGroups = file->spawnGroups.size();
+        cameras = file->cameras.size();
+        for (const map::SpawnGroup& group : file->spawnGroups) {
+            spawnPoints += group.points.size();
+        }
+    }
+    m_spawns->setText(QStringLiteral("Spawn groups (%1)").arg(counted(spawnGroups)));
+    m_spawns->setToolTip(QStringLiteral("Spawn groups of the map file, %1 of them placed by %2 spawn points. A group "
+                                        "carries no place of its own; a marker stands where an entity naming that "
+                                        "group stands.")
+                             .arg(counted(spawnGroups), counted(spawnPoints)));
+    m_cameras->setText(QStringLiteral("Cutscene cameras (%1)").arg(counted(cameras)));
+    // a switch with nothing behind it says so rather than doing nothing
+    m_spawns->setEnabled(spawnPoints != 0);
+    m_cameras->setEnabled(cameras != 0);
+
     m_groups->clear();
     if (open) {
         for (const map::EntityGroup& group : file->groups) {
             auto* item = new QListWidgetItem(
                 QStringLiteral("%1 (%2)").arg(QString::fromStdString(group.name), counted(group.entities.size())));
-            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
             item->setCheckState(Qt::Checked);
+            if (group.isBase()) {
+                // the static level; hiding it would empty the map rather than
+                // filter it, so the row is shown checked and left alone
+                item->setFlags(item->flags() & ~(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled));
+                item->setToolTip(QStringLiteral("BASE holds the static level and is always drawn"));
+            } else {
+                item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+            }
             m_groups->addItem(item);
         }
     }
@@ -193,6 +238,8 @@ void MapPanel::readSwitches()
         m_filter.families[i] = m_families[i]->isChecked();
     }
     m_filter.editorHelpers = m_helpers->isChecked();
+    m_filter.spawnGroups = m_spawns->isChecked();
+    m_filter.cameras = m_cameras->isChecked();
     m_filter.groups.assign(static_cast<size_t>(m_groups->count()), true);
     for (int row = 0; row < m_groups->count(); ++row) {
         m_filter.groups[static_cast<size_t>(row)] = m_groups->item(row)->checkState() == Qt::Checked;
@@ -212,18 +259,28 @@ void MapPanel::setAllGroups(bool on)
 {
     m_loading = true;
     for (int row = 0; row < m_groups->count(); ++row) {
-        m_groups->item(row)->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+        QListWidgetItem* item = m_groups->item(row);
+        // "select none" leaves BASE where it is, like every other way of
+        // moving that row
+        if ((item->flags() & Qt::ItemIsUserCheckable) == 0) {
+            continue;
+        }
+        item->setCheckState(on ? Qt::Checked : Qt::Unchecked);
     }
     m_loading = false;
     publish();
 }
 
-void MapPanel::setCounts(quint64 models, quint64 markers, quint64 batches)
+void MapPanel::setCounts(const render::MapFilterCounts& counts)
 {
-    m_counts->setText(QStringLiteral("%1, %2, %3")
-                          .arg(plural(models, QStringLiteral("model"), QStringLiteral("models")),
-                               plural(markers, QStringLiteral("marker"), QStringLiteral("markers")),
-                               plural(batches, QStringLiteral("batch"), QStringLiteral("batches"))));
+    QString text = QStringLiteral("%1, %2, %3")
+                       .arg(plural(counts.models, QStringLiteral("model"), QStringLiteral("models")),
+                            plural(counts.markers, QStringLiteral("marker"), QStringLiteral("markers")),
+                            plural(counts.batches, QStringLiteral("batch"), QStringLiteral("batches")));
+    if (counts.spawnPoints != 0 || counts.cameras != 0) {
+        text += QStringLiteral(", %1 spawn, %2 camera").arg(counted(counts.spawnPoints), counted(counts.cameras));
+    }
+    m_counts->setText(text);
 }
 
 void MapPanel::applyShow(const QString& names)
@@ -237,6 +294,14 @@ void MapPanel::applyShow(const QString& names)
         }
         if (name == QLatin1String("helpers")) {
             m_helpers->setChecked(on);
+            continue;
+        }
+        if (name == QLatin1String("spawns")) {
+            m_spawns->setChecked(on);
+            continue;
+        }
+        if (name == QLatin1String("cameras")) {
+            m_cameras->setChecked(on);
             continue;
         }
         bool found = false;

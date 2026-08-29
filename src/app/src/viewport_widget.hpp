@@ -114,8 +114,8 @@ signals:
     void rendererReady(const QString& gpu, const QString& version);
     void statsChanged(unsigned drawCalls, quint64 triangles, unsigned culled);
     /// What the filter of the open map leaves on screen: instances of a real
-    /// model, markers, and the batches the two need.
-    void mapCountsChanged(quint64 models, quint64 markers, quint64 batches);
+    /// model, markers of every kind, and the batches they need.
+    void mapCountsChanged(const th::render::MapFilterCounts& counts);
     /// Frames per second the viewport actually paints, measured over the last
     /// window; zero once it stops repainting.
     void frameRateChanged(double fps);

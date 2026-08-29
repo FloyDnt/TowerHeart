@@ -15,10 +15,14 @@ namespace th::app {
 class AppContext;
 
 /// "Map": what the viewport draws of the open map. One switch per entity
-/// family, one for the stand-in models the map editor draws for itself, and
-/// one per object group of the file. The panel owns no state of its own worth
-/// the name: it builds a render::MapFilter and hands it over, and the viewport
-/// answers with the counts.
+/// family, one for the stand-in models the map editor draws for itself, one
+/// per layer of the file (spawn points, cutscene cameras) and one per object
+/// group. The panel owns no state of its own worth the name: it builds a
+/// render::MapFilter and hands it over, and the viewport answers with the
+/// counts.
+///
+/// The BASE group is the one switch the user cannot move: it holds the static
+/// level, and every map of the game has exactly one group of that name.
 class MapPanel : public QWidget
 {
     Q_OBJECT
@@ -30,8 +34,8 @@ public:
     /// many groups the file has.
     void refresh();
 
-    /// Instances, markers and batches the last filter left on screen.
-    void setCounts(quint64 models, quint64 markers, quint64 batches);
+    /// What the last filter left on screen.
+    void setCounts(const render::MapFilterCounts& counts);
 
     [[nodiscard]] const render::MapFilter& filter() const { return m_filter; }
 
@@ -55,6 +59,8 @@ private:
     QWidget* m_body = nullptr;
     std::vector<QCheckBox*> m_families; // aligned with render::kEntityFamilies
     QCheckBox* m_helpers = nullptr;
+    QCheckBox* m_spawns = nullptr;
+    QCheckBox* m_cameras = nullptr;
     QListWidget* m_groups = nullptr;
     QLabel* m_counts = nullptr;
     /// refresh() moves every switch, and each move would publish a filter the

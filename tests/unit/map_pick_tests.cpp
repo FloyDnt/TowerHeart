@@ -277,7 +277,17 @@ TEST_CASE("a click on SlaveCamp answers with the entity under it", "[render][gl]
     built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
     built.markers = render::buildMapMarkers(*loaded, built.objects);
     render::numberMapPicks(built);
-    CHECK(built.picks.size() == built.objects.instanceCount() + built.markers.markerCount());
+    // every instance and every marker takes an id but the cutscene cameras,
+    // which stand for no entity of the file and answer nothing
+    size_t cameraMarkers = 0;
+    for (const render::MapMarkerBatch& batch : built.markers.batches) {
+        if (batch.kind == render::MarkerKind::CutsceneCamera) {
+            cameraMarkers += batch.markers.size();
+            CHECK(batch.pickBase == 0);
+        }
+    }
+    CHECK(cameraMarkers == 19);
+    CHECK(built.picks.size() == built.objects.instanceCount() + built.markers.markerCount() - cameraMarkers);
 
     REQUIRE(gl.context().makeCurrent());
     render::Scene scene;

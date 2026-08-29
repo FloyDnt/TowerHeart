@@ -60,6 +60,16 @@ bool MapFilter::showsGroup(u32 group) const
     return groups.empty() || group >= groups.size() || groups[group];
 }
 
+bool MapFilter::showsKind(MarkerKind kind) const
+{
+    switch (kind) {
+    case MarkerKind::SpawnPoint: return spawnGroups;
+    case MarkerKind::CutsceneCamera: return cameras;
+    case MarkerKind::Family: break;
+    }
+    return true;
+}
+
 bool MapFilter::shows(map::EntityFamily family, u32 group) const
 {
     return showsFamily(family) && showsGroup(group);
@@ -108,29 +118,38 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
         }
     }
 
-    const glm::vec3 markerMin(-kMarkerRadius);
-    const glm::vec3 markerMax(kMarkerRadius);
     for (MapMarkerBatch& batch : built.markers.batches) {
         kept.clear();
         keptIds.clear();
-        for (size_t i = 0; i < batch.markers.size(); ++i) {
+        const bool family = batch.kind == MarkerKind::Family;
+        // a camera belongs to no object group of the file; every other marker
+        // stands for an entity and follows the group switches
+        const bool grouped = batch.kind != MarkerKind::CutsceneCamera;
+        for (size_t i = 0; i < batch.markers.size() && filter.showsKind(batch.kind); ++i) {
             const MapMarker& marker = batch.markers[i];
-            if (!filter.shows(batch.family, marker.group)) {
+            if (grouped && !filter.showsGroup(marker.group)) {
+                continue;
+            }
+            if (family && !filter.showsFamily(batch.family)) {
                 continue;
             }
             // a marker standing in for a stand-in only shows while the
             // stand-in itself does not
-            if (marker.fromHelper && filter.editorHelpers) {
+            if (family && marker.fromHelper && filter.editorHelpers) {
                 continue;
             }
             keep(batch.transforms[i], batch.pickBase, i);
         }
-        counts.markers += kept.size();
+        switch (batch.kind) {
+        case MarkerKind::Family: counts.markers += kept.size(); break;
+        case MarkerKind::SpawnPoint: counts.spawnPoints += kept.size(); break;
+        case MarkerKind::CutsceneCamera: counts.cameras += kept.size(); break;
+        }
         if (batch.item < 0 || batch.item >= static_cast<int>(scene.items.size())) {
             continue;
         }
         DrawItem& item = scene.items[static_cast<size_t>(batch.item)];
-        if (Status status = fillBatch(item, kept, keptIds, markerMin, markerMax); !status) {
+        if (Status status = fillBatch(item, kept, keptIds, batch.localMin, batch.localMax); !status) {
             return status.error();
         }
         counts.batches += kept.empty() ? 0 : 1;
