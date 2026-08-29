@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/render/camera.hpp>
+#include <th/render/map_filter.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/renderer.hpp>
@@ -67,6 +68,13 @@ public:
     void setMap(std::shared_ptr<render::MapScene> map);
     [[nodiscard]] const std::shared_ptr<render::MapScene>& map() const { return m_map; }
 
+    /// Switches families, editor stand-ins and object groups of the open map
+    /// on and off; the batches are filled again with what is left and
+    /// mapCountsChanged() reports what that is. Remembered while no map is
+    /// open, so a switch survives the next document.
+    void setMapFilter(const render::MapFilter& filter);
+    [[nodiscard]] const render::MapFilter& mapFilter() const { return m_mapFilter; }
+
     /// Copies the visibility of the parts and the highlighted one onto the
     /// items the model was uploaded into.
     void syncParts(int selectedPart);
@@ -93,6 +101,9 @@ signals:
     void picked(unsigned pickId);
     void rendererReady(const QString& gpu, const QString& version);
     void statsChanged(unsigned drawCalls, quint64 triangles, unsigned culled);
+    /// What the filter of the open map leaves on screen: instances of a real
+    /// model, markers, and the batches the two need.
+    void mapCountsChanged(quint64 models, quint64 markers, quint64 batches);
     /// Frames per second the viewport actually paints, measured over the last
     /// window; zero once it stops repainting.
     void frameRateChanged(double fps);
@@ -109,6 +120,9 @@ protected:
 private:
     /// Uploads the document that was just set, now or at the first paint.
     void showContent();
+    /// Fills the batches of the open map with what the filter lets through and
+    /// reports the counts. Needs a current context.
+    void applyMapFilter();
     /// Needs a current context: it drops the GPU objects of the document
     /// before and creates the ones of the document now.
     void uploadContent();
@@ -138,6 +152,7 @@ private:
     render::Renderer m_renderer;
     std::shared_ptr<render::ModelScene> m_model;
     std::shared_ptr<render::MapScene> m_map;
+    render::MapFilter m_mapFilter;
     bool m_uploadPending = false;
     render::Scene m_scene;
     render::Camera m_camera;

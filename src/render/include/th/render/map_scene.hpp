@@ -5,6 +5,7 @@
 #include <th/geometry/model.hpp>
 #include <th/image/image.hpp>
 #include <th/map/map.hpp>
+#include <th/render/map_markers.hpp>
 #include <th/render/map_objects.hpp>
 #include <th/render/scene.hpp>
 
@@ -50,6 +51,9 @@ struct MapScene
     /// The placed entities of the map. buildMapScene() leaves them empty:
     /// they need the packs of the installation, which buildMapObjects() reads.
     MapObjects objects;
+    /// The entities that draw a marker rather than a model. Empty until
+    /// buildMapMarkers() has seen the objects above.
+    MapMarkers markers;
     /// One quad at the water level over the whole grid; empty when no cell of
     /// the map lies under that level.
     geometry::Mesh water;

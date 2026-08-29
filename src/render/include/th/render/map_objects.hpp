@@ -46,10 +46,14 @@ struct MapInstance
     u32 group = 0;  // index into map.groups
     u32 entity = 0; // index into the entities of that group
     f32 scale = 1.0f;
+    map::EntityFamily family = map::EntityFamily::Object;
     bool enabled = true;
     /// The template carries a random scale range and the entity a seed byte,
     /// so the scale above came out of the two rather than being the plain one.
     bool seeded = false;
+    /// The model behind this instance is one of the stand-ins the map editor
+    /// draws for itself (see isEditorHelperModel).
+    bool editorHelper = false;
 };
 
 /// One drawable slot of a placed model: the mesh, its colour map and the
@@ -106,6 +110,7 @@ struct MapObjectStats
     size_t modelFailed = 0;          // the record was found but could not be read
     size_t withoutTransform = 0;     // the entity carries no position
     size_t fromEnvironmentPack = 0;  // models taken from the environment pack of the map
+    size_t editorHelpers = 0;        // instances drawing a stand-in model of the editor
     size_t seededScales = 0;         // instances whose scale came out of a seed byte
     size_t scaleRanges = 0;          // instances whose template carries a scale range
     f32 minScale = 1.0f;
@@ -153,6 +158,36 @@ using MapObjectProgress = std::function<void(size_t done, size_t total)>;
 /// to be current. Items are left unpickable: the pick ids of a map belong to
 /// its entities, which is a later task.
 [[nodiscard]] Status uploadMapObjects(MapObjects& built, Scene& scene);
+
+/// Field 11 of an entity that names no template.
+inline constexpr u32 kNoTemplateId = 0xFFFFFFFFu;
+
+/// What one entity of a map becomes on screen.
+enum class EntityPlacement : u8
+{
+    Model,   // its template names a drawable record some pack of the installation holds
+    Marker,  // it names none, but it stands somewhere, so a marker can take its place
+    Skipped, // it has no place in the world at all
+};
+
+/// Sorts one entity into the three. `tpl` is the template its field 11 names,
+/// null when no pack carries that id, and `modelFound` says whether a pack
+/// holds the record the template names.
+///
+/// An entity without a position is skipped whatever else it carries: the logic
+/// records of a map (sides, squads, script agents) are of that kind, and there
+/// is nowhere to put a marker for them.
+[[nodiscard]] EntityPlacement placementOf(const map::Entity& entity, const map::ObjectTemplate* tpl, bool modelFound);
+
+/// Is `modelChunk` one of the stand-in models the map editor draws for
+/// entities that have no shape of their own? Two namespaces of the
+/// installation hold nothing else: MAPEDITOR (the point light, the trigger
+/// eye, the waypoint and minion signs, the fog and effect markers, the sound
+/// spheres) and WNBLOCKERS (the boxes that block minion navigation). The
+/// packs of the game name those records from templates of their own, so the
+/// pack a template was read from does not tell them apart - the record they
+/// draw does.
+[[nodiscard]] bool isEditorHelperModel(const std::string& modelChunk);
 
 /// Scale one entity is placed at: the range of its template sampled by its
 /// seed byte, `min + (max - min) * seed / 255`. An entity without a seed keeps

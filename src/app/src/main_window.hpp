@@ -18,6 +18,7 @@ class AssetBrowser;
 class Inspector;
 class ConsolePanel;
 class JobsPanel;
+class MapPanel;
 class TimelinePanel;
 class TextureDocument;
 
@@ -47,6 +48,11 @@ public:
     /// see TextureDocument::applyView().
     void applyTextureView(const QString& settings);
 
+    /// Hands the Map panel the switches of the --map-show list; see
+    /// MapPanel::applyShow(). Held back until a map is open, because the group
+    /// list and the counters are built from the file.
+    void applyMapShow(const QString& names);
+
     /// Points the camera at a preset ("front"/"side"/"top", as the --view
     /// switch spells them) once the model this session is opening publishes
     /// modelOpened() — the presets need its box, which is not there yet when
@@ -66,6 +72,10 @@ private:
     void openProjectSettings();
     /// Applies and clears m_pendingCameraView, once there is a box to frame.
     void applyPendingCameraView();
+    /// The same for m_pendingMapShow, once a map is open.
+    void applyPendingMapShow();
+    /// Writes the status line of the open map with the counts the filter left.
+    void showMapStatus(quint64 models, quint64 markers, quint64 batches);
 
     AppContext& m_context;
     QStackedWidget* m_centre = nullptr;
@@ -76,6 +86,7 @@ private:
     Inspector* m_inspector = nullptr;
     ConsolePanel* m_console = nullptr;
     JobsPanel* m_jobs = nullptr;
+    MapPanel* m_map = nullptr;
     TimelinePanel* m_timeline = nullptr;
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
@@ -89,6 +100,10 @@ private:
     QAction* m_grid = nullptr;
     /// Camera view named by --view, waiting for the document it frames to open.
     QString m_pendingCameraView;
+    /// Switches named by --map-show, waiting for a map to open.
+    QString m_pendingMapShow;
+    /// Head of the status line of the open map, up to the entity counts.
+    QString m_mapStatusHead;
     QByteArray m_defaultState;
 };
 

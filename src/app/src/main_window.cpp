@@ -6,6 +6,7 @@
 #include "panels/content_tree.hpp"
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
+#include "panels/map_panel.hpp"
 #include "panels/timeline_panel.hpp"
 #include "texture_document.hpp"
 #include "viewport_widget.hpp"
@@ -123,28 +124,31 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
     connect(&m_context, &AppContext::mapOpened, this, [this](const QString& name) {
         const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
-        m_centre->setCurrentWidget(m_viewport);
-        m_viewport->setMap(built);
         const std::shared_ptr<const map::Map>& file = m_context.mapFile();
         const QString title = file && !file->displayName.empty() ? QString::fromStdString(file->displayName) : name;
-        const render::MapObjectStats& objects = built->objects.stats;
-        const size_t skipped = objects.entities - objects.placed;
-        m_status->setText(QStringLiteral("%1 - %2 x %3 cells, height %4 to %5, water level %6, %7 terrain triangles; "
-                                         "%8 instances in %9 batches, %10 models, %11 entities skipped")
+        // the head of the line belongs to the file; the counts after it follow
+        // the filter and are written again whenever a switch moves
+        m_mapStatusHead = QStringLiteral("%1 - %2 x %3 cells, height %4 to %5, water level %6, %7 terrain triangles")
                               .arg(title)
                               .arg(built->width)
                               .arg(built->height)
                               .arg(built->minHeight, 0, 'f', 2)
                               .arg(built->maxHeight, 0, 'f', 2)
                               .arg(built->waterLevel, 0, 'f', 2)
-                              .arg(QString::fromStdString(str::groupDigits(built->triangleCount())),
-                                   QString::fromStdString(str::groupDigits(built->objects.instanceCount())),
-                                   QString::fromStdString(str::groupDigits(built->objects.batchCount())),
-                                   QString::fromStdString(str::groupDigits(built->objects.models.size())),
-                                   QString::fromStdString(str::groupDigits(skipped))));
+                              .arg(QString::fromStdString(str::groupDigits(built->triangleCount())));
+        m_centre->setCurrentWidget(m_viewport);
+        // the switches are rebuilt from the file before the viewport is told
+        // about it, so the first frame already goes through the right filter
+        m_map->refresh();
+        m_viewport->setMap(built);
+        m_viewport->setMapFilter(m_map->filter());
         applyPendingCameraView();
+        applyPendingMapShow();
     });
-    connect(&m_context, &AppContext::mapClosed, this, [this]() { m_viewport->setMap(nullptr); });
+    connect(&m_context, &AppContext::mapClosed, this, [this]() {
+        m_viewport->setMap(nullptr);
+        m_mapStatusHead.clear();
+    });
     connect(&m_context, &AppContext::mapFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("map", "{}", message.toStdString());
@@ -179,6 +183,13 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
     connect(m_viewport, &ViewportWidget::picked, this,
             [this](unsigned id) { m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1); });
+    connect(m_viewport, &ViewportWidget::mapCountsChanged, this,
+            [this](quint64 models, quint64 markers, quint64 batches) {
+                m_map->setCounts(models, markers, batches);
+                showMapStatus(models, markers, batches);
+            });
+    connect(m_map, &MapPanel::filterChanged, this,
+            [this](const render::MapFilter& filter) { m_viewport->setMapFilter(filter); });
 
     m_defaultState = saveState();
     restoreLayout();
@@ -221,6 +232,42 @@ void MainWindow::applyTextureView(const QString& settings)
 void MainWindow::applyCameraView(const QString& name)
 {
     m_pendingCameraView = name;
+}
+
+void MainWindow::applyMapShow(const QString& names)
+{
+    m_pendingMapShow = names;
+}
+
+void MainWindow::applyPendingMapShow()
+{
+    if (m_pendingMapShow.isEmpty()) {
+        return;
+    }
+    const QString names = m_pendingMapShow;
+    m_pendingMapShow.clear();
+    m_map->applyShow(names);
+}
+
+void MainWindow::showMapStatus(quint64 models, quint64 markers, quint64 batches)
+{
+    if (m_mapStatusHead.isEmpty()) {
+        return;
+    }
+    const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
+    render::MapMarkerStats stats;
+    if (built) {
+        stats = built->markers.stats;
+    }
+    const auto grouped = [](quint64 value) { return QString::fromStdString(str::groupDigits(value)); };
+    const auto plural = [&grouped](quint64 value, const QString& one, const QString& many) {
+        return QStringLiteral("%1 %2").arg(grouped(value), value == 1 ? one : many);
+    };
+    m_status->setText(QStringLiteral("%1; %2 + %3 of %4 entities, %5 skipped, in %6")
+                          .arg(m_mapStatusHead, plural(models, QStringLiteral("model"), QStringLiteral("models")),
+                               plural(markers, QStringLiteral("marker"), QStringLiteral("markers")),
+                               grouped(stats.entities), grouped(stats.placeless),
+                               plural(batches, QStringLiteral("batch"), QStringLiteral("batches"))));
 }
 
 void MainWindow::applyPendingCameraView()
@@ -420,6 +467,7 @@ void MainWindow::buildDocks()
     m_inspector = new Inspector(m_context);
     m_console = new ConsolePanel;
     m_jobs = new JobsPanel(m_context);
+    m_map = new MapPanel(m_context);
     m_timeline = new TimelinePanel(m_context);
 
     QDockWidget* content =
@@ -433,11 +481,16 @@ void MainWindow::buildDocks()
     QDockWidget* jobs = makeDock(QStringLiteral("Jobs"), QStringLiteral("dockJobs"), m_jobs, Qt::LeftDockWidgetArea);
     QDockWidget* timeline =
         makeDock(QStringLiteral("Timeline"), QStringLiteral("dockTimeline"), m_timeline, Qt::RightDockWidgetArea);
+    QDockWidget* mapDock = makeDock(QStringLiteral("Map"), QStringLiteral("dockMap"), m_map, Qt::RightDockWidgetArea);
     tabifyDockWidget(assets, console);
     assets->raise();
     splitDockWidget(content, jobs, Qt::Vertical);
     // under the Inspector: both belong to the open model and stay side by side
     splitDockWidget(inspector, timeline, Qt::Vertical);
+    // one document at a time in the centre, so the Map switches share the place
+    // the Timeline holds for a model
+    tabifyDockWidget(timeline, mapDock);
+    timeline->raise();
     resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
     resizeDocks({content, jobs}, {560, 200}, Qt::Vertical);
     resizeDocks({inspector, timeline}, {480, 280}, Qt::Vertical);

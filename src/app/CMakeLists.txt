@@ -42,6 +42,8 @@ th_add_executable(th_app
         panels/console_panel.cpp
         panels/jobs_panel.hpp
         panels/jobs_panel.cpp
+        panels/map_panel.hpp
+        panels/map_panel.cpp
         panels/timeline_panel.hpp
         panels/timeline_panel.cpp
         resources/app.qrc

@@ -1,0 +1,69 @@
+#pragma once
+
+#include <th/core/result.hpp>
+#include <th/core/types.hpp>
+#include <th/map/map.hpp>
+#include <th/render/map_markers.hpp>
+#include <th/render/map_scene.hpp>
+#include <th/render/scene.hpp>
+
+#include <array>
+#include <vector>
+
+namespace th::render {
+
+/// What a viewport shows of an open map: entity families, the stand-in models
+/// of the map editor, and the object groups of the file.
+struct MapFilter
+{
+    MapFilter() { families.fill(true); }
+
+    /// One switch per entity family, indexed by familyIndex().
+    std::array<bool, kFamilyCount> families{};
+
+    /// Show the stand-in models the editor draws for waypoints, triggers,
+    /// lights, sound spheres and navigation blockers. Switched off, the
+    /// entities behind them fall back to their family marker instead of
+    /// disappearing.
+    bool editorHelpers = true;
+
+    /// One switch per group of the map, in the order of map.groups. An empty
+    /// vector lets every group through, which is what a filter says before it
+    /// has been told how many groups the map has.
+    std::vector<bool> groups;
+
+    /// Sizes `groups` for that many groups, all of them on.
+    void resizeGroups(size_t count);
+
+    [[nodiscard]] bool showsFamily(map::EntityFamily family) const;
+    [[nodiscard]] bool showsGroup(u32 group) const;
+    /// Everything but the editor switch, which the two kinds of batch read in
+    /// opposite directions.
+    [[nodiscard]] bool shows(map::EntityFamily family, u32 group) const;
+};
+
+/// What came through the filter, for the counters of the status bar.
+struct MapFilterCounts
+{
+    size_t models = 0;   // instances of a real model that are drawn
+    size_t markers = 0;  // markers that are drawn
+    size_t batches = 0;  // draw items of both kinds that hold something
+    size_t entities = 0; // entities of the file, whatever the filter says
+    /// Entities the map cannot show at all: they carry no position, or the
+    /// record their template names would not read.
+    size_t skipped = 0;
+};
+
+/// Applies `filter` to the batches of an open map: every model batch and every
+/// marker batch is filled again with the instances the filter lets through,
+/// and a batch left with none is switched off. Needs the OpenGL context to be
+/// current; `scene` has to be the one uploadMapScene(), uploadMapObjects() and
+/// uploadMapMarkers() filled from `built`.
+///
+/// Rebuilding the instance buffers is what a switch costs, rather than a flag
+/// on the item: the instances of one model span families and groups (seven
+/// models of one map of the game are placed by two families at once), so a
+/// batch is not a unit the filter can keep or drop whole.
+[[nodiscard]] Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapFilter& filter);
+
+} // namespace th::render

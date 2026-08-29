@@ -18,6 +18,10 @@ namespace {
 
 constexpr const char* kLog = "map";
 
+/// Namespaces whose drawable records exist for the map editor alone; a chunk
+/// of either is a stand-in, not a piece of the world.
+constexpr const char* kEditorNamespaces[] = {"[MAPEDITOR]", "[WNBLOCKERS]"};
+
 /// One pack kept open with the loader reading it. A model chunk is read
 /// through the loader of the pack that holds it, so the mesh and material
 /// cache of that loader is shared by every template pointing into the pack.
@@ -164,6 +168,27 @@ u64 MapObjects::triangleCount() const
     return count;
 }
 
+EntityPlacement placementOf(const map::Entity& entity, const map::ObjectTemplate* tpl, bool modelFound)
+{
+    if (!entity.hasTransform) {
+        return EntityPlacement::Skipped;
+    }
+    if (entity.templateId == kNoTemplateId || tpl == nullptr || tpl->modelChunk.empty() || !modelFound) {
+        return EntityPlacement::Marker;
+    }
+    return EntityPlacement::Model;
+}
+
+bool isEditorHelperModel(const std::string& modelChunk)
+{
+    for (const char* prefix : kEditorNamespaces) {
+        if (modelChunk.rfind(prefix, 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 f32 instanceScale(const map::ObjectTemplate& tpl, const map::Entity& entity)
 {
     const f32 min = tpl.scaleMin;
@@ -297,7 +322,7 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
             }
             const map::Entity& entity = group.entities[e];
             ++built.stats.entities;
-            if (entity.templateId == 0xFFFFFFFFu) {
+            if (entity.templateId == kNoTemplateId) {
                 ++built.stats.noTemplateId;
                 continue;
             }
@@ -330,9 +355,12 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
             instance.templateId = entity.templateId;
             instance.group = static_cast<u32>(g);
             instance.entity = static_cast<u32>(e);
+            instance.family = entity.family();
             instance.enabled = entity.enabled;
             instance.scale = instanceScale(*tpl, entity);
             instance.seeded = entity.seedPresent && tpl->scaleMax > tpl->scaleMin;
+            instance.editorHelper = isEditorHelperModel(tpl->modelChunk);
+            built.stats.editorHelpers += instance.editorHelper ? 1 : 0;
             if (tpl->scaleMax > tpl->scaleMin) {
                 ++built.stats.scaleRanges;
                 minScale = std::min(minScale, instance.scale);

@@ -453,6 +453,8 @@ void AppContext::openMap(const AssetRef& ref)
             if (cancel.cancelled()) {
                 return Status(Error(kCancelledMessage));
             }
+            progress(0.97f, "sorting the markers");
+            scene->markers = render::buildMapMarkers(*parsed, scene->objects);
 
             slot->scene = std::move(scene);
             slot->map = std::make_shared<const map::Map>(std::move(*parsed));

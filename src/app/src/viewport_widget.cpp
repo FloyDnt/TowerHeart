@@ -97,7 +97,36 @@ void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
     if (m_map) {
         m_model.reset();
     }
+    // the groups belong to the file that was just opened, so the group
+    // switches start over with every map and the panel fills them in again;
+    // the family and stand-in switches belong to the user and stay
+    m_mapFilter.groups.clear();
     showContent();
+}
+
+void ViewportWidget::setMapFilter(const render::MapFilter& filter)
+{
+    m_mapFilter = filter;
+    if (!m_map || !m_renderer.ready()) {
+        return;
+    }
+    makeCurrent();
+    applyMapFilter();
+    doneCurrent();
+    update();
+}
+
+void ViewportWidget::applyMapFilter()
+{
+    if (!m_map) {
+        return;
+    }
+    const Result<render::MapFilterCounts> counts = render::applyMapFilter(*m_map, m_scene, m_mapFilter);
+    if (!counts) {
+        log::error("viewport", "{}", counts.error().message);
+        return;
+    }
+    emit mapCountsChanged(counts->models, counts->markers, counts->batches);
 }
 
 void ViewportWidget::showContent()
@@ -126,6 +155,12 @@ void ViewportWidget::uploadContent()
         if (Status status = render::uploadMapObjects(m_map->objects, m_scene); !status) {
             log::error("viewport", "{}", status.error().message);
         }
+        if (Status status = render::uploadMapMarkers(m_map->markers, m_scene); !status) {
+            log::error("viewport", "{}", status.error().message);
+        }
+        // the marker batches come up empty and the model batches hold
+        // everything, so the filter has to run before the first frame
+        applyMapFilter();
         return;
     }
     if (!m_model) {
