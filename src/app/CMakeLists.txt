@@ -20,6 +20,14 @@ th_add_executable(th_app
         src/main_window.cpp
         src/viewport_widget.hpp
         src/viewport_widget.cpp
+        src/material_view.hpp
+        src/material_view.cpp
+        src/texture_frame.hpp
+        src/texture_frame.cpp
+        src/texture_view.hpp
+        src/texture_view.cpp
+        src/texture_document.hpp
+        src/texture_document.cpp
         src/thumbnail_provider.hpp
         src/thumbnail_provider.cpp
         src/theme.hpp
@@ -34,8 +42,10 @@ th_add_executable(th_app
         panels/console_panel.cpp
         panels/jobs_panel.hpp
         panels/jobs_panel.cpp
+        panels/timeline_panel.hpp
+        panels/timeline_panel.cpp
         resources/app.qrc
-    DEPS th::project th::render th::map Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::render th::map th::image Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 target_include_directories(th_app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

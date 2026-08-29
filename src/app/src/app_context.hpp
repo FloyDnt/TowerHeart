@@ -1,17 +1,24 @@
 #pragma once
 
 #include "job_registry.hpp"
+#include "material_view.hpp"
 
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
+#include <th/image/image.hpp>
+#include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
 #include <th/project/project.hpp>
+#include <th/render/model_scene.hpp>
+#include <th/render/playback.hpp>
 
 #include <QObject>
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -70,6 +77,102 @@ public:
     /// useCatalogCache takes effect the next time the project is opened.
     void applyProjectSettings(const project::ProjectFile& project);
 
+    /// The picture the texture document holds, plus what only the record
+    /// around it knows.
+    struct OpenTexture
+    {
+        image::Image image;
+        std::string recordClass; // "(61,0,65,0)"; empty for a loose .dds
+    };
+
+    /// Opens whichever document fits the asset that key names: the viewport
+    /// for a model, the texture document for a picture. An asset of a kind no
+    /// document reads yet only says so in the status bar.
+    void openAsset(const AssetRef& ref);
+
+    /// The same, held back until there is a catalog to resolve the key
+    /// against. Entry point of the --open switch and of the deep links to come.
+    void openAssetWhenReady(const AssetRef& ref);
+
+    /// Reads the model asset into a scene on the worker pool (a row in Jobs)
+    /// and publishes it with modelOpened(); whoever owns an OpenGL context
+    /// uploads it from there. A second call replaces the model that is open.
+    void openModel(const AssetRef& ref);
+    void closeModel();
+
+    /// Reads the picture into an Image on the worker pool and publishes it
+    /// with textureOpened(). Both a record of a picture class and a loose
+    /// .dds file next to the packs land here.
+    void openTexture(const AssetRef& ref);
+    void closeTexture();
+
+    /// The open picture, or null. Shared: the document reads it while the
+    /// next one is already being read on a worker.
+    [[nodiscard]] const std::shared_ptr<const OpenTexture>& texture() const { return m_texture; }
+    [[nodiscard]] const std::optional<AssetRef>& textureRef() const { return m_textureRef; }
+
+    /// The open model, or null. Shared: the panels read its parts, the
+    /// viewport keeps the items it uploaded from them.
+    [[nodiscard]] const std::shared_ptr<render::ModelScene>& modelScene() const { return m_modelScene; }
+    [[nodiscard]] const std::optional<AssetRef>& modelRef() const { return m_modelRef; }
+
+    /// Switches one part of the open model on or off.
+    void setPartVisible(int index, bool visible);
+    /// Highlights one part of the open model; -1 clears the highlight.
+    void selectPart(int index);
+    [[nodiscard]] int selectedPart() const { return m_selectedPart; }
+
+    /// Selects part `index` as soon as a model is open, the way
+    /// playAnimationWhenOpened() waits for one. Entry point of --part.
+    void selectPartWhenOpened(int index);
+
+    /// The material the inspector shows: the record with its texture slots
+    /// resolved, plus the key of every slot a pack of the installation holds.
+    struct OpenMaterial
+    {
+        geometry::Material material;
+        AssetRef ref; // the material record itself
+        /// Aligned with `material.textures`; an empty file means the slot
+        /// names no asset of the catalog, which the game itself does.
+        std::vector<AssetRef> slotRefs;
+    };
+
+    /// The material of the selected material asset, or of the selected model
+    /// part; null when neither names one.
+    [[nodiscard]] const std::shared_ptr<const OpenMaterial>& material() const { return m_material; }
+
+    /// Top level of every texture slot, scaled to kMaterialThumbnailSize and
+    /// aligned with material()->material.textures. Read in the background, so
+    /// an entry stays empty until it arrives.
+    [[nodiscard]] const std::vector<TextureFrame>& materialThumbnails() const { return m_materialThumbnails; }
+
+    /// Playback of the open model: the clip, the clock and the bone palettes
+    /// the viewport copies into its draw items every frame.
+    [[nodiscard]] const render::AnimationPlayer& player() const { return m_player; }
+
+    /// Match of every clip of the open model against its skeleton, aligned
+    /// with ModelScene::animations: the share of tracks that found a bone for
+    /// a shared clip, -1 for a clip the model names itself.
+    [[nodiscard]] const std::vector<float>& animationMatches() const { return m_animationMatch; }
+    /// Shared clips are still being matched and the timeline list may grow.
+    [[nodiscard]] bool matchingAnimations() const { return m_matchJob != 0; }
+
+    /// Binds clip `index` of the open model to its skeleton and rewinds;
+    /// -1 goes back to the rest pose.
+    void selectAnimation(int index);
+    void setPlaying(bool playing);
+    void setLooping(bool looping);
+    void setPlaybackSpeed(float speed);
+    void seekFrame(int frame);
+
+    /// Moves the clock by that much wall time. The frame timer lives in the
+    /// viewport, which owns the paint loop; this only turns time into a pose.
+    void advancePlayback(u64 dtUs);
+
+    /// Plays the clip of that name as soon as a model is open, the way
+    /// openAssetWhenReady() waits for the catalog. Entry point of --play.
+    void playAnimationWhenOpened(const QString& name);
+
     /// Asset the user selected anywhere in the UI (browser, tree, viewport).
     /// Stored as a stable key, not a pointer into the catalog: a catalog
     /// rebuild reallocates its asset vector, so a raw pointer would dangle.
@@ -86,6 +189,32 @@ signals:
     void selectionChanged(const th::project::AssetEntry* asset);
     void statusMessage(const QString& message, int timeoutMs);
 
+    void modelOpened(const QString& name);
+    void modelClosed();
+    void modelFailed(const QString& message);
+    void modelPartVisibilityChanged(int index, bool visible);
+    void modelPartSelected(int index);
+
+    /// The inspected material changed; null material() means there is none.
+    void materialChanged();
+    /// Slot thumbnails arrived for the material that is already shown.
+    void materialThumbnailsChanged();
+
+    void textureOpened(const QString& name);
+    void textureClosed();
+    void textureFailed(const QString& message);
+
+    /// Shared clips matched to the skeleton were appended to the open model's
+    /// list; the panels showing that list rebuild it.
+    void sharedAnimationsAdded();
+
+    /// The clip changed: index in ModelScene::animations, -1 for the rest pose.
+    void animationSelected(int index);
+    /// Play, pause, loop or speed changed.
+    void playbackChanged();
+    /// The clock moved and the palettes hold a new pose.
+    void playbackTimeChanged();
+
     /// Emitted on the UI thread, whichever thread reported the change.
     void jobStarted(quint64 id);
     void jobUpdated(quint64 id);
@@ -99,9 +228,82 @@ private:
         std::shared_ptr<project::Catalog> catalog;
     };
 
+    /// Result slot of the model job, written by the worker and read on the UI
+    /// thread after the job reports itself finished, like the catalog above.
+    struct ModelSlot
+    {
+        std::shared_ptr<render::ModelScene> scene;
+        AssetRef ref;
+    };
+
+    /// Result slot of the texture job, read on the UI thread the same way.
+    struct TextureSlot
+    {
+        std::shared_ptr<OpenTexture> texture;
+        AssetRef ref;
+    };
+
+    /// Result slot of the material job, and of the second job that decodes the
+    /// pictures its slots name. They are two jobs because a class 36 material
+    /// names five maps of up to 1024 squared: the rows are worth showing
+    /// before the block decoding of the last of them is done.
+    struct MaterialSlot
+    {
+        std::shared_ptr<OpenMaterial> material;
+    };
+
+    struct MaterialThumbnailSlot
+    {
+        std::shared_ptr<const OpenMaterial> material;
+        std::vector<TextureFrame> frames; // aligned with material->material.textures
+    };
+
+    /// Result slot of the shared animation match job: the clips that fit the
+    /// skeleton, read and sorted by match, with the model they were matched
+    /// for so a result of a replaced model is dropped.
+    struct MatchSlot
+    {
+        std::shared_ptr<render::ModelScene> scene;
+        std::vector<std::shared_ptr<const geometry::Animation>> clips;
+        std::vector<float> share; // aligned with clips
+    };
+
     void onJobUpdated(quint64 id);
     void onJobFinished(quint64 id);
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
+    void adoptModel(quint64 id);
+    void adoptTexture(quint64 id);
+
+    /// Points the Material section at whatever the UI selected: a material
+    /// asset picked in the browser wins, otherwise the material of the
+    /// selected model part, otherwise nothing.
+    void refreshMaterial();
+    /// Reads that material record in the background. `packFile` may be empty,
+    /// and the chunk index then says which pack holds the chunk.
+    void openMaterial(const std::string& chunk, const std::filesystem::path& packFile);
+    void closeMaterial();
+    void adoptMaterial(quint64 id);
+    /// Second stage: the top level of every resolved slot, scaled for a row.
+    void readMaterialThumbnails();
+    void adoptMaterialThumbnails(quint64 id);
+
+    /// Starts the background job that scores the skeleton of the open model
+    /// against the animation index and reads the clips that fit.
+    void matchSharedAnimations();
+    void adoptSharedAnimations(quint64 id);
+
+    /// Chunk index of that catalog, built once and kept until the catalog is
+    /// replaced. Called from worker threads, hence the lock.
+    [[nodiscard]] std::shared_ptr<const project::ChunkIndex>
+    chunkIndexFor(const std::shared_ptr<const project::Catalog>& catalog);
+
+    /// Animation index of that catalog, built (through its disk cache) once
+    /// and kept until the catalog is replaced. Called from worker threads;
+    /// its own lock, because a cold build reads every animation pack and would
+    /// hold the chunk index away from a model being opened meanwhile.
+    [[nodiscard]] Result<std::shared_ptr<const project::AnimationIndex>>
+    animationIndexFor(const std::shared_ptr<const project::Catalog>& catalog, const std::filesystem::path& cacheFile,
+                      const JobProgress& progress, const CancelToken& cancel);
 
     JobSystem m_jobs;
     JobRegistry m_jobRegistry;
@@ -114,6 +316,35 @@ private:
     std::optional<th::AssetRef> m_selectedRef;
     std::shared_ptr<CatalogSlot> m_catalogSlot;
     u64 m_catalogJob = 0;
+    std::shared_ptr<render::ModelScene> m_modelScene;
+    std::optional<AssetRef> m_modelRef;
+    std::optional<AssetRef> m_pendingAssetRef;
+    std::shared_ptr<ModelSlot> m_modelSlot;
+    u64 m_modelJob = 0;
+    std::shared_ptr<const OpenTexture> m_texture;
+    std::optional<AssetRef> m_textureRef;
+    std::shared_ptr<TextureSlot> m_textureSlot;
+    u64 m_textureJob = 0;
+    std::shared_ptr<MatchSlot> m_matchSlot;
+    u64 m_matchJob = 0;
+    std::vector<float> m_animationMatch;
+    std::shared_ptr<const OpenMaterial> m_material;
+    std::string m_materialChunk; // chunk of m_material, or the one being read
+    std::shared_ptr<MaterialSlot> m_materialSlot;
+    u64 m_materialJob = 0;
+    std::vector<TextureFrame> m_materialThumbnails;
+    std::shared_ptr<MaterialThumbnailSlot> m_materialThumbnailSlot;
+    u64 m_materialThumbnailJob = 0;
+    int m_selectedPart = -1;
+    int m_pendingPart = -1;
+    render::AnimationPlayer m_player;
+    std::string m_pendingAnimation;
+    std::mutex m_indexMutex;
+    std::shared_ptr<const project::Catalog> m_indexCatalog;
+    std::shared_ptr<const project::ChunkIndex> m_chunkIndex;
+    std::mutex m_animationIndexMutex;
+    std::shared_ptr<const project::Catalog> m_animationIndexCatalog;
+    std::shared_ptr<const project::AnimationIndex> m_animationIndex;
 };
 
 } // namespace th::app

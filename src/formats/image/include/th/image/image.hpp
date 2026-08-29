@@ -3,6 +3,7 @@
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,10 @@ struct Image
     u32 width = 0;
     u32 height = 0;
     bool cubeMap = false;
+    /// Colour the keyed interface class names as "nothing here", as it is
+    /// stored (RGB565); those texels come out of the loader transparent.
+    /// Empty for every other class.
+    std::optional<u32> colourKey;
     std::vector<MipLevel> levels; // faces() * mipCount() entries, face major
 
     [[nodiscard]] bool empty() const { return levels.empty(); }

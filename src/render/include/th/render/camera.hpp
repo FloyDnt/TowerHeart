@@ -15,6 +15,14 @@ public:
         Fly
     };
 
+    /// Axis-aligned framing directions, the numpad convention DCC tools use.
+    enum class Preset
+    {
+        Front, // camera on +Z, looking toward -Z
+        Side,  // camera on +X, looking toward -X
+        Top    // camera above, looking down
+    };
+
     [[nodiscard]] glm::mat4 view() const;
     [[nodiscard]] glm::mat4 projection(float aspect) const;
     [[nodiscard]] glm::vec3 position() const;
@@ -40,6 +48,13 @@ public:
     /// Frames a bounding box: target at the centre, distance from the radius.
     void frame(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
+    /// Frames a bounding box the way frame() does and points the camera along
+    /// one of the three axis presets instead of keeping the current orbit
+    /// angles. Top's pitch stops short of straight down (the same clamp orbit
+    /// dragging respects) so view()'s up vector never runs parallel to the
+    /// look direction.
+    void framePreset(Preset preset, const glm::vec3& boundsMin, const glm::vec3& boundsMax);
+
     void setFov(float degrees) { m_fovDegrees = degrees; }
     void setClip(float near, float far)
     {
@@ -54,6 +69,10 @@ public:
     void setAngles(float yaw, float pitch);
 
 private:
+    /// Target, distance and clip planes shared by frame() and framePreset();
+    /// the angles are the only thing that tells the two apart.
+    void frameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
+
     Mode m_mode = Mode::Orbit;
     glm::vec3 m_target{0.0f, 1.0f, 0.0f};
     float m_distance = 5.0f;

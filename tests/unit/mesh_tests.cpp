@@ -10,7 +10,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace th;
@@ -225,6 +227,7 @@ TEST_CASE("every mesh of the installation parses", "[geometry][game]")
     size_t vertices = 0;
     size_t triangles = 0;
     size_t boundVertices = 0; // meshes whose vertices all sit inside the box of element 14
+    std::map<std::pair<u32, u32>, size_t> boneColumns;
 
     const ContentRoot content(root);
     REQUIRE(content.valid());
@@ -258,6 +261,15 @@ TEST_CASE("every mesh of the installation parses", "[geometry][game]")
             withMatrices += mesh.inverseBind.empty() ? 0 : 1;
             withMaterial += mesh.materialChunk.empty() ? 0 : 1;
             boundVertices += holds(mesh.bounds, mesh.vertices) ? 1 : 0;
+            u32 idx = 0;
+            u32 wgt = 0;
+            for (const geometry::VertexAttribute& a : mesh.layout.attributes) {
+                idx += a.usage == geometry::AttributeUsage::BoneIndices ? 1 : 0;
+                wgt += a.usage == geometry::AttributeUsage::BoneWeights ? 1 : 0;
+            }
+            if (idx != 0 || wgt != 0) {
+                ++boneColumns[{idx, wgt}];
+            }
         }
     }
 
@@ -268,4 +280,9 @@ TEST_CASE("every mesh of the installation parses", "[geometry][game]")
     CHECK(withMatrices == 1394); // bone indices in the declaration and matrices always come together
     CHECK(withMaterial == 13700);
     CHECK(boundVertices == 26643); // 23 meshes carry a box that does not hold their own vertices
+    // the declaration writes one weight column fewer than it has bones, and the
+    // installation uses exactly two shapes; the renderer binds both
+    CHECK(boneColumns.size() == 2);
+    CHECK(boneColumns[{3, 2}] == 1332);
+    CHECK(boneColumns[{2, 1}] == 62);
 }

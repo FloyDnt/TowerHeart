@@ -6,12 +6,12 @@
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
-layout(location = 3) in uvec3 aBones;  // three bone bytes, indices into the palette
-layout(location = 4) in vec2 aWeights; // two weight bytes, normalised to byte / 255
+layout(location = 3) in uvec3 aBones;  // bone bytes, indices into the palette
+layout(location = 4) in vec2 aWeights; // weight bytes, normalised to byte / 255
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
-uniform int uSkinned;
+uniform int uInfluences; // bones blended per vertex: 0 (static), 2 or 3
 uniform vec2 uOutline; // clip space silhouette growth, zero on a plain draw
 
 // One entry per palette slot, inverseBind * world of the named bone. The
@@ -29,11 +29,16 @@ void main()
 {
     vec4 pos = vec4(aPosition, 1.0);
     vec3 nrm = aNormal;
-    if (uSkinned != 0) {
-        // the files store two weights; the third completes the sum to one, and
-        // a bone repeated across influences folds because matrices blend
-        float last = 1.0 - aWeights.x - aWeights.y;
-        mat4 skin = uBones[aBones.x] * aWeights.x + uBones[aBones.y] * aWeights.y + uBones[aBones.z] * last;
+    if (uInfluences != 0) {
+        // the last weight is not stored: it completes the sum to one. A bone
+        // repeated across influences folds, because the matrices blend
+        mat4 skin;
+        if (uInfluences == 3) {
+            skin = uBones[aBones.x] * aWeights.x + uBones[aBones.y] * aWeights.y +
+                   uBones[aBones.z] * (1.0 - aWeights.x - aWeights.y);
+        } else {
+            skin = uBones[aBones.x] * aWeights.x + uBones[aBones.y] * (1.0 - aWeights.x);
+        }
         pos = skin * pos;
         nrm = mat3(skin) * nrm;
     }

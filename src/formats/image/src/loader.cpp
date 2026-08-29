@@ -248,6 +248,9 @@ Status parsePicture(ByteSpan file, const container::AssetRecord& record, bool si
     // texel is opaque.
     const Entry* key = record.record.list.find(pictureField::kColourKey);
     const i32 colourKey = key ? container::readI32(file, *key) : -1;
+    if (key != nullptr) {
+        image.colourKey = static_cast<u32>(colourKey) & 0xffffu;
+    }
 
     mip.width = image.width;
     mip.height = image.height;

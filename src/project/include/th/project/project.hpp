@@ -47,6 +47,10 @@ struct ProjectFile
     /// per asset. Created by whoever writes the first thumbnail.
     [[nodiscard]] std::filesystem::path thumbnailCacheDir() const { return cacheDir / "thumbs"; }
 
+    /// Where the animation signature index of this project lives, next to the
+    /// catalog cache. Created by whoever writes the index.
+    [[nodiscard]] std::filesystem::path animationIndexCacheFile() const { return cacheDir / "animations.bin"; }
+
 private:
     /// Document as last loaded (or empty for a freshly created project), so
     /// save() keeps keys this version does not know about at the root and

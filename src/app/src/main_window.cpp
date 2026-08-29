@@ -6,9 +6,12 @@
 #include "panels/content_tree.hpp"
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
+#include "panels/timeline_panel.hpp"
+#include "texture_document.hpp"
 #include "viewport_widget.hpp"
 
 #include <th/core/log.hpp>
+#include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 
 #include <QAction>
@@ -31,6 +34,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -45,8 +49,14 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
-    m_viewport = new ViewportWidget;
-    setCentralWidget(m_viewport);
+    // one document at a time in the centre, picked by the kind that was
+    // opened; tabs are a shell question, not a viewer one
+    m_centre = new QStackedWidget;
+    m_viewport = new ViewportWidget(m_context);
+    m_texture = new TextureDocument(m_context);
+    m_centre->addWidget(m_viewport);
+    m_centre->addWidget(m_texture);
+    setCentralWidget(m_centre);
 
     buildMenus();
     buildDocks();
@@ -87,6 +97,52 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(m_viewport, &ViewportWidget::statsChanged, this, [this](unsigned drawCalls, unsigned triangles) {
         m_stats->setText(QStringLiteral("%1 draw calls, %2 triangles").arg(drawCalls).arg(triangles));
     });
+    connect(&m_context, &AppContext::modelOpened, this, [this](const QString& name) {
+        const std::shared_ptr<render::ModelScene>& model = m_context.modelScene();
+        m_centre->setCurrentWidget(m_viewport);
+        m_viewport->setModel(model);
+        const auto counted = [](size_t count, const QString& noun) {
+            return QStringLiteral("%1 %2%3").arg(count).arg(noun, count == 1 ? QString() : QStringLiteral("s"));
+        };
+        m_status->setText(QStringLiteral("%1 - %2 of %3, %4 triangles, %5")
+                              .arg(name)
+                              .arg(model->drawableParts())
+                              .arg(counted(model->parts.size(), QStringLiteral("part")),
+                                   QString::fromStdString(str::groupDigits(model->triangleCount())),
+                                   counted(model->textureCount(), QStringLiteral("texture"))));
+        applyPendingCameraView();
+    });
+    connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
+    connect(&m_context, &AppContext::modelFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("model", "{}", message.toStdString());
+    });
+    connect(&m_context, &AppContext::textureOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_texture);
+        const std::shared_ptr<const AppContext::OpenTexture>& picture = m_context.texture();
+        if (!picture) {
+            return;
+        }
+        const image::Image& image = picture->image;
+        m_status->setText(QStringLiteral("%1 - %2 x %3, %4, %5 mips, %6 face%7")
+                              .arg(name)
+                              .arg(image.width)
+                              .arg(image.height)
+                              .arg(QString::fromLatin1(image::sourceFormatName(image.source)))
+                              .arg(image.mipCount())
+                              .arg(image.faces())
+                              .arg(image.faces() == 1 ? QString() : QStringLiteral("s")));
+    });
+    connect(&m_context, &AppContext::textureClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::textureFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("texture", "{}", message.toStdString());
+    });
+    connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
+            [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
+    connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
+    connect(m_viewport, &ViewportWidget::picked, this,
+            [this](unsigned id) { m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1); });
 
     m_defaultState = saveState();
     restoreLayout();
@@ -97,6 +153,56 @@ MainWindow::~MainWindow() = default;
 void MainWindow::openProject(const project::ProjectFile& project)
 {
     m_context.openProject(project);
+}
+
+void MainWindow::applyOverlays(const QString& names)
+{
+    for (const QString& raw : names.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QString name = raw.trimmed().toLower();
+        if (name == QLatin1String("skeleton")) {
+            m_skeletonCurrent->setChecked(true);
+        } else if (name == QLatin1String("rest")) {
+            m_skeletonRest->setChecked(true);
+        } else if (name == QLatin1String("no-skeleton")) {
+            m_skeletonOff->setChecked(true);
+        } else if (name == QLatin1String("bounds")) {
+            m_bounds->setChecked(true);
+        } else if (name == QLatin1String("grid")) {
+            m_grid->setChecked(true);
+        } else if (name == QLatin1String("no-grid")) {
+            m_grid->setChecked(false);
+        } else {
+            log::warning("app", "unknown overlay: {}", name.toStdString());
+        }
+    }
+}
+
+void MainWindow::applyTextureView(const QString& settings)
+{
+    m_texture->applyView(settings);
+}
+
+void MainWindow::applyCameraView(const QString& name)
+{
+    m_pendingCameraView = name;
+}
+
+void MainWindow::applyPendingCameraView()
+{
+    if (m_pendingCameraView.isEmpty()) {
+        return;
+    }
+    const QString name = m_pendingCameraView.trimmed().toLower();
+    m_pendingCameraView.clear();
+    if (name == QLatin1String("front")) {
+        m_viewport->applyCameraPreset(render::Camera::Preset::Front);
+    } else if (name == QLatin1String("side")) {
+        m_viewport->applyCameraPreset(render::Camera::Preset::Side);
+    } else if (name == QLatin1String("top")) {
+        m_viewport->applyCameraPreset(render::Camera::Preset::Top);
+    } else {
+        log::warning("app", "unknown camera view: {}", name.toStdString());
+    }
 }
 
 void MainWindow::buildMenus()
@@ -116,14 +222,60 @@ void MainWindow::buildMenus()
     QMenu* view = menuBar()->addMenu(QStringLiteral("&View"));
     QAction* frame = view->addAction(QStringLiteral("&Frame scene"));
     frame->setShortcut(QKeySequence(Qt::Key_F));
+    // scoped to the viewport (and not the window at large), like the preset
+    // shortcuts below: a digit or an F typed into a search box or a timeline
+    // field must not be read as a camera command
+    frame->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_viewport->addAction(frame);
     connect(frame, &QAction::triggered, this, [this]() { m_viewport->frameScene(); });
+
+    QMenu* cameraMenu = view->addMenu(QStringLiteral("&Camera"));
+    const auto addCameraPreset = [this, cameraMenu](const QString& label, Qt::Key key, render::Camera::Preset preset) {
+        QAction* action = cameraMenu->addAction(label);
+        action->setShortcut(QKeySequence(key));
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        m_viewport->addAction(action);
+        connect(action, &QAction::triggered, this, [this, preset]() { m_viewport->applyCameraPreset(preset); });
+    };
+    // the numpad convention DCC tools use: 1 front, 3 side, 7 top
+    addCameraPreset(QStringLiteral("&Front"), Qt::Key_1, render::Camera::Preset::Front);
+    addCameraPreset(QStringLiteral("&Side"), Qt::Key_3, render::Camera::Preset::Side);
+    addCameraPreset(QStringLiteral("&Top"), Qt::Key_7, render::Camera::Preset::Top);
+
+    view->addSection(QStringLiteral("Overlays"));
+    QMenu* skeletonMenu = view->addMenu(QStringLiteral("S&keleton"));
+    auto* skeletonGroup = new QActionGroup(this);
+    const auto addSkeletonMode = [this, skeletonMenu, skeletonGroup](const QString& label,
+                                                                     ViewportWidget::SkeletonOverlay mode) {
+        QAction* action = skeletonMenu->addAction(label);
+        action->setCheckable(true);
+        action->setChecked(mode == m_viewport->skeletonOverlay());
+        skeletonGroup->addAction(action);
+        connect(action, &QAction::toggled, this, [this, mode](bool on) {
+            if (on) {
+                m_viewport->setSkeletonOverlay(mode);
+            }
+        });
+        return action;
+    };
+    m_skeletonOff = addSkeletonMode(QStringLiteral("&Off"), ViewportWidget::SkeletonOverlay::Off);
+    m_skeletonRest = addSkeletonMode(QStringLiteral("&Rest pose"), ViewportWidget::SkeletonOverlay::Rest);
+    m_skeletonCurrent = addSkeletonMode(QStringLiteral("&Current pose"), ViewportWidget::SkeletonOverlay::Current);
+
+    m_bounds = view->addAction(QStringLiteral("&Bounds"));
+    m_bounds->setCheckable(true);
+    m_bounds->setToolTip(QStringLiteral("The oriented box the model record carries"));
+    connect(m_bounds, &QAction::toggled, this, [this](bool on) { m_viewport->setBoundsOverlay(on); });
+
     QAction* grid = view->addAction(QStringLiteral("Show &grid"));
     grid->setCheckable(true);
     grid->setChecked(true);
+    grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
     connect(grid, &QAction::toggled, this, [this](bool on) {
         m_viewport->scene().showGrid = on;
         m_viewport->update();
     });
+    m_grid = grid;
 
     view->addSeparator();
     QAction* wireframe = view->addAction(QStringLiteral("&Wireframe"));
@@ -235,6 +387,7 @@ void MainWindow::buildDocks()
     m_inspector = new Inspector(m_context);
     m_console = new ConsolePanel;
     m_jobs = new JobsPanel(m_context);
+    m_timeline = new TimelinePanel(m_context);
 
     QDockWidget* content =
         makeDock(QStringLiteral("Content"), QStringLiteral("dockContent"), m_contentTree, Qt::LeftDockWidgetArea);
@@ -245,14 +398,20 @@ void MainWindow::buildDocks()
     QDockWidget* inspector =
         makeDock(QStringLiteral("Inspector"), QStringLiteral("dockInspector"), m_inspector, Qt::RightDockWidgetArea);
     QDockWidget* jobs = makeDock(QStringLiteral("Jobs"), QStringLiteral("dockJobs"), m_jobs, Qt::LeftDockWidgetArea);
+    QDockWidget* timeline =
+        makeDock(QStringLiteral("Timeline"), QStringLiteral("dockTimeline"), m_timeline, Qt::RightDockWidgetArea);
     tabifyDockWidget(assets, console);
     assets->raise();
     splitDockWidget(content, jobs, Qt::Vertical);
+    // under the Inspector: both belong to the open model and stay side by side
+    splitDockWidget(inspector, timeline, Qt::Vertical);
     resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
     resizeDocks({content, jobs}, {560, 200}, Qt::Vertical);
+    resizeDocks({inspector, timeline}, {480, 280}, Qt::Vertical);
     resizeDocks({assets}, {260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
+    connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
 }
 
 void MainWindow::buildStatusBar()

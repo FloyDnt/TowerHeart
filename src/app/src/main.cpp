@@ -3,6 +3,7 @@
 #include "main_window.hpp"
 #include "theme.hpp"
 
+#include <th/core/asset.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/version.hpp>
@@ -48,13 +49,61 @@ int main(int argc, char** argv)
     th::log::info("app", "{} {} started", th::kProductName, th::kVersionString);
     th::log::info("app", "user data directory: {}", th::file::toUtf8(th::file::userDataDir()));
 
-    // TowerHeart.exe <project.thproj> skips the launcher
+    // TowerHeart.exe <project.thproj> skips the launcher; --open "<file>|<chunk>"
+    // opens the document that fits that asset as soon as the catalog can resolve
+    // the key, --play "<name>" starts one of its animations as soon as it is
+    // open, --part N highlights one part of it (the Material section of the
+    // inspector follows that highlight), --overlays "skeleton,bounds" switches
+    // viewer overlays on beforehand, --texture "channel=a,face=3" says how the
+    // picture is to be shown and --view front|side|top points the camera at a
+    // preset once the model of --open finishes loading (a stand-in for the
+    // addressed keyboard input the GUI automation rules keep off the owner's
+    // desktop)
     const QStringList arguments = QCoreApplication::arguments();
+    QString openKey;
+    QString playName;
+    QString overlays;
+    QString textureView;
+    QString cameraView;
+    int part = -1;
+    for (int i = 1; i + 1 < arguments.size(); ++i) {
+        if (arguments.at(i) == QStringLiteral("--open")) {
+            openKey = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--play")) {
+            playName = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--part")) {
+            part = arguments.at(i + 1).toInt();
+        } else if (arguments.at(i) == QStringLiteral("--overlays")) {
+            overlays = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--texture")) {
+            textureView = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--view")) {
+            cameraView = arguments.at(i + 1);
+        }
+    }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
         th::Result<th::project::ProjectFile> project =
             th::project::ProjectFile::load(std::filesystem::path(arguments.at(1).toStdWString()));
         if (project) {
             openMainWindow(*project);
+            if (!overlays.isEmpty()) {
+                mainWindow->applyOverlays(overlays);
+            }
+            if (!textureView.isEmpty()) {
+                mainWindow->applyTextureView(textureView);
+            }
+            if (!cameraView.isEmpty()) {
+                mainWindow->applyCameraView(cameraView);
+            }
+            if (!openKey.isEmpty()) {
+                if (!playName.isEmpty()) {
+                    context.playAnimationWhenOpened(playName);
+                }
+                if (part >= 0) {
+                    context.selectPartWhenOpened(part);
+                }
+                context.openAssetWhenReady(th::AssetRef::fromString(openKey.toStdString()));
+            }
             return app.exec();
         }
         th::log::error("app", "{}", project.error().message);

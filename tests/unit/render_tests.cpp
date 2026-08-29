@@ -12,7 +12,9 @@
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
+#include <th/render/model_scene.hpp>
 #include <th/render/offscreen.hpp>
+#include <th/render/playback.hpp>
 #include <th/render/renderer.hpp>
 #include <th/render/thumbnail.hpp>
 
@@ -20,7 +22,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -34,6 +38,7 @@
 #include <vector>
 
 using namespace th;
+using Catch::Approx;
 
 namespace {
 
@@ -446,34 +451,57 @@ geometry::Vertex skinnedCorner(f32 x, f32 y, f32 u, f32 v, u8 b0, u8 b1, u8 b2, 
     return out;
 }
 
-/// Unit quad with the skinned declaration of the files: position, normal, uv,
-/// three bone bytes and two weight bytes (the real records append a tangent).
-/// The corners cover the stored weight pairs 255/0 and 128/127, a completed
-/// third weight and a bone repeated across influences.
-geometry::Mesh skinnedQuad(float half)
+/// The same corner for a declaration of two influences: one stored weight, the
+/// second completing the sum to one and no third bone at all.
+geometry::Vertex skinnedCorner2(f32 x, f32 y, f32 u, f32 v, u8 b0, u8 b1, u8 w0)
+{
+    geometry::Vertex out = skinnedCorner(x, y, u, v, b0, b1, 0, w0, 0);
+    out.boneWeight[1] = 1.0f - out.boneWeight[0];
+    out.boneWeight[2] = 0.0f;
+    return out;
+}
+
+/// Unit quad with a skinned declaration of the files: position, normal, uv and
+/// the bone columns, the real records appending a tangent. `influences` picks
+/// the shape: three index and two weight bytes, which 1332 skinned meshes of
+/// the installation carry, or the two and one of the other 62. The corners
+/// cover the stored weight pairs 255/0 and 128/127, a completed last weight
+/// and a bone repeated across influences.
+geometry::Mesh skinnedQuad(float half, u32 influences = 3)
 {
     geometry::Mesh mesh;
     mesh.name = "skinned quad";
     mesh.skinned = true;
-    mesh.layout.stride = 37;
+    mesh.layout.stride = 32 + 2 * influences - 1;
     mesh.layout.attributes = {
         {0, 0, geometry::AttributeUsage::Position, 2, 0, 12},
         {0, 0, geometry::AttributeUsage::Normal, 2, 12, 12},
         {0, 0, geometry::AttributeUsage::TexCoord, 1, 24, 8},
-        {0, 1, geometry::AttributeUsage::BoneIndices, 4, 32, 1},
-        {1, 1, geometry::AttributeUsage::BoneIndices, 4, 33, 1},
-        {2, 1, geometry::AttributeUsage::BoneIndices, 4, 34, 1},
-        {0, 1, geometry::AttributeUsage::BoneWeights, 7, 35, 1},
-        {1, 1, geometry::AttributeUsage::BoneWeights, 7, 36, 1},
     };
+    for (u32 i = 0; i < influences; ++i) {
+        mesh.layout.attributes.push_back({static_cast<u8>(i), 1, geometry::AttributeUsage::BoneIndices, 4, 32 + i, 1});
+    }
+    for (u32 i = 0; i + 1 < influences; ++i) {
+        mesh.layout.attributes.push_back(
+            {static_cast<u8>(i), 1, geometry::AttributeUsage::BoneWeights, 7, 32 + influences + i, 1});
+    }
     mesh.skinIds = {0, 1};
     mesh.inverseBind = {Mat4{}, Mat4{}};
-    mesh.vertices = {
-        skinnedCorner(-half, -half, 0, 1, 0, 0, 0, 255, 0), // whole weight on the still bone
-        skinnedCorner(-half, half, 0, 0, 0, 1, 0, 128, 127),
-        skinnedCorner(half, half, 1, 0, 0, 0, 1, 100, 100), // the still bone twice, 55 completed on the turned one
-        skinnedCorner(half, -half, 1, 1, 1, 0, 0, 255, 0),  // whole weight on the turned bone
-    };
+    if (influences == 3) {
+        mesh.vertices = {
+            skinnedCorner(-half, -half, 0, 1, 0, 0, 0, 255, 0), // whole weight on the still bone
+            skinnedCorner(-half, half, 0, 0, 0, 1, 0, 128, 127),
+            skinnedCorner(half, half, 1, 0, 0, 0, 1, 100, 100), // the still bone twice, 55 left to the turned one
+            skinnedCorner(half, -half, 1, 1, 1, 0, 0, 255, 0),  // whole weight on the turned bone
+        };
+    } else {
+        mesh.vertices = {
+            skinnedCorner2(-half, -half, 0, 1, 0, 1, 255), // whole weight on the still bone
+            skinnedCorner2(-half, half, 0, 0, 0, 1, 128),
+            skinnedCorner2(half, half, 1, 0, 1, 1, 100),  // the turned bone twice, the weights fold
+            skinnedCorner2(half, -half, 1, 1, 1, 0, 255), // whole weight on the turned bone
+        };
+    }
     mesh.indices = {0, 1, 2, 0, 2, 3};
     return mesh;
 }
@@ -550,9 +578,12 @@ TEST_CASE("GPU skinning matches the CPU reference on a synthetic quad", "[render
     }
     REQUIRE(gl.context().makeCurrent());
 
+    // both declaration shapes of the installation, three influences and two
+    const u32 influences = GENERATE(3u, 2u);
+    INFO("bone influences per vertex: " << influences);
     const geometry::Skeleton skeleton = twoBoneSkeleton();
     const std::vector<Mat4> worlds = geometry::poseSkeleton(skeleton, geometry::Animation{}, {}, 0);
-    const geometry::Mesh quad = skinnedQuad(1.0f);
+    const geometry::Mesh quad = skinnedQuad(1.0f, influences);
 
     auto texture = std::make_shared<render::GpuTexture>();
     REQUIRE(texture->upload(quadrantTexture(), true));
@@ -576,6 +607,7 @@ TEST_CASE("GPU skinning matches the CPU reference on a synthetic quad", "[render
     gpuItem.mesh = std::make_shared<render::GpuMesh>();
     REQUIRE(gpuItem.mesh->upload(quad));
     CHECK(gpuItem.mesh->skinned());
+    CHECK(gpuItem.mesh->influences() == influences);
     gpuItem.material.diffuse = texture;
     gpuItem.material.unlit = true;
     gpuItem.material.doubleSided = false;
@@ -629,6 +661,20 @@ TEST_CASE("GpuMesh refuses what the skin shader cannot hold", "[render][gl]")
     const Status apart = gpu.upload(torn);
     REQUIRE_FALSE(apart);
     CHECK(apart.error().message.find("consecutive") != std::string::npos);
+
+    // the weight columns are one fewer than the bones, always: the last weight
+    // is the one the format leaves out
+    geometry::Mesh unbalanced = skinnedQuad(1.0f);
+    unbalanced.layout.attributes.pop_back();
+    const Status columns = gpu.upload(unbalanced);
+    REQUIRE_FALSE(columns);
+    CHECK(columns.error().message.find("bone columns") != std::string::npos);
+
+    // bone columns without weights are the same mismatch seen from the other side
+    geometry::Mesh weightless = skinnedQuad(1.0f);
+    weightless.layout.attributes.pop_back();
+    weightless.layout.attributes.pop_back();
+    CHECK_FALSE(gpu.upload(weightless));
 }
 
 // ------------------------------------------------------ picking and selection
@@ -1117,6 +1163,140 @@ TEST_CASE("renderResolved fills the destination again after a change of size", "
     const bool identical =
         second.size() == again.size() && std::memcmp(second.data(), again.data(), second.size()) == 0;
     CHECK(identical);
+}
+
+namespace {
+
+/// A world matrix that carries a translation alone, the row layout the files
+/// and poseSkeleton use.
+Mat4 jointAt(const glm::vec3& position)
+{
+    Mat4 matrix;
+    matrix.at(3, 0) = position.x;
+    matrix.at(3, 1) = position.y;
+    matrix.at(3, 2) = position.z;
+    return matrix;
+}
+
+} // namespace
+
+TEST_CASE("the grid step follows the size of the model", "[render]")
+{
+    // the coarsest of the three that still lays four cells across the model
+    CHECK(render::gridStep(40.0f) == 1.0f);
+    CHECK(render::gridStep(4.0f) == 1.0f);
+    CHECK(render::gridStep(3.9f) == 0.5f);
+    CHECK(render::gridStep(2.0f) == 0.5f);
+    CHECK(render::gridStep(1.9f) == 0.1f);
+    CHECK(render::gridStep(0.2f) == 0.1f);
+    // a model with no size keeps the grid an empty viewport draws
+    CHECK(render::gridStep(0.0f) == 1.0f);
+    CHECK(render::gridStep(-1.0f) == 1.0f);
+
+    // the step also sets the extent, so the grid keeps its line count and a
+    // tenth of a unit never turns into a filled plane
+    for (const float span : {40.0f, 3.0f, 0.5f}) {
+        const float step = render::gridStep(span);
+        const render::LineBatch grid =
+            render::makeGrid(step * render::kGridCellsPerSide, step, glm::vec4(0.5f), glm::vec4(1.0f));
+        INFO("span " << span << ", step " << step);
+        CHECK(grid.points.size() == 84); // 21 lines each way, two points each
+        CHECK(grid.colors.size() == grid.points.size());
+    }
+}
+
+TEST_CASE("the joint nearest the cursor is the one a name is read off", "[render]")
+{
+    constexpr u32 kSize = 512;
+    const glm::vec2 viewport(static_cast<float>(kSize), static_cast<float>(kSize));
+    render::Camera camera;
+    camera.frame(glm::vec3(-1.0f, 0.0f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+    const glm::mat4 viewProj = camera.projection(1.0f) * camera.view();
+
+    const glm::vec3 stack[] = {glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 2.0f, 0.0f)};
+    std::vector<Mat4> worlds;
+    for (const glm::vec3& position : stack) {
+        worlds.push_back(jointAt(position));
+    }
+
+    CHECK(render::nearestJoint({}, viewProj, glm::vec2(0.0f), viewport, 8.0f) == -1);
+    for (size_t i = 0; i < worlds.size(); ++i) {
+        const glm::ivec2 screen = projectToScreen(viewProj, stack[i], kSize, kSize);
+        const glm::vec2 point(static_cast<float>(screen.x), static_cast<float>(screen.y));
+        INFO("joint " << i << " at " << screen.x << ", " << screen.y);
+        CHECK(render::nearestJoint(worlds, viewProj, point, viewport, 8.0f) == static_cast<int>(i));
+        // a few pixels beside it is still that joint, thirty is none at all
+        CHECK(render::nearestJoint(worlds, viewProj, point + glm::vec2(3.0f, 0.0f), viewport, 8.0f) ==
+              static_cast<int>(i));
+        CHECK(render::nearestJoint(worlds, viewProj, point + glm::vec2(30.0f, 0.0f), viewport, 8.0f) == -1);
+    }
+
+    // two joints on the same spot: the lower bone wins, so the tip does not
+    // flicker between them while the cursor stands still
+    const std::vector<Mat4> doubled = {worlds[1], worlds[1]};
+    const glm::ivec2 middle = projectToScreen(viewProj, stack[1], kSize, kSize);
+    CHECK(render::nearestJoint(doubled, viewProj, glm::vec2(static_cast<float>(middle.x), static_cast<float>(middle.y)),
+                               viewport, 8.0f) == 0);
+
+    // a joint behind the camera projects onto the frame with a negative w and
+    // is left out however near the cursor its mirror image lands
+    const std::vector<Mat4> behind = {jointAt(camera.position() - camera.forward() * 5.0f)};
+    for (int x = 0; x < static_cast<int>(kSize); x += 64) {
+        CHECK(render::nearestJoint(behind, viewProj, glm::vec2(static_cast<float>(x), viewport.y * 0.5f), viewport,
+                                   1000.0f) == -1);
+    }
+}
+
+TEST_CASE("camera presets frame a box along an axis", "[render]")
+{
+    const glm::vec3 lo(-1.0f, 0.0f, -1.0f);
+    const glm::vec3 hi(1.0f, 2.0f, 1.0f);
+    const glm::vec3 centre = (lo + hi) * 0.5f;
+
+    render::Camera reference;
+    reference.frame(lo, hi); // distance/target/clip planes alone, angles untouched
+    const float distance = reference.distance();
+    REQUIRE(distance > 0.0f);
+
+    render::Camera front;
+    front.framePreset(render::Camera::Preset::Front, lo, hi);
+    CHECK(front.target() == centre);
+    CHECK(front.distance() == distance);
+    CHECK(front.position().x == Approx(centre.x).margin(1e-5));
+    CHECK(front.position().y == Approx(centre.y).margin(1e-5));
+    CHECK(front.position().z == Approx(centre.z + distance));
+    CHECK(front.forward().x == Approx(0.0f).margin(1e-5));
+    CHECK(front.forward().y == Approx(0.0f).margin(1e-5));
+    CHECK(front.forward().z == Approx(-1.0f));
+
+    render::Camera side;
+    side.framePreset(render::Camera::Preset::Side, lo, hi);
+    CHECK(side.position().x == Approx(centre.x + distance));
+    CHECK(side.position().y == Approx(centre.y).margin(1e-4));
+    CHECK(side.position().z == Approx(centre.z).margin(1e-4));
+    CHECK(side.forward().x == Approx(-1.0f));
+    CHECK(side.forward().y == Approx(0.0f).margin(1e-5));
+    CHECK(side.forward().z == Approx(0.0f).margin(1e-4));
+
+    render::Camera top;
+    top.framePreset(render::Camera::Preset::Top, lo, hi);
+    CHECK(top.position().x == Approx(centre.x).margin(1e-4));
+    CHECK(top.position().y > centre.y + distance * 0.99f); // sits almost straight above
+    CHECK(top.forward().y < -0.99f);                       // and looks almost straight down
+    // the pitch stops short of vertical (the same clamp orbit dragging keeps),
+    // so the look direction never runs parallel to the up vector view() hands
+    // glm::lookAt; a degenerate cross product there would read back as NaN
+    const glm::mat4 topView = top.view();
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            CHECK(std::isfinite(topView[column][row]));
+        }
+    }
+
+    // orbiting after a preset moves the angles it set, same as after frame()
+    render::Camera dragged = top;
+    dragged.orbit(0.2f, 0.0f);
+    CHECK(dragged.yaw() != Approx(top.yaw()));
 }
 
 namespace {
@@ -1829,4 +2009,301 @@ TEST_CASE("a thumbnail draws a mesh that lives in another pack", "[render][gl][g
     const size_t covered = opaquePixels(*pixels);
     INFO("covered pixels: " << covered << " of " << total);
     CHECK(covered > total / 40);
+}
+
+TEST_CASE("five models of the game reach the screen through the shared builder", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const ContentRoot content(root);
+    REQUIRE(content.valid());
+    const Result<project::Catalog> catalog = project::Catalog::build(content);
+    REQUIRE(catalog);
+    const project::ChunkIndex index = project::ChunkIndex::build(*catalog);
+    project::PackCache packs;
+    const project::InstallationPacks source(index, packs);
+
+    // the chunks are looked up in the catalog rather than written down here: a
+    // model is addressed by the pack that holds it and the name of its record
+    struct Wanted
+    {
+        const char* pack;
+        const char* name;
+    };
+    const Wanted wanted[] = {
+        {"Character Beetle.prp", "Green_Beetle"},
+        {"Character Minion Master.prp", "Minion master"},
+        {"Character Peasant.prp", "PeasantA"},
+        {"Character Sheep.prp", "Sheep"},
+        {"Structures Ancient Ruins.prp", "LargeStatue_01"},
+    };
+
+    constexpr u32 kSize = 256;
+    const size_t total = static_cast<size_t>(kSize) * kSize;
+    for (const Wanted& want : wanted) {
+        INFO("model " << want.name << " of " << want.pack);
+        const project::AssetEntry* entry = nullptr;
+        for (const project::AssetEntry* candidate : catalog->byKind(AssetKind::Model)) {
+            if (candidate->name == want.name && file::toUtf8(candidate->file.filename()) == want.pack) {
+                entry = candidate;
+                break;
+            }
+        }
+        REQUIRE(entry != nullptr);
+
+        const Result<std::shared_ptr<const container::Pack>> pack = packs.open(entry->file);
+        REQUIRE(pack);
+        Result<render::ModelScene> built = render::loadModelScene(**pack, entry->chunk, &source);
+        REQUIRE(built);
+
+        render::Scene scene;
+        scene.showGrid = false;
+        scene.background = glm::vec4(0.12f, 0.13f, 0.16f, 1.0f); // the clear colour of the viewport
+        const Status uploaded = render::uploadModelScene(*built, scene);
+        std::string notes;
+        for (const render::ModelPart& part : built->parts) {
+            if (!part.note.empty()) {
+                notes += part.name + ": " + part.note + "; ";
+            }
+        }
+        INFO("parts left out: " << notes);
+        REQUIRE(uploaded);
+        REQUIRE(scene.items.size() == built->drawableParts());
+        CHECK(built->triangleCount() > 0);
+        INFO("parts " << built->drawableParts() << " of " << built->parts.size() << ", vertices "
+                      << built->vertexCount() << ", triangles " << built->triangleCount() << ", textures "
+                      << built->textureCount());
+
+        // every part knows the item it became, the pick id names it back, and a
+        // part that is not drawn says why instead of failing the load
+        for (size_t i = 0; i < built->parts.size(); ++i) {
+            const render::ModelPart& part = built->parts[i];
+            if (!part.drawable) {
+                CHECK(part.item == -1);
+                CHECK_FALSE(part.note.empty());
+                continue;
+            }
+            REQUIRE(part.item >= 0);
+            REQUIRE(static_cast<size_t>(part.item) < scene.items.size());
+            CHECK(scene.items[static_cast<size_t>(part.item)].pickId == static_cast<u32>(i + 1));
+        }
+
+        // the floor the viewer puts under this model: the step is the coarsest
+        // that still lays kGridCellsAcrossModel cells across it
+        const glm::vec3 span = built->boundsMax - built->boundsMin;
+        const float longest = std::max({span.x, span.y, span.z});
+        const float step = render::gridStep(longest);
+        INFO("box " << span.x << " x " << span.y << " x " << span.z << ", grid step " << step);
+        CHECK(longest / step >= render::kGridCellsAcrossModel);
+
+        render::Camera camera;
+        camera.frame(built->boundsMin, built->boundsMax);
+        const Result<Bytes> pixels = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+        REQUIRE(pixels);
+        REQUIRE(pixels->size() == total * 4);
+
+        const u8 clear[3] = {static_cast<u8>(scene.background.r * 255.0f + 0.5f),
+                             static_cast<u8>(scene.background.g * 255.0f + 0.5f),
+                             static_cast<u8>(scene.background.b * 255.0f + 0.5f)};
+        size_t covered = 0;
+        for (size_t i = 0; i < pixels->size(); i += 4) {
+            const int d0 = std::abs(static_cast<int>((*pixels)[i]) - clear[0]);
+            const int d1 = std::abs(static_cast<int>((*pixels)[i + 1]) - clear[1]);
+            const int d2 = std::abs(static_cast<int>((*pixels)[i + 2]) - clear[2]);
+            covered += (d0 + d1 + d2 > 6) ? 1 : 0;
+        }
+        INFO("covered pixels: " << covered << " of " << total);
+        CHECK(covered > total / 20); // a framed model fills a good part of the frame
+        CHECK(covered < total * 19 / 20);
+
+        std::string file = std::string("model_") + want.name + ".tga";
+        std::replace(file.begin(), file.end(), ' ', '_');
+        CHECK(writeTga(renderDumpDir() / file, kSize, kSize, *pixels));
+    }
+}
+
+TEST_CASE("the Beetle plays its Run clip through the shared builder", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    const ContentRoot content(root);
+    REQUIRE(content.valid());
+    const Result<project::Catalog> catalog = project::Catalog::build(content);
+    REQUIRE(catalog);
+    const project::ChunkIndex index = project::ChunkIndex::build(*catalog);
+    project::PackCache packs;
+    const project::InstallationPacks source(index, packs);
+
+    const project::AssetEntry* entry = nullptr;
+    for (const project::AssetEntry* candidate : catalog->byKind(AssetKind::Model)) {
+        if (candidate->name == "Green_Beetle" && file::toUtf8(candidate->file.filename()) == "Character Beetle.prp") {
+            entry = candidate;
+            break;
+        }
+    }
+    REQUIRE(entry != nullptr);
+    const Result<std::shared_ptr<const container::Pack>> pack = packs.open(entry->file);
+    REQUIRE(pack);
+    Result<render::ModelScene> loaded = render::loadModelScene(**pack, entry->chunk, &source);
+    REQUIRE(loaded);
+    auto built = std::make_shared<render::ModelScene>(std::move(*loaded));
+
+    render::Scene scene;
+    scene.showGrid = false;
+    REQUIRE(render::uploadModelScene(*built, scene));
+
+    // the clips reach the panel through the scene the viewport already holds
+    REQUIRE_FALSE(built->animations.empty());
+    render::AnimationPlayer player;
+    player.setModel(built);
+    const int runIndex = player.findClip("Run");
+    REQUIRE(runIndex >= 0);
+    player.selectClip(runIndex);
+    const geometry::Animation* run = player.current();
+    REQUIRE(run != nullptr);
+    INFO("Run: " << player.frameCount() << " frames at " << player.fps() << " fps, " << player.boundTracks() << " of "
+                 << player.trackCount() << " tracks on bones");
+    // the record stores 15.0001, not a round 15
+    CHECK(std::abs(player.fps() - 15.0f) < 0.001f);
+    CHECK(player.frameCount() > 1);
+    CHECK(player.boundTracks() > 0);
+
+    render::Camera camera;
+    camera.frame(built->boundsMin, built->boundsMax);
+    constexpr u32 kSize = 512;
+    const size_t total = static_cast<size_t>(kSize) * kSize;
+
+    // what the viewport does on every frame: the palettes of the pose go onto
+    // the items that were uploaded from the same parts
+    const auto applyPose = [&]() {
+        for (size_t i = 0; i < built->parts.size(); ++i) {
+            const render::ModelPart& part = built->parts[i];
+            const std::vector<glm::mat4>& palette = player.palette(i);
+            if (part.item >= 0 && !palette.empty()) {
+                scene.items[static_cast<size_t>(part.item)].skinMatrices = palette;
+            }
+        }
+    };
+    const auto renderScene = [&](const render::Scene& drawn) {
+        Result<Bytes> pixels = gl.renderer().renderToImage(drawn, camera, kSize, kSize, 0);
+        REQUIRE(pixels);
+        REQUIRE(pixels->size() == total * 4);
+        return std::move(*pixels);
+    };
+
+    player.seek(0);
+    CHECK(player.frame() == 0);
+    applyPose();
+    const Bytes first = renderScene(scene);
+
+    // the time the golden reference of the CPU skinning was taken at, frame 5
+    // of the clip on its own rate
+    player.seek(333333);
+    CHECK(player.timeUs() == 333333);
+    CHECK(player.frame() == 5);
+    applyPose();
+    const Bytes fifth = renderScene(scene);
+
+    CHECK(writeTga(renderDumpDir() / "beetle_run_frame0.tga", kSize, kSize, first));
+    CHECK(writeTga(renderDumpDir() / "beetle_run_frame5.tga", kSize, kSize, fifth));
+
+    const size_t covered = nonBackground(fifth, scene.background);
+    INFO("covered pixels: " << covered << " of " << total);
+    CHECK(covered > total / 50);
+
+    const FrameDiff moved = compareFrames(first, fifth, 6);
+    INFO("frame 0 against frame 5: " << moved.over << " differing pixels of " << moved.total);
+    CHECK(moved.over > moved.total / 100);
+
+    // the overlays of the viewer over the same frame: the skeleton in the pose
+    // the player holds and the oriented box of the record, both line batches
+    // beside the items rather than items of their own
+    const geometry::Skeleton* posedSkeleton = built->skeleton();
+    REQUIRE(posedSkeleton != nullptr);
+    REQUIRE_FALSE(player.worlds().empty());
+    const glm::vec3 modelSpan = built->boundsMax - built->boundsMin;
+    const float longest = std::max({modelSpan.x, modelSpan.y, modelSpan.z});
+    INFO("model box " << modelSpan.x << " x " << modelSpan.y << " x " << modelSpan.z << ", grid step "
+                      << render::gridStep(longest));
+    render::Scene overlaid = scene;
+    overlaid.lines.push_back(render::makeSkeleton(*posedSkeleton, player.worlds(), glm::length(modelSpan) * 0.012f,
+                                                  glm::vec4(1.0f, 0.45f, 0.15f, 1.0f),
+                                                  glm::vec4(1.0f, 0.78f, 0.35f, 1.0f)));
+    overlaid.lines.push_back(render::makeObb(built->model.bounds, glm::vec4(0.25f, 0.9f, 0.45f, 1.0f)));
+    const Bytes overlayFrame = renderScene(overlaid);
+    CHECK(writeTga(renderDumpDir() / "beetle_run_frame5_overlays.tga", kSize, kSize, overlayFrame));
+
+    const size_t overlayCovered = nonBackground(overlayFrame, overlaid.background);
+    const FrameDiff drawn = compareFrames(fifth, overlayFrame, 6);
+    INFO("covered pixels: " << covered << " plain, " << overlayCovered << " with the overlays; " << drawn.over
+                            << " changed");
+    CHECK(overlayCovered > covered); // the box reaches past the beetle
+    CHECK(drawn.over > 0);
+
+    // a line the overlays put on empty background answers nothing: the pick
+    // pass draws items alone, so a batch can never take an id
+    std::optional<glm::ivec2> onLine;
+    for (u32 y = 0; y < kSize && !onLine.has_value(); ++y) {
+        for (u32 x = 0; x < kSize && !onLine.has_value(); ++x) {
+            const int px = static_cast<int>(x);
+            const int py = static_cast<int>(y);
+            if (isBackground(fifth, kSize, px, py, scene.background) &&
+                !isBackground(overlayFrame, kSize, px, py, scene.background)) {
+                onLine = glm::ivec2(px, py);
+            }
+        }
+    }
+    REQUIRE(onLine.has_value());
+    INFO("an overlay line over the background at " << onLine->x << ", " << onLine->y);
+    CHECK(gl.renderer().pick(overlaid, camera, kSize, kSize, static_cast<u32>(onLine->x),
+                             static_cast<u32>(onLine->y)) == 0);
+
+    // the pose of the player is the pose of the reference: the CPU skinning of
+    // the same time covers the same share of the frame. Both go up unlit,
+    // since the reference deforms positions and leaves the normals at rest.
+    const geometry::Skeleton* skeleton = built->skeleton();
+    REQUIRE(skeleton != nullptr);
+    const std::vector<Mat4> worlds = geometry::poseSkeleton(*skeleton, *run, geometry::bind(*run, *skeleton), 333333);
+    render::Scene reference;
+    reference.showGrid = false;
+    for (const render::ModelPart& part : built->parts) {
+        if (part.item < 0) {
+            continue;
+        }
+        render::DrawItem item = scene.items[static_cast<size_t>(part.item)];
+        item.material.unlit = true;
+        if (!part.skinMatrices.empty()) {
+            const std::vector<Vec3> positions = geometry::skinVertices(*part.mesh, *skeleton, worlds);
+            item.mesh = std::make_shared<render::GpuMesh>();
+            REQUIRE(item.mesh->upload(staticCopy(*part.mesh, positions)));
+            item.skinMatrices.clear();
+            item.transform = glm::mat4(1.0f);
+        }
+        reference.items.push_back(std::move(item));
+    }
+    for (render::DrawItem& item : scene.items) {
+        item.material.unlit = true;
+    }
+    const size_t gpuCovered = nonBackground(renderScene(scene), scene.background);
+    const size_t cpuCovered = nonBackground(renderScene(reference), reference.background);
+    INFO("covered pixels: " << gpuCovered << " on the GPU, " << cpuCovered << " on the CPU reference");
+    REQUIRE(cpuCovered > 0);
+    CHECK(gpuCovered * 10 > cpuCovered * 9);
+    CHECK(gpuCovered * 10 < cpuCovered * 11);
 }

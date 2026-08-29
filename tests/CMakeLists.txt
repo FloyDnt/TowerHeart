@@ -16,23 +16,28 @@ add_executable(th_tests
     unit/image_tests.cpp
     unit/skeleton_tests.cpp
     unit/animation_tests.cpp
+    unit/animation_index_tests.cpp
     unit/golden_tests.cpp
     unit/pipeline_tests.cpp
     unit/log_tests.cpp
     unit/paths_tests.cpp
     unit/project_tests.cpp
-    # the job registry is free of Qt on purpose, so it is tested straight from the application sources
+    unit/texture_frame_tests.cpp
+    unit/material_view_tests.cpp
+    # free of Qt on purpose, so they are tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
 )
 target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
-# [gl] tests need the renderer; they skip themselves at run time when the
-# machine cannot create an OpenGL 4.5 context. glad comes along so a test can
-# read pipeline state back; it is one static copy in the executable, loaded by
-# the renderer.
+# Tests of the renderer: the [gl] ones skip themselves at run time when the
+# machine cannot create an OpenGL 4.5 context, the playback controller needs no
+# context at all. glad comes along so a test can read pipeline state back; it is
+# one static copy in the executable, loaded by the renderer.
 if(TH_HAVE_RENDER)
-    target_sources(th_tests PRIVATE unit/render_tests.cpp)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/playback_tests.cpp)
     target_link_libraries(th_tests PRIVATE th::render glad::glad)
 endif()
 target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")

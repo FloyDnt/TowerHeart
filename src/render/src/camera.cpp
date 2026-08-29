@@ -1,5 +1,6 @@
 #include <th/render/camera.hpp>
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -86,6 +87,26 @@ void Camera::move(const glm::vec3& localDelta)
 }
 
 void Camera::frame(const glm::vec3& boundsMin, const glm::vec3& boundsMax)
+{
+    frameBounds(boundsMin, boundsMax);
+}
+
+void Camera::framePreset(Preset preset, const glm::vec3& boundsMin, const glm::vec3& boundsMax)
+{
+    frameBounds(boundsMin, boundsMax);
+    switch (preset) {
+    case Preset::Front: setAngles(0.0f, 0.0f); break;
+    case Preset::Side: setAngles(glm::half_pi<float>(), 0.0f); break;
+    case Preset::Top:
+        // setAngles clamps to kPitchLimit, the same guard orbit dragging
+        // stops at just short of straight down: at an exact 90 degrees
+        // forward runs parallel to the up vector view() hands glm::lookAt.
+        setAngles(0.0f, kPitchLimit + 1.0f);
+        break;
+    }
+}
+
+void Camera::frameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax)
 {
     const glm::vec3 centre = (boundsMin + boundsMax) * 0.5f;
     const float radius = std::max(glm::length(boundsMax - boundsMin) * 0.5f, 0.1f);
