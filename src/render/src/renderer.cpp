@@ -234,6 +234,7 @@ Status Renderer::initialize(const ProcLoader& loader)
     watchForReload(m_pickShader, "mesh.vert", "pick.frag", "pick");
     watchForReload(m_outlineShader, "mesh.vert", "outline.frag", "outline");
     m_lastReloadCheck = std::chrono::steady_clock::now();
+    glGenQueries(3, m_passQueries);
 #endif
 
     glGenVertexArrays(1, &m_lineVao);
@@ -273,6 +274,11 @@ void Renderer::shutdown()
     m_resolveSamples = -1;
 #ifndef NDEBUG
     m_reloadEntries.clear();
+    if (m_passQueries[0]) {
+        glDeleteQueries(3, m_passQueries);
+    }
+    m_passQueries[0] = m_passQueries[1] = m_passQueries[2] = 0;
+    m_passTimes = {};
 #endif
     if (m_lineVbo) {
         glDeleteBuffers(1, &m_lineVbo);
@@ -306,17 +312,47 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
 
-    drawItems(scene, viewProj, Pass::Main, glm::vec2(0.0f));
+#ifndef NDEBUG
+    // exact GPU time per pass, at the price of a wait for the whole frame at
+    // the end; a query pair may not nest, so the passes are timed one by one
+    const auto timePass = [this](unsigned slot, const auto& pass) {
+        if (m_passQueries[slot] == 0) {
+            pass();
+            return;
+        }
+        glBeginQuery(GL_TIME_ELAPSED, m_passQueries[slot]);
+        pass();
+        glEndQuery(GL_TIME_ELAPSED);
+    };
+#else
+    const auto timePass = [](unsigned, const auto& pass) { pass(); };
+#endif
+
+    timePass(0, [&] { drawItems(scene, viewProj, Pass::Main, glm::vec2(0.0f)); });
     const bool anySelected = std::any_of(scene.items.begin(), scene.items.end(),
                                          [](const DrawItem& item) { return item.selected && item.visible; });
-    if (anySelected && scene.selectionWidth > 0.0f) {
-        // clip space spans two units over the frame, so this is the wanted
-        // border width in pixels, the same on both axes
-        const glm::vec2 outline(2.0f * scene.selectionWidth / static_cast<float>(width),
-                                2.0f * scene.selectionWidth / static_cast<float>(height));
-        drawItems(scene, viewProj, Pass::Outline, outline);
+    timePass(1, [&] {
+        if (anySelected && scene.selectionWidth > 0.0f) {
+            // clip space spans two units over the frame, so this is the wanted
+            // border width in pixels, the same on both axes
+            const glm::vec2 outline(2.0f * scene.selectionWidth / static_cast<float>(width),
+                                    2.0f * scene.selectionWidth / static_cast<float>(height));
+            drawItems(scene, viewProj, Pass::Outline, outline);
+        }
+    });
+    timePass(2, [&] { drawLines(scene, viewProj); });
+
+#ifndef NDEBUG
+    if (m_passQueries[0] != 0) {
+        GLuint64 elapsed[3] = {0, 0, 0};
+        for (unsigned i = 0; i < 3; ++i) {
+            glGetQueryObjectui64v(m_passQueries[i], GL_QUERY_RESULT, &elapsed[i]);
+        }
+        m_passTimes.mainMs = static_cast<double>(elapsed[0]) / 1e6;
+        m_passTimes.outlineMs = static_cast<double>(elapsed[1]) / 1e6;
+        m_passTimes.linesMs = static_cast<double>(elapsed[2]) / 1e6;
     }
-    drawLines(scene, viewProj);
+#endif
 }
 
 void Renderer::renderResolved(const Scene& scene, const Camera& camera, u32 width, u32 height, int samples)

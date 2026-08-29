@@ -91,6 +91,11 @@ TEST_CASE("the grid renders offscreen and the result is deterministic", "[render
     CHECK(gridPixels > total / 200);
     CHECK(gridPixels < total / 2);
 
+#ifndef NDEBUG
+    // a debug build times the passes on the GPU; the grid is lines alone
+    CHECK(gl.renderer().passTimes().linesMs > 0.0);
+#endif
+
     Result<Bytes> second = gl.renderer().renderToImage(scene, camera, kSize, kSize);
     REQUIRE(second);
     // compared as a single answer: expanding a failed comparison of two 256 KB

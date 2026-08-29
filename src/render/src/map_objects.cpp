@@ -357,6 +357,7 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
             instance.entity = static_cast<u32>(e);
             instance.family = entity.family();
             instance.scale = instanceScale(*tpl, entity);
+            instance.viewDistance = tpl->viewDistance;
             instance.seeded = entity.seedPresent && tpl->scaleMax > tpl->scaleMin;
             instance.editorHelper = isEditorHelperModel(tpl->modelChunk);
             built.stats.editorHelpers += instance.editorHelper ? 1 : 0;
@@ -368,6 +369,11 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
             built.stats.seededScales += instance.seeded ? 1 : 0;
             model.transforms.push_back(instanceTransform(entity, instance.scale));
             model.instances.push_back(instance);
+            glm::vec3 lo(0.0f);
+            glm::vec3 hi(0.0f);
+            transformBounds(model.transforms.back(), model.boundsMin, model.boundsMax, lo, hi);
+            model.instanceMin.push_back(lo);
+            model.instanceMax.push_back(hi);
             ++built.stats.placed;
         }
     }

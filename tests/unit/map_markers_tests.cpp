@@ -599,10 +599,11 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         CHECK(writeTga(renderDumpDir() / "slavecamp_structures.tga", kSize, kSize, *structures));
         const render::RenderStats& drawn = gl.renderer().stats();
         INFO("draw calls " << drawn.drawCalls << ", instance draws " << drawn.instances);
-        // the terrain tiles keep their own draw calls, and every part of a
-        // model draws every copy of it, so 91 batches of 117 structures cost
-        // 398 instance draws, and the two layers add their 22 markers
-        CHECK(drawn.drawCalls == terrainItems + counts->batches);
+        // the terrain tiles keep their own draw calls short of the ones the
+        // frustum rejects, and every part of a model draws every copy of it,
+        // so 91 batches of 117 structures cost 398 instance draws, and the
+        // two layers add their 22 markers
+        CHECK(drawn.drawCalls == terrainItems + counts->batches - drawn.culled);
         CHECK(drawn.drawCalls < whole.drawCalls);
         CHECK(drawn.instances == 398 + 22);
         CHECK(drawn.instances < whole.instances);

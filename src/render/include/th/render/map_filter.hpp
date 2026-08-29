@@ -79,4 +79,32 @@ struct MapFilterCounts
 /// batch is not a unit the filter can keep or drop whole.
 [[nodiscard]] Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapFilter& filter);
 
+/// What cullMapInstances() did with the placed copies of one frame.
+struct MapCullCounts
+{
+    size_t kept = 0;       // copies uploaded and drawn
+    size_t outOfView = 0;  // copies whose world box misses the frustum
+    size_t beyondView = 0; // copies farther from the eye than their template's view distance
+    size_t filtered = 0;   // copies the filter hides, as in applyMapFilter
+    size_t batches = 0;    // draw items of the models left with something to draw
+};
+
+/// Fills the model batches of an open map with the copies one frame can see:
+/// the filter first, then the frustum against the precomputed world box of
+/// each copy, then the view distance of the template (field 33) against the
+/// eye - the same cutoff the game applies, so a far copy vanishes exactly
+/// where the game would stop drawing it. Zero view distance means no cutoff.
+///
+/// The instance buffers a batch shares between its parts are filled once per
+/// model, and a batch left empty is switched off, which is where the draw call
+/// savings come from: the box of a whole batch spans most of the map, so item
+/// level culling alone rejects next to nothing once the camera looks along it.
+/// The marker batches follow applyMapFilter() alone: a few hundred copies of
+/// an octahedron are not worth a second pass.
+///
+/// Needs the OpenGL context to be current. Call it when the camera or the
+/// filter moved; a still frame draws what the last call left in the buffers.
+[[nodiscard]] Result<MapCullCounts> cullMapInstances(MapScene& built, Scene& scene, const MapFilter& filter,
+                                                     const Frustum& frustum, const glm::vec3& eye, bool lod = true);
+
 } // namespace th::render

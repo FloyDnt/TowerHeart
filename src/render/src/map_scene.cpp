@@ -376,6 +376,9 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         // a height field is closed from above and the winding is built here,
         // so the far side of it is never worth drawing
         item.material.doubleSided = false;
+        item.hasBounds = true;
+        item.boundsMin = tile.boundsMin;
+        item.boundsMax = tile.boundsMax;
         tile.item = static_cast<int>(scene.items.size());
         scene.items.push_back(std::move(item));
     }
@@ -392,6 +395,10 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         // seen from below as well: the camera dives under the surface as soon
         // as it is pushed into a valley
         item.material.doubleSided = true;
+        item.hasBounds = true;
+        item.boundsMin = glm::vec3(0.0f, built.waterLevel, 0.0f);
+        item.boundsMax =
+            glm::vec3(static_cast<f32>(built.width - 1), built.waterLevel, static_cast<f32>(built.height - 1));
         built.waterItem = static_cast<int>(scene.items.size());
         scene.items.push_back(std::move(item));
     }

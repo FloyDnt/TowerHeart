@@ -46,6 +46,10 @@ struct MapInstance
     u32 group = 0;  // index into map.groups
     u32 entity = 0; // index into the entities of that group
     f32 scale = 1.0f;
+    /// Field 33 of the template: how far away the game still draws the
+    /// entity, in world units. Zero on the many templates that carry none,
+    /// and those are drawn at any distance.
+    f32 viewDistance = 0.0f;
     map::EntityFamily family = map::EntityFamily::Object;
     /// The template carries a random scale range and the entity a seed byte,
     /// so the scale above came out of the two rather than being the plain one.
@@ -91,6 +95,11 @@ struct MapModel
     /// One matrix per placement, in the order the entities were walked.
     std::vector<glm::mat4> transforms;
     std::vector<MapInstance> instances; // aligned with transforms
+    /// World box of every placement: the box of the whole model carried
+    /// through its matrix. Aligned with transforms, precomputed so a frustum
+    /// pass over the copies costs plane tests alone.
+    std::vector<glm::vec3> instanceMin;
+    std::vector<glm::vec3> instanceMax;
     /// Pick id of the first instance; the rest follow it one by one, so the
     /// id of instance i is pickBase + i. Zero until numberMapPicks() ran, and
     /// the batch then goes up without per instance ids.

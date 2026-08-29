@@ -312,8 +312,8 @@ GpuInstances& GpuInstances::operator=(GpuInstances&& other) noexcept
 
 Status GpuInstances::upload(const std::vector<glm::mat4>& transforms, const std::vector<u32>& ids)
 {
-    destroy();
     if (transforms.empty()) {
+        destroy();
         return Error("no instances to upload");
     }
     if (!ids.empty() && ids.size() != transforms.size()) {
@@ -322,14 +322,23 @@ Status GpuInstances::upload(const std::vector<glm::mat4>& transforms, const std:
     }
     GLint previousBuffer = 0;
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousBuffer);
-    glGenBuffers(1, &m_vbo);
+    // the buffer objects survive a refill: the culling of a map fills these
+    // once per frame in flight, and glBufferData already orphans the storage
+    if (!m_vbo) {
+        glGenBuffers(1, &m_vbo);
+    }
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(transforms.size() * sizeof(glm::mat4)), transforms.data(),
-                 GL_STATIC_DRAW);
+                 GL_STREAM_DRAW);
     if (!ids.empty()) {
-        glGenBuffers(1, &m_ids);
+        if (!m_ids) {
+            glGenBuffers(1, &m_ids);
+        }
         glBindBuffer(GL_ARRAY_BUFFER, m_ids);
-        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(ids.size() * sizeof(u32)), ids.data(), GL_STATIC_DRAW);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(ids.size() * sizeof(u32)), ids.data(), GL_STREAM_DRAW);
+    } else if (m_ids) {
+        glDeleteBuffers(1, &m_ids);
+        m_ids = 0;
     }
     glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previousBuffer));
     m_count = static_cast<u32>(transforms.size());

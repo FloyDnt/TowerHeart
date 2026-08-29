@@ -97,6 +97,19 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(m_viewport, &ViewportWidget::rendererReady, this, [this](const QString& gpu, const QString& version) {
         log::info("viewport", "{} ({})", gpu.toStdString(), version.toStdString());
     });
+    connect(m_viewport, &ViewportWidget::frameTimingChanged, this,
+            [this](double averageMs, double maxMs, const QString& passes) {
+                if (averageMs <= 0.0) {
+                    m_frameTime->clear();
+                    return;
+                }
+                QString text =
+                    QStringLiteral("frame %1 ms avg, %2 max").arg(averageMs, 0, 'f', 1).arg(maxMs, 0, 'f', 1);
+                if (!passes.isEmpty()) {
+                    text += QStringLiteral(" (%1)").arg(passes);
+                }
+                m_frameTime->setText(text);
+            });
     connect(m_viewport, &ViewportWidget::statsChanged, this,
             [this](unsigned drawCalls, quint64 triangles, unsigned culled) {
                 QString text = QStringLiteral("%1 draw calls, %2 triangles")
@@ -530,12 +543,14 @@ void MainWindow::buildStatusBar()
 {
     m_status = new QLabel(QStringLiteral("Ready"));
     m_stats = new QLabel;
+    m_frameTime = new QLabel;
     m_progress = new QProgressBar;
     m_progress->setRange(0, 100);
     m_progress->setMaximumWidth(220);
     m_progress->setVisible(false);
     statusBar()->addWidget(m_status, 1);
     statusBar()->addPermanentWidget(m_progress);
+    statusBar()->addPermanentWidget(m_frameTime);
     statusBar()->addPermanentWidget(m_stats);
 }
 

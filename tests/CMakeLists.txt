@@ -41,7 +41,7 @@ target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src ${CM
 # context at all. glad comes along so a test can read pipeline state back; it is
 # one static copy in the executable, loaded by the renderer.
 if(TH_HAVE_RENDER)
-    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_pick_tests.cpp unit/playback_tests.cpp)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_pick_tests.cpp unit/map_perf_tests.cpp unit/playback_tests.cpp)
     target_link_libraries(th_tests PRIVATE th::render glad::glad)
 endif()
 target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")

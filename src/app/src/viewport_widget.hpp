@@ -119,6 +119,12 @@ signals:
     /// Frames per second the viewport actually paints, measured over the last
     /// window; zero once it stops repainting.
     void frameRateChanged(double fps);
+    /// Wall time between consecutive paints, averaged over the last second of
+    /// continuous painting, with the longest single frame beside it. `passes`
+    /// names the GPU time per pass in debug builds and stays empty in release.
+    /// Emitted once per window; the reading keeps until the next one, so the
+    /// status bar still shows the numbers after the flight that produced them.
+    void frameTimingChanged(double averageMs, double maxMs, const QString& passes);
     /// The camera switched Orbit and Fly, whether from opening a document, the
     /// menu, or the F5 shortcut; the Camera menu's checkbox follows this.
     void cameraModeChanged(render::Camera::Mode mode);
@@ -158,9 +164,11 @@ private:
     /// Called once per document, unlike frameCamera(), which the F key and a
     /// deferred upload also call on a document already open.
     void applyDocumentCamera();
-    /// One WASD/Q/E/Shift key of the fly input, true if `key` was one of them
-    /// (and m_flyInput was updated to `down`).
-    bool setFlyKey(int key, bool down);
+    /// One WASD/Q/E/Shift key of the fly input, true if the event named one of
+    /// them (and m_flyInput was updated to `down`). The keys are matched by
+    /// what Qt read and by the native virtual key, so a non-Latin keyboard
+    /// layout still flies on the same caps.
+    bool setFlyKey(const QKeyEvent& event, bool down);
     /// The fly movement of one frame timer tick.
     void stepFly(u64 dtUs);
     /// Any WASD/Q/E key of m_flyInput is down; Shift alone does not count,
@@ -209,6 +217,16 @@ private:
     QElapsedTimer m_frameClock;
     QElapsedTimer m_rateClock;
     unsigned m_paintedFrames = 0;
+    /// Wall clock between paints; a gap longer than kFrameGapMs means the
+    /// viewport stood still and says nothing about a frame.
+    QElapsedTimer m_paintClock;
+    double m_timingSumMs = 0.0;
+    double m_timingMaxMs = 0.0;
+    unsigned m_timingFrames = 0;
+    /// The camera and filter the instance buffers of the open map were last
+    /// culled for; a paint with the same pair reuses what the buffers hold.
+    glm::mat4 m_culledViewProj{0.0f};
+    bool m_cullDirty = true;
     SkeletonOverlay m_skeletonOverlay = SkeletonOverlay::Off;
     bool m_boundsOverlay = false;
     bool m_gridWanted = true;

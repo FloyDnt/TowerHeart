@@ -103,6 +103,21 @@ public:
     [[nodiscard]] const std::string& gpuName() const { return m_gpuName; }
     [[nodiscard]] const std::string& glVersion() const { return m_glVersion; }
 
+#ifndef NDEBUG
+    /// GPU time of the passes of the last render(), read back through
+    /// GL_TIME_ELAPSED queries. The read blocks until the frame is done, which
+    /// a debug build spends gladly for exact numbers; release builds have
+    /// neither the queries nor the wait.
+    struct PassTimes
+    {
+        double mainMs = 0.0;
+        double outlineMs = 0.0;
+        double linesMs = 0.0;
+    };
+
+    [[nodiscard]] const PassTimes& passTimes() const { return m_passTimes; }
+#endif
+
     /// Debug builds only: rebuilds any built-in program whose shaders/*.vert or
     /// *.frag changed on disk since the last check (throttled to a couple of
     /// times a second internally, so it is safe to call once per redraw). A
@@ -161,6 +176,8 @@ private:
 #ifndef NDEBUG
     std::vector<ReloadEntry> m_reloadEntries;
     std::chrono::steady_clock::time_point m_lastReloadCheck{};
+    unsigned m_passQueries[3] = {0, 0, 0};
+    PassTimes m_passTimes;
 #endif
 };
 

@@ -75,6 +75,75 @@ bool MapFilter::shows(map::EntityFamily family, u32 group) const
     return showsFamily(family) && showsGroup(group);
 }
 
+Result<MapCullCounts> cullMapInstances(MapScene& built, Scene& scene, const MapFilter& filter, const Frustum& frustum,
+                                       const glm::vec3& eye, bool lod)
+{
+    MapCullCounts counts;
+    std::vector<glm::mat4> kept;
+    std::vector<u32> keptIds;
+    for (MapModel& model : built.objects.models) {
+        kept.clear();
+        keptIds.clear();
+        glm::vec3 lo(std::numeric_limits<float>::max());
+        glm::vec3 hi(std::numeric_limits<float>::lowest());
+        for (size_t i = 0; i < model.instances.size(); ++i) {
+            const MapInstance& instance = model.instances[i];
+            if (!filter.shows(instance.family, instance.group) || (instance.editorHelper && !filter.editorHelpers)) {
+                ++counts.filtered;
+                continue;
+            }
+            if (lod && instance.viewDistance > 0.0f) {
+                const glm::vec3 place(model.transforms[i][3]);
+                const glm::vec3 gap = place - eye;
+                if (glm::dot(gap, gap) > instance.viewDistance * instance.viewDistance) {
+                    ++counts.beyondView;
+                    continue;
+                }
+            }
+            if (!intersects(frustum, model.instanceMin[i], model.instanceMax[i])) {
+                ++counts.outOfView;
+                continue;
+            }
+            kept.push_back(model.transforms[i]);
+            if (model.pickBase != 0) {
+                keptIds.push_back(model.pickBase + static_cast<u32>(i));
+            }
+            lo = glm::min(lo, model.instanceMin[i]);
+            hi = glm::max(hi, model.instanceMax[i]);
+        }
+        counts.kept += kept.size();
+        bool uploaded = false;
+        for (MapModelPart& part : model.parts) {
+            if (part.item < 0 || part.item >= static_cast<int>(scene.items.size())) {
+                continue;
+            }
+            DrawItem& item = scene.items[static_cast<size_t>(part.item)];
+            if (!item.instances) {
+                return Error("the batch was never uploaded");
+            }
+            if (kept.empty()) {
+                item.instances->destroy();
+                item.visible = false;
+                continue;
+            }
+            // the parts share one buffer, so the matrices go up once and the
+            // box of the kept copies serves every part of the model
+            if (!uploaded) {
+                if (Status status = item.instances->upload(kept, keptIds); !status) {
+                    return status.error();
+                }
+                uploaded = true;
+            }
+            item.visible = true;
+            item.hasBounds = true;
+            item.boundsMin = lo;
+            item.boundsMax = hi;
+            ++counts.batches;
+        }
+    }
+    return counts;
+}
+
 Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapFilter& filter)
 {
     MapFilterCounts counts;

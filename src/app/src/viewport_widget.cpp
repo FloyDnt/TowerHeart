@@ -25,6 +25,13 @@ constexpr int kFrameIntervalMs = 16;
 /// How often the painted frame rate is reported.
 constexpr qint64 kRateWindowMs = 500;
 
+/// How much continuous painting goes into one frame time reading.
+constexpr double kTimingWindowMs = 1000.0;
+
+/// A pause between two paints longer than this is the viewport standing
+/// still, not a frame that took this long.
+constexpr double kFrameGapMs = 500.0;
+
 /// Overlay colours. Warm bones read against the cool default background and
 /// against the diffuse maps of the game, which are mostly earth and stone; the
 /// box of the record stays green so the two never blend into one drawing.
@@ -138,12 +145,22 @@ void ViewportWidget::applyMapFilter()
         log::error("viewport", "{}", counts.error().message);
         return;
     }
+    // the filter refilled the buffers with everything it shows; the next
+    // paint cuts them down to its own frame again
+    m_cullDirty = true;
     emit mapCountsChanged(*counts);
 }
 
 void ViewportWidget::showContent()
 {
     m_uploadPending = true;
+    m_cullDirty = true;
+    // frame times of the document before say nothing about this one
+    m_timingSumMs = 0.0;
+    m_timingMaxMs = 0.0;
+    m_timingFrames = 0;
+    m_paintClock.invalidate();
+    emit frameTimingChanged(0.0, 0.0, QString());
     if (!m_renderer.ready()) {
         update(); // the first paint has the context and does the upload
         return;
@@ -376,20 +393,32 @@ bool ViewportWidget::flying() const
            m_flyInput.down;
 }
 
-bool ViewportWidget::setFlyKey(int key, bool down)
+bool ViewportWidget::setFlyKey(const QKeyEvent& event, bool down)
 {
-    bool* flag = nullptr;
-    switch (key) {
-    case Qt::Key_W: flag = &m_flyInput.forward; break;
-    case Qt::Key_S: flag = &m_flyInput.backward; break;
-    case Qt::Key_A: flag = &m_flyInput.left; break;
-    case Qt::Key_D: flag = &m_flyInput.right; break;
-    // Q/E rather than Space/Ctrl: the down/up pair most editor fly cameras
-    // settle on, which leaves Space and Ctrl free of a second meaning here
-    case Qt::Key_E: flag = &m_flyInput.up; break;
-    case Qt::Key_Q: flag = &m_flyInput.down; break;
-    case Qt::Key_Shift: flag = &m_flyInput.boost; break;
-    default: return false;
+    // a non-Latin layout hands Qt the letter the key types, not the one
+    // printed on the cap, so W reads as some other codepoint; the native
+    // virtual key is the cap itself (Latin letters on Windows), which is what
+    // a movement key means
+    const auto flagOf = [this](int key) -> bool* {
+        switch (key) {
+        case Qt::Key_W: return &m_flyInput.forward;
+        case Qt::Key_S: return &m_flyInput.backward;
+        case Qt::Key_A: return &m_flyInput.left;
+        case Qt::Key_D: return &m_flyInput.right;
+        // Q/E rather than Space/Ctrl: the down/up pair most editor fly cameras
+        // settle on, which leaves Space and Ctrl free of a second meaning here
+        case Qt::Key_E: return &m_flyInput.up;
+        case Qt::Key_Q: return &m_flyInput.down;
+        case Qt::Key_Shift: return &m_flyInput.boost;
+        default: return nullptr;
+        }
+    };
+    bool* flag = flagOf(event.key());
+    if (flag == nullptr) {
+        flag = flagOf(static_cast<int>(event.nativeVirtualKey()));
+    }
+    if (flag == nullptr) {
+        return false;
     }
     *flag = down;
     return true;
@@ -443,6 +472,21 @@ void ViewportWidget::paintGL()
         uploadContent();
         applyDocumentCamera();
     }
+    if (m_map && w > 0 && h > 0) {
+        // the copies one frame can see, refilled only when the camera or the
+        // filter moved since the buffers were last filled
+        const float aspect = static_cast<float>(w) / static_cast<float>(h);
+        const glm::mat4 viewProj = m_camera.projection(aspect) * m_camera.view();
+        if (m_cullDirty || viewProj != m_culledViewProj) {
+            const Result<render::MapCullCounts> culled = render::cullMapInstances(
+                *m_map, m_scene, m_mapFilter, render::frustumOf(viewProj), m_camera.position());
+            if (!culled) {
+                log::error("viewport", "{}", culled.error().message);
+            }
+            m_culledViewProj = viewProj;
+            m_cullDirty = false;
+        }
+    }
     render::RenderTarget::bindDefault(defaultFramebufferObject());
     m_renderer.reloadChangedShaders(); // debug builds only; throttled internally
     const int msaa = m_renderer.settings().msaaSamples;
@@ -455,6 +499,36 @@ void ViewportWidget::paintGL()
     }
     const render::RenderStats& stats = m_renderer.stats();
     emit statsChanged(stats.drawCalls, stats.triangles, stats.culled);
+
+    // wall time from paint to paint, whatever drives them: the fly timer, a
+    // clip, or a mouse drag. A long gap means the viewport stood still.
+    if (m_paintClock.isValid()) {
+        const double ms = static_cast<double>(m_paintClock.nsecsElapsed()) / 1e6;
+        if (ms < kFrameGapMs) {
+            m_timingSumMs += ms;
+            m_timingMaxMs = std::max(m_timingMaxMs, ms);
+            ++m_timingFrames;
+            if (m_timingSumMs >= kTimingWindowMs) {
+                QString passes;
+#ifndef NDEBUG
+                const render::Renderer::PassTimes& gpu = m_renderer.passTimes();
+                passes = QStringLiteral("GPU main %1, outline %2, lines %3 ms")
+                             .arg(gpu.mainMs, 0, 'f', 2)
+                             .arg(gpu.outlineMs, 0, 'f', 2)
+                             .arg(gpu.linesMs, 0, 'f', 2);
+#endif
+                emit frameTimingChanged(m_timingSumMs / m_timingFrames, m_timingMaxMs, passes);
+                m_timingSumMs = 0.0;
+                m_timingMaxMs = 0.0;
+                m_timingFrames = 0;
+            }
+        } else {
+            m_timingSumMs = 0.0;
+            m_timingMaxMs = 0.0;
+            m_timingFrames = 0;
+        }
+    }
+    m_paintClock.restart();
 
     if (!m_frameTimer->isActive()) {
         // a viewport that only repaints on a mouse move has no frame rate to
@@ -620,7 +694,7 @@ void ViewportWidget::keyPressEvent(QKeyEvent* event)
 {
     // auto-repeat would otherwise refire this same key over and over while it
     // is held, which is not a new press; the flag it would set is already set
-    if (event->isAutoRepeat() || !setFlyKey(event->key(), true)) {
+    if (event->isAutoRepeat() || !setFlyKey(*event, true)) {
         QOpenGLWidget::keyPressEvent(event);
         return;
     }
@@ -629,7 +703,7 @@ void ViewportWidget::keyPressEvent(QKeyEvent* event)
 
 void ViewportWidget::keyReleaseEvent(QKeyEvent* event)
 {
-    if (event->isAutoRepeat() || !setFlyKey(event->key(), false)) {
+    if (event->isAutoRepeat() || !setFlyKey(*event, false)) {
         QOpenGLWidget::keyReleaseEvent(event);
         return;
     }

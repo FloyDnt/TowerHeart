@@ -92,6 +92,7 @@ private:
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_stats = nullptr;
+    QLabel* m_frameTime = nullptr;
     // overlay switches of the View menu, kept so --overlays moves the same
     // checkmarks the user would
     QAction* m_skeletonOff = nullptr;
