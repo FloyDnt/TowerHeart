@@ -12,10 +12,12 @@ namespace th::app {
 
 class AppContext;
 
-/// Right side "Inspector": properties of the selected asset, the list of the
-/// parts of the open model with a visibility switch on every one, and the
-/// material of whatever is selected - a material asset, or the part that is
-/// highlighted. A slot of that material opens its picture on a click.
+/// Right side "Inspector": properties of the selected asset, the entity picked
+/// on the open map, the list of the parts of the open model with a visibility
+/// switch on every one, and the material of whatever is selected - a material
+/// asset, or the part that is highlighted. A slot of that material opens its
+/// picture on a click, and so does the template row of an entity that draws a
+/// model.
 class Inspector : public QWidget
 {
     Q_OBJECT
@@ -25,6 +27,7 @@ public:
 private:
     void show(const project::AssetEntry* asset);
     void addRow(const QString& key, const QString& value, const QString& group = {});
+    void showEntity();
     void showParts();
     void highlightPart(int index);
     void showMaterial();
@@ -34,6 +37,8 @@ private:
     AppContext& m_context;
     QLabel* m_title = nullptr;
     QTreeWidget* m_tree = nullptr;
+    QLabel* m_entityTitle = nullptr;
+    QTreeWidget* m_entity = nullptr;
     QLabel* m_partsTitle = nullptr;
     QTreeWidget* m_parts = nullptr;
     QLabel* m_materialTitle = nullptr;

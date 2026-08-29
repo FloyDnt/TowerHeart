@@ -143,6 +143,11 @@ private:
     void rebuildOverlays();
     /// The skeleton batch alone, for the frames of a running clip.
     void refreshSkeleton();
+    /// The frame around the entity selected on the open map, taken down again
+    /// when nothing is selected. Instanced batches carry no per copy switch,
+    /// so the selection is a box beside the map rather than a tint or an
+    /// outline on the copy itself.
+    void refreshSelection();
     /// The pose the overlay draws and the bone names are read off.
     [[nodiscard]] const std::vector<Mat4>& overlayWorlds() const;
     /// Names the joint under the cursor, or takes the tip down.
@@ -169,6 +174,9 @@ private:
     /// Place of the skeleton batch in Scene::lines, -1 while there is none;
     /// a playback frame rewrites that one entry.
     int m_skeletonLine = -1;
+    /// Place of the selection frame of a map in Scene::lines, -1 while there
+    /// is none; a new selection rewrites that one entry.
+    int m_selectionLine = -1;
     /// Bone the tool tip is showing, -1 when none is.
     int m_hoverBone = -1;
 };

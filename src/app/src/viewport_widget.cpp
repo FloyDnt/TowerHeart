@@ -29,6 +29,11 @@ const glm::vec4 kBoneColor(1.0f, 0.45f, 0.15f, 1.0f);
 const glm::vec4 kJointColor(1.0f, 0.78f, 0.35f, 1.0f);
 const glm::vec4 kBoundsColor(0.25f, 0.9f, 0.45f, 1.0f);
 
+/// Frame around the entity selected on a map. The same warm yellow the
+/// renderer borders a selected item with, so one selection reads the same
+/// whichever document is open.
+const glm::vec4 kSelectionColor(1.0f, 0.8f, 0.2f, 1.0f);
+
 /// Arm of a joint cross as a share of the model box diagonal, so a beetle and
 /// a statue get crosses of the same apparent size in a framed viewport.
 constexpr float kJointSize = 0.012f;
@@ -57,6 +62,10 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
     connect(&m_context, &AppContext::playbackTimeChanged, this, &ViewportWidget::applyPose);
     connect(&m_context, &AppContext::animationSelected, this, [this](int) { applyPose(); });
     connect(&m_context, &AppContext::playbackChanged, this, &ViewportWidget::syncFrameTimer);
+    connect(&m_context, &AppContext::mapEntitySelected, this, [this](unsigned) {
+        refreshSelection();
+        update();
+    });
 }
 
 ViewportWidget::~ViewportWidget()
@@ -230,11 +239,13 @@ void ViewportWidget::rebuildOverlays()
 {
     m_scene.lines.clear();
     m_skeletonLine = -1;
+    m_selectionLine = -1;
     // the landscape is the floor of a map, and a reference grid the size of a
     // model would sit inside it saying nothing
     m_scene.showGrid = !m_map && m_gridWanted;
     if (!m_model) {
         m_scene.gridSize = render::kGridCellsPerSide * render::gridStep(0.0f);
+        refreshSelection();
         return;
     }
     // the grid keeps its line count, so the step it is drawn with also sets
@@ -264,6 +275,26 @@ void ViewportWidget::refreshSkeleton()
     const float arm = glm::length(m_model->boundsMax - m_model->boundsMin) * kJointSize;
     m_scene.lines[static_cast<size_t>(m_skeletonLine)] =
         render::makeSkeleton(*skeleton, overlayWorlds(), arm, kBoneColor, kJointColor);
+}
+
+void ViewportWidget::refreshSelection()
+{
+    if (!m_map) {
+        return;
+    }
+    render::LineBatch batch;
+    if (const render::MapPick* pick = m_context.mapPick(); pick != nullptr) {
+        batch = render::makeObb(render::mapPickBounds(*m_map, *pick), kSelectionColor);
+        // a frame around a hut standing among other huts has to be readable
+        // through them, the way the skeleton overlay is read through its mesh
+        batch.depthTest = false;
+    }
+    if (m_selectionLine < 0) {
+        m_selectionLine = static_cast<int>(m_scene.lines.size());
+        m_scene.lines.emplace_back();
+    }
+    // an empty batch draws nothing, which is what no selection looks like
+    m_scene.lines[static_cast<size_t>(m_selectionLine)] = std::move(batch);
 }
 
 const std::vector<Mat4>& ViewportWidget::overlayWorlds() const

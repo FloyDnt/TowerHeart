@@ -114,6 +114,24 @@ public:
     [[nodiscard]] const std::shared_ptr<render::MapScene>& mapScene() const { return m_mapScene; }
     [[nodiscard]] const std::optional<AssetRef>& mapRef() const { return m_mapRef; }
 
+    /// Selects the entity a pick id of the open map names; zero, or an id the
+    /// map does not carry, selects nothing. Clicking the ground of a map ends
+    /// up here with zero and takes the selection down.
+    void selectMapEntity(u32 pickId);
+    [[nodiscard]] u32 selectedMapEntity() const { return m_mapPick; }
+    /// Where the selected entity stands among the batches, or null when
+    /// nothing is selected.
+    [[nodiscard]] const render::MapPick* mapPick() const;
+    /// The record of the selected entity in the open map file, or null.
+    [[nodiscard]] const map::Entity* mapEntity() const;
+    /// The template that entity names, or null when no pack of the
+    /// installation carries that global id.
+    [[nodiscard]] const map::ObjectTemplate* mapTemplate() const;
+    /// Key of the model record the selected entity draws, for opening it in
+    /// the model viewer. The file is empty when the entity draws a marker or
+    /// the catalog does not hold the record.
+    [[nodiscard]] AssetRef mapModelRef() const;
+
     /// Reads the picture into an Image on the worker pool and publishes it
     /// with textureOpened(). Both a record of a picture class and a loose
     /// .dds file next to the packs land here.
@@ -221,6 +239,8 @@ signals:
     void mapOpened(const QString& name);
     void mapClosed();
     void mapFailed(const QString& message);
+    /// The entity selected on the map changed; zero means none is.
+    void mapEntitySelected(unsigned pickId);
 
     /// Shared clips matched to the skeleton were appended to the open model's
     /// list; the panels showing that list rebuild it.
@@ -360,6 +380,8 @@ private:
     std::optional<AssetRef> m_mapRef;
     std::shared_ptr<MapSlot> m_mapSlot;
     u64 m_mapJob = 0;
+    /// Pick id of the selected entity of the open map, 0 for none.
+    u32 m_mapPick = 0;
     std::shared_ptr<const OpenTexture> m_texture;
     std::optional<AssetRef> m_textureRef;
     std::shared_ptr<TextureSlot> m_textureSlot;
@@ -384,7 +406,7 @@ private:
     std::mutex m_animationIndexMutex;
     std::shared_ptr<const project::Catalog> m_animationIndexCatalog;
     std::shared_ptr<const project::AnimationIndex> m_animationIndex;
-    std::mutex m_templateIndexMutex;
+    mutable std::mutex m_templateIndexMutex;
     std::shared_ptr<const project::Catalog> m_templateIndexCatalog;
     std::shared_ptr<const map::TemplateIndex> m_templateIndex;
 };

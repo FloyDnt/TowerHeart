@@ -6,7 +6,11 @@
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/strings.hpp>
+#include <th/map/map.hpp>
+#include <th/render/map_markers.hpp>
+#include <th/render/map_scene.hpp>
 
+#include <QBrush>
 #include <QColor>
 #include <QHeaderView>
 #include <QIcon>
@@ -20,6 +24,8 @@
 #include <QSize>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/trigonometric.hpp>
 
 #include <memory>
 #include <vector>
@@ -41,6 +47,35 @@ QPixmap slotPlaceholder()
     return pixmap;
 }
 
+/// "12.75, 3.00, -8.25" - the places an entity of a map stands at are read
+/// against a grid of whole units, so two decimals say everything.
+QString vectorText(const Vec3& value)
+{
+    return QStringLiteral("%1, %2, %3").arg(value.x, 0, 'f', 2).arg(value.y, 0, 'f', 2).arg(value.z, 0, 'f', 2);
+}
+
+/// The rotation of an entity as the three angles a person reads, in degrees.
+/// The quaternion goes into glm the way instanceTransform() reads it, so this
+/// describes the turn the copy on screen actually has.
+QString eulerText(const Quat& rotation)
+{
+    glm::quat quaternion(rotation.w, rotation.x, rotation.y, rotation.z);
+    const float length = glm::length(quaternion);
+    quaternion = length > 0.0f ? quaternion / length : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::vec3 angles = glm::degrees(glm::eulerAngles(quaternion));
+    return QStringLiteral("%1, %2, %3 deg").arg(angles.x, 0, 'f', 1).arg(angles.y, 0, 'f', 1).arg(angles.z, 0, 'f', 1);
+}
+
+/// A global template id says which pack made the template and which slot of
+/// that pack's namespace it is, so both halves are spelled out beside it.
+QString templateIdText(u32 id)
+{
+    return QStringLiteral("0x%1 (pack %2, index %3)")
+        .arg(id, 8, 16, QLatin1Char('0'))
+        .arg(id >> 22)
+        .arg(id & 0x3FFFFFu);
+}
+
 } // namespace
 
 Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_context(context)
@@ -55,6 +90,19 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     m_tree->header()->setStretchLastSection(true);
     m_tree->setRootIsDecorated(true);
     m_tree->setAlternatingRowColors(true);
+
+    m_entityTitle = new QLabel;
+    m_entityTitle->setWordWrap(true);
+    m_entityTitle->setStyleSheet(QStringLiteral("font-weight: bold; padding: 4px;"));
+    m_entityTitle->setVisible(false);
+
+    m_entity = new QTreeWidget;
+    m_entity->setHeaderLabels({QStringLiteral("Field"), QStringLiteral("Value")});
+    m_entity->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_entity->header()->setStretchLastSection(true);
+    m_entity->setRootIsDecorated(false);
+    m_entity->setAlternatingRowColors(true);
+    m_entity->setVisible(false);
 
     m_partsTitle = new QLabel;
     m_partsTitle->setWordWrap(true);
@@ -95,6 +143,8 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(m_title);
     layout->addWidget(m_tree, 2);
+    layout->addWidget(m_entityTitle);
+    layout->addWidget(m_entity, 2);
     layout->addWidget(m_partsTitle);
     layout->addWidget(m_parts, 1);
     layout->addWidget(m_materialTitle);
@@ -115,9 +165,102 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     connect(m_parts, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
         m_context.selectPart(current ? m_parts->indexOfTopLevelItem(current) : -1);
     });
+    connect(&m_context, &AppContext::mapEntitySelected, this, [this](unsigned) { showEntity(); });
+    connect(&m_context, &AppContext::mapClosed, this, &Inspector::showEntity);
+    connect(m_entity, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
+        // only the template row of an entity that draws a model carries a key
+        const QString key = item != nullptr ? item->data(0, Qt::UserRole).toString() : QString();
+        if (!key.isEmpty()) {
+            m_context.openAsset(AssetRef::fromString(key.toStdString()));
+        }
+    });
     connect(&m_context, &AppContext::materialChanged, this, &Inspector::showMaterial);
     connect(&m_context, &AppContext::materialThumbnailsChanged, this, &Inspector::showMaterialThumbnails);
     connect(m_material, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) { openSlot(item); });
+}
+
+void Inspector::showEntity()
+{
+    m_entity->clear();
+    const map::Entity* entity = m_context.mapEntity();
+    const render::MapPick* pick = m_context.mapPick();
+    const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const bool shown = entity != nullptr && pick != nullptr && built && file;
+    m_entityTitle->setVisible(shown);
+    m_entity->setVisible(shown);
+    if (!shown) {
+        return;
+    }
+
+    const auto row = [this](const QString& key, const QString& value) {
+        auto* item = new QTreeWidgetItem(m_entity, {key, value});
+        item->setToolTip(1, value);
+        return item;
+    };
+    const QString name = QString::fromStdString(entity->displayName);
+    m_entityTitle->setText(name.isEmpty() ? QStringLiteral("Entity %1").arg(entity->id)
+                                          : QStringLiteral("Entity %1 - %2").arg(entity->id).arg(name));
+
+    row(QStringLiteral("Id"), QString::number(entity->id));
+    const map::ObjectTemplate* tpl = m_context.mapTemplate();
+    if (pick->templateId == render::kNoTemplateId) {
+        row(QStringLiteral("Template"), QStringLiteral("none"));
+    } else {
+        QTreeWidgetItem* templateRow = row(
+            QStringLiteral("Template"), tpl != nullptr ? QString::fromStdString(tpl->name) : QStringLiteral("missing"));
+        if (tpl == nullptr) {
+            // the id names a pack of the installation but a template that was
+            // taken out of it; the row says so instead of pretending
+            templateRow->setDisabled(true);
+        }
+        row(QStringLiteral("Template id"), templateIdText(pick->templateId));
+    }
+
+    if (pick->model >= 0 && static_cast<size_t>(pick->model) < built->objects.models.size()) {
+        const render::MapModel& model = built->objects.models[static_cast<size_t>(pick->model)];
+        QTreeWidgetItem* modelRow = row(QStringLiteral("Model"), QString::fromStdString(model.chunk));
+        modelRow->setToolTip(1, QString::fromStdString(model.name.empty() ? model.chunk : model.name));
+        // a click opens the record in the model viewer, the bridge from a map
+        // to the model one of its entities draws
+        if (const AssetRef ref = m_context.mapModelRef(); !ref.file.empty()) {
+            modelRow->setData(0, Qt::UserRole, QString::fromStdString(ref.toString()));
+            modelRow->setForeground(1, QBrush(QColor(120, 180, 250)));
+        }
+    } else {
+        row(QStringLiteral("Model"), QStringLiteral("marker"));
+    }
+
+    row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity->family())));
+    row(QStringLiteral("Group"), pick->group < file->groups.size()
+                                     ? QString::fromStdString(file->groups[pick->group].name)
+                                     : QString::number(pick->group));
+    row(QStringLiteral("Position"), vectorText(entity->position));
+    row(QStringLiteral("Rotation"), QStringLiteral("%1, %2, %3, %4")
+                                        .arg(entity->rotation.x, 0, 'f', 4)
+                                        .arg(entity->rotation.y, 0, 'f', 4)
+                                        .arg(entity->rotation.z, 0, 'f', 4)
+                                        .arg(entity->rotation.w, 0, 'f', 4));
+    row(QStringLiteral("Angles"), eulerText(entity->rotation));
+    row(QStringLiteral("Seed"), entity->seedPresent ? QString::number(entity->seed) : QStringLiteral("none"));
+
+    QString scale = QStringLiteral("1.000");
+    if (pick->model >= 0 && static_cast<size_t>(pick->model) < built->objects.models.size()) {
+        const render::MapModel& model = built->objects.models[static_cast<size_t>(pick->model)];
+        if (pick->instance < model.instances.size()) {
+            const render::MapInstance& instance = model.instances[pick->instance];
+            scale = QString::number(instance.scale, 'f', 3);
+            if (instance.seeded) {
+                scale += QStringLiteral(" (from the seed)");
+            }
+        }
+    } else if (tpl != nullptr) {
+        scale = QString::number(render::instanceScale(*tpl, *entity), 'f', 3);
+    }
+    row(QStringLiteral("Scale"), scale);
+    row(QStringLiteral("Enabled"), entity->enabled ? QStringLiteral("yes") : QStringLiteral("no"));
+    row(QStringLiteral("Script"),
+        entity->scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity->scriptName));
 }
 
 void Inspector::showParts()

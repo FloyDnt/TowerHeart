@@ -92,7 +92,11 @@ struct MapModel
     /// One matrix per placement, in the order the entities were walked.
     std::vector<glm::mat4> transforms;
     std::vector<MapInstance> instances; // aligned with transforms
-    glm::vec3 boundsMin{0.0f};          // union of the part boxes
+    /// Pick id of the first instance; the rest follow it one by one, so the
+    /// id of instance i is pickBase + i. Zero until numberMapPicks() ran, and
+    /// the batch then goes up without per instance ids.
+    u32 pickBase = 0;
+    glm::vec3 boundsMin{0.0f}; // union of the part boxes
     glm::vec3 boundsMax{0.0f};
 };
 
@@ -155,8 +159,9 @@ using MapObjectProgress = std::function<void(size_t done, size_t total)>;
 /// Uploads every batch of `built` and appends it to `scene`, noting on each
 /// part the item it became. The parts of one model share one instance buffer,
 /// parts naming the same picture share one texture. Needs the OpenGL context
-/// to be current. Items are left unpickable: the pick ids of a map belong to
-/// its entities, which is a later task.
+/// to be current. A model numbered by numberMapPicks() takes its per instance
+/// pick ids up beside the matrices, so the batch answers with the copy that
+/// was hit rather than with one id for all of them.
 [[nodiscard]] Status uploadMapObjects(MapObjects& built, Scene& scene);
 
 /// Field 11 of an entity that names no template.

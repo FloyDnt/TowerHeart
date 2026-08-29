@@ -297,4 +297,71 @@ Status uploadMapScene(MapScene& built, Scene& scene)
     return Status::success();
 }
 
+void numberMapPicks(MapScene& built)
+{
+    built.picks.clear();
+    built.picks.reserve(built.objects.instanceCount() + built.markers.markerCount());
+    const auto number = [&built](u32& base) {
+        // the id is the place in the table plus one, so zero stays "nothing
+        // was hit" whatever the map holds
+        base = static_cast<u32>(built.picks.size()) + 1;
+    };
+
+    for (size_t m = 0; m < built.objects.models.size(); ++m) {
+        MapModel& model = built.objects.models[m];
+        number(model.pickBase);
+        for (size_t i = 0; i < model.instances.size(); ++i) {
+            const MapInstance& instance = model.instances[i];
+            MapPick pick;
+            pick.entityId = instance.entityId;
+            pick.templateId = instance.templateId;
+            pick.group = instance.group;
+            pick.entity = instance.entity;
+            pick.model = static_cast<int>(m);
+            pick.instance = static_cast<u32>(i);
+            built.picks.push_back(pick);
+        }
+    }
+    for (size_t b = 0; b < built.markers.batches.size(); ++b) {
+        MapMarkerBatch& batch = built.markers.batches[b];
+        number(batch.pickBase);
+        for (size_t i = 0; i < batch.markers.size(); ++i) {
+            const MapMarker& marker = batch.markers[i];
+            MapPick pick;
+            pick.entityId = marker.entityId;
+            pick.templateId = marker.templateId;
+            pick.group = marker.group;
+            pick.entity = marker.entity;
+            pick.markerBatch = static_cast<int>(b);
+            pick.instance = static_cast<u32>(i);
+            built.picks.push_back(pick);
+        }
+    }
+}
+
+const MapPick* mapPickOf(const MapScene& built, u32 pickId)
+{
+    if (pickId == 0 || pickId > built.picks.size()) {
+        return nullptr;
+    }
+    return &built.picks[pickId - 1];
+}
+
+geometry::Obb mapPickBounds(const MapScene& built, const MapPick& pick)
+{
+    if (pick.model >= 0 && static_cast<size_t>(pick.model) < built.objects.models.size()) {
+        const MapModel& model = built.objects.models[static_cast<size_t>(pick.model)];
+        if (pick.instance < model.transforms.size()) {
+            return transformedObb(model.transforms[pick.instance], model.boundsMin, model.boundsMax);
+        }
+    }
+    if (pick.markerBatch >= 0 && static_cast<size_t>(pick.markerBatch) < built.markers.batches.size()) {
+        const MapMarkerBatch& batch = built.markers.batches[static_cast<size_t>(pick.markerBatch)];
+        if (pick.instance < batch.transforms.size()) {
+            return transformedObb(batch.transforms[pick.instance], glm::vec3(-kMarkerRadius), glm::vec3(kMarkerRadius));
+        }
+    }
+    return {};
+}
+
 } // namespace th::render

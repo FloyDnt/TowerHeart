@@ -181,8 +181,14 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
             [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
     connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
-    connect(m_viewport, &ViewportWidget::picked, this,
-            [this](unsigned id) { m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1); });
+    connect(m_viewport, &ViewportWidget::picked, this, [this](unsigned id) {
+        // the ids of a map name entities, the ids of a model name its parts
+        if (m_context.mapScene()) {
+            m_context.selectMapEntity(id);
+            return;
+        }
+        m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1);
+    });
     connect(m_viewport, &ViewportWidget::mapCountsChanged, this,
             [this](quint64 models, quint64 markers, quint64 batches) {
                 m_map->setCounts(models, markers, batches);

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <utility>
 
 namespace th::render {
@@ -303,16 +304,21 @@ GpuInstances& GpuInstances::operator=(GpuInstances&& other) noexcept
     if (this != &other) {
         destroy();
         m_vbo = std::exchange(other.m_vbo, 0u);
+        m_ids = std::exchange(other.m_ids, 0u);
         m_count = std::exchange(other.m_count, 0u);
     }
     return *this;
 }
 
-Status GpuInstances::upload(const std::vector<glm::mat4>& transforms)
+Status GpuInstances::upload(const std::vector<glm::mat4>& transforms, const std::vector<u32>& ids)
 {
     destroy();
     if (transforms.empty()) {
         return Error("no instances to upload");
+    }
+    if (!ids.empty() && ids.size() != transforms.size()) {
+        return Error("the instance batch holds " + std::to_string(transforms.size()) + " matrices but " +
+                     std::to_string(ids.size()) + " pick ids");
     }
     GLint previousBuffer = 0;
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousBuffer);
@@ -320,6 +326,11 @@ Status GpuInstances::upload(const std::vector<glm::mat4>& transforms)
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(transforms.size() * sizeof(glm::mat4)), transforms.data(),
                  GL_STATIC_DRAW);
+    if (!ids.empty()) {
+        glGenBuffers(1, &m_ids);
+        glBindBuffer(GL_ARRAY_BUFFER, m_ids);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(ids.size() * sizeof(u32)), ids.data(), GL_STATIC_DRAW);
+    }
     glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previousBuffer));
     m_count = static_cast<u32>(transforms.size());
     return Status::success();
@@ -330,7 +341,11 @@ void GpuInstances::destroy()
     if (m_vbo) {
         glDeleteBuffers(1, &m_vbo);
     }
+    if (m_ids) {
+        glDeleteBuffers(1, &m_ids);
+    }
     m_vbo = 0;
+    m_ids = 0;
     m_count = 0;
 }
 

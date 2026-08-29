@@ -8,12 +8,13 @@ namespace th::render {
 
 namespace {
 
-/// Fills one instance buffer with `transforms` and points the item at the box
-/// around them. An empty list leaves the item switched off and its buffer
-/// released: the renderer skips an item with no instances anyway, and a filter
-/// that hides most of a map should not keep its memory.
-Status fillBatch(DrawItem& item, const std::vector<glm::mat4>& transforms, const glm::vec3& localMin,
-                 const glm::vec3& localMax)
+/// Fills one instance buffer with `transforms` and the pick ids beside them,
+/// and points the item at the box around them. An empty list leaves the item
+/// switched off and its buffer released: the renderer skips an item with no
+/// instances anyway, and a filter that hides most of a map should not keep its
+/// memory.
+Status fillBatch(DrawItem& item, const std::vector<glm::mat4>& transforms, const std::vector<u32>& ids,
+                 const glm::vec3& localMin, const glm::vec3& localMax)
 {
     if (!item.instances) {
         return Error("the batch was never uploaded");
@@ -23,7 +24,7 @@ Status fillBatch(DrawItem& item, const std::vector<glm::mat4>& transforms, const
         item.visible = false;
         return Status::success();
     }
-    if (Status status = item.instances->upload(transforms); !status) {
+    if (Status status = item.instances->upload(transforms, ids); !status) {
         return status;
     }
     item.visible = true;
@@ -71,8 +72,19 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
     counts.skipped = built.markers.stats.placeless;
 
     std::vector<glm::mat4> kept;
+    std::vector<u32> keptIds;
+    // an instance keeps the id it was numbered with, so a hidden neighbour
+    // never shifts what the one beside it answers
+    const auto keep = [&kept, &keptIds](const glm::mat4& transform, u32 base, size_t index) {
+        kept.push_back(transform);
+        if (base != 0) {
+            keptIds.push_back(base + static_cast<u32>(index));
+        }
+    };
+
     for (MapModel& model : built.objects.models) {
         kept.clear();
+        keptIds.clear();
         for (size_t i = 0; i < model.instances.size(); ++i) {
             const MapInstance& instance = model.instances[i];
             if (!filter.shows(instance.family, instance.group)) {
@@ -81,7 +93,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
             if (instance.editorHelper && !filter.editorHelpers) {
                 continue;
             }
-            kept.push_back(model.transforms[i]);
+            keep(model.transforms[i], model.pickBase, i);
         }
         counts.models += kept.size();
         for (MapModelPart& part : model.parts) {
@@ -89,7 +101,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
                 continue;
             }
             DrawItem& item = scene.items[static_cast<size_t>(part.item)];
-            if (Status status = fillBatch(item, kept, part.boundsMin, part.boundsMax); !status) {
+            if (Status status = fillBatch(item, kept, keptIds, part.boundsMin, part.boundsMax); !status) {
                 return status.error();
             }
             counts.batches += kept.empty() ? 0 : 1;
@@ -100,6 +112,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
     const glm::vec3 markerMax(kMarkerRadius);
     for (MapMarkerBatch& batch : built.markers.batches) {
         kept.clear();
+        keptIds.clear();
         for (size_t i = 0; i < batch.markers.size(); ++i) {
             const MapMarker& marker = batch.markers[i];
             if (!filter.shows(batch.family, marker.group)) {
@@ -110,14 +123,14 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
             if (marker.fromHelper && filter.editorHelpers) {
                 continue;
             }
-            kept.push_back(batch.transforms[i]);
+            keep(batch.transforms[i], batch.pickBase, i);
         }
         counts.markers += kept.size();
         if (batch.item < 0 || batch.item >= static_cast<int>(scene.items.size())) {
             continue;
         }
         DrawItem& item = scene.items[static_cast<size_t>(batch.item)];
-        if (Status status = fillBatch(item, kept, markerMin, markerMax); !status) {
+        if (Status status = fillBatch(item, kept, keptIds, markerMin, markerMax); !status) {
             return status.error();
         }
         counts.batches += kept.empty() ? 0 : 1;

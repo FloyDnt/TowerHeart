@@ -29,6 +29,10 @@ inline constexpr unsigned kBoneWeights = 4;
 /// entry of the instance buffer.
 inline constexpr unsigned kInstance = 5;
 inline constexpr unsigned kInstanceColumns = 4;
+/// Pick id of the copy, one unsigned integer per instance, also stepped once
+/// per instance. A batch that carries these is picked copy by copy instead of
+/// answering with the single id of the item.
+inline constexpr unsigned kInstanceId = 9;
 } // namespace attribute
 
 /// Bone palette entries a draw can carry, the size of the uBones array of the
@@ -90,15 +94,22 @@ public:
     GpuInstances(const GpuInstances&) = delete;
     GpuInstances& operator=(const GpuInstances&) = delete;
 
-    [[nodiscard]] Status upload(const std::vector<glm::mat4>& transforms);
+    /// Uploads the matrices and, when `ids` is given, the pick id of every
+    /// copy beside them in a second buffer. `ids` is either empty or as long
+    /// as `transforms`.
+    [[nodiscard]] Status upload(const std::vector<glm::mat4>& transforms, const std::vector<u32>& ids = {});
     void destroy();
 
     [[nodiscard]] bool valid() const { return m_vbo != 0; }
     [[nodiscard]] unsigned buffer() const { return m_vbo; }
+    /// Buffer of the per instance pick ids, 0 when the batch carries none.
+    [[nodiscard]] unsigned idBuffer() const { return m_ids; }
+    [[nodiscard]] bool hasIds() const { return m_ids != 0; }
     [[nodiscard]] u32 count() const { return m_count; }
 
 private:
     unsigned m_vbo = 0;
+    unsigned m_ids = 0;
     u32 m_count = 0;
 };
 

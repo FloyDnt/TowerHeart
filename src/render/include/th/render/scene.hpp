@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -113,6 +114,17 @@ struct Frustum
 /// the eight moved corners.
 void transformBounds(const glm::mat4& transform, const glm::vec3& min, const glm::vec3& max, glm::vec3& outMin,
                      glm::vec3& outMax);
+
+/// The same box as an oriented one: the centre and the three half axes after
+/// the matrix. A box turned by an instance matrix keeps its shape here, where
+/// transformBounds() grows it into the axis aligned box around the turned one.
+[[nodiscard]] geometry::Obb transformedObb(const glm::mat4& transform, const glm::vec3& min, const glm::vec3& max);
+
+/// The four bytes the pick pass writes for `id`, and the id read back out of
+/// them. The pick target is RGBA8, so an id rides as its own bytes, low one
+/// first, and every value of the range survives the trip.
+[[nodiscard]] std::array<u8, 4> pickBytes(u32 id);
+[[nodiscard]] u32 pickIdOf(const std::array<u8, 4>& bytes);
 
 /// Bone palette for DrawItem::skinMatrices, mirroring the palette of
 /// geometry::skinVertices: entry i is inverseBind[i] * world(bone named by

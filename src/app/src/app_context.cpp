@@ -455,6 +455,9 @@ void AppContext::openMap(const AssetRef& ref)
             }
             progress(0.97f, "sorting the markers");
             scene->markers = render::buildMapMarkers(*parsed, scene->objects);
+            // every instance and every marker gets its own pick id, so a click
+            // in the viewport names one entity of the file
+            render::numberMapPicks(*scene);
 
             slot->scene = std::move(scene);
             slot->map = std::make_shared<const map::Map>(std::move(*parsed));
@@ -474,7 +477,61 @@ void AppContext::closeMap()
     m_mapScene.reset();
     m_map.reset();
     m_mapRef.reset();
+    selectMapEntity(0);
     emit mapClosed();
+}
+
+void AppContext::selectMapEntity(u32 pickId)
+{
+    // an id no longer in the table is the same as none: the map behind it was
+    // replaced while the click was in flight
+    const u32 wanted = m_mapScene && render::mapPickOf(*m_mapScene, pickId) != nullptr ? pickId : 0;
+    if (m_mapPick == wanted) {
+        return;
+    }
+    m_mapPick = wanted;
+    emit mapEntitySelected(m_mapPick);
+}
+
+const render::MapPick* AppContext::mapPick() const
+{
+    return m_mapScene ? render::mapPickOf(*m_mapScene, m_mapPick) : nullptr;
+}
+
+const map::Entity* AppContext::mapEntity() const
+{
+    const render::MapPick* pick = mapPick();
+    if (pick == nullptr || !m_map || pick->group >= m_map->groups.size()) {
+        return nullptr;
+    }
+    const map::EntityGroup& group = m_map->groups[pick->group];
+    return pick->entity < group.entities.size() ? &group.entities[pick->entity] : nullptr;
+}
+
+const map::ObjectTemplate* AppContext::mapTemplate() const
+{
+    const render::MapPick* pick = mapPick();
+    if (pick == nullptr || pick->templateId == render::kNoTemplateId) {
+        return nullptr;
+    }
+    const std::lock_guard<std::mutex> lock(m_templateIndexMutex);
+    return m_templateIndex ? m_templateIndex->find(pick->templateId) : nullptr;
+}
+
+AssetRef AppContext::mapModelRef() const
+{
+    const render::MapPick* pick = mapPick();
+    if (pick == nullptr || pick->model < 0 || !m_mapScene || !m_project || !m_catalog) {
+        return {};
+    }
+    const std::vector<render::MapModel>& models = m_mapScene->objects.models;
+    if (static_cast<size_t>(pick->model) >= models.size()) {
+        return {};
+    }
+    const render::MapModel& model = models[static_cast<size_t>(pick->model)];
+    const AssetRef key = AssetRef::makeRef(AssetKind::Model, model.pack, model.chunk, model.name, m_project->gameRoot);
+    const project::AssetEntry* entry = m_catalog->find(key);
+    return entry != nullptr ? m_catalog->refOf(*entry) : AssetRef{};
 }
 
 void AppContext::adoptMap(quint64 id)
@@ -493,7 +550,9 @@ void AppContext::adoptMap(quint64 id)
     m_mapScene = slot->scene;
     m_map = slot->map;
     m_mapRef = slot->ref;
+    m_mapPick = 0; // the ids of the map before name nothing here
     emit mapOpened(QString::fromStdString(m_mapRef->name));
+    emit mapEntitySelected(0);
 }
 
 void AppContext::closeTexture()

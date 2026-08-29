@@ -133,19 +133,28 @@ private:
     bool m_scissor = false;
 };
 
-/// Binds the instance buffer to the four mat4 attribute locations of the
-/// vertex stage, one column each, stepping once per instance. The state lands
-/// on the vertex array of the mesh, so it is taken down again after the draw:
-/// the same mesh may be drawn without instances by the next item.
-void bindInstanceBuffer(unsigned buffer)
+/// Binds the instance buffers to the attribute locations of the vertex stage:
+/// the matrix over four locations, one column each, and the pick id of the
+/// copy over one more when the batch carries ids. Everything steps once per
+/// instance. The state lands on the vertex array of the mesh, so it is taken
+/// down again after the draw: the same mesh may be drawn without instances by
+/// the next item.
+void bindInstanceBuffer(const GpuInstances& instances)
 {
-    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, instances.buffer());
     for (unsigned column = 0; column < attribute::kInstanceColumns; ++column) {
         const unsigned location = attribute::kInstance + column;
         glEnableVertexAttribArray(location);
         glVertexAttribPointer(location, 4, GL_FLOAT, GL_FALSE, static_cast<GLsizei>(sizeof(glm::mat4)),
                               reinterpret_cast<void*>(static_cast<uintptr_t>(column * sizeof(glm::vec4))));
         glVertexAttribDivisor(location, 1);
+    }
+    if (instances.hasIds()) {
+        glBindBuffer(GL_ARRAY_BUFFER, instances.idBuffer());
+        glEnableVertexAttribArray(attribute::kInstanceId);
+        // an integer attribute, so it goes in unconverted
+        glVertexAttribIPointer(attribute::kInstanceId, 1, GL_UNSIGNED_INT, static_cast<GLsizei>(sizeof(u32)), nullptr);
+        glVertexAttribDivisor(attribute::kInstanceId, 1);
     }
 }
 
@@ -154,6 +163,7 @@ void unbindInstanceBuffer()
     for (unsigned column = 0; column < attribute::kInstanceColumns; ++column) {
         glDisableVertexAttribArray(attribute::kInstance + column);
     }
+    glDisableVertexAttribArray(attribute::kInstanceId);
 }
 
 /// The masks and the clip of the host decide what a clear reaches, and a host
@@ -402,7 +412,9 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
             if (!item.visible || !item.mesh || !item.mesh->valid()) {
                 continue;
             }
-            if (pass == Pass::Pick && item.pickId == 0) {
+            if (pass == Pass::Pick && item.material.blend) {
+                // one sees through it, so it neither answers nor hides what
+                // stands behind it
                 continue;
             }
             if (pass == Pass::Outline && !item.selected) {
@@ -416,6 +428,9 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
             if (item.instances && instances == 0) {
                 continue; // a batch whose instances went away draws nothing
             }
+            // the copies of a batch stand for entities of their own, so the
+            // batch answers with the id of the copy that was hit
+            const bool perInstancePick = instances > 0 && item.instances->hasIds();
             const std::vector<glm::mat4>& palette = item.skinMatrices;
             if (palette.size() > kMaxPalette) {
                 log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}",
@@ -442,7 +457,11 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
                                 palette.data());
             }
             if (pass == Pass::Pick) {
+                // an item without an id still draws, with an id of zero: it
+                // answers nothing and hides what stands behind it, which is
+                // what the landscape of a map does for its objects
                 glUniform1ui(shader.uniform("uPickId"), item.pickId);
+                shader.set("uInstancePick", perInstancePick ? 1 : 0);
             } else if (pass == Pass::Main) {
                 const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
                                                 ? item.material.diffuse.get()
@@ -466,7 +485,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
 
             glBindVertexArray(item.mesh->vao());
             if (instances > 0) {
-                bindInstanceBuffer(item.instances->buffer());
+                bindInstanceBuffer(*item.instances);
             }
             const u32 copies = instances > 0 ? instances : 1;
             if (item.mesh->indexCount() > 0) {
@@ -579,8 +598,7 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
     u8 pixel[4] = {0, 0, 0, 0};
     glReadPixels(static_cast<GLint>(x), static_cast<GLint>(height - 1 - y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previous));
-    return static_cast<u32>(pixel[0]) | (static_cast<u32>(pixel[1]) << 8) | (static_cast<u32>(pixel[2]) << 16) |
-           (static_cast<u32>(pixel[3]) << 24);
+    return pickIdOf({pixel[0], pixel[1], pixel[2], pixel[3]});
 }
 
 Result<Bytes> Renderer::renderToImage(const Scene& scene, const Camera& camera, u32 width, u32 height, int samples)

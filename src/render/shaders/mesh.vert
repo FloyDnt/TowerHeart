@@ -9,6 +9,7 @@ layout(location = 2) in vec2 aUv;
 layout(location = 3) in uvec3 aBones;  // bone bytes, indices into the palette
 layout(location = 4) in vec2 aWeights; // weight bytes, normalised to byte / 255
 layout(location = 5) in mat4 aInstance; // takes locations 5..8, one per instance
+layout(location = 9) in uint aInstanceId; // pick id of the copy, zero without one
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
@@ -26,6 +27,8 @@ layout(std140, binding = 0) uniform BonePalette
 
 out vec3 vNormal;
 out vec2 vUv;
+// read by the pick stage alone; the shaded and outline stages ignore it
+flat out uint vInstanceId;
 
 void main()
 {
@@ -50,6 +53,7 @@ void main()
     vec4 world = model * pos;
     vNormal = mat3(model) * nrm;
     vUv = aUv;
+    vInstanceId = aInstanceId;
     gl_Position = uViewProj * world;
     // the selection hull grows along the projected normal and scales with w, so
     // its border keeps the same pixel width whatever the distance

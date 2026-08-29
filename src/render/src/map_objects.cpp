@@ -395,8 +395,17 @@ Status uploadMapObjects(MapObjects& built, Scene& scene)
         if (model.transforms.empty()) {
             continue;
         }
+        // the ids are a run from the base of the model, so nothing beside the
+        // matrices has to be kept to hand them over
+        std::vector<u32> ids;
+        if (model.pickBase != 0) {
+            ids.resize(model.transforms.size());
+            for (size_t i = 0; i < ids.size(); ++i) {
+                ids[i] = model.pickBase + static_cast<u32>(i);
+            }
+        }
         auto instances = std::make_shared<GpuInstances>();
-        if (Status status = instances->upload(model.transforms); !status) {
+        if (Status status = instances->upload(model.transforms, ids); !status) {
             return status;
         }
         for (MapModelPart& part : model.parts) {

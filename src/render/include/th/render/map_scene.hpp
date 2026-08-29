@@ -42,6 +42,20 @@ struct TerrainTile
     int item = -1;
 };
 
+/// What one pick id of an open map names: the entity behind the copy that was
+/// hit, and where that copy stands among the batches. The two indices are
+/// exclusive - a pick is either an instance of a placed model or a marker.
+struct MapPick
+{
+    u32 entityId = 0;               // field 10 of the record
+    u32 templateId = kNoTemplateId; // field 11
+    u32 group = 0;                  // index into map.groups
+    u32 entity = 0;                 // index into the entities of that group
+    int model = -1;                 // index into MapObjects::models
+    int markerBatch = -1;           // index into MapMarkers::batches
+    u32 instance = 0;               // place among the transforms of that batch
+};
+
 /// The landscape of a map read into everything a viewport or a test needs of
 /// it. Building one touches no OpenGL, so it may run on a worker thread;
 /// uploadMapScene() then fills a Scene on the thread owning the context.
@@ -54,6 +68,10 @@ struct MapScene
     /// The entities that draw a marker rather than a model. Empty until
     /// buildMapMarkers() has seen the objects above.
     MapMarkers markers;
+    /// The entity behind every pick id of the map, filled by numberMapPicks().
+    /// A pick id is the place here plus one, because zero is what the pick
+    /// pass answers where it hit nothing.
+    std::vector<MapPick> picks;
     /// One quad at the water level over the whole grid; empty when no cell of
     /// the map lies under that level.
     geometry::Mesh water;
@@ -100,6 +118,23 @@ struct MapScene
 /// to be current. The tiles share one palette texture. Terrain items are left
 /// unpickable: the pick ids of a map belong to its entities.
 [[nodiscard]] Status uploadMapScene(MapScene& built, Scene& scene);
+
+/// Hands every instance of every placed model and every marker of `built` a
+/// pick id and fills MapScene::picks with the entity behind each. The ids run
+/// from one over the models in the order they were built and over the marker
+/// batches after them, so each batch owns a contiguous range starting at its
+/// pickBase and no side table is needed to hand the GPU the id of a copy.
+/// Call it once the objects and the markers are both built.
+void numberMapPicks(MapScene& built);
+
+/// The entity a pick id names, or null when the id is zero (nothing was hit)
+/// or names no copy of this map.
+[[nodiscard]] const MapPick* mapPickOf(const MapScene& built, u32 pickId);
+
+/// Oriented box around the copy `pick` names: the box of the model it draws,
+/// or a marker sized cube for a marker, carried through the matrix of that
+/// copy. A box of no size for a pick that names nothing of `built`.
+[[nodiscard]] geometry::Obb mapPickBounds(const MapScene& built, const MapPick& pick);
 
 /// The fallback ramp on its own: kTerrainRampSteps texels wide and one high,
 /// dark green low ground through olive and rock to pale stone at the top.

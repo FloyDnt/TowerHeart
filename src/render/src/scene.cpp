@@ -158,6 +158,42 @@ void transformBounds(const glm::mat4& transform, const glm::vec3& min, const glm
     }
 }
 
+geometry::Obb transformedObb(const glm::mat4& transform, const glm::vec3& min, const glm::vec3& max)
+{
+    const glm::vec3 center = (min + max) * 0.5f;
+    const glm::vec3 half = (max - min) * 0.5f;
+    const glm::vec3 moved(transform * glm::vec4(center, 1.0f));
+    // a column of the matrix is where the local axis points, and its length is
+    // the scale that axis was given
+    glm::vec3 direction[3];
+    glm::vec3 size(0.0f);
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 column(transform[axis]);
+        const float length = glm::length(column);
+        direction[axis] = length > 0.0f ? column / length : glm::vec3(0.0f);
+        size[axis] = half[axis] * length;
+    }
+    geometry::Obb box;
+    box.center = {moved.x, moved.y, moved.z};
+    box.halfSize = {size.x, size.y, size.z};
+    for (int axis = 0; axis < 3; ++axis) {
+        box.axes[axis] = {direction[axis].x, direction[axis].y, direction[axis].z};
+    }
+    return box;
+}
+
+std::array<u8, 4> pickBytes(u32 id)
+{
+    return {static_cast<u8>(id & 0xFFu), static_cast<u8>((id >> 8) & 0xFFu), static_cast<u8>((id >> 16) & 0xFFu),
+            static_cast<u8>((id >> 24) & 0xFFu)};
+}
+
+u32 pickIdOf(const std::array<u8, 4>& bytes)
+{
+    return static_cast<u32>(bytes[0]) | (static_cast<u32>(bytes[1]) << 8) | (static_cast<u32>(bytes[2]) << 16) |
+           (static_cast<u32>(bytes[3]) << 24);
+}
+
 LineBatch makeBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color)
 {
     LineBatch batch;

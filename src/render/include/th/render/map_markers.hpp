@@ -73,6 +73,9 @@ struct MapMarkerBatch
     /// One matrix per marker, in the order the entities were walked.
     std::vector<glm::mat4> transforms;
     std::vector<MapMarker> markers; // aligned with transforms
+    /// Pick id of the first marker; the rest follow it one by one, the way
+    /// MapModel::pickBase numbers the instances of a model.
+    u32 pickBase = 0;
     /// Item of the Scene the batch was uploaded into, -1 while there is none.
     int item = -1;
 };
