@@ -17,6 +17,7 @@ add_executable(th_tests
     unit/skeleton_tests.cpp
     unit/animation_tests.cpp
     unit/animation_index_tests.cpp
+    unit/template_index_tests.cpp
     unit/golden_tests.cpp
     unit/pipeline_tests.cpp
     unit/log_tests.cpp
