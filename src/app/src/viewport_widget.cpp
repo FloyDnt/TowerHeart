@@ -326,18 +326,32 @@ void ViewportWidget::frameScene()
     update();
 }
 
-void ViewportWidget::frameCamera()
+void ViewportWidget::applyCameraPreset(render::Camera::Preset preset)
 {
     glm::vec3 lo, hi;
+    framingBounds(lo, hi);
+    m_camera.framePreset(preset, lo, hi);
+    update();
+}
+
+void ViewportWidget::framingBounds(glm::vec3& lo, glm::vec3& hi) const
+{
     if (m_model) {
         // the box of the drawn positions; Scene::bounds() only sees the line
         // batches, mesh vertices live on the GPU by then
-        m_camera.frame(m_model->boundsMin, m_model->boundsMax);
-    } else if (m_scene.bounds(lo, hi)) {
-        m_camera.frame(lo, hi);
-    } else {
-        m_camera.frame(glm::vec3(-1.0f, 0.0f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+        lo = m_model->boundsMin;
+        hi = m_model->boundsMax;
+    } else if (!m_scene.bounds(lo, hi)) {
+        lo = glm::vec3(-1.0f, 0.0f, -1.0f);
+        hi = glm::vec3(1.0f, 2.0f, 1.0f);
     }
+}
+
+void ViewportWidget::frameCamera()
+{
+    glm::vec3 lo, hi;
+    framingBounds(lo, hi);
+    m_camera.frame(lo, hi);
 }
 
 void ViewportWidget::mousePressEvent(QMouseEvent* event)

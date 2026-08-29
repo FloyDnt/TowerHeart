@@ -22,6 +22,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
@@ -37,6 +38,7 @@
 #include <vector>
 
 using namespace th;
+using Catch::Approx;
 
 namespace {
 
@@ -1243,6 +1245,58 @@ TEST_CASE("the joint nearest the cursor is the one a name is read off", "[render
         CHECK(render::nearestJoint(behind, viewProj, glm::vec2(static_cast<float>(x), viewport.y * 0.5f), viewport,
                                    1000.0f) == -1);
     }
+}
+
+TEST_CASE("camera presets frame a box along an axis", "[render]")
+{
+    const glm::vec3 lo(-1.0f, 0.0f, -1.0f);
+    const glm::vec3 hi(1.0f, 2.0f, 1.0f);
+    const glm::vec3 centre = (lo + hi) * 0.5f;
+
+    render::Camera reference;
+    reference.frame(lo, hi); // distance/target/clip planes alone, angles untouched
+    const float distance = reference.distance();
+    REQUIRE(distance > 0.0f);
+
+    render::Camera front;
+    front.framePreset(render::Camera::Preset::Front, lo, hi);
+    CHECK(front.target() == centre);
+    CHECK(front.distance() == distance);
+    CHECK(front.position().x == Approx(centre.x).margin(1e-5));
+    CHECK(front.position().y == Approx(centre.y).margin(1e-5));
+    CHECK(front.position().z == Approx(centre.z + distance));
+    CHECK(front.forward().x == Approx(0.0f).margin(1e-5));
+    CHECK(front.forward().y == Approx(0.0f).margin(1e-5));
+    CHECK(front.forward().z == Approx(-1.0f));
+
+    render::Camera side;
+    side.framePreset(render::Camera::Preset::Side, lo, hi);
+    CHECK(side.position().x == Approx(centre.x + distance));
+    CHECK(side.position().y == Approx(centre.y).margin(1e-4));
+    CHECK(side.position().z == Approx(centre.z).margin(1e-4));
+    CHECK(side.forward().x == Approx(-1.0f));
+    CHECK(side.forward().y == Approx(0.0f).margin(1e-5));
+    CHECK(side.forward().z == Approx(0.0f).margin(1e-4));
+
+    render::Camera top;
+    top.framePreset(render::Camera::Preset::Top, lo, hi);
+    CHECK(top.position().x == Approx(centre.x).margin(1e-4));
+    CHECK(top.position().y > centre.y + distance * 0.99f); // sits almost straight above
+    CHECK(top.forward().y < -0.99f);                       // and looks almost straight down
+    // the pitch stops short of vertical (the same clamp orbit dragging keeps),
+    // so the look direction never runs parallel to the up vector view() hands
+    // glm::lookAt; a degenerate cross product there would read back as NaN
+    const glm::mat4 topView = top.view();
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            CHECK(std::isfinite(topView[column][row]));
+        }
+    }
+
+    // orbiting after a preset moves the angles it set, same as after frame()
+    render::Camera dragged = top;
+    dragged.orbit(0.2f, 0.0f);
+    CHECK(dragged.yaw() != Approx(top.yaw()));
 }
 
 namespace {

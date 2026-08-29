@@ -65,6 +65,9 @@ public:
     [[nodiscard]] bool boundsOverlay() const { return m_boundsOverlay; }
 
     void frameScene();
+    /// Points the camera at one of the axis presets, framing the same box
+    /// frameScene() would.
+    void applyCameraPreset(render::Camera::Preset preset);
 
 signals:
     void picked(unsigned pickId);
@@ -88,6 +91,9 @@ private:
     /// and creates the ones of the model now.
     void uploadModel();
     void frameCamera();
+    /// The box frameCamera() and applyCameraPreset() frame: the model, or the
+    /// scene's line batches (a bare grid), or a default when both are empty.
+    void framingBounds(glm::vec3& lo, glm::vec3& hi) const;
     /// Copies the bone palettes of the pose onto the draw items and repaints.
     void applyPose();
     /// The copy alone, for the paths that repaint anyway.

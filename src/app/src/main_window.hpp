@@ -45,6 +45,12 @@ public:
     /// see TextureDocument::applyView().
     void applyTextureView(const QString& settings);
 
+    /// Points the camera at a preset ("front"/"side"/"top", as the --view
+    /// switch spells them) once the model this session is opening publishes
+    /// modelOpened() — the presets need its box, which is not there yet when
+    /// main() parses the arguments.
+    void applyCameraView(const QString& name);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -56,6 +62,8 @@ private:
     void saveLayout();
     void resetLayout();
     void openProjectSettings();
+    /// Applies and clears m_pendingCameraView, once a model is open to frame.
+    void applyPendingCameraView();
 
     AppContext& m_context;
     QStackedWidget* m_centre = nullptr;
@@ -77,6 +85,8 @@ private:
     QAction* m_skeletonCurrent = nullptr;
     QAction* m_bounds = nullptr;
     QAction* m_grid = nullptr;
+    /// Camera view named by --view, waiting for the model it frames to open.
+    QString m_pendingCameraView;
     QByteArray m_defaultState;
 };
 

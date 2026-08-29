@@ -110,6 +110,7 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
                               .arg(counted(model->parts.size(), QStringLiteral("part")),
                                    QString::fromStdString(str::groupDigits(model->triangleCount())),
                                    counted(model->textureCount(), QStringLiteral("texture"))));
+        applyPendingCameraView();
     });
     connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
     connect(&m_context, &AppContext::modelFailed, this, [this](const QString& message) {
@@ -181,6 +182,29 @@ void MainWindow::applyTextureView(const QString& settings)
     m_texture->applyView(settings);
 }
 
+void MainWindow::applyCameraView(const QString& name)
+{
+    m_pendingCameraView = name;
+}
+
+void MainWindow::applyPendingCameraView()
+{
+    if (m_pendingCameraView.isEmpty()) {
+        return;
+    }
+    const QString name = m_pendingCameraView.trimmed().toLower();
+    m_pendingCameraView.clear();
+    if (name == QLatin1String("front")) {
+        m_viewport->applyCameraPreset(render::Camera::Preset::Front);
+    } else if (name == QLatin1String("side")) {
+        m_viewport->applyCameraPreset(render::Camera::Preset::Side);
+    } else if (name == QLatin1String("top")) {
+        m_viewport->applyCameraPreset(render::Camera::Preset::Top);
+    } else {
+        log::warning("app", "unknown camera view: {}", name.toStdString());
+    }
+}
+
 void MainWindow::buildMenus()
 {
     QMenu* file = menuBar()->addMenu(QStringLiteral("&File"));
@@ -198,7 +222,25 @@ void MainWindow::buildMenus()
     QMenu* view = menuBar()->addMenu(QStringLiteral("&View"));
     QAction* frame = view->addAction(QStringLiteral("&Frame scene"));
     frame->setShortcut(QKeySequence(Qt::Key_F));
+    // scoped to the viewport (and not the window at large), like the preset
+    // shortcuts below: a digit or an F typed into a search box or a timeline
+    // field must not be read as a camera command
+    frame->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_viewport->addAction(frame);
     connect(frame, &QAction::triggered, this, [this]() { m_viewport->frameScene(); });
+
+    QMenu* cameraMenu = view->addMenu(QStringLiteral("&Camera"));
+    const auto addCameraPreset = [this, cameraMenu](const QString& label, Qt::Key key, render::Camera::Preset preset) {
+        QAction* action = cameraMenu->addAction(label);
+        action->setShortcut(QKeySequence(key));
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        m_viewport->addAction(action);
+        connect(action, &QAction::triggered, this, [this, preset]() { m_viewport->applyCameraPreset(preset); });
+    };
+    // the numpad convention DCC tools use: 1 front, 3 side, 7 top
+    addCameraPreset(QStringLiteral("&Front"), Qt::Key_1, render::Camera::Preset::Front);
+    addCameraPreset(QStringLiteral("&Side"), Qt::Key_3, render::Camera::Preset::Side);
+    addCameraPreset(QStringLiteral("&Top"), Qt::Key_7, render::Camera::Preset::Top);
 
     view->addSection(QStringLiteral("Overlays"));
     QMenu* skeletonMenu = view->addMenu(QStringLiteral("S&keleton"));

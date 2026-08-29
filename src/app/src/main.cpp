@@ -54,13 +54,17 @@ int main(int argc, char** argv)
     // the key, --play "<name>" starts one of its animations as soon as it is
     // open, --part N highlights one part of it (the Material section of the
     // inspector follows that highlight), --overlays "skeleton,bounds" switches
-    // viewer overlays on beforehand and --texture "channel=a,face=3" says how
-    // the picture is to be shown
+    // viewer overlays on beforehand, --texture "channel=a,face=3" says how the
+    // picture is to be shown and --view front|side|top points the camera at a
+    // preset once the model of --open finishes loading (a stand-in for the
+    // addressed keyboard input the GUI automation rules keep off the owner's
+    // desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
     QString overlays;
     QString textureView;
+    QString cameraView;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -73,6 +77,8 @@ int main(int argc, char** argv)
             overlays = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--texture")) {
             textureView = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--view")) {
+            cameraView = arguments.at(i + 1);
         }
     }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
@@ -85,6 +91,9 @@ int main(int argc, char** argv)
             }
             if (!textureView.isEmpty()) {
                 mainWindow->applyTextureView(textureView);
+            }
+            if (!cameraView.isEmpty()) {
+                mainWindow->applyCameraView(cameraView);
             }
             if (!openKey.isEmpty()) {
                 if (!playName.isEmpty()) {
