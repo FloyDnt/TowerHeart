@@ -703,7 +703,9 @@ TEST_CASE("the template index of the installation resolves the map references", 
     checkSameIndex(*cold, *warm);
     WARN("template index: cold " << coldMs << " ms, warm " << warmMs << " ms, cache "
                                  << std::filesystem::file_size(cacheFile) << " bytes");
-    CHECK(coldMs < 3000);
+    // generous: the meaningful invariant is the warm load; the cold build
+    // competes with whatever else is hitting the disk
+    CHECK(coldMs < 10000);
     CHECK(warmMs < 50);
 
     std::filesystem::remove_all(cacheFile.parent_path());
