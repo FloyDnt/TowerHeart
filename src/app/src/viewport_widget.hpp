@@ -1,6 +1,8 @@
 #pragma once
 
 #include <th/render/camera.hpp>
+#include <th/render/map_filter.hpp>
+#include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/renderer.hpp>
 #include <th/render/scene.hpp>
@@ -14,6 +16,8 @@
 #include <vector>
 
 class QTimer;
+class QKeyEvent;
+class QFocusEvent;
 
 namespace th::app {
 
@@ -22,6 +26,14 @@ class AppContext;
 /// The 3D viewport: owns the OpenGL context, the renderer and the camera.
 /// Scene content is supplied by the main window. It also owns the frame timer
 /// of the playback: the clock lives in the context, the paint loop here.
+///
+/// A model and a map are two documents over one widget rather than two
+/// widgets: a second QOpenGLWidget would mean a second context, and with it a
+/// second renderer and a second copy of every texture. So the viewport holds
+/// at most one of the two at a time - setModel() and setMap() each drop what
+/// the other put in the scene - and the parts that only a model has (the pose,
+/// the skeleton and bounds overlays, the bone names) simply do nothing while a
+/// map is open.
 class ViewportWidget : public QOpenGLWidget
 {
     Q_OBJECT
@@ -32,6 +44,11 @@ public:
     /// Wall time between two ticks of the frame timer is capped at this, so a
     /// window that was dragged or hidden resumes instead of jumping ahead.
     static constexpr u64 kMaxFrameStepUs = 100000;
+
+    /// Base fly speed a freshly opened map starts at, in world units per
+    /// second: fast enough to cross a 500 unit map in under a minute, slow
+    /// enough that the first press of W does not fling the camera past it.
+    static constexpr float kDefaultFlySpeed = 15.0f;
 
     /// Skeleton overlay: nothing, the rest pose the skeleton stores, or the
     /// pose the player holds, which follows the clip while it runs.
@@ -52,6 +69,24 @@ public:
     void setModel(std::shared_ptr<render::ModelScene> model);
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& model() const { return m_model; }
 
+    /// Shows that map, releasing the GPU objects of whatever was open before.
+    /// Null empties the viewport. The upload waits for the first paint when
+    /// the context is not up yet.
+    void setMap(std::shared_ptr<render::MapScene> map);
+    [[nodiscard]] const std::shared_ptr<render::MapScene>& map() const { return m_map; }
+
+    /// Switches families, editor stand-ins and object groups of the open map
+    /// on and off; the batches are filled again with what is left and
+    /// mapCountsChanged() reports what that is. Remembered while no map is
+    /// open, so a switch survives the next document.
+    void setMapFilter(const render::MapFilter& filter);
+    [[nodiscard]] const render::MapFilter& mapFilter() const { return m_mapFilter; }
+
+    /// Lights the open map with one of its environment variants (a place in
+    /// MapScene::environments): light, fog and background move, the geometry
+    /// stays. Out of range or no map, nothing happens.
+    void setMapEnvironment(size_t index);
+
     /// Copies the visibility of the parts and the highlighted one onto the
     /// items the model was uploaded into.
     void syncParts(int selectedPart);
@@ -64,18 +99,43 @@ public:
     void setBoundsOverlay(bool on);
     [[nodiscard]] bool boundsOverlay() const { return m_boundsOverlay; }
 
+    /// Reference grid switch of the View menu. A map hides the grid whatever
+    /// this says; the wish is remembered and applies again to the next model.
+    void setGridVisible(bool on);
+    [[nodiscard]] bool gridVisible() const { return m_gridWanted; }
+
     void frameScene();
     /// Points the camera at one of the axis presets, framing the same box
     /// frameScene() would.
     void applyCameraPreset(render::Camera::Preset preset);
 
+    /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
+    /// F5 shortcut); a no-op, with no signal, when the camera is there already.
+    void setCameraMode(render::Camera::Mode mode);
+    [[nodiscard]] render::Camera::Mode cameraMode() const { return m_camera.mode(); }
+
 signals:
     void picked(unsigned pickId);
     void rendererReady(const QString& gpu, const QString& version);
-    void statsChanged(unsigned drawCalls, unsigned triangles);
+    void statsChanged(unsigned drawCalls, quint64 triangles, unsigned culled);
+    /// What the filter of the open map leaves on screen: instances of a real
+    /// model, markers of every kind, and the batches they need.
+    void mapCountsChanged(const th::render::MapFilterCounts& counts);
     /// Frames per second the viewport actually paints, measured over the last
     /// window; zero once it stops repainting.
     void frameRateChanged(double fps);
+    /// Wall time between consecutive paints, averaged over the last second of
+    /// continuous painting, with the longest single frame beside it. `passes`
+    /// names the GPU time per pass in debug builds and stays empty in release.
+    /// Emitted once per window; the reading keeps until the next one, so the
+    /// status bar still shows the numbers after the flight that produced them.
+    void frameTimingChanged(double averageMs, double maxMs, const QString& passes);
+    /// The camera switched Orbit and Fly, whether from opening a document, the
+    /// menu, or the F5 shortcut; the Camera menu's checkbox follows this.
+    void cameraModeChanged(render::Camera::Mode mode);
+    /// The mouse wheel picked a new base fly speed; the status bar names it
+    /// for a moment the way a DCC viewport's own overlay would.
+    void flySpeedChanged(double unitsPerSecond);
 
 protected:
     void initializeGL() override;
@@ -85,15 +145,40 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
 
 private:
-    /// Needs a current context: it drops the GPU objects of the model before
-    /// and creates the ones of the model now.
-    void uploadModel();
+    /// Uploads the document that was just set, now or at the first paint.
+    void showContent();
+    /// Fills the batches of the open map with what the filter lets through and
+    /// reports the counts. Needs a current context.
+    void applyMapFilter();
+    /// Needs a current context: it drops the GPU objects of the document
+    /// before and creates the ones of the document now.
+    void uploadContent();
     void frameCamera();
-    /// The box frameCamera() and applyCameraPreset() frame: the model, or the
-    /// scene's line batches (a bare grid), or a default when both are empty.
+    /// The box frameCamera() and applyCameraPreset() frame: the open model or
+    /// map, or the scene's line batches (a bare grid), or a default when there
+    /// is nothing at all.
     void framingBounds(glm::vec3& lo, glm::vec3& hi) const;
+    /// Puts the camera where a freshly opened document wants it: Orbit framed
+    /// on the box for a model, Fly at the file's own camera for a map (Fly
+    /// with a box frame instead when the file carries no usable direction).
+    /// Called once per document, unlike frameCamera(), which the F key and a
+    /// deferred upload also call on a document already open.
+    void applyDocumentCamera();
+    /// One WASD/Q/E/Shift key of the fly input, true if the event named one of
+    /// them (and m_flyInput was updated to `down`). The keys are matched by
+    /// what Qt read and by the native virtual key, so a non-Latin keyboard
+    /// layout still flies on the same caps.
+    bool setFlyKey(const QKeyEvent& event, bool down);
+    /// The fly movement of one frame timer tick.
+    void stepFly(u64 dtUs);
+    /// Any WASD/Q/E key of m_flyInput is down; Shift alone does not count,
+    /// since it only scales a movement that is already happening.
+    [[nodiscard]] bool flying() const;
     /// Copies the bone palettes of the pose onto the draw items and repaints.
     void applyPose();
     /// The copy alone, for the paths that repaint anyway.
@@ -106,6 +191,11 @@ private:
     void rebuildOverlays();
     /// The skeleton batch alone, for the frames of a running clip.
     void refreshSkeleton();
+    /// The frame around the entity selected on the open map, taken down again
+    /// when nothing is selected. Instanced batches carry no per copy switch,
+    /// so the selection is a box beside the map rather than a tint or an
+    /// outline on the copy itself.
+    void refreshSelection();
     /// The pose the overlay draws and the bone names are read off.
     [[nodiscard]] const std::vector<Mat4>& overlayWorlds() const;
     /// Names the joint under the cursor, or takes the tip down.
@@ -114,21 +204,43 @@ private:
     AppContext& m_context;
     render::Renderer m_renderer;
     std::shared_ptr<render::ModelScene> m_model;
-    bool m_modelPending = false;
+    std::shared_ptr<render::MapScene> m_map;
+    render::MapFilter m_mapFilter;
+    bool m_uploadPending = false;
     render::Scene m_scene;
     render::Camera m_camera;
     QPoint m_lastMouse;
     Qt::MouseButtons m_buttons;
     bool m_dragged = false;
+    /// Held WASD/Q/E/Shift keys of Fly mode; sampled by the frame timer, which
+    /// runs while any movement key of it is down (see syncFrameTimer()).
+    render::FlyInput m_flyInput;
+    /// Base fly speed in world units per second, before the Shift boost;
+    /// stepped by the mouse wheel while Fly is active.
+    float m_flySpeed = kDefaultFlySpeed;
     QTimer* m_frameTimer = nullptr;
     QElapsedTimer m_frameClock;
     QElapsedTimer m_rateClock;
     unsigned m_paintedFrames = 0;
+    /// Wall clock between paints; a gap longer than kFrameGapMs means the
+    /// viewport stood still and says nothing about a frame.
+    QElapsedTimer m_paintClock;
+    double m_timingSumMs = 0.0;
+    double m_timingMaxMs = 0.0;
+    unsigned m_timingFrames = 0;
+    /// The camera and filter the instance buffers of the open map were last
+    /// culled for; a paint with the same pair reuses what the buffers hold.
+    glm::mat4 m_culledViewProj{0.0f};
+    bool m_cullDirty = true;
     SkeletonOverlay m_skeletonOverlay = SkeletonOverlay::Off;
     bool m_boundsOverlay = false;
+    bool m_gridWanted = true;
     /// Place of the skeleton batch in Scene::lines, -1 while there is none;
     /// a playback frame rewrites that one entry.
     int m_skeletonLine = -1;
+    /// Place of the selection frame of a map in Scene::lines, -1 while there
+    /// is none; a new selection rewrites that one entry.
+    int m_selectionLine = -1;
     /// Bone the tool tip is showing, -1 when none is.
     int m_hoverBone = -1;
 };

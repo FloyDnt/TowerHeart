@@ -24,8 +24,14 @@ using ProcLoader = std::function<void*(const char*)>;
 struct RenderStats
 {
     u32 drawCalls = 0;
-    u32 triangles = 0;
+    /// Triangles submitted, instance copies counted: an instanced batch pays
+    /// its index count once per instance.
+    u64 triangles = 0;
     u32 lines = 0;
+    /// Instance copies of the instanced draws of the frame.
+    u32 instances = 0;
+    /// Draw items the frustum rejected before they cost a draw call.
+    u32 culled = 0;
 };
 
 /// What the main pass shades a fragment with. Unlit and Normals both skip
@@ -48,6 +54,10 @@ struct RenderSettings
     /// the line overlays are unaffected.
     bool wireframe = false;
     ViewMode viewMode = ViewMode::Lit;
+    /// Global switch over Scene::fog, the way wireframe overrides nothing but
+    /// the look: an overview camera stands past the fog end of every map
+    /// preset and would see nothing but fog, so the app offers to hold it back.
+    bool fog = true;
     /// 0 disables the internal MSAA target: render() then draws straight into
     /// whatever framebuffer is bound, the cheapest path and the one offscreen
     /// callers (thumbnails, picking) always take. A positive count is only
@@ -96,6 +106,21 @@ public:
     [[nodiscard]] const RenderStats& stats() const { return m_stats; }
     [[nodiscard]] const std::string& gpuName() const { return m_gpuName; }
     [[nodiscard]] const std::string& glVersion() const { return m_glVersion; }
+
+#ifndef NDEBUG
+    /// GPU time of the passes of the last render(), read back through
+    /// GL_TIME_ELAPSED queries. The read blocks until the frame is done, which
+    /// a debug build spends gladly for exact numbers; release builds have
+    /// neither the queries nor the wait.
+    struct PassTimes
+    {
+        double mainMs = 0.0;
+        double outlineMs = 0.0;
+        double linesMs = 0.0;
+    };
+
+    [[nodiscard]] const PassTimes& passTimes() const { return m_passTimes; }
+#endif
 
     /// Debug builds only: rebuilds any built-in program whose shaders/*.vert or
     /// *.frag changed on disk since the last check (throttled to a couple of
@@ -150,11 +175,14 @@ private:
     int m_resolveSamples = -1;    // forces a rebuild on the first call
     RenderSettings m_settings;
     RenderStats m_stats;
+    glm::vec3 m_eye{0.0f}; // camera position of the frame, for the fog fade
     std::string m_gpuName;
     std::string m_glVersion;
 #ifndef NDEBUG
     std::vector<ReloadEntry> m_reloadEntries;
     std::chrono::steady_clock::time_point m_lastReloadCheck{};
+    unsigned m_passQueries[3] = {0, 0, 0};
+    PassTimes m_passTimes;
 #endif
 };
 

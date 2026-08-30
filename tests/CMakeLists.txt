@@ -17,6 +17,10 @@ add_executable(th_tests
     unit/skeleton_tests.cpp
     unit/animation_tests.cpp
     unit/animation_index_tests.cpp
+    unit/template_index_tests.cpp
+    unit/map_layers_tests.cpp
+    unit/map_water_tests.cpp
+    unit/map_report_tests.cpp
     unit/golden_tests.cpp
     unit/pipeline_tests.cpp
     unit/log_tests.cpp
@@ -28,16 +32,17 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
+    ${CMAKE_SOURCE_DIR}/src/cli/src/map_report.cpp
 )
 target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image Catch2::Catch2WithMain)
-target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
+target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src ${CMAKE_SOURCE_DIR}/src/cli/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the
 # machine cannot create an OpenGL 4.5 context, the playback controller needs no
 # context at all. glad comes along so a test can read pipeline state back; it is
 # one static copy in the executable, loaded by the renderer.
 if(TH_HAVE_RENDER)
-    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/playback_tests.cpp)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_pick_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
     target_link_libraries(th_tests PRIVATE th::render glad::glad)
 endif()
 target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")

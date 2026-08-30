@@ -5,11 +5,26 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace th::render {
+
+/// Textures of a terrain draw beyond the tile atlas, which rides in the
+/// diffuse slot: the per cell data plane (palette index, flags, side weights
+/// as raw bytes, read with texelFetch) and the four side textures that paint
+/// cliff faces. The sixteen tiles of a map share one of these.
+struct TerrainMaps
+{
+    GpuTexture cells;
+    std::array<GpuTexture, 4> sides;
+    /// World units one atlas tile repeat covers on the ground.
+    float tileSpan = 4.0f;
+    /// World units one side texture repeat covers on a cliff face.
+    float sideSpan = 8.0f;
+};
 
 /// Material as the renderer sees it: the diffuse map of the material record
 /// plus a few switches. Texture pointers are shared between draw items. An
@@ -18,10 +33,19 @@ namespace th::render {
 struct DrawMaterial
 {
     std::shared_ptr<GpuTexture> diffuse;
+    /// Set on the terrain tiles of a map: the fragment stage then picks its
+    /// colour per cell out of the atlas in `diffuse` and the maps here instead
+    /// of sampling `diffuse` by the vertex uv.
+    std::shared_ptr<TerrainMaps> terrain;
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     bool alphaTest = false;
     bool doubleSided = true;
     bool unlit = false;
+    /// The alpha of the item is coverage, not a cutout: it is drawn after the
+    /// opaque items and leaves the depth buffer alone. Items of one scene are
+    /// not sorted against each other, so this is for the few surfaces that do
+    /// not overlap (the water plane of a map).
+    bool blend = false;
 };
 
 /// One thing to draw: a mesh with a transform and, for posed meshes, the bone
@@ -35,7 +59,17 @@ struct DrawItem
     DrawMaterial material;
     glm::mat4 transform{1.0f};
     std::vector<glm::mat4> skinMatrices; // empty for static meshes
-    u32 pickId = 0;                      // 0 = not pickable
+    /// Per instance transforms. When set, the item is one instanced draw of
+    /// `instances->count()` copies and `transform` is the matrix applied
+    /// before each of them, so a mesh keeps its own space change while the
+    /// instance matrix places the copy in the world.
+    std::shared_ptr<GpuInstances> instances;
+    /// World box of everything the item draws, instances included. An item
+    /// that carries one is left out of a frame its box misses entirely.
+    glm::vec3 boundsMin{0.0f};
+    glm::vec3 boundsMax{0.0f};
+    bool hasBounds = false;
+    u32 pickId = 0; // 0 = not pickable
     bool visible = true;
     bool selected = false;
 };
@@ -56,6 +90,23 @@ struct Light
     glm::vec3 color{1.0f, 0.97f, 0.9f};
     float intensity = 1.0f;
     glm::vec3 ambient{0.28f, 0.3f, 0.35f};
+    /// Second directional light. The environment presets of the game light
+    /// their maps with two of them (a key and a fill); a black colour, the
+    /// default, adds nothing and keeps every other scene a one light one.
+    glm::vec3 direction2{0.0f, -1.0f, 0.0f};
+    glm::vec3 color2{0.0f, 0.0f, 0.0f};
+};
+
+/// Linear fog over the distance from the eye: shading fades to `color`
+/// between `start` and `end` world units. Disabled by default; a map scene
+/// turns it on from its environment preset. UI items (unlit materials) and
+/// the debug view modes stay unfogged.
+struct Fog
+{
+    glm::vec3 color{0.0f, 0.0f, 0.0f};
+    float start = 0.0f;
+    float end = 0.0f;
+    bool enabled = false;
 };
 
 struct Scene
@@ -63,6 +114,7 @@ struct Scene
     std::vector<DrawItem> items;
     std::vector<LineBatch> lines;
     Light light;
+    Fog fog;
     glm::vec4 background{0.12f, 0.13f, 0.16f, 1.0f};
     /// Display colour of the selection: the border around a selected item and,
     /// mixed into the shading, the tint on the item itself.
@@ -75,6 +127,40 @@ struct Scene
     void clear();
     [[nodiscard]] bool bounds(glm::vec3& outMin, glm::vec3& outMax) const;
 };
+
+/// The six clip planes of a view projection matrix in world space, each as
+/// (nx, ny, nz, d) with the inside on the positive side.
+struct Frustum
+{
+    glm::vec4 planes[6];
+};
+
+/// Planes of the volume `viewProj` maps onto the clip cube, in the order
+/// left, right, bottom, top, near, far. Normals point inwards and are
+/// normalised, so plane . (p, 1) is the signed distance of a world point.
+[[nodiscard]] Frustum frustumOf(const glm::mat4& viewProj);
+
+/// Does the axis aligned box touch the frustum? A box that lies fully behind
+/// one plane is out; anything else is in, which lets a few boxes near a corner
+/// through. That is the cheap half of the test and the safe half: it rejects
+/// nothing that could show.
+[[nodiscard]] bool intersects(const Frustum& frustum, const glm::vec3& min, const glm::vec3& max);
+
+/// Box of `min`..`max` carried through `transform`, as the axis aligned box of
+/// the eight moved corners.
+void transformBounds(const glm::mat4& transform, const glm::vec3& min, const glm::vec3& max, glm::vec3& outMin,
+                     glm::vec3& outMax);
+
+/// The same box as an oriented one: the centre and the three half axes after
+/// the matrix. A box turned by an instance matrix keeps its shape here, where
+/// transformBounds() grows it into the axis aligned box around the turned one.
+[[nodiscard]] geometry::Obb transformedObb(const glm::mat4& transform, const glm::vec3& min, const glm::vec3& max);
+
+/// The four bytes the pick pass writes for `id`, and the id read back out of
+/// them. The pick target is RGBA8, so an id rides as its own bytes, low one
+/// first, and every value of the range survives the trip.
+[[nodiscard]] std::array<u8, 4> pickBytes(u32 id);
+[[nodiscard]] u32 pickIdOf(const std::array<u8, 4>& bytes);
 
 /// Bone palette for DrawItem::skinMatrices, mirroring the palette of
 /// geometry::skinVertices: entry i is inverseBind[i] * world(bone named by

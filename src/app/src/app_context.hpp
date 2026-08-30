@@ -6,11 +6,13 @@
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/image/image.hpp>
+#include <th/map/template_index.hpp>
 #include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
 #include <th/project/project.hpp>
+#include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/playback.hpp>
 
@@ -99,6 +101,36 @@ public:
     /// uploads it from there. A second call replaces the model that is open.
     void openModel(const AssetRef& ref);
     void closeModel();
+
+    /// Reads the map file into a landscape on the worker pool (a row in Jobs)
+    /// and publishes it with mapOpened(); the viewport uploads it from there.
+    /// A map is a loose file, so the key of the asset carries no chunk.
+    void openMap(const AssetRef& ref);
+    void closeMap();
+
+    /// The open map and its landscape, or null. The parsed file rides along:
+    /// the entities of it belong to the tasks that place objects.
+    [[nodiscard]] const std::shared_ptr<const map::Map>& mapFile() const { return m_map; }
+    [[nodiscard]] const std::shared_ptr<render::MapScene>& mapScene() const { return m_mapScene; }
+    [[nodiscard]] const std::optional<AssetRef>& mapRef() const { return m_mapRef; }
+
+    /// Selects the entity a pick id of the open map names; zero, or an id the
+    /// map does not carry, selects nothing. Clicking the ground of a map ends
+    /// up here with zero and takes the selection down.
+    void selectMapEntity(u32 pickId);
+    [[nodiscard]] u32 selectedMapEntity() const { return m_mapPick; }
+    /// Where the selected entity stands among the batches, or null when
+    /// nothing is selected.
+    [[nodiscard]] const render::MapPick* mapPick() const;
+    /// The record of the selected entity in the open map file, or null.
+    [[nodiscard]] const map::Entity* mapEntity() const;
+    /// The template that entity names, or null when no pack of the
+    /// installation carries that global id.
+    [[nodiscard]] const map::ObjectTemplate* mapTemplate() const;
+    /// Key of the model record the selected entity draws, for opening it in
+    /// the model viewer. The file is empty when the entity draws a marker or
+    /// the catalog does not hold the record.
+    [[nodiscard]] AssetRef mapModelRef() const;
 
     /// Reads the picture into an Image on the worker pool and publishes it
     /// with textureOpened(). Both a record of a picture class and a loose
@@ -204,6 +236,12 @@ signals:
     void textureClosed();
     void textureFailed(const QString& message);
 
+    void mapOpened(const QString& name);
+    void mapClosed();
+    void mapFailed(const QString& message);
+    /// The entity selected on the map changed; zero means none is.
+    void mapEntitySelected(unsigned pickId);
+
     /// Shared clips matched to the skeleton were appended to the open model's
     /// list; the panels showing that list rebuild it.
     void sharedAnimationsAdded();
@@ -233,6 +271,14 @@ private:
     struct ModelSlot
     {
         std::shared_ptr<render::ModelScene> scene;
+        AssetRef ref;
+    };
+
+    /// Result slot of the map job, read on the UI thread the same way.
+    struct MapSlot
+    {
+        std::shared_ptr<const map::Map> map;
+        std::shared_ptr<render::MapScene> scene;
         AssetRef ref;
     };
 
@@ -273,6 +319,7 @@ private:
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
     void adoptModel(quint64 id);
     void adoptTexture(quint64 id);
+    void adoptMap(quint64 id);
 
     /// Points the Material section at whatever the UI selected: a material
     /// asset picked in the browser wins, otherwise the material of the
@@ -305,6 +352,13 @@ private:
     animationIndexFor(const std::shared_ptr<const project::Catalog>& catalog, const std::filesystem::path& cacheFile,
                       const JobProgress& progress, const CancelToken& cancel);
 
+    /// Template index of that catalog, built (through its disk cache) once and
+    /// kept until the catalog is replaced. Its own lock, for the same reason
+    /// the animation index has one: a cold build reads every pack.
+    [[nodiscard]] Result<std::shared_ptr<const map::TemplateIndex>>
+    templateIndexFor(const std::shared_ptr<const project::Catalog>& catalog, const std::filesystem::path& cacheFile,
+                     const JobProgress& progress, const CancelToken& cancel);
+
     JobSystem m_jobs;
     JobRegistry m_jobRegistry;
     project::PackCache m_packs;
@@ -321,6 +375,13 @@ private:
     std::optional<AssetRef> m_pendingAssetRef;
     std::shared_ptr<ModelSlot> m_modelSlot;
     u64 m_modelJob = 0;
+    std::shared_ptr<const map::Map> m_map;
+    std::shared_ptr<render::MapScene> m_mapScene;
+    std::optional<AssetRef> m_mapRef;
+    std::shared_ptr<MapSlot> m_mapSlot;
+    u64 m_mapJob = 0;
+    /// Pick id of the selected entity of the open map, 0 for none.
+    u32 m_mapPick = 0;
     std::shared_ptr<const OpenTexture> m_texture;
     std::optional<AssetRef> m_textureRef;
     std::shared_ptr<TextureSlot> m_textureSlot;
@@ -345,6 +406,9 @@ private:
     std::mutex m_animationIndexMutex;
     std::shared_ptr<const project::Catalog> m_animationIndexCatalog;
     std::shared_ptr<const project::AnimationIndex> m_animationIndex;
+    mutable std::mutex m_templateIndexMutex;
+    std::shared_ptr<const project::Catalog> m_templateIndexCatalog;
+    std::shared_ptr<const map::TemplateIndex> m_templateIndex;
 };
 
 } // namespace th::app

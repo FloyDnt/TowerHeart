@@ -291,6 +291,7 @@ Result<Image> loadTexture(const container::AssetRecord& record, ByteSpan file)
             if (Status s = parsePicture(file, record, sixteenBit, image); !s) {
                 return Error("malformed picture " + record.chunk + ": " + s.error().message);
             }
+            image.cutoutAlpha = isCutoutAlpha(alphaShapeOf(image));
             return image;
         }
 
@@ -304,6 +305,9 @@ Result<Image> loadTexture(const container::AssetRecord& record, ByteSpan file)
         if (Status s = splitFaces(image, flag == recordClass::kReflectionMap); !s) {
             return Error("malformed texture " + record.chunk + ": " + s.error().message);
         }
+        // measured once, here: the material record carries no cutout flag, so
+        // this is the only place the answer can come from
+        image.cutoutAlpha = isCutoutAlpha(alphaShapeOf(image));
     } catch (const ReadError& e) {
         return Error("malformed texture " + record.chunk + ": " + e.what());
     }

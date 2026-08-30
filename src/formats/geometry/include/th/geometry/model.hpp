@@ -88,6 +88,11 @@ struct Mesh
     bool skinned = false;
     VertexLayout layout;
     std::vector<Vertex> vertices;
+    /// The vertex block as the record stores it: vertices.size() records of
+    /// layout.stride bytes, elements at their declared offsets. Kept beside the
+    /// decoded vertices because a renderer uploads it as it is, while tools and
+    /// skinning read the decoded ones. Empty on a mesh built in memory.
+    Bytes rawVertices;
     std::vector<u32> indices; // triangle list, three indices per face
     /// Bone palette: a vertex bone index selects an entry here, the entry is a
     /// skeleton skin id. The values live in the model record, so they are

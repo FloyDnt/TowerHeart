@@ -27,7 +27,7 @@ struct Args
 int runScan(const Args& args);    // scan <game root>
 int runInfo(const Args& args);    // info <file>
 int runDump(const Args& args);    // dump <file> [--offset N] [--end N] [--depth N] [--children N]
-int runMap(const Args& args);     // map <file.omp> [--entities]
+int runMap(const Args& args);     // map <file.omp> [--entities] [--json] [--root <gameRoot>] [--csv <out.csv>]
 int runCatalog(const Args& args); // catalog <game root> [--unknown] [--kind name]
 int runExtract(const Args& args); // extract <pack> <chunk> [<out>] | extract <pack> --all <outDir>
 int runModel(const Args& args);   // model <pack> <chunk> [--root <gameRoot>] [--json]

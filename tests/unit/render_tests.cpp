@@ -2,6 +2,7 @@
 // so every [gl] test skips itself when the context cannot be created (the CI
 // runner has no GPU and stops at the legacy 1.1 software context).
 
+#include "gl_fixture.hpp"
 #include "mini_pack.hpp"
 
 #include <th/container/pack.hpp>
@@ -38,76 +39,8 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
-
-namespace {
-
-/// Creates the offscreen context and the renderer once per test run; every
-/// [gl] test shares them and skips with the stored reason when the machine
-/// cannot provide OpenGL 4.5.
-class GlFixture
-{
-public:
-    static GlFixture& instance()
-    {
-        static GlFixture fixture;
-        return fixture;
-    }
-
-    [[nodiscard]] bool ready() const { return m_context != nullptr; }
-    [[nodiscard]] const std::string& failure() const { return m_failure; }
-    [[nodiscard]] render::OffscreenContext& context() { return *m_context; }
-    [[nodiscard]] render::Renderer& renderer() { return m_renderer; }
-
-private:
-    GlFixture()
-    {
-        Result<std::unique_ptr<render::OffscreenContext>> context = render::OffscreenContext::create(4, 5);
-        if (!context) {
-            m_failure = context.error().message;
-            return;
-        }
-        m_context = std::move(*context);
-        if (Status status = m_renderer.initialize(m_context->procLoader()); !status) {
-            m_failure = status.error().message;
-            m_context.reset();
-        }
-    }
-
-    // declared before the renderer so the renderer is destroyed first, while
-    // the context is still current
-    std::unique_ptr<render::OffscreenContext> m_context;
-    render::Renderer m_renderer;
-    std::string m_failure;
-};
-
-/// Uncompressed 32 bit TGA with the first row on top, for looking at the
-/// rendered image outside the test run.
-Status writeTga(const std::filesystem::path& path, u32 width, u32 height, const Bytes& rgba)
-{
-    ByteWriter w;
-    w.u8v(0);
-    w.u8v(0);
-    w.u8v(2); // uncompressed true colour
-    for (u32 i = 0; i < 5; ++i) {
-        w.u8v(0);
-    }
-    w.u16v(0);
-    w.u16v(0);
-    w.u16v(static_cast<u16>(width));
-    w.u16v(static_cast<u16>(height));
-    w.u8v(32);
-    w.u8v(0x28); // eight alpha bits, first row on top
-    for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
-        w.u8v(rgba[i + 2]);
-        w.u8v(rgba[i + 1]);
-        w.u8v(rgba[i]);
-        w.u8v(rgba[i + 3]);
-    }
-    return file::writeAll(path, w.buffer());
-}
-
-} // namespace
 
 TEST_CASE("an offscreen context provides OpenGL 4.5", "[render][gl]")
 {
@@ -157,6 +90,11 @@ TEST_CASE("the grid renders offscreen and the result is deterministic", "[render
     INFO("grid pixels: " << gridPixels << " of " << total);
     CHECK(gridPixels > total / 200);
     CHECK(gridPixels < total / 2);
+
+#ifndef NDEBUG
+    // a debug build times the passes on the GPU; the grid is lines alone
+    CHECK(gl.renderer().passTimes().linesMs > 0.0);
+#endif
 
     Result<Bytes> second = gl.renderer().renderToImage(scene, camera, kSize, kSize);
     REQUIRE(second);
@@ -221,6 +159,13 @@ void appendBlock(Bytes& out, u16 color)
     const u8 low = static_cast<u8>(color & 0xFF);
     const u8 high = static_cast<u8>(color >> 8);
     out.insert(out.end(), {low, high, low, high, 0, 0, 0, 0});
+}
+
+/// One BC1 block that is entirely a hole: the ordered endpoints put the format
+/// into its one bit alpha mode and every index selects the transparent slot.
+void appendClearBlock(Bytes& out)
+{
+    out.insert(out.end(), {0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF});
 }
 
 /// 8x8 BC1 image built from four blocks, one per quadrant. A 2x2 image would
@@ -802,6 +747,110 @@ TEST_CASE("the pick buffer answers with the id of the item under the point", "[r
     CHECK(gl.renderer().pick(scene, camera, kSize, kSize, kSize, 0) == 0);
 }
 
+TEST_CASE("a cut out quad is drawn and picked through its holes", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    // a leaf card in miniature: the left half of the map is clear, the right
+    // half opaque red, and the quad in front carries it over a solid blue one
+    image::Image leafMap;
+    leafMap.name = "half clear";
+    leafMap.format = image::PixelFormat::Bc1;
+    leafMap.source = image::SourceFormat::Dxt1;
+    leafMap.width = leafMap.height = 8;
+    image::MipLevel level;
+    level.width = level.height = 8;
+    for (u32 row = 0; row < 2; ++row) {
+        appendClearBlock(level.data);
+        appendBlock(level.data, kRed565);
+    }
+    leafMap.levels.push_back(std::move(level));
+    leafMap.cutoutAlpha = image::isCutoutAlpha(image::alphaShapeOf(leafMap));
+    CHECK(leafMap.cutoutAlpha);
+
+    image::Image solidMap;
+    solidMap.format = image::PixelFormat::Bc1;
+    solidMap.width = solidMap.height = 8;
+    image::MipLevel solid;
+    solid.width = solid.height = 8;
+    for (u32 i = 0; i < 4; ++i) {
+        appendBlock(solid.data, kBlue565);
+    }
+    solidMap.levels.push_back(std::move(solid));
+    CHECK_FALSE(image::isCutoutAlpha(image::alphaShapeOf(solidMap)));
+
+    auto leafTexture = std::make_shared<render::GpuTexture>();
+    REQUIRE(leafTexture->upload(leafMap, true));
+    auto solidTexture = std::make_shared<render::GpuTexture>();
+    REQUIRE(solidTexture->upload(solidMap, true));
+
+    render::Camera camera;
+    camera.setTarget(glm::vec3(0.0f));
+    camera.setDistance(5.0f);
+    camera.setAngles(0.0f, 0.0f);
+    camera.setFov(50.0f);
+    const float half = 5.0f * std::tan(glm::radians(25.0f)) * 0.9f;
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(quadMesh(half)));
+
+    // the leaf stands in front and is drawn first, which is what makes the
+    // missing cutout show: its clear texels paint nothing and still stamp the
+    // depth buffer, so the quad behind them is rejected and the background is
+    // left where that quad belongs
+    constexpr u32 kLeafId = 41;
+    constexpr u32 kBehindId = 42;
+    render::Scene scene;
+    scene.showGrid = false;
+    render::DrawItem leaf;
+    leaf.mesh = mesh;
+    leaf.material.diffuse = leafTexture;
+    leaf.material.unlit = true;
+    leaf.material.doubleSided = false;
+    leaf.material.alphaTest = true;
+    leaf.transform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.5f));
+    leaf.pickId = kLeafId;
+    scene.items.push_back(leaf);
+    render::DrawItem behind;
+    behind.mesh = mesh;
+    behind.material.diffuse = solidTexture;
+    behind.material.unlit = true;
+    behind.material.doubleSided = false;
+    behind.transform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -0.5f));
+    behind.pickId = kBehindId;
+    scene.items.push_back(behind);
+
+    constexpr u32 kSize = 64;
+    const u32 hole = kSize / 4;        // well inside the clear half
+    const u32 painted = kSize * 3 / 4; // and inside the painted one
+
+    const Result<Bytes> frame = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(frame);
+    const Rgb throughHole = pixelAt(*frame, kSize, hole, kSize / 2);
+    const Rgb onLeaf = pixelAt(*frame, kSize, painted, kSize / 2);
+    INFO("through the hole " << int(throughHole.r) << ", " << int(throughHole.g) << ", " << int(throughHole.b)
+                             << "; on the leaf " << int(onLeaf.r) << ", " << int(onLeaf.g) << ", " << int(onLeaf.b));
+    CHECK(throughHole.b > 200); // the quad behind, seen through the cutout
+    CHECK(throughHole.r < 40);
+    CHECK(onLeaf.r > 200);
+    CHECK(onLeaf.b < 40);
+
+    // and the pick pass cuts the same texels away, so a click in the hole
+    // answers with what stands behind it rather than with the leaf
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, hole, kSize / 2) == kBehindId);
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, painted, kSize / 2) == kLeafId);
+
+    // without the switch the hole hides the quad behind it and answers for it
+    scene.items[0].material.alphaTest = false;
+    const Result<Bytes> blanket = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(blanket);
+    CHECK(isBackground(*blanket, kSize, static_cast<int>(hole), static_cast<int>(kSize / 2), scene.background));
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, hole, kSize / 2) == kLeafId);
+}
+
 TEST_CASE("a selected item is drawn with a border around its silhouette", "[render][gl]")
 {
     GlFixture& gl = GlFixture::instance();
@@ -1205,6 +1254,52 @@ TEST_CASE("the grid step follows the size of the model", "[render]")
     }
 }
 
+TEST_CASE("a box outside the view pyramid is rejected and one inside is kept", "[render]")
+{
+    render::Camera camera;
+    camera.setTarget(glm::vec3(0.0f));
+    camera.setDistance(20.0f);
+    camera.setAngles(0.0f, 0.0f);
+    camera.setClip(0.5f, 100.0f);
+    const glm::mat4 viewProj = camera.projection(1.0f) * camera.view();
+    const render::Frustum frustum = render::frustumOf(viewProj);
+
+    // the camera sits on +z looking at the origin, so a box at the origin is
+    // in front of it and one far along an axis is not
+    CHECK(render::intersects(frustum, glm::vec3(-1.0f), glm::vec3(1.0f)));
+    CHECK_FALSE(render::intersects(frustum, glm::vec3(400.0f, 0.0f, 0.0f), glm::vec3(402.0f, 2.0f, 2.0f)));
+    CHECK_FALSE(render::intersects(frustum, glm::vec3(-1.0f, 400.0f, -1.0f), glm::vec3(1.0f, 402.0f, 1.0f)));
+    // behind the camera, and past the far plane
+    CHECK_FALSE(render::intersects(frustum, glm::vec3(-1.0f, -1.0f, 40.0f), glm::vec3(1.0f, 1.0f, 42.0f)));
+    CHECK_FALSE(render::intersects(frustum, glm::vec3(-1.0f, -1.0f, -200.0f), glm::vec3(1.0f, 1.0f, -198.0f)));
+    // a box that reaches into the pyramid from far away is kept whole
+    CHECK(render::intersects(frustum, glm::vec3(-400.0f), glm::vec3(400.0f)));
+
+    // every plane normal points inwards, so the centre of the view is on the
+    // positive side of all six
+    for (const glm::vec4& plane : frustum.planes) {
+        CHECK(glm::dot(glm::vec3(plane), glm::vec3(0.0f)) + plane.w > 0.0f);
+        CHECK(glm::length(glm::vec3(plane)) == Approx(1.0f));
+    }
+
+    SECTION("a box carried by a transform keeps every moved corner")
+    {
+        glm::mat4 transform(1.0f);
+        transform = glm::translate(transform, glm::vec3(10.0f, 0.0f, 0.0f));
+        transform = glm::rotate(transform, glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::vec3 lo(0.0f);
+        glm::vec3 hi(0.0f);
+        render::transformBounds(transform, glm::vec3(-1.0f, -2.0f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f), lo, hi);
+        const float diagonal = std::sqrt(2.0f);
+        CHECK(lo.x == Approx(10.0f - diagonal).margin(1e-5));
+        CHECK(hi.x == Approx(10.0f + diagonal).margin(1e-5));
+        CHECK(lo.y == Approx(-2.0f));
+        CHECK(hi.y == Approx(2.0f));
+        CHECK(lo.z == Approx(-diagonal).margin(1e-5));
+        CHECK(hi.z == Approx(diagonal).margin(1e-5));
+    }
+}
+
 TEST_CASE("the joint nearest the cursor is the one a name is read off", "[render]")
 {
     constexpr u32 kSize = 512;
@@ -1299,20 +1394,162 @@ TEST_CASE("camera presets frame a box along an axis", "[render]")
     CHECK(dragged.yaw() != Approx(top.yaw()));
 }
 
+TEST_CASE("fly frames and presets place the eye outside the box, facing the same way Orbit's would", "[render]")
+{
+    const glm::vec3 lo(-1.0f, 0.0f, -1.0f);
+    const glm::vec3 hi(1.0f, 2.0f, 1.0f);
+    const glm::vec3 centre = (lo + hi) * 0.5f;
+
+    render::Camera orbitRef;
+    orbitRef.frame(lo, hi);
+    const float distance = orbitRef.distance();
+
+    // frame(): fly has no target of its own to send to the centre, so it
+    // places the eye the same distance away frame() would put an orbit
+    // camera, back along whatever direction it already faced
+    render::Camera fly;
+    fly.setMode(render::Camera::Mode::Fly);
+    fly.frame(lo, hi);
+    CHECK(glm::length(fly.position() - centre) == Approx(distance).margin(1e-3f));
+    CHECK(glm::distance(fly.position() + fly.forward() * distance, centre) < 1e-3f);
+
+    // framePreset(): the same axis, from the same side, looking the same way
+    // an Orbit camera framed with the identical preset would - Front/Side/Top
+    // are not supposed to read differently just because the mode differs
+    for (const render::Camera::Preset preset :
+         {render::Camera::Preset::Front, render::Camera::Preset::Side, render::Camera::Preset::Top}) {
+        render::Camera orbitPreset;
+        orbitPreset.framePreset(preset, lo, hi);
+
+        render::Camera flyPreset;
+        flyPreset.setMode(render::Camera::Mode::Fly);
+        flyPreset.framePreset(preset, lo, hi);
+
+        INFO("preset " << static_cast<int>(preset));
+        CHECK(flyPreset.position().x == Approx(orbitPreset.position().x).margin(1e-3f));
+        CHECK(flyPreset.position().y == Approx(orbitPreset.position().y).margin(1e-3f));
+        CHECK(flyPreset.position().z == Approx(orbitPreset.position().z).margin(1e-3f));
+        CHECK(flyPreset.forward().x == Approx(orbitPreset.forward().x).margin(1e-3f));
+        CHECK(flyPreset.forward().y == Approx(orbitPreset.forward().y).margin(1e-3f));
+        CHECK(flyPreset.forward().z == Approx(orbitPreset.forward().z).margin(1e-3f));
+    }
+}
+
+TEST_CASE("switching camera mode keeps the eye where it was and facing the same way", "[render]")
+{
+    render::Camera camera;
+    camera.orbit(0.4f, -0.2f);
+    camera.setDistance(7.5f);
+    const glm::vec3 eyeBefore = camera.position();
+    const glm::vec3 forwardBefore = camera.forward();
+
+    camera.setMode(render::Camera::Mode::Fly);
+    CHECK(glm::distance(camera.position(), eyeBefore) < 1e-4f);
+    CHECK(glm::distance(camera.forward(), forwardBefore) < 1e-4f);
+
+    // and back again: the round trip lands on the same eye and direction,
+    // not wherever the leftover distance happens to place an orbit camera
+    camera.setMode(render::Camera::Mode::Orbit);
+    CHECK(glm::distance(camera.position(), eyeBefore) < 1e-3f);
+    CHECK(glm::distance(camera.forward(), forwardBefore) < 1e-3f);
+
+    // same mode again is a no-op: nothing about the eye moves
+    const glm::vec3 eyeNow = camera.position();
+    camera.setMode(render::Camera::Mode::Orbit);
+    CHECK(camera.position() == eyeNow);
+}
+
+TEST_CASE("setLookDirection points forward() at the given direction", "[render]")
+{
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    for (const glm::vec3& direction : {glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f),
+                                       glm::vec3(0.3f, 0.6f, -0.2f), glm::vec3(-0.5f, -0.85f, 0.4f)}) {
+        camera.setLookDirection(direction);
+        const glm::vec3 expected = glm::normalize(direction);
+        INFO("direction " << direction.x << ", " << direction.y << ", " << direction.z);
+        CHECK(camera.forward().x == Approx(expected.x).margin(1e-4f));
+        CHECK(camera.forward().y == Approx(expected.y).margin(1e-4f));
+        CHECK(camera.forward().z == Approx(expected.z).margin(1e-4f));
+    }
+
+    // exactly straight up clamps to kPitchLimit instead of 90 degrees, the
+    // same guard framePreset(Top) relies on: forward() stays shy of world up
+    // rather than running parallel to it, which is what would send view()'s
+    // glm::lookAt into a degenerate cross product
+    camera.setLookDirection(glm::vec3(0.0f, 1.0f, 0.0f));
+    CHECK(camera.forward().y < 1.0f);
+    CHECK(camera.forward().y > 0.999f);
+}
+
+TEST_CASE("a fly step moves along the camera's own forward and right, boosted by Shift", "[render]")
+{
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    camera.setLookDirection(glm::vec3(1.0f, 0.0f, 0.0f)); // facing +X
+    const glm::vec3 start = camera.position();
+
+    render::FlyInput input;
+    input.forward = true;
+    const float speed = 10.0f;
+    const float dt = 0.5f;
+    camera.move(render::flyStep(input, speed, dt));
+    CHECK(glm::distance(camera.position(), start + glm::vec3(speed * dt, 0.0f, 0.0f)) < 1e-4f);
+
+    // holding forward and right at once is one direction, not a diagonal that
+    // outruns a straight press: the step still covers speed * dt in total
+    input.right = true;
+    const glm::vec3 step = render::flyStep(input, speed, dt);
+    CHECK(glm::length(step) == Approx(speed * dt).margin(1e-4f));
+
+    // Shift multiplies the whole step by kFlySpeedBoost
+    input = render::FlyInput{};
+    input.up = true;
+    input.boost = true;
+    CHECK(glm::length(render::flyStep(input, speed, dt)) == Approx(speed * dt * render::kFlySpeedBoost).margin(1e-4f));
+
+    // nothing held moves nothing
+    CHECK(render::flyStep(render::FlyInput{}, speed, dt) == glm::vec3(0.0f));
+}
+
+TEST_CASE("the wheel steps fly speed on a geometric ladder, clamped to a sane range", "[render]")
+{
+    const float speed = 10.0f;
+    const float steppedUp = render::flySpeedStep(speed, 1);
+    const float steppedDown = render::flySpeedStep(speed, -1);
+    CHECK(steppedUp == Approx(speed * render::kFlySpeedStepFactor));
+    CHECK(steppedDown == Approx(speed / render::kFlySpeedStepFactor));
+    // three notches up and back down lands within rounding of where it began
+    CHECK(render::flySpeedStep(render::flySpeedStep(render::flySpeedStep(speed, 1), 1), -2) == Approx(speed));
+    CHECK(render::flySpeedStep(0.001f, -50) == Approx(render::kFlySpeedMin));
+    CHECK(render::flySpeedStep(1'000'000.0f, 50) == Approx(render::kFlySpeedMax));
+}
+
+TEST_CASE("flying is clamped to a frame around the map box, but F always finds the way back", "[render]")
+{
+    const glm::vec3 lo(0.0f, 10.0f, 0.0f);
+    const glm::vec3 hi(100.0f, 40.0f, 200.0f);
+    const glm::vec3 centre = (lo + hi) * 0.5f;
+
+    // inside the box already: nothing moves
+    const glm::vec3 inside(50.0f, 25.0f, 100.0f);
+    CHECK(render::clampFlyPosition(inside, lo, hi) == inside);
+
+    // horizontal: clamped to the box widened 2x from its centre
+    const glm::vec3 farAway(1'000'000.0f, 25.0f, -1'000'000.0f);
+    const glm::vec3 clampedFar = render::clampFlyPosition(farAway, lo, hi);
+    CHECK(clampedFar.x == Approx(centre.x + (hi.x - lo.x))); // centre + half-width * 2
+    CHECK(clampedFar.z == Approx(centre.z - (hi.z - lo.z))); // centre - half-depth * 2
+    CHECK(clampedFar.y == Approx(25.0f));                    // y was already inside, untouched
+
+    // vertical: the ceiling and floor sit kFlyVerticalMargin off the box
+    CHECK(render::clampFlyPosition(glm::vec3(50.0f, 1'000.0f, 100.0f), lo, hi).y ==
+          Approx(hi.y + render::kFlyVerticalMargin));
+    CHECK(render::clampFlyPosition(glm::vec3(50.0f, -1'000.0f, 100.0f), lo, hi).y ==
+          Approx(lo.y - render::kFlyVerticalMargin));
+}
+
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path renderDumpDir()
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "towerheart_render";
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 /// Largest overshoot of a point out of an oriented box, along the axes of the
 /// box; zero or less means the point is inside.

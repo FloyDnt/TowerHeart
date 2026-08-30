@@ -7,9 +7,11 @@
 #include <th/image/loader.hpp>
 
 #include <array>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <ostream>
 #include <string>
@@ -114,6 +116,71 @@ constexpr u16 kRed565 = 0xF800;
 constexpr u16 kBlue565 = 0x001F;
 constexpr u16 kBlack565 = 0x0000;
 constexpr u16 kWhite565 = 0xFFFF;
+
+std::array<u8, 16> filled(u8 value)
+{
+    std::array<u8, 16> out{};
+    out.fill(value);
+    return out;
+}
+
+/// A level of `blocks` blocks stacked in one column, built by `block(i)`. The
+/// alpha shape of a level is measured block by block, so a column of blocks is
+/// the cheapest way to write a known share of clear and solid texels.
+image::Image blockColumn(image::PixelFormat format, u32 blocks, const std::function<Bytes(u32)>& block)
+{
+    image::Image picture;
+    picture.format = format;
+    picture.width = 4;
+    picture.height = 4 * blocks;
+    image::MipLevel level;
+    level.width = picture.width;
+    level.height = picture.height;
+    for (u32 i = 0; i < blocks; ++i) {
+        const Bytes bytes = block(i);
+        level.data.insert(level.data.end(), bytes.begin(), bytes.end());
+    }
+    picture.levels.push_back(std::move(level));
+    return picture;
+}
+
+/// BC1: the first `clear` blocks are punch-through everywhere (c0 <= c1 with
+/// every index three), the rest opaque.
+image::Image bc1Column(u32 blocks, u32 clear)
+{
+    return blockColumn(image::PixelFormat::Bc1, blocks, [clear](u32 i) {
+        return i < clear ? colourBlock(kBlack565, kWhite565, filled(3)) : colourBlock(kWhite565, kBlack565, filled(0));
+    });
+}
+
+/// BC3: `clear` fully transparent blocks, `solid` fully opaque ones and
+/// `middle` blocks of a half transparent grey - the shape of a gloss mask.
+image::Image bc3Column(u32 clear, u32 solid, u32 middle)
+{
+    return blockColumn(image::PixelFormat::Bc3, clear + solid + middle, [clear, solid](u32 i) {
+        // endpoints 255 and 0, so index 0 is opaque, index 1 clear and the
+        // rest steps of the ramp between them
+        const u8 index = i < clear ? u8{1} : (i < clear + solid ? u8{0} : u8{4});
+        return concat(alphaRamp(255, 0, filled(index)), colourBlock(kRed565, kBlue565, filled(0)));
+    });
+}
+
+/// A BGRA level of `texels` texels whose alpha runs through `alphas` in turn.
+image::Image bgraLevel(u32 texels, const std::vector<u8>& alphas)
+{
+    image::Image picture;
+    picture.format = image::PixelFormat::Bgra8;
+    picture.width = texels;
+    picture.height = 1;
+    image::MipLevel level;
+    level.width = texels;
+    level.height = 1;
+    for (u32 i = 0; i < texels; ++i) {
+        level.data.insert(level.data.end(), {0, 0, 0, alphas[i % alphas.size()]});
+    }
+    picture.levels.push_back(std::move(level));
+    return picture;
+}
 
 } // namespace
 
@@ -230,6 +297,76 @@ TEST_CASE("BC3 keeps the fixed ends when the alpha endpoints are ordered", "[ima
         INFO("alpha index " << i);
         CHECK(texel(*rgba, 4, i % 4, i / 4).a == expected[i]);
     }
+}
+
+TEST_CASE("the alpha shape of a level counts its clear and its solid texels", "[image]")
+{
+    const image::AlphaShape opaque = image::alphaShapeOf(bc1Column(4, 0));
+    CHECK(opaque.texels == 64);
+    CHECK(opaque.clear == 0);
+    CHECK(opaque.solid == 64);
+
+    const image::AlphaShape holed = image::alphaShapeOf(bc1Column(4, 1));
+    CHECK(holed.clear == 16);
+    CHECK(holed.solid == 48);
+    CHECK(holed.clearShare() == Catch::Approx(0.25));
+    CHECK(holed.maskShare() == Catch::Approx(1.0));
+
+    // BC2 nibbles of eight stand for alpha 136, which is neither
+    const image::Image middle = blockColumn(image::PixelFormat::Bc2, 2, [](u32) {
+        return concat(alphaNibbles(filled(8)), colourBlock(kRed565, kBlue565, filled(0)));
+    });
+    const image::AlphaShape grey = image::alphaShapeOf(middle);
+    CHECK(grey.texels == 32);
+    CHECK(grey.clear == 0);
+    CHECK(grey.solid == 0);
+
+    const image::AlphaShape bgra = image::alphaShapeOf(bgraLevel(8, {0, 255}));
+    CHECK(bgra.texels == 8);
+    CHECK(bgra.clear == 4);
+    CHECK(bgra.solid == 4);
+
+    // a level nobody stored says nothing rather than dividing by zero
+    CHECK(image::alphaShapeOf(image::Image{}).texels == 0);
+    CHECK(image::alphaShapeOf(image::Image{}).clearShare() == 0.0);
+}
+
+TEST_CASE("a coverage mask is told from a gloss mask by the shape of its alpha", "[image]")
+{
+    // foliage: a real share of holes, a real share of solid, nothing between
+    CHECK(image::isCutoutAlpha(image::alphaShapeOf(bc1Column(4, 1))));
+    CHECK(image::isCutoutAlpha(image::alphaShapeOf(bc3Column(8, 8, 0))));
+    CHECK(image::isCutoutAlpha(image::alphaShapeOf(bgraLevel(64, {0, 255, 255, 255}))));
+
+    // a colour map without a hole in it
+    CHECK_FALSE(image::isCutoutAlpha(image::alphaShapeOf(bc1Column(4, 0))));
+    // one hole in a hundred blocks is a stray texel, not a cutout
+    CHECK_FALSE(image::isCutoutAlpha(image::alphaShapeOf(bc1Column(100, 1))));
+    // a gloss mask: the alpha rides the middle of the range
+    CHECK_FALSE(image::isCutoutAlpha(image::alphaShapeOf(bc3Column(2, 0, 14))));
+    CHECK_FALSE(image::isCutoutAlpha(image::alphaShapeOf(bgraLevel(64, {120, 130, 140, 0}))));
+    // a light beam or a fade: clear and a gradient, with nothing solid left
+    CHECK_FALSE(image::isCutoutAlpha(image::alphaShapeOf(bc3Column(8, 0, 8))));
+}
+
+TEST_CASE("a texture record answers whether its alpha is a cutout", "[image]")
+{
+    // half the block transparent, half of it opaque: a leaf card in miniature
+    std::array<u8, 16> alphaIndices{};
+    for (u32 i = 0; i < 16; ++i) {
+        alphaIndices[i] = static_cast<u8>(i < 8 ? 1 : 0); // endpoint 0, then endpoint 255
+    }
+    const Bytes cutout = concat(alphaRamp(255, 0, alphaIndices), colourBlock(kRed565, kBlue565, filled(0)));
+    Result<image::Image> leaf =
+        loadOne(test::pixelTextureRecord({.levels = {LevelSpec{4, 4, test::kCodeDxt5, cutout}}}));
+    REQUIRE(leaf);
+    CHECK(leaf->cutoutAlpha);
+
+    const Bytes plain = concat(alphaRamp(255, 0, filled(0)), colourBlock(kRed565, kBlue565, filled(0)));
+    Result<image::Image> opaque =
+        loadOne(test::pixelTextureRecord({.levels = {LevelSpec{4, 4, test::kCodeDxt5, plain}}}));
+    REQUIRE(opaque);
+    CHECK_FALSE(opaque->cutoutAlpha);
 }
 
 TEST_CASE("a block only covers the texels the level really has", "[image]")

@@ -7,7 +7,9 @@
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
+#include <th/map/map.hpp>
 #include <th/project/installation_packs.hpp>
+#include <th/render/map_objects.hpp>
 
 #include <QMetaObject>
 #include <QString>
@@ -24,6 +26,27 @@ namespace th::app {
 namespace {
 
 constexpr const char* kCancelledMessage = "cancelled";
+
+/// Template index cache of a project, beside the catalog cache. The path is
+/// built here because the project file only knows the folder.
+constexpr const char* kTemplateIndexCacheName = "templates.bin";
+
+/// The pack cache of the application seen as the opener the object builder of
+/// a map asks for. The cache hands out shared pointers, so a pack stays alive
+/// as long as the builder holds it, even when the cache evicts its own entry.
+class CachePacks final : public render::PackOpener
+{
+public:
+    explicit CachePacks(project::PackCache& cache) : m_cache(cache) {}
+
+    [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& file) override
+    {
+        return m_cache.open(file);
+    }
+
+private:
+    project::PackCache& m_cache;
+};
 
 } // namespace
 
@@ -137,6 +160,7 @@ void AppContext::applyProjectSettings(const project::ProjectFile& project)
 void AppContext::closeProject()
 {
     closeModel();
+    closeMap();
     closeTexture();
     cancelJob(m_catalogJob);
     m_catalogJob = 0;
@@ -153,6 +177,11 @@ void AppContext::closeProject()
         const std::lock_guard lock(m_animationIndexMutex);
         m_animationIndexCatalog.reset();
         m_animationIndex.reset();
+    }
+    {
+        const std::lock_guard lock(m_templateIndexMutex);
+        m_templateIndexCatalog.reset();
+        m_templateIndex.reset();
     }
     m_packs.clear();
     if (m_project) {
@@ -176,6 +205,7 @@ void AppContext::openAsset(const AssetRef& ref)
     switch (entry->kind) {
     case AssetKind::Model: openModel(ref); return;
     case AssetKind::Texture: openTexture(ref); return;
+    case AssetKind::Map: openMap(ref); return;
     default: break;
     }
     emit statusMessage(QStringLiteral("%1 is a %2; no document reads that kind yet")
@@ -215,6 +245,7 @@ void AppContext::openModel(const AssetRef& ref)
         return;
     }
 
+    closeMap(); // one viewport, one document: the map that was open lets go
     cancelJob(m_modelJob);
     cancelJob(m_matchJob); // the shared clips of the previous model are stale
     auto slot = std::make_shared<ModelSlot>();
@@ -349,6 +380,190 @@ void AppContext::openTexture(const AssetRef& ref)
                        progress(1.0f, "done");
                        return Status::success();
                    });
+}
+
+void AppContext::openMap(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    if (!m_project) {
+        return;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    if (!catalog) {
+        m_pendingAssetRef = ref; // opened as soon as the catalog arrives
+        return;
+    }
+    const project::AssetEntry* entry = catalog->find(ref);
+    if (entry == nullptr) {
+        emit mapFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
+        return;
+    }
+    if (entry->kind != AssetKind::Map) {
+        emit mapFailed(QStringLiteral("%1 is a %2, not a map")
+                           .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
+        return;
+    }
+
+    closeModel(); // the viewport is shared, so the model that was open lets go
+    cancelJob(m_mapJob);
+    auto slot = std::make_shared<MapSlot>();
+    slot->ref = catalog->refOf(*entry);
+    m_mapSlot = slot;
+    const std::filesystem::path path = entry->file;
+    const std::filesystem::path cacheFile = m_project->cacheDir / kTemplateIndexCacheName;
+    m_mapJob = runTracked(
+        QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
+        [this, catalog, path, cacheFile, slot](const JobProgress& progress, const CancelToken& cancel) {
+            progress(0.02f, "reading the map file");
+            Result<map::Map> parsed = map::loadMap(path);
+            if (!parsed) {
+                return Status(parsed.error());
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            progress(0.08f, "building the terrain");
+            auto scene = std::make_shared<render::MapScene>(render::buildMapScene(*parsed));
+            if (scene->tiles.empty()) {
+                return Status(Error("no terrain in " + file::toUtf8(path)));
+            }
+
+            const Result<std::shared_ptr<const map::TemplateIndex>> templates = templateIndexFor(
+                catalog, cacheFile,
+                [&progress](float fraction, const std::string& message) { progress(0.1f + fraction * 0.3f, message); },
+                cancel);
+            if (!templates) {
+                return Status(templates.error());
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            const std::shared_ptr<const project::ChunkIndex> chunks = chunkIndexFor(catalog);
+            // built per job, so the packs it opens fall back to the cache and
+            // its eviction as soon as the map is read
+            const project::InstallationPacks source(*chunks, m_packs);
+            CachePacks opener(m_packs);
+            scene->objects = render::buildMapObjects(
+                *parsed, **templates, opener, &source,
+                [&progress](size_t done, size_t total) {
+                    progress(0.45f + 0.5f * (total != 0 ? static_cast<float>(done) / static_cast<float>(total) : 1.0f),
+                             std::to_string(done) + " of " + std::to_string(total) + " entities");
+                },
+                &cancel);
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            progress(0.96f, "reading the terrain textures");
+            // a set that cannot be read keeps the height ramp; the miss is
+            // logged, not raised: the map is still worth showing
+            if (Status status = render::buildTerrainTextures(*parsed, **templates, opener, *scene); !status) {
+                log::warning("app", "terrain textures of {}: {}", parsed->mapId, status.error().message);
+            }
+            // same rule for the lighting: a preset that cannot be read keeps
+            // the default light of the scene
+            if (Status status = render::buildMapEnvironment(*parsed, **templates, opener, *scene); !status) {
+                log::warning("app", "environment of {}: {}", parsed->mapId, status.error().message);
+            }
+            progress(0.97f, "sorting the markers");
+            scene->markers = render::buildMapMarkers(*parsed, scene->objects);
+            // every instance and every marker gets its own pick id, so a click
+            // in the viewport names one entity of the file
+            render::numberMapPicks(*scene);
+
+            slot->scene = std::move(scene);
+            slot->map = std::make_shared<const map::Map>(std::move(*parsed));
+            progress(1.0f, "done");
+            return Status::success();
+        });
+}
+
+void AppContext::closeMap()
+{
+    cancelJob(m_mapJob);
+    m_mapJob = 0;
+    m_mapSlot.reset();
+    if (!m_mapScene) {
+        return;
+    }
+    m_mapScene.reset();
+    m_map.reset();
+    m_mapRef.reset();
+    selectMapEntity(0);
+    emit mapClosed();
+}
+
+void AppContext::selectMapEntity(u32 pickId)
+{
+    // an id no longer in the table is the same as none: the map behind it was
+    // replaced while the click was in flight
+    const u32 wanted = m_mapScene && render::mapPickOf(*m_mapScene, pickId) != nullptr ? pickId : 0;
+    if (m_mapPick == wanted) {
+        return;
+    }
+    m_mapPick = wanted;
+    emit mapEntitySelected(m_mapPick);
+}
+
+const render::MapPick* AppContext::mapPick() const
+{
+    return m_mapScene ? render::mapPickOf(*m_mapScene, m_mapPick) : nullptr;
+}
+
+const map::Entity* AppContext::mapEntity() const
+{
+    const render::MapPick* pick = mapPick();
+    if (pick == nullptr || !m_map || pick->group >= m_map->groups.size()) {
+        return nullptr;
+    }
+    const map::EntityGroup& group = m_map->groups[pick->group];
+    return pick->entity < group.entities.size() ? &group.entities[pick->entity] : nullptr;
+}
+
+const map::ObjectTemplate* AppContext::mapTemplate() const
+{
+    const render::MapPick* pick = mapPick();
+    if (pick == nullptr || pick->templateId == render::kNoTemplateId) {
+        return nullptr;
+    }
+    const std::lock_guard<std::mutex> lock(m_templateIndexMutex);
+    return m_templateIndex ? m_templateIndex->find(pick->templateId) : nullptr;
+}
+
+AssetRef AppContext::mapModelRef() const
+{
+    const render::MapPick* pick = mapPick();
+    if (pick == nullptr || pick->model < 0 || !m_mapScene || !m_project || !m_catalog) {
+        return {};
+    }
+    const std::vector<render::MapModel>& models = m_mapScene->objects.models;
+    if (static_cast<size_t>(pick->model) >= models.size()) {
+        return {};
+    }
+    const render::MapModel& model = models[static_cast<size_t>(pick->model)];
+    const AssetRef key = AssetRef::makeRef(AssetKind::Model, model.pack, model.chunk, model.name, m_project->gameRoot);
+    const project::AssetEntry* entry = m_catalog->find(key);
+    return entry != nullptr ? m_catalog->refOf(*entry) : AssetRef{};
+}
+
+void AppContext::adoptMap(quint64 id)
+{
+    m_mapJob = 0;
+    const std::shared_ptr<MapSlot> slot = std::move(m_mapSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->scene) {
+        emit mapFailed(info->message.empty() ? QStringLiteral("the map produced nothing")
+                                             : QString::fromStdString(info->message));
+        return;
+    }
+    m_mapScene = slot->scene;
+    m_map = slot->map;
+    m_mapRef = slot->ref;
+    m_mapPick = 0; // the ids of the map before name nothing here
+    emit mapOpened(QString::fromStdString(m_mapRef->name));
+    emit mapEntitySelected(0);
 }
 
 void AppContext::closeTexture()
@@ -693,6 +908,10 @@ void AppContext::onJobFinished(quint64 id)
         adoptTexture(id);
         return;
     }
+    if (id == m_mapJob) {
+        adoptMap(id);
+        return;
+    }
     if (id == m_matchJob) {
         adoptSharedAnimations(id);
         return;
@@ -933,6 +1152,35 @@ AppContext::animationIndexFor(const std::shared_ptr<const project::Catalog>& cat
     m_animationIndex = std::make_shared<const project::AnimationIndex>(std::move(*built));
     m_animationIndexCatalog = catalog;
     return m_animationIndex;
+}
+
+Result<std::shared_ptr<const map::TemplateIndex>>
+AppContext::templateIndexFor(const std::shared_ptr<const project::Catalog>& catalog,
+                             const std::filesystem::path& cacheFile, const JobProgress& progress,
+                             const CancelToken& cancel)
+{
+    const std::lock_guard lock(m_templateIndexMutex);
+    if (m_templateIndexCatalog == catalog && m_templateIndex) {
+        return m_templateIndex;
+    }
+    std::vector<ContentFile> packs;
+    for (const ContentFile& content : catalog->files()) {
+        if (content.kind == ContentKind::ResourcePack) {
+            packs.push_back(content);
+        }
+    }
+    Result<map::TemplateIndex> built = map::TemplateIndex::buildCached(
+        packs, cacheFile,
+        [&progress](size_t done, size_t total, const std::string& current) {
+            progress(total != 0 ? static_cast<float>(done) / static_cast<float>(total) : 1.0f, current);
+        },
+        &cancel);
+    if (!built) {
+        return built.error();
+    }
+    m_templateIndex = std::make_shared<const map::TemplateIndex>(std::move(*built));
+    m_templateIndexCatalog = catalog;
+    return m_templateIndex;
 }
 
 void AppContext::adoptCatalog(std::shared_ptr<project::Catalog> catalog)

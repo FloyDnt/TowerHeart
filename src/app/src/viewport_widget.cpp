@@ -3,7 +3,10 @@
 #include "app_context.hpp"
 
 #include <th/core/log.hpp>
+#include <th/map/map.hpp>
 
+#include <QFocusEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QTimer>
@@ -22,12 +25,24 @@ constexpr int kFrameIntervalMs = 16;
 /// How often the painted frame rate is reported.
 constexpr qint64 kRateWindowMs = 500;
 
+/// How much continuous painting goes into one frame time reading.
+constexpr double kTimingWindowMs = 1000.0;
+
+/// A pause between two paints longer than this is the viewport standing
+/// still, not a frame that took this long.
+constexpr double kFrameGapMs = 500.0;
+
 /// Overlay colours. Warm bones read against the cool default background and
 /// against the diffuse maps of the game, which are mostly earth and stone; the
 /// box of the record stays green so the two never blend into one drawing.
 const glm::vec4 kBoneColor(1.0f, 0.45f, 0.15f, 1.0f);
 const glm::vec4 kJointColor(1.0f, 0.78f, 0.35f, 1.0f);
 const glm::vec4 kBoundsColor(0.25f, 0.9f, 0.45f, 1.0f);
+
+/// Frame around the entity selected on a map. The same warm yellow the
+/// renderer borders a selected item with, so one selection reads the same
+/// whichever document is open.
+const glm::vec4 kSelectionColor(1.0f, 0.8f, 0.2f, 1.0f);
 
 /// Arm of a joint cross as a share of the model box diagonal, so a beetle and
 /// a statue get crosses of the same apparent size in a framed viewport.
@@ -57,6 +72,10 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
     connect(&m_context, &AppContext::playbackTimeChanged, this, &ViewportWidget::applyPose);
     connect(&m_context, &AppContext::animationSelected, this, [this](int) { applyPose(); });
     connect(&m_context, &AppContext::playbackChanged, this, &ViewportWidget::syncFrameTimer);
+    connect(&m_context, &AppContext::mapEntitySelected, this, [this](unsigned) {
+        refreshSelection();
+        update();
+    });
 }
 
 ViewportWidget::~ViewportWidget()
@@ -65,6 +84,7 @@ ViewportWidget::~ViewportWidget()
     makeCurrent();
     m_scene.clear();
     m_model.reset();
+    m_map.reset();
     m_renderer.shutdown();
     doneCurrent();
 }
@@ -84,23 +104,113 @@ void ViewportWidget::initializeGL()
 void ViewportWidget::setModel(std::shared_ptr<render::ModelScene> model)
 {
     m_model = std::move(model);
-    m_modelPending = true;
+    if (m_model) {
+        m_map.reset();
+    }
+    showContent();
+}
+
+void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
+{
+    m_map = std::move(map);
+    if (m_map) {
+        m_model.reset();
+    }
+    // the groups belong to the file that was just opened, so the group
+    // switches start over with every map and the panel fills them in again;
+    // the family and stand-in switches belong to the user and stay
+    m_mapFilter.groups.clear();
+    showContent();
+}
+
+void ViewportWidget::setMapFilter(const render::MapFilter& filter)
+{
+    m_mapFilter = filter;
+    if (!m_map || !m_renderer.ready()) {
+        return;
+    }
+    makeCurrent();
+    applyMapFilter();
+    doneCurrent();
+    update();
+}
+
+void ViewportWidget::setMapEnvironment(size_t index)
+{
+    if (!m_map || index >= m_map->environments.size()) {
+        return;
+    }
+    m_map->environment = m_map->environments[index].look;
+    if (m_map->environment.ready) {
+        m_scene.light = m_map->environment.light;
+        m_scene.fog = m_map->environment.fog;
+        m_scene.background = m_map->environment.background;
+        update();
+    }
+}
+
+void ViewportWidget::applyMapFilter()
+{
+    if (!m_map) {
+        return;
+    }
+    const Result<render::MapFilterCounts> counts = render::applyMapFilter(*m_map, m_scene, m_mapFilter);
+    if (!counts) {
+        log::error("viewport", "{}", counts.error().message);
+        return;
+    }
+    // the filter refilled the buffers with everything it shows; the next
+    // paint cuts them down to its own frame again
+    m_cullDirty = true;
+    emit mapCountsChanged(*counts);
+}
+
+void ViewportWidget::showContent()
+{
+    m_uploadPending = true;
+    m_cullDirty = true;
+    // frame times of the document before say nothing about this one
+    m_timingSumMs = 0.0;
+    m_timingMaxMs = 0.0;
+    m_timingFrames = 0;
+    m_paintClock.invalidate();
+    emit frameTimingChanged(0.0, 0.0, QString());
     if (!m_renderer.ready()) {
         update(); // the first paint has the context and does the upload
         return;
     }
     makeCurrent();
-    uploadModel();
-    frameCamera();
+    uploadContent();
+    applyDocumentCamera();
     doneCurrent();
     update();
 }
 
-void ViewportWidget::uploadModel()
+void ViewportWidget::uploadContent()
 {
-    m_modelPending = false;
-    m_scene.items.clear(); // the GPU objects of the model before go here
+    m_uploadPending = false;
+    m_scene.items.clear(); // the GPU objects of the document before go here
+    // the map before may have set its environment; a model (or a map whose
+    // preset did not resolve) gets the defaults back
+    m_scene.light = render::Light{};
+    m_scene.fog = render::Fog{};
+    m_scene.background = render::Scene{}.background;
     rebuildOverlays();
+    if (m_map) {
+        if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {
+            log::error("viewport", "{}", status.error().message);
+        }
+        if (Status status = render::uploadMapObjects(m_map->objects, m_scene); !status) {
+            log::error("viewport", "{}", status.error().message);
+        }
+        if (Status status = render::uploadMapMarkers(m_map->markers, m_scene); !status) {
+            log::error("viewport", "{}", status.error().message);
+        }
+        // the marker batches come up empty and the model batches hold
+        // everything, so the filter has to run before the first frame
+        applyMapFilter();
+        return;
+    }
     if (!m_model) {
         return;
     }
@@ -157,12 +267,24 @@ void ViewportWidget::setBoundsOverlay(bool on)
     update();
 }
 
+void ViewportWidget::setGridVisible(bool on)
+{
+    m_gridWanted = on;
+    m_scene.showGrid = on && !m_map;
+    update();
+}
+
 void ViewportWidget::rebuildOverlays()
 {
     m_scene.lines.clear();
     m_skeletonLine = -1;
+    m_selectionLine = -1;
+    // the landscape is the floor of a map, and a reference grid the size of a
+    // model would sit inside it saying nothing
+    m_scene.showGrid = !m_map && m_gridWanted;
     if (!m_model) {
         m_scene.gridSize = render::kGridCellsPerSide * render::gridStep(0.0f);
+        refreshSelection();
         return;
     }
     // the grid keeps its line count, so the step it is drawn with also sets
@@ -192,6 +314,26 @@ void ViewportWidget::refreshSkeleton()
     const float arm = glm::length(m_model->boundsMax - m_model->boundsMin) * kJointSize;
     m_scene.lines[static_cast<size_t>(m_skeletonLine)] =
         render::makeSkeleton(*skeleton, overlayWorlds(), arm, kBoneColor, kJointColor);
+}
+
+void ViewportWidget::refreshSelection()
+{
+    if (!m_map) {
+        return;
+    }
+    render::LineBatch batch;
+    if (const render::MapPick* pick = m_context.mapPick(); pick != nullptr) {
+        batch = render::makeObb(render::mapPickBounds(*m_map, *pick), kSelectionColor);
+        // a frame around a hut standing among other huts has to be readable
+        // through them, the way the skeleton overlay is read through its mesh
+        batch.depthTest = false;
+    }
+    if (m_selectionLine < 0) {
+        m_selectionLine = static_cast<int>(m_scene.lines.size());
+        m_scene.lines.emplace_back();
+    }
+    // an empty batch draws nothing, which is what no selection looks like
+    m_scene.lines[static_cast<size_t>(m_selectionLine)] = std::move(batch);
 }
 
 const std::vector<Mat4>& ViewportWidget::overlayWorlds() const
@@ -237,7 +379,9 @@ void ViewportWidget::showBoneName(const QPointF& local, const QPoint& global)
 
 void ViewportWidget::syncFrameTimer()
 {
-    if (m_context.player().playing()) {
+    // the timer serves two clocks now: a playing clip and a held fly key,
+    // either one enough to keep it running the way playback alone used to
+    if (m_context.player().playing() || flying()) {
         if (!m_frameTimer->isActive()) {
             m_frameClock.start();
             m_frameTimer->start();
@@ -254,7 +398,63 @@ void ViewportWidget::onFrameTick()
     const qint64 elapsedNs = m_frameClock.isValid() ? m_frameClock.nsecsElapsed() : 0;
     m_frameClock.restart();
     const u64 dtUs = std::min(static_cast<u64>(std::max<qint64>(elapsedNs, 0) / 1000), kMaxFrameStepUs);
-    m_context.advancePlayback(dtUs);
+    if (m_context.player().playing()) {
+        m_context.advancePlayback(dtUs);
+    }
+    if (flying() && m_camera.mode() == render::Camera::Mode::Fly) {
+        stepFly(dtUs);
+    }
+}
+
+bool ViewportWidget::flying() const
+{
+    return m_flyInput.forward || m_flyInput.backward || m_flyInput.left || m_flyInput.right || m_flyInput.up ||
+           m_flyInput.down;
+}
+
+bool ViewportWidget::setFlyKey(const QKeyEvent& event, bool down)
+{
+    // a non-Latin layout hands Qt the letter the key types, not the one
+    // printed on the cap, so W reads as some other codepoint; the native
+    // virtual key is the cap itself (Latin letters on Windows), which is what
+    // a movement key means
+    const auto flagOf = [this](int key) -> bool* {
+        switch (key) {
+        case Qt::Key_W: return &m_flyInput.forward;
+        case Qt::Key_S: return &m_flyInput.backward;
+        case Qt::Key_A: return &m_flyInput.left;
+        case Qt::Key_D: return &m_flyInput.right;
+        // Q/E rather than Space/Ctrl: the down/up pair most editor fly cameras
+        // settle on, which leaves Space and Ctrl free of a second meaning here
+        case Qt::Key_E: return &m_flyInput.up;
+        case Qt::Key_Q: return &m_flyInput.down;
+        case Qt::Key_Shift: return &m_flyInput.boost;
+        default: return nullptr;
+        }
+    };
+    bool* flag = flagOf(event.key());
+    if (flag == nullptr) {
+        flag = flagOf(static_cast<int>(event.nativeVirtualKey()));
+    }
+    if (flag == nullptr) {
+        return false;
+    }
+    *flag = down;
+    return true;
+}
+
+void ViewportWidget::stepFly(u64 dtUs)
+{
+    const float dtSeconds = static_cast<float>(dtUs) / 1'000'000.0f;
+    const glm::vec3 delta = render::flyStep(m_flyInput, m_flySpeed, dtSeconds);
+    if (delta == glm::vec3(0.0f)) {
+        return;
+    }
+    m_camera.move(delta);
+    glm::vec3 lo, hi;
+    framingBounds(lo, hi);
+    m_camera.setPosition(render::clampFlyPosition(m_camera.position(), lo, hi));
+    update();
 }
 
 void ViewportWidget::syncParts(int selectedPart)
@@ -287,9 +487,24 @@ void ViewportWidget::paintGL()
     const qreal dpr = devicePixelRatioF();
     const auto w = static_cast<u32>(width() * dpr);
     const auto h = static_cast<u32>(height() * dpr);
-    if (m_modelPending) {
-        uploadModel();
-        frameCamera();
+    if (m_uploadPending) {
+        uploadContent();
+        applyDocumentCamera();
+    }
+    if (m_map && w > 0 && h > 0) {
+        // the copies one frame can see, refilled only when the camera or the
+        // filter moved since the buffers were last filled
+        const float aspect = static_cast<float>(w) / static_cast<float>(h);
+        const glm::mat4 viewProj = m_camera.projection(aspect) * m_camera.view();
+        if (m_cullDirty || viewProj != m_culledViewProj) {
+            const Result<render::MapCullCounts> culled = render::cullMapInstances(
+                *m_map, m_scene, m_mapFilter, render::frustumOf(viewProj), m_camera.position());
+            if (!culled) {
+                log::error("viewport", "{}", culled.error().message);
+            }
+            m_culledViewProj = viewProj;
+            m_cullDirty = false;
+        }
     }
     render::RenderTarget::bindDefault(defaultFramebufferObject());
     m_renderer.reloadChangedShaders(); // debug builds only; throttled internally
@@ -301,7 +516,38 @@ void ViewportWidget::paintGL()
     } else {
         m_renderer.render(m_scene, m_camera, w, h);
     }
-    emit statsChanged(m_renderer.stats().drawCalls, m_renderer.stats().triangles);
+    const render::RenderStats& stats = m_renderer.stats();
+    emit statsChanged(stats.drawCalls, stats.triangles, stats.culled);
+
+    // wall time from paint to paint, whatever drives them: the fly timer, a
+    // clip, or a mouse drag. A long gap means the viewport stood still.
+    if (m_paintClock.isValid()) {
+        const double ms = static_cast<double>(m_paintClock.nsecsElapsed()) / 1e6;
+        if (ms < kFrameGapMs) {
+            m_timingSumMs += ms;
+            m_timingMaxMs = std::max(m_timingMaxMs, ms);
+            ++m_timingFrames;
+            if (m_timingSumMs >= kTimingWindowMs) {
+                QString passes;
+#ifndef NDEBUG
+                const render::Renderer::PassTimes& gpu = m_renderer.passTimes();
+                passes = QStringLiteral("GPU main %1, outline %2, lines %3 ms")
+                             .arg(gpu.mainMs, 0, 'f', 2)
+                             .arg(gpu.outlineMs, 0, 'f', 2)
+                             .arg(gpu.linesMs, 0, 'f', 2);
+#endif
+                emit frameTimingChanged(m_timingSumMs / m_timingFrames, m_timingMaxMs, passes);
+                m_timingSumMs = 0.0;
+                m_timingMaxMs = 0.0;
+                m_timingFrames = 0;
+            }
+        } else {
+            m_timingSumMs = 0.0;
+            m_timingMaxMs = 0.0;
+            m_timingFrames = 0;
+        }
+    }
+    m_paintClock.restart();
 
     if (!m_frameTimer->isActive()) {
         // a viewport that only repaints on a mouse move has no frame rate to
@@ -336,7 +582,10 @@ void ViewportWidget::applyCameraPreset(render::Camera::Preset preset)
 
 void ViewportWidget::framingBounds(glm::vec3& lo, glm::vec3& hi) const
 {
-    if (m_model) {
+    if (m_map) {
+        lo = m_map->boundsMin;
+        hi = m_map->boundsMax;
+    } else if (m_model) {
         // the box of the drawn positions; Scene::bounds() only sees the line
         // batches, mesh vertices live on the GPU by then
         lo = m_model->boundsMin;
@@ -352,6 +601,41 @@ void ViewportWidget::frameCamera()
     glm::vec3 lo, hi;
     framingBounds(lo, hi);
     m_camera.frame(lo, hi);
+}
+
+void ViewportWidget::setCameraMode(render::Camera::Mode mode)
+{
+    if (m_camera.mode() == mode) {
+        return;
+    }
+    m_camera.setMode(mode);
+    emit cameraModeChanged(mode);
+}
+
+void ViewportWidget::applyDocumentCamera()
+{
+    if (!m_map) {
+        // a model resets to Orbit even if a map left the camera flying, and
+        // frames on its box the way it always has
+        setCameraMode(render::Camera::Mode::Orbit);
+        frameCamera();
+        return;
+    }
+    setCameraMode(render::Camera::Mode::Fly);
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const glm::vec3 forward =
+        file ? glm::vec3(file->cameraForward.x, file->cameraForward.y, file->cameraForward.z) : glm::vec3(0.0f);
+    if (file && glm::length(forward) > 1e-4f) {
+        // the shot the map maker chose, not a box-centred guess: this is the
+        // whole point of 7.6, so it wins whenever the file carries one
+        m_camera.setPosition(glm::vec3(file->cameraPosition.x, file->cameraPosition.y, file->cameraPosition.z));
+        m_camera.setLookDirection(forward);
+        return;
+    }
+    // no usable camera in the file (should not happen on a real map): fall
+    // back to framing the box, still in Fly, from whatever direction the
+    // camera already faces
+    frameCamera();
 }
 
 void ViewportWidget::mousePressEvent(QMouseEvent* event)
@@ -374,7 +658,18 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
         m_dragged = true;
     }
     const float sensitivity = 0.008f;
-    if (m_buttons & Qt::LeftButton) {
+    if (m_camera.mode() == render::Camera::Mode::Fly) {
+        // fly only rotates on the right button, and only while it stays down:
+        // no cursor grab or recentring, so a look this frame is just the
+        // delta since the last one, the same as orbit's drag below
+        if (m_buttons & Qt::RightButton) {
+            // the opposite sign of orbit's drag below: orbit's yaw/pitch are
+            // the direction from the target to the camera, so dragging right
+            // turns the box away from the cursor, while fly's are the look
+            // direction itself, so dragging right has to turn toward it
+            m_camera.look(static_cast<float>(delta.x()) * sensitivity, -static_cast<float>(delta.y()) * sensitivity);
+        }
+    } else if (m_buttons & Qt::LeftButton) {
         m_camera.orbit(-static_cast<float>(delta.x()) * sensitivity, static_cast<float>(delta.y()) * sensitivity);
     } else if (m_buttons & (Qt::MiddleButton | Qt::RightButton)) {
         const float panScale = 0.0015f;
@@ -399,9 +694,49 @@ void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 
 void ViewportWidget::wheelEvent(QWheelEvent* event)
 {
-    const float steps = static_cast<float>(event->angleDelta().y()) / 120.0f;
-    m_camera.dolly(steps > 0 ? 0.85f : 1.0f / 0.85f);
+    const int notch = event->angleDelta().y();
+    if (notch == 0) {
+        return; // a horizontal-only wheel (trackpad) says nothing to either mode
+    }
+    if (m_camera.mode() == render::Camera::Mode::Fly) {
+        // the wheel sets the base fly speed instead of dollying: WASD already
+        // covers distance, so the wheel is free for a second axis of control
+        m_flySpeed = render::flySpeedStep(m_flySpeed, notch > 0 ? 1 : -1);
+        emit flySpeedChanged(m_flySpeed);
+        return;
+    }
+    m_camera.dolly(notch > 0 ? 0.85f : 1.0f / 0.85f);
     update();
+}
+
+void ViewportWidget::keyPressEvent(QKeyEvent* event)
+{
+    // auto-repeat would otherwise refire this same key over and over while it
+    // is held, which is not a new press; the flag it would set is already set
+    if (event->isAutoRepeat() || !setFlyKey(*event, true)) {
+        QOpenGLWidget::keyPressEvent(event);
+        return;
+    }
+    syncFrameTimer();
+}
+
+void ViewportWidget::keyReleaseEvent(QKeyEvent* event)
+{
+    if (event->isAutoRepeat() || !setFlyKey(*event, false)) {
+        QOpenGLWidget::keyReleaseEvent(event);
+        return;
+    }
+    syncFrameTimer();
+}
+
+void ViewportWidget::focusOutEvent(QFocusEvent* event)
+{
+    // losing focus mid key-down never delivers the matching release (alt-tab,
+    // a click into another dock); without this, that key would read as held
+    // forever and the camera would drift off on its own
+    m_flyInput = render::FlyInput{};
+    syncFrameTimer();
+    QOpenGLWidget::focusOutEvent(event);
 }
 
 } // namespace th::app

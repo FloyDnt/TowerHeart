@@ -2,7 +2,10 @@
 #include <th/core/strings.hpp>
 #include <th/map/map.hpp>
 
+#include <algorithm>
 #include <cstring>
+#include <unordered_map>
+#include <vector>
 
 namespace th::map {
 
@@ -41,6 +44,24 @@ bool readVec3(ByteSpan d, const List& list, u32 id, Vec3& out)
     ByteReader r = container::readerFor(d, *e);
     out = r.vec3();
     return true;
+}
+
+/// A reference field: `list { 10 -> u32 }`. Zero when the entry is not one.
+u32 refField(ByteSpan d, const Entry& entry)
+{
+    std::optional<List> list = container::parseList(d, entry);
+    if (!list) {
+        return 0;
+    }
+    const Entry* id = list->find(10);
+    if (!id || id->size() < 4) {
+        return 0;
+    }
+    try {
+        return container::readU32(d, *id);
+    } catch (const ReadError&) {
+        return 0;
+    }
 }
 
 /// Most blocks of the main list share one shape: list -> [1] -> list of
@@ -108,6 +129,7 @@ void parseTerrain(ByteSpan d, const Entry& entry, Map& map)
     t.outdoorSet = stringField(d, *list, 35);
     if (const Entry* water = list->find(36); water && water->size() >= 4) {
         t.waterLevel = readF32At(d, *water);
+        t.hasWaterLevel = true;
     }
     if (const Entry* grid = list->find(33)) {
         const u64 cells = static_cast<u64>(t.width) * t.height;
@@ -117,18 +139,18 @@ void parseTerrain(ByteSpan d, const Entry& entry, Map& map)
             for (u64 i = 0; i < cells; ++i, p += 4) {
                 TerrainCell& c = t.cells[static_cast<size_t>(i)];
                 c.rawHeight = static_cast<u16>(p[0] | ((p[1] & 0x0F) << 8));
-                c.mainTexture = static_cast<u8>(p[1] >> 4);
-                c.foliage = static_cast<u8>(p[2] & 0x0F);
-                c.wallTexture = static_cast<u8>(p[2] >> 4);
-                c.unknown = static_cast<u8>(p[3] & 0x0F);
+                c.flags = static_cast<u8>(p[1] >> 4);
+                c.paletteIndex = static_cast<u8>(p[2] & 0x0F);
+                c.coverVariant = static_cast<u8>(p[2] >> 4);
+                c.sideWeights = p[3];
             }
         } else {
             map.warnings.push_back("terrain grid is smaller than width * height * 4");
         }
     }
     if (const Entry* second = list->find(37)) {
-        t.secondaryMap.assign(d.begin() + static_cast<std::ptrdiff_t>(second->offset()),
-                              d.begin() + static_cast<std::ptrdiff_t>(std::min<u64>(second->data.end, d.size())));
+        t.coverMask.assign(d.begin() + static_cast<std::ptrdiff_t>(second->offset()),
+                           d.begin() + static_cast<std::ptrdiff_t>(std::min<u64>(second->data.end, d.size())));
     }
 }
 
@@ -166,8 +188,13 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
             en.seed = d[static_cast<size_t>(e->offset())];
             en.seedPresent = true;
         }
-        if (const Entry* e = f.find(42); e && e->size() >= 1) {
-            en.enabled = d[static_cast<size_t>(e->offset())] != 0;
+        // field 42 is one byte (always 1, so it carries nothing) except on
+        // spawners, where it is the id of the entity they belong to
+        if (const Entry* e = f.find(42); e && e->size() >= 4) {
+            en.targetId = container::readU32(d, *e);
+        }
+        if (const Entry* e = f.find(70)) {
+            en.linkId = refField(d, *e);
         }
         if (const Entry* e = f.find(60); e && e->size() >= 5) {
             // a string for logic entities, a vector for others
@@ -231,6 +258,107 @@ void parseGroups(ByteSpan d, const Entry& entry, Map& map)
     }
 }
 
+void parseSpawnGroups(ByteSpan d, const Entry& entry, Map& map)
+{
+    forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
+        SpawnGroup group;
+        if (const Entry* e = record.list.find(10); e && e->size() >= 4) {
+            group.id = container::readU32(d, *e);
+        }
+        group.name = stringField(d, record.list, 12);
+        if (const Entry* units = record.list.find(21)) {
+            forEachWrappedRecord(d, *units, [&](const Record& unit, const Entry&) {
+                group.units.push_back(stringField(d, unit.list, 20));
+            });
+        }
+        map.spawnGroups.push_back(std::move(group));
+    });
+}
+
+void parseCameras(ByteSpan d, const Entry& entry, Map& map)
+{
+    forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
+        MapCamera camera;
+        if (const Entry* e = record.list.find(10); e && e->size() >= 4) {
+            camera.id = container::readU32(d, *e);
+        }
+        camera.name = stringField(d, record.list, 12);
+        // the same triple as main list items 22 to 24: position, forward, up
+        if (readVec3(d, record.list, 20, camera.position) && readVec3(d, record.list, 21, camera.forward)) {
+            camera.hasTransform = true;
+            readVec3(d, record.list, 22, camera.up);
+        }
+        map.cameras.push_back(std::move(camera));
+    });
+}
+
+void parseCutscenes(ByteSpan d, const Entry& entry, Map& map)
+{
+    // record class 49 is a cut list, 59 a camera rail; both hold their steps
+    // in field 20 and reference the cameras of item 102
+    constexpr u8 kRailClass = 59;
+    forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
+        Cutscene scene;
+        scene.rail = record.flag[0] == kRailClass;
+        if (const Entry* e = record.list.find(10); e && e->size() >= 4) {
+            scene.id = container::readU32(d, *e);
+        }
+        scene.name = stringField(d, record.list, 12);
+        if (const Entry* e = record.list.find(50); scene.rail && e && e->size() >= 4) {
+            scene.duration = readF32At(d, *e);
+        }
+        if (const Entry* steps = record.list.find(20)) {
+            forEachWrappedRecord(d, *steps, [&](const Record& step, const Entry&) {
+                CutsceneShot shot;
+                if (const Entry* e = step.list.find(50)) {
+                    shot.fromCamera = refField(d, *e);
+                }
+                if (const Entry* e = step.list.find(51)) {
+                    shot.toCamera = refField(d, *e);
+                }
+                if (const Entry* e = step.list.find(52); e && e->size() >= 4) {
+                    shot.duration = readF32At(d, *e);
+                }
+                scene.shots.push_back(shot);
+            });
+        }
+        map.cutscenes.push_back(std::move(scene));
+    });
+}
+
+/// Fills the points of every spawn group: a spawn point is an entity whose
+/// field 70 names the group. The group records carry no position of their own.
+void resolveSpawnPoints(Map& map)
+{
+    if (map.spawnGroups.empty()) {
+        return;
+    }
+    std::unordered_map<u32, size_t> byId;
+    byId.reserve(map.spawnGroups.size());
+    for (size_t i = 0; i < map.spawnGroups.size(); ++i) {
+        byId.emplace(map.spawnGroups[i].id, i);
+    }
+    for (size_t g = 0; g < map.groups.size(); ++g) {
+        const EntityGroup& group = map.groups[g];
+        for (size_t e = 0; e < group.entities.size(); ++e) {
+            const Entity& entity = group.entities[e];
+            if (entity.linkId == 0 || !entity.hasTransform) {
+                continue;
+            }
+            const auto found = byId.find(entity.linkId);
+            if (found == byId.end()) {
+                continue;
+            }
+            SpawnPoint point;
+            point.entityId = entity.id;
+            point.group = static_cast<u32>(g);
+            point.entity = static_cast<u32>(e);
+            point.position = entity.position;
+            map.spawnGroups[found->second].points.push_back(point);
+        }
+    }
+}
+
 void parseReference(ByteSpan d, const Entry& entry, u32& id, std::string& name)
 {
     std::optional<List> list = container::parseList(d, entry);
@@ -282,9 +410,163 @@ void parseScripts(ByteSpan d, const Entry& entry, Map& map)
 
 f32 TerrainCell::height() const
 {
-    const u32 b0 = rawHeight & 0xFF;
-    const u32 b1 = (rawHeight >> 8) & 0x0F;
-    return (16.0f * static_cast<f32>(b1) + static_cast<f32>(b0 >> 4) + static_cast<f32>(b0 & 0x0F) / 16.0f) / 2.0f;
+    return static_cast<f32>(rawHeight) / 32.0f;
+}
+
+u8 TerrainCell::sideIndex() const
+{
+    u8 best = 0;
+    u8 bestWeight = static_cast<u8>(sideWeights & 3);
+    for (u8 slot = 1; slot < 4; ++slot) {
+        const u8 weight = static_cast<u8>((sideWeights >> (slot * 2)) & 3);
+        if (weight > bestWeight) {
+            best = slot;
+            bestWeight = weight;
+        }
+    }
+    return best;
+}
+
+bool Terrain::coverBit(u32 sx, u32 sz) const
+{
+    const u32 sw = width * 2;
+    if (sx >= sw || sz >= height * 2) {
+        return false;
+    }
+    // eight samples per byte, low bit first, 2*width samples per row
+    const u64 bit = static_cast<u64>(sz) * sw + sx;
+    const u64 byte = bit / 8;
+    if (byte >= coverMask.size()) {
+        return false;
+    }
+    return (coverMask[static_cast<size_t>(byte)] >> (bit % 8)) & 1;
+}
+
+std::vector<WaterBasin> waterBasins(const Terrain& terrain)
+{
+    std::vector<WaterBasin> found;
+    const u64 total = static_cast<u64>(terrain.width) * terrain.height;
+    if (terrain.width < 3 || terrain.height < 3 || terrain.cells.size() < total) {
+        return found;
+    }
+    const u32 w = terrain.width;
+    const u32 h = terrain.height;
+    const auto count = static_cast<u32>(total);
+
+    const auto bankTile = [](u8 palette) {
+        for (const u8 tile : kBankTiles) {
+            if (palette == tile) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<u8> seen(count, 0);
+    std::vector<u8> flooded;
+    std::vector<u32> bed;
+    std::vector<u32> stack;
+    for (u32 first = 0; first < count; ++first) {
+        if (seen[first]) {
+            continue;
+        }
+        const u16 level = terrain.cells[first].rawHeight;
+        bed.clear();
+        stack.assign(1, first);
+        seen[first] = 1;
+        while (!stack.empty()) {
+            const u32 index = stack.back();
+            stack.pop_back();
+            bed.push_back(index);
+            const u32 x = index % w;
+            const u32 z = index / w;
+            const auto visit = [&](u32 neighbour) {
+                if (!seen[neighbour] && terrain.cells[neighbour].rawHeight == level) {
+                    seen[neighbour] = 1;
+                    stack.push_back(neighbour);
+                }
+            };
+            if (x + 1 < w) {
+                visit(index + 1);
+            }
+            if (x > 0) {
+                visit(index - 1);
+            }
+            if (z + 1 < h) {
+                visit(index + w);
+            }
+            if (z > 0) {
+                visit(index - w);
+            }
+        }
+        if (bed.size() < kWaterBasinMinCells) {
+            continue;
+        }
+        u32 bank = 0;
+        for (const u32 index : bed) {
+            if (bankTile(terrain.cells[index].paletteIndex)) {
+                ++bank;
+            }
+        }
+        const f32 share = static_cast<f32>(bank) / static_cast<f32>(bed.size());
+        if (share < kWaterBasinBankShare) {
+            continue;
+        }
+
+        // water poured on the bed spreads over every cell at or below it; a
+        // spread that reaches the border of the grid runs off the map, which
+        // is the floor of a cave or a quarry rather than a pond
+        flooded.assign(count, 0);
+        for (const u32 index : bed) {
+            flooded[index] = 1;
+        }
+        stack = bed;
+        u32 drained = 0;
+        bool leaks = false;
+        while (!stack.empty()) {
+            const u32 index = stack.back();
+            stack.pop_back();
+            ++drained;
+            const u32 x = index % w;
+            const u32 z = index / w;
+            if (x == 0 || z == 0 || x + 1 == w || z + 1 == h) {
+                leaks = true;
+                break;
+            }
+            const u32 neighbours[4] = {index + 1, index - 1, index + w, index - w};
+            for (const u32 neighbour : neighbours) {
+                if (!flooded[neighbour] && terrain.cells[neighbour].rawHeight <= level) {
+                    flooded[neighbour] = 1;
+                    stack.push_back(neighbour);
+                }
+            }
+        }
+        if (leaks) {
+            continue;
+        }
+
+        WaterBasin basin;
+        basin.level = terrain.cells[first].height();
+        basin.cells = static_cast<u32>(bed.size());
+        basin.bankShare = share;
+        basin.drainedCells = drained;
+        basin.minX = basin.maxX = bed.front() % w;
+        basin.minZ = basin.maxZ = bed.front() / w;
+        for (const u32 index : bed) {
+            basin.minX = std::min(basin.minX, index % w);
+            basin.maxX = std::max(basin.maxX, index % w);
+            basin.minZ = std::min(basin.minZ, index / w);
+            basin.maxZ = std::max(basin.maxZ, index / w);
+        }
+        found.push_back(basin);
+    }
+    std::sort(found.begin(), found.end(), [](const WaterBasin& a, const WaterBasin& b) {
+        if (a.cells != b.cells) {
+            return a.cells > b.cells;
+        }
+        return a.minZ != b.minZ ? a.minZ < b.minZ : a.minX < b.minX;
+    });
+    return found;
 }
 
 size_t Map::entityCount() const
@@ -368,7 +650,13 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
             case mapItem::kScripts: parseScripts(d, e, map); break;
             case mapItem::kTextureSetRef: parseReference(d, e, map.textureSetId, map.textureSetName); break;
             case mapItem::kEnvironmentRef: parseReference(d, e, map.environmentId, map.environmentName); break;
+            case mapItem::kActiveEnvironmentRef:
+                parseReference(d, e, map.activeEnvironmentId, map.activeEnvironmentName);
+                break;
             case mapItem::kResourceTable: parseResources(d, e, map); break;
+            case mapItem::kSpawnGroups: parseSpawnGroups(d, e, map); break;
+            case mapItem::kCameras: parseCameras(d, e, map); break;
+            case mapItem::kCutscenes: parseCutscenes(d, e, map); break;
             case mapItem::kMapId:
                 if (e.size() >= 5) {
                     map.mapId = container::readLengthString(d, e);
@@ -377,6 +665,9 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
             default: break;
             }
         }
+        // the spawn groups take their places from the entities that name
+        // them, so they are filled once both blocks have been read
+        resolveSpawnPoints(map);
     } catch (const ReadError& e) {
         return Error(std::string("malformed map: ") + e.what());
     }

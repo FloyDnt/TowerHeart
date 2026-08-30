@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/project/project.hpp>
+#include <th/render/map_filter.hpp>
 
 #include <QMainWindow>
 
@@ -18,13 +19,16 @@ class AssetBrowser;
 class Inspector;
 class ConsolePanel;
 class JobsPanel;
+class MapPanel;
 class TimelinePanel;
 class TextureDocument;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
-/// bar and status bar. The centre holds the model viewport and the texture
-/// document and shows whichever kind was opened last.
+/// bar and status bar. The centre holds the viewport and the texture document
+/// and shows whichever kind was opened last; a model and a map are both
+/// documents of the viewport, which keeps the application on one OpenGL
+/// context (see ViewportWidget).
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -45,6 +49,15 @@ public:
     /// see TextureDocument::applyView().
     void applyTextureView(const QString& settings);
 
+    /// Hands the Map panel the switches of the --map-show list; see
+    /// MapPanel::applyShow(). Held back until a map is open, because the group
+    /// list and the counters are built from the file.
+    void applyMapShow(const QString& names);
+
+    /// Picks the environment variant of the --map-env switch by name; see
+    /// MapPanel::applyEnvironment(). Held back the same way.
+    void applyMapEnvironment(const QString& name);
+
     /// Points the camera at a preset ("front"/"side"/"top", as the --view
     /// switch spells them) once the model this session is opening publishes
     /// modelOpened() — the presets need its box, which is not there yet when
@@ -62,8 +75,12 @@ private:
     void saveLayout();
     void resetLayout();
     void openProjectSettings();
-    /// Applies and clears m_pendingCameraView, once a model is open to frame.
+    /// Applies and clears m_pendingCameraView, once there is a box to frame.
     void applyPendingCameraView();
+    /// The same for m_pendingMapShow, once a map is open.
+    void applyPendingMapShow();
+    /// Writes the status line of the open map with the counts the filter left.
+    void showMapStatus(const render::MapFilterCounts& counts);
 
     AppContext& m_context;
     QStackedWidget* m_centre = nullptr;
@@ -74,10 +91,12 @@ private:
     Inspector* m_inspector = nullptr;
     ConsolePanel* m_console = nullptr;
     JobsPanel* m_jobs = nullptr;
+    MapPanel* m_map = nullptr;
     TimelinePanel* m_timeline = nullptr;
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_stats = nullptr;
+    QLabel* m_frameTime = nullptr;
     // overlay switches of the View menu, kept so --overlays moves the same
     // checkmarks the user would
     QAction* m_skeletonOff = nullptr;
@@ -85,8 +104,14 @@ private:
     QAction* m_skeletonCurrent = nullptr;
     QAction* m_bounds = nullptr;
     QAction* m_grid = nullptr;
-    /// Camera view named by --view, waiting for the model it frames to open.
+    /// Camera view named by --view, waiting for the document it frames to open.
     QString m_pendingCameraView;
+    /// Switches named by --map-show, waiting for a map to open.
+    QString m_pendingMapShow;
+    /// Environment variant named by --map-env, waiting the same way.
+    QString m_pendingMapEnvironment;
+    /// Head of the status line of the open map, up to the entity counts.
+    QString m_mapStatusHead;
     QByteArray m_defaultState;
 };
 

@@ -6,6 +6,7 @@
 #include "panels/content_tree.hpp"
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
+#include "panels/map_panel.hpp"
 #include "panels/timeline_panel.hpp"
 #include "texture_document.hpp"
 #include "viewport_widget.hpp"
@@ -13,6 +14,7 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
+#include <th/map/map.hpp>
 
 #include <QAction>
 #include <QActionGroup>
@@ -33,6 +35,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -94,9 +97,29 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(m_viewport, &ViewportWidget::rendererReady, this, [this](const QString& gpu, const QString& version) {
         log::info("viewport", "{} ({})", gpu.toStdString(), version.toStdString());
     });
-    connect(m_viewport, &ViewportWidget::statsChanged, this, [this](unsigned drawCalls, unsigned triangles) {
-        m_stats->setText(QStringLiteral("%1 draw calls, %2 triangles").arg(drawCalls).arg(triangles));
-    });
+    connect(m_viewport, &ViewportWidget::frameTimingChanged, this,
+            [this](double averageMs, double maxMs, const QString& passes) {
+                if (averageMs <= 0.0) {
+                    m_frameTime->clear();
+                    return;
+                }
+                QString text =
+                    QStringLiteral("frame %1 ms avg, %2 max").arg(averageMs, 0, 'f', 1).arg(maxMs, 0, 'f', 1);
+                if (!passes.isEmpty()) {
+                    text += QStringLiteral(" (%1)").arg(passes);
+                }
+                m_frameTime->setText(text);
+            });
+    connect(m_viewport, &ViewportWidget::statsChanged, this,
+            [this](unsigned drawCalls, quint64 triangles, unsigned culled) {
+                QString text = QStringLiteral("%1 draw calls, %2 triangles")
+                                   .arg(drawCalls)
+                                   .arg(QString::fromStdString(str::groupDigits(triangles)));
+                if (culled > 0) {
+                    text += QStringLiteral(", %1 culled").arg(culled);
+                }
+                m_stats->setText(text);
+            });
     connect(&m_context, &AppContext::modelOpened, this, [this](const QString& name) {
         const std::shared_ptr<render::ModelScene>& model = m_context.modelScene();
         m_centre->setCurrentWidget(m_viewport);
@@ -113,6 +136,47 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         applyPendingCameraView();
     });
     connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
+    connect(&m_context, &AppContext::mapOpened, this, [this](const QString& name) {
+        const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
+        const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+        const QString title = file && !file->displayName.empty() ? QString::fromStdString(file->displayName) : name;
+        // the file either stores a water level or the basins are read out of
+        // the terrain (a heuristic), and the line says which one it shows
+        QString water = QStringLiteral("no water");
+        if (file && file->terrain.hasWaterLevel) {
+            water = QStringLiteral("water level %1").arg(built->waterLevel, 0, 'f', 2);
+        } else if (!built->basins.empty()) {
+            water = QStringLiteral("water: %1 %2 (inferred)")
+                        .arg(built->basins.size())
+                        .arg(built->basins.size() == 1 ? QStringLiteral("basin") : QStringLiteral("basins"));
+        }
+        // the head of the line belongs to the file; the counts after it follow
+        // the filter and are written again whenever a switch moves
+        m_mapStatusHead = QStringLiteral("%1 - %2 x %3 cells, height %4 to %5, %6, %7 terrain triangles")
+                              .arg(title)
+                              .arg(built->width)
+                              .arg(built->height)
+                              .arg(built->minHeight, 0, 'f', 2)
+                              .arg(built->maxHeight, 0, 'f', 2)
+                              .arg(water)
+                              .arg(QString::fromStdString(str::groupDigits(built->triangleCount())));
+        m_centre->setCurrentWidget(m_viewport);
+        // the switches are rebuilt from the file before the viewport is told
+        // about it, so the first frame already goes through the right filter
+        m_map->refresh();
+        m_viewport->setMap(built);
+        m_viewport->setMapFilter(m_map->filter());
+        applyPendingCameraView();
+        applyPendingMapShow();
+    });
+    connect(&m_context, &AppContext::mapClosed, this, [this]() {
+        m_viewport->setMap(nullptr);
+        m_mapStatusHead.clear();
+    });
+    connect(&m_context, &AppContext::mapFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("map", "{}", message.toStdString());
+    });
     connect(&m_context, &AppContext::modelFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("model", "{}", message.toStdString());
@@ -141,8 +205,22 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
             [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
     connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
-    connect(m_viewport, &ViewportWidget::picked, this,
-            [this](unsigned id) { m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1); });
+    connect(m_viewport, &ViewportWidget::picked, this, [this](unsigned id) {
+        // the ids of a map name entities, the ids of a model name its parts
+        if (m_context.mapScene()) {
+            m_context.selectMapEntity(id);
+            return;
+        }
+        m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1);
+    });
+    connect(m_viewport, &ViewportWidget::mapCountsChanged, this, [this](const render::MapFilterCounts& counts) {
+        m_map->setCounts(counts);
+        showMapStatus(counts);
+    });
+    connect(m_map, &MapPanel::filterChanged, this,
+            [this](const render::MapFilter& filter) { m_viewport->setMapFilter(filter); });
+    connect(m_map, &MapPanel::environmentSelected, this,
+            [this](int index) { m_viewport->setMapEnvironment(static_cast<size_t>(index)); });
 
     m_defaultState = saveState();
     restoreLayout();
@@ -185,6 +263,53 @@ void MainWindow::applyTextureView(const QString& settings)
 void MainWindow::applyCameraView(const QString& name)
 {
     m_pendingCameraView = name;
+}
+
+void MainWindow::applyMapShow(const QString& names)
+{
+    m_pendingMapShow = names;
+}
+
+void MainWindow::applyMapEnvironment(const QString& name)
+{
+    m_pendingMapEnvironment = name;
+}
+
+void MainWindow::applyPendingMapShow()
+{
+    if (!m_pendingMapShow.isEmpty()) {
+        const QString names = m_pendingMapShow;
+        m_pendingMapShow.clear();
+        m_map->applyShow(names);
+    }
+    if (!m_pendingMapEnvironment.isEmpty()) {
+        const QString name = m_pendingMapEnvironment;
+        m_pendingMapEnvironment.clear();
+        m_map->applyEnvironment(name);
+    }
+}
+
+void MainWindow::showMapStatus(const render::MapFilterCounts& counts)
+{
+    if (m_mapStatusHead.isEmpty()) {
+        return;
+    }
+    const auto grouped = [](quint64 value) { return QString::fromStdString(str::groupDigits(value)); };
+    const auto plural = [&grouped](quint64 value, const QString& one, const QString& many) {
+        return QStringLiteral("%1 %2").arg(grouped(value), value == 1 ? one : many);
+    };
+    QString line =
+        QStringLiteral("%1; %2 + %3 of %4 entities, %5 skipped, in %6")
+            .arg(m_mapStatusHead, plural(counts.models, QStringLiteral("model"), QStringLiteral("models")),
+                 plural(counts.markers, QStringLiteral("marker"), QStringLiteral("markers")), grouped(counts.entities),
+                 grouped(counts.skipped), plural(counts.batches, QStringLiteral("batch"), QStringLiteral("batches")));
+    // the layers stand beside the entity counts: a camera is no entity, and a
+    // spawn point is one that has been counted already
+    if (counts.spawnPoints != 0 || counts.cameras != 0) {
+        line += QStringLiteral("; %1 spawn and %2 camera markers")
+                    .arg(grouped(counts.spawnPoints), grouped(counts.cameras));
+    }
+    m_status->setText(line);
 }
 
 void MainWindow::applyPendingCameraView()
@@ -242,6 +367,24 @@ void MainWindow::buildMenus()
     addCameraPreset(QStringLiteral("&Side"), Qt::Key_3, render::Camera::Preset::Side);
     addCameraPreset(QStringLiteral("&Top"), Qt::Key_7, render::Camera::Preset::Top);
 
+    cameraMenu->addSeparator();
+    QAction* flyMode = cameraMenu->addAction(QStringLiteral("F&ly"));
+    flyMode->setCheckable(true);
+    flyMode->setToolTip(QStringLiteral("WASD moves, Q/E up and down, right button looks, wheel sets speed"));
+    flyMode->setShortcut(QKeySequence(Qt::Key_F5));
+    flyMode->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_viewport->addAction(flyMode);
+    connect(flyMode, &QAction::toggled, this, [this](bool on) {
+        m_viewport->setCameraMode(on ? render::Camera::Mode::Fly : render::Camera::Mode::Orbit);
+    });
+    connect(m_viewport, &ViewportWidget::cameraModeChanged, this, [flyMode](render::Camera::Mode mode) {
+        const QSignalBlocker blocker(flyMode); // opening a document flips this without the user clicking it
+        flyMode->setChecked(mode == render::Camera::Mode::Fly);
+    });
+    connect(m_viewport, &ViewportWidget::flySpeedChanged, this, [this](double unitsPerSecond) {
+        statusBar()->showMessage(QStringLiteral("Fly speed: %1 units/s").arg(unitsPerSecond, 0, 'f', 1), 1000);
+    });
+
     view->addSection(QStringLiteral("Overlays"));
     QMenu* skeletonMenu = view->addMenu(QStringLiteral("S&keleton"));
     auto* skeletonGroup = new QActionGroup(this);
@@ -271,10 +414,7 @@ void MainWindow::buildMenus()
     grid->setCheckable(true);
     grid->setChecked(true);
     grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
-    connect(grid, &QAction::toggled, this, [this](bool on) {
-        m_viewport->scene().showGrid = on;
-        m_viewport->update();
-    });
+    connect(grid, &QAction::toggled, this, [this](bool on) { m_viewport->setGridVisible(on); });
     m_grid = grid;
 
     view->addSeparator();
@@ -282,6 +422,16 @@ void MainWindow::buildMenus()
     wireframe->setCheckable(true);
     connect(wireframe, &QAction::toggled, this, [this](bool on) {
         m_viewport->renderer().settings().wireframe = on;
+        m_viewport->update();
+    });
+
+    QAction* fog = view->addAction(QStringLiteral("Environment fo&g"));
+    fog->setCheckable(true);
+    fog->setChecked(true);
+    fog->setToolTip(QStringLiteral("Distance fog of the map's environment preset; an overview camera"
+                                   " stands past the fog end and sees nothing but fog with it on"));
+    connect(fog, &QAction::toggled, this, [this](bool on) {
+        m_viewport->renderer().settings().fog = on;
         m_viewport->update();
     });
 
@@ -387,6 +537,7 @@ void MainWindow::buildDocks()
     m_inspector = new Inspector(m_context);
     m_console = new ConsolePanel;
     m_jobs = new JobsPanel(m_context);
+    m_map = new MapPanel(m_context);
     m_timeline = new TimelinePanel(m_context);
 
     QDockWidget* content =
@@ -400,11 +551,16 @@ void MainWindow::buildDocks()
     QDockWidget* jobs = makeDock(QStringLiteral("Jobs"), QStringLiteral("dockJobs"), m_jobs, Qt::LeftDockWidgetArea);
     QDockWidget* timeline =
         makeDock(QStringLiteral("Timeline"), QStringLiteral("dockTimeline"), m_timeline, Qt::RightDockWidgetArea);
+    QDockWidget* mapDock = makeDock(QStringLiteral("Map"), QStringLiteral("dockMap"), m_map, Qt::RightDockWidgetArea);
     tabifyDockWidget(assets, console);
     assets->raise();
     splitDockWidget(content, jobs, Qt::Vertical);
     // under the Inspector: both belong to the open model and stay side by side
     splitDockWidget(inspector, timeline, Qt::Vertical);
+    // one document at a time in the centre, so the Map switches share the place
+    // the Timeline holds for a model
+    tabifyDockWidget(timeline, mapDock);
+    timeline->raise();
     resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
     resizeDocks({content, jobs}, {560, 200}, Qt::Vertical);
     resizeDocks({inspector, timeline}, {480, 280}, Qt::Vertical);
@@ -418,12 +574,14 @@ void MainWindow::buildStatusBar()
 {
     m_status = new QLabel(QStringLiteral("Ready"));
     m_stats = new QLabel;
+    m_frameTime = new QLabel;
     m_progress = new QProgressBar;
     m_progress->setRange(0, 100);
     m_progress->setMaximumWidth(220);
     m_progress->setVisible(false);
     statusBar()->addWidget(m_status, 1);
     statusBar()->addPermanentWidget(m_progress);
+    statusBar()->addPermanentWidget(m_frameTime);
     statusBar()->addPermanentWidget(m_stats);
 }
 

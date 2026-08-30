@@ -7,11 +7,16 @@
 #include <th/map/map.hpp>
 #include <th/project/catalog.hpp>
 
+#include <algorithm>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <vector>
 
 using namespace th;
+using Catch::Approx;
 
 namespace {
 
@@ -49,6 +54,25 @@ TEST_CASE("every resource pack of the installation opens", "[game]")
     CHECK(records > 50000);
 }
 
+TEST_CASE("the height of a terrain cell is its raw value over a thirty-second", "[map]")
+{
+    // the four byte cell spells the height out as a nibble of sixteens, a
+    // nibble of ones and a nibble of sixteenths, all halved; that is the same
+    // number as the twelve raw bits over 32, which is what the loader stores
+    for (u32 raw = 0; raw < 4096; ++raw) {
+        map::TerrainCell cell;
+        cell.rawHeight = static_cast<u16>(raw);
+        const u32 b0 = raw & 0xFF;
+        const u32 b1 = (raw >> 8) & 0x0F;
+        const f32 spelled =
+            (16.0f * static_cast<f32>(b1) + static_cast<f32>(b0 >> 4) + static_cast<f32>(b0 & 0x0F) / 16.0f) / 2.0f;
+        REQUIRE(cell.height() == Approx(spelled));
+    }
+    map::TerrainCell highest;
+    highest.rawHeight = 4095;
+    CHECK(highest.height() == Approx(127.96875f));
+}
+
 TEST_CASE("every map of the installation parses", "[game]")
 {
     const std::filesystem::path root = gameRoot();
@@ -58,6 +82,10 @@ TEST_CASE("every map of the installation parses", "[game]")
     ContentRoot content(root);
     size_t maps = 0;
     size_t entities = 0;
+    f32 lowest = 1000.0f;
+    f32 tallest = -1000.0f;
+    size_t onGround = 0;    // maps whose entities sit on the height grid
+    std::vector<f32> drops; // distance from an entity to the terrain under it
     for (const ContentFile& f : content.scan()) {
         if (f.kind != ContentKind::Map) {
             continue;
@@ -67,11 +95,61 @@ TEST_CASE("every map of the installation parses", "[game]")
         REQUIRE(m);
         CHECK(m->terrain.width == 512);
         CHECK(m->terrain.cells.size() == static_cast<size_t>(m->terrain.width) * m->terrain.height);
+        for (const map::TerrainCell& cell : m->terrain.cells) {
+            lowest = std::min(lowest, cell.height());
+            tallest = std::max(tallest, cell.height());
+        }
+        CHECK(m->terrain.waterLevel >= 0.0f);
+        const map::Terrain& t = m->terrain;
+        const auto ground = [&t](f32 x, f32 z) {
+            const auto x0 = static_cast<u32>(x);
+            const auto z0 = static_cast<u32>(z);
+            const u32 x1 = std::min(x0 + 1, t.width - 1);
+            const u32 z1 = std::min(z0 + 1, t.height - 1);
+            const f32 fx = x - static_cast<f32>(x0);
+            const f32 fz = z - static_cast<f32>(z0);
+            const f32 rowZ0 = t.at(x0, z0).height() * (1.0f - fx) + t.at(x1, z0).height() * fx;
+            const f32 rowZ1 = t.at(x0, z1).height() * (1.0f - fx) + t.at(x1, z1).height() * fx;
+            return rowZ0 * (1.0f - fz) + rowZ1 * fz;
+        };
+        drops.clear();
+        for (const map::EntityGroup& g : m->groups) {
+            for (const map::Entity& e : g.entities) {
+                if (!e.hasTransform || e.position.x <= 0.0f || e.position.z <= 0.0f ||
+                    e.position.x >= static_cast<f32>(t.width - 1) || e.position.z >= static_cast<f32>(t.height - 1)) {
+                    continue;
+                }
+                drops.push_back(std::abs(e.position.y - ground(e.position.x, e.position.z)));
+            }
+        }
+        if (!drops.empty()) {
+            std::sort(drops.begin(), drops.end());
+            const f32 median = drops[drops.size() / 2];
+            INFO(f.relative.generic_string() << " median drop " << median);
+            if (median < 0.05f) {
+                ++onGround;
+            }
+            if (f.path.filename() == "SlaveCamp.omp") {
+                CHECK(median < 0.01f);
+            }
+        }
         entities += m->entityCount();
         ++maps;
     }
     CHECK(maps >= 36);
     CHECK(entities > 80000);
+    // the whole installation stays well inside the range the twelve bits allow
+    CHECK(lowest >= 0.0f);
+    CHECK(tallest <= 127.96875f);
+
+    // one cell of the grid is one game unit on both horizontal axes and the
+    // height of a cell is a world y: on an outdoor map an entity sits on the
+    // surface between the four cells around it, half a hundredth of a unit
+    // away. On the indoor maps the grid is a floor under built geometry and
+    // the objects stand on structures instead (the median of Tower.omp is 150
+    // units), so this counts the maps rather than averaging over all of them.
+    INFO("maps whose entities sit on the height grid: " << onGround);
+    CHECK(onGround >= 20);
 }
 
 TEST_CASE("the catalog covers the installation", "[game]")

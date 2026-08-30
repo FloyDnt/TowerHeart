@@ -15,6 +15,15 @@ public:
         Fly
     };
 
+    /// Shape of the frustum. Orthographic is what a plan view of a map wants:
+    /// no perspective to read the relief against, and every cell of the height
+    /// grid the same size on screen.
+    enum class Projection
+    {
+        Perspective,
+        Orthographic
+    };
+
     /// Axis-aligned framing directions, the numpad convention DCC tools use.
     enum class Preset
     {
@@ -28,7 +37,14 @@ public:
     [[nodiscard]] glm::vec3 position() const;
     [[nodiscard]] glm::vec3 forward() const;
 
-    void setMode(Mode mode) { m_mode = mode; }
+    /// Switches Orbit and Fly. Orbit's eye is target + direction * distance,
+    /// looking back at the target (forward = -direction); Fly's eye is the
+    /// target itself, looking along the direction (forward = +direction) - the
+    /// same yaw/pitch read as opposite ways to face. So a switch flips them
+    /// (yaw + pi, -pitch negates the direction) and moves the target to keep
+    /// both the eye and the way it is looking unchanged, rather than snapping
+    /// the view to whatever the angles used to mean in the other mode.
+    void setMode(Mode mode);
     [[nodiscard]] Mode mode() const { return m_mode; }
 
     // orbit
@@ -44,16 +60,30 @@ public:
     void setPosition(const glm::vec3& position);
     void look(float yawDelta, float pitchDelta) { orbit(yawDelta, pitchDelta); }
     void move(const glm::vec3& localDelta);
+    /// Points forward() at `direction` (normalised internally): yaw and pitch
+    /// alone, no roll, since view() always hands glm::lookAt the world up. Used
+    /// to start a map in the direction its file camera looked.
+    void setLookDirection(const glm::vec3& direction);
 
-    /// Frames a bounding box: target at the centre, distance from the radius.
+    /// Frames a bounding box without touching the mode: in Orbit, target goes
+    /// to the centre and distance to the radius, as always; in Fly, the eye is
+    /// placed back from the centre along the current look direction instead,
+    /// since the fly "target" is the eye itself and cannot sit inside the box.
     void frame(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
     /// Frames a bounding box the way frame() does and points the camera along
-    /// one of the three axis presets instead of keeping the current orbit
-    /// angles. Top's pitch stops short of straight down (the same clamp orbit
-    /// dragging respects) so view()'s up vector never runs parallel to the
-    /// look direction.
+    /// one of the three axis presets instead of keeping the current look
+    /// direction. Top's pitch stops short of straight down (the same clamp
+    /// orbit dragging respects) so view()'s up vector never runs parallel to
+    /// the look direction.
     void framePreset(Preset preset, const glm::vec3& boundsMin, const glm::vec3& boundsMax);
+
+    void setProjectionMode(Projection projection) { m_projection = projection; }
+    [[nodiscard]] Projection projectionMode() const { return m_projection; }
+    /// World units the frame covers vertically in the orthographic mode;
+    /// frame() and framePreset() set it from the box they are given.
+    void setOrthoHeight(float height);
+    [[nodiscard]] float orthoHeight() const { return m_orthoHeight; }
 
     void setFov(float degrees) { m_fovDegrees = degrees; }
     void setClip(float near, float far)
@@ -74,13 +104,60 @@ private:
     void frameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
     Mode m_mode = Mode::Orbit;
+    Projection m_projection = Projection::Perspective;
     glm::vec3 m_target{0.0f, 1.0f, 0.0f};
     float m_distance = 5.0f;
+    float m_orthoHeight = 10.0f;
     float m_yaw = 0.6f;    // radians around Y
     float m_pitch = 0.35f; // radians above the horizon
     float m_fovDegrees = 50.0f;
     float m_near = 0.05f;
     float m_far = 4000.0f;
 };
+
+/// Held movement keys of Fly mode, sampled once a frame by the viewport rather
+/// than taken from key auto-repeat: WASD in the view plane, Q/E along world
+/// up and down, and the Shift boost.
+struct FlyInput
+{
+    bool forward = false;
+    bool backward = false;
+    bool left = false;
+    bool right = false;
+    bool up = false;
+    bool down = false;
+    bool boost = false;
+};
+
+/// Shift's multiplier on the base fly speed.
+inline constexpr float kFlySpeedBoost = 4.0f;
+
+/// Movement of one fly step, in the local space Camera::move() expects (x =
+/// right, y = world up, z = forward): the held keys of `input` combine into
+/// one direction, normalised so a diagonal press (e.g. W+D) does not outrun a
+/// straight one, then scaled by `baseSpeed` (boosted by kFlySpeedBoost while
+/// input.boost is held) and `dtSeconds`. Zero while nothing is held.
+[[nodiscard]] glm::vec3 flyStep(const FlyInput& input, float baseSpeed, float dtSeconds);
+
+/// One wheel notch of the base fly speed: a geometric ladder (each notch is
+/// kFlySpeedStepFactor of the last) so a handful of clicks covers everything
+/// from creeping along a wall to dashing across the map, clamped so the wheel
+/// cannot zero the speed out or send it past a usable range.
+inline constexpr float kFlySpeedStepFactor = 1.25f;
+inline constexpr float kFlySpeedMin = 0.5f;
+inline constexpr float kFlySpeedMax = 1000.0f;
+[[nodiscard]] float flySpeedStep(float speed, int notches);
+
+/// Margin clampFlyPosition() adds above and below the map box; only the
+/// ceiling is asked for, but a symmetric floor is the same "cannot fly off to
+/// infinity" guarantee applied the other way, and it costs no extra state.
+inline constexpr float kFlyVerticalMargin = 100.0f;
+
+/// Keeps a fly position inside a reasonable frame around the map box: the
+/// horizontal (x, z) span widened 2x from its centre, the vertical span
+/// widened by kFlyVerticalMargin both ways. Frame scene (F) always finds the
+/// way back, so this only stops flying off from becoming flying off forever.
+[[nodiscard]] glm::vec3 clampFlyPosition(const glm::vec3& position, const glm::vec3& boundsMin,
+                                         const glm::vec3& boundsMax);
 
 } // namespace th::render
