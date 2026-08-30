@@ -7,6 +7,7 @@
 #include <vector>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QListWidget;
 
@@ -43,9 +44,18 @@ public:
     /// of the --map-show switch; an unknown name is reported and ignored.
     void applyShow(const QString& names);
 
+    /// Picks the environment variant whose preset name contains `name`, the
+    /// way the combo box would. Entry point of the --map-env switch; no match
+    /// is reported and ignored.
+    void applyEnvironment(const QString& name);
+
 signals:
     /// The user moved a switch; the viewport fills its batches again.
     void filterChanged(const th::render::MapFilter& filter);
+
+    /// The user picked another environment variant of the open map; the index
+    /// points into MapScene::environments.
+    void environmentSelected(int index);
 
 private:
     void publish();
@@ -61,6 +71,7 @@ private:
     QCheckBox* m_helpers = nullptr;
     QCheckBox* m_spawns = nullptr;
     QCheckBox* m_cameras = nullptr;
+    QComboBox* m_environment = nullptr;
     QListWidget* m_groups = nullptr;
     QLabel* m_counts = nullptr;
     /// refresh() moves every switch, and each move would publish a filter the

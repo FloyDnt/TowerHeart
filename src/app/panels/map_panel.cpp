@@ -5,8 +5,10 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/map/map.hpp>
+#include <th/render/map_scene.hpp>
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -64,6 +66,19 @@ QString plural(quint64 count, const QString& one, const QString& many)
     return QStringLiteral("%1 %2").arg(counted(static_cast<size_t>(count)), count == 1 ? one : many);
 }
 
+/// Row label of one environment variant: the preset name plus where the map
+/// takes it from.
+QString environmentLabel(const render::MapEnvironmentChoice& choice)
+{
+    QString source;
+    switch (choice.source) {
+    case render::EnvironmentSource::Start: source = QStringLiteral("start"); break;
+    case render::EnvironmentSource::Editor: source = QStringLiteral("editor"); break;
+    case render::EnvironmentSource::Zone: source = QStringLiteral("zone"); break;
+    }
+    return QStringLiteral("%1 (%2)").arg(QString::fromStdString(choice.look.name), source);
+}
+
 } // namespace
 
 MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_context(context)
@@ -113,6 +128,15 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
                        "camera looks."));
     switches->addWidget(m_cameras);
 
+    auto* environmentLabel = new QLabel(QStringLiteral("Environment"));
+    environmentLabel->setObjectName(QStringLiteral("hint"));
+    switches->addWidget(environmentLabel);
+    m_environment = new QComboBox;
+    m_environment->setToolTip(
+        QStringLiteral("Lighting variants of the map: the preset it starts with, the one the editor had selected, "
+                       "and the ones its environment influencer zones switch to in the game"));
+    switches->addWidget(m_environment);
+
     auto* groupsLabel = new QLabel(QStringLiteral("Groups"));
     groupsLabel->setObjectName(QStringLiteral("hint"));
     auto* all = new QPushButton(QStringLiteral("Select all"));
@@ -156,6 +180,11 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     connect(m_helpers, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_spawns, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_cameras, &QCheckBox::toggled, this, [this](bool) { publish(); });
+    connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (!m_loading && index >= 0) {
+            emit environmentSelected(index);
+        }
+    });
     connect(m_groups, &QListWidget::itemChanged, this, [this](QListWidgetItem*) { publish(); });
     connect(all, &QPushButton::clicked, this, [this]() { setAllGroups(true); });
     connect(none, &QPushButton::clicked, this, [this]() { setAllGroups(false); });
@@ -210,6 +239,18 @@ void MapPanel::refresh()
     // a switch with nothing behind it says so rather than doing nothing
     m_spawns->setEnabled(spawnPoints != 0);
     m_cameras->setEnabled(cameras != 0);
+
+    // the lighting variants of the map, the active (start) one first; a map
+    // of a single preset shows it greyed rather than an empty box
+    m_environment->clear();
+    const std::shared_ptr<render::MapScene>& scene = m_context.mapScene();
+    if (open && scene != nullptr) {
+        for (const render::MapEnvironmentChoice& choice : scene->environments) {
+            m_environment->addItem(environmentLabel(choice));
+        }
+        m_environment->setCurrentIndex(m_environment->count() > 0 ? 0 : -1);
+    }
+    m_environment->setEnabled(m_environment->count() > 1);
 
     m_groups->clear();
     if (open) {
@@ -320,6 +361,20 @@ void MapPanel::applyShow(const QString& names)
     }
     m_loading = false;
     publish();
+}
+
+void MapPanel::applyEnvironment(const QString& name)
+{
+    const QString want = name.trimmed();
+    for (int row = 0; row < m_environment->count(); ++row) {
+        if (m_environment->itemText(row).contains(want, Qt::CaseInsensitive)) {
+            // moves the combo the way a click would, so the selection signal
+            // reaches the viewport through the same path
+            m_environment->setCurrentIndex(row);
+            return;
+        }
+    }
+    log::warning("app", "no environment variant of the map matches: {}", want.toStdString());
 }
 
 } // namespace th::app

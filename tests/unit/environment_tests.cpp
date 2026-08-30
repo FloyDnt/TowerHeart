@@ -241,6 +241,77 @@ TEST_CASE("the environment presets of the installation parse", "[map][game]")
     CHECK(bare->light1Dir.z == Approx(blue->light1Dir.z));
 }
 
+TEST_CASE("a map lists its environment variants", "[render][map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    project::PackCache cache;
+    CachePacks opener(cache);
+
+    // the influencer templates of the halfling environment pack: each names
+    // the preset its zone switches to
+    const Result<container::Pack> halfling = container::Pack::open(root / "Resources" / "Env Halfling.prp");
+    REQUIRE(halfling);
+    const std::vector<map::EnvironmentInfluencer> influencers = map::environmentInfluencers(*halfling);
+    CHECK(influencers.size() == 7);
+    const auto find = [&influencers](const std::string& name) -> const map::EnvironmentInfluencer* {
+        for (const map::EnvironmentInfluencer& influencer : influencers) {
+            if (influencer.name == name) {
+                return &influencer;
+            }
+        }
+        return nullptr;
+    };
+    const map::EnvironmentInfluencer* harvest = find("Env Halfling Harvest");
+    REQUIRE(harvest != nullptr);
+    CHECK(harvest->environmentId == 0x0440008d); // Halfling Harvest Gold
+    const map::EnvironmentInfluencer* surface = find("Env Halfling Surface");
+    REQUIRE(surface != nullptr);
+    CHECK(surface->environmentId == 0x04400007);
+
+    // the Mellow Hills: the start preset first, the editor pick second, then
+    // what the zones of the map switch to
+    const Result<map::Map> hills = map::loadMap(mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"));
+    REQUIRE(hills);
+    render::MapScene built;
+    REQUIRE(render::buildMapEnvironment(*hills, *templates.index(), opener, built));
+    REQUIRE(!built.environments.empty());
+    std::string listing;
+    for (const render::MapEnvironmentChoice& choice : built.environments) {
+        listing += choice.look.name + "; ";
+    }
+    INFO("variants: " << listing);
+    REQUIRE(built.environments.size() == 7);
+    CHECK(built.environments[0].source == render::EnvironmentSource::Start);
+    CHECK(built.environments[0].look.name == "Halfling Surface");
+    CHECK(built.environments[0].id == 0x04400007);
+    CHECK(built.environments[1].source == render::EnvironmentSource::Editor);
+    CHECK(built.environments[1].look.name == "Halfling Harvest Gold");
+    CHECK(built.environments[2].source == render::EnvironmentSource::Zone);
+    CHECK(built.environments[2].look.name == "Halfling Surface Red");
+    CHECK(built.environments[3].look.name == "Halfling Surface Castle Spree");
+    CHECK(built.environments[4].look.name == "Halfling Workcamp Ext");
+    CHECK(built.environments[5].look.name == "Halfling Elf Entrance");
+    // the story variant a WARRIOR_PRESENT layer zone switches to, checked by
+    // id: 0x044000c0 in the halfling environment pack
+    CHECK(built.environments[6].id == 0x044000c0);
+    CHECK(built.environment.name == "Halfling Surface"); // the start one is active
+
+    // a map of one preset offers exactly that one
+    render::MapScene camp;
+    const Result<map::Map> slave = map::loadMap(mapFile(root, "domain_01/Sub 01 - Slave Camp", "SlaveCamp.omp"));
+    REQUIRE(slave);
+    REQUIRE(render::buildMapEnvironment(*slave, *templates.index(), opener, camp));
+    CHECK(camp.environments.size() == 1);
+    CHECK(camp.environments[0].look.name == "Environment Halfling - WorkCamp");
+}
+
 TEST_CASE("every map resolves an environment preset", "[map][game]")
 {
     const std::filesystem::path root = gameRoot();

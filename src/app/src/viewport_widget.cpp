@@ -135,6 +135,20 @@ void ViewportWidget::setMapFilter(const render::MapFilter& filter)
     update();
 }
 
+void ViewportWidget::setMapEnvironment(size_t index)
+{
+    if (!m_map || index >= m_map->environments.size()) {
+        return;
+    }
+    m_map->environment = m_map->environments[index].look;
+    if (m_map->environment.ready) {
+        m_scene.light = m_map->environment.light;
+        m_scene.fog = m_map->environment.fog;
+        m_scene.background = m_map->environment.background;
+        update();
+    }
+}
+
 void ViewportWidget::applyMapFilter()
 {
     if (!m_map) {

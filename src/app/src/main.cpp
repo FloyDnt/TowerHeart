@@ -56,11 +56,12 @@ int main(int argc, char** argv)
     // inspector follows that highlight), --overlays "skeleton,bounds" switches
     // viewer overlays on beforehand, --texture "channel=a,face=3" says how the
     // picture is to be shown, --view front|side|top points the camera at a
-    // preset once the model of --open finishes loading and --map-show
+    // preset once the model of --open finishes loading, --map-show
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
     // once a map is open, families by their labels plus helpers, spawns and
-    // cameras (all of them stand in for the addressed keyboard and mouse input
-    // the GUI automation rules keep off the owner's desktop)
+    // cameras, and --map-env "<name part>" picks the environment variant of
+    // the map by preset name (all of them stand in for the addressed keyboard
+    // and mouse input the GUI automation rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
@@ -68,6 +69,7 @@ int main(int argc, char** argv)
     QString textureView;
     QString cameraView;
     QString mapShow;
+    QString mapEnvironment;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -84,6 +86,8 @@ int main(int argc, char** argv)
             cameraView = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--map-show")) {
             mapShow = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--map-env")) {
+            mapEnvironment = arguments.at(i + 1);
         }
     }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
@@ -102,6 +106,9 @@ int main(int argc, char** argv)
             }
             if (!mapShow.isEmpty()) {
                 mainWindow->applyMapShow(mapShow);
+            }
+            if (!mapEnvironment.isEmpty()) {
+                mainWindow->applyMapEnvironment(mapEnvironment);
             }
             if (!openKey.isEmpty()) {
                 if (!playName.isEmpty()) {

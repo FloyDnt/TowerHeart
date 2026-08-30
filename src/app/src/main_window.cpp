@@ -219,6 +219,8 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     });
     connect(m_map, &MapPanel::filterChanged, this,
             [this](const render::MapFilter& filter) { m_viewport->setMapFilter(filter); });
+    connect(m_map, &MapPanel::environmentSelected, this,
+            [this](int index) { m_viewport->setMapEnvironment(static_cast<size_t>(index)); });
 
     m_defaultState = saveState();
     restoreLayout();
@@ -268,14 +270,23 @@ void MainWindow::applyMapShow(const QString& names)
     m_pendingMapShow = names;
 }
 
+void MainWindow::applyMapEnvironment(const QString& name)
+{
+    m_pendingMapEnvironment = name;
+}
+
 void MainWindow::applyPendingMapShow()
 {
-    if (m_pendingMapShow.isEmpty()) {
-        return;
+    if (!m_pendingMapShow.isEmpty()) {
+        const QString names = m_pendingMapShow;
+        m_pendingMapShow.clear();
+        m_map->applyShow(names);
     }
-    const QString names = m_pendingMapShow;
-    m_pendingMapShow.clear();
-    m_map->applyShow(names);
+    if (!m_pendingMapEnvironment.isEmpty()) {
+        const QString name = m_pendingMapEnvironment;
+        m_pendingMapEnvironment.clear();
+        m_map->applyEnvironment(name);
+    }
 }
 
 void MainWindow::showMapStatus(const render::MapFilterCounts& counts)

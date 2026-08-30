@@ -11,8 +11,16 @@ namespace {
 /// Class flag of an environment preset record.
 constexpr std::array<u8, 4> kPresetFlag = {131, 0, 0, 4};
 
+/// Class flag of an Environment Influencer template.
+constexpr std::array<u8, 4> kInfluencerFlag = {3, 33, 70, 0};
+
 namespace envField {
 constexpr u32 kGlobalId = 22;
+/// The preset an influencer switches to sits in a nested list of its record:
+/// field 50 holds { 19 -> global id of the preset }. The top level field 19
+/// is the -1 marker every record of every pack ends with.
+constexpr u32 kInfluencerLink = 50;
+constexpr u32 kInfluencerTarget = 19;
 constexpr u32 kFogColour = 3022;
 constexpr u32 kFogStart = 3023;
 constexpr u32 kFogEnd = 3024;
@@ -115,6 +123,45 @@ Result<EnvironmentPreset> parseEnvironmentFile(ByteSpan data)
         return Error("not an environment field list");
     }
     return presetOf(data, *fields);
+}
+
+std::vector<EnvironmentInfluencer> environmentInfluencers(const container::Pack& pack)
+{
+    std::vector<EnvironmentInfluencer> out;
+    const ByteSpan d = pack.bytes();
+    for (const Entry& item : pack.topList().entries) {
+        if (item.id == container::packItem::kTag || item.id == container::packItem::kPackId ||
+            item.id == container::packItem::kTitle || item.id == container::packItem::kRecords ||
+            item.id == container::packItem::kEditorXml) {
+            continue;
+        }
+        for (const AssetRecord& record : pack.recordsOf(item.id)) {
+            if (record.record.flag != kInfluencerFlag) {
+                continue;
+            }
+            const List& fields = record.record.list;
+            EnvironmentInfluencer influencer;
+            influencer.name = record.name;
+            if (const Entry* own = fields.find(envField::kGlobalId); own && own->size() >= 4) {
+                influencer.templateId = container::readU32(d, *own);
+            }
+            if (const Entry* link = fields.find(envField::kInfluencerLink)) {
+                if (std::optional<List> nested = container::parseList(d, *link)) {
+                    if (const Entry* target = nested->find(envField::kInfluencerTarget);
+                        target && target->size() >= 4) {
+                        const u32 id = container::readU32(d, *target);
+                        if (id != 0xFFFFFFFFu) {
+                            influencer.environmentId = id;
+                        }
+                    }
+                }
+            }
+            if (influencer.templateId != 0) {
+                out.push_back(std::move(influencer));
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace th::map

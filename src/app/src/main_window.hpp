@@ -54,6 +54,10 @@ public:
     /// list and the counters are built from the file.
     void applyMapShow(const QString& names);
 
+    /// Picks the environment variant of the --map-env switch by name; see
+    /// MapPanel::applyEnvironment(). Held back the same way.
+    void applyMapEnvironment(const QString& name);
+
     /// Points the camera at a preset ("front"/"side"/"top", as the --view
     /// switch spells them) once the model this session is opening publishes
     /// modelOpened() — the presets need its box, which is not there yet when
@@ -104,6 +108,8 @@ private:
     QString m_pendingCameraView;
     /// Switches named by --map-show, waiting for a map to open.
     QString m_pendingMapShow;
+    /// Environment variant named by --map-env, waiting the same way.
+    QString m_pendingMapEnvironment;
     /// Head of the status line of the open map, up to the entity counts.
     QString m_mapStatusHead;
     QByteArray m_defaultState;

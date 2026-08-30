@@ -82,6 +82,11 @@ public:
     void setMapFilter(const render::MapFilter& filter);
     [[nodiscard]] const render::MapFilter& mapFilter() const { return m_mapFilter; }
 
+    /// Lights the open map with one of its environment variants (a place in
+    /// MapScene::environments): light, fog and background move, the geometry
+    /// stays. Out of range or no map, nothing happens.
+    void setMapEnvironment(size_t index);
+
     /// Copies the visibility of the parts and the highlighted one onto the
     /// items the model was uploaded into.
     void syncParts(int selectedPart);

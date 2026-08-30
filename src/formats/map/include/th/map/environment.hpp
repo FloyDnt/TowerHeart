@@ -6,6 +6,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 namespace th::map {
 
@@ -59,5 +60,20 @@ struct EnvironmentPreset
 
 /// Parses a bare .env file: the same fields without the record wrapper.
 [[nodiscard]] Result<EnvironmentPreset> parseEnvironmentFile(ByteSpan data);
+
+/// An Environment Influencer template, class (3,33,70,0): a zone entity of
+/// this template blends the environment over to another preset when the
+/// avatar enters it, which is how one map shows several lighting variants.
+/// Field 19 of the record is the global id of that preset; stripped copies
+/// of a template in cut-down packs store -1 there, read back as zero.
+struct EnvironmentInfluencer
+{
+    u32 templateId = 0;    // field 22, the id map entities reference
+    u32 environmentId = 0; // field 19; zero when the record names none
+    std::string name;      // "Env Halfling Harvest"
+};
+
+/// Every influencer template of `pack`, in record order.
+[[nodiscard]] std::vector<EnvironmentInfluencer> environmentInfluencers(const container::Pack& pack);
 
 } // namespace th::map

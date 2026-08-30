@@ -68,6 +68,26 @@ struct MapEnvironment
 /// numbers can be tested without packs or a context.
 [[nodiscard]] MapEnvironment environmentLook(const map::EnvironmentPreset& preset);
 
+/// Where an entry of MapScene::environments came from: the start preset of
+/// the map (item 28), the one selected in the editor at save time (item 27),
+/// or a preset an Environment Influencer zone of the map switches to.
+enum class EnvironmentSource : u8
+{
+    Start,
+    Editor,
+    Zone
+};
+
+/// One lighting variant of a map. A map shows several in the game - the
+/// influencer zones and the story layers switch between them - so the viewer
+/// offers the list and starts on the first entry, the start preset.
+struct MapEnvironmentChoice
+{
+    u32 id = 0; // global id of the preset
+    EnvironmentSource source = EnvironmentSource::Start;
+    MapEnvironment look;
+};
+
 /// The texture set of a map read into pictures, everything CPU side. The cell
 /// plane always builds with the scene; the atlas and the side textures need
 /// the environment pack, which buildTerrainTextures() reads.
@@ -162,6 +182,11 @@ struct MapScene
     /// buildMapEnvironment(). uploadMapScene() copies it into the Scene;
     /// while not ready the Scene keeps its defaults.
     MapEnvironment environment;
+    /// Every lighting variant of the map buildMapEnvironment() resolved:
+    /// the start preset first, then the editor selection and the presets of
+    /// the influencer zones, unique by preset id. `environment` starts as
+    /// the first entry; the app switches it to another.
+    std::vector<MapEnvironmentChoice> environments;
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
     u32 width = 0; // cells of the height grid
@@ -205,10 +230,14 @@ struct MapScene
 [[nodiscard]] Status buildTerrainTextures(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
                                           MapScene& built);
 
-/// Reads the environment preset of the map (main list item 28, falling back
-/// to item 27) into `built.environment`. Nothing here touches OpenGL. A map
-/// whose preset cannot be read keeps the default lighting; informational,
-/// like the texture set above.
+/// Reads the environment presets of the map into `built.environment` and
+/// `built.environments`: the start preset (main list item 28, falling back to
+/// item 27), the editor selection (item 27) and the presets the influencer
+/// zones of the map reference, unique by id. The start preset becomes the
+/// active one. Nothing here touches OpenGL. A map whose start preset cannot
+/// be read keeps the default lighting; informational, like the texture set
+/// above. An editor or zone preset that cannot be read is dropped from the
+/// list with a log line.
 [[nodiscard]] Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
                                          MapScene& built);
 

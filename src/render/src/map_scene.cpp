@@ -7,8 +7,10 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace th::render {
@@ -366,28 +368,26 @@ MapEnvironment environmentLook(const map::EnvironmentPreset& preset)
 Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs, MapScene& built)
 {
     built.environment = {};
+    built.environments.clear();
     // item 28 is the preset of the map itself; item 27 keeps what the editor
     // had selected and holds stray presets on a few maps, so it is the backup
-    const u32 id = map.activeEnvironmentId != 0 ? map.activeEnvironmentId : map.environmentId;
-    if (id == 0) {
+    const u32 startId = map.activeEnvironmentId != 0 ? map.activeEnvironmentId : map.environmentId;
+    if (startId == 0) {
         return Error("map " + map.mapId + " names no environment preset");
     }
 
-    // The pack of the high bits of the id is only the first guess: pack ids
-    // collide across the installation (packFiles keeps one file per id), and
-    // a few presets live as copies in a pack of another id. The game loads
-    // the packs of the resource table of the map and resolves the id among
-    // them, so those files are the fallback - matched by name, because the
-    // table stores ".rpk" names for what ships as ".prp".
-    std::vector<std::filesystem::path> candidates;
-    const auto push = [&candidates](const std::filesystem::path& file) {
-        if (std::find(candidates.begin(), candidates.end(), file) == candidates.end()) {
-            candidates.push_back(file);
+    // The packs worth searching. The pack of the high bits of an id is only
+    // the first guess: pack ids collide across the installation (packFiles
+    // keeps one file per id), and a few presets live as copies in a pack of
+    // another id. The game loads the packs of the resource table of the map
+    // and resolves ids among them, so those files follow - matched by name,
+    // because the table stores ".rpk" names for what ships as ".prp".
+    std::vector<std::filesystem::path> shared;
+    const auto pushTo = [](std::vector<std::filesystem::path>& list, const std::filesystem::path& file) {
+        if (std::find(list.begin(), list.end(), file) == list.end()) {
+            list.push_back(file);
         }
     };
-    if (const auto file = templates.packFiles().find(id >> 22); file != templates.packFiles().end()) {
-        push(file->second);
-    }
     const auto lowerStem = [](const std::filesystem::path& file) {
         std::string stem = file.stem().string();
         std::transform(stem.begin(), stem.end(), stem.begin(),
@@ -398,29 +398,100 @@ Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templa
         const std::string want = lowerStem(std::filesystem::path(resource.file));
         for (const std::filesystem::path& file : templates.files()) {
             if (lowerStem(file) == want) {
-                push(file);
+                pushTo(shared, file);
             }
         }
     }
-    if (candidates.empty()) {
-        return Error("no pack of the installation carries the environment id " + std::to_string(id));
-    }
 
-    Error miss("environment preset " + std::to_string(id) + " of " + map.mapId + " was not found");
-    for (const std::filesystem::path& file : candidates) {
+    // a preset by id: the pack the id names first, the shared packs after it
+    const auto resolve = [&](u32 id) -> Result<map::EnvironmentPreset> {
+        std::vector<std::filesystem::path> candidates;
+        if (const auto file = templates.packFiles().find(id >> 22); file != templates.packFiles().end()) {
+            pushTo(candidates, file->second);
+        }
+        for (const std::filesystem::path& file : shared) {
+            pushTo(candidates, file);
+        }
+        Error miss("no pack of the installation carries the environment id " + std::to_string(id));
+        for (const std::filesystem::path& file : candidates) {
+            Result<std::shared_ptr<const container::Pack>> pack = packs.open(file);
+            if (!pack) {
+                miss = pack.error();
+                continue;
+            }
+            Result<map::EnvironmentPreset> preset = map::findEnvironmentPreset(**pack, id);
+            if (preset) {
+                return preset;
+            }
+            miss = preset.error();
+        }
+        return miss;
+    };
+
+    // the variants of the map, unique by preset id: the start preset, the
+    // editor selection, then whatever the influencer zones of the map switch
+    // to. The influencer templates are read from the shared packs directly
+    // rather than through the template index: cut-down copies of a template
+    // store no preset id, and the index would hand back whichever copy won.
+    std::vector<std::pair<u32, EnvironmentSource>> wanted;
+    const auto want = [&wanted](u32 id, EnvironmentSource source) {
+        if (id == 0) {
+            return;
+        }
+        for (const auto& [seen, from] : wanted) {
+            if (seen == id) {
+                return;
+            }
+        }
+        wanted.emplace_back(id, source);
+    };
+    want(startId, EnvironmentSource::Start);
+    want(map.environmentId, EnvironmentSource::Editor);
+    std::map<u32, u32> influencers; // template id -> preset id
+    for (const std::filesystem::path& file : shared) {
         Result<std::shared_ptr<const container::Pack>> pack = packs.open(file);
         if (!pack) {
-            miss = pack.error();
             continue;
         }
-        Result<map::EnvironmentPreset> preset = map::findEnvironmentPreset(**pack, id);
-        if (preset) {
-            built.environment = environmentLook(*preset);
-            return Status::success();
+        for (const map::EnvironmentInfluencer& influencer : map::environmentInfluencers(**pack)) {
+            if (influencer.environmentId != 0) {
+                influencers.emplace(influencer.templateId, influencer.environmentId);
+            }
         }
-        miss = preset.error();
     }
-    return miss;
+    for (const map::EntityGroup& group : map.groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (entity.family() != map::EntityFamily::LightOrZone) {
+                continue;
+            }
+            if (const auto zone = influencers.find(entity.templateId); zone != influencers.end()) {
+                want(zone->second, EnvironmentSource::Zone);
+            }
+        }
+    }
+
+    for (const auto& [id, source] : wanted) {
+        Result<map::EnvironmentPreset> preset = resolve(id);
+        if (!preset) {
+            if (source == EnvironmentSource::Start) {
+                return preset.error();
+            }
+            // an editor or zone preset that does not resolve costs the list
+            // one entry, not the map its lighting
+            log::warning(kLog, "environment variant {} of {}: {}", id, map.mapId, preset.error().message);
+            continue;
+        }
+        MapEnvironmentChoice choice;
+        choice.id = id;
+        choice.source = source;
+        choice.look = environmentLook(*preset);
+        built.environments.push_back(std::move(choice));
+    }
+    if (built.environments.empty()) {
+        return Error("environment preset " + std::to_string(startId) + " of " + map.mapId + " was not found");
+    }
+    built.environment = built.environments.front().look;
+    return Status::success();
 }
 
 Status buildTerrainTextures(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
