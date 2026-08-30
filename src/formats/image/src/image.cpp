@@ -109,6 +109,69 @@ u32 blockByteSize(PixelFormat format)
     return format == PixelFormat::Bc1 ? 8u : 16u;
 }
 
+/// Alpha of the sixteen texels of one block, counted into `shape`. The colour
+/// half is not touched: only BC1 carries alpha there, and only as the
+/// punch-through texel of a c0 <= c1 block.
+void countBlockAlpha(PixelFormat format, const u8* src, AlphaShape& shape)
+{
+    if (format == PixelFormat::Bc1) {
+        const u16 c0 = static_cast<u16>(src[0] | (src[1] << 8));
+        const u16 c1 = static_cast<u16>(src[2] | (src[3] << 8));
+        if (c0 > c1) {
+            shape.solid += 16;
+            return;
+        }
+        const u32 bits = static_cast<u32>(src[4]) | (static_cast<u32>(src[5]) << 8) | (static_cast<u32>(src[6]) << 16) |
+                         (static_cast<u32>(src[7]) << 24);
+        for (u32 i = 0; i < 16; ++i) {
+            if (((bits >> (2 * i)) & 3u) == 3u) {
+                ++shape.clear;
+            } else {
+                ++shape.solid;
+            }
+        }
+        return;
+    }
+    if (format == PixelFormat::Bc2) {
+        for (u32 i = 0; i < 16; ++i) {
+            const u8 nibble = (i & 1u) ? static_cast<u8>(src[i / 2] >> 4) : static_cast<u8>(src[i / 2] & 0x0f);
+            const u8 alpha = static_cast<u8>(nibble * 17);
+            if (alpha < kClearAlpha) {
+                ++shape.clear;
+            } else if (alpha > kSolidAlpha) {
+                ++shape.solid;
+            }
+        }
+        return;
+    }
+    std::array<u8, 8> palette{};
+    palette[0] = src[0];
+    palette[1] = src[1];
+    if (src[0] > src[1]) {
+        for (u32 i = 1; i < 7; ++i) {
+            palette[1 + i] = lerp(src[0], src[1], i, 7);
+        }
+    } else {
+        for (u32 i = 1; i < 5; ++i) {
+            palette[1 + i] = lerp(src[0], src[1], i, 5);
+        }
+        palette[6] = 0;
+        palette[7] = 255;
+    }
+    u64 bits = 0;
+    for (u32 i = 0; i < 6; ++i) {
+        bits |= static_cast<u64>(src[2 + i]) << (8 * i);
+    }
+    for (u32 i = 0; i < 16; ++i) {
+        const u8 alpha = palette[(bits >> (3 * i)) & 7u];
+        if (alpha < kClearAlpha) {
+            ++shape.clear;
+        } else if (alpha > kSolidAlpha) {
+            ++shape.solid;
+        }
+    }
+}
+
 Status decompress(PixelFormat format, const MipLevel& mip, Bytes& out)
 {
     const u32 blocksX = std::max(1u, (mip.width + kBlockSide - 1) / kBlockSide);
@@ -217,6 +280,61 @@ const MipLevel* Image::level(u32 face, u32 mip) const
         return nullptr;
     }
     return &levels[static_cast<size_t>(face) * mips + mip];
+}
+
+AlphaShape alphaShapeOf(const Image& image, size_t level)
+{
+    AlphaShape shape;
+    if (level >= image.levels.size()) {
+        return shape;
+    }
+    const MipLevel& mip = image.levels[level];
+    const u64 texels = static_cast<u64>(mip.width) * mip.height;
+    shape.texels = texels;
+    switch (image.format) {
+    case PixelFormat::Rgba8:
+    case PixelFormat::Bgra8: {
+        // the alpha byte sits last in both orders
+        if (mip.data.size() < texels * 4) {
+            return AlphaShape{};
+        }
+        for (u64 i = 0; i < texels; ++i) {
+            const u8 alpha = mip.data[static_cast<size_t>(i) * 4 + 3];
+            if (alpha < kClearAlpha) {
+                ++shape.clear;
+            } else if (alpha > kSolidAlpha) {
+                ++shape.solid;
+            }
+        }
+        return shape;
+    }
+    case PixelFormat::Rgb8:
+    case PixelFormat::Bgr8:
+    case PixelFormat::Gray8: shape.solid = texels; return shape;
+    case PixelFormat::Bc1:
+    case PixelFormat::Bc2:
+    case PixelFormat::Bc3: break;
+    case PixelFormat::Unknown: return AlphaShape{};
+    }
+    const u32 blocksX = std::max(1u, (mip.width + kBlockSide - 1) / kBlockSide);
+    const u32 blocksY = std::max(1u, (mip.height + kBlockSide - 1) / kBlockSide);
+    const u32 stride = blockByteSize(image.format);
+    if (mip.data.size() < static_cast<u64>(blocksX) * blocksY * stride) {
+        return AlphaShape{};
+    }
+    // the blocks of the edge count whole: a level of the game is a power of
+    // two, so only a 1x1 or 2x2 level is padded at all
+    shape.texels = static_cast<u64>(blocksX) * blocksY * 16;
+    for (u32 block = 0; block < blocksX * blocksY; ++block) {
+        countBlockAlpha(image.format, mip.data.data() + static_cast<size_t>(block) * stride, shape);
+    }
+    return shape;
+}
+
+bool isCutoutAlpha(const AlphaShape& shape)
+{
+    return shape.texels > 0 && shape.clearShare() >= kCutoutClearShare && shape.solidShare() >= kCutoutSolidShare &&
+           shape.maskShare() >= kCutoutMaskShare;
 }
 
 Result<Bytes> toRgba8(const Image& image, size_t level)

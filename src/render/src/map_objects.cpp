@@ -442,6 +442,7 @@ Status uploadMapObjects(MapObjects& built, Scene& scene)
             // as in the model viewer: a part wound the other way round is
             // worth more on screen than an empty place
             item.material.doubleSided = true;
+            item.material.alphaTest = item.material.diffuse != nullptr && part.diffuse->cutoutAlpha;
             item.hasBounds = true;
             item.boundsMin = glm::vec3(std::numeric_limits<float>::max());
             item.boundsMax = glm::vec3(std::numeric_limits<float>::lowest());

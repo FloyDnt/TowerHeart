@@ -3,6 +3,7 @@
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/geometry/loader.hpp>
+#include <th/image/loader.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -267,6 +268,7 @@ TEST_CASE("every material of the installation parses", "[geometry][game]")
     size_t diffuse = 0;
     size_t diffuseResolved = 0;
     size_t diffuseCrossPack = 0;
+    size_t diffuseCutout = 0; // of the ones that resolve in their own pack
     size_t cubeMaps = 0;
     std::map<u8, size_t> shaderClasses;
     std::map<u32, size_t> slotFields;
@@ -289,6 +291,7 @@ TEST_CASE("every material of the installation parses", "[geometry][game]")
         REQUIRE(pack);
 
         const geometry::GeometryLoader loader(*pack);
+        const image::TextureLoader pictures(*pack);
         for (const container::AssetRecord* record : loader.materials()) {
             INFO(record->chunk);
             Result<geometry::Material> result = loader.loadMaterial(record->chunk);
@@ -322,6 +325,15 @@ TEST_CASE("every material of the installation parses", "[geometry][game]")
             if (const geometry::TextureSlot* slot = material.diffuse()) {
                 ++diffuse;
                 (slot->resolved ? diffuseResolved : diffuseCrossPack) += 1;
+                if (slot->resolved) {
+                    // no field of the record says "cut this map out"; the alpha
+                    // of the map itself is what the renderer reads (7.11)
+                    Result<image::Image> picture = pictures.load(slot->chunk);
+                    REQUIRE(picture);
+                    if (picture->cutoutAlpha) {
+                        ++diffuseCutout;
+                    }
+                }
             }
         }
 
@@ -376,6 +388,10 @@ TEST_CASE("every material of the installation parses", "[geometry][game]")
     CHECK(diffuseResolved == 2753);
     CHECK(diffuseCrossPack == 186);
     CHECK(diffuseResolved + diffuseCrossPack == diffuse);
+
+    // and the share of them whose alpha reads as a coverage mask: leaves,
+    // grass, branches, fences, chains, wicker, cave drawings
+    CHECK(diffuseCutout == 449);
 
     // the material a mesh names itself, "[]MAT\n" substituted
     CHECK(meshMaterials == 13700);

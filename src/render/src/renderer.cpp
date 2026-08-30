@@ -399,6 +399,10 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         pass == Pass::Pick ? m_pickShader : (pass == Pass::Outline ? m_outlineShader : m_meshShader);
     shader.use();
     shader.set("uViewProj", viewProj);
+    if (pass == Pass::Pick) {
+        // the cut out items sample their colour map here too, for their alpha
+        shader.set("uDiffuse", 0);
+    }
     if (pass == Pass::Main) {
         shader.set("uLightDir", glm::normalize(scene.light.direction));
         shader.set("uLightColor", scene.light.color * scene.light.intensity);
@@ -503,6 +507,14 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
                 // what the landscape of a map does for its objects
                 glUniform1ui(shader.uniform("uPickId"), item.pickId);
                 shader.set("uInstancePick", perInstancePick ? 1 : 0);
+                shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
+                if (item.material.alphaTest) {
+                    const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
+                                                    ? item.material.diffuse.get()
+                                                    : &m_neutralTexture;
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, texture->id());
+                }
             } else if (pass == Pass::Main) {
                 const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
                                                 ? item.material.diffuse.get()

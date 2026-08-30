@@ -161,6 +161,13 @@ void appendBlock(Bytes& out, u16 color)
     out.insert(out.end(), {low, high, low, high, 0, 0, 0, 0});
 }
 
+/// One BC1 block that is entirely a hole: the ordered endpoints put the format
+/// into its one bit alpha mode and every index selects the transparent slot.
+void appendClearBlock(Bytes& out)
+{
+    out.insert(out.end(), {0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF});
+}
+
 /// 8x8 BC1 image built from four blocks, one per quadrant. A 2x2 image would
 /// be a single block, and a block carries only two colours that decode the same
 /// way on every GPU, so the known colours are spread over four blocks instead.
@@ -738,6 +745,110 @@ TEST_CASE("the pick buffer answers with the id of the item under the point", "[r
     CHECK(gl.renderer().pick(scene, camera, kSize, kSize, static_cast<u32>(idless.x), static_cast<u32>(idless.y)) == 0);
     // outside the frame there is nothing to read
     CHECK(gl.renderer().pick(scene, camera, kSize, kSize, kSize, 0) == 0);
+}
+
+TEST_CASE("a cut out quad is drawn and picked through its holes", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    // a leaf card in miniature: the left half of the map is clear, the right
+    // half opaque red, and the quad in front carries it over a solid blue one
+    image::Image leafMap;
+    leafMap.name = "half clear";
+    leafMap.format = image::PixelFormat::Bc1;
+    leafMap.source = image::SourceFormat::Dxt1;
+    leafMap.width = leafMap.height = 8;
+    image::MipLevel level;
+    level.width = level.height = 8;
+    for (u32 row = 0; row < 2; ++row) {
+        appendClearBlock(level.data);
+        appendBlock(level.data, kRed565);
+    }
+    leafMap.levels.push_back(std::move(level));
+    leafMap.cutoutAlpha = image::isCutoutAlpha(image::alphaShapeOf(leafMap));
+    CHECK(leafMap.cutoutAlpha);
+
+    image::Image solidMap;
+    solidMap.format = image::PixelFormat::Bc1;
+    solidMap.width = solidMap.height = 8;
+    image::MipLevel solid;
+    solid.width = solid.height = 8;
+    for (u32 i = 0; i < 4; ++i) {
+        appendBlock(solid.data, kBlue565);
+    }
+    solidMap.levels.push_back(std::move(solid));
+    CHECK_FALSE(image::isCutoutAlpha(image::alphaShapeOf(solidMap)));
+
+    auto leafTexture = std::make_shared<render::GpuTexture>();
+    REQUIRE(leafTexture->upload(leafMap, true));
+    auto solidTexture = std::make_shared<render::GpuTexture>();
+    REQUIRE(solidTexture->upload(solidMap, true));
+
+    render::Camera camera;
+    camera.setTarget(glm::vec3(0.0f));
+    camera.setDistance(5.0f);
+    camera.setAngles(0.0f, 0.0f);
+    camera.setFov(50.0f);
+    const float half = 5.0f * std::tan(glm::radians(25.0f)) * 0.9f;
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(quadMesh(half)));
+
+    // the leaf stands in front and is drawn first, which is what makes the
+    // missing cutout show: its clear texels paint nothing and still stamp the
+    // depth buffer, so the quad behind them is rejected and the background is
+    // left where that quad belongs
+    constexpr u32 kLeafId = 41;
+    constexpr u32 kBehindId = 42;
+    render::Scene scene;
+    scene.showGrid = false;
+    render::DrawItem leaf;
+    leaf.mesh = mesh;
+    leaf.material.diffuse = leafTexture;
+    leaf.material.unlit = true;
+    leaf.material.doubleSided = false;
+    leaf.material.alphaTest = true;
+    leaf.transform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.5f));
+    leaf.pickId = kLeafId;
+    scene.items.push_back(leaf);
+    render::DrawItem behind;
+    behind.mesh = mesh;
+    behind.material.diffuse = solidTexture;
+    behind.material.unlit = true;
+    behind.material.doubleSided = false;
+    behind.transform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -0.5f));
+    behind.pickId = kBehindId;
+    scene.items.push_back(behind);
+
+    constexpr u32 kSize = 64;
+    const u32 hole = kSize / 4;        // well inside the clear half
+    const u32 painted = kSize * 3 / 4; // and inside the painted one
+
+    const Result<Bytes> frame = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(frame);
+    const Rgb throughHole = pixelAt(*frame, kSize, hole, kSize / 2);
+    const Rgb onLeaf = pixelAt(*frame, kSize, painted, kSize / 2);
+    INFO("through the hole " << int(throughHole.r) << ", " << int(throughHole.g) << ", " << int(throughHole.b)
+                             << "; on the leaf " << int(onLeaf.r) << ", " << int(onLeaf.g) << ", " << int(onLeaf.b));
+    CHECK(throughHole.b > 200); // the quad behind, seen through the cutout
+    CHECK(throughHole.r < 40);
+    CHECK(onLeaf.r > 200);
+    CHECK(onLeaf.b < 40);
+
+    // and the pick pass cuts the same texels away, so a click in the hole
+    // answers with what stands behind it rather than with the leaf
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, hole, kSize / 2) == kBehindId);
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, painted, kSize / 2) == kLeafId);
+
+    // without the switch the hole hides the quad behind it and answers for it
+    scene.items[0].material.alphaTest = false;
+    const Result<Bytes> blanket = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(blanket);
+    CHECK(isBackground(*blanket, kSize, static_cast<int>(hole), static_cast<int>(kSize / 2), scene.background));
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, hole, kSize / 2) == kLeafId);
 }
 
 TEST_CASE("a selected item is drawn with a border around its silhouette", "[render][gl]")

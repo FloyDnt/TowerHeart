@@ -434,3 +434,132 @@ TEST_CASE("Heaven's Peak places its world entities as models", "[render][gl][gam
         CHECK(nonBackground(*street) > static_cast<size_t>(kSize) * kSize / 4);
     }
 }
+
+TEST_CASE("the foliage of the Mellow Hills is cut out where its maps are clear", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+
+    const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"));
+    REQUIRE(loaded);
+    render::MapScene built = render::buildMapScene(*loaded);
+    CachePacks opener(installation->packs);
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+
+    // how far the rule reaches on the map with the most foliage of the game
+    size_t cutoutParts = 0;
+    size_t cutoutModels = 0;
+    size_t cutoutInstances = 0;
+    size_t parts = 0;
+    for (const render::MapModel& model : built.objects.models) {
+        size_t here = 0;
+        for (const render::MapModelPart& part : model.parts) {
+            ++parts;
+            if (part.diffuse && part.diffuse->cutoutAlpha) {
+                ++here;
+            }
+        }
+        cutoutParts += here;
+        if (here > 0) {
+            ++cutoutModels;
+            cutoutInstances += model.instances.size();
+        }
+    }
+    INFO("models " << built.objects.models.size() << ", parts " << parts << ", instances "
+                   << built.objects.instanceCount());
+    INFO("cut out: models " << cutoutModels << ", parts " << cutoutParts << ", instances " << cutoutInstances);
+    CHECK(cutoutModels > 0);
+    CHECK(cutoutParts < parts);
+
+    REQUIRE(gl.context().makeCurrent());
+    render::Scene scene;
+    scene.showGrid = false;
+    scene.background = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(render::uploadMapScene(built, scene));
+    REQUIRE(render::uploadMapObjects(built.objects, scene));
+
+    // the bush of the halfling set: leaf cards standing in front of each
+    // other, which is what the cutout is for. The crowns of the oaks are not
+    // made of cards at all - their leaves ride the flat *_PARTICLE sheet of
+    // the model, which is a sprite sheet and not geometry
+    const render::MapModel* bush = modelNamed(built.objects, "bush_halfling");
+    REQUIRE(bush != nullptr);
+    REQUIRE(!bush->transforms.empty());
+    u32 leafTriangles = 0;
+    for (const render::MapModelPart& part : bush->parts) {
+        if (part.diffuse && part.diffuse->cutoutAlpha && part.boundsMax.y - part.boundsMin.y > 1.0f) {
+            leafTriangles += part.triangleCount;
+        }
+    }
+    INFO("bush " << bush->chunk << ", " << leafTriangles << " leaf triangles over " << bush->transforms.size()
+                 << " copies");
+    CHECK(leafTriangles > 0);
+
+    // the view the map opens with: the camera of the file, looking down on the
+    // village and the wood around it
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    const glm::vec3 eye(loaded->cameraPosition.x, loaded->cameraPosition.y, loaded->cameraPosition.z);
+    camera.setPosition(eye);
+    camera.setLookDirection(glm::vec3(loaded->cameraForward.x, loaded->cameraForward.y, loaded->cameraForward.z));
+    camera.setClip(0.5f, 2000.0f);
+    INFO("file camera at " << eye.x << ", " << eye.y << ", " << eye.z);
+
+    constexpr u32 kSize = 512;
+    const Result<Bytes> cutout = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(cutout);
+    CHECK(writeTga(renderDumpDir() / "mellowhills_foliage_cutout.tga", kSize, kSize, *cutout));
+
+    std::vector<bool> cutParts(scene.items.size(), false);
+    for (size_t i = 0; i < scene.items.size(); ++i) {
+        cutParts[i] = scene.items[i].material.alphaTest;
+        scene.items[i].material.alphaTest = false;
+    }
+    const Result<Bytes> blanket = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(blanket);
+    CHECK(writeTga(renderDumpDir() / "mellowhills_foliage_blanket.tga", kSize, kSize, *blanket));
+
+    // Without the cutout the clear part of a leaf card is drawn like any other
+    // texel: it blends away to almost nothing, and what it leaves behind is a
+    // faint dark veil over the whole quad plus a stamp in the depth buffer
+    // that rejects whatever should show through it. The frame is foliage in
+    // front of houses, beams and more foliage, so the change reaches a good
+    // part of it.
+    const size_t frame = static_cast<size_t>(kSize) * kSize;
+    const size_t changed = differingPixels(*cutout, *blanket);
+    INFO("pixels the cutout changes: " << changed << " of " << frame);
+    CHECK(changed > frame / 20);
+
+    // and the foliage alone, over the background of the tests: what the plants
+    // cover is their own shape once the cutout is on and the whole of their
+    // quads without it, which is the "cloak" the clear texels draw
+    for (size_t i = 0; i < scene.items.size(); ++i) {
+        scene.items[i].visible = cutParts[i];
+        scene.items[i].material.alphaTest = cutParts[i];
+    }
+    const Result<Bytes> shapes = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(shapes);
+    CHECK(writeTga(renderDumpDir() / "mellowhills_foliage_shapes.tga", kSize, kSize, *shapes));
+    for (render::DrawItem& item : scene.items) {
+        item.material.alphaTest = false;
+    }
+    const Result<Bytes> quads = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(quads);
+    CHECK(writeTga(renderDumpDir() / "mellowhills_foliage_quads.tga", kSize, kSize, *quads));
+    const size_t leafPixels = nonBackground(*shapes);
+    const size_t quadPixels = nonBackground(*quads);
+    INFO("foliage alone covers " << leafPixels << " pixels cut out and " << quadPixels << " as whole quads");
+    CHECK(leafPixels < quadPixels);
+}

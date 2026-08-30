@@ -607,7 +607,10 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         CHECK(drawn.drawCalls < whole.drawCalls);
         CHECK(drawn.instances == 398 + 22);
         CHECK(drawn.instances < whole.instances);
-        CHECK(differingPixels(*withHelpers, *structures) > static_cast<size_t>(kSize) * kSize / 20);
+        // a twentieth of the frame until the foliage was cut out: the leaves of
+        // the hidden families now let the ground behind them through, and that
+        // ground is what the structures-only frame shows there anyway
+        CHECK(differingPixels(*withHelpers, *structures) > static_cast<size_t>(kSize) * kSize / 25);
     }
 
     SECTION("a group nobody asked for takes its entities with it")

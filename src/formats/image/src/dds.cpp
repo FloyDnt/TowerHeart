@@ -130,6 +130,7 @@ Result<Image> decodeDds(ByteSpan data, const std::string& name)
             }
             image.levels = std::move(kept);
         }
+        image.cutoutAlpha = isCutoutAlpha(alphaShapeOf(image));
         return image;
     } catch (const ReadError& e) {
         return Error(std::string("malformed DDS: ") + e.what());
@@ -205,6 +206,7 @@ Result<Image> decodeTga(ByteSpan data, const std::string& name)
             }
         }
         image.levels.push_back(std::move(mip));
+        image.cutoutAlpha = isCutoutAlpha(alphaShapeOf(image));
         return image;
     } catch (const ReadError& e) {
         return Error(std::string("malformed TGA: ") + e.what());

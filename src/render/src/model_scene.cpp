@@ -262,6 +262,9 @@ Status uploadModelScene(ModelScene& built, Scene& scene)
         // on screen than an empty place, and a closed mesh looks the same
         item.material.doubleSided = true;
         item.material.diffuse = textureOf(textures, part);
+        // the colour map answers for the cutout: a material record names no
+        // such flag, so the alpha of the map is what says it (isCutoutAlpha)
+        item.material.alphaTest = item.material.diffuse != nullptr && part.diffuse->cutoutAlpha;
         part.item = static_cast<int>(scene.items.size());
         scene.items.push_back(std::move(item));
         ++uploaded;
