@@ -36,6 +36,11 @@ inline constexpr f32 kTerrainTileSpan = 4.0f;
 /// World units one side texture repeat covers on a cliff face.
 inline constexpr f32 kTerrainSideSpan = 8.0f;
 
+/// The quad of an inferred basin is lifted one grid step - the smallest height
+/// the file can express - above the bed it was read from, so the two do not
+/// fight for depth over the whole of a flat pond floor.
+inline constexpr f32 kWaterBasinLift = 1.0f / 32.0f;
+
 /// The texture set of a map read into pictures, everything CPU side. The cell
 /// plane always builds with the scene; the atlas and the side textures need
 /// the environment pack, which buildTerrainTextures() reads.
@@ -67,6 +72,18 @@ struct TerrainTile
     u32 cellX = 0; // first cell of the tile in the height grid
     u32 cellZ = 0;
     /// Item of the Scene the tile was uploaded into, -1 while there is none.
+    int item = -1;
+};
+
+/// One water body of a map that stores no water level: the basin the shape of
+/// the terrain gives (a heuristic, see map::waterBasins) and the quad drawn
+/// over its bed. A map takes either the water level of its file or these,
+/// never both.
+struct WaterBasinQuad
+{
+    map::WaterBasin basin;
+    geometry::Mesh mesh;
+    /// Item of the Scene the quad was uploaded into, -1 while there is none.
     int item = -1;
 };
 
@@ -103,6 +120,9 @@ struct MapScene
     /// One quad at the water level over the whole grid; empty when no cell of
     /// the map lies under that level.
     geometry::Mesh water;
+    /// Water read out of the terrain instead, on a map whose file carries no
+    /// water level. Always empty when it does: field 36 wins.
+    std::vector<WaterBasinQuad> basins;
     /// Colour of the fallback shading: a ramp from the lowest cell of the map
     /// to the highest, looked up by the u coordinate of a terrain vertex. It
     /// stands in when the texture set of the map cannot be read (an indoor set
@@ -136,13 +156,14 @@ struct MapScene
 };
 
 /// Turns the height grid of a map into tiles and, when part of the map lies
-/// under the water level, a water quad. One cell of the grid is one game unit
-/// on both horizontal axes and its height is the y of the vertex: entity
-/// positions of the same map land on this surface, which is how the units are
-/// known. Normals come from the height differences of the neighbouring cells
-/// over the whole grid, so the tiles agree along their shared borders. The
-/// cell data plane of the texture shading is built here too; the pictures of
-/// the texture set come with buildTerrainTextures().
+/// under the water level, a water quad. A map that carries no water level gets
+/// one quad per inferred basin instead (map::waterBasins). One cell of the
+/// grid is one game unit on both horizontal axes and its height is the y of
+/// the vertex: entity positions of the same map land on this surface, which is
+/// how the units are known. Normals come from the height differences of the
+/// neighbouring cells over the whole grid, so the tiles agree along their
+/// shared borders. The cell data plane of the texture shading is built here
+/// too; the pictures of the texture set come with buildTerrainTextures().
 [[nodiscard]] MapScene buildMapScene(const map::Map& map);
 
 /// Reads the terrain texture set the map names (main list item 26, the record

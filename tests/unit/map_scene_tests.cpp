@@ -39,6 +39,32 @@ constexpr f32 kHeights[kGrid][kGrid] = {
     {6.0f, 7.0f, 8.0f, 9.0f}, // z = 3
 };
 
+/// A map with no water level whose grid holds one carved bed: a square of
+/// kBasinGrid cells of land with a hollow of kBasinBed by kBasinBed painted as
+/// a bank. Large enough to pass map::kWaterBasinMinCells.
+constexpr u32 kBasinGrid = 48;
+constexpr u32 kBasinBed = 20;
+
+map::Map basinMap(bool storeLevel)
+{
+    map::Map m;
+    m.mapId = "SYNTHETIC BASIN";
+    m.width = m.terrain.width = kBasinGrid;
+    m.height = m.terrain.height = kBasinGrid;
+    m.terrain.hasWaterLevel = storeLevel;
+    m.terrain.cells.resize(static_cast<size_t>(kBasinGrid) * kBasinGrid);
+    for (u32 z = 0; z < kBasinGrid; ++z) {
+        for (u32 x = 0; x < kBasinGrid; ++x) {
+            map::TerrainCell& cell = m.terrain.cells[static_cast<size_t>(z) * kBasinGrid + x];
+            const bool bed = x >= 10 && x < 10 + kBasinBed && z >= 10 && z < 10 + kBasinBed;
+            cell.rawHeight = bed ? 320 : 640; // heights 10 and 20
+            cell.flags = 0x2;
+            cell.paletteIndex = bed ? map::kBankTiles[0] : 0;
+        }
+    }
+    return m;
+}
+
 map::Map syntheticMap(f32 waterLevel)
 {
     map::Map m;
@@ -46,6 +72,7 @@ map::Map syntheticMap(f32 waterLevel)
     m.width = m.terrain.width = kGrid;
     m.height = m.terrain.height = kGrid;
     m.terrain.waterLevel = waterLevel;
+    m.terrain.hasWaterLevel = true;
     m.terrain.cells.resize(static_cast<size_t>(kGrid) * kGrid);
     for (u32 z = 0; z < kGrid; ++z) {
         for (u32 x = 0; x < kGrid; ++x) {
@@ -241,6 +268,38 @@ TEST_CASE("a map whose ground never reaches the water level gets no water plane"
     // the box still reaches the highest cell and starts at the lowest
     CHECK(dry.boundsMin.y == Approx(0.0f));
     CHECK(dry.boundsMax.y == Approx(9.0f));
+}
+
+TEST_CASE("a map without a water level gets a quad over every basin", "[render][map]")
+{
+    const render::MapScene built = render::buildMapScene(basinMap(false));
+    CHECK_FALSE(built.hasWater()); // the level plane belongs to field 36 alone
+    REQUIRE(built.basins.size() == 1);
+    const render::WaterBasinQuad& quad = built.basins[0];
+    CHECK(quad.basin.cells == kBasinBed * kBasinBed);
+    CHECK(quad.basin.level == Approx(10.0f));
+
+    // the quad covers the bed and sits one grid step over it, so the flat bed
+    // does not fight it for depth
+    REQUIRE(quad.mesh.vertices.size() == 4);
+    for (const geometry::Vertex& v : quad.mesh.vertices) {
+        CHECK(v.position.y == Approx(10.0f + render::kWaterBasinLift));
+        CHECK(v.normal.y == Approx(1.0f));
+    }
+    CHECK(quad.mesh.vertices[0].position.x == Approx(10.0f));
+    CHECK(quad.mesh.vertices[0].position.z == Approx(10.0f));
+    CHECK(quad.mesh.vertices[3].position.x == Approx(29.0f));
+    CHECK(quad.mesh.vertices[3].position.z == Approx(29.0f));
+    CHECK(built.triangleCount() == 47 * 47 * 2 + 2);
+    CHECK(built.vertexCount() == 51 * 51 + 4);
+}
+
+TEST_CASE("a stored water level leaves no room for an inferred basin", "[render][map]")
+{
+    // the same grid, this time with field 36 in the file: the two never mix
+    const render::MapScene built = render::buildMapScene(basinMap(true));
+    CHECK(built.basins.empty());
+    CHECK_FALSE(built.hasWater()); // the stored level is zero, nothing is under it
 }
 
 TEST_CASE("a grid the file does not carry produces no tiles", "[render][map]")
@@ -817,5 +876,70 @@ TEST_CASE("the water of SlaveCamp fills the hollow of its valley", "[render][gl]
     CHECK(covered > kSize * kSize / 2);
     CHECK(changed > 400);
     // and what changed turned blue: the tint of the water, not a stray pixel
+    CHECK(blueGain > 8.0);
+}
+
+TEST_CASE("the inferred pond of the Mellow Hills draws over its bed", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"));
+    REQUIRE(loaded);
+    CHECK_FALSE(loaded->terrain.hasWaterLevel);
+
+    render::MapScene built = render::buildMapScene(*loaded);
+    CHECK_FALSE(built.hasWater());
+    REQUIRE(built.basins.size() == 1);
+    CHECK(built.basins[0].basin.cells == 763);
+    CHECK(built.basins[0].basin.level == Approx(14.375f));
+
+    REQUIRE(gl.context().makeCurrent());
+    render::Scene scene;
+    scene.showGrid = false;
+    scene.background = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(render::uploadMapScene(built, scene));
+    REQUIRE(scene.items.size() == 17); // sixteen tiles and the one basin
+    REQUIRE(built.basins[0].item == 16);
+
+    constexpr u32 kSize = 256;
+    render::Camera camera;
+    // straight down on the pond, x 267..314 by z 90..131 of the grid
+    camera.setProjectionMode(render::Camera::Projection::Orthographic);
+    camera.framePreset(render::Camera::Preset::Top, glm::vec3(267.0f, 10.0f, 90.0f), glm::vec3(314.0f, 20.0f, 131.0f));
+    camera.setOrthoHeight(56.0f);
+    camera.setDistance(500.0f);
+    camera.setClip(1.0f, 2000.0f);
+    const Result<Bytes> withWater = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(withWater);
+    CHECK(writeTga(renderDumpDir() / "halflingmain_pond.tga", kSize, kSize, *withWater));
+
+    scene.items[static_cast<size_t>(built.basins[0].item)].visible = false;
+    const Result<Bytes> dry = gl.renderer().renderToImage(scene, camera, kSize, kSize, 0);
+    REQUIRE(dry);
+
+    size_t changed = 0;
+    f64 blueShift = 0.0;
+    for (size_t i = 0; i < static_cast<size_t>(kSize) * kSize; ++i) {
+        if ((*withWater)[i * 4] != (*dry)[i * 4] || (*withWater)[i * 4 + 1] != (*dry)[i * 4 + 1] ||
+            (*withWater)[i * 4 + 2] != (*dry)[i * 4 + 2]) {
+            ++changed;
+            const auto blueOf = [](const Bytes& frame, size_t pixel) {
+                return static_cast<f64>(frame[pixel * 4 + 2]) - static_cast<f64>(frame[pixel * 4]);
+            };
+            blueShift += blueOf(*withWater, i) - blueOf(*dry, i);
+        }
+    }
+    const f64 blueGain = changed > 0 ? blueShift / static_cast<f64>(changed) : 0.0;
+    INFO("the pond covers " << changed << " pixels, blue gain " << blueGain);
+    // the pond is framed, so it takes a good part of the picture, and the
+    // terrain around it clips the quad rather than the other way round
+    CHECK(changed > 4000);
+    CHECK(changed < kSize * kSize / 2);
     CHECK(blueGain > 8.0);
 }

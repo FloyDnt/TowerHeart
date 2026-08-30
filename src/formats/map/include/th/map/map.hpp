@@ -66,6 +66,10 @@ struct Terrain
     std::string indoorSet;
     std::string outdoorSet;
     f32 waterLevel = 0;
+    /// Field 36 is present. Seventeen of the thirty seven maps of the game
+    /// do not carry it at all, and a level of zero is a stored value on two
+    /// more, so "no water" and "water at zero" are two different things.
+    bool hasWaterLevel = false;
     std::vector<TerrainCell> cells; // width * height, row major (z, x)
     /// Item 37: a one bit mask of 2*width x 2*height samples (four per cell),
     /// row major, eight samples per byte starting at the low bit. Semantics
@@ -78,6 +82,46 @@ struct Terrain
     /// False when the map carries no mask or the sample lies outside it.
     [[nodiscard]] bool coverBit(u32 sx, u32 sz) const;
 };
+
+/// A water body read out of the shape of the grid. This is a **heuristic, not
+/// a fact of the format**: the height of the water of a map without field 36
+/// is not stored in the file at all (proven over the whole of HalflingMain.omp
+/// by a search for any float in a plausible range), so the flat bed a pond was
+/// carved as is taken for its surface.
+struct WaterBasin
+{
+    f32 level = 0.0f; // world height of the bed, taken as the surface
+    u32 minX = 0;     // bounding box of the bed, in cells
+    u32 minZ = 0;
+    u32 maxX = 0;
+    u32 maxZ = 0;
+    u32 cells = 0;        // cells of the bed
+    f32 bankShare = 0.0f; // of them, the share painted with a bank tile
+    u32 drainedCells = 0; // cells the water covers once it settles in the bed
+};
+
+/// Rows of the palette table of a terrain texture set that paint a river bank
+/// ("River bank" and "river bank to dirt", or "bank" and "bank_to_dirt" in the
+/// elf set). They are rows 8 and 9 in every set of the game that names a bank;
+/// the lava set names none, so a lava map scores zero here and grows no water.
+inline constexpr u8 kBankTiles[] = {8, 9};
+
+/// Thresholds of waterBasins(), picked over all thirty seven maps of the game:
+/// the twenty that do carry a water level are the control, and no basin above
+/// that level survives them. The bed has to be large (the biggest bed
+/// that has to be turned down is 340 cells of a gold mine floor, the smallest
+/// pond that has to be kept is 411 cells of a Heaven's Peak canal) and mostly
+/// painted as a bank (the same gold mine floor reaches 0.465, every kept pond
+/// 0.625 and up).
+inline constexpr u32 kWaterBasinMinCells = 384;
+inline constexpr f32 kWaterBasinBankShare = 0.5f;
+
+/// Water bodies of a map that stores no water level, largest bed first. A bed
+/// is a connected run of cells of one height; it is taken for water when it is
+/// large enough, painted with bank tiles over kWaterBasinBankShare of itself,
+/// and does not drain: water poured on it must not reach the border of the
+/// grid, which is what tells a pond from the floor of a cave or a quarry.
+[[nodiscard]] std::vector<WaterBasin> waterBasins(const Terrain& terrain);
 
 /// Family of a placed object, taken from the second flag byte of its record.
 enum class EntityFamily : u8

@@ -97,6 +97,37 @@ image::Image buildCellPlane(const map::Terrain& terrain)
     return cells;
 }
 
+/// One flat, upward facing quad of water over the box x0..x1 by z0..z1.
+geometry::Mesh waterQuad(std::string name, f32 y, f32 x0, f32 z0, f32 x1, f32 z1, const geometry::VertexLayout& layout)
+{
+    geometry::Mesh mesh;
+    mesh.name = std::move(name);
+    mesh.space = geometry::Space::Game;
+    mesh.layout = layout;
+    mesh.vertices.resize(4);
+    const Vec3 up{0.0f, 1.0f, 0.0f};
+    const Vec3 corners[4] = {{x0, y, z0}, {x1, y, z0}, {x0, y, z1}, {x1, y, z1}};
+    for (u32 i = 0; i < 4; ++i) {
+        mesh.vertices[i].position = corners[i];
+        mesh.vertices[i].normal = up;
+        mesh.vertices[i].uv = Vec2{0.5f, 0.5f};
+    }
+    mesh.indices = {0, 1, 2, 1, 3, 2};
+    mesh.bounds = boxOf(glm::vec3(x0, y, z0), glm::vec3(x1, y, z1));
+    mesh.gameBounds = mesh.bounds;
+    return mesh;
+}
+
+/// The look of water: seen through, and seen from below as well, because the
+/// camera dives under the surface as soon as it is pushed into a valley.
+void makeWater(DrawItem& item)
+{
+    item.material.color = glm::vec4(0.16f, 0.34f, 0.45f, 0.55f);
+    item.material.blend = true;
+    item.material.doubleSided = true;
+    item.hasBounds = true;
+}
+
 } // namespace
 
 u32 MapScene::vertexCount() const
@@ -104,6 +135,9 @@ u32 MapScene::vertexCount() const
     u32 total = static_cast<u32>(water.vertices.size());
     for (const TerrainTile& tile : tiles) {
         total += static_cast<u32>(tile.mesh.vertices.size());
+    }
+    for (const WaterBasinQuad& quad : basins) {
+        total += static_cast<u32>(quad.mesh.vertices.size());
     }
     return total;
 }
@@ -113,6 +147,9 @@ u32 MapScene::triangleCount() const
     u32 total = static_cast<u32>(water.indices.size() / 3);
     for (const TerrainTile& tile : tiles) {
         total += static_cast<u32>(tile.mesh.indices.size() / 3);
+    }
+    for (const WaterBasinQuad& quad : basins) {
+        total += static_cast<u32>(quad.mesh.indices.size() / 3);
     }
     return total;
 }
@@ -254,24 +291,22 @@ MapScene buildMapScene(const map::Map& source)
     built.boundsMax = glm::vec3(static_cast<f32>(gridW - 1), std::max(built.maxHeight, terrain.waterLevel),
                                 static_cast<f32>(gridH - 1));
 
-    if (built.submergedCells > 0) {
-        const f32 y = terrain.waterLevel;
-        const f32 xMax = static_cast<f32>(gridW - 1);
-        const f32 zMax = static_cast<f32>(gridH - 1);
-        built.water.name = "water";
-        built.water.space = geometry::Space::Game;
-        built.water.layout = layout;
-        built.water.vertices.resize(4);
-        const Vec3 up{0.0f, 1.0f, 0.0f};
-        const Vec3 corners[4] = {{0.0f, y, 0.0f}, {xMax, y, 0.0f}, {0.0f, y, zMax}, {xMax, y, zMax}};
-        for (u32 i = 0; i < 4; ++i) {
-            built.water.vertices[i].position = corners[i];
-            built.water.vertices[i].normal = up;
-            built.water.vertices[i].uv = Vec2{0.5f, 0.5f};
+    if (terrain.hasWaterLevel) {
+        if (built.submergedCells > 0) {
+            built.water = waterQuad("water", terrain.waterLevel, 0.0f, 0.0f, static_cast<f32>(gridW - 1),
+                                    static_cast<f32>(gridH - 1), layout);
         }
-        built.water.indices = {0, 1, 2, 1, 3, 2};
-        built.water.bounds = boxOf(glm::vec3(0.0f, y, 0.0f), glm::vec3(xMax, y, zMax));
-        built.water.gameBounds = built.water.bounds;
+    } else {
+        // no level in the file: the water bodies are read out of the terrain
+        // instead, one quad each, and the two ways never mix on one map
+        for (const map::WaterBasin& basin : map::waterBasins(terrain)) {
+            WaterBasinQuad quad;
+            quad.basin = basin;
+            quad.mesh = waterQuad("water basin " + std::to_string(built.basins.size()), basin.level + kWaterBasinLift,
+                                  static_cast<f32>(basin.minX), static_cast<f32>(basin.minZ),
+                                  static_cast<f32>(basin.maxX), static_cast<f32>(basin.maxZ), layout);
+            built.basins.push_back(std::move(quad));
+        }
     }
     return built;
 }
@@ -327,6 +362,9 @@ Status uploadMapScene(MapScene& built, Scene& scene)
 {
     for (TerrainTile& tile : built.tiles) {
         tile.item = -1;
+    }
+    for (WaterBasinQuad& quad : built.basins) {
+        quad.item = -1;
     }
     built.waterItem = -1;
     if (built.tiles.empty()) {
@@ -390,16 +428,26 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         }
         DrawItem item;
         item.mesh = std::move(gpu);
-        item.material.color = glm::vec4(0.16f, 0.34f, 0.45f, 0.55f);
-        item.material.blend = true;
-        // seen from below as well: the camera dives under the surface as soon
-        // as it is pushed into a valley
-        item.material.doubleSided = true;
-        item.hasBounds = true;
+        makeWater(item);
         item.boundsMin = glm::vec3(0.0f, built.waterLevel, 0.0f);
         item.boundsMax =
             glm::vec3(static_cast<f32>(built.width - 1), built.waterLevel, static_cast<f32>(built.height - 1));
         built.waterItem = static_cast<int>(scene.items.size());
+        scene.items.push_back(std::move(item));
+    }
+
+    for (WaterBasinQuad& quad : built.basins) {
+        auto gpu = std::make_shared<GpuMesh>();
+        if (Status status = gpu->upload(quad.mesh); !status) {
+            return status;
+        }
+        DrawItem item;
+        item.mesh = std::move(gpu);
+        makeWater(item);
+        const f32 y = quad.basin.level + kWaterBasinLift;
+        item.boundsMin = glm::vec3(static_cast<f32>(quad.basin.minX), y, static_cast<f32>(quad.basin.minZ));
+        item.boundsMax = glm::vec3(static_cast<f32>(quad.basin.maxX), y, static_cast<f32>(quad.basin.maxZ));
+        quad.item = static_cast<int>(scene.items.size());
         scene.items.push_back(std::move(item));
     }
     return Status::success();

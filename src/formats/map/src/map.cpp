@@ -2,8 +2,10 @@
 #include <th/core/strings.hpp>
 #include <th/map/map.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <unordered_map>
+#include <vector>
 
 namespace th::map {
 
@@ -127,6 +129,7 @@ void parseTerrain(ByteSpan d, const Entry& entry, Map& map)
     t.outdoorSet = stringField(d, *list, 35);
     if (const Entry* water = list->find(36); water && water->size() >= 4) {
         t.waterLevel = readF32At(d, *water);
+        t.hasWaterLevel = true;
     }
     if (const Entry* grid = list->find(33)) {
         const u64 cells = static_cast<u64>(t.width) * t.height;
@@ -437,6 +440,133 @@ bool Terrain::coverBit(u32 sx, u32 sz) const
         return false;
     }
     return (coverMask[static_cast<size_t>(byte)] >> (bit % 8)) & 1;
+}
+
+std::vector<WaterBasin> waterBasins(const Terrain& terrain)
+{
+    std::vector<WaterBasin> found;
+    const u64 total = static_cast<u64>(terrain.width) * terrain.height;
+    if (terrain.width < 3 || terrain.height < 3 || terrain.cells.size() < total) {
+        return found;
+    }
+    const u32 w = terrain.width;
+    const u32 h = terrain.height;
+    const auto count = static_cast<u32>(total);
+
+    const auto bankTile = [](u8 palette) {
+        for (const u8 tile : kBankTiles) {
+            if (palette == tile) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<u8> seen(count, 0);
+    std::vector<u8> flooded;
+    std::vector<u32> bed;
+    std::vector<u32> stack;
+    for (u32 first = 0; first < count; ++first) {
+        if (seen[first]) {
+            continue;
+        }
+        const u16 level = terrain.cells[first].rawHeight;
+        bed.clear();
+        stack.assign(1, first);
+        seen[first] = 1;
+        while (!stack.empty()) {
+            const u32 index = stack.back();
+            stack.pop_back();
+            bed.push_back(index);
+            const u32 x = index % w;
+            const u32 z = index / w;
+            const auto visit = [&](u32 neighbour) {
+                if (!seen[neighbour] && terrain.cells[neighbour].rawHeight == level) {
+                    seen[neighbour] = 1;
+                    stack.push_back(neighbour);
+                }
+            };
+            if (x + 1 < w) {
+                visit(index + 1);
+            }
+            if (x > 0) {
+                visit(index - 1);
+            }
+            if (z + 1 < h) {
+                visit(index + w);
+            }
+            if (z > 0) {
+                visit(index - w);
+            }
+        }
+        if (bed.size() < kWaterBasinMinCells) {
+            continue;
+        }
+        u32 bank = 0;
+        for (const u32 index : bed) {
+            if (bankTile(terrain.cells[index].paletteIndex)) {
+                ++bank;
+            }
+        }
+        const f32 share = static_cast<f32>(bank) / static_cast<f32>(bed.size());
+        if (share < kWaterBasinBankShare) {
+            continue;
+        }
+
+        // water poured on the bed spreads over every cell at or below it; a
+        // spread that reaches the border of the grid runs off the map, which
+        // is the floor of a cave or a quarry rather than a pond
+        flooded.assign(count, 0);
+        for (const u32 index : bed) {
+            flooded[index] = 1;
+        }
+        stack = bed;
+        u32 drained = 0;
+        bool leaks = false;
+        while (!stack.empty()) {
+            const u32 index = stack.back();
+            stack.pop_back();
+            ++drained;
+            const u32 x = index % w;
+            const u32 z = index / w;
+            if (x == 0 || z == 0 || x + 1 == w || z + 1 == h) {
+                leaks = true;
+                break;
+            }
+            const u32 neighbours[4] = {index + 1, index - 1, index + w, index - w};
+            for (const u32 neighbour : neighbours) {
+                if (!flooded[neighbour] && terrain.cells[neighbour].rawHeight <= level) {
+                    flooded[neighbour] = 1;
+                    stack.push_back(neighbour);
+                }
+            }
+        }
+        if (leaks) {
+            continue;
+        }
+
+        WaterBasin basin;
+        basin.level = terrain.cells[first].height();
+        basin.cells = static_cast<u32>(bed.size());
+        basin.bankShare = share;
+        basin.drainedCells = drained;
+        basin.minX = basin.maxX = bed.front() % w;
+        basin.minZ = basin.maxZ = bed.front() / w;
+        for (const u32 index : bed) {
+            basin.minX = std::min(basin.minX, index % w);
+            basin.maxX = std::max(basin.maxX, index % w);
+            basin.minZ = std::min(basin.minZ, index / w);
+            basin.maxZ = std::max(basin.maxZ, index / w);
+        }
+        found.push_back(basin);
+    }
+    std::sort(found.begin(), found.end(), [](const WaterBasin& a, const WaterBasin& b) {
+        if (a.cells != b.cells) {
+            return a.cells > b.cells;
+        }
+        return a.minZ != b.minZ ? a.minZ < b.minZ : a.minX < b.minX;
+    });
+    return found;
 }
 
 size_t Map::entityCount() const

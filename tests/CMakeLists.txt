@@ -19,6 +19,7 @@ add_executable(th_tests
     unit/animation_index_tests.cpp
     unit/template_index_tests.cpp
     unit/map_layers_tests.cpp
+    unit/map_water_tests.cpp
     unit/map_report_tests.cpp
     unit/golden_tests.cpp
     unit/pipeline_tests.cpp
