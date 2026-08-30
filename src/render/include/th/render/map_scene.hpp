@@ -4,6 +4,7 @@
 #include <th/core/types.hpp>
 #include <th/geometry/model.hpp>
 #include <th/image/image.hpp>
+#include <th/map/environment.hpp>
 #include <th/map/map.hpp>
 #include <th/map/template_index.hpp>
 #include <th/map/texture_set.hpp>
@@ -40,6 +41,32 @@ inline constexpr f32 kTerrainSideSpan = 8.0f;
 /// the file can express - above the bed it was read from, so the two do not
 /// fight for depth over the whole of a flat pond floor.
 inline constexpr f32 kWaterBasinLift = 1.0f / 32.0f;
+
+/// Colours of an environment preset are bytes in the gamma space the fixed
+/// pipeline of the game multiplied straight into its (also gamma space)
+/// textures, doubled on the way - the near black ambients only make sense
+/// with that doubling. This renderer shades in linear space, so each preset
+/// colour is doubled and then decoded; the product matches the game exactly
+/// on a mid grey surface and drifts a little away from it.
+inline constexpr f32 kEnvironmentLightScale = 2.0f;
+
+/// The lighting of a map turned into renderer terms: the two directional
+/// lights and the ambient of the preset (decoded, see kEnvironmentLightScale),
+/// the fog band, and the fog colour again as the frame background - at the
+/// horizon the world fades to the fog, so the empty frame is that colour too.
+struct MapEnvironment
+{
+    /// The preset resolved and read; false keeps the defaults of the Scene.
+    bool ready = false;
+    std::string name; // display name of the preset record
+    Light light;
+    Fog fog;
+    glm::vec4 background{0.0f, 0.0f, 0.0f, 1.0f};
+};
+
+/// The Scene lighting values of one preset. Pure arithmetic, split out so the
+/// numbers can be tested without packs or a context.
+[[nodiscard]] MapEnvironment environmentLook(const map::EnvironmentPreset& preset);
 
 /// The texture set of a map read into pictures, everything CPU side. The cell
 /// plane always builds with the scene; the atlas and the side textures need
@@ -131,6 +158,10 @@ struct MapScene
     /// The texture set resolved into pictures; terrain.ready says whether the
     /// tiles draw the atlas or the ramp above.
     TerrainTextures terrain;
+    /// The lighting of the map, read from its environment preset by
+    /// buildMapEnvironment(). uploadMapScene() copies it into the Scene;
+    /// while not ready the Scene keeps its defaults.
+    MapEnvironment environment;
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
     u32 width = 0; // cells of the height grid
@@ -173,6 +204,13 @@ struct MapScene
 /// scene stays usable, so the status is informational.
 [[nodiscard]] Status buildTerrainTextures(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
                                           MapScene& built);
+
+/// Reads the environment preset of the map (main list item 28, falling back
+/// to item 27) into `built.environment`. Nothing here touches OpenGL. A map
+/// whose preset cannot be read keeps the default lighting; informational,
+/// like the texture set above.
+[[nodiscard]] Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
+                                         MapScene& built);
 
 /// Uploads the tiles and the water plane of `built` and appends them to
 /// `scene`, noting on every tile the item it became. Needs the OpenGL context

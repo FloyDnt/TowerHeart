@@ -176,6 +176,11 @@ void ViewportWidget::uploadContent()
 {
     m_uploadPending = false;
     m_scene.items.clear(); // the GPU objects of the document before go here
+    // the map before may have set its environment; a model (or a map whose
+    // preset did not resolve) gets the defaults back
+    m_scene.light = render::Light{};
+    m_scene.fog = render::Fog{};
+    m_scene.background = render::Scene{}.background;
     rebuildOverlays();
     if (m_map) {
         if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {

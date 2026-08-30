@@ -90,6 +90,23 @@ struct Light
     glm::vec3 color{1.0f, 0.97f, 0.9f};
     float intensity = 1.0f;
     glm::vec3 ambient{0.28f, 0.3f, 0.35f};
+    /// Second directional light. The environment presets of the game light
+    /// their maps with two of them (a key and a fill); a black colour, the
+    /// default, adds nothing and keeps every other scene a one light one.
+    glm::vec3 direction2{0.0f, -1.0f, 0.0f};
+    glm::vec3 color2{0.0f, 0.0f, 0.0f};
+};
+
+/// Linear fog over the distance from the eye: shading fades to `color`
+/// between `start` and `end` world units. Disabled by default; a map scene
+/// turns it on from its environment preset. UI items (unlit materials) and
+/// the debug view modes stay unfogged.
+struct Fog
+{
+    glm::vec3 color{0.0f, 0.0f, 0.0f};
+    float start = 0.0f;
+    float end = 0.0f;
+    bool enabled = false;
 };
 
 struct Scene
@@ -97,6 +114,7 @@ struct Scene
     std::vector<DrawItem> items;
     std::vector<LineBatch> lines;
     Light light;
+    Fog fog;
     glm::vec4 background{0.12f, 0.13f, 0.16f, 1.0f};
     /// Display colour of the selection: the border around a selected item and,
     /// mixed into the shading, the tint on the item itself.

@@ -459,6 +459,11 @@ void AppContext::openMap(const AssetRef& ref)
             if (Status status = render::buildTerrainTextures(*parsed, **templates, opener, *scene); !status) {
                 log::warning("app", "terrain textures of {}: {}", parsed->mapId, status.error().message);
             }
+            // same rule for the lighting: a preset that cannot be read keeps
+            // the default light of the scene
+            if (Status status = render::buildMapEnvironment(*parsed, **templates, opener, *scene); !status) {
+                log::warning("app", "environment of {}: {}", parsed->mapId, status.error().message);
+            }
             progress(0.97f, "sorting the markers");
             scene->markers = render::buildMapMarkers(*parsed, scene->objects);
             // every instance and every marker gets its own pick id, so a click

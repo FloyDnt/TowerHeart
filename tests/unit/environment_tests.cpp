@@ -1,0 +1,381 @@
+// The environment presets of the maps: the (131,0,0,4) record parser, the
+// conversion into Scene lighting, and two offscreen frames that show a day
+// map lit warm and a cave map lit dark. The field ids follow the property
+// table of the game executable (Fog Color / Start / End, Light Ambient,
+// Light 0 and 1 Color and DX/DY/DZ); colours store their bytes R, G, B
+// upward from the low address.
+
+#include "gl_fixture.hpp"
+#include "map_fixture.hpp"
+
+#include <th/core/file.hpp>
+#include <th/map/environment.hpp>
+#include <th/map/map.hpp>
+#include <th/render/map_scene.hpp>
+#include <th/render/renderer.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <filesystem>
+
+using namespace th;
+using namespace th::test;
+using Catch::Approx;
+
+namespace {
+
+map::EnvironmentPreset syntheticPreset()
+{
+    map::EnvironmentPreset preset;
+    preset.name = "synthetic";
+    preset.fogColour = {55.0f / 255.0f, 116.0f / 255.0f, 121.0f / 255.0f};
+    preset.fogStart = 10.0f;
+    preset.fogEnd = 35.0f;
+    preset.ambient = {13.0f / 255.0f, 15.0f / 255.0f, 19.0f / 255.0f};
+    preset.light0Colour = {120.0f / 255.0f, 78.0f / 255.0f, 56.0f / 255.0f};
+    preset.light0Dir = {-0.58f, -0.671f, -0.462f};
+    preset.light1Colour = {51.0f / 255.0f, 43.0f / 255.0f, 55.0f / 255.0f};
+    preset.light1Dir = {0.653f, -0.384f, 0.653f};
+    return preset;
+}
+
+f32 srgbToLinear(f32 v)
+{
+    return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+/// Means of the colour channels over the rows y0..y1 of a square RGBA8 frame.
+/// renderToImage hands the frame bottom row first, so the near ground of a
+/// level camera sits in the low rows.
+glm::dvec3 frameMean(const Bytes& frame, u32 size, u32 y0, u32 y1)
+{
+    glm::dvec3 sum(0.0);
+    size_t count = 0;
+    for (u32 y = y0; y < y1; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            const size_t i = (static_cast<size_t>(y) * size + x) * 4;
+            sum += glm::dvec3(frame[i], frame[i + 1], frame[i + 2]);
+            ++count;
+        }
+    }
+    return count != 0 ? sum / static_cast<f64>(count) : sum;
+}
+
+f64 luminance(const glm::dvec3& mean)
+{
+    return 0.2126 * mean.r + 0.7152 * mean.g + 0.0722 * mean.b;
+}
+
+/// Three frames of one map, same camera, same geometry: lit by its
+/// environment preset, lit by the preset with the fog held back (the light
+/// alone), and lit by the default light of the renderer.
+struct EnvironmentFrames
+{
+    Bytes preset;
+    Bytes lightOnly;
+    Bytes fallback;
+    std::string presetName;
+    glm::vec4 background{0.0f};
+};
+
+EnvironmentFrames renderThree(GlFixture& gl, const std::filesystem::path& file, const map::TemplateIndex& templates,
+                              u32 size)
+{
+    EnvironmentFrames out;
+    const Result<map::Map> loaded = map::loadMap(file);
+    REQUIRE(loaded);
+    render::MapScene built = render::buildMapScene(*loaded);
+    project::PackCache cache;
+    CachePacks opener(cache);
+    // the texture set may fail (an indoor set without an atlas keeps the
+    // ramp); the environment must not, it is what this test is about
+    (void)render::buildTerrainTextures(*loaded, templates, opener, built);
+    REQUIRE(render::buildMapEnvironment(*loaded, templates, opener, built));
+    REQUIRE(built.environment.ready);
+    out.presetName = built.environment.name;
+    out.background = built.environment.background;
+
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    camera.setPosition(glm::vec3(loaded->cameraPosition.x, loaded->cameraPosition.y, loaded->cameraPosition.z));
+    camera.setLookDirection(glm::vec3(loaded->cameraForward.x, loaded->cameraForward.y, loaded->cameraForward.z));
+    camera.setClip(0.5f, 4000.0f);
+
+    REQUIRE(gl.context().makeCurrent());
+    const render::MapEnvironment environment = built.environment;
+    render::MapEnvironment lightOnly = environment;
+    lightOnly.fog = render::Fog{};
+    for (int pass = 0; pass < 3; ++pass) {
+        render::Scene scene;
+        scene.showGrid = false;
+        built.environment = pass == 0 ? environment : (pass == 1 ? lightOnly : render::MapEnvironment{});
+        REQUIRE(render::uploadMapScene(built, scene));
+        const Result<Bytes> frame = gl.renderer().renderToImage(scene, camera, size, size, 0);
+        REQUIRE(frame);
+        (pass == 0 ? out.preset : pass == 1 ? out.lightOnly : out.fallback) = *frame;
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("an environment preset turns into scene lighting", "[render][map]")
+{
+    const map::EnvironmentPreset preset = syntheticPreset();
+    const render::MapEnvironment look = render::environmentLook(preset);
+    CHECK(look.ready);
+    CHECK(look.name == "synthetic");
+
+    // a colour is doubled in gamma space and then decoded: 120/255 doubles to
+    // 240/255 and lands at its linear value, and the near black ambient stays
+    // near black instead of the tenfold jump a plain decode-then-scale gives
+    CHECK(look.light.color.r == Approx(srgbToLinear(240.0f / 255.0f)));
+    CHECK(look.light.color.g == Approx(srgbToLinear(156.0f / 255.0f)));
+    CHECK(look.light.color.b == Approx(srgbToLinear(112.0f / 255.0f)));
+    CHECK(look.light.ambient.r == Approx(srgbToLinear(26.0f / 255.0f)));
+    CHECK(look.light.color2.b == Approx(srgbToLinear(110.0f / 255.0f)));
+    CHECK(look.light.direction.x == Approx(-0.58f));
+    CHECK(look.light.direction2.y == Approx(-0.384f));
+    CHECK(look.light.intensity == 1.0f);
+
+    // the fog band rides as stored; its colour is decoded so the shader mix
+    // encodes back to the stored bytes at full fade, and the background takes
+    // the raw bytes because nothing encodes a clear colour
+    CHECK(look.fog.enabled);
+    CHECK(look.fog.start == 10.0f);
+    CHECK(look.fog.end == 35.0f);
+    CHECK(look.fog.color.b == Approx(srgbToLinear(121.0f / 255.0f)));
+    CHECK(look.background.r == Approx(55.0f / 255.0f));
+    CHECK(look.background.b == Approx(121.0f / 255.0f));
+
+    // no fog band, no fog; a preset without direction fields keeps the
+    // default directions instead of a NaN from normalising zero
+    map::EnvironmentPreset bare;
+    const render::MapEnvironment dark = render::environmentLook(bare);
+    CHECK_FALSE(dark.fog.enabled);
+    CHECK(dark.light.direction.y < 0.0f);
+    CHECK(dark.light.direction2.y < 0.0f);
+    CHECK(dark.light.color.r == 0.0f);
+}
+
+TEST_CASE("the environment presets of the installation parse", "[map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+
+    // the two references of the Mellow Hills: item 27 keeps the editor's
+    // selection, item 28 the preset of the map itself
+    const Result<map::Map> hills = map::loadMap(mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"));
+    REQUIRE(hills);
+    CHECK(hills->environmentId == 0x0440008d);
+    CHECK(hills->environmentName == "Halfling Harvest Gold");
+    CHECK(hills->activeEnvironmentId == 0x04400007);
+    CHECK(hills->activeEnvironmentName == "Halfling Surface");
+
+    const Result<container::Pack> halfling = container::Pack::open(root / "Resources" / "Env Halfling.prp");
+    REQUIRE(halfling);
+    const Result<map::EnvironmentPreset> surface = map::findEnvironmentPreset(*halfling, 0x04400007);
+    REQUIRE(surface);
+    CHECK(surface->name == "Halfling Surface");
+    CHECK(surface->fogColour.x == Approx(190.0f / 255.0f)); // a pale haze, R G B upward
+    CHECK(surface->fogColour.y == Approx(209.0f / 255.0f));
+    CHECK(surface->fogColour.z == Approx(243.0f / 255.0f));
+    CHECK(surface->fogStart == 20.0f);
+    CHECK(surface->fogEnd == 120.0f);
+    CHECK(surface->ambient.x == Approx(13.0f / 255.0f));
+    CHECK(surface->light0Colour.x == Approx(120.0f / 255.0f)); // a warm orange sun
+    CHECK(surface->light0Colour.y == Approx(78.0f / 255.0f));
+    CHECK(surface->light0Colour.z == Approx(56.0f / 255.0f));
+    CHECK(surface->light0Dir.x == Approx(-0.579975f));
+    CHECK(surface->light0Dir.y == Approx(-0.670972f));
+    CHECK(surface->light0Dir.z == Approx(-0.46198f));
+    CHECK(surface->hasWater);
+    CHECK(surface->waterAlpha == 1.0f);
+
+    // the system defaults: the day preset ends its horizon ring in a deep
+    // blue and starts it at its own fog colour
+    const Result<container::Pack> system = container::Pack::open(root / "Resources" / "System.psp");
+    REQUIRE(system);
+    const Result<map::EnvironmentPreset> day = map::findEnvironmentPreset(*system, 0x0000001f);
+    REQUIRE(day);
+    CHECK(day->name == "Default Day");
+    CHECK(day->fogColour.x == Approx(164.0f / 255.0f));
+    CHECK(day->ambient.x == Approx(9.0f / 255.0f));
+    CHECK(day->light0Colour.x == Approx(81.0f / 255.0f));
+    CHECK(day->horizon[0].x == Approx(164.0f / 255.0f));
+    CHECK(day->horizon[0].y == Approx(179.0f / 255.0f));
+    CHECK(day->horizon[39].x == Approx(65.0f / 255.0f));
+    CHECK(day->horizon[39].z == Approx(148.0f / 255.0f));
+
+    // the water cave: no ambient field stored, so it reads as the dropped
+    // default of zero, and the fog band closes at 35 units
+    const Result<container::Pack> cave = container::Pack::open(root / "Resources" / "Env Paladin - Water Cave.prp");
+    REQUIRE(cave);
+    const Result<map::EnvironmentPreset> blue = map::findEnvironmentPreset(*cave, 0x13800050);
+    REQUIRE(blue);
+    CHECK(blue->name == "Blue cave_07");
+    CHECK(blue->fogColour.x == Approx(55.0f / 255.0f));
+    CHECK(blue->fogColour.z == Approx(121.0f / 255.0f));
+    CHECK(blue->fogStart == 10.0f);
+    CHECK(blue->fogEnd == 35.0f);
+    CHECK(blue->ambient.x == 0.0f);
+    CHECK(blue->light0Colour.x == Approx(13.0f / 255.0f));
+    CHECK(blue->light0Dir.x == Approx(0.39538f));
+    CHECK(blue->light0Dir.y == Approx(-0.854628f));
+    CHECK_FALSE(blue->hasWater);
+
+    // the stray .env beside the BlueCave map is the same field list bare, an
+    // export of the very record above
+    const Result<Bytes> envFile =
+        file::readAll(root / "Maps" / "domain_03" / "Sub 01 - Blue Cave" / "Env_Bluecave.env");
+    REQUIRE(envFile);
+    const Result<map::EnvironmentPreset> bare = map::parseEnvironmentFile(*envFile);
+    REQUIRE(bare);
+    CHECK(bare->fogColour.x == Approx(blue->fogColour.x));
+    CHECK(bare->fogStart == blue->fogStart);
+    CHECK(bare->fogEnd == blue->fogEnd);
+    CHECK(bare->light0Dir.x == Approx(blue->light0Dir.x));
+    CHECK(bare->light1Dir.z == Approx(blue->light1Dir.z));
+}
+
+TEST_CASE("every map resolves an environment preset", "[map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    project::PackCache cache;
+    CachePacks opener(cache);
+
+    size_t maps = 0;
+    size_t presets = 0;
+    size_t fogged = 0;
+    std::string misses;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::Map) {
+            continue;
+        }
+        ++maps;
+        const Result<map::Map> loaded = map::loadMap(f.path);
+        INFO(f.relative.generic_string());
+        REQUIRE(loaded);
+        CHECK(loaded->activeEnvironmentId != 0);
+        render::MapScene built;
+        if (Status status = render::buildMapEnvironment(*loaded, *templates.index(), opener, built); !status) {
+            misses += f.path.filename().string() + ": " + status.error().message + "; ";
+            continue;
+        }
+        ++presets;
+        const render::Light& light = built.environment.light;
+        // the sun of every preset of the game points down and is stored unit
+        // length; the parser must hand both through
+        CHECK(light.direction.y < 0.0f);
+        CHECK(glm::length(light.direction) == Approx(1.0f).margin(0.01));
+        if (built.environment.fog.enabled) {
+            ++fogged;
+        }
+    }
+    INFO("unresolved: " << misses);
+    CHECK(maps == 37);
+    CHECK(presets == 37); // every map of the installation lights up
+    CHECK(fogged == 37);  // and every preset carries a usable fog band
+}
+
+TEST_CASE("a day map lights warm and a cave map lights dark", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+
+    constexpr u32 kSize = 384;
+    const EnvironmentFrames hills =
+        renderThree(gl, mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"), *templates.index(), kSize);
+    CHECK(hills.presetName == "Halfling Surface");
+    const EnvironmentFrames cave =
+        renderThree(gl, mapFile(root, "domain_03/Sub 01 - Blue Cave", "BlueCave.omp"), *templates.index(), kSize);
+    CHECK(cave.presetName == "Blue cave_07");
+    CHECK(writeTga(renderDumpDir() / "env_hills_preset.tga", kSize, kSize, hills.preset));
+    CHECK(writeTga(renderDumpDir() / "env_hills_default.tga", kSize, kSize, hills.fallback));
+    CHECK(writeTga(renderDumpDir() / "env_cave_preset.tga", kSize, kSize, cave.preset));
+    CHECK(writeTga(renderDumpDir() / "env_cave_default.tga", kSize, kSize, cave.fallback));
+
+    const glm::dvec3 hillsLit = frameMean(hills.lightOnly, kSize, 0, kSize);
+    const glm::dvec3 hillsDefault = frameMean(hills.fallback, kSize, 0, kSize);
+    const glm::dvec3 hillsFogged = frameMean(hills.preset, kSize, 0, kSize);
+    const glm::dvec3 caveLit = frameMean(cave.lightOnly, kSize, 0, kSize);
+    const glm::dvec3 caveDefault = frameMean(cave.fallback, kSize, 0, kSize);
+    INFO("hills lit " << hillsLit.r << " " << hillsLit.g << " " << hillsLit.b << ", fogged " << hillsFogged.r << " "
+                      << hillsFogged.g << " " << hillsFogged.b << ", default " << hillsDefault.r << " "
+                      << hillsDefault.g << " " << hillsDefault.b);
+    INFO("cave lit " << caveLit.r << " " << caveLit.g << " " << caveLit.b << ", default " << caveDefault.r << " "
+                     << caveDefault.g << " " << caveDefault.b);
+
+    // the light alone, fog held back. The Mellow Hills sun is a strong orange
+    // (120, 78, 56 doubled), so the red to blue balance of the frame has to
+    // move up against the near white default light; an unchanged light holds
+    // the ratio at 1.0, the measured shift is ~1.9
+    const f64 hillsWarmth = (hillsLit.r / hillsLit.b) / (hillsDefault.r / hillsDefault.b);
+    CHECK(hillsWarmth > 1.4);
+
+    // the cave lights with near black colours (13, 16, 21 and 2, 2, 2 with no
+    // ambient at all) where the default light is near white: cave darkness is
+    // the light, not just the fog. Measured drop is ~5x; and the day map has
+    // to stay clearly brighter than the cave under the same rule
+    CHECK(luminance(caveLit) < 0.5 * luminance(caveDefault));
+    CHECK(luminance(hillsLit) > 2.0 * luminance(caveLit));
+
+    // the fog itself: the authored shot keeps its ground inside the fog band,
+    // so the fogged frame moves a large share of its pixels against the
+    // unfogged one; and from far enough away the fade has to saturate - the
+    // orthographic top view stands 2000 units up, past every fog end of the
+    // game, so its whole frame is the fog colour, pixel for pixel
+    const size_t total = static_cast<size_t>(kSize) * kSize;
+    const size_t moved = differingPixels(hills.preset, hills.lightOnly);
+    INFO("pixels the fog moves in the authored shot: " << moved << " of " << total);
+    CHECK(moved > total / 2);
+
+    const Result<map::Map> hillsFile = map::loadMap(mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"));
+    REQUIRE(hillsFile);
+    render::MapScene farAway = render::buildMapScene(*hillsFile);
+    project::PackCache cache;
+    CachePacks opener(cache);
+    REQUIRE(render::buildMapEnvironment(*hillsFile, *templates.index(), opener, farAway));
+    render::Scene scene;
+    scene.showGrid = false;
+    REQUIRE(render::uploadMapScene(farAway, scene));
+    render::Camera top;
+    top.setProjectionMode(render::Camera::Projection::Orthographic);
+    top.framePreset(render::Camera::Preset::Top, farAway.boundsMin, farAway.boundsMax);
+    top.setOrthoHeight(static_cast<f32>(hillsFile->terrain.width - 1));
+    top.setDistance(2000.0f);
+    top.setClip(1.0f, 4000.0f);
+    const Result<Bytes> saturated = gl.renderer().renderToImage(scene, top, kSize, kSize, 0);
+    REQUIRE(saturated);
+    size_t atFog = 0;
+    for (size_t i = 0; i + 3 < saturated->size(); i += 4) {
+        const bool close =
+            std::abs(static_cast<int>((*saturated)[i]) - static_cast<int>(hills.background.r * 255.0f + 0.5f)) <= 1 &&
+            std::abs(static_cast<int>((*saturated)[i + 1]) - static_cast<int>(hills.background.g * 255.0f + 0.5f)) <=
+                1 &&
+            std::abs(static_cast<int>((*saturated)[i + 2]) - static_cast<int>(hills.background.b * 255.0f + 0.5f)) <= 1;
+        atFog += close ? 1 : 0;
+    }
+    INFO("saturated pixels of the far top view: " << atFog << " of " << total);
+    CHECK(atFog == total);
+}

@@ -54,6 +54,10 @@ struct RenderSettings
     /// the line overlays are unaffected.
     bool wireframe = false;
     ViewMode viewMode = ViewMode::Lit;
+    /// Global switch over Scene::fog, the way wireframe overrides nothing but
+    /// the look: an overview camera stands past the fog end of every map
+    /// preset and would see nothing but fog, so the app offers to hold it back.
+    bool fog = true;
     /// 0 disables the internal MSAA target: render() then draws straight into
     /// whatever framebuffer is bound, the cheapest path and the one offscreen
     /// callers (thumbnails, picking) always take. A positive count is only
@@ -171,6 +175,7 @@ private:
     int m_resolveSamples = -1;    // forces a rebuild on the first call
     RenderSettings m_settings;
     RenderStats m_stats;
+    glm::vec3 m_eye{0.0f}; // camera position of the frame, for the fog fade
     std::string m_gpuName;
     std::string m_glVersion;
 #ifndef NDEBUG

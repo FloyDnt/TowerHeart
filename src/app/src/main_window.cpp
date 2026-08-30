@@ -140,15 +140,25 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
         const std::shared_ptr<const map::Map>& file = m_context.mapFile();
         const QString title = file && !file->displayName.empty() ? QString::fromStdString(file->displayName) : name;
+        // the file either stores a water level or the basins are read out of
+        // the terrain (a heuristic), and the line says which one it shows
+        QString water = QStringLiteral("no water");
+        if (file && file->terrain.hasWaterLevel) {
+            water = QStringLiteral("water level %1").arg(built->waterLevel, 0, 'f', 2);
+        } else if (!built->basins.empty()) {
+            water = QStringLiteral("water: %1 %2 (inferred)")
+                        .arg(built->basins.size())
+                        .arg(built->basins.size() == 1 ? QStringLiteral("basin") : QStringLiteral("basins"));
+        }
         // the head of the line belongs to the file; the counts after it follow
         // the filter and are written again whenever a switch moves
-        m_mapStatusHead = QStringLiteral("%1 - %2 x %3 cells, height %4 to %5, water level %6, %7 terrain triangles")
+        m_mapStatusHead = QStringLiteral("%1 - %2 x %3 cells, height %4 to %5, %6, %7 terrain triangles")
                               .arg(title)
                               .arg(built->width)
                               .arg(built->height)
                               .arg(built->minHeight, 0, 'f', 2)
                               .arg(built->maxHeight, 0, 'f', 2)
-                              .arg(built->waterLevel, 0, 'f', 2)
+                              .arg(water)
                               .arg(QString::fromStdString(str::groupDigits(built->triangleCount())));
         m_centre->setCurrentWidget(m_viewport);
         // the switches are rebuilt from the file before the viewport is told
@@ -401,6 +411,16 @@ void MainWindow::buildMenus()
     wireframe->setCheckable(true);
     connect(wireframe, &QAction::toggled, this, [this](bool on) {
         m_viewport->renderer().settings().wireframe = on;
+        m_viewport->update();
+    });
+
+    QAction* fog = view->addAction(QStringLiteral("Environment fo&g"));
+    fog->setCheckable(true);
+    fog->setChecked(true);
+    fog->setToolTip(QStringLiteral("Distance fog of the map's environment preset; an overview camera"
+                                   " stands past the fog end and sees nothing but fog with it on"));
+    connect(fog, &QAction::toggled, this, [this](bool on) {
+        m_viewport->renderer().settings().fog = on;
         m_viewport->update();
     });
 

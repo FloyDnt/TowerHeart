@@ -15,6 +15,15 @@ uniform vec4 uColor;
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
 uniform vec3 uAmbient;
+// second directional light of an environment preset; black when unused
+uniform vec3 uLight2Dir;
+uniform vec3 uLight2Color;
+// linear fog over the eye distance; skipped for unlit (UI) materials and in
+// the debug view modes
+uniform int uFogEnabled;
+uniform vec3 uFogColor;
+uniform vec2 uFogRange; // start, end; end > start guaranteed by the caller
+uniform vec3 uCameraPos;
 uniform int uUnlit;
 uniform int uAlphaTest;
 uniform int uSelected;
@@ -145,7 +154,12 @@ void main()
             n = -n;
         }
         float lambert = max(dot(n, normalize(-uLightDir)), 0.0);
-        color = base.rgb * (uAmbient + uLightColor * lambert);
+        float fill = max(dot(n, normalize(-uLight2Dir)), 0.0);
+        color = base.rgb * (uAmbient + uLightColor * lambert + uLight2Color * fill);
+        if (uFogEnabled != 0) {
+            float f = clamp((distance(vWorld, uCameraPos) - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
+            color = mix(color, uFogColor, f);
+        }
     }
     if (uSelected != 0) {
         // light enough that the map of the item still reads under the tint; the

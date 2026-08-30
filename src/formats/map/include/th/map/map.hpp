@@ -21,6 +21,11 @@ inline constexpr u32 kCameraUp = 24;
 inline constexpr u32 kScripts = 25;
 inline constexpr u32 kTextureSetRef = 26;
 inline constexpr u32 kEnvironmentRef = 27;
+/// Second environment reference. This one names the preset of the map itself
+/// ("Paladin Surface Main", "Quarry Dark") on every map of the game, while
+/// item 27 holds editor leftovers on a few ("MapEditorFriendly" on Quarry, a
+/// dwarf mine preset on the elf GreenCave), so the viewer lights by this one.
+inline constexpr u32 kActiveEnvironmentRef = 28;
 inline constexpr u32 kResourceTable = 32;
 inline constexpr u32 kMapId = 34;
 inline constexpr u32 kSpawnGroups = 100;
@@ -264,6 +269,11 @@ struct Map
     std::string textureSetName;
     u32 environmentId = 0;
     std::string environmentName;
+    /// Item 28: the environment preset the map starts with. The name is the
+    /// one cached in the map and may lag behind a rename in the pack; the id
+    /// is authoritative and resolves on all 37 maps of the game.
+    u32 activeEnvironmentId = 0;
+    std::string activeEnvironmentName;
     std::vector<ResourceRef> resources;
     std::vector<EntityGroup> groups;
     std::vector<SpawnGroup> spawnGroups;

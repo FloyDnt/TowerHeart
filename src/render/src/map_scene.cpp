@@ -3,9 +3,13 @@
 #include <th/render/map_scene.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace th::render {
 
@@ -71,6 +75,27 @@ glm::vec3 rampColour(float t)
 u8 toByte(float value)
 {
     return static_cast<u8>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+f32 srgbToLinear(f32 value)
+{
+    return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
+}
+
+/// A preset colour as the shader wants it: doubled in gamma space, the way
+/// the game multiplied it into its textures, then decoded to linear.
+glm::vec3 lightColour(const Vec3& colour)
+{
+    const auto channel = [](f32 v) { return srgbToLinear(std::min(v * kEnvironmentLightScale, 1.0f)); };
+    return {channel(colour.x), channel(colour.y), channel(colour.z)};
+}
+
+/// A direction field of a preset, or the fallback for the empty vector a
+/// record with no direction fields would yield (normalising zero is a NaN).
+glm::vec3 directionOr(const Vec3& direction, const glm::vec3& fallback)
+{
+    const glm::vec3 d{direction.x, direction.y, direction.z};
+    return glm::dot(d, d) > 1e-6f ? d : fallback;
 }
 
 /// The per cell plane the terrain shader reads with texelFetch: raw bytes of
@@ -311,6 +336,93 @@ MapScene buildMapScene(const map::Map& source)
     return built;
 }
 
+MapEnvironment environmentLook(const map::EnvironmentPreset& preset)
+{
+    MapEnvironment look;
+    look.ready = true;
+    look.name = preset.name;
+    Light& light = look.light;
+    light.direction = directionOr(preset.light0Dir, Light{}.direction);
+    light.color = lightColour(preset.light0Colour);
+    light.intensity = 1.0f;
+    light.ambient = lightColour(preset.ambient);
+    light.direction2 = directionOr(preset.light1Dir, Light{}.direction2);
+    light.color2 = lightColour(preset.light1Colour);
+    if (preset.hasFog()) {
+        look.fog.enabled = true;
+        look.fog.start = preset.fogStart;
+        look.fog.end = preset.fogEnd;
+        // the fog is mixed in before the sRGB encode, so it is decoded once
+        // here; at full fade the pixel encodes back to the stored bytes
+        look.fog.color = {srgbToLinear(preset.fogColour.x), srgbToLinear(preset.fogColour.y),
+                          srgbToLinear(preset.fogColour.z)};
+    }
+    // the clear colour goes to the frame raw (no encode happens on it), so
+    // the background takes the stored gamma bytes as they are
+    look.background = {preset.fogColour.x, preset.fogColour.y, preset.fogColour.z, 1.0f};
+    return look;
+}
+
+Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs, MapScene& built)
+{
+    built.environment = {};
+    // item 28 is the preset of the map itself; item 27 keeps what the editor
+    // had selected and holds stray presets on a few maps, so it is the backup
+    const u32 id = map.activeEnvironmentId != 0 ? map.activeEnvironmentId : map.environmentId;
+    if (id == 0) {
+        return Error("map " + map.mapId + " names no environment preset");
+    }
+
+    // The pack of the high bits of the id is only the first guess: pack ids
+    // collide across the installation (packFiles keeps one file per id), and
+    // a few presets live as copies in a pack of another id. The game loads
+    // the packs of the resource table of the map and resolves the id among
+    // them, so those files are the fallback - matched by name, because the
+    // table stores ".rpk" names for what ships as ".prp".
+    std::vector<std::filesystem::path> candidates;
+    const auto push = [&candidates](const std::filesystem::path& file) {
+        if (std::find(candidates.begin(), candidates.end(), file) == candidates.end()) {
+            candidates.push_back(file);
+        }
+    };
+    if (const auto file = templates.packFiles().find(id >> 22); file != templates.packFiles().end()) {
+        push(file->second);
+    }
+    const auto lowerStem = [](const std::filesystem::path& file) {
+        std::string stem = file.stem().string();
+        std::transform(stem.begin(), stem.end(), stem.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return stem;
+    };
+    for (const map::ResourceRef& resource : map.resources) {
+        const std::string want = lowerStem(std::filesystem::path(resource.file));
+        for (const std::filesystem::path& file : templates.files()) {
+            if (lowerStem(file) == want) {
+                push(file);
+            }
+        }
+    }
+    if (candidates.empty()) {
+        return Error("no pack of the installation carries the environment id " + std::to_string(id));
+    }
+
+    Error miss("environment preset " + std::to_string(id) + " of " + map.mapId + " was not found");
+    for (const std::filesystem::path& file : candidates) {
+        Result<std::shared_ptr<const container::Pack>> pack = packs.open(file);
+        if (!pack) {
+            miss = pack.error();
+            continue;
+        }
+        Result<map::EnvironmentPreset> preset = map::findEnvironmentPreset(**pack, id);
+        if (preset) {
+            built.environment = environmentLook(*preset);
+            return Status::success();
+        }
+        miss = preset.error();
+    }
+    return miss;
+}
+
 Status buildTerrainTextures(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
                             MapScene& built)
 {
@@ -360,6 +472,11 @@ Status buildTerrainTextures(const map::Map& map, const map::TemplateIndex& templ
 
 Status uploadMapScene(MapScene& built, Scene& scene)
 {
+    if (built.environment.ready) {
+        scene.light = built.environment.light;
+        scene.fog = built.environment.fog;
+        scene.background = built.environment.background;
+    }
     for (TerrainTile& tile : built.tiles) {
         tile.item = -1;
     }

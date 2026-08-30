@@ -650,6 +650,9 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
             case mapItem::kScripts: parseScripts(d, e, map); break;
             case mapItem::kTextureSetRef: parseReference(d, e, map.textureSetId, map.textureSetName); break;
             case mapItem::kEnvironmentRef: parseReference(d, e, map.environmentId, map.environmentName); break;
+            case mapItem::kActiveEnvironmentRef:
+                parseReference(d, e, map.activeEnvironmentId, map.activeEnvironmentName);
+                break;
             case mapItem::kResourceTable: parseResources(d, e, map); break;
             case mapItem::kSpawnGroups: parseSpawnGroups(d, e, map); break;
             case mapItem::kCameras: parseCameras(d, e, map); break;

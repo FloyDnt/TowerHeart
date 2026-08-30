@@ -311,6 +311,7 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
 
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
+    m_eye = camera.position(); // the fog of the main pass fades by eye distance
 
 #ifndef NDEBUG
     // exact GPU time per pass, at the price of a wait for the whole frame at
@@ -407,6 +408,15 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         shader.set("uLightDir", glm::normalize(scene.light.direction));
         shader.set("uLightColor", scene.light.color * scene.light.intensity);
         shader.set("uAmbient", scene.light.ambient);
+        shader.set("uLight2Dir", glm::normalize(scene.light.direction2));
+        shader.set("uLight2Color", scene.light.color2);
+        const bool fog = m_settings.fog && scene.fog.enabled && scene.fog.end > scene.fog.start;
+        shader.set("uFogEnabled", fog ? 1 : 0);
+        if (fog) {
+            shader.set("uFogColor", scene.fog.color);
+            glUniform2f(shader.uniform("uFogRange"), scene.fog.start, scene.fog.end);
+        }
+        shader.set("uCameraPos", m_eye);
         shader.set("uDiffuse", 0);
         shader.set("uCells", 1);
         shader.set("uSideA", 2);
