@@ -116,6 +116,87 @@ Bytes buildChunk()
     return w.take();
 }
 
+/// Instruction words. Lua 5.0 packs the fields from the low bit up as
+/// OP (6 bits), C (9), B (9), A (8); Bx is C and B read as one number.
+u32 iABC(script::OpCode op, u32 a, u32 b, u32 c)
+{
+    return static_cast<u32>(op) | (c << 6) | (b << 15) | (a << 24);
+}
+
+u32 iABx(script::OpCode op, u32 a, u32 bx)
+{
+    return static_cast<u32>(op) | (bx << 6) | (a << 24);
+}
+
+u32 iAsBx(script::OpCode op, u32 a, i32 sbx)
+{
+    return iABx(op, a, static_cast<u32>(sbx + script::kMaxArgSBx));
+}
+
+/// A chunk written for the listing: all three instruction formats, both RK
+/// operands as constants, a backward jump and a nested function that reads an
+/// upvalue.
+Bytes buildListingChunk()
+{
+    ByteWriter w;
+    writeHeader(w);
+    writeString(w, "@gate.lua");
+    w.i32v(0); // line defined
+    w.u8v(0);  // nups
+    w.u8v(1);  // numparams
+    w.u8v(0);  // is_vararg
+    w.u8v(6);  // maxstacksize
+    w.i32v(8); // line info
+    for (const i32 line : {1, 1, 2, 2, 3, 4, 5, 5}) {
+        w.i32v(line);
+    }
+    w.i32v(1); // locals
+    writeString(w, "gate");
+    w.i32v(0);
+    w.i32v(8);
+    w.i32v(0); // upvalues
+    w.i32v(4); // constants
+    w.u8v(4);
+    writeString(w, "OpenGate");
+    w.u8v(3);
+    w.f64v(2.5);
+    w.u8v(4);
+    writeString(w, "gate");
+    w.u8v(0);  // nil
+    w.i32v(1); // one nested function
+    w.u32v(0); // its source: the same as the parent
+    w.i32v(12);
+    w.u8v(1); // nups
+    w.u8v(2); // numparams
+    w.u8v(1); // is_vararg
+    w.u8v(4); // maxstacksize
+    w.i32v(3);
+    w.i32v(12);
+    w.i32v(13);
+    w.i32v(13);
+    w.i32v(0); // locals
+    w.i32v(1); // upvalues
+    writeString(w, "counter");
+    w.i32v(1); // constants
+    w.u8v(4);
+    writeString(w, "hit");
+    w.i32v(0); // no functions of its own
+    w.i32v(3); // code
+    w.u32v(iABC(script::OpCode::GetUpval, 0, 0, 0));
+    w.u32v(iABx(script::OpCode::SetGlobal, 0, 0));
+    w.u32v(iABC(script::OpCode::Return, 0, 1, 0));
+    w.i32v(8); // code of the main function
+    w.u32v(iABx(script::OpCode::GetGlobal, 0, 0));
+    w.u32v(iABx(script::OpCode::LoadK, 1, 1));
+    w.u32v(iABC(script::OpCode::Add, 2, 1, script::kMaxStack + 1));
+    w.u32v(iABC(script::OpCode::Eq, 1, script::kMaxStack, script::kMaxStack + 1));
+    w.u32v(iAsBx(script::OpCode::Jmp, 0, -3));
+    w.u32v(iABx(script::OpCode::Closure, 0, 0));
+    w.u32v(iABC(script::OpCode::Self, 1, 0, script::kMaxStack + 2));
+    w.u32v(iABC(script::OpCode::Return, 0, 1, 0));
+    return w.take();
+}
+
 /// Every chunk of `data`, parsed. Fails the test on the first broken one.
 struct Totals
 {
@@ -127,12 +208,22 @@ struct Totals
     u64 nils = 0;
     u64 booleans = 0;
     u64 depth = 0;
+    u64 unknownOpcodes = 0;
+    std::vector<u64> opcodes = std::vector<u64>(script::kOpCodeCount, 0);
 };
 
 void countFunction(const script::LuaFunction& function, Totals& totals)
 {
     totals.functions += 1;
     totals.instructions += function.code.size();
+    for (const u32 word : function.code) {
+        const script::Instruction in = script::decodeInstruction(word);
+        if (in.known()) {
+            totals.opcodes[in.opcode] += 1;
+        } else {
+            totals.unknownOpcodes += 1;
+        }
+    }
     for (const script::LuaConstant& constant : function.constants) {
         switch (constant.type) {
         case script::LuaType::Nil: totals.nils += 1; break;
@@ -177,6 +268,23 @@ std::vector<std::filesystem::path> filesUnder(const std::filesystem::path& root,
     }
     std::sort(out.begin(), out.end());
     return out;
+}
+
+/// The map the script tests read: the smallest one that carries scripts of
+/// every kind. Fails when TH_GAME_ROOT is not set, so a test can skip itself.
+Result<map::Map> loadSlaveCamp()
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty() || !std::filesystem::exists(root)) {
+        return Error("TH_GAME_ROOT is not set");
+    }
+    const std::vector<std::filesystem::path> maps = filesUnder(root, {"omp"});
+    const auto found = std::find_if(
+        maps.begin(), maps.end(), [](const std::filesystem::path& path) { return path.filename() == "SlaveCamp.omp"; });
+    if (found == maps.end()) {
+        return Error("SlaveCamp.omp is not in the installation");
+    }
+    return map::loadMap(*found);
 }
 
 } // namespace
@@ -243,6 +351,68 @@ TEST_CASE("a hand written chunk reads back field by field", "[script]")
     CHECK(main.functionCount() == 2);
     CHECK(main.depth() == 1);
     CHECK(child.depth() == 0);
+}
+
+TEST_CASE("the listing of a hand written chunk reads line by line", "[script]")
+{
+    Result<script::LuaChunk> chunk = script::parseChunk(buildListingChunk());
+    REQUIRE(chunk.ok());
+    const std::string listing = script::disassemble(*chunk);
+    const std::string expected = "main <gate.lua:0> (8 instructions, 32 bytes)\n"
+                                 "1 params, 6 stacks, 0 upvalues, 1 locals, 4 constants, 1 functions\n"
+                                 "    0  [1]    GETGLOBAL 0 0         ; OpenGate\n"
+                                 "    1  [1]    LOADK     1 1         ; 2.5\n"
+                                 "    2  [2]    ADD       2 1 251     ; R1 2.5\n"
+                                 "    3  [2]    EQ        1 250 251   ; \"OpenGate\" 2.5\n"
+                                 "    4  [3]    JMP       0 -3        ; to 2\n"
+                                 "    5  [4]    CLOSURE   0 0         ; function 0\n"
+                                 "    6  [5]    SELF      1 0 252     ; \"gate\"\n"
+                                 "    7  [5]    RETURN    0 1 0\n"
+                                 "constants (4):\n"
+                                 "    0  \"OpenGate\"\n"
+                                 "    1  2.5\n"
+                                 "    2  \"gate\"\n"
+                                 "    3  nil\n"
+                                 "locals (1):\n"
+                                 "    0  gate  pc 0..8\n"
+                                 "\n"
+                                 "function <gate.lua:12> (3 instructions, 12 bytes)\n"
+                                 "2+ params, 4 stacks, 1 upvalues, 0 locals, 1 constants, 0 functions\n"
+                                 "    0  [12]   GETUPVAL  0 0 0       ; counter\n"
+                                 "    1  [13]   SETGLOBAL 0 0         ; hit\n"
+                                 "    2  [13]   RETURN    0 1 0\n"
+                                 "constants (1):\n"
+                                 "    0  \"hit\"\n"
+                                 "upvalues (1):\n"
+                                 "    0  counter\n";
+    CHECK(listing == expected);
+}
+
+TEST_CASE("instruction fields come out of the word the way Lua 5.0 packs them", "[script]")
+{
+    const script::Instruction abc = script::decodeInstruction(iABC(script::OpCode::Call, 3, 300, 511));
+    CHECK(abc.opcode == static_cast<u8>(script::OpCode::Call));
+    CHECK(abc.a == 3);
+    CHECK(abc.b == 300);
+    CHECK(abc.c == 511);
+    CHECK(abc.known());
+    CHECK(script::opCodeName(abc.opcode) == "CALL");
+    CHECK(script::opCodeMode(abc.opcode) == script::OpMode::ABC);
+
+    const script::Instruction abx = script::decodeInstruction(iABx(script::OpCode::LoadK, 255, 262143));
+    CHECK(abx.a == 255);
+    CHECK(abx.bx == 262143);
+    CHECK(script::opCodeMode(abx.opcode) == script::OpMode::ABx);
+
+    const script::Instruction back = script::decodeInstruction(iAsBx(script::OpCode::Jmp, 0, -131071));
+    CHECK(back.sbx == -131071);
+    CHECK(script::opCodeMode(back.opcode) == script::OpMode::AsBx);
+    CHECK(script::decodeInstruction(iAsBx(script::OpCode::ForLoop, 1, 200)).sbx == 200);
+
+    // The six opcode bits can name an opcode Lua 5.0 does not have.
+    const script::Instruction unknown = script::decodeInstruction(0x3F);
+    CHECK_FALSE(unknown.known());
+    CHECK(script::opCodeName(unknown.opcode) == "UNKNOWN");
 }
 
 TEST_CASE("slack behind a chunk is left alone", "[script]")
@@ -359,6 +529,11 @@ TEST_CASE("every chunk of every map parses", "[script][game]")
     CHECK(totals.numbers == 7343);
     CHECK(totals.nils == 19);
     CHECK(totals.booleans == 0);
+    CHECK(totals.unknownOpcodes == 0);
+    // Opcodes the maps use, MOVE .. CLOSURE in the numbering of Lua 5.0.
+    CHECK(totals.opcodes == std::vector<u64>{811,  38740, 4738, 19,   0,   29274, 152, 1078, 0,    0,    1,   0,
+                                             524,  672,   106,  26,   0,   2,     11,  1034, 5515, 2084, 378, 366,
+                                             1299, 27010, 0,    6212, 363, 0,     0,   0,    0,    0,    0});
 }
 
 TEST_CASE("the quest file carries byte code too", "[script][game]")
@@ -382,6 +557,7 @@ TEST_CASE("the quest file carries byte code too", "[script][game]")
     CHECK(totals.instructions == 252);
     CHECK(totals.strings == 119);
     CHECK(totals.numbers == 8);
+    CHECK(totals.unknownOpcodes == 0);
 }
 
 TEST_CASE("every chunk of every pack parses", "[script][game]")
@@ -408,6 +584,10 @@ TEST_CASE("every chunk of every pack parses", "[script][game]")
     CHECK(totals.numbers == 1582);
     CHECK(totals.nils == 4);
     CHECK(totals.booleans == 0);
+    CHECK(totals.unknownOpcodes == 0);
+    CHECK(totals.opcodes == std::vector<u64>{2771, 9945,  256, 25,   0,  10898, 272, 45,  0,    0,   119,  0,
+                                             225,  122,   8,   904,  0,  0,     0,   299, 2736, 511, 1036, 83,
+                                             88,   10701, 0,   1282, 84, 0,     0,   119, 0,    0,   0});
 }
 
 TEST_CASE("the loose byte code files parse and end on the file size", "[script][game]")
@@ -435,6 +615,7 @@ TEST_CASE("the loose byte code files parse and end on the file size", "[script][
     CHECK(totals.instructions == 496);
     CHECK(totals.strings == 138);
     CHECK(totals.numbers == 14);
+    CHECK(totals.unknownOpcodes == 0);
 }
 
 TEST_CASE("the scripts a map hands out parse and end on their record", "[script][game]")
@@ -506,4 +687,104 @@ TEST_CASE("the scripts a map hands out parse and end on their record", "[script]
     CHECK(openGate->constants[3].string == "C_GATE");
     CHECK(openGate->constants[4].string == "GetWheelTurnRatio");
     CHECK(openGate->constants[5].string == "C_WHEEL1");
+}
+
+TEST_CASE("the listing of a script of the game matches the hand decoded one", "[script][game]")
+{
+    const map::ScriptEntry* openGate = nullptr;
+    Result<map::Map> loaded = loadSlaveCamp();
+    if (!loaded) {
+        SUCCEED("TH_GAME_ROOT is not set");
+        return;
+    }
+    for (const map::ScriptEntry& entry : loaded->scripts) {
+        if (entry.name == "c_open_gate") {
+            openGate = &entry;
+        }
+    }
+    REQUIRE(openGate != nullptr);
+    Result<script::LuaChunk> chunk = script::parseChunk(openGate->bytecode);
+    REQUIRE(chunk.ok());
+
+    // Decoded out of the eleven instruction words by hand:
+    // 00000005 01000041 02008002 00018059 00000085 010000c1
+    // 02000105 03000141 02010019 00000059 0000801b
+    const std::string expected = "main <?:0> (11 instructions, 44 bytes)\n"
+                                 "0 params, 4 stacks, 0 upvalues, 0 locals, 6 constants, 0 functions\n"
+                                 "    0  [7]    GETGLOBAL 0 0         ; SetMetaBool\n"
+                                 "    1  [7]    LOADK     1 1         ; \"D1_SUB1_C_GATE\"\n"
+                                 "    2  [7]    LOADBOOL  2 1 0\n"
+                                 "    3  [7]    CALL      0 3 1\n"
+                                 "    4  [10]   GETGLOBAL 0 2         ; SetAnimationBlockAnimPos\n"
+                                 "    5  [10]   LOADK     1 3         ; \"C_GATE\"\n"
+                                 "    6  [10]   GETGLOBAL 2 4         ; GetWheelTurnRatio\n"
+                                 "    7  [10]   LOADK     3 5         ; \"C_WHEEL1\"\n"
+                                 "    8  [10]   CALL      2 2 0\n"
+                                 "    9  [10]   CALL      0 0 1\n"
+                                 "   10  [10]   RETURN    0 1 0\n"
+                                 "constants (6):\n"
+                                 "    0  \"SetMetaBool\"\n"
+                                 "    1  \"D1_SUB1_C_GATE\"\n"
+                                 "    2  \"SetAnimationBlockAnimPos\"\n"
+                                 "    3  \"C_GATE\"\n"
+                                 "    4  \"GetWheelTurnRatio\"\n"
+                                 "    5  \"C_WHEEL1\"\n";
+    CHECK(script::disassemble(*chunk) == expected);
+
+    // Field 21 of the same record: ten lines, and the two that are not
+    // comments are the calls the byte code makes.
+    CHECK(openGate->source == "-- Open Meta Door\n"
+                              "--\n"
+                              "-- Debug\n"
+                              "--Print(\"Making C_GATE Walkable\")\n"
+                              "--\n"
+                              "-- Set Meta state\n"
+                              "SetMetaBool(\"D1_SUB1_C_GATE\", true)\n"
+                              "--\n"
+                              "-- Open Gate\n"
+                              "SetAnimationBlockAnimPos(\"C_GATE\",GetWheelTurnRatio(\"C_WHEEL1\"))");
+}
+
+TEST_CASE("the source a map keeps beside the byte code says the same thing", "[script][game]")
+{
+    Result<map::Map> loaded = loadSlaveCamp();
+    if (!loaded) {
+        SUCCEED("TH_GAME_ROOT is not set");
+        return;
+    }
+
+    u64 withSource = 0;
+    u64 characters = 0;
+    u64 globalsChecked = 0;
+    for (const map::ScriptEntry& entry : loaded->scripts) {
+        if (entry.source.empty()) {
+            continue;
+        }
+        withSource += 1;
+        characters += entry.source.size();
+        for (const char c : entry.source) {
+            const unsigned char byte = static_cast<unsigned char>(c);
+            CHECK(((byte >= 0x20 && byte < 0x7F) || c == '\n' || c == '\t'));
+        }
+        Result<script::LuaChunk> chunk = script::parseChunk(entry.bytecode);
+        REQUIRE(chunk.ok());
+        // Every global the byte code reads or writes is named in the source:
+        // the two fields are read apart and have to agree.
+        for (const u32 word : chunk->main.code) {
+            const script::Instruction in = script::decodeInstruction(word);
+            if (in.op() != script::OpCode::GetGlobal && in.op() != script::OpCode::SetGlobal) {
+                continue;
+            }
+            REQUIRE(in.bx < chunk->main.constants.size());
+            const script::LuaConstant& name = chunk->main.constants[static_cast<size_t>(in.bx)];
+            REQUIRE(name.type == script::LuaType::String);
+            globalsChecked += 1;
+            if (entry.source.find(name.string) == std::string::npos) {
+                FAIL(entry.name << ": the source does not name " << name.string);
+            }
+        }
+    }
+    CHECK(withSource == 117);
+    CHECK(characters == 13753);
+    CHECK(globalsChecked == 253);
 }

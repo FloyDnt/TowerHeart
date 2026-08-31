@@ -253,10 +253,4 @@ Result<LuaChunk> parseChunk(ByteSpan data)
     }
 }
 
-std::string disassemble(const LuaChunk& chunk)
-{
-    (void)chunk;
-    return "; Lua 5.0 listing is not implemented yet (see the plan: Phase 9.2)\n";
-}
-
 } // namespace th::script

@@ -19,7 +19,7 @@ src/render      OpenGL 4.5 renderer (no Qt)
 src/export      exporters (glTF, images, media, tables)
 src/project     project files and the asset catalog
 src/app         Qt 6 application (launcher, main window, panels, viewport)
-src/cli         thcli — scan / info / dump / map / catalog / extract / model / texture
+src/cli         thcli — scan / info / dump / map / catalog / extract / model / texture / script
 tests           Catch2 unit tests and tests over a real installation
 scripts         environment setup (setup_env.ps1, install_qt.py)
 ```
@@ -62,9 +62,15 @@ thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
 thcli extract <pack> --all <outDir>      raw bytes of every main list record
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
+thcli script <file> [<name>] [--json]    Lua 5.0 byte code listing, with the source when there is one
 
-global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / model / texture)
+global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / model / texture / script)
 ```
+
+`script` names the chunk the way the file stores it: on a map it is the name of the script record
+(or its number), in a pack the chunk or the display name of the entity template that carries the
+byte code; a file that is one chunk needs no name at all. Maps keep the Lua source beside the byte
+code, and it is printed under the listing.
 
 `--json` replaces the text report with a single machine readable JSON document on stdout, for
 scripting and automated checks. `--quiet` lowers logging to errors only; `--log <file>` also writes

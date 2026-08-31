@@ -19,6 +19,7 @@
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
 #include <th/project/pack_cache.hpp>
+#include <th/script/lua50.hpp>
 #include <th/video/video.hpp>
 
 #include <algorithm>
@@ -27,6 +28,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 
 namespace th::cli {
 
@@ -236,6 +238,10 @@ int runHelp(const Args&)
     line("             [--root <gameRoot>]                --root resolves slots of other packs");
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
     line("               [--face N] [--mip N] [--json]    <out.tga> writes the chosen face/mip");
+    line("  thcli script <file> [<name>] [--json]        Lua 5.0 byte code listing, with the source when the");
+    line("                                                file keeps one. <name> is a script name or its number");
+    line("                                                on a map, a record chunk or name in a pack, and may be");
+    line("                                                left out for a file that is one chunk");
     return 0;
 }
 
@@ -1055,6 +1061,190 @@ int runTexture(const Args& args)
     }
     if (!args.has("json")) {
         line("wrote      : {} x {}  ->  {}", level->width, level->height, file::toUtf8(out));
+    }
+    return 0;
+}
+
+namespace {
+
+/// One byte code chunk to list, with what the file keeps beside it.
+struct ScriptTarget
+{
+    std::string name;   // script name, record chunk, or the file name
+    std::string title;  // display name of the record, when it carries one
+    std::string source; // Lua source, kept by the maps only
+    ByteSpan bytecode;
+};
+
+/// A purely numeric argument addresses a script by its number.
+std::optional<u64> asIndex(const std::string& text)
+{
+    if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) {
+        return std::nullopt;
+    }
+    try {
+        return std::stoull(text);
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+bool matches(const std::string& candidate, const std::string& wanted)
+{
+    return !candidate.empty() && str::iequals(candidate, wanted);
+}
+
+/// Every chunk of `record`, which is where a pack keeps its byte code: the
+/// chunk is a field of an entity template, and the field id depends on the
+/// class of the record.
+void addRecordChunks(ByteSpan bytes, const std::string& name, const std::string& title, std::vector<ScriptTarget>& out)
+{
+    for (const Span& span : script::findChunks(bytes)) {
+        ScriptTarget target;
+        target.name = name;
+        target.title = title;
+        target.bytecode = bytes.subspan(static_cast<size_t>(span.offset), static_cast<size_t>(span.size()));
+        out.push_back(target);
+    }
+}
+
+u64 instructionCount(const script::LuaFunction& function)
+{
+    u64 total = function.code.size();
+    for (const script::LuaFunction& child : function.children) {
+        total += instructionCount(child);
+    }
+    return total;
+}
+
+u64 constantCount(const script::LuaFunction& function)
+{
+    u64 total = function.constants.size();
+    for (const script::LuaFunction& child : function.children) {
+        total += constantCount(child);
+    }
+    return total;
+}
+
+} // namespace
+
+int runScript(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli script <file> [<name|chunk|index>] [--json]");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    const std::string wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
+    const std::optional<u64> index = asIndex(wanted);
+    const container::FileKind kind = container::detectFileKind(*data, data->size());
+
+    // The chunks are spans into the map or the pack, so both outlive the loop.
+    std::vector<ScriptTarget> targets;
+    std::optional<map::Map> loadedMap;
+    std::unique_ptr<container::Pack> pack;
+
+    if (kind == container::FileKind::MapFile) {
+        Result<map::Map> parsed = map::parseMap(*data, path);
+        if (!parsed) {
+            return fail(parsed.error().message);
+        }
+        loadedMap = std::move(*parsed);
+        if (wanted.empty()) {
+            return fail("this map holds " + std::to_string(loadedMap->scripts.size()) +
+                        " scripts; name one, or give its number");
+        }
+        for (u64 i = 0; i < loadedMap->scripts.size(); ++i) {
+            const map::ScriptEntry& entry = loadedMap->scripts[static_cast<size_t>(i)];
+            if (entry.bytecode.empty() || !(matches(entry.name, wanted) || (index && *index == i))) {
+                continue;
+            }
+            ScriptTarget target;
+            target.name = entry.name;
+            target.source = entry.source;
+            target.bytecode = ByteSpan(entry.bytecode.data(), entry.bytecode.size());
+            targets.push_back(target);
+        }
+    } else if (kind == container::FileKind::ResourcePack) {
+        Result<container::Pack> opened = container::Pack::open(path);
+        if (!opened) {
+            return fail(opened.error().message);
+        }
+        pack = std::make_unique<container::Pack>(std::move(*opened));
+        for (const container::Entry& item : pack->topList().entries) {
+            for (const container::AssetRecord& record : pack->recordsOf(item.id)) {
+                if (matches(record.chunk, wanted) || matches(record.name, wanted)) {
+                    addRecordChunks(pack->recordBytes(record), record.chunk, record.name, targets);
+                }
+            }
+        }
+    } else {
+        // A loose byte code file, or any other file: every chunk it holds.
+        addRecordChunks(*data, file::toUtf8(path.filename()), {}, targets);
+    }
+
+    if (targets.empty() && index) {
+        // Nothing carried that name: fall back to the chunks of the raw file.
+        std::vector<ScriptTarget> all;
+        addRecordChunks(*data, file::toUtf8(path.filename()), {}, all);
+        if (*index < all.size()) {
+            targets.push_back(all[static_cast<size_t>(*index)]);
+        }
+    }
+    if (targets.empty()) {
+        return fail(wanted.empty() ? "no Lua byte code in " + file::toUtf8(path) : "no such script: " + wanted);
+    }
+
+    json::Value scripts = json::Value::array();
+    bool first = true;
+    for (const ScriptTarget& target : targets) {
+        Result<script::LuaChunk> chunk = script::parseChunk(target.bytecode);
+        if (!chunk) {
+            return fail(target.name + ": " + chunk.error().message);
+        }
+        const std::string listing = script::disassemble(*chunk);
+        if (args.has("json")) {
+            json::Value item = json::Value::object();
+            item.set("name", target.name);
+            item.set("title", target.title);
+            item.set("bytecodeBytes", chunk->size);
+            item.set("functions", chunk->main.functionCount());
+            item.set("instructions", instructionCount(chunk->main));
+            item.set("constants", constantCount(chunk->main));
+            item.set("listing", listing);
+            item.set("source", target.source);
+            scripts.push(std::move(item));
+            continue;
+        }
+        if (!first) {
+            line("");
+        }
+        first = false;
+        line("file       : {}", file::toUtf8(path));
+        line("script     : {}{}", target.name, target.title.empty() ? "" : "  (" + target.title + ")");
+        line("byte code  : {} bytes, functions {}, instructions {}, constants {}", chunk->size,
+             chunk->main.functionCount(), instructionCount(chunk->main), constantCount(chunk->main));
+        line("");
+        print(listing);
+        if (!target.source.empty()) {
+            const std::vector<std::string> lines = str::split(target.source, '\n');
+            line("");
+            line("source ({} lines):", lines.size());
+            for (size_t i = 0; i < lines.size(); ++i) {
+                std::string number = std::to_string(i + 1);
+                number.insert(0, number.size() < 5 ? 5 - number.size() : 0, ' ');
+                line("{}  {}", number, lines[i]);
+            }
+        }
+    }
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("scripts", std::move(scripts));
+        printJson(out);
     }
     return 0;
 }

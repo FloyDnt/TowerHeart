@@ -4,6 +4,7 @@
 #include <th/core/types.hpp>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The game scripts in Lua 5.0 byte code ("\x1bLua" + version 0x50). Packs and
@@ -73,7 +74,7 @@ struct LuaFunction
     std::vector<std::string> upvalues;
     std::vector<LuaConstant> constants;
     std::vector<LuaFunction> children;
-    std::vector<u32> code; // raw instructions; the opcodes are decoded in Phase 9.2
+    std::vector<u32> code; // raw instructions, split by decodeInstruction()
 
     /// Functions in this sub tree, this one included.
     [[nodiscard]] u64 functionCount() const;
@@ -89,6 +90,87 @@ struct LuaChunk
     u64 size = 0;
 };
 
+/// The opcodes of Lua 5.0 in their own numbering. Lua 5.1 renumbered the table
+/// and added opcodes, so its numbers do not fit this byte code.
+enum class OpCode : u8
+{
+    Move = 0,
+    LoadK,
+    LoadBool,
+    LoadNil,
+    GetUpval,
+    GetGlobal,
+    GetTable,
+    SetGlobal,
+    SetUpval,
+    SetTable,
+    NewTable,
+    Self,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+    Unm,
+    Not,
+    Concat,
+    Jmp,
+    Eq,
+    Lt,
+    Le,
+    Test,
+    Call,
+    TailCall,
+    Return,
+    ForLoop,
+    TForLoop,
+    TForPrep,
+    SetList,
+    SetListO,
+    Close,
+    Closure,
+};
+
+/// Opcodes Lua 5.0 has, OP_MOVE .. OP_CLOSURE.
+inline constexpr u8 kOpCodeCount = 35;
+
+/// Which operands an instruction carries.
+enum class OpMode : u8
+{
+    ABC,
+    ABx,
+    AsBx,
+};
+
+/// An RK operand below this is a register, from it on it indexes the
+/// constants: Lua 5.0 splits at MAXSTACK, 250 (5.1 moved the split to 256).
+inline constexpr u16 kMaxStack = 250;
+
+/// Bias of the signed sBx field: (2^18 - 1) / 2.
+inline constexpr i32 kMaxArgSBx = 131071;
+
+/// One instruction word split into fields. Lua 5.0 packs them from the low bit
+/// up as OP (6 bits), C (9), B (9), A (8); Bx is C and B read as one number.
+struct Instruction
+{
+    u8 opcode = 0;
+    u8 a = 0;
+    u16 b = 0;
+    u16 c = 0;
+    u32 bx = 0;
+    i32 sbx = 0;
+
+    /// False when the six opcode bits name no opcode of Lua 5.0.
+    [[nodiscard]] bool known() const { return opcode < kOpCodeCount; }
+    [[nodiscard]] OpCode op() const { return static_cast<OpCode>(opcode); }
+};
+
+[[nodiscard]] Instruction decodeInstruction(u32 word);
+
+/// "GETGLOBAL"; "UNKNOWN" when the opcode is none of Lua 5.0.
+[[nodiscard]] std::string_view opCodeName(u8 opcode);
+[[nodiscard]] OpMode opCodeMode(u8 opcode);
+
 /// Finds Lua byte code blobs inside an arbitrary buffer (records keep them
 /// raw). Returns the spans of every "\x1bLua" chunk found.
 [[nodiscard]] std::vector<Span> findChunks(ByteSpan data);
@@ -98,7 +180,11 @@ struct LuaChunk
 /// number, 6/8/9/9 bit instruction fields.
 [[nodiscard]] Result<LuaChunk> parseChunk(ByteSpan data);
 
-/// Human readable listing in the spirit of `luac -l`.
+/// Human readable listing in the spirit of `luac -l`: one block per function
+/// with its header, its instructions and its constants. Instructions,
+/// constants and locals are numbered from zero, so the numbers in a line are
+/// the operands themselves.
 [[nodiscard]] std::string disassemble(const LuaChunk& chunk);
+[[nodiscard]] std::string disassemble(const LuaFunction& function);
 
 } // namespace th::script

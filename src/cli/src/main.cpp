@@ -108,6 +108,9 @@ int main(int argc, char** argv)
     if (args.command == "texture") {
         return runTexture(args);
     }
+    if (args.command == "script") {
+        return runScript(args);
+    }
     std::fprintf(stderr, "unknown command: %s\n", args.command.c_str());
     runHelp(args);
     return 2;
