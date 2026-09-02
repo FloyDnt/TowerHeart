@@ -17,6 +17,7 @@ add_executable(th_tests
     unit/skeleton_tests.cpp
     unit/animation_tests.cpp
     unit/animation_index_tests.cpp
+    unit/audio_tests.cpp
     unit/template_index_tests.cpp
     unit/map_layers_tests.cpp
     unit/map_water_tests.cpp
