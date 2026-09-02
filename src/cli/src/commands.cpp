@@ -67,7 +67,8 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 }
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
-constexpr const char* kBoolOptions[] = {"verbose", "quiet", "json", "help", "list", "entities", "unknown", "expansion"};
+constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",  "list",
+                                        "entities", "unknown", "expansion", "source"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {"log",   "offset", "end",  "depth", "children", "kind", "search",
                                          "cache", "all",    "root", "face",  "mip",      "csv"};
@@ -185,6 +186,7 @@ Args parseArgs(int argc, char** argv)
         "face", "texture: cube map face to read", cxxopts::value<std::string>())("mip", "texture: mip level to read",
                                                                                  cxxopts::value<std::string>())(
         "csv", "map: write entities as CSV to this file (needs --root)", cxxopts::value<std::string>())(
+        "source", "script: print the source decompiled from the byte code instead of the listing")(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
@@ -239,9 +241,10 @@ int runHelp(const Args&)
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
     line("               [--face N] [--mip N] [--json]    <out.tga> writes the chosen face/mip");
     line("  thcli script <file> [<name>] [--json]        Lua 5.0 byte code listing, with the source when the");
-    line("                                                file keeps one. <name> is a script name or its number");
-    line("                                                on a map, a record chunk or name in a pack, and may be");
-    line("                                                left out for a file that is one chunk");
+    line("               [--source]                       file keeps one; --source prints the source decompiled");
+    line("                                                from the byte code instead. <name> is a script name or");
+    line("                                                its number on a map, a record chunk or name in a pack,");
+    line("                                                and may be left out for a file that is one chunk");
     return 0;
 }
 
@@ -1131,7 +1134,7 @@ u64 constantCount(const script::LuaFunction& function)
 int runScript(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli script <file> [<name|chunk|index>] [--json]");
+        return fail("usage: thcli script <file> [<name|chunk|index>] [--source] [--json]");
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<Bytes> data = file::readAll(path);
@@ -1198,6 +1201,22 @@ int runScript(const Args& args)
         return fail(wanted.empty() ? "no Lua byte code in " + file::toUtf8(path) : "no such script: " + wanted);
     }
 
+    // Numbered lines of a source text, under a title.
+    auto printSource = [&](const std::string& title, std::string text) {
+        while (!text.empty() && text.back() == '\n') {
+            text.pop_back();
+        }
+        const std::vector<std::string> lines = str::split(text, '\n');
+        line("");
+        line("{} ({} lines):", title, lines.size());
+        for (size_t i = 0; i < lines.size(); ++i) {
+            std::string number = std::to_string(i + 1);
+            number.insert(0, number.size() < 5 ? 5 - number.size() : 0, ' ');
+            line("{}  {}", number, lines[i]);
+        }
+    };
+
+    const bool wantSource = args.has("source");
     json::Value scripts = json::Value::array();
     bool first = true;
     for (const ScriptTarget& target : targets) {
@@ -1206,6 +1225,9 @@ int runScript(const Args& args)
             return fail(target.name + ": " + chunk.error().message);
         }
         const std::string listing = script::disassemble(*chunk);
+        // The source rebuilt from the byte code: on a map it stands beside
+        // the stored one, in a pack or the quest file it is the only one.
+        Result<std::string> decompiled = script::decompile(*chunk);
         if (args.has("json")) {
             json::Value item = json::Value::object();
             item.set("name", target.name);
@@ -1216,6 +1238,10 @@ int runScript(const Args& args)
             item.set("constants", constantCount(chunk->main));
             item.set("listing", listing);
             item.set("source", target.source);
+            item.set("decompiled", decompiled ? *decompiled : std::string());
+            if (!decompiled) {
+                item.set("decompileError", decompiled.error().message);
+            }
             scripts.push(std::move(item));
             continue;
         }
@@ -1227,17 +1253,22 @@ int runScript(const Args& args)
         line("script     : {}{}", target.name, target.title.empty() ? "" : "  (" + target.title + ")");
         line("byte code  : {} bytes, functions {}, instructions {}, constants {}", chunk->size,
              chunk->main.functionCount(), instructionCount(chunk->main), constantCount(chunk->main));
+        if (wantSource) {
+            if (decompiled) {
+                printSource("decompiled source", *decompiled);
+            } else {
+                line("");
+                line("decompiled : {}", decompiled.error().message);
+            }
+            if (!target.source.empty()) {
+                printSource("stored source", target.source);
+            }
+            continue;
+        }
         line("");
         print(listing);
         if (!target.source.empty()) {
-            const std::vector<std::string> lines = str::split(target.source, '\n');
-            line("");
-            line("source ({} lines):", lines.size());
-            for (size_t i = 0; i < lines.size(); ++i) {
-                std::string number = std::to_string(i + 1);
-                number.insert(0, number.size() < 5 ? 5 - number.size() : 0, ' ');
-                line("{}  {}", number, lines[i]);
-            }
+            printSource("source", target.source);
         }
     }
     if (args.has("json")) {

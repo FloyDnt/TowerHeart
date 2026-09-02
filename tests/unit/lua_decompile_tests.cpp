@@ -249,6 +249,53 @@ void checkRoundTrip(std::string_view source, std::string_view expected = {})
     }
 }
 
+/// Round trip of stored byte code: decompile, compile with the oracle, compare.
+struct GameRoundTrip
+{
+    u64 chunks = 0;
+    u64 equal = 0;
+    u64 refused = 0; // an opcode the game never uses
+    std::vector<std::string> mismatches;
+};
+
+void runGameRoundTrip(ByteSpan bytecode, const std::string& where, GameRoundTrip& totals)
+{
+    totals.chunks += 1;
+    Result<script::LuaChunk> chunk = script::parseChunk(bytecode);
+    if (!chunk) {
+        totals.mismatches.push_back(where + ": " + chunk.error().message);
+        return;
+    }
+    Result<std::string> text = script::decompile(*chunk);
+    if (!text) {
+        if (text.error().message.find("not used by the game") != std::string::npos) {
+            totals.refused += 1;
+        }
+        totals.mismatches.push_back(where + ": " + text.error().message);
+        return;
+    }
+    // Six chunks of the game keep fractions as doubles; the constants say
+    // which compiler built a chunk.
+    oracle::Numerals numerals = oracle::Numerals::Game;
+    for (const script::LuaConstant& k : chunk->main.constants) {
+        if (k.type == script::LuaType::Number && k.number != std::floor(k.number) &&
+            static_cast<f64>(static_cast<f32>(k.number)) != k.number) {
+            numerals = oracle::Numerals::Double;
+        }
+    }
+    Result<Bytes> again = oracle::compileLua50(*text, "", numerals);
+    if (!again) {
+        totals.mismatches.push_back(where + ": the decompiled text does not compile: " + again.error().message + "\n" +
+                                    *text);
+        return;
+    }
+    if (*again != Bytes(bytecode.begin(), bytecode.end())) {
+        totals.mismatches.push_back(where + ": " + describeDifference(*again, bytecode) + "\n" + *text);
+        return;
+    }
+    totals.equal += 1;
+}
+
 } // namespace
 
 TEST_CASE("the oracle writes chunks in the layout of the game", "[script]")
@@ -579,4 +626,166 @@ TEST_CASE("the decompiler refuses what the game never compiled", "[script][decom
     text = script::decompile(*chunk);
     REQUIRE_FALSE(text.ok());
     CHECK(text.error().message.find("SETTABLE not used by the game") != std::string::npos);
+}
+
+TEST_CASE("round trip: every SlaveCamp script decompiles back to its byte code", "[script][decompile][game]")
+{
+    const std::vector<std::filesystem::path> maps = mapFiles();
+    const auto found = std::find_if(
+        maps.begin(), maps.end(), [](const std::filesystem::path& path) { return path.filename() == "SlaveCamp.omp"; });
+    if (found == maps.end()) {
+        SUCCEED("TH_GAME_ROOT is not set");
+        return;
+    }
+    Result<map::Map> loaded = map::loadMap(*found);
+    REQUIRE(loaded.ok());
+    GameRoundTrip totals;
+    for (const map::ScriptEntry& entry : loaded->scripts) {
+        if (!entry.bytecode.empty()) {
+            runGameRoundTrip(entry.bytecode, entry.name, totals);
+        }
+    }
+    for (size_t i = 0; i < totals.mismatches.size() && i < 20; ++i) {
+        FAIL_CHECK(totals.mismatches[i]);
+    }
+    CHECK(totals.chunks == 117);
+    CHECK(totals.equal == 117);
+    CHECK(totals.refused == 0);
+}
+
+TEST_CASE("round trip: every map script decompiles back to its byte code", "[script][decompile][game]")
+{
+    const std::vector<std::filesystem::path> maps = mapFiles();
+    if (maps.empty()) {
+        SUCCEED("TH_GAME_ROOT is not set");
+        return;
+    }
+    GameRoundTrip totals;
+    for (const std::filesystem::path& path : maps) {
+        Result<map::Map> loaded = map::loadMap(path);
+        REQUIRE(loaded.ok());
+        for (const map::ScriptEntry& entry : loaded->scripts) {
+            if (!entry.bytecode.empty()) {
+                runGameRoundTrip(entry.bytecode, file::toUtf8(path.filename()) + " " + entry.name, totals);
+            }
+        }
+    }
+    // Two records cannot come back byte for byte: EVIL_MINIONS_05_B calls a
+    // global whose byte code name had a letter zeroed by hand ("SetGlobalBoo"
+    // and a NUL, size 14), which no source spells, so the decompiler refuses
+    // it; one CALL of DEBUG carries a garbage line number.
+    for (const std::string& mismatch : totals.mismatches) {
+        const bool patched = mismatch.find("EVIL_MINIONS_05_B") != std::string::npos &&
+                             mismatch.find("not an identifier") != std::string::npos;
+        const bool garbageLine = mismatch.find("Citadel.omp DEBUG") != std::string::npos &&
+                                 mismatch.find("line -2147483647") != std::string::npos;
+        if (!patched && !garbageLine) {
+            FAIL_CHECK(mismatch);
+        }
+    }
+    CHECK(totals.mismatches.size() == 2);
+    CHECK(totals.chunks == 4890);
+    CHECK(totals.equal == 4888);
+    CHECK(totals.refused == 0);
+}
+
+/// Every chunk the signature scan finds in the files of one kind, through
+/// the round trip.
+GameRoundTrip roundTripFiles(const std::vector<std::filesystem::path>& files)
+{
+    GameRoundTrip totals;
+    for (const std::filesystem::path& path : files) {
+        Result<Bytes> data = file::readAll(path);
+        REQUIRE(data.ok());
+        for (const Span& span : script::findChunks(*data)) {
+            const ByteSpan chunk =
+                ByteSpan(*data).subspan(static_cast<size_t>(span.offset), static_cast<size_t>(span.size()));
+            Result<script::LuaChunk> parsed = script::parseChunk(chunk);
+            REQUIRE(parsed.ok());
+            // A record may hold slack behind the chunk; only the chunk is compared.
+            runGameRoundTrip(chunk.subspan(0, static_cast<size_t>(parsed->size)),
+                             file::toUtf8(path.filename()) + "+" + std::to_string(span.offset), totals);
+        }
+    }
+    return totals;
+}
+
+std::vector<std::filesystem::path> gameFiles(const std::vector<std::string>& extensions)
+{
+    std::vector<std::filesystem::path> out;
+    const std::filesystem::path root = gameRoot();
+    if (root.empty() || !std::filesystem::exists(root)) {
+        return out;
+    }
+    for (const std::filesystem::directory_entry& entry : std::filesystem::recursive_directory_iterator(root)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string ext = file::extension(entry.path());
+        if (std::find(extensions.begin(), extensions.end(), ext) != extensions.end()) {
+            out.push_back(entry.path());
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void reportMismatches(const GameRoundTrip& totals, size_t limit = 30)
+{
+    for (size_t i = 0; i < totals.mismatches.size() && i < limit; ++i) {
+        FAIL_CHECK(totals.mismatches[i]);
+    }
+}
+
+TEST_CASE("round trip: every chunk of every map file decompiles back to its byte code", "[script][decompile][game]")
+{
+    const std::vector<std::filesystem::path> maps = gameFiles({"omp"});
+    if (maps.empty()) {
+        SUCCEED("TH_GAME_ROOT is not set");
+        return;
+    }
+    GameRoundTrip totals = roundTripFiles(maps);
+    // The same two records as above cannot come back: the hand patched
+    // global name and the garbage line number.
+    std::vector<std::string> unexplained;
+    for (const std::string& mismatch : totals.mismatches) {
+        if (mismatch.find("not an identifier") == std::string::npos &&
+            mismatch.find("line -2147483647") == std::string::npos) {
+            unexplained.push_back(mismatch);
+        }
+    }
+    for (size_t i = 0; i < unexplained.size() && i < 30; ++i) {
+        FAIL_CHECK(unexplained[i]);
+    }
+    CHECK(totals.chunks == 6196);
+    CHECK(totals.equal == 6194);
+    CHECK(totals.refused == 0);
+}
+
+TEST_CASE("round trip: every chunk of every pack decompiles back to its byte code", "[script][decompile][game]")
+{
+    const std::vector<std::filesystem::path> packs = gameFiles({"prp", "psp", "pvp", "debug-vpk"});
+    if (packs.empty()) {
+        SUCCEED("TH_GAME_ROOT is not set");
+        return;
+    }
+    GameRoundTrip totals = roundTripFiles(packs);
+    reportMismatches(totals);
+    CHECK(totals.chunks == 1281);
+    CHECK(totals.equal == 1281);
+    CHECK(totals.refused == 0);
+}
+
+TEST_CASE("round trip: the quest file and the loose byte code files decompile back", "[script][decompile][game]")
+{
+    const std::vector<std::filesystem::path> files = gameFiles({"spf", "lua", "luac"});
+    if (files.empty()) {
+        SUCCEED("TH_GAME_ROOT is not set");
+        return;
+    }
+    GameRoundTrip totals = roundTripFiles(files);
+    reportMismatches(totals);
+    CHECK(totals.chunks == 48);
+    CHECK(totals.equal == 48);
+    CHECK(totals.refused == 0);
 }

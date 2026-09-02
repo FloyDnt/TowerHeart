@@ -62,7 +62,7 @@ thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
 thcli extract <pack> --all <outDir>      raw bytes of every main list record
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
-thcli script <file> [<name>] [--json]    Lua 5.0 byte code listing, with the source when there is one
+thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
 
 global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / model / texture / script)
 ```
@@ -70,7 +70,11 @@ global options: --verbose  --quiet  --log <file>  --json (info / map / catalog /
 `script` names the chunk the way the file stores it: on a map it is the name of the script record
 (or its number), in a pack the chunk or the display name of the entity template that carries the
 byte code; a file that is one chunk needs no name at all. Maps keep the Lua source beside the byte
-code, and it is printed under the listing.
+code, and it is printed under the listing. `--source` prints the source decompiled from the byte
+code instead of the listing (on a map the stored source follows it for comparison; packs and the
+quest file keep no source, so the decompiled text is the only one). The decompiled source compiles
+back to the same byte code with the compiler of the game, Lua 5.0, apart from a few chunks whose
+byte code was patched by hand.
 
 `--json` replaces the text report with a single machine readable JSON document on stdout, for
 scripting and automated checks. `--quiet` lowers logging to errors only; `--log <file>` also writes
