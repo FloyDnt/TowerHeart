@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -207,6 +208,11 @@ struct Totals
     u64 numbers = 0;
     u64 nils = 0;
     u64 booleans = 0;
+    /// Fractional number constants that are a float widened to a double, and
+    /// the ones that are not: the compiler of the game read fractions at
+    /// float precision, six chunks came from a tool that did not.
+    u64 floatFractions = 0;
+    u64 doubleFractions = 0;
     u64 depth = 0;
     u64 unknownOpcodes = 0;
     std::vector<u64> opcodes = std::vector<u64>(script::kOpCodeCount, 0);
@@ -228,7 +234,13 @@ void countFunction(const script::LuaFunction& function, Totals& totals)
         switch (constant.type) {
         case script::LuaType::Nil: totals.nils += 1; break;
         case script::LuaType::Boolean: totals.booleans += 1; break;
-        case script::LuaType::Number: totals.numbers += 1; break;
+        case script::LuaType::Number:
+            totals.numbers += 1;
+            if (constant.number != std::floor(constant.number)) {
+                const bool isFloat = static_cast<f64>(static_cast<f32>(constant.number)) == constant.number;
+                (isFloat ? totals.floatFractions : totals.doubleFractions) += 1;
+            }
+            break;
         case script::LuaType::String: totals.strings += 1; break;
         }
     }
@@ -527,6 +539,8 @@ TEST_CASE("every chunk of every map parses", "[script][game]")
     CHECK(totals.instructions == 120415);
     CHECK(totals.strings == 38562);
     CHECK(totals.numbers == 7343);
+    CHECK(totals.floatFractions == 545);
+    CHECK(totals.doubleFractions == 6); // two cutscene chunks of BlueCave, four of WarriorMain
     CHECK(totals.nils == 19);
     CHECK(totals.booleans == 0);
     CHECK(totals.unknownOpcodes == 0);
@@ -557,6 +571,8 @@ TEST_CASE("the quest file carries byte code too", "[script][game]")
     CHECK(totals.instructions == 252);
     CHECK(totals.strings == 119);
     CHECK(totals.numbers == 8);
+    CHECK(totals.floatFractions == 0);
+    CHECK(totals.doubleFractions == 0);
     CHECK(totals.unknownOpcodes == 0);
 }
 
@@ -582,6 +598,8 @@ TEST_CASE("every chunk of every pack parses", "[script][game]")
     CHECK(totals.instructions == 42529);
     CHECK(totals.strings == 10195);
     CHECK(totals.numbers == 1582);
+    CHECK(totals.floatFractions == 514);
+    CHECK(totals.doubleFractions == 0);
     CHECK(totals.nils == 4);
     CHECK(totals.booleans == 0);
     CHECK(totals.unknownOpcodes == 0);
@@ -615,6 +633,8 @@ TEST_CASE("the loose byte code files parse and end on the file size", "[script][
     CHECK(totals.instructions == 496);
     CHECK(totals.strings == 138);
     CHECK(totals.numbers == 14);
+    CHECK(totals.floatFractions == 4);
+    CHECK(totals.doubleFractions == 0);
     CHECK(totals.unknownOpcodes == 0);
 }
 
