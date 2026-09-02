@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -191,6 +192,63 @@ void runLoopA(const map::Map& m, LoopA& totals)
     }
 }
 
+/// Compiles `source`, decompiles the result and compiles that again: the
+/// bytes have to come back the same.
+struct RoundTrip
+{
+    bool ok = false;
+    std::string text;   // the decompiled source
+    std::string detail; // what went wrong
+};
+
+RoundTrip roundTrip(std::string_view source, oracle::Numerals numerals = oracle::Numerals::Game)
+{
+    RoundTrip r;
+    Result<Bytes> original = oracle::compileLua50(source, "", numerals);
+    if (!original) {
+        r.detail = "does not compile: " + original.error().message;
+        return r;
+    }
+    Result<script::LuaChunk> chunk = script::parseChunk(*original);
+    if (!chunk) {
+        r.detail = chunk.error().message;
+        return r;
+    }
+    Result<std::string> text = script::decompile(*chunk);
+    if (!text) {
+        r.detail = text.error().message;
+        return r;
+    }
+    r.text = *text;
+    Result<Bytes> again = oracle::compileLua50(*text, "", numerals);
+    if (!again) {
+        r.detail = "the decompiled text does not compile: " + again.error().message;
+        return r;
+    }
+    if (*again != *original) {
+        r.detail = describeDifference(*again, *original);
+        return r;
+    }
+    r.ok = true;
+    return r;
+}
+
+/// The round trip has to close; when `expected` is given the text has to
+/// come back exactly so (the source is written the way the decompiler writes).
+void checkRoundTrip(std::string_view source, std::string_view expected = {})
+{
+    INFO("source:\n" << source);
+    const RoundTrip r = roundTrip(source);
+    INFO("decompiled:\n" << r.text);
+    if (!r.ok) {
+        FAIL_CHECK(r.detail);
+        return;
+    }
+    if (!expected.empty()) {
+        CHECK(r.text == expected);
+    }
+}
+
 } // namespace
 
 TEST_CASE("the oracle writes chunks in the layout of the game", "[script]")
@@ -307,7 +365,7 @@ TEST_CASE("loop A: the stored source of every map script compiles to its byte co
     // source has fixed, and one CALL of DEBUG carries a garbage line number.
     for (const std::string& mismatch : totals.mismatches) {
         const bool typo = mismatch.find("EVIL_MINIONS_05_B") != std::string::npos &&
-                          mismatch.find("\"SetGlobalBoo\"") != std::string::npos;
+                          mismatch.find("SetGlobalBoo") != std::string::npos;
         const bool garbageLine = mismatch.find("Citadel.omp DEBUG") != std::string::npos &&
                                  mismatch.find("line -2147483647") != std::string::npos;
         if (!typo && !garbageLine) {
@@ -337,4 +395,188 @@ TEST_CASE("the oracle reads numerals the way the game did", "[script]")
     REQUIRE(chunkPlain->main.constants.size() == 3);
     CHECK(chunkPlain->main.constants[1].number == 0.2);
     CHECK(chunkPlain->main.constants[2].number == 574619671.0);
+}
+
+TEST_CASE("listing and decompiled text of TH_LUA_SNIPPET", "[.snippet]")
+{
+    const char* snippet = std::getenv("TH_LUA_SNIPPET");
+    if (snippet == nullptr) {
+        SUCCEED("TH_LUA_SNIPPET is not set");
+        return;
+    }
+    Result<Bytes> compiled = oracle::compileLua50(snippet);
+    REQUIRE(compiled.ok());
+    Result<script::LuaChunk> chunk = script::parseChunk(*compiled);
+    REQUIRE(chunk.ok());
+    WARN(script::disassemble(*chunk));
+    Result<std::string> text = script::decompile(*chunk);
+    const std::string shown = text ? *text : text.error().message;
+    WARN(shown);
+}
+
+TEST_CASE("round trip: calls and constants", "[script][decompile]")
+{
+    checkRoundTrip("SetMetaBool(\"D1_SUB1_C_GATE\", true)\n"
+                   "SetAnimationBlockAnimPos(\"C_GATE\", GetWheelTurnRatio(\"C_WHEEL1\"))\n"
+                   "SetX(nil, false, 0.2, -1, 574619671, \"a\\nb\", \"q\\\"q\")\n",
+                   "SetMetaBool(\"D1_SUB1_C_GATE\", true)\n"
+                   "SetAnimationBlockAnimPos(\"C_GATE\", GetWheelTurnRatio(\"C_WHEEL1\"))\n"
+                   "SetX(nil, false, 0.2, -1, 574619671, \"a\\nb\", \"q\\\"q\")\n");
+    checkRoundTrip("f()\ng(f())\nh(1, f())\nPrint(GetGroup(GetTargetAlias()));\n");
+    checkRoundTrip("x = 1\ny = \"s\"\nz = nil\nw = true\nv = f(x, y)\n");
+}
+
+TEST_CASE("round trip: the lines of the source are kept", "[script][decompile]")
+{
+    checkRoundTrip("-- Open Meta Door\n"
+                   "--\n"
+                   "-- Debug\n"
+                   "--Print(\"Making C_GATE Walkable\")\n"
+                   "--\n"
+                   "-- Set Meta state\n"
+                   "SetMetaBool(\"D1_SUB1_C_GATE\", true)\n"
+                   "--\n"
+                   "-- Open Gate\n"
+                   "SetAnimationBlockAnimPos(\"C_GATE\",GetWheelTurnRatio(\"C_WHEEL1\"))",
+                   "\n\n\n\n\n\nSetMetaBool(\"D1_SUB1_C_GATE\", true)\n\n\n"
+                   "SetAnimationBlockAnimPos(\"C_GATE\", GetWheelTurnRatio(\"C_WHEEL1\"))\n");
+    checkRoundTrip("\n\nA()\n\n\nB()\n\n;\n");
+}
+
+TEST_CASE("round trip: arithmetic, concatenation and unary operators", "[script][decompile]")
+{
+    checkRoundTrip("x = (a + b) * c - d / e\ny = a + (b + c)\nz = -(a + b)\nw = a - -1\nv = 2 * -x\n");
+    checkRoundTrip("s = a .. b .. c\nt = (a .. b) .. c\nu = a .. (b .. c)\nv = \"n=\" .. 1 .. \"\"\n");
+    checkRoundTrip("x = not a\ny = not not a\nz = -a\nw = - -a\n");
+    checkRoundTrip("x = 1 + a\ny = 10 - 3\nz = a * 1 / 2\n");
+}
+
+TEST_CASE("round trip: locals and assignments", "[script][decompile]")
+{
+    checkRoundTrip("local a = 1\nlocal b, c = 2, 3\nlocal d\nlocal e = f(a)\na = b\nSetX(a, b, c, d, e)\n",
+                   "local a = 1\nlocal b, c = 2, 3\nlocal d\nlocal e = f(a)\na = b\nSetX(a, b, c, d, e)\n");
+    checkRoundTrip("a, b = 1, 2\nlocal x, y = 3, 4\nx, y = y, x\na, b = f()\nlocal p, q = g()\n");
+    checkRoundTrip("local t = f()\nlocal u = t + 1\nt = u\nu = t\n");
+    checkRoundTrip("local a, b\nlocal c = nil\nx = nil\n");
+}
+
+TEST_CASE("round trip: tables and indexing", "[script][decompile]")
+{
+    checkRoundTrip("t = {}\nu = {1, 2, \"three\"}\nv = {f(1), 2}\nlocal w = {a, b, c}\n");
+    checkRoundTrip("x = t[1] + t.name + t[\"a b\"] + t[k]\ny = t.a.b\n");
+    std::string forty = "t = {";
+    for (int i = 1; i <= 40; ++i) {
+        forty += (i > 1 ? ", " : "") + std::to_string(i);
+    }
+    checkRoundTrip(forty + "}\n");
+}
+
+TEST_CASE("round trip: return", "[script][decompile]")
+{
+    checkRoundTrip("return\n");
+    checkRoundTrip("A()\nreturn 1, 2\n");
+    checkRoundTrip("return a, b, \"c\"\n");
+}
+
+TEST_CASE("round trip: comparisons and logic as values", "[script][decompile]")
+{
+    checkRoundTrip("x = a == b\ny = a < 5\nz = a ~= nil\nw = a >= b\n");
+    checkRoundTrip("x = a or b\ny = a and b or c\nz = f(a and b)\nw = (a or b) and c\n");
+    checkRoundTrip("x = a and b == c\ny = a == b and c\nz = not a or b\n");
+    checkRoundTrip("local x, y = 1, 2\nx = x or y\nlocal z = x and y\ny = (x == z)\n");
+    checkRoundTrip("if (a >= 0.96 and b) == false then X() end\nif (a or b) == c then Y() end\n");
+    checkRoundTrip("SetGlobalInt(\"C\", (math.random(1, 2)))\nt = {1, (f())}\nreturn (g())\n");
+    checkRoundTrip("SetGlobalInt(\"C\", math.random(1, 2))\nu = {f(2), 1}\nv = f(g(), h())\n");
+}
+
+TEST_CASE("round trip: if, elseif and else", "[script][decompile]")
+{
+    checkRoundTrip("if a then\n  X()\nend\n", "if a then\n    X()\nend\n");
+    checkRoundTrip("if a == 1 then X() else Y() end\n");
+    checkRoundTrip("if a then\n  X()\nelseif b then\n  Y()\nelse\n  Z()\nend\n",
+                   "if a then\n    X()\nelseif b then\n    Y()\nelse\n    Z()\nend\n");
+    checkRoundTrip("if GetGlobalBool(\"EVILREDS_01_SPAWNED\") == false then\n"
+                   "SpawnCharacterSet(\"EVILREDS_01\", false);\n"
+                   "SetGlobalBool(\"EVILREDS_01_SPAWNED\", true)\n"
+                   "end\n");
+    checkRoundTrip("if a then if b then X() end end\n");
+    checkRoundTrip("if a then X() end\nif b then Y() end\n");
+    checkRoundTrip("if not a then X() end\nif a ~= b then Y() end\nif not (a < b) then Z() end\n");
+    checkRoundTrip("if a > b then X() end\nif a >= 5 then Y() end\nif 5 < a then Z() end\n");
+    checkRoundTrip("if a then\nelse\n  Y()\nend\n");
+}
+
+TEST_CASE("round trip: and, or and not in conditions", "[script][decompile]")
+{
+    checkRoundTrip("if a and b then X() end\n");
+    checkRoundTrip("if a or b then X() end\n");
+    checkRoundTrip("if (a or b) and c then X() end\n");
+    checkRoundTrip("if a and b or c then X() end\n");
+    checkRoundTrip("if a or (b and c) then X() end\n");
+    checkRoundTrip("if a or b or c then X() end\nif a and b and c then Y() end\n");
+    checkRoundTrip("if not (a and b) then X() end\n");
+    checkRoundTrip("if a == 1 and b ~= 2 or c < 3 then X() end\n");
+    checkRoundTrip("if f(a) and g(b) then X() else Y() end\n");
+}
+
+TEST_CASE("round trip: shapes the compiler gives nested conditions", "[script][decompile]")
+{
+    // The farthest jump out of a condition marks the outermost and/or.
+    checkRoundTrip("if (a == 1 and b) or c == 1 then X() end\n");
+    checkRoundTrip("if ((a == 1 and b) or c == 1) and not d then X() end\n");
+    checkRoundTrip("if ((a or b) and c) or d then X() end\nif a and (b or c) and d then Y() end\n");
+    checkRoundTrip("x = ((a and b) or c) and d\ny = (a or b) and (c or d)\n");
+    // Nested ifs on their own lines compile like one `and`; the lines tell.
+    checkRoundTrip("if a ~= 1 then\n    if b > 0.85 and c == false then\n        X()\n    end\nend\n",
+                   "if a ~= 1 then\n    if b > 0.85 and c == false then\n        X()\n    end\nend\n");
+    // An empty else part, and a jump over dead code.
+    checkRoundTrip("if a == true then\n    X()\n    Y()\n    else\nend\nZ()\n");
+    checkRoundTrip("A()\nif false then\n    B()\nend\nC()\n");
+    checkRoundTrip("if true then A() else B() end\n");
+}
+
+TEST_CASE("round trip: jumps threaded through the jump behind a statement", "[script][decompile]")
+{
+    // The false jumps of an if that a while follows land on the condition
+    // of the while; the jumps out of an inner if land where the outer one
+    // continues.
+    checkRoundTrip("if a then X() end\nwhile b do Y() end\n");
+    checkRoundTrip("if a then\n    if b then X() else Y() end\nelse\n    Z()\nend\n");
+    checkRoundTrip("while a do\n    if b then X() end\nend\nwhile c do Y() end\n");
+    checkRoundTrip("for i = 1, 3 do\n    if i == 2 then X() end\n    if i == 3 then break end\nend\n");
+    checkRoundTrip("if a then\n    if b then\n        X()\n    end\nelseif c then\n    Y()\nend\nif d then Z() end\n");
+    // The jump out of a then part carries the line of the inner `end`.
+    checkRoundTrip(
+        "if a then\n    if b then\n        X()\n    elseif c then\n        Y()\n    end\nelse\n    Z()\nend\n");
+}
+
+TEST_CASE("round trip: loops", "[script][decompile]")
+{
+    checkRoundTrip("while a do\n  X()\nend\n", "while a do\n    X()\nend\n");
+    checkRoundTrip("while a and b do X() end\nwhile true do Y() end\n");
+    checkRoundTrip("repeat X() until a\nrepeat Y() until a == b\n");
+    checkRoundTrip("for i = 1, 10 do X(i) end\nfor j = 10, 1, -1 do Y(j) end\nfor k = a, b, c do Z(k) end\n");
+    checkRoundTrip("for i = 1, 3 do\n  for j = 1, 3 do\n    X(i, j)\n  end\nend\n");
+    checkRoundTrip("while a do if b then break end X() end\n");
+    checkRoundTrip("for i = 1, 3 do if i == 2 then break end end\n");
+    checkRoundTrip("local n = 0\nwhile n < 3 do n = n + 1 end\n");
+}
+
+TEST_CASE("the decompiler refuses what the game never compiled", "[script][decompile]")
+{
+    Result<Bytes> closure = oracle::compileLua50("f = function() end\n");
+    REQUIRE(closure.ok());
+    Result<script::LuaChunk> chunk = script::parseChunk(*closure);
+    REQUIRE(chunk.ok());
+    Result<std::string> text = script::decompile(*chunk);
+    REQUIRE_FALSE(text.ok());
+    CHECK(text.error().message.find("CLOSURE not used by the game") != std::string::npos);
+
+    Result<Bytes> table = oracle::compileLua50("t.x = 1\n");
+    REQUIRE(table.ok());
+    chunk = script::parseChunk(*table);
+    REQUIRE(chunk.ok());
+    text = script::decompile(*chunk);
+    REQUIRE_FALSE(text.ok());
+    CHECK(text.error().message.find("SETTABLE not used by the game") != std::string::npos);
 }

@@ -5,5 +5,6 @@ th_add_library(th_script
     SOURCES
         src/lua50.cpp
         src/disassemble.cpp
+        src/decompile.cpp
     PUBLIC_DEPS th::container
 )

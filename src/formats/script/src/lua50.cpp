@@ -158,7 +158,9 @@ private:
         return value;
     }
 
-    /// size_t byte count including the trailing NUL; 0 means no string at all.
+    /// size_t byte count including one trailing NUL; 0 means no string at
+    /// all. Only that one NUL is dropped: a string may end in NUL bytes of
+    /// its own (one hand patched chunk of the game does).
     std::string readString()
     {
         const u32 size = m_reader.u32v();
@@ -167,7 +169,7 @@ private:
         }
         ByteSpan raw = m_reader.bytes(size);
         size_t n = raw.size();
-        while (n > 0 && raw[n - 1] == 0) {
+        if (n > 0 && raw[n - 1] == 0) {
             --n;
         }
         return std::string(reinterpret_cast<const char*>(raw.data()), n);

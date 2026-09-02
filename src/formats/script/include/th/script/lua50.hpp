@@ -187,4 +187,12 @@ struct Instruction
 [[nodiscard]] std::string disassemble(const LuaChunk& chunk);
 [[nodiscard]] std::string disassemble(const LuaFunction& function);
 
+/// The source the byte code came from, rebuilt so that the compiler of the
+/// game gives the same bytes back: every statement sits on the line the line
+/// info records, and the constants are met in the order of the constant
+/// table. Opcodes the scripts of the game never use are refused with an
+/// error rather than guessed at.
+[[nodiscard]] Result<std::string> decompile(const LuaChunk& chunk);
+[[nodiscard]] Result<std::string> decompile(const LuaFunction& function);
+
 } // namespace th::script
