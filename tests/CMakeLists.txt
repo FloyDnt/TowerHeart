@@ -35,7 +35,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/cli/src/map_report.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image th::audio Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src ${CMAKE_SOURCE_DIR}/src/cli/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the
