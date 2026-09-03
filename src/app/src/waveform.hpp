@@ -1,0 +1,104 @@
+#pragma once
+
+#include <th/audio/audio.hpp>
+#include <th/core/types.hpp>
+
+#include <optional>
+#include <vector>
+
+namespace th::app {
+
+/// One column of the drawn waveform: the extremes of the frames it covers.
+/// A column is one pixel wide, so the pair is all that survives of them.
+struct WaveformColumn
+{
+    i16 low = 0;
+    i16 high = 0;
+};
+
+/// Peaks of a clip reduced to a fixed number of columns, one row per channel.
+/// Rows are stored one after another, so a row is a contiguous span.
+struct Waveform
+{
+    u16 channels = 0;
+    u32 columns = 0;
+    std::vector<WaveformColumn> peaks; // channels * columns, channel by channel
+
+    [[nodiscard]] bool empty() const { return peaks.empty(); }
+    /// First column of that channel, or null when the channel is out of range.
+    [[nodiscard]] const WaveformColumn* row(u16 channel) const
+    {
+        return channel < channels ? peaks.data() + static_cast<size_t>(channel) * columns : nullptr;
+    }
+};
+
+/// Reduces the clip to `columns` columns per channel. Column c covers the
+/// frames from c * frames / columns to (c + 1) * frames / columns; when there
+/// are more columns than frames that range is empty and the column repeats the
+/// one frame it starts on, so a short clip stretches instead of leaving gaps.
+[[nodiscard]] Waveform reduceWaveform(const audio::AudioClip& clip, u32 columns);
+
+/// Half open range of frames a player walks.
+struct FrameRange
+{
+    u64 begin = 0;
+    u64 end = 0; // one past the last frame played
+
+    [[nodiscard]] u64 length() const { return end > begin ? end - begin : 0; }
+};
+
+/// What the loop switch turns the clip into. Looping over a clip with sampler
+/// loop points walks those alone; the sampler chunk names the last frame that
+/// is played, hence the one added here. Without loop points, or with the
+/// switch off, the range is the whole clip.
+[[nodiscard]] FrameRange playRange(const audio::AudioClip& clip, bool looping);
+
+/// The same for a clip that is not there: an empty range.
+[[nodiscard]] FrameRange playRange(u64 frameCount, const std::optional<audio::AudioLoop>& loop, bool looping);
+
+/// Frame a position in seconds lands on, clamped to the clip.
+[[nodiscard]] u64 frameOfSeconds(double seconds, u32 sampleRate, u64 frameCount);
+[[nodiscard]] double secondsOfFrame(u64 frame, u32 sampleRate);
+
+/// First frame of a column of a `columns` wide waveform, and the column a
+/// frame is drawn in. The two are the inverse of each other on the frames a
+/// column starts on, which is what a click on the waveform needs.
+[[nodiscard]] u64 frameOfColumn(u32 column, u32 columns, u64 frameCount);
+[[nodiscard]] u32 columnOfFrame(u64 frame, u32 columns, u64 frameCount);
+
+/// Walks a clip for the audio device: hands out interleaved frames and keeps
+/// the position, wrapping at the end of the range while the loop switch is on.
+/// Kept free of the device so the boundaries are decided in one place the
+/// tests can drive.
+class SoundReader
+{
+public:
+    SoundReader() = default;
+    SoundReader(const audio::AudioClip* clip, bool looping);
+
+    /// Copies at most `frames` frames into `out` (channels samples each) and
+    /// moves the position. Returns how many frames were written; zero means
+    /// the clip is over and nothing loops it back.
+    [[nodiscard]] u64 read(i16* out, u64 frames);
+
+    [[nodiscard]] u64 position() const { return m_position; }
+    /// Moves the position; a frame outside the range is clamped into it.
+    void seek(u64 frame);
+
+    [[nodiscard]] bool looping() const { return m_looping; }
+    /// Switches looping. The position is kept where it is, so turning the
+    /// switch on in the middle of a clip with loop points still plays on.
+    void setLooping(bool looping);
+
+    [[nodiscard]] const FrameRange& range() const { return m_range; }
+    /// True once the position walked past the range with looping off.
+    [[nodiscard]] bool finished() const;
+
+private:
+    const audio::AudioClip* m_clip = nullptr;
+    FrameRange m_range;
+    bool m_looping = false;
+    u64 m_position = 0;
+};
+
+} // namespace th::app

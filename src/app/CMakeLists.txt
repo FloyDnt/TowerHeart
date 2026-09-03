@@ -4,6 +4,16 @@ set(CMAKE_AUTOUIC ON)
 
 qt_standard_project_setup()
 
+# the sound player writes to a QAudioSink; without the multimedia module the
+# stub output is built instead and playback reports that it is not in the binary
+find_package(Qt6 COMPONENTS Multimedia QUIET)
+if(Qt6Multimedia_FOUND)
+    set(TH_SOUND_OUTPUT src/sound_output.cpp)
+else()
+    set(TH_SOUND_OUTPUT src/sound_output_absent.cpp)
+    message(STATUS "TowerHeart: sound playback skipped (Qt Multimedia not found)")
+endif()
+
 th_add_executable(th_app
     FOLDER "Apps"
     OUTPUT_NAME TowerHeart
@@ -28,6 +38,16 @@ th_add_executable(th_app
         src/texture_view.cpp
         src/texture_document.hpp
         src/texture_document.cpp
+        src/waveform.hpp
+        src/waveform.cpp
+        src/waveform_view.hpp
+        src/waveform_view.cpp
+        src/sound_output.hpp
+        ${TH_SOUND_OUTPUT}
+        src/sound_player.hpp
+        src/sound_player.cpp
+        src/sound_document.hpp
+        src/sound_document.cpp
         src/thumbnail_provider.hpp
         src/thumbnail_provider.cpp
         src/theme.hpp
@@ -47,8 +67,12 @@ th_add_executable(th_app
         panels/timeline_panel.hpp
         panels/timeline_panel.cpp
         resources/app.qrc
-    DEPS th::project th::render th::map th::image Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::render th::map th::image th::audio Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
+
+if(Qt6Multimedia_FOUND)
+    target_link_libraries(th_app PRIVATE Qt6::Multimedia)
+endif()
 
 target_include_directories(th_app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 

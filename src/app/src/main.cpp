@@ -59,9 +59,11 @@ int main(int argc, char** argv)
     // preset once the model of --open finishes loading, --map-show
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
     // once a map is open, families by their labels plus helpers, spawns and
-    // cameras, and --map-env "<name part>" picks the environment variant of
-    // the map by preset name (all of them stand in for the addressed keyboard
-    // and mouse input the GUI automation rules keep off the owner's desktop)
+    // cameras, --map-env "<name part>" picks the environment variant of the map
+    // by preset name, and --sound "play,loop=off,volume=40,seek=1.5" moves the
+    // transport of the sound document (all of them stand in for the addressed
+    // keyboard and mouse input the GUI automation rules keep off the owner's
+    // desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
@@ -70,6 +72,7 @@ int main(int argc, char** argv)
     QString cameraView;
     QString mapShow;
     QString mapEnvironment;
+    QString soundPlayback;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -88,6 +91,8 @@ int main(int argc, char** argv)
             mapShow = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--map-env")) {
             mapEnvironment = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--sound")) {
+            soundPlayback = arguments.at(i + 1);
         }
     }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
@@ -109,6 +114,9 @@ int main(int argc, char** argv)
             }
             if (!mapEnvironment.isEmpty()) {
                 mainWindow->applyMapEnvironment(mapEnvironment);
+            }
+            if (!soundPlayback.isEmpty()) {
+                mainWindow->applySound(soundPlayback);
             }
             if (!openKey.isEmpty()) {
                 if (!playName.isEmpty()) {

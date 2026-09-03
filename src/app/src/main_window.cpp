@@ -8,9 +8,11 @@
 #include "panels/jobs_panel.hpp"
 #include "panels/map_panel.hpp"
 #include "panels/timeline_panel.hpp"
+#include "sound_document.hpp"
 #include "texture_document.hpp"
 #include "viewport_widget.hpp"
 
+#include <th/audio/audio.hpp>
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
@@ -57,8 +59,10 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_centre = new QStackedWidget;
     m_viewport = new ViewportWidget(m_context);
     m_texture = new TextureDocument(m_context);
+    m_sound = new SoundDocument(m_context);
     m_centre->addWidget(m_viewport);
     m_centre->addWidget(m_texture);
+    m_centre->addWidget(m_sound);
     setCentralWidget(m_centre);
 
     buildMenus();
@@ -202,6 +206,32 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         m_status->setText(message);
         log::error("texture", "{}", message.toStdString());
     });
+    connect(&m_context, &AppContext::soundOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_sound);
+        const std::shared_ptr<const AppContext::OpenSound>& open = m_context.sound();
+        if (!open) {
+            return;
+        }
+        const audio::AudioClip& clip = open->clip;
+        QString line = QStringLiteral("%1 - %2, %3 Hz, %4, %5 frames, %6 s")
+                           .arg(name)
+                           .arg(QString::fromLatin1(audio::codecName(clip.codec)))
+                           .arg(clip.sampleRate)
+                           .arg(clip.channels == 1 ? QStringLiteral("mono") : QStringLiteral("stereo"))
+                           .arg(QString::fromStdString(str::groupDigits(clip.frameCount())))
+                           .arg(clip.durationSeconds(), 0, 'f', 2);
+        if (clip.loop) {
+            line += QStringLiteral(", loop %1 .. %2").arg(clip.loop->start).arg(clip.loop->end);
+        }
+        m_status->setText(line);
+    });
+    connect(&m_context, &AppContext::soundClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::soundFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("sound", "{}", message.toStdString());
+    });
+    connect(m_sound, &SoundDocument::message, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 8000); });
     connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
             [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
     connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
@@ -258,6 +288,11 @@ void MainWindow::applyOverlays(const QString& names)
 void MainWindow::applyTextureView(const QString& settings)
 {
     m_texture->applyView(settings);
+}
+
+void MainWindow::applySound(const QString& settings)
+{
+    m_sound->applyPlayback(settings);
 }
 
 void MainWindow::applyCameraView(const QString& name)

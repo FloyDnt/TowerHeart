@@ -3,6 +3,7 @@
 #include "job_registry.hpp"
 #include "material_view.hpp"
 
+#include <th/audio/audio.hpp>
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/image/image.hpp>
@@ -143,6 +144,32 @@ public:
     [[nodiscard]] const std::shared_ptr<const OpenTexture>& texture() const { return m_texture; }
     [[nodiscard]] const std::optional<AssetRef>& textureRef() const { return m_textureRef; }
 
+    /// The decoded clip the sound document holds, plus what the record around
+    /// it says. The record fields stay empty for a loose file, which carries
+    /// nothing but the audio.
+    struct OpenSound
+    {
+        audio::AudioClip clip;
+        std::string sourceName; // field 100, the file the sound was imported from
+        std::optional<i32> format;
+        std::optional<i32> extra;
+        audio::Container container = audio::Container::Unknown;
+        std::string recordClass; // "(0,0,161,0)"; empty for a loose file
+        u64 byteSize = 0;        // the stored audio file, before decoding
+    };
+
+    /// Decodes the sound into PCM on the worker pool (a row in Jobs) and
+    /// publishes it with soundOpened(). A record of a pack and a loose
+    /// .mp3 / .wav both land here; the longest clip of the installation runs
+    /// 189 seconds, which is why the UI thread never does this.
+    void openSound(const AssetRef& ref);
+    void closeSound();
+
+    /// The open sound, or null. Shared: the player reads its samples on the
+    /// audio thread while the next one is already being decoded.
+    [[nodiscard]] const std::shared_ptr<const OpenSound>& sound() const { return m_sound; }
+    [[nodiscard]] const std::optional<AssetRef>& soundRef() const { return m_soundRef; }
+
     /// The open model, or null. Shared: the panels read its parts, the
     /// viewport keeps the items it uploaded from them.
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& modelScene() const { return m_modelScene; }
@@ -236,6 +263,10 @@ signals:
     void textureClosed();
     void textureFailed(const QString& message);
 
+    void soundOpened(const QString& name);
+    void soundClosed();
+    void soundFailed(const QString& message);
+
     void mapOpened(const QString& name);
     void mapClosed();
     void mapFailed(const QString& message);
@@ -289,6 +320,13 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the sound job, read on the UI thread the same way.
+    struct SoundSlot
+    {
+        std::shared_ptr<OpenSound> sound;
+        AssetRef ref;
+    };
+
     /// Result slot of the material job, and of the second job that decodes the
     /// pictures its slots name. They are two jobs because a class 36 material
     /// names five maps of up to 1024 squared: the rows are worth showing
@@ -319,6 +357,7 @@ private:
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
     void adoptModel(quint64 id);
     void adoptTexture(quint64 id);
+    void adoptSound(quint64 id);
     void adoptMap(quint64 id);
 
     /// Points the Material section at whatever the UI selected: a material
@@ -386,6 +425,10 @@ private:
     std::optional<AssetRef> m_textureRef;
     std::shared_ptr<TextureSlot> m_textureSlot;
     u64 m_textureJob = 0;
+    std::shared_ptr<const OpenSound> m_sound;
+    std::optional<AssetRef> m_soundRef;
+    std::shared_ptr<SoundSlot> m_soundSlot;
+    u64 m_soundJob = 0;
     std::shared_ptr<MatchSlot> m_matchSlot;
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;
