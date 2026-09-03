@@ -27,6 +27,7 @@ add_executable(th_tests
     unit/map_report_tests.cpp
     unit/lua50_tests.cpp
     unit/lua_decompile_tests.cpp
+    unit/localization_tests.cpp
     unit/golden_tests.cpp
     unit/pipeline_tests.cpp
     unit/log_tests.cpp
