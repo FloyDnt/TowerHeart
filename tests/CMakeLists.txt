@@ -30,11 +30,13 @@ add_executable(th_tests
     unit/texture_frame_tests.cpp
     unit/waveform_tests.cpp
     unit/material_view_tests.cpp
+    unit/dialogue_tests.cpp
     # free of Qt on purpose, so they are tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/waveform.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/dialogue_index.cpp
     ${CMAKE_SOURCE_DIR}/src/cli/src/map_report.cpp
 )
 target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image th::audio Catch2::Catch2WithMain)

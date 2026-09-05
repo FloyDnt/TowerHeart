@@ -16,6 +16,7 @@ class AppContext;
 class ViewportWidget;
 class ContentTree;
 class AssetBrowser;
+class DialogueBrowser;
 class Inspector;
 class ConsolePanel;
 class JobsPanel;
@@ -94,6 +95,7 @@ private:
     SoundDocument* m_sound = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
+    DialogueBrowser* m_dialogue = nullptr;
     Inspector* m_inspector = nullptr;
     ConsolePanel* m_console = nullptr;
     JobsPanel* m_jobs = nullptr;

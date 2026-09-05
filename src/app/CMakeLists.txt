@@ -42,6 +42,8 @@ th_add_executable(th_app
         src/waveform.cpp
         src/waveform_view.hpp
         src/waveform_view.cpp
+        src/dialogue_index.hpp
+        src/dialogue_index.cpp
         src/sound_output.hpp
         ${TH_SOUND_OUTPUT}
         src/sound_player.hpp
@@ -66,6 +68,8 @@ th_add_executable(th_app
         panels/map_panel.cpp
         panels/timeline_panel.hpp
         panels/timeline_panel.cpp
+        panels/dialogue_browser.hpp
+        panels/dialogue_browser.cpp
         resources/app.qrc
     DEPS th::project th::render th::map th::image th::audio Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )

@@ -4,6 +4,7 @@
 #include "panels/asset_browser.hpp"
 #include "panels/console_panel.hpp"
 #include "panels/content_tree.hpp"
+#include "panels/dialogue_browser.hpp"
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
 #include "panels/map_panel.hpp"
@@ -574,11 +575,14 @@ void MainWindow::buildDocks()
     m_jobs = new JobsPanel(m_context);
     m_map = new MapPanel(m_context);
     m_timeline = new TimelinePanel(m_context);
+    m_dialogue = new DialogueBrowser(m_context);
 
     QDockWidget* content =
         makeDock(QStringLiteral("Content"), QStringLiteral("dockContent"), m_contentTree, Qt::LeftDockWidgetArea);
     QDockWidget* assets =
         makeDock(QStringLiteral("Assets"), QStringLiteral("dockAssets"), m_assetBrowser, Qt::BottomDockWidgetArea);
+    QDockWidget* dialogue =
+        makeDock(QStringLiteral("Dialogue"), QStringLiteral("dockDialogue"), m_dialogue, Qt::BottomDockWidgetArea);
     QDockWidget* console =
         makeDock(QStringLiteral("Console"), QStringLiteral("dockConsole"), m_console, Qt::BottomDockWidgetArea);
     QDockWidget* inspector =
@@ -587,6 +591,7 @@ void MainWindow::buildDocks()
     QDockWidget* timeline =
         makeDock(QStringLiteral("Timeline"), QStringLiteral("dockTimeline"), m_timeline, Qt::RightDockWidgetArea);
     QDockWidget* mapDock = makeDock(QStringLiteral("Map"), QStringLiteral("dockMap"), m_map, Qt::RightDockWidgetArea);
+    tabifyDockWidget(assets, dialogue);
     tabifyDockWidget(assets, console);
     assets->raise();
     splitDockWidget(content, jobs, Qt::Vertical);
