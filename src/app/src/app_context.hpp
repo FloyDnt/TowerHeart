@@ -15,6 +15,8 @@
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/playback.hpp>
+#include <th/text/localisation.hpp>
+#include <th/text/quests.hpp>
 
 #include <QObject>
 
@@ -138,6 +140,27 @@ public:
     void openTexture(const AssetRef& ref);
     void closeTexture();
 
+    /// The text side of the installation: every string table and the quest
+    /// records. Both text documents read the same copy, which is why it is
+    /// loaded once and not per document.
+    struct TextData
+    {
+        text::LocalizationIndex strings;
+        std::vector<quest::Quest> quests;
+    };
+
+    /// Reads the string tables and the quests on the worker pool (a row in
+    /// Jobs) and publishes them with textOpened(). Reading them means opening
+    /// every pack of the installation, so a second call while one is loaded or
+    /// on its way does nothing.
+    void openText();
+    void closeText();
+
+    /// The tables and quests, or null while they are not read yet.
+    [[nodiscard]] const std::shared_ptr<const TextData>& textData() const { return m_text; }
+    /// A read is under way and textOpened() is still to come.
+    [[nodiscard]] bool textLoading() const { return m_textJob != 0; }
+
     /// The open picture, or null. Shared: the document reads it while the
     /// next one is already being read on a worker.
     [[nodiscard]] const std::shared_ptr<const OpenTexture>& texture() const { return m_texture; }
@@ -236,6 +259,11 @@ signals:
     void textureClosed();
     void textureFailed(const QString& message);
 
+    /// The string tables and the quests are read and text() holds them.
+    void textOpened();
+    void textClosed();
+    void textFailed(const QString& message);
+
     void mapOpened(const QString& name);
     void mapClosed();
     void mapFailed(const QString& message);
@@ -282,6 +310,12 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the text job, read on the UI thread the same way.
+    struct TextSlot
+    {
+        std::shared_ptr<TextData> text;
+    };
+
     /// Result slot of the texture job, read on the UI thread the same way.
     struct TextureSlot
     {
@@ -320,6 +354,7 @@ private:
     void adoptModel(quint64 id);
     void adoptTexture(quint64 id);
     void adoptMap(quint64 id);
+    void adoptText(quint64 id);
 
     /// Points the Material section at whatever the UI selected: a material
     /// asset picked in the browser wins, otherwise the material of the
@@ -382,6 +417,9 @@ private:
     u64 m_mapJob = 0;
     /// Pick id of the selected entity of the open map, 0 for none.
     u32 m_mapPick = 0;
+    std::shared_ptr<const TextData> m_text;
+    std::shared_ptr<TextSlot> m_textSlot;
+    u64 m_textJob = 0;
     std::shared_ptr<const OpenTexture> m_texture;
     std::optional<AssetRef> m_textureRef;
     std::shared_ptr<TextureSlot> m_textureSlot;

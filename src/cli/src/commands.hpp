@@ -33,6 +33,8 @@ int runExtract(const Args& args); // extract <pack> <chunk> [<out>] | extract <p
 int runModel(const Args& args);   // model <pack> <chunk> [--root <gameRoot>] [--json]
 int runTexture(const Args& args); // texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]
 int runScript(const Args& args);  // script <file> [<name|chunk|index>] [--json]
+int runText(const Args& args);    // text <gameRoot> [--table tag] [--key k] [--search t] [--lang l] [--json]
+int runQuests(const Args& args);  // quests <gameRoot> [--lang language] [--json]
 int runHelp(const Args& args);
 
 } // namespace th::cli

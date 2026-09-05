@@ -60,7 +60,10 @@ int main(int argc, char** argv)
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
     // once a map is open, families by their labels plus helpers, spawns and
     // cameras, and --map-env "<name part>" picks the environment variant of
-    // the map by preset name (all of them stand in for the addressed keyboard
+    // the map by preset name, --document localization|quests opens a document
+    // of the text of the game the way its View menu entry does and searches it
+    // for the text behind a colon (all of them stand in for the addressed
+    // keyboard
     // and mouse input the GUI automation rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
@@ -70,6 +73,7 @@ int main(int argc, char** argv)
     QString cameraView;
     QString mapShow;
     QString mapEnvironment;
+    QString document;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -88,6 +92,8 @@ int main(int argc, char** argv)
             mapShow = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--map-env")) {
             mapEnvironment = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--document")) {
+            document = arguments.at(i + 1);
         }
     }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
@@ -109,6 +115,9 @@ int main(int argc, char** argv)
             }
             if (!mapEnvironment.isEmpty()) {
                 mainWindow->applyMapEnvironment(mapEnvironment);
+            }
+            if (!document.isEmpty()) {
+                mainWindow->showDocument(document);
             }
             if (!openKey.isEmpty()) {
                 if (!playName.isEmpty()) {

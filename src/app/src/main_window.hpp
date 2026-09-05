@@ -22,13 +22,17 @@ class JobsPanel;
 class MapPanel;
 class TimelinePanel;
 class TextureDocument;
+class LocalizationDocument;
+class QuestDocument;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
 /// bar and status bar. The centre holds the viewport and the texture document
 /// and shows whichever kind was opened last; a model and a map are both
 /// documents of the viewport, which keeps the application on one OpenGL
-/// context (see ViewportWidget).
+/// context (see ViewportWidget). The text of the game has two documents of its
+/// own, opened from the View menu rather than by picking an asset: the string
+/// tables and the quests are of the installation, not of one record.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -48,6 +52,13 @@ public:
     /// Hands the texture document the view settings of the --texture switch;
     /// see TextureDocument::applyView().
     void applyTextureView(const QString& settings);
+
+    /// Brings one of the documents of the text of the game to the centre and
+    /// starts its read: "localization" or "quests", as the --document switch
+    /// spells them and as the View menu opens them. Text behind a colon
+    /// ("quests:tower") goes into the search box of that document. An unknown
+    /// name is reported and nothing changes.
+    void showDocument(const QString& name);
 
     /// Hands the Map panel the switches of the --map-show list; see
     /// MapPanel::applyShow(). Held back until a map is open, because the group
@@ -86,6 +97,8 @@ private:
     QStackedWidget* m_centre = nullptr;
     ViewportWidget* m_viewport = nullptr;
     TextureDocument* m_texture = nullptr;
+    LocalizationDocument* m_localization = nullptr;
+    QuestDocument* m_quests = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
     Inspector* m_inspector = nullptr;

@@ -20,6 +20,8 @@
 #include <th/project/installation_packs.hpp>
 #include <th/project/pack_cache.hpp>
 #include <th/script/lua50.hpp>
+#include <th/text/localisation.hpp>
+#include <th/text/quests.hpp>
 #include <th/video/video.hpp>
 
 #include <algorithm>
@@ -70,8 +72,17 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",  "list",
                                         "entities", "unknown", "expansion", "source"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log",   "offset", "end",  "depth", "children", "kind", "search",
-                                         "cache", "all",    "root", "face",  "mip",      "csv"};
+constexpr const char* kValueOptions[] = {"log", "offset", "end",  "depth", "children", "kind",  "search", "cache",
+                                         "all", "root",   "face", "mip",   "csv",      "table", "key",    "lang"};
+
+/// `text` widened to `width` with spaces, for a column of a listing.
+std::string pad(std::string text, size_t width)
+{
+    if (text.size() < width) {
+        text.append(width - text.size(), ' ');
+    }
+    return text;
+}
 
 /// Chunk name turned into a filesystem-safe file name: reserved Windows path
 /// characters replaced with '_'.
@@ -186,6 +197,9 @@ Args parseArgs(int argc, char** argv)
         "face", "texture: cube map face to read", cxxopts::value<std::string>())("mip", "texture: mip level to read",
                                                                                  cxxopts::value<std::string>())(
         "csv", "map: write entities as CSV to this file (needs --root)", cxxopts::value<std::string>())(
+        "table", "text: rows of the string table with this tag", cxxopts::value<std::string>())(
+        "key", "text: the row named by TAG@SCENE ID@TEXT ID",
+        cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
@@ -245,6 +259,11 @@ int runHelp(const Args&)
     line("                                                from the byte code instead. <name> is a script name or");
     line("                                                its number on a map, a record chunk or name in a pack,");
     line("                                                and may be left out for a file that is one chunk");
+    line("  thcli text <game root> [--table <tag>]       string tables of the installation and their rows");
+    line("             [--key <key>] [--search <text>]    --key looks TAG@SCENE ID@TEXT ID up in every language,");
+    line("             [--lang <language>] [--json]       --search matches the text of the chosen language");
+    line("  thcli quests <game root> [--lang <language>] the 82 quest records with their strings resolved");
+    line("               [--json]");
     return 0;
 }
 
@@ -1276,6 +1295,284 @@ int runScript(const Args& args)
         out.set("file", file::toUtf8(path));
         out.set("scripts", std::move(scripts));
         printJson(out);
+    }
+    return 0;
+}
+
+namespace {
+
+/// Row of a table as one JSON object: where it stands and every language.
+json::Value stringRowJson(const text::StringTable& table, const text::StringRow& row)
+{
+    json::Value item = json::Value::object();
+    item.set("key", table.tag + "@" + row.scene + "@" + row.id);
+    item.set("table", table.tag);
+    item.set("source", table.source);
+    item.set("scene", row.scene);
+    item.set("textId", row.id);
+    item.set("actor", row.actor);
+    for (size_t i = 0; i < text::kLanguageCount; ++i) {
+        const auto language = static_cast<text::Language>(i);
+        item.set(std::string(text::languageName(language)), row.in(language));
+    }
+    return item;
+}
+
+/// The language of --lang, or nothing when the switch is absent; `bad` is set
+/// when it names no language of the tables.
+std::optional<text::Language> languageOption(const Args& args, bool& bad)
+{
+    if (!args.has("lang")) {
+        return std::nullopt;
+    }
+    const std::optional<text::Language> language = text::languageFromName(args.get("lang"));
+    bad = !language.has_value();
+    return language;
+}
+
+bool matchesSearch(const std::string& needle, std::string_view text)
+{
+    return needle.empty() || str::toLower(text).find(needle) != std::string::npos;
+}
+
+/// The table a row was handed out of, for the source line of --key.
+const text::StringTable* tableOf(const text::LocalizationIndex& index, const text::StringRow* row)
+{
+    for (const text::StringTable& table : index.tables()) {
+        if (!table.lines.empty() && row >= table.lines.data() && row < table.lines.data() + table.lines.size()) {
+            return &table;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+int runText(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli text <game root> [--table <tag>] [--key <key>] [--search <text>]"
+                    " [--lang <language>] [--json]");
+    }
+    bool badLanguage = false;
+    const std::optional<text::Language> wanted = languageOption(args, badLanguage);
+    if (badLanguage) {
+        return fail("unknown language: " + args.get("lang") + " (ENGLISH, FRENCH, GERMAN, SPANISH, ITALIAN)");
+    }
+    const std::filesystem::path root = file::fromUtf8(args.positional[0]);
+    Result<text::LocalizationIndex> index = text::LocalizationIndex::build(root, wanted);
+    if (!index) {
+        return fail(index.error().message);
+    }
+    const text::Language language = index->language();
+    const std::string search = str::toLower(args.get("search"));
+    const bool asJson = args.has("json");
+
+    if (args.has("key")) {
+        const std::string key = args.get("key");
+        const text::StringRow* row = index->find(key);
+        const text::StringTable* owner = row ? tableOf(*index, row) : nullptr;
+        if (!row || !owner) {
+            return fail("no table carries the key " + key);
+        }
+        if (asJson) {
+            printJson(stringRowJson(*owner, *row));
+            return 0;
+        }
+        line("key        : {}", key);
+        line("table      : {}  ({})", owner->tag, owner->source);
+        line("row        : scene {}, text id {}{}", row->scene, row->id,
+             row->actor.empty() ? std::string() : ", actor " + row->actor);
+        for (size_t i = 0; i < text::kLanguageCount; ++i) {
+            const auto other = static_cast<text::Language>(i);
+            line("{}: {}", pad(std::string(text::languageName(other)), 11), row->in(other));
+        }
+        return 0;
+    }
+
+    if (args.has("table")) {
+        const std::vector<const text::StringTable*> tables = index->tablesOf(args.get("table"));
+        if (tables.empty()) {
+            return fail("no table carries the tag " + args.get("table"));
+        }
+        json::Value rows = json::Value::array();
+        for (const text::StringTable* table : tables) {
+            if (!asJson) {
+                line("{} - {}, {} rows on the sheet, {} with a key", table->tag, table->source,
+                     table->sheet.rows.size(), table->lines.size());
+            }
+            for (const text::StringRow& row : table->lines) {
+                if (!matchesSearch(search, row.in(language))) {
+                    continue;
+                }
+                if (asJson) {
+                    rows.push(stringRowJson(*table, row));
+                } else {
+                    line("  {} {} {}", pad(row.scene, 24), pad(row.id, 14), row.in(language));
+                }
+            }
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("language", text::languageName(language));
+            out.set("rows", std::move(rows));
+            printJson(out);
+        }
+        return 0;
+    }
+
+    if (!search.empty()) {
+        json::Value rows = json::Value::array();
+        size_t found = 0;
+        for (const text::StringTable& table : index->tables()) {
+            for (const text::StringRow& row : table.lines) {
+                if (!matchesSearch(search, row.in(language))) {
+                    continue;
+                }
+                ++found;
+                if (asJson) {
+                    rows.push(stringRowJson(table, row));
+                } else {
+                    line("{} {}", pad(table.tag + "@" + row.scene + "@" + row.id, 44), row.in(language));
+                }
+            }
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("language", text::languageName(language));
+            out.set("rows", std::move(rows));
+            printJson(out);
+        } else {
+            line("{} rows carry \"{}\" in {}", found, args.get("search"), text::languageName(language));
+        }
+        return 0;
+    }
+
+    size_t packTables = 0;
+    size_t lines = 0;
+    size_t empty = 0;
+    json::Value tables = json::Value::array();
+    for (const text::StringTable& table : index->tables()) {
+        packTables += table.item != 0 ? 1 : 0;
+        lines += table.lines.size();
+        empty += table.lines.empty() ? 1 : 0;
+        if (asJson) {
+            json::Value item = json::Value::object();
+            item.set("tag", table.tag);
+            item.set("source", table.source);
+            item.set("sheet", table.sheet.name);
+            item.set("rows", table.sheet.rows.size());
+            item.set("lines", table.lines.size());
+            tables.push(std::move(item));
+        }
+    }
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("root", file::toUtf8(root));
+        out.set("language", text::languageName(language));
+        out.set("tables", std::move(tables));
+        out.set("lines", lines);
+        printJson(out);
+        return 0;
+    }
+    line("installation : {}", file::toUtf8(root));
+    line("language     : {}", text::languageName(language));
+    line("tables       : {} ({} in the packs, {} encrypted), {} rows with a key", index->tables().size(), packTables,
+         index->tables().size() - packTables, str::groupDigits(lines));
+    for (const text::StringTable& table : index->tables()) {
+        if (table.lines.empty()) {
+            continue;
+        }
+        line("  {} {} {}", pad(table.tag, 26), pad(std::to_string(table.lines.size()), 6), table.source);
+    }
+    line("  and {} tables without a key (the empty templates of the packs and the credits)", empty);
+    return 0;
+}
+
+int runQuests(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli quests <game root> [--lang <language>] [--json]");
+    }
+    bool badLanguage = false;
+    const std::optional<text::Language> wanted = languageOption(args, badLanguage);
+    if (badLanguage) {
+        return fail("unknown language: " + args.get("lang") + " (ENGLISH, FRENCH, GERMAN, SPANISH, ITALIAN)");
+    }
+    const std::filesystem::path root = file::fromUtf8(args.positional[0]);
+    Result<std::vector<quest::Quest>> quests = quest::loadQuests(root / "Resources" / "System_Quests.spf");
+    if (!quests) {
+        return fail(quests.error().message);
+    }
+    Result<text::LocalizationIndex> index = text::LocalizationIndex::build(root, wanted);
+    if (!index) {
+        return fail(index.error().message);
+    }
+    const text::Language language = index->language();
+    const bool asJson = args.has("json");
+
+    json::Value items = json::Value::array();
+    for (const quest::Quest& item : *quests) {
+        if (asJson) {
+            json::Value entry = json::Value::object();
+            entry.set("id", item.id);
+            entry.set("name", item.name);
+            entry.set("description", index->text(item.descriptionKey));
+            entry.set("done", index->text(item.doneKey));
+            entry.set("doneEvil", index->text(item.doneEvilKey));
+            entry.set("descriptionKey", item.descriptionKey);
+            entry.set("doneKey", item.doneKey);
+            entry.set("doneEvilKey", item.doneEvilKey);
+            json::Value fields = json::Value::array();
+            for (const quest::Field& field : item.fields) {
+                json::Value value = json::Value::object();
+                value.set("id", field.id);
+                value.set("name", field.name);
+                if (field.kind == quest::ValueKind::Key || field.kind == quest::ValueKind::Text) {
+                    value.set("text", field.text);
+                } else {
+                    value.set("number", field.number);
+                }
+                value.set("bytes", field.data.size());
+                fields.push(std::move(value));
+            }
+            entry.set("fields", std::move(fields));
+            items.push(std::move(entry));
+            continue;
+        }
+        line("{} {} {}", pad(std::to_string(item.id), 4), pad(item.name, 24), index->text(item.descriptionKey));
+        if (!item.doneKey.empty()) {
+            line("     done      : {}", index->text(item.doneKey));
+        }
+        if (!item.doneEvilKey.empty()) {
+            line("     done evil : {}", index->text(item.doneEvilKey));
+        }
+        // the properties that carry a value; a field left at a single zero
+        // byte is a property the record does not set
+        std::string others;
+        for (const quest::Field& field : item.fields) {
+            const bool addressed = field.id == 1 || field.id == 2 || field.id == 43 || field.id == 44 || field.id == 52;
+            if (addressed || (field.kind == quest::ValueKind::Byte && field.number == 0)) {
+                continue;
+            }
+            const std::string name = field.name.empty() ? "field " + std::to_string(field.id) : field.name;
+            const std::string value = field.kind == quest::ValueKind::Script
+                                          ? std::to_string(field.number) + " bytes of byte code"
+                                          : std::to_string(field.number);
+            others += (others.empty() ? "" : ", ") + name + " " + value;
+        }
+        if (!others.empty()) {
+            line("     {}", others);
+        }
+    }
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("root", file::toUtf8(root));
+        out.set("language", text::languageName(language));
+        out.set("quests", std::move(items));
+        printJson(out);
+    } else {
+        line("{} quests, strings in {}", quests->size(), text::languageName(language));
     }
     return 0;
 }

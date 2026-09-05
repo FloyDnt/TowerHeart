@@ -28,6 +28,10 @@ th_add_executable(th_app
         src/texture_view.cpp
         src/texture_document.hpp
         src/texture_document.cpp
+        src/localization_document.hpp
+        src/localization_document.cpp
+        src/quest_document.hpp
+        src/quest_document.cpp
         src/thumbnail_provider.hpp
         src/thumbnail_provider.cpp
         src/theme.hpp
@@ -47,7 +51,7 @@ th_add_executable(th_app
         panels/timeline_panel.hpp
         panels/timeline_panel.cpp
         resources/app.qrc
-    DEPS th::project th::render th::map th::image Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::render th::map th::image th::text Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 target_include_directories(th_app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

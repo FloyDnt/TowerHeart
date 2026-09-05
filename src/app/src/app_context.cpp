@@ -162,6 +162,7 @@ void AppContext::closeProject()
     closeModel();
     closeMap();
     closeTexture();
+    closeText();
     cancelJob(m_catalogJob);
     m_catalogJob = 0;
     m_catalogSlot.reset();
@@ -188,6 +189,70 @@ void AppContext::closeProject()
         m_project.reset();
         emit projectClosed();
     }
+}
+
+void AppContext::openText()
+{
+    if (!m_project || m_text || m_textJob != 0) {
+        return; // read once per project
+    }
+    const std::filesystem::path root = m_project->gameRoot;
+    auto slot = std::make_shared<TextSlot>();
+    m_textSlot = slot;
+    m_textJob = runTracked(QStringLiteral("Reading the string tables"), [root, slot](const JobProgress& progress,
+                                                                                     const CancelToken& cancel) {
+        auto data = std::make_shared<TextData>();
+        Result<text::LocalizationIndex> strings = text::LocalizationIndex::build(
+            root, std::nullopt, [&progress, &cancel](float fraction, const std::string& what) {
+                if (!cancel.cancelled()) {
+                    progress(fraction * 0.95f, what);
+                }
+            });
+        if (cancel.cancelled()) {
+            return Status(Error(kCancelledMessage));
+        }
+        if (!strings) {
+            return Status(strings.error());
+        }
+        data->strings = std::move(*strings);
+        progress(0.97f, "reading the quests");
+        Result<std::vector<quest::Quest>> quests = quest::loadQuests(root / "Resources" / "System_Quests.spf");
+        if (!quests) {
+            return Status(quests.error());
+        }
+        data->quests = std::move(*quests);
+        slot->text = std::move(data);
+        progress(1.0f, "done");
+        return Status::success();
+    });
+}
+
+void AppContext::closeText()
+{
+    cancelJob(m_textJob);
+    m_textJob = 0;
+    m_textSlot.reset();
+    if (m_text) {
+        m_text.reset();
+        emit textClosed();
+    }
+}
+
+void AppContext::adoptText(quint64 id)
+{
+    m_textJob = 0;
+    const std::shared_ptr<TextSlot> slot = std::move(m_textSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->text) {
+        emit textFailed(info->message.empty() ? QStringLiteral("the string tables produced nothing")
+                                              : QString::fromStdString(info->message));
+        return;
+    }
+    m_text = slot->text;
+    emit textOpened();
 }
 
 void AppContext::openAsset(const AssetRef& ref)
@@ -910,6 +975,10 @@ void AppContext::onJobFinished(quint64 id)
     }
     if (id == m_mapJob) {
         adoptMap(id);
+        return;
+    }
+    if (id == m_textJob) {
+        adoptText(id);
         return;
     }
     if (id == m_matchJob) {

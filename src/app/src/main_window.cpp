@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 
 #include "app_context.hpp"
+#include "localization_document.hpp"
 #include "panels/asset_browser.hpp"
 #include "panels/console_panel.hpp"
 #include "panels/content_tree.hpp"
@@ -8,6 +9,7 @@
 #include "panels/jobs_panel.hpp"
 #include "panels/map_panel.hpp"
 #include "panels/timeline_panel.hpp"
+#include "quest_document.hpp"
 #include "texture_document.hpp"
 #include "viewport_widget.hpp"
 
@@ -57,8 +59,12 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_centre = new QStackedWidget;
     m_viewport = new ViewportWidget(m_context);
     m_texture = new TextureDocument(m_context);
+    m_localization = new LocalizationDocument(m_context);
+    m_quests = new QuestDocument(m_context);
     m_centre->addWidget(m_viewport);
     m_centre->addWidget(m_texture);
+    m_centre->addWidget(m_localization);
+    m_centre->addWidget(m_quests);
     setCentralWidget(m_centre);
 
     buildMenus();
@@ -258,6 +264,25 @@ void MainWindow::applyOverlays(const QString& names)
 void MainWindow::applyTextureView(const QString& settings)
 {
     m_texture->applyView(settings);
+}
+
+void MainWindow::showDocument(const QString& name)
+{
+    // "localization:gold" opens the document and searches for "gold"
+    const qsizetype colon = name.indexOf(QLatin1Char(':'));
+    const QString wanted = (colon < 0 ? name : name.left(colon)).trimmed().toLower();
+    const QString search = colon < 0 ? QString() : name.mid(colon + 1);
+    if (wanted == QLatin1String("localization")) {
+        m_centre->setCurrentWidget(m_localization);
+        m_localization->open();
+        m_localization->setSearch(search);
+    } else if (wanted == QLatin1String("quests")) {
+        m_centre->setCurrentWidget(m_quests);
+        m_quests->open();
+        m_quests->setSearch(search);
+    } else {
+        log::warning("app", "unknown document: {}", name.toStdString());
+    }
 }
 
 void MainWindow::applyCameraView(const QString& name)
@@ -496,6 +521,14 @@ void MainWindow::buildMenus()
                                     static_cast<float>(chosen.blueF()), 1.0f));
         }
     });
+
+    view->addSection(QStringLiteral("Text"));
+    QAction* localization = view->addAction(QStringLiteral("Locali&zation"));
+    localization->setToolTip(QStringLiteral("Every string table of the installation, one column per language"));
+    connect(localization, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("localization")); });
+    QAction* quests = view->addAction(QStringLiteral("&Quests"));
+    quests->setToolTip(QStringLiteral("The quests of the campaign with the strings their keys name"));
+    connect(quests, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("quests")); });
 
     QMenu* window = menuBar()->addMenu(QStringLiteral("&Window"));
     QAction* reset = window->addAction(QStringLiteral("&Reset layout"));
