@@ -38,7 +38,9 @@ public:
     void suspend();
     void resume();
 
-    /// 0..1, applied to the device right away and kept for the next start().
+    /// 0..1 as the slider reads it, applied to the device right away and kept
+    /// for the next start(). The device is given the amplitude that fraction
+    /// sounds like, not the fraction itself.
     void setVolume(float volume);
 
     /// Frames the device has taken but not played yet. The player subtracts

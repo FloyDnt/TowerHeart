@@ -18,7 +18,6 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
-#include <algorithm>
 #include <memory>
 
 namespace th::app {
@@ -94,11 +93,7 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
     m_volumeValue->setObjectName(QStringLiteral("hint"));
     m_volumeValue->setMinimumWidth(36);
 
-    QSettings settings;
-    const int storedVolume = settings.value(QStringLiteral("sound/volume"), kDefaultVolume).toInt();
-    m_player->setVolume(storedVolume);
-    m_volume->setValue(m_player->volume());
-    m_volumeValue->setText(QStringLiteral("%1%").arg(m_player->volume()));
+    setVolumePercent(QSettings().value(QStringLiteral("sound/volume"), kDefaultVolume).toInt());
 
     // the position slider gets a row of its own under the waveform: side by
     // side with the buttons it would be left with a few dozen pixels
@@ -155,11 +150,7 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
         m_player->setLooping(on);
         refreshRange();
     });
-    connect(m_volume, &QSlider::valueChanged, this, [this](int value) {
-        m_player->setVolume(value);
-        m_volumeValue->setText(QStringLiteral("%1%").arg(m_player->volume()));
-        QSettings().setValue(QStringLiteral("sound/volume"), m_player->volume());
-    });
+    connect(m_volume, &QSlider::valueChanged, this, [this](int value) { setVolumePercent(value); });
     connect(m_position, &QSlider::valueChanged, this, [this](int value) {
         if (m_syncing) {
             return;
@@ -240,7 +231,7 @@ void SoundDocument::applyPlayback(const QString& settings)
                 log::warning("app", "volume is not a number: {}", value.toStdString());
                 continue;
             }
-            m_volume->setValue(std::clamp(percent, 0, 100)); // the slider carries it to the player
+            setVolumePercent(percent); // clamped there, and stored the way the slider stores it
         } else if (key == QLatin1String("seek")) {
             bool number = false;
             const double seconds = value.toDouble(&number);
@@ -274,6 +265,16 @@ void SoundDocument::takeWantedPlayback()
     m_wantedLoop.reset();
     m_wantedSeek.reset();
     m_wantedPlay.reset();
+}
+
+void SoundDocument::setVolumePercent(int percent)
+{
+    m_player->setVolume(percent);
+    const int applied = m_player->volume(); // clamped into 0..100 by the player
+    const QSignalBlocker blocker(m_volume);
+    m_volume->setValue(applied);
+    m_volumeValue->setText(QStringLiteral("%1%").arg(applied));
+    QSettings().setValue(QStringLiteral("sound/volume"), applied);
 }
 
 void SoundDocument::refreshRange()

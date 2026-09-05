@@ -1,5 +1,6 @@
 #include "sound_output.hpp"
 
+#include <QAudio>
 #include <QAudioDevice>
 #include <QAudioFormat>
 #include <QAudioSink>
@@ -17,6 +18,14 @@ namespace {
 /// available, and the sink stops pulling then; a looping clip has to keep
 /// saying it has more.
 constexpr qint64 kReadyBytes = 64 * 1024;
+
+/// The slider is read as loudness, the sink wants amplitude: half way down
+/// the slider is a quarter of the amplitude, not half of it. Qt keeps the
+/// curve, and both ends stay where they are (0 is silence, 1 is full).
+float deviceVolume(float slider)
+{
+    return static_cast<float>(QAudio::convertVolume(slider, QAudio::LogarithmicVolumeScale, QAudio::LinearVolumeScale));
+}
 
 /// Pull side of the sink: the device asks for bytes, the callback hands out
 /// frames. Only whole frames are copied, so a request that ends mid frame
@@ -106,7 +115,7 @@ Status SoundOutput::start(u32 sampleRate, u16 channels, Pull pull)
         return Error("the playback stream cannot be opened");
     }
     m_impl->sink = std::make_unique<QAudioSink>(device, format);
-    m_impl->sink->setVolume(m_impl->volume);
+    m_impl->sink->setVolume(deviceVolume(m_impl->volume));
     m_impl->sink->start(m_impl->device.get());
     if (m_impl->sink->error() != QAudio::NoError) {
         const int code = static_cast<int>(m_impl->sink->error());
@@ -144,7 +153,7 @@ void SoundOutput::setVolume(float volume)
 {
     m_impl->volume = std::clamp(volume, 0.0f, 1.0f);
     if (m_impl->sink) {
-        m_impl->sink->setVolume(m_impl->volume);
+        m_impl->sink->setVolume(deviceVolume(m_impl->volume));
     }
 }
 

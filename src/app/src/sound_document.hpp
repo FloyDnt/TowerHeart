@@ -52,6 +52,10 @@ private:
     void takeWantedPlayback();
     void refreshPosition();
     void refreshRange();
+    /// Puts the volume on the player, the slider, the label and the settings
+    /// at once. Everything that changes the volume goes through here, so a
+    /// value the slider already sits on still reaches the player.
+    void setVolumePercent(int percent);
     /// Position line under the waveform: where the clip is, out of how long.
     void showTime(u64 frame);
 

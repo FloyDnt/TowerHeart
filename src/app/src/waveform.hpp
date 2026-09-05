@@ -56,6 +56,18 @@ struct FrameRange
 /// The same for a clip that is not there: an empty range.
 [[nodiscard]] FrameRange playRange(u64 frameCount, const std::optional<audio::AudioLoop>& loop, bool looping);
 
+/// Frames the wrap of that range is smoothed over. The loop points of the
+/// game are not brought to zero, so the last frame of a loop and its first
+/// stand thousands apart and the wrap is heard as a click; the frames that
+/// follow the loop in the clip are what the sound would have gone on with,
+/// so they are faded out over the head of the loop as it fades in. Six
+/// milliseconds spreads a step of a few thousand into slopes no steeper than
+/// the material's own. Zero when there is nothing to fade with: the switch is
+/// off, or the range reaches the end of the clip (all but nine of the loops
+/// in the game do), or the range is too short for a quarter of it to cover
+/// the fade.
+[[nodiscard]] u64 wrapCrossfade(const audio::AudioClip& clip, const FrameRange& range, bool looping);
+
 /// Frame a position in seconds lands on, clamped to the clip.
 [[nodiscard]] u64 frameOfSeconds(double seconds, u32 sampleRate, u64 frameCount);
 [[nodiscard]] double secondsOfFrame(u64 frame, u32 sampleRate);
@@ -94,11 +106,21 @@ public:
     /// True once the position walked past the range with looping off.
     [[nodiscard]] bool finished() const;
 
+    /// Frames of the crossfade laid over every wrap; see wrapCrossfade().
+    [[nodiscard]] u64 crossfadeFrames() const { return m_crossfade; }
+
 private:
+    /// Mixes the clip past the loop end into the `count` frames of the head
+    /// that start `done` frames into the fade. The count of frames handed out
+    /// does not change, so the position and the clock are left alone.
+    void blendWrap(i16* out, u64 done, u64 count) const;
+
     const audio::AudioClip* m_clip = nullptr;
     FrameRange m_range;
     bool m_looping = false;
     u64 m_position = 0;
+    u64 m_crossfade = 0; // length of the fade
+    u64 m_wrapFade = 0;  // frames of it still to be mixed
 };
 
 } // namespace th::app

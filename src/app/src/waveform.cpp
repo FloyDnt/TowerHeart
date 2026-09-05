@@ -5,6 +5,14 @@
 #include <cstring>
 
 namespace th::app {
+namespace {
+
+/// Length of the fade over a wrap. Long enough to bring the step of a loop
+/// point down to the slope of the material around it, short enough that the
+/// seam is not heard as a swell.
+constexpr double kCrossfadeSeconds = 0.006;
+
+} // namespace
 
 Waveform reduceWaveform(const audio::AudioClip& clip, u32 columns)
 {
@@ -59,6 +67,16 @@ FrameRange playRange(const audio::AudioClip& clip, bool looping)
     return playRange(clip.frameCount(), clip.loop, looping);
 }
 
+u64 wrapCrossfade(const audio::AudioClip& clip, const FrameRange& range, bool looping)
+{
+    const u64 frames = clip.frameCount();
+    if (!looping || range.length() == 0 || range.end >= frames) {
+        return 0;
+    }
+    const u64 fade = static_cast<u64>(kCrossfadeSeconds * clip.sampleRate + 0.5);
+    return std::min({fade, range.length() / 4, frames - range.end});
+}
+
 u64 frameOfSeconds(double seconds, u32 sampleRate, u64 frameCount)
 {
     if (sampleRate == 0 || frameCount == 0 || !(seconds > 0.0)) {
@@ -102,6 +120,7 @@ SoundReader::SoundReader(const audio::AudioClip* clip, bool looping) : m_clip(cl
 {
     if (m_clip != nullptr) {
         m_range = playRange(*m_clip, looping);
+        m_crossfade = wrapCrossfade(*m_clip, m_range, looping);
         m_position = m_range.begin;
     }
 }
@@ -114,6 +133,8 @@ void SoundReader::setLooping(bool looping)
     }
     m_looping = looping;
     m_range = playRange(*m_clip, looping);
+    m_crossfade = wrapCrossfade(*m_clip, m_range, looping);
+    m_wrapFade = 0;
     // a position outside the new range (the loop region shrank around it)
     // starts the region from its beginning rather than ending the clip
     if (m_position < m_range.begin || m_position >= m_range.end) {
@@ -123,6 +144,7 @@ void SoundReader::setLooping(bool looping)
 
 void SoundReader::seek(u64 frame)
 {
+    m_wrapFade = 0; // the seam the fade belonged to is not the one played next
     if (m_clip == nullptr || m_range.length() == 0) {
         m_position = 0;
         return;
@@ -133,6 +155,25 @@ void SoundReader::seek(u64 frame)
 bool SoundReader::finished() const
 {
     return m_clip == nullptr || m_position >= m_range.end;
+}
+
+void SoundReader::blendWrap(i16* out, u64 done, u64 count) const
+{
+    const u64 length = m_crossfade;
+    const size_t stride = m_clip->channels;
+    // what the clip goes on with past the loop end, frame for frame against
+    // the head of the loop that is being handed out
+    const i16* tail = m_clip->samples.data() + (m_range.end + done) * stride;
+    for (u64 frame = 0; frame < count; ++frame) {
+        const i64 rise = static_cast<i64>(done + frame + 1);
+        const i64 fall = static_cast<i64>(length) - rise; // the two add up to the length
+        for (size_t channel = 0; channel < stride; ++channel) {
+            const size_t sample = frame * stride + channel;
+            const i64 mixed = (static_cast<i64>(out[sample]) * rise + static_cast<i64>(tail[sample]) * fall) /
+                              static_cast<i64>(length);
+            out[sample] = static_cast<i16>(mixed);
+        }
+    }
 }
 
 u64 SoundReader::read(i16* out, u64 frames)
@@ -148,10 +189,16 @@ u64 SoundReader::read(i16* out, u64 frames)
                 break;
             }
             m_position = m_range.begin;
+            m_wrapFade = m_crossfade;
         }
         const u64 run = std::min(frames - written, m_range.end - m_position);
         std::memcpy(out + written * stride, m_clip->samples.data() + m_position * stride,
                     static_cast<size_t>(run) * stride * sizeof(i16));
+        if (m_wrapFade > 0) {
+            const u64 count = std::min(run, m_wrapFade);
+            blendWrap(out + written * stride, m_crossfade - m_wrapFade, count);
+            m_wrapFade -= count;
+        }
         m_position += run;
         written += run;
     }

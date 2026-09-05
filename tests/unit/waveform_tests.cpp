@@ -8,6 +8,7 @@
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
 #include <filesystem>
@@ -24,6 +25,7 @@ using app::reduceWaveform;
 using app::secondsOfFrame;
 using app::SoundReader;
 using app::Waveform;
+using app::wrapCrossfade;
 
 namespace {
 
@@ -43,6 +45,18 @@ audio::AudioClip makeClip(std::vector<i16> samples, u16 channels, u32 sampleRate
     clip.sampleRate = sampleRate;
     clip.samples = std::move(samples);
     return clip;
+}
+
+/// Biggest step between neighbouring frames of one channel over `count`
+/// frames from `first`. A click is exactly that: one step far larger than the
+/// ones around it.
+i32 biggestStep(const std::vector<i16>& frames, size_t first, size_t count)
+{
+    i32 largest = 0;
+    for (size_t frame = first + 1; frame < first + count; ++frame) {
+        largest = std::max(largest, std::abs(static_cast<i32>(frames[frame]) - static_cast<i32>(frames[frame - 1])));
+    }
+    return largest;
 }
 
 } // namespace
@@ -251,6 +265,164 @@ TEST_CASE("the reader keeps the channels interleaved", "[waveform]")
     CHECK(reader.read(out.data(), 2) == 2);
     CHECK(out == std::vector<i16>{1, -1, 2, -2, 0, 0, 0, 0});
     CHECK(reader.position() == 2);
+}
+
+TEST_CASE("the wrap of a loop is crossfaded instead of stepped across", "[waveform]")
+{
+    // a ramp: neighbouring frames are one apart, so any step over one is the
+    // seam and nothing else. The loop is the first half, the second half is
+    // what the clip goes on with and what the fade mixes in.
+    std::vector<i16> ramp(9600);
+    for (size_t frame = 0; frame < ramp.size(); ++frame) {
+        ramp[frame] = static_cast<i16>(frame);
+    }
+    audio::AudioClip clip = makeClip(ramp, 1, 48000);
+    clip.loop = audio::AudioLoop{0, 4799};
+
+    SoundReader reader(&clip, true);
+    REQUIRE(reader.range().end == 4800);
+    REQUIRE(reader.crossfadeFrames() == 288); // 6 ms at 48 kHz
+
+    std::vector<i16> out(9600, 0);
+    REQUIRE(reader.read(out.data(), 9600) == 9600);
+
+    // the first pass is the clip untouched: the fade belongs to the wrap
+    CHECK(std::vector<i16>(out.begin(), out.begin() + 4800) ==
+          std::vector<i16>(clip.samples.begin(), clip.samples.begin() + 4800));
+    // and the second pass ends in the clip untouched as well
+    CHECK(std::vector<i16>(out.begin() + 4800 + 288, out.end()) ==
+          std::vector<i16>(clip.samples.begin() + 288, clip.samples.begin() + 4800));
+
+    // the raw seam steps by the whole loop, the faded one by a fraction of it
+    const i32 raw = std::abs(static_cast<i32>(clip.samples[0]) - static_cast<i32>(clip.samples[4799]));
+    CHECK(raw == 4799);
+    const i32 faded = biggestStep(out, 4700, 500); // across the seam and out of the fade
+    CHECK(faded <= 20);                            // the step spread over 288 frames
+    CHECK(faded * 100 < raw);
+}
+
+TEST_CASE("the crossfade leaves the count of frames and the position alone", "[waveform]")
+{
+    std::vector<i16> ramp(400);
+    for (size_t frame = 0; frame < ramp.size(); ++frame) {
+        ramp[frame] = static_cast<i16>(frame * 8);
+    }
+    audio::AudioClip clip = makeClip(ramp, 1, 48000);
+    clip.loop = audio::AudioLoop{0, 199};
+
+    SoundReader reader(&clip, true);
+    REQUIRE(reader.crossfadeFrames() == 50); // a quarter of the loop, not 6 ms
+    std::vector<i16> out(1000, 0);
+    // three laps and a bit, handed out in uneven chunks that cut the fade
+    CHECK(reader.read(out.data(), 30) == 30);
+    CHECK(reader.position() == 30);
+    CHECK(reader.read(out.data(), 190) == 190);
+    CHECK(reader.position() == 20);
+    CHECK(reader.read(out.data(), 600) == 600);
+    CHECK(reader.position() == 20);
+    CHECK_FALSE(reader.finished());
+
+    SECTION("a seek drops the fade of a seam that is not played next")
+    {
+        SoundReader plain(&clip, true);
+        std::vector<i16> lap(200, 0);
+        CHECK(plain.read(lap.data(), 200) == 200);
+        plain.seek(0); // the wrap the fade was for did not happen
+        std::vector<i16> head(50, 0);
+        CHECK(plain.read(head.data(), 50) == 50);
+        CHECK(head == std::vector<i16>(clip.samples.begin(), clip.samples.begin() + 50));
+    }
+}
+
+TEST_CASE("a clip the fade has nothing to work with is handed out as it is", "[waveform]")
+{
+    const audio::AudioClip whole = makeClip({1, 2, 3, 4, 5, 6, 7, 8}, 1, 48000);
+
+    SECTION("no loop points: repeating the clip has nothing past its end")
+    {
+        SoundReader reader(&whole, true);
+        CHECK(reader.crossfadeFrames() == 0);
+        std::vector<i16> out(16, 0);
+        CHECK(reader.read(out.data(), 16) == 16);
+        CHECK(out == std::vector<i16>{1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8});
+    }
+
+    SECTION("loop points that reach the end of the clip, as 59 of the 68 do")
+    {
+        audio::AudioClip clip = whole;
+        clip.loop = audio::AudioLoop{0, 7};
+        SoundReader reader(&clip, true);
+        CHECK(reader.crossfadeFrames() == 0);
+        std::vector<i16> out(12, 0);
+        CHECK(reader.read(out.data(), 12) == 12);
+        CHECK(out == std::vector<i16>{1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4});
+    }
+
+    SECTION("the switch off: the clip ends where it ends, fade or no fade")
+    {
+        audio::AudioClip clip = whole;
+        clip.loop = audio::AudioLoop{0, 3};
+        SoundReader reader(&clip, false);
+        CHECK(reader.crossfadeFrames() == 0);
+        CHECK(wrapCrossfade(clip, playRange(clip, true), true) == 1); // a quarter of four frames
+        std::vector<i16> out(10, 0);
+        CHECK(reader.read(out.data(), 10) == 8);
+        CHECK(out == std::vector<i16>{1, 2, 3, 4, 5, 6, 7, 8, 0, 0});
+    }
+}
+
+TEST_CASE("the loop of the game that clicks is smoothed at the seam", "[game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty() || !std::filesystem::exists(root)) {
+        SUCCEED("TH_GAME_ROOT is not set");
+        return;
+    }
+    // the only loop of the game that is a real subrange of its clip, and the
+    // one the seam is heard on: the loop points are not brought to zero
+    const std::filesystem::path packFile = root / "Resources" / "Character Overseer.prp";
+    if (!std::filesystem::exists(packFile)) {
+        SUCCEED("the overseer pack is not in this installation");
+        return;
+    }
+    const Result<container::Pack> pack = container::Pack::open(packFile);
+    REQUIRE(pack);
+    const container::AssetRecord* record = pack->findRecord("[OVERSEER]SFX\\40");
+    REQUIRE(record != nullptr);
+    const Result<audio::SoundEffect> effect = audio::soundEffectData(*pack, *record);
+    REQUIRE(effect);
+    CHECK(effect->name == "FieldLoopDying");
+    const Result<audio::AudioClip> clip = audio::decode(effect->data, effect->name);
+    REQUIRE(clip);
+    REQUIRE(clip->frameCount() == 179755);
+    REQUIRE(clip->sampleRate == 44100);
+    REQUIRE(clip->loop);
+    CHECK(clip->loop->start == 0);
+    CHECK(clip->loop->end == 97253);
+
+    // the data of the seam: the last frame of the loop against its first
+    CHECK(clip->samples[97253] == 15997);
+    CHECK(clip->samples[0] == 1506);
+    const i32 rawSeam = 15997 - 1506;
+    CHECK(rawSeam == 14491);
+    // against what the material steps by on its own, twenty frames either side
+    const i32 material = std::max(biggestStep(clip->samples, 97234, 20), biggestStep(clip->samples, 0, 20));
+    CHECK(material == 2043);
+
+    SoundReader reader(&*clip, true);
+    REQUIRE(reader.range().end == 97254);
+    REQUIRE(reader.crossfadeFrames() == 265); // 6 ms at 44.1 kHz
+
+    std::vector<i16> out(97254 + 300, 0);
+    REQUIRE(reader.read(out.data(), out.size()) == out.size());
+    CHECK(out[97253] == 15997); // up to the wrap the loop is handed out as it is
+    const i32 seam = std::abs(static_cast<i32>(out[97254]) - static_cast<i32>(out[97253]));
+    CHECK(seam == 604); // a step of the kind the material makes, not a click
+    CHECK(seam < material);
+    CHECK(seam * 20 < rawSeam);
+    // and the fade leaves nothing steeper than the two sides have themselves
+    const i32 steepest = std::max(biggestStep(clip->samples, 0, 265), biggestStep(clip->samples, 96989, 265));
+    CHECK(biggestStep(out, 97253, 267) <= steepest);
 }
 
 TEST_CASE("a sound of the game reduces to peaks that are not flat", "[game]")
