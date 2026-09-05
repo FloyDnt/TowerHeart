@@ -2,6 +2,7 @@
 
 #include "job_registry.hpp"
 #include "material_view.hpp"
+#include "script_mentions.hpp"
 
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
@@ -15,6 +16,7 @@
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/playback.hpp>
+#include <th/script/lua50.hpp>
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
 
@@ -25,6 +27,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace th::app {
 
@@ -134,6 +137,49 @@ public:
     /// the catalog does not hold the record.
     [[nodiscard]] AssetRef mapModelRef() const;
 
+    /// Which entities of the open map its own scripts name, both ways. Null
+    /// until a map is open; rebuilt with every map.
+    [[nodiscard]] const std::shared_ptr<const MapScriptIndex>& mapScripts() const { return m_mapScripts; }
+
+    /// Selects the entity of the open map carrying that record id, the way a
+    /// click in the viewport selects the one it hit. An id the map does not
+    /// carry, or one no copy on screen stands for, selects nothing.
+    void selectMapEntityById(u32 entityId);
+
+    /// Chunk half of the key of a script: "<file>|script:<selector>". A Lua
+    /// chunk is no record of the catalog - a map keeps its scripts in records
+    /// of item 25, which carry no chunk, and a pack keeps them inside the
+    /// record of an entity template - so the key names the file plus the
+    /// selector the CLI takes: a record name on a map, a record chunk or name
+    /// in a pack, or the number of the chunk among the ones the file carries.
+    /// "#N" behind the selector picks one chunk of a record holding several.
+    static constexpr std::string_view kScriptChunkPrefix = "script:";
+    [[nodiscard]] static bool isScriptRef(const AssetRef& ref);
+    /// Builds such a key. `file` is relative to the installation root.
+    [[nodiscard]] static AssetRef scriptRef(const std::filesystem::path& file, std::string_view selector);
+
+    /// One Lua chunk read for the script document, with everything the
+    /// document shows of it.
+    struct OpenScript
+    {
+        AssetRef ref;
+        std::string name;         // record name, record chunk or file name
+        std::string title;        // display name of the record, when it has one
+        std::string storedSource; // field 21 of a map record; empty elsewhere
+        script::LuaChunk chunk;
+        std::string listing;
+        std::string source;      // decompiled, empty when the decompiler refused
+        std::string sourceError; // what it refused with
+    };
+
+    /// Reads the chunk that key names on the worker pool (a row in Jobs) and
+    /// publishes it with scriptOpened(): the listing and the decompiled source
+    /// are built there, not on the UI thread.
+    void openScript(const AssetRef& ref);
+    void closeScript();
+
+    [[nodiscard]] const std::shared_ptr<const OpenScript>& script() const { return m_script; }
+
     /// Reads the picture into an Image on the worker pool and publishes it
     /// with textureOpened(). Both a record of a picture class and a loose
     /// .dds file next to the packs land here.
@@ -148,6 +194,11 @@ public:
         text::LocalizationIndex strings;
         std::vector<quest::Quest> quests;
     };
+
+    /// The quest records, relative to the installation root. The same bytes
+    /// sit in the system pack as item 70.99; this file is the one the reader
+    /// and the script keys name.
+    static constexpr const char* kQuestFile = "Resources/System_Quests.spf";
 
     /// Reads the string tables and the quests on the worker pool (a row in
     /// Jobs) and publishes them with textOpened(). Reading them means opening
@@ -270,6 +321,11 @@ signals:
     /// The entity selected on the map changed; zero means none is.
     void mapEntitySelected(unsigned pickId);
 
+    /// The script document holds a new chunk.
+    void scriptOpened(const QString& name);
+    void scriptClosed();
+    void scriptFailed(const QString& message);
+
     /// Shared clips matched to the skeleton were appended to the open model's
     /// list; the panels showing that list rebuild it.
     void sharedAnimationsAdded();
@@ -307,6 +363,7 @@ private:
     {
         std::shared_ptr<const map::Map> map;
         std::shared_ptr<render::MapScene> scene;
+        std::shared_ptr<const MapScriptIndex> scripts;
         AssetRef ref;
     };
 
@@ -314,6 +371,12 @@ private:
     struct TextSlot
     {
         std::shared_ptr<TextData> text;
+    };
+
+    /// Result slot of the script job, read on the UI thread the same way.
+    struct ScriptSlot
+    {
+        std::shared_ptr<OpenScript> script;
     };
 
     /// Result slot of the texture job, read on the UI thread the same way.
@@ -355,6 +418,7 @@ private:
     void adoptTexture(quint64 id);
     void adoptMap(quint64 id);
     void adoptText(quint64 id);
+    void adoptScript(quint64 id);
 
     /// Points the Material section at whatever the UI selected: a material
     /// asset picked in the browser wins, otherwise the material of the
@@ -417,6 +481,10 @@ private:
     u64 m_mapJob = 0;
     /// Pick id of the selected entity of the open map, 0 for none.
     u32 m_mapPick = 0;
+    std::shared_ptr<const MapScriptIndex> m_mapScripts;
+    std::shared_ptr<const OpenScript> m_script;
+    std::shared_ptr<ScriptSlot> m_scriptSlot;
+    u64 m_scriptJob = 0;
     std::shared_ptr<const TextData> m_text;
     std::shared_ptr<TextSlot> m_textSlot;
     u64 m_textJob = 0;

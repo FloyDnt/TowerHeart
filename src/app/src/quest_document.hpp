@@ -14,7 +14,8 @@ class AppContext;
 /// Document of the quests: the 82 records of the campaign with the strings
 /// their keys name, in the language the combo picks. The records and the
 /// tables both come from AppContext, which reads them once for this document
-/// and for the string tables.
+/// and for the string tables. A double click on a quest that carries an
+/// OnCompleted script opens that chunk in the script document.
 class QuestDocument : public QWidget
 {
     Q_OBJECT

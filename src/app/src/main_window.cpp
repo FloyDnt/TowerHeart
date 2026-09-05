@@ -10,6 +10,7 @@
 #include "panels/map_panel.hpp"
 #include "panels/timeline_panel.hpp"
 #include "quest_document.hpp"
+#include "script_document.hpp"
 #include "texture_document.hpp"
 #include "viewport_widget.hpp"
 
@@ -61,10 +62,12 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_texture = new TextureDocument(m_context);
     m_localization = new LocalizationDocument(m_context);
     m_quests = new QuestDocument(m_context);
+    m_script = new ScriptDocument(m_context);
     m_centre->addWidget(m_viewport);
     m_centre->addWidget(m_texture);
     m_centre->addWidget(m_localization);
     m_centre->addWidget(m_quests);
+    m_centre->addWidget(m_script);
     setCentralWidget(m_centre);
 
     buildMenus();
@@ -204,6 +207,16 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
                               .arg(image.faces() == 1 ? QString() : QStringLiteral("s")));
     });
     connect(&m_context, &AppContext::textureClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::scriptOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_script);
+        m_status->setText(QStringLiteral("Script %1").arg(name));
+        applyPendingScript();
+    });
+    connect(&m_context, &AppContext::scriptClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::scriptFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("script", "{}", message.toStdString());
+    });
     connect(&m_context, &AppContext::textureFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("texture", "{}", message.toStdString());
@@ -295,6 +308,16 @@ void MainWindow::applyMapShow(const QString& names)
     m_pendingMapShow = names;
 }
 
+void MainWindow::applyMapSelect(const QString& name)
+{
+    m_pendingMapSelect = name;
+}
+
+void MainWindow::applyScript(const QString& settings)
+{
+    m_pendingScript = settings;
+}
+
 void MainWindow::applyMapEnvironment(const QString& name)
 {
     m_pendingMapEnvironment = name;
@@ -311,6 +334,60 @@ void MainWindow::applyPendingMapShow()
         const QString name = m_pendingMapEnvironment;
         m_pendingMapEnvironment.clear();
         m_map->applyEnvironment(name);
+    }
+    if (!m_pendingMapSelect.isEmpty()) {
+        const QString name = m_pendingMapSelect;
+        m_pendingMapSelect.clear();
+        selectMapEntityNamed(name);
+    }
+    if (!m_pendingScript.isEmpty()) {
+        // the selector stands first; the rest is applied when the chunk arrives
+        const std::optional<AssetRef>& map = m_context.mapRef();
+        const QString selector = m_pendingScript.section(QLatin1Char(','), 0, 0).trimmed();
+        if (map && !selector.isEmpty() && !selector.contains(QLatin1Char('='))) {
+            m_context.openScript(AppContext::scriptRef(map->file, selector.toStdString()));
+        }
+    }
+}
+
+void MainWindow::selectMapEntityNamed(const QString& name)
+{
+    bool numeric = false;
+    if (const uint id = name.toUInt(&numeric); numeric) {
+        m_context.selectMapEntityById(id);
+        return;
+    }
+    const std::shared_ptr<const MapScriptIndex>& index = m_context.mapScripts();
+    const std::vector<u32>* ids = index ? index->entities(name.toStdString()) : nullptr;
+    if (ids == nullptr || ids->empty()) {
+        log::warning("app", "no entity named {} on the open map", name.toStdString());
+        return;
+    }
+    m_context.selectMapEntityById(ids->front());
+}
+
+void MainWindow::applyPendingScript()
+{
+    if (m_pendingScript.isEmpty()) {
+        return;
+    }
+    const QString settings = m_pendingScript;
+    m_pendingScript.clear();
+    for (const QString& part : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QString key = part.section(QLatin1Char('='), 0, 0).trimmed().toLower();
+        const QString value = part.section(QLatin1Char('='), 1).trimmed();
+        if (!part.contains(QLatin1Char('='))) {
+            continue; // the selector, already used to open the chunk
+        }
+        if (key == QLatin1String("view")) {
+            m_script->setView(value);
+        } else if (key == QLatin1String("find")) {
+            m_script->setSearch(value);
+        } else if (key == QLatin1String("mention")) {
+            m_script->selectMention(value);
+        } else {
+            log::warning("app", "unknown script setting: {}", part.toStdString());
+        }
     }
 }
 

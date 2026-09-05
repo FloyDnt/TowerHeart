@@ -2,6 +2,8 @@
 
 #include "app_context.hpp"
 
+#include <th/core/file.hpp>
+
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -36,6 +38,14 @@ QString properties(const th::quest::Quest& quest)
         parts << QStringLiteral("%1 %2").arg(name, value);
     }
     return parts.join(QStringLiteral(", "));
+}
+
+/// Field 48 of a quest, the byte code run when it completes; null when the
+/// record leaves it at a single zero byte.
+const th::quest::Field* completedScript(const th::quest::Quest& quest)
+{
+    const th::quest::Field* field = quest.field(48);
+    return field != nullptr && field->kind == th::quest::ValueKind::Script && field->number > 0 ? field : nullptr;
 }
 
 } // namespace
@@ -103,6 +113,15 @@ QuestDocument::QuestDocument(AppContext& context, QWidget* parent) : QWidget(par
     });
     connect(m_language, &QComboBox::currentIndexChanged, this, [this](int) { showQuests(); });
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString&) { showQuests(); });
+    connect(m_quests, &QTableWidget::itemDoubleClicked, this, [this](QTableWidgetItem* item) {
+        // the chunks of the file stand in record order, so the script of a
+        // quest is the one numbered by the quests with a script before it
+        const QVariant chunk = item != nullptr ? m_quests->item(item->row(), 0)->data(Qt::UserRole) : QVariant();
+        if (chunk.isValid()) {
+            m_context.openScript(
+                AppContext::scriptRef(file::fromUtf8(AppContext::kQuestFile), std::to_string(chunk.toInt())));
+        }
+    });
 }
 
 void QuestDocument::open()
@@ -152,7 +171,10 @@ void QuestDocument::showQuests()
 
     m_quests->setRowCount(0);
     int row = 0;
+    int chunk = 0;
     for (const th::quest::Quest& quest : loaded->quests) {
+        const th::quest::Field* script = completedScript(quest);
+        const int scriptChunk = script != nullptr ? chunk++ : -1;
         const QString name = asQt(quest.name);
         const QString objective = textOf(quest.descriptionKey);
         const QString done = textOf(quest.doneKey);
@@ -165,6 +187,11 @@ void QuestDocument::showQuests()
         m_quests->insertRow(row);
         auto* id = new QTableWidgetItem;
         id->setData(Qt::DisplayRole, quest.id);
+        if (scriptChunk >= 0) {
+            id->setData(Qt::UserRole, scriptChunk);
+            id->setToolTip(
+                QStringLiteral("Double click: the OnCompleted script, %1 bytes of byte code").arg(script->number));
+        }
         m_quests->setItem(row, 0, id);
         auto* nameItem = new QTableWidgetItem(name);
         nameItem->setToolTip(asQt(quest.descriptionKey));
