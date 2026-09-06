@@ -5,10 +5,12 @@
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
 
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -70,6 +72,26 @@ struct ExportContext
     /// Opens a pack through the shared cache when there is one, otherwise
     /// reads it on its own.
     [[nodiscard]] Result<std::shared_ptr<const container::Pack>> openPack(const std::filesystem::path& path) const;
+
+    /// Which pack holds which chunk, built out of the catalog on first use and
+    /// kept for the rest of the run. A model names meshes, materials and
+    /// pictures that live in other packs, and indexing the whole installation
+    /// again for every one of them would cost more than the export. Null
+    /// without a catalog.
+    [[nodiscard]] const project::ChunkIndex* chunkIndex() const;
+
+private:
+    /// Held behind a pointer so that a context stays a plain value the callers
+    /// fill member by member; several exporters may reach for the index at
+    /// once, and the first one there builds it.
+    struct SharedIndex
+    {
+        std::mutex mutex;
+        std::shared_ptr<const project::ChunkIndex> index;
+        const project::Catalog* builtFrom = nullptr;
+    };
+
+    mutable std::shared_ptr<SharedIndex> m_index = std::make_shared<SharedIndex>();
 };
 
 /// What one exporter produced for one asset.

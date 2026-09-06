@@ -72,11 +72,11 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
 constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",   "list", "flip",
-                                        "entities", "unknown", "expansion", "source", "flat"};
+                                        "entities", "unknown", "expansion", "source", "flat", "embed-textures"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log",   "offset", "end",  "depth", "children",      "kind", "search",
-                                         "cache", "all",    "root", "face",  "mip",           "csv",  "frame",
-                                         "table", "key",    "lang", "out",   "texture-format"};
+constexpr const char* kValueOptions[] = {
+    "log", "offset", "end",   "depth", "children", "kind", "search", "cache",          "all",         "root", "face",
+    "mip", "csv",    "frame", "table", "key",      "lang", "out",    "texture-format", "model-format"};
 
 /// Indexes the installation with a percent counter on stderr, the way both
 /// the `catalog` and the `export` commands want it. `cacheFolder` may be
@@ -216,6 +216,8 @@ Args parseArgs(int argc, char** argv)
                                                                        "export: every file in the output folder")(
         "texture-format", "export: picture format, png | tga | dds",
         cxxopts::value<std::string>())("flip", "export: write pictures with the first row at the bottom")(
+        "model-format", "export: model format, gltf | glb",
+        cxxopts::value<std::string>())("embed-textures", "export: pictures inside the model file")(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
@@ -271,6 +273,8 @@ int runHelp(const Args&)
     line("               [--cache dir] [--json]");
     line("               [--texture-format png|tga|dds]   pictures: format, mip level, first row at the bottom");
     line("               [--mip N] [--flip]");
+    line("               [--model-format gltf|glb]        models: one document beside its pictures, or one file");
+    line("               [--embed-textures]");
     line("  thcli model <pack> <chunk> [--json]          model: skeleton, mesh slots, animations");
     line("             [--root <gameRoot>]                --root resolves slots of other packs");
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
@@ -803,7 +807,8 @@ int runExport(const Args& args)
 {
     if (args.positional.empty() || args.get("out").empty()) {
         return fail("usage: thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
-                    "[--flat] [--cache dir] [--texture-format png|tga|dds] [--mip N] [--flip] [--json]");
+                    "[--flat] [--cache dir] [--texture-format png|tga|dds] [--mip N] [--flip] "
+                    "[--model-format gltf|glb] [--embed-textures] [--json]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
@@ -827,6 +832,8 @@ int runExport(const Args& args)
     request.options.textureFormat = args.get("texture-format", request.options.textureFormat);
     request.options.textureMip = static_cast<u32>(args.getInt("mip", 0));
     request.options.flipTextures = args.has("flip");
+    request.options.modelFormat = args.get("model-format", request.options.modelFormat);
+    request.options.embedTextures = args.has("embed-textures");
     request.layout = args.has("flat") ? exporter::ExportLayout::Flat : exporter::ExportLayout::Mirror;
 
     project::PackCache packs;

@@ -1,6 +1,7 @@
 #include <th/core/file.hpp>
 #include <th/export/exporter.hpp>
 #include <th/export/image_exporter.hpp>
+#include <th/export/model_exporter.hpp>
 #include <th/export/raw_exporter.hpp>
 
 namespace th::exporter {
@@ -51,6 +52,19 @@ Result<std::shared_ptr<const container::Pack>> ExportContext::openPack(const std
     return std::shared_ptr<const container::Pack>(std::make_shared<container::Pack>(std::move(*pack)));
 }
 
+const project::ChunkIndex* ExportContext::chunkIndex() const
+{
+    if (catalog == nullptr) {
+        return nullptr;
+    }
+    const std::lock_guard lock(m_index->mutex);
+    if (m_index->builtFrom != catalog) {
+        m_index->index = std::make_shared<const project::ChunkIndex>(project::ChunkIndex::build(*catalog));
+        m_index->builtFrom = catalog;
+    }
+    return m_index->index.get();
+}
+
 void ExporterRegistry::add(std::unique_ptr<IExporter> exporter)
 {
     m_exporters.push_back(std::move(exporter));
@@ -82,6 +96,7 @@ ExporterRegistry defaultExporters()
     ExporterRegistry registry;
     registry.add(std::make_unique<RawExporter>());
     registry.add(std::make_unique<ImageExporter>());
+    registry.add(std::make_unique<ModelExporter>());
     return registry;
 }
 

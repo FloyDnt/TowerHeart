@@ -458,11 +458,11 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
     REQUIRE(catalog);
 
     // a hundred assets spread over as many kinds as the installation offers,
-    // taken round robin so no single pack carries them all; pictures are left
-    // out, they have an exporter of their own now
+    // taken round robin so no single pack carries them all; pictures and
+    // models are left out, they have exporters of their own now
     std::map<AssetKind, std::vector<const project::AssetEntry*>> byKind;
     for (const project::AssetEntry& asset : catalog->assets()) {
-        if (asset.kind == AssetKind::Texture || asset.chunk.empty()) {
+        if (asset.kind == AssetKind::Texture || asset.kind == AssetKind::Model || asset.chunk.empty()) {
             continue;
         }
         if (byKind[asset.kind].size() < 20) {
