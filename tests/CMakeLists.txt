@@ -28,6 +28,7 @@ add_executable(th_tests
     unit/lua50_tests.cpp
     unit/lua_decompile_tests.cpp
     unit/script_mentions_tests.cpp
+    unit/xml_format_tests.cpp
     unit/localization_tests.cpp
     unit/text_tests.cpp
     unit/golden_tests.cpp
@@ -42,6 +43,8 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/script_mentions.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/xml_block.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/xml_format.cpp
     ${CMAKE_SOURCE_DIR}/src/cli/src/map_report.cpp
 )
 target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image th::script th::text th_lua_oracle Catch2::Catch2WithMain)

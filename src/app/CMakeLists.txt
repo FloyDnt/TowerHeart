@@ -38,6 +38,14 @@ th_add_executable(th_app
         src/lua_highlighter.cpp
         src/script_document.hpp
         src/script_document.cpp
+        src/xml_block.hpp
+        src/xml_block.cpp
+        src/xml_format.hpp
+        src/xml_format.cpp
+        src/xml_highlighter.hpp
+        src/xml_highlighter.cpp
+        src/xml_document.hpp
+        src/xml_document.cpp
         src/thumbnail_provider.hpp
         src/thumbnail_provider.cpp
         src/theme.hpp

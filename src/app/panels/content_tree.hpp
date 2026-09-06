@@ -15,7 +15,8 @@ class AppContext;
 
 /// Left side "Content" panel: the installation as a tree — packs, maps and
 /// media grouped by kind, with the expansion content singled out under its
-/// own node. Selecting a pack or node filters the asset browser.
+/// own node. Selecting a pack or node filters the asset browser; double
+/// clicking a pack opens the XML document on that pack's own editor block.
 class ContentTree : public QWidget
 {
     Q_OBJECT
@@ -30,6 +31,9 @@ signals:
 private:
     void rebuild();
     void onCurrentChanged(QTreeWidgetItem* current);
+    /// Opens the XML block of a pack row's own file; every other kind of row
+    /// (a group header, a Maps/Videos/Fonts/Text leaf) does nothing.
+    void onItemDoubleClicked(QTreeWidgetItem* item);
 
     AppContext& m_context;
     QTreeWidget* m_tree = nullptr;

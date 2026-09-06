@@ -269,6 +269,7 @@ void AppContext::closeProject()
     closeTexture();
     closeText();
     closeScript();
+    closeXml();
     cancelJob(m_catalogJob);
     m_catalogJob = 0;
     m_catalogSlot.reset();
@@ -368,6 +369,11 @@ void AppContext::openAsset(const AssetRef& ref)
         // no catalog entry to resolve: a Lua chunk is a field of a record, not
         // a record of its own
         openScript(ref);
+        return;
+    }
+    if (isXmlRef(ref)) {
+        // an XML block is a field of the pack itself, not a record either
+        openXml(ref);
         return;
     }
     const project::AssetEntry* entry = m_catalog ? m_catalog->find(ref) : nullptr;
@@ -840,6 +846,80 @@ void AppContext::adoptScript(quint64 id)
     emit scriptOpened(QString::fromStdString(m_script->name));
 }
 
+bool AppContext::isXmlRef(const AssetRef& ref)
+{
+    const std::string prefix(kXmlChunkPrefix);
+    return ref.chunk == prefix || ref.chunk.rfind(prefix + ":", 0) == 0;
+}
+
+void AppContext::openXml(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    if (!m_project) {
+        return;
+    }
+    u32 item = container::packItem::kEditorXml;
+    if (const size_t colon = ref.chunk.find(':'); colon != std::string::npos) {
+        if (const std::optional<u64> number = asIndex(ref.chunk.substr(colon + 1))) {
+            item = static_cast<u32>(*number);
+        }
+    }
+    cancelJob(m_xmlJob);
+    auto slot = std::make_shared<XmlSlot>();
+    m_xmlSlot = slot;
+    const std::filesystem::path path = m_project->gameRoot / ref.file;
+    m_xmlJob = runTracked(
+        QStringLiteral("Opening %1").arg(QString::fromStdString(ref.name.empty() ? ref.toString() : ref.name)),
+        [this, path, ref, item, slot](const JobProgress& progress, const CancelToken& cancel) {
+            progress(0.2f, "reading the pack");
+            const Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(path);
+            if (!pack) {
+                return Status(pack.error());
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            auto open = std::make_shared<OpenXml>();
+            open->ref = ref;
+            open->block = readXmlBlock(**pack, item);
+            if (!open->block.present) {
+                return Status(Error("no item " + std::to_string(item) + " in " + file::toUtf8(path.filename())));
+            }
+            slot->xml = std::move(open);
+            progress(1.0f, "done");
+            return Status::success();
+        });
+}
+
+void AppContext::closeXml()
+{
+    cancelJob(m_xmlJob);
+    m_xmlJob = 0;
+    m_xmlSlot.reset();
+    if (!m_xml) {
+        return;
+    }
+    m_xml.reset();
+    emit xmlClosed();
+}
+
+void AppContext::adoptXml(quint64 id)
+{
+    m_xmlJob = 0;
+    const std::shared_ptr<XmlSlot> slot = std::move(m_xmlSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->xml) {
+        emit xmlFailed(info->message.empty() ? QStringLiteral("the XML block produced nothing")
+                                             : QString::fromStdString(info->message));
+        return;
+    }
+    m_xml = slot->xml;
+    emit xmlOpened(QString::fromStdString(m_xml->ref.name.empty() ? m_xml->ref.toString() : m_xml->ref.name));
+}
+
 void AppContext::adoptMap(quint64 id)
 {
     m_mapJob = 0;
@@ -1214,6 +1294,10 @@ void AppContext::onJobFinished(quint64 id)
     }
     if (id == m_scriptJob) {
         adoptScript(id);
+        return;
+    }
+    if (id == m_xmlJob) {
+        adoptXml(id);
         return;
     }
     if (id == m_matchJob) {

@@ -25,6 +25,7 @@ class TextureDocument;
 class LocalizationDocument;
 class QuestDocument;
 class ScriptDocument;
+class XmlDocument;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
@@ -87,6 +88,11 @@ public:
     /// record of it.
     void applyScript(const QString& settings);
 
+    /// Hands the XML document the view settings of the --xml switch, once the
+    /// block that --open named finishes reading: "view=formatted|stored",
+    /// "find=<text>" for the search box.
+    void applyXml(const QString& settings);
+
     /// Points the camera at a preset ("front"/"side"/"top", as the --view
     /// switch spells them) once the model this session is opening publishes
     /// modelOpened() — the presets need its box, which is not there yet when
@@ -110,6 +116,8 @@ private:
     void applyPendingMapShow();
     /// The same for m_pendingScript, once the script it names is open.
     void applyPendingScript();
+    /// The same for m_pendingXml, once the block it names is open.
+    void applyPendingXml();
     /// Selects the entity of the open map that name stands for.
     void selectMapEntityNamed(const QString& name);
     /// Writes the status line of the open map with the counts the filter left.
@@ -122,6 +130,7 @@ private:
     LocalizationDocument* m_localization = nullptr;
     QuestDocument* m_quests = nullptr;
     ScriptDocument* m_script = nullptr;
+    XmlDocument* m_xml = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
     Inspector* m_inspector = nullptr;
@@ -150,6 +159,8 @@ private:
     QString m_pendingMapSelect;
     /// Settings of --script, waiting for the map and then for the script.
     QString m_pendingScript;
+    /// Settings of --xml, waiting for the block it names to open.
+    QString m_pendingXml;
     /// Head of the status line of the open map, up to the entity counts.
     QString m_mapStatusHead;
     QByteArray m_defaultState;

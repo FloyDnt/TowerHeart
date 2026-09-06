@@ -13,6 +13,7 @@
 #include "script_document.hpp"
 #include "texture_document.hpp"
 #include "viewport_widget.hpp"
+#include "xml_document.hpp"
 
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
@@ -63,11 +64,13 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_localization = new LocalizationDocument(m_context);
     m_quests = new QuestDocument(m_context);
     m_script = new ScriptDocument(m_context);
+    m_xml = new XmlDocument(m_context);
     m_centre->addWidget(m_viewport);
     m_centre->addWidget(m_texture);
     m_centre->addWidget(m_localization);
     m_centre->addWidget(m_quests);
     m_centre->addWidget(m_script);
+    m_centre->addWidget(m_xml);
     setCentralWidget(m_centre);
 
     buildMenus();
@@ -217,6 +220,16 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         m_status->setText(message);
         log::error("script", "{}", message.toStdString());
     });
+    connect(&m_context, &AppContext::xmlOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_xml);
+        m_status->setText(QStringLiteral("XML %1").arg(name));
+        applyPendingXml();
+    });
+    connect(&m_context, &AppContext::xmlClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::xmlFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("xml", "{}", message.toStdString());
+    });
     connect(&m_context, &AppContext::textureFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("texture", "{}", message.toStdString());
@@ -323,6 +336,11 @@ void MainWindow::applyMapEnvironment(const QString& name)
     m_pendingMapEnvironment = name;
 }
 
+void MainWindow::applyXml(const QString& settings)
+{
+    m_pendingXml = settings;
+}
+
 void MainWindow::applyPendingMapShow()
 {
     if (!m_pendingMapShow.isEmpty()) {
@@ -387,6 +405,26 @@ void MainWindow::applyPendingScript()
             m_script->selectMention(value);
         } else {
             log::warning("app", "unknown script setting: {}", part.toStdString());
+        }
+    }
+}
+
+void MainWindow::applyPendingXml()
+{
+    if (m_pendingXml.isEmpty()) {
+        return;
+    }
+    const QString settings = m_pendingXml;
+    m_pendingXml.clear();
+    for (const QString& part : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QString key = part.section(QLatin1Char('='), 0, 0).trimmed().toLower();
+        const QString value = part.section(QLatin1Char('='), 1).trimmed();
+        if (key == QLatin1String("view")) {
+            m_xml->setView(value);
+        } else if (key == QLatin1String("find")) {
+            m_xml->setSearch(value);
+        } else {
+            log::warning("app", "unknown xml setting: {}", part.toStdString());
         }
     }
 }

@@ -53,7 +53,10 @@ int main(int argc, char** argv)
     // opens the document that fits that asset as soon as the catalog can resolve
     // the key, and a chunk spelled "script:<name>" opens one Lua chunk of that
     // file instead (a record name on a map, a record chunk or name in a pack, or
-    // the number of the chunk in the file), --play "<name>" starts one of its animations as soon as it is
+    // the number of the chunk in the file), a chunk spelled "xml" (or
+    // "xml:<item>" for one of System.psp's extra text items) opens the editor
+    // XML block of that pack instead, --xml "view=formatted|stored,find=<text>"
+    // says how to show it, --play "<name>" starts one of its animations as soon as it is
     // open, --part N highlights one part of it (the Material section of the
     // inspector follows that highlight), --overlays "skeleton,bounds" switches
     // viewer overlays on beforehand, --texture "channel=a,face=3" says how the
@@ -81,6 +84,7 @@ int main(int argc, char** argv)
     QString document;
     QString mapSelect;
     QString scriptView;
+    QString xmlView;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -103,6 +107,8 @@ int main(int argc, char** argv)
             mapSelect = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--script")) {
             scriptView = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--xml")) {
+            xmlView = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--document")) {
             document = arguments.at(i + 1);
         }
@@ -132,6 +138,9 @@ int main(int argc, char** argv)
             }
             if (!scriptView.isEmpty()) {
                 mainWindow->applyScript(scriptView);
+            }
+            if (!xmlView.isEmpty()) {
+                mainWindow->applyXml(xmlView);
             }
             if (!document.isEmpty()) {
                 mainWindow->showDocument(document);
