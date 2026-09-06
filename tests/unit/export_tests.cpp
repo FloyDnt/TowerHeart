@@ -271,6 +271,7 @@ TEST_CASE("a run writes report.json and reads it back", "[export]")
     CHECK(parsed->get("tool").asString() == "TowerHeart");
     CHECK(parsed->get("layout").asString() == "mirror");
     CHECK(parsed->get("options").get("textureFormat").asString() == "png");
+    CHECK(parsed->get("options").get("animations").asString() == "own");
     CHECK_FALSE(parsed->get("startedAt").asString().empty());
     CHECK_FALSE(parsed->get("finishedAt").asString().empty());
 

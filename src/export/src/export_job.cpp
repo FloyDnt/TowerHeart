@@ -62,7 +62,7 @@ json::Value optionsToJson(const ExportOptions& options)
     out.set("overwrite", options.overwrite);
     out.set("flipTextures", options.flipTextures);
     out.set("embedTextures", options.embedTextures);
-    out.set("includeAnimations", options.includeAnimations);
+    out.set("animations", options.animations);
     out.set("textureFormat", options.textureFormat);
     out.set("textureMip", options.textureMip);
     out.set("modelFormat", options.modelFormat);
@@ -77,7 +77,7 @@ ExportOptions optionsFromJson(const json::Value& value)
     options.overwrite = value.get("overwrite").asBool(options.overwrite);
     options.flipTextures = value.get("flipTextures").asBool(options.flipTextures);
     options.embedTextures = value.get("embedTextures").asBool(options.embedTextures);
-    options.includeAnimations = value.get("includeAnimations").asBool(options.includeAnimations);
+    options.animations = value.get("animations").asString(options.animations);
     options.textureFormat = value.get("textureFormat").asString(options.textureFormat);
     options.textureMip = static_cast<u32>(value.get("textureMip").asInt(options.textureMip));
     options.modelFormat = value.get("modelFormat").asString(options.modelFormat);

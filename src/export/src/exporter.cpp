@@ -65,6 +65,30 @@ const project::ChunkIndex* ExportContext::chunkIndex() const
     return m_index->index.get();
 }
 
+Result<std::shared_ptr<const project::AnimationIndex>> ExportContext::animationIndex() const
+{
+    if (catalog == nullptr) {
+        return Error("shared clips need the catalog of an installation, and this export runs without one");
+    }
+    const std::lock_guard lock(m_index->mutex);
+    if (m_index->animationsFrom != catalog) {
+        project::PackCache* cache = packs;
+        if (cache == nullptr) {
+            if (!m_index->ownPacks) {
+                m_index->ownPacks = std::make_unique<project::PackCache>();
+            }
+            cache = m_index->ownPacks.get();
+        }
+        Result<project::AnimationIndex> built = project::AnimationIndex::build(*catalog, *cache);
+        if (!built) {
+            return built.error();
+        }
+        m_index->animations = std::make_shared<const project::AnimationIndex>(std::move(*built));
+        m_index->animationsFrom = catalog;
+    }
+    return m_index->animations;
+}
+
 void ExporterRegistry::add(std::unique_ptr<IExporter> exporter)
 {
     m_exporters.push_back(std::move(exporter));

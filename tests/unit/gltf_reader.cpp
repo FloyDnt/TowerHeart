@@ -3,6 +3,7 @@
 #include <th/core/file.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <set>
 
@@ -15,6 +16,12 @@ namespace {
 constexpr u32 kGlbMagic = 0x46546C67;
 constexpr u32 kGlbJsonChunk = 0x4E4F534A;
 constexpr u32 kGlbBinChunk = 0x004E4942;
+
+/// How far the weights of a vertex may stray from adding up to one: the
+/// writer stores float32 sums of byte weights, whose error is far below this.
+constexpr double kWeightTolerance = 1e-6;
+/// How far a rotation key may stray from unit length.
+constexpr double kQuaternionTolerance = 1e-3;
 
 u32 readU32(ByteSpan data, size_t at)
 {
@@ -137,6 +144,7 @@ struct Window
     size_t component = 0;
     size_t components = 0;
     long long componentType = 0;
+    bool hasBounds = false; // min and max declared with as many numbers as components
     bool ok = false;
 };
 
@@ -182,6 +190,7 @@ public:
         out.component = componentSize(out.componentType);
         out.components = componentCount(accessor.get("type").asString());
         out.count = static_cast<size_t>(accessor.get("count").asInt(0));
+        out.hasBounds = accessor.get("min").size() == out.components && accessor.get("max").size() == out.components;
         if (out.component == 0 || out.components == 0) {
             fail(where + ": accessor " + std::to_string(accessorIndex) + " has no readable type");
             return out;
@@ -220,6 +229,19 @@ public:
         return out;
     }
 
+    /// A window that has to be a float accessor of that shape.
+    Window floats(long long accessorIndex, size_t components, const std::string& where)
+    {
+        const Window out = window(accessorIndex, where);
+        if (out.ok && (out.componentType != 5126 || out.components != components)) {
+            fail(where + ": accessor " + std::to_string(accessorIndex) + " is not a float " +
+                 (components == 1    ? "SCALAR"
+                  : components == 16 ? "MAT4"
+                                     : "VEC" + std::to_string(components)));
+        }
+        return out;
+    }
+
     [[nodiscard]] f32 readF32(size_t at) const
     {
         u32 bits = readU32(ByteSpan(m_doc.buffer), at);
@@ -228,20 +250,531 @@ public:
         return value;
     }
 
+    /// Element `element` of a float accessor, component `k`.
+    [[nodiscard]] f32 readF32(const Window& w, size_t element, size_t k) const
+    {
+        return readF32(w.offset + (element * w.components + k) * 4);
+    }
+
+    /// An unsigned integer of one, two or four bytes.
     [[nodiscard]] u32 readIndex(const Window& w, size_t element) const
     {
         const size_t at = w.offset + element * w.component;
+        if (w.component == 1) {
+            return m_doc.buffer[at];
+        }
         if (w.component == 2) {
             return u32(m_doc.buffer[at]) | (u32(m_doc.buffer[at + 1]) << 8);
         }
         return readU32(ByteSpan(m_doc.buffer), at);
     }
 
+    /// Element `element` of an unsigned integer accessor, component `k`.
+    [[nodiscard]] u32 readIndex(const Window& w, size_t element, size_t k) const
+    {
+        Window part = w;
+        part.offset = w.offset + element * w.components * w.component;
+        return readIndex(part, k);
+    }
+
 private:
     GltfDocument& m_doc;
 };
 
+void readPrimitiveSkin(Reader& reader, const json::Value& attributes, const Window& positions, const std::string& where,
+                       GltfPrimitive& out)
+{
+    const bool hasJoints = attributes.has("JOINTS_0");
+    const bool hasWeights = attributes.has("WEIGHTS_0");
+    if (hasJoints != hasWeights) {
+        reader.fail(where + ": JOINTS_0 and WEIGHTS_0 do not come together");
+        return;
+    }
+    if (!hasJoints) {
+        return;
+    }
+    const Window joints = reader.window(attributes.get("JOINTS_0").asInt(-1), where + " JOINTS_0");
+    const Window weights = reader.floats(attributes.get("WEIGHTS_0").asInt(-1), 4, where + " WEIGHTS_0");
+    if (!joints.ok || !weights.ok) {
+        return;
+    }
+    out.hasSkin = true;
+    if (joints.components != 4 || (joints.componentType != 5121 && joints.componentType != 5123)) {
+        reader.fail(where + ": JOINTS_0 is neither an unsigned byte nor an unsigned short VEC4");
+        return;
+    }
+    if (joints.count != positions.count || weights.count != positions.count) {
+        reader.fail(where + ": JOINTS_0 counts " + std::to_string(joints.count) + " and WEIGHTS_0 " +
+                    std::to_string(weights.count) + " against " + std::to_string(positions.count) + " positions");
+        return;
+    }
+    size_t offSum = 0;
+    size_t negative = 0;
+    for (size_t i = 0; i < positions.count; ++i) {
+        std::array<u16, 4> j{};
+        std::array<f32, 4> w{};
+        double sum = 0;
+        for (size_t k = 0; k < 4; ++k) {
+            j[k] = static_cast<u16>(reader.readIndex(joints, i, k));
+            w[k] = reader.readF32(weights, i, k);
+            negative += w[k] < 0 ? 1 : 0;
+            sum += w[k];
+        }
+        offSum += std::abs(sum - 1.0) > kWeightTolerance ? 1 : 0;
+        out.joints.push_back(j);
+        out.weights.push_back(w);
+    }
+    if (offSum > 0) {
+        reader.fail(where + ": the weights of " + std::to_string(offSum) + " vertices do not add up to one");
+    }
+    if (negative > 0) {
+        reader.fail(where + ": " + std::to_string(negative) + " weights are negative");
+    }
+}
+
+void readNodes(Reader& reader, GltfDocument& doc)
+{
+    for (const json::Value& node : doc.json.get("nodes").asArray()) {
+        GltfNode entry;
+        entry.name = node.get("name").asString();
+        const std::string where = "node " + entry.name;
+        if (node.has("mesh")) {
+            const long long mesh = node.get("mesh").asInt(-1);
+            if (reader.inRange(mesh, "meshes", where)) {
+                entry.mesh = static_cast<int>(mesh);
+            }
+        }
+        if (node.has("skin")) {
+            const long long skin = node.get("skin").asInt(-1);
+            if (reader.inRange(skin, "skins", where)) {
+                entry.skin = static_cast<int>(skin);
+            }
+            if (!node.has("mesh")) {
+                reader.fail(where + " carries a skin but no mesh");
+            }
+        }
+        for (const json::Value& child : node.get("children").asArray()) {
+            const long long index = child.asInt(-1);
+            if (reader.inRange(index, "nodes", where)) {
+                entry.children.push_back(static_cast<int>(index));
+            }
+        }
+        const bool trs = node.has("translation") || node.has("rotation") || node.has("scale");
+        if (node.has("matrix")) {
+            entry.hasMatrix = true;
+            if (node.get("matrix").size() != 16) {
+                reader.fail(where + ": the matrix holds " + std::to_string(node.get("matrix").size()) + " numbers");
+            } else {
+                for (size_t i = 0; i < 16; ++i) {
+                    entry.matrix[i] = node.get("matrix").asArray()[i].asNumber();
+                }
+            }
+            if (trs) {
+                reader.fail(where + " carries both a matrix and a translation, rotation or scale");
+            }
+        }
+        const auto vec3 = [&](const char* key, Vec3& value) {
+            if (!node.has(key)) {
+                return;
+            }
+            if (node.get(key).size() != 3) {
+                reader.fail(where + ": " + key + " holds " + std::to_string(node.get(key).size()) + " numbers");
+                return;
+            }
+            const json::Value::Array& numbers = node.get(key).asArray();
+            value = Vec3{static_cast<f32>(numbers[0].asNumber()), static_cast<f32>(numbers[1].asNumber()),
+                         static_cast<f32>(numbers[2].asNumber())};
+        };
+        vec3("translation", entry.translation);
+        vec3("scale", entry.scale);
+        if (node.has("rotation")) {
+            if (node.get("rotation").size() != 4) {
+                reader.fail(where + ": rotation holds " + std::to_string(node.get("rotation").size()) + " numbers");
+            } else {
+                const json::Value::Array& q = node.get("rotation").asArray();
+                entry.rotation = Quat{static_cast<f32>(q[0].asNumber()), static_cast<f32>(q[1].asNumber()),
+                                      static_cast<f32>(q[2].asNumber()), static_cast<f32>(q[3].asNumber())};
+                const double length = std::sqrt(q[0].asNumber() * q[0].asNumber() + q[1].asNumber() * q[1].asNumber() +
+                                                q[2].asNumber() * q[2].asNumber() + q[3].asNumber() * q[3].asNumber());
+                if (std::abs(length - 1.0) > kQuaternionTolerance) {
+                    reader.fail(where + ": the rotation is not a unit quaternion");
+                }
+            }
+        }
+        doc.nodes.push_back(std::move(entry));
+    }
+}
+
+void readSkins(Reader& reader, GltfDocument& doc)
+{
+    for (const json::Value& skin : doc.json.get("skins").asArray()) {
+        GltfSkin entry;
+        entry.name = skin.get("name").asString();
+        const std::string where = "skin " + entry.name;
+        for (const json::Value& joint : skin.get("joints").asArray()) {
+            const long long index = joint.asInt(-1);
+            if (reader.inRange(index, "nodes", where)) {
+                entry.joints.push_back(static_cast<int>(index));
+            }
+        }
+        if (skin.get("joints").size() == 0) {
+            reader.fail(where + " names no joint");
+        }
+        if (skin.has("skeleton")) {
+            const long long skeleton = skin.get("skeleton").asInt(-1);
+            if (reader.inRange(skeleton, "nodes", where)) {
+                entry.skeleton = static_cast<int>(skeleton);
+            }
+        }
+        if (skin.has("inverseBindMatrices")) {
+            const Window matrices =
+                reader.floats(skin.get("inverseBindMatrices").asInt(-1), 16, where + " inverseBindMatrices");
+            if (matrices.ok) {
+                if (matrices.count != skin.get("joints").size()) {
+                    reader.fail(where + ": " + std::to_string(matrices.count) + " bind matrices for " +
+                                std::to_string(skin.get("joints").size()) + " joints");
+                }
+                for (size_t i = 0; i < matrices.count; ++i) {
+                    std::array<f32, 16> matrix{};
+                    for (size_t k = 0; k < 16; ++k) {
+                        matrix[k] = reader.readF32(matrices, i, k);
+                    }
+                    entry.inverseBind.push_back(matrix);
+                }
+            }
+        }
+        doc.skins.push_back(std::move(entry));
+    }
+
+    // a joint index of a vertex picks a joint of the skin of its node
+    for (const GltfNode& node : doc.nodes) {
+        if (node.skin < 0 || node.mesh < 0) {
+            continue;
+        }
+        const GltfSkin& skin = doc.skins[static_cast<size_t>(node.skin)];
+        for (const GltfPrimitive& primitive : doc.meshes[static_cast<size_t>(node.mesh)].primitives) {
+            if (!primitive.hasSkin) {
+                reader.fail("node " + node.name + " carries a skin but its mesh no JOINTS_0");
+                continue;
+            }
+            size_t outside = 0;
+            for (const std::array<u16, 4>& joints : primitive.joints) {
+                for (const u16 joint : joints) {
+                    outside += joint >= skin.joints.size() ? 1 : 0;
+                }
+            }
+            if (outside > 0) {
+                reader.fail("node " + node.name + ": " + std::to_string(outside) + " joint indices point past the " +
+                            std::to_string(skin.joints.size()) + " joints of its skin");
+            }
+        }
+    }
+}
+
+void readAnimations(Reader& reader, GltfDocument& doc)
+{
+    for (const json::Value& animation : doc.json.get("animations").asArray()) {
+        GltfAnimation entry;
+        entry.name = animation.get("name").asString();
+        const std::string where = "animation " + entry.name;
+        if (animation.get("channels").size() == 0) {
+            reader.fail(where + " holds no channel");
+        }
+        if (animation.get("samplers").size() == 0) {
+            reader.fail(where + " holds no sampler");
+        }
+        for (const json::Value& sampler : animation.get("samplers").asArray()) {
+            GltfSampler out;
+            out.interpolation = sampler.get("interpolation").asString("LINEAR");
+            if (out.interpolation != "LINEAR" && out.interpolation != "STEP" && out.interpolation != "CUBICSPLINE") {
+                reader.fail(where + ": a sampler interpolates by " + out.interpolation);
+            }
+            const Window input = reader.floats(sampler.get("input").asInt(-1), 1, where + " input");
+            const Window output = reader.window(sampler.get("output").asInt(-1), where + " output");
+            if (input.ok) {
+                if (!input.hasBounds) {
+                    reader.fail(where + ": a sampler input carries no min and max");
+                }
+                for (size_t i = 0; i < input.count; ++i) {
+                    out.input.push_back(reader.readF32(input, i, 0));
+                }
+                if (out.input.front() < 0) {
+                    reader.fail(where + ": a sampler starts before time zero");
+                }
+                for (size_t i = 1; i < out.input.size(); ++i) {
+                    if (out.input[i] <= out.input[i - 1]) {
+                        reader.fail(where + ": the times of a sampler do not climb strictly at key " +
+                                    std::to_string(i));
+                        break;
+                    }
+                }
+            }
+            if (output.ok && input.ok) {
+                out.components = output.components;
+                if (output.componentType != 5126) {
+                    reader.fail(where + ": a sampler output is not float");
+                } else {
+                    const size_t expected = out.interpolation == "CUBICSPLINE" ? input.count * 3 : input.count;
+                    if (output.count != expected) {
+                        reader.fail(where + ": a sampler holds " + std::to_string(input.count) + " times and " +
+                                    std::to_string(output.count) + " values");
+                    } else {
+                        for (size_t i = 0; i < output.count; ++i) {
+                            for (size_t k = 0; k < output.components; ++k) {
+                                out.output.push_back(reader.readF32(output, i, k));
+                            }
+                        }
+                    }
+                }
+            }
+            entry.samplers.push_back(std::move(out));
+        }
+
+        std::set<std::pair<int, std::string>> targeted;
+        for (const json::Value& channel : animation.get("channels").asArray()) {
+            GltfChannel out;
+            const long long sampler = channel.get("sampler").asInt(-1);
+            if (sampler < 0 || static_cast<size_t>(sampler) >= entry.samplers.size()) {
+                reader.fail(where + ": a channel names sampler " + std::to_string(sampler) + " of " +
+                            std::to_string(entry.samplers.size()));
+            } else {
+                out.sampler = static_cast<int>(sampler);
+            }
+            const json::Value& target = channel.get("target");
+            const long long node = target.get("node").asInt(-1);
+            if (reader.inRange(node, "nodes", where)) {
+                out.node = static_cast<int>(node);
+                if (doc.nodes[static_cast<size_t>(node)].hasMatrix) {
+                    reader.fail(where + " drives the node " + doc.nodes[static_cast<size_t>(node)].name +
+                                ", which spells its transform as a matrix");
+                }
+            }
+            out.path = target.get("path").asString();
+            const size_t components = out.path == "rotation"                               ? 4
+                                      : (out.path == "translation" || out.path == "scale") ? 3
+                                      : (out.path == "weights")                            ? 1
+                                                                                           : 0;
+            if (components == 0) {
+                reader.fail(where + ": a channel drives the path " + out.path);
+            } else if (out.sampler >= 0 && entry.samplers[static_cast<size_t>(out.sampler)].components != components &&
+                       !entry.samplers[static_cast<size_t>(out.sampler)].output.empty()) {
+                reader.fail(where + ": the sampler of a " + out.path + " channel holds " +
+                            std::to_string(entry.samplers[static_cast<size_t>(out.sampler)].components) +
+                            " components per key");
+            }
+            if (out.node >= 0 && !targeted.emplace(out.node, out.path).second) {
+                reader.fail(where + " drives the " + out.path + " of node " +
+                            doc.nodes[static_cast<size_t>(out.node)].name + " twice");
+            }
+            if (out.path == "rotation" && out.sampler >= 0) {
+                const GltfSampler& s = entry.samplers[static_cast<size_t>(out.sampler)];
+                size_t offUnit = 0;
+                for (size_t i = 0; i + 4 <= s.output.size(); i += 4) {
+                    const double length = std::sqrt(
+                        double(s.output[i]) * s.output[i] + double(s.output[i + 1]) * s.output[i + 1] +
+                        double(s.output[i + 2]) * s.output[i + 2] + double(s.output[i + 3]) * s.output[i + 3]);
+                    offUnit += std::abs(length - 1.0) > kQuaternionTolerance ? 1 : 0;
+                }
+                if (offUnit > 0) {
+                    reader.fail(where + ": " + std::to_string(offUnit) + " rotation keys are not unit quaternions");
+                }
+            }
+            entry.channels.push_back(std::move(out));
+        }
+        doc.animations.push_back(std::move(entry));
+    }
+}
+
+// ------------------------------------------------------------- pose evaluation
+
+GltfMatrix fromTrs(const Vec3& t, const Quat& q, const Vec3& s)
+{
+    // column form: translation * rotation * scale
+    const double x = q.x;
+    const double y = q.y;
+    const double z = q.z;
+    const double w = q.w;
+    GltfMatrix out;
+    out.at(0, 0) = (1 - 2 * (y * y + z * z)) * s.x;
+    out.at(1, 0) = (2 * (x * y + z * w)) * s.x;
+    out.at(2, 0) = (2 * (x * z - y * w)) * s.x;
+    out.at(0, 1) = (2 * (x * y - z * w)) * s.y;
+    out.at(1, 1) = (1 - 2 * (x * x + z * z)) * s.y;
+    out.at(2, 1) = (2 * (y * z + x * w)) * s.y;
+    out.at(0, 2) = (2 * (x * z + y * w)) * s.z;
+    out.at(1, 2) = (2 * (y * z - x * w)) * s.z;
+    out.at(2, 2) = (1 - 2 * (x * x + y * y)) * s.z;
+    out.at(0, 3) = t.x;
+    out.at(1, 3) = t.y;
+    out.at(2, 3) = t.z;
+    return out;
+}
+
+/// The two keys around `seconds` and the share of the way from the first to
+/// the second; outside the keys both are the nearest one.
+struct KeyPair
+{
+    size_t a = 0;
+    size_t b = 0;
+    double t = 0;
+};
+
+KeyPair around(const GltfSampler& sampler, double seconds)
+{
+    KeyPair out;
+    const std::vector<f32>& times = sampler.input;
+    if (times.empty()) {
+        return out;
+    }
+    if (seconds <= times.front()) {
+        return out;
+    }
+    if (seconds >= times.back()) {
+        out.a = out.b = times.size() - 1;
+        return out;
+    }
+    size_t next = 1;
+    while (times[next] < seconds) {
+        ++next;
+    }
+    out.a = next - 1;
+    out.b = next;
+    const double span = double(times[next]) - double(times[next - 1]);
+    out.t = span > 0 ? (seconds - double(times[next - 1])) / span : 1.0;
+    if (sampler.interpolation == "STEP") {
+        out.b = out.a;
+        out.t = 0;
+    }
+    return out;
+}
+
+Vec3 sampleVec3(const GltfSampler& sampler, double seconds)
+{
+    const KeyPair k = around(sampler, seconds);
+    const auto at = [&](size_t key, size_t c) { return double(sampler.output[key * 3 + c]); };
+    Vec3 out;
+    out.x = static_cast<f32>(at(k.a, 0) + (at(k.b, 0) - at(k.a, 0)) * k.t);
+    out.y = static_cast<f32>(at(k.a, 1) + (at(k.b, 1) - at(k.a, 1)) * k.t);
+    out.z = static_cast<f32>(at(k.a, 2) + (at(k.b, 2) - at(k.a, 2)) * k.t);
+    return out;
+}
+
+/// Slerp between the two keys exactly as written: no flip onto the other
+/// hemisphere, so keys written on opposite hemispheres would take the long
+/// way round, which is what the writer has to prevent.
+Quat sampleQuat(const GltfSampler& sampler, double seconds)
+{
+    const KeyPair k = around(sampler, seconds);
+    const auto at = [&](size_t key, size_t c) { return double(sampler.output[key * 4 + c]); };
+    double a[4] = {at(k.a, 0), at(k.a, 1), at(k.a, 2), at(k.a, 3)};
+    const double b[4] = {at(k.b, 0), at(k.b, 1), at(k.b, 2), at(k.b, 3)};
+    if (k.t <= 0 || k.a == k.b) {
+        return Quat{static_cast<f32>(a[0]), static_cast<f32>(a[1]), static_cast<f32>(a[2]), static_cast<f32>(a[3])};
+    }
+    const double dot = std::clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3], -1.0, 1.0);
+    const double angle = std::acos(dot);
+    double wa = 1 - k.t;
+    double wb = k.t;
+    if (std::abs(angle) > 1e-6) {
+        wa = std::sin((1 - k.t) * angle) / std::sin(angle);
+        wb = std::sin(k.t * angle) / std::sin(angle);
+    }
+    double out[4];
+    double length = 0;
+    for (size_t c = 0; c < 4; ++c) {
+        out[c] = wa * a[c] + wb * b[c];
+        length += out[c] * out[c];
+    }
+    length = std::sqrt(length);
+    for (double& value : out) {
+        value = length > 0 ? value / length : value;
+    }
+    return Quat{static_cast<f32>(out[0]), static_cast<f32>(out[1]), static_cast<f32>(out[2]), static_cast<f32>(out[3])};
+}
+
+GltfMatrix inverseOf(const GltfMatrix& m)
+{
+    // a rigid transform (rotation, translation, possibly a scale) inverted
+    // through the general 4x4 formula, to stay honest about what the node holds
+    GltfMatrix out;
+    const auto& a = m.m;
+    double inv[16];
+    inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] + a[9] * a[7] * a[14] +
+             a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
+    inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] - a[8] * a[7] * a[14] -
+             a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
+    inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] + a[8] * a[7] * a[13] +
+             a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
+    inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] - a[8] * a[6] * a[13] -
+              a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+    inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] - a[9] * a[3] * a[14] -
+             a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
+    inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] + a[8] * a[3] * a[14] +
+             a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
+    inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] - a[8] * a[3] * a[13] -
+             a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
+    inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] + a[8] * a[2] * a[13] +
+              a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
+    inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] + a[5] * a[3] * a[14] +
+             a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
+    inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] - a[4] * a[3] * a[14] -
+             a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
+    inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] + a[4] * a[3] * a[13] +
+              a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
+    inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] - a[4] * a[2] * a[13] -
+              a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
+    inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] - a[5] * a[3] * a[10] -
+             a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
+    inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] + a[4] * a[3] * a[10] +
+             a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
+    inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] - a[4] * a[3] * a[9] -
+              a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
+    inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] -
+              a[8] * a[2] * a[5];
+    const double det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+    if (det == 0) {
+        return out;
+    }
+    for (size_t i = 0; i < 16; ++i) {
+        out.m[i] = inv[i] / det;
+    }
+    return out;
+}
+
 } // namespace
+
+GltfMatrix GltfMatrix::times(const GltfMatrix& other) const
+{
+    GltfMatrix out;
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            double sum = 0;
+            for (int k = 0; k < 4; ++k) {
+                sum += at(row, k) * other.at(k, col);
+            }
+            out.at(row, col) = sum;
+        }
+    }
+    return out;
+}
+
+Vec3 GltfMatrix::apply(const Vec3& p) const
+{
+    return Vec3{static_cast<f32>(at(0, 0) * p.x + at(0, 1) * p.y + at(0, 2) * p.z + at(0, 3)),
+                static_cast<f32>(at(1, 0) * p.x + at(1, 1) * p.y + at(1, 2) * p.z + at(1, 3)),
+                static_cast<f32>(at(2, 0) * p.x + at(2, 1) * p.y + at(2, 2) * p.z + at(2, 3))};
+}
+
+Mat4 GltfMatrix::transposed() const
+{
+    Mat4 out;
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            out.at(row, col) = static_cast<f32>(at(col, row));
+        }
+    }
+    return out;
+}
 
 size_t GltfDocument::triangleCount() const
 {
@@ -269,6 +802,28 @@ int GltfDocument::findNode(const std::string& name) const
     for (size_t i = 0; i < nodes.size(); ++i) {
         if (nodes[i].name == name) {
             return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int GltfDocument::findAnimation(const std::string& name) const
+{
+    for (size_t i = 0; i < animations.size(); ++i) {
+        if (animations[i].name == name) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int GltfDocument::parentOf(int node) const
+{
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        for (const int child : nodes[i].children) {
+            if (child == node) {
+                return static_cast<int>(i);
+            }
         }
     }
     return -1;
@@ -522,6 +1077,7 @@ GltfDocument readGltf(const std::filesystem::path& path)
                     }
                 }
             }
+            readPrimitiveSkin(reader, attributes, positions, where, out);
 
             if (!primitive.has("indices")) {
                 reader.fail(where + " draws without an index buffer");
@@ -552,23 +1108,7 @@ GltfDocument readGltf(const std::filesystem::path& path)
         doc.meshes.push_back(std::move(entry));
     }
 
-    for (const json::Value& node : doc.json.get("nodes").asArray()) {
-        GltfNode entry;
-        entry.name = node.get("name").asString();
-        if (node.has("mesh")) {
-            const long long mesh = node.get("mesh").asInt(-1);
-            if (reader.inRange(mesh, "meshes", "node " + entry.name)) {
-                entry.mesh = static_cast<int>(mesh);
-            }
-        }
-        for (const json::Value& child : node.get("children").asArray()) {
-            const long long index = child.asInt(-1);
-            if (reader.inRange(index, "nodes", "node " + entry.name)) {
-                entry.children.push_back(static_cast<int>(index));
-            }
-        }
-        doc.nodes.push_back(std::move(entry));
-    }
+    readNodes(reader, doc);
     // a node belongs to one parent, which is what keeps the nodes a forest
     std::set<int> claimed;
     for (const GltfNode& node : doc.nodes) {
@@ -578,6 +1118,8 @@ GltfDocument readGltf(const std::filesystem::path& path)
             }
         }
     }
+    readSkins(reader, doc);
+    readAnimations(reader, doc);
 
     const long long scene = doc.json.get("scene").asInt(-1);
     if (!reader.inRange(scene, "scenes", "scene")) {
@@ -594,6 +1136,141 @@ GltfDocument readGltf(const std::filesystem::path& path)
         }
     }
     return doc;
+}
+
+std::vector<GltfMatrix> globalTransforms(const GltfDocument& doc, int animation, double seconds)
+{
+    std::vector<GltfMatrix> locals(doc.nodes.size());
+    for (size_t i = 0; i < doc.nodes.size(); ++i) {
+        const GltfNode& node = doc.nodes[i];
+        if (node.hasMatrix) {
+            locals[i].m = node.matrix;
+            continue;
+        }
+        Vec3 translation = node.translation;
+        Quat rotation = node.rotation;
+        Vec3 scale = node.scale;
+        if (animation >= 0 && static_cast<size_t>(animation) < doc.animations.size()) {
+            for (const GltfChannel& channel : doc.animations[static_cast<size_t>(animation)].channels) {
+                if (channel.node != static_cast<int>(i) || channel.sampler < 0) {
+                    continue;
+                }
+                const GltfSampler& sampler =
+                    doc.animations[static_cast<size_t>(animation)].samplers[static_cast<size_t>(channel.sampler)];
+                if (sampler.input.empty() || sampler.output.size() < sampler.input.size() * sampler.components) {
+                    continue;
+                }
+                if (channel.path == "translation") {
+                    translation = sampleVec3(sampler, seconds);
+                } else if (channel.path == "scale") {
+                    scale = sampleVec3(sampler, seconds);
+                } else if (channel.path == "rotation") {
+                    rotation = sampleQuat(sampler, seconds);
+                }
+            }
+        }
+        locals[i] = fromTrs(translation, rotation, scale);
+    }
+
+    // parents first: a child's global is its parent's times its own; nodes
+    // are not ordered in a glTF file, so walk down from the scene roots
+    std::vector<GltfMatrix> globals(doc.nodes.size());
+    std::vector<int> parent(doc.nodes.size(), -1);
+    for (size_t i = 0; i < doc.nodes.size(); ++i) {
+        for (const int child : doc.nodes[i].children) {
+            parent[static_cast<size_t>(child)] = static_cast<int>(i);
+        }
+    }
+    std::vector<int> stack;
+    for (size_t i = 0; i < doc.nodes.size(); ++i) {
+        if (parent[i] < 0) {
+            globals[i] = locals[i];
+            stack.push_back(static_cast<int>(i));
+        }
+    }
+    while (!stack.empty()) {
+        const int node = stack.back();
+        stack.pop_back();
+        for (const int child : doc.nodes[static_cast<size_t>(node)].children) {
+            globals[static_cast<size_t>(child)] =
+                globals[static_cast<size_t>(node)].times(locals[static_cast<size_t>(child)]);
+            stack.push_back(child);
+        }
+    }
+    return globals;
+}
+
+std::vector<Vec3> worldPositions(const GltfDocument& doc, int node, const std::vector<GltfMatrix>& globals)
+{
+    std::vector<Vec3> out;
+    if (node < 0 || static_cast<size_t>(node) >= doc.nodes.size() || doc.nodes[static_cast<size_t>(node)].mesh < 0) {
+        return out;
+    }
+    const GltfNode& holder = doc.nodes[static_cast<size_t>(node)];
+    const GltfMesh& mesh = doc.meshes[static_cast<size_t>(holder.mesh)];
+    if (holder.skin < 0) {
+        for (const GltfPrimitive& primitive : mesh.primitives) {
+            for (const Vec3& p : primitive.positions) {
+                out.push_back(globals[static_cast<size_t>(node)].apply(p));
+            }
+        }
+        return out;
+    }
+
+    // skinning matrix per joint: inverse(global of the mesh node) *
+    // global(joint) * inverseBind(joint), the formula of the specification
+    const GltfSkin& skin = doc.skins[static_cast<size_t>(holder.skin)];
+    const GltfMatrix meshInverse = inverseOf(globals[static_cast<size_t>(node)]);
+    std::vector<GltfMatrix> jointMatrices;
+    for (size_t j = 0; j < skin.joints.size(); ++j) {
+        GltfMatrix bind;
+        if (j < skin.inverseBind.size()) {
+            for (size_t k = 0; k < 16; ++k) {
+                bind.m[k] = skin.inverseBind[j][k];
+            }
+        }
+        jointMatrices.push_back(meshInverse.times(globals[static_cast<size_t>(skin.joints[j])]).times(bind));
+    }
+    for (const GltfPrimitive& primitive : mesh.primitives) {
+        for (size_t v = 0; v < primitive.positions.size(); ++v) {
+            double x = 0;
+            double y = 0;
+            double z = 0;
+            if (v < primitive.joints.size()) {
+                for (size_t k = 0; k < 4; ++k) {
+                    const double w = primitive.weights[v][k];
+                    const u16 joint = primitive.joints[v][k];
+                    if (w == 0 || joint >= jointMatrices.size()) {
+                        continue;
+                    }
+                    const GltfMatrix& m = jointMatrices[joint];
+                    const Vec3& p = primitive.positions[v];
+                    x += w * (m.at(0, 0) * p.x + m.at(0, 1) * p.y + m.at(0, 2) * p.z + m.at(0, 3));
+                    y += w * (m.at(1, 0) * p.x + m.at(1, 1) * p.y + m.at(1, 2) * p.z + m.at(1, 3));
+                    z += w * (m.at(2, 0) * p.x + m.at(2, 1) * p.y + m.at(2, 2) * p.z + m.at(2, 3));
+                }
+            }
+            out.push_back(Vec3{static_cast<f32>(x), static_cast<f32>(y), static_cast<f32>(z)});
+        }
+    }
+    return out;
+}
+
+bool shortArcs(const GltfSampler& sampler)
+{
+    if (sampler.components != 4) {
+        return true;
+    }
+    for (size_t i = 4; i + 4 <= sampler.output.size(); i += 4) {
+        double dot = 0;
+        for (size_t k = 0; k < 4; ++k) {
+            dot += double(sampler.output[i - 4 + k]) * sampler.output[i + k];
+        }
+        if (dot < 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace thtest

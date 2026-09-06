@@ -43,20 +43,38 @@ struct GltfMaterial
     bool doubleSided = true;
 };
 
-/// One mesh slot of a model, ready to be written.
+/// One mesh slot of a model, ready to be written. A slot goes out one of
+/// three ways:
+///  * static: `joints` empty and `bone` -1, the mesh in game space under the
+///    root node;
+///  * skinned: `joints` names the bone behind every palette entry, the mesh
+///    stays in the space the record stores it and the skin brings it into
+///    game space, since the space change rides inside the bind matrices;
+///  * rigid: `joints` empty and `bone` set, the mesh stored in the local
+///    space of that bone and hung under its node, so it follows the bone.
 struct GltfPart
 {
     std::string name;
-    /// Geometry in game space: Y up, +Z forward, right handed, triangles wound
-    /// clockwise seen from outside. A slot that rides a bone palette is put
-    /// here already posed, so the writer never looks at a skeleton.
+    /// Triangles wound clockwise seen from outside, as the records wind them.
+    /// On a skinned slot the vertex bone indices select an entry of `joints`.
     geometry::Mesh mesh;
     int material = -1; // index into GltfScene::materials, -1 for none
+    /// Palette of a skinned slot: entry i is the index of a bone of
+    /// GltfScene::skeleton, in the order the vertex bone indices count. Empty
+    /// on a slot without a skin.
+    std::vector<int> joints;
+    /// One matrix per palette entry as the mesh record stores it (row vectors,
+    /// translation in the last row); an entry beyond the end stands for the
+    /// identity.
+    std::vector<Mat4> inverseBind;
+    /// The bone a rigid slot hangs under, -1 for a slot under the root.
+    int bone = -1;
 };
 
 /// Everything a glTF 2.0 document needs for one model: mesh slots with their
-/// materials and pictures. The skeleton and the clips ride along for the task
-/// that turns them into a skin and into samplers; the writer ignores them.
+/// materials and pictures, the skeleton the skins and the rigid slots refer
+/// to, and the clips that become animations. Tracks are matched to bones by
+/// name, the way the game does it; a track naming no bone is left out.
 struct GltfScene
 {
     std::string name;
@@ -102,6 +120,16 @@ struct GltfOutput
 /// from outside, which is why the renderer draws them with a clockwise front
 /// face, and glTF reads counter clockwise as the front. Every triangle is
 /// therefore written back to front. Normals are normalised on the way out.
+///
+/// Matrices are stored for row vectors (translation in the last row) and glTF
+/// reads column vectors: the two are transposes, and a row-major array of the
+/// one is byte for byte the column-major array of the other, so the sixteen
+/// floats of a bind matrix go out as they lie. Every bone becomes a node whose
+/// translation and rotation are taken apart from its rest matrix; a rest
+/// matrix that is not a pure rotation keeps its scale and earns a warning.
+/// A clip becomes one animation: rotation keys on the frame grid of the record
+/// fps, neighbours turned onto one hemisphere so that an interpolating viewer
+/// takes the short arc, position keys at their own times, both linear.
 [[nodiscard]] Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path& outputPath,
                                            const GltfOptions& options = {});
 

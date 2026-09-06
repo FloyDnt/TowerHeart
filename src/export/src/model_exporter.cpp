@@ -8,6 +8,7 @@
 #include <th/project/installation_packs.hpp>
 
 #include <cmath>
+#include <set>
 #include <unordered_map>
 
 namespace th::exporter {
@@ -249,10 +250,94 @@ private:
     std::unordered_map<std::string, int> m_known;
 };
 
+/// The mesh as the record stores it, without the raw vertex block nothing
+/// downstream reads.
+geometry::Mesh stored(const geometry::Mesh& mesh)
+{
+    geometry::Mesh out = mesh;
+    out.rawVertices.clear();
+    out.rawVertices.shrink_to_fit();
+    return out;
+}
+
+/// One loader per pack the shared clips come from; the pack a loader keeps a
+/// reference to has to stay open beside it.
+struct OpenPack
+{
+    std::shared_ptr<const container::Pack> pack;
+    std::unique_ptr<geometry::GeometryLoader> loader;
+};
+
+/// The shared clips the skeleton plays, scored by bone names the way the
+/// viewer of the application lists them, the ones the record names itself
+/// left out.
+void loadSharedClips(const geometry::Skeleton& skeleton, const std::set<std::string>& own, const ExportContext& context,
+                     GltfScene& scene, std::vector<std::string>& warnings)
+{
+    const Result<std::shared_ptr<const project::AnimationIndex>> index = context.animationIndex();
+    if (!index) {
+        warnings.push_back("no shared clips: " + index.error().message);
+        return;
+    }
+    std::unordered_map<u32, OpenPack> packs;
+    for (const project::AnimationMatch& matched : (*index)->match(skeleton)) {
+        const project::AnimationSignature& signature = (*index)->clips()[matched.clip];
+        if (own.count(signature.chunk) != 0) {
+            continue;
+        }
+        auto opened = packs.find(signature.file);
+        if (opened == packs.end()) {
+            OpenPack entry;
+            const std::filesystem::path& file = (*index)->files()[signature.file];
+            Result<std::shared_ptr<const container::Pack>> pack = context.openPack(file);
+            if (pack) {
+                entry.pack = *pack;
+                entry.loader = std::make_unique<geometry::GeometryLoader>(*entry.pack);
+            } else {
+                warnings.push_back(file::toUtf8(file) + ": " + pack.error().message);
+            }
+            opened = packs.emplace(signature.file, std::move(entry)).first;
+        }
+        if (!opened->second.loader) {
+            continue;
+        }
+        Result<geometry::Animation> clip = opened->second.loader->loadAnimation(signature.chunk);
+        if (!clip) {
+            warnings.push_back(signature.chunk + ": " + clip.error().message);
+            continue;
+        }
+        scene.animations.push_back(std::move(*clip));
+    }
+}
+
 } // namespace
 
+const char* clipSelectionName(ClipSelection selection)
+{
+    switch (selection) {
+    case ClipSelection::None: return "none";
+    case ClipSelection::All: return "all";
+    case ClipSelection::Own: break;
+    }
+    return "own";
+}
+
+bool clipSelectionFromName(std::string_view name, ClipSelection& out)
+{
+    if (name == "none") {
+        out = ClipSelection::None;
+    } else if (name == "own") {
+        out = ClipSelection::Own;
+    } else if (name == "all") {
+        out = ClipSelection::All;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string& chunk, const ExportContext& context,
-                                 std::vector<std::string>& warnings)
+                                 std::vector<std::string>& warnings, ClipSelection clips)
 {
     project::PackCache own;
     project::PackCache& packs = context.packs != nullptr ? *context.packs : own;
@@ -287,7 +372,6 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
 
     TextureTable textures(pack, source.get(), scene, warnings);
     std::unordered_map<std::string, int> materialIndex;
-    bool posed = false;
     for (const geometry::ModelMesh& slot : model->meshes) {
         GltfPart part;
         part.name = slot.name.empty() ? slot.chunk : slot.name;
@@ -299,8 +383,29 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
         if (!slot.mesh->name.empty()) {
             part.name = slot.mesh->name;
         }
-        posed = posed || (skeleton != nullptr && !slot.mesh->skinIds.empty());
-        part.mesh = poseIntoGameSpace(*slot.mesh, skeleton, worlds);
+        const geometry::Mesh& mesh = *slot.mesh;
+        const bool palette = skeleton != nullptr && !mesh.skinIds.empty();
+        if (palette && !mesh.inverseBind.empty()) {
+            // a skinned slot keeps the space of the record: the bind matrices
+            // carry the change into game space, and the skin applies them
+            part.mesh = stored(mesh);
+            part.inverseBind = mesh.inverseBind;
+            for (const i32 skinId : mesh.skinIds) {
+                part.joints.push_back(skeleton->findSkinId(skinId));
+            }
+        } else if (palette && mesh.skinIds.size() == 1 && skeleton->findSkinId(mesh.skinIds[0]) >= 0) {
+            // a rigid slot follows its one bone whole, so it hangs under the
+            // node of the bone as the record stores it
+            part.mesh = stored(mesh);
+            part.bone = skeleton->findSkinId(mesh.skinIds[0]);
+        } else {
+            if (palette) {
+                warnings.push_back("the slot " + part.name + " carries a palette of " +
+                                   std::to_string(mesh.skinIds.size()) +
+                                   " entries without bind matrices, so it goes out posed and without a skin");
+            }
+            part.mesh = poseIntoGameSpace(mesh, skeleton, worlds);
+        }
 
         const std::string materialChunk = effectiveMaterial(slot);
         if (!materialChunk.empty()) {
@@ -351,8 +456,29 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
         scene.parts.push_back(std::move(part));
     }
 
-    if (posed) {
-        warnings.push_back("the model rides a skeleton: the document holds its rest pose without a skin");
+    if (clips != ClipSelection::None) {
+        if (skeleton == nullptr) {
+            if (!model->animations.empty()) {
+                warnings.push_back("the record names " + std::to_string(model->animations.size()) +
+                                   " clips but carries no skeleton to play them, so they stay out");
+            }
+        } else {
+            std::set<std::string> ownClips;
+            for (const std::string& clipChunk : model->animations) {
+                if (!ownClips.insert(clipChunk).second) {
+                    continue;
+                }
+                Result<geometry::Animation> clip = loader.loadAnimation(clipChunk);
+                if (!clip) {
+                    warnings.push_back(clipChunk + ": " + clip.error().message);
+                    continue;
+                }
+                scene.animations.push_back(std::move(*clip));
+            }
+            if (clips == ClipSelection::All) {
+                loadSharedClips(*skeleton, ownClips, context, scene, warnings);
+            }
+        }
     }
     return scene;
 }
@@ -373,6 +499,10 @@ Result<ExportOutput> ModelExporter::run(const AssetRef& asset, const ExportTarge
     if (asset.chunk.empty()) {
         return Error("a model is a record of a pack, and this asset names none");
     }
+    ClipSelection clips = ClipSelection::Own;
+    if (!clipSelectionFromName(str::toLower(options.animations), clips)) {
+        return Error("unknown animation selection: " + options.animations + " (own | all | none)");
+    }
     writerOptions.embedTextures = options.embedTextures;
     writerOptions.overwrite = options.overwrite;
     writerOptions.baseName = target.baseName;
@@ -388,7 +518,7 @@ Result<ExportOutput> ModelExporter::run(const AssetRef& asset, const ExportTarge
 
     progress({0.3f, "reading the model"});
     ExportOutput output;
-    const Result<GltfScene> scene = buildGltfScene(**pack, asset.chunk, context, output.warnings);
+    const Result<GltfScene> scene = buildGltfScene(**pack, asset.chunk, context, output.warnings, clips);
     if (!scene) {
         return scene.error();
     }

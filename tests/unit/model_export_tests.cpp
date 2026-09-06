@@ -1,9 +1,10 @@
 // The glTF writer and the model exporter over it. Written documents are read
 // back by gltf_reader, which knows nothing of the writer and checks every
 // accessor against its buffer view and every index against the array it points
-// into. The [game] cases run over the installation and are skipped unless
-// TH_GAME_ROOT is set; the [.sweep] one writes every model there is and is left
-// out of a plain run.
+// into; its pose functions evaluate a document the way a viewer does, which is
+// how a written skin is held against the skinning of the game. The [game]
+// cases run over the installation and are skipped unless TH_GAME_ROOT is set;
+// the [.sweep] one writes every model there is and is left out of a plain run.
 
 #include "gltf_reader.hpp"
 
@@ -21,6 +22,7 @@
 #include <stb_image.h>
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdlib>
@@ -544,12 +546,13 @@ TEST_CASE("the statue and the beetle come out as documents a reader takes", "[mo
         REQUIRE(doc.valid());
         REQUIRE(doc.sceneNodes.size() == 1);
         const thtest::GltfNode& rootNode = doc.nodes[static_cast<size_t>(doc.sceneNodes[0])];
-        // both records hold two slots, so both documents hold two nodes plus
-        // the one they hang under
-        CHECK(rootNode.children.size() == 2);
 
         if (entry.asset.chunk == kStatue) {
             CHECK(rootNode.name == "LargeStatue_01");
+            // two slots and nothing else under the root: the record carries no skeleton
+            CHECK(rootNode.children.size() == 2);
+            CHECK(doc.skins.empty());
+            CHECK(doc.animations.empty());
             CHECK(doc.triangleCount() == 2906 + 12);
             REQUIRE(doc.materials.size() == 1);
             CHECK(doc.materials[0].baseColorTexture >= 0);
@@ -561,20 +564,32 @@ TEST_CASE("the statue and the beetle come out as documents a reader takes", "[mo
         } else {
             CHECK(rootNode.name == "Green_Beetle");
             CHECK(doc.triangleCount() == 2500 + 144);
-            // a skinned model goes out posed, and the report says so
-            bool posed = false;
-            for (const std::string& warning : entry.warnings) {
-                posed = posed || warning.find("rest pose without a skin") != std::string::npos;
-            }
-            CHECK(posed);
+            // the one root of the skeleton and the two slots hang under the
+            // model root; both slots ride a palette with bind matrices, so
+            // both carry a skin, and the one clip the record names comes along
+            CHECK(rootNode.children.size() == 3);
+            CHECK(doc.nodes.size() == 2 + 43 + 1);
+            CHECK(doc.skins.size() == 2);
+            REQUIRE(doc.animations.size() == 1);
+            CHECK(doc.animations[0].name == "Run");
+            CHECK(doc.animations[0].channels.size() == 39 * 2);
+            CHECK(entry.warnings.empty());
             // the rest pose stands the beetle on the ground and turns it at
-            // the viewer: the eyes sit toward +Z, the front of a glTF asset
+            // the viewer: the eyes sit toward +Z, the front of a glTF asset.
+            // The stored vertices lie in skin space and only the skin brings
+            // them into game space, so the check goes through the pose
             const int eye = doc.findNode("EYE");
             REQUIRE(eye >= 0);
-            const thtest::GltfPrimitive& eyes =
-                doc.meshes[static_cast<size_t>(doc.nodes[static_cast<size_t>(eye)].mesh)].primitives[0];
-            CHECK(eyes.min.z > 0.0f);
-            CHECK(eyes.min.y > 0.0f);
+            const std::vector<Vec3> eyes = thtest::worldPositions(doc, eye, thtest::globalTransforms(doc, -1, 0));
+            REQUIRE(eyes.size() == 82);
+            f32 lowestY = eyes[0].y;
+            f32 lowestZ = eyes[0].z;
+            for (const Vec3& p : eyes) {
+                lowestY = std::min(lowestY, p.y);
+                lowestZ = std::min(lowestZ, p.z);
+            }
+            CHECK(lowestZ > 0.0f);
+            CHECK(lowestY > 0.0f);
         }
 
         // every picture beside the document opens in a reader of its own
@@ -665,8 +680,10 @@ TEST_CASE("three hundred models out of every corner of the installation", "[mode
 
     const project::ChunkIndex index = project::ChunkIndex::build(*catalog);
     size_t skinned = 0;
+    size_t clips = 0;
     size_t withPictures = 0;
     size_t checked = 0;
+    size_t mostInfluences = 0;
     for (const ExportEntry& entry : report->entries) {
         INFO(entry.asset.toString());
         REQUIRE(entry.status == ExportStatus::Ok);
@@ -689,10 +706,23 @@ TEST_CASE("three hundred models out of every corner of the installation", "[mode
             CHECK(width > 0);
         }
         withPictures += doc.images.empty() ? 0 : 1;
-        for (const std::string& warning : entry.warnings) {
-            if (warning.find("rest pose without a skin") != std::string::npos) {
-                ++skinned;
-                break;
+        skinned += doc.skins.empty() ? 0 : 1;
+        clips += doc.animations.size();
+        // neighbouring rotation keys on one hemisphere, in every clip
+        for (const thtest::GltfAnimation& animation : doc.animations) {
+            for (const thtest::GltfSampler& sampler : animation.samplers) {
+                CHECK(thtest::shortArcs(sampler));
+            }
+        }
+        for (const thtest::GltfMesh& mesh : doc.meshes) {
+            for (const thtest::GltfPrimitive& primitive : mesh.primitives) {
+                for (const std::array<f32, 4>& weights : primitive.weights) {
+                    size_t influences = 0;
+                    for (const f32 weight : weights) {
+                        influences += weight > 0 ? 1 : 0;
+                    }
+                    mostInfluences = std::max(mostInfluences, influences);
+                }
             }
         }
         ++checked;
@@ -701,11 +731,16 @@ TEST_CASE("three hundred models out of every corner of the installation", "[mode
     // the spread reaches both kinds of record
     CHECK(skinned > 0);
     CHECK(skinned < 300);
+    CHECK(clips > 0);
     CHECK(withPictures > 200);
+    // a vertex of the records names three bones at most (three index columns,
+    // two stored weights and the third made up to one), so one JOINTS_0 holds
+    // every influence and a second set is never needed
+    CHECK(mostInfluences == 3);
     std::filesystem::remove_all(out);
 }
 
-TEST_CASE("every model of the installation goes out as glTF", "[.sweep][model][export][game]")
+TEST_CASE("every model of the installation goes out as glTF with its clips", "[.sweep][model][export][game]")
 {
     const std::filesystem::path root = gameRoot();
     if (root.empty()) {
@@ -730,5 +765,662 @@ TEST_CASE("every model of the installation goes out as glTF", "[.sweep][model][e
     // every model leaves a document and a buffer, and the pictures of a pack
     // are written once for all the models naming them
     CHECK(report->totals.files > 2 * 7741);
+
+    // every document back through the reader: skins, clips and the spread of
+    // influences per vertex over the whole installation
+    size_t skinned = 0;
+    size_t skins = 0;
+    size_t clips = 0;
+    size_t channels = 0;
+    size_t longArcs = 0;
+    size_t withWarnings = 0;
+    std::array<size_t, 5> influences{}; // vertices by the number of bones they ride
+    for (const ExportEntry& entry : report->entries) {
+        INFO(entry.asset.toString());
+        std::filesystem::path document;
+        for (const std::string& name : entry.files) {
+            if (file::extension(file::fromUtf8(name)) == "gltf") {
+                document = out / file::fromUtf8(name);
+            }
+        }
+        REQUIRE_FALSE(document.empty());
+        const thtest::GltfDocument doc = thtest::readGltf(document);
+        INFO(doc.report());
+        CHECK(doc.valid());
+        skinned += doc.skins.empty() ? 0 : 1;
+        skins += doc.skins.size();
+        clips += doc.animations.size();
+        withWarnings += entry.warnings.empty() ? 0 : 1;
+        for (const thtest::GltfAnimation& animation : doc.animations) {
+            channels += animation.channels.size();
+            for (const thtest::GltfSampler& sampler : animation.samplers) {
+                longArcs += thtest::shortArcs(sampler) ? 0 : 1;
+            }
+        }
+        for (const thtest::GltfMesh& mesh : doc.meshes) {
+            for (const thtest::GltfPrimitive& primitive : mesh.primitives) {
+                for (const std::array<f32, 4>& weights : primitive.weights) {
+                    size_t count = 0;
+                    for (const f32 weight : weights) {
+                        count += weight > 0 ? 1 : 0;
+                    }
+                    ++influences[count];
+                }
+            }
+        }
+    }
+    CHECK(longArcs == 0);
+    // the numbers of the installation: 818 of the 1 043 models with a skeleton
+    // carry a skin (the rest hang rigid slots under bones or name meshes no
+    // pack holds), 442 of the 542 clip references resolve; a vertex rides one,
+    // two or three bones, never a fourth, let alone a fifth, so one JOINTS_0
+    // holds every influence
+    CHECK(skinned == 818);
+    CHECK(skins == 2547);
+    CHECK(clips == 442);
+    CHECK(channels == 35758);
+    CHECK(withWarnings > 0);
+    CHECK(influences[0] == 0);
+    CHECK(influences[1] == 1151354);
+    CHECK(influences[2] == 336415);
+    CHECK(influences[3] == 827287);
+    CHECK(influences[4] == 0);
     std::filesystem::remove_all(out);
+}
+
+// ------------------------------------------------------ skins and animations
+
+namespace {
+
+/// The row-vector composition the bone records use for their rest matrix:
+/// the rotation of the quaternion in row form, the translation in the last
+/// row.
+Mat4 rowCompose(const Quat& q, const Vec3& t)
+{
+    Mat4 m;
+    m.at(0, 0) = 1 - 2 * (q.y * q.y + q.z * q.z);
+    m.at(0, 1) = 2 * (q.x * q.y + q.z * q.w);
+    m.at(0, 2) = 2 * (q.x * q.z - q.y * q.w);
+    m.at(1, 0) = 2 * (q.x * q.y - q.z * q.w);
+    m.at(1, 1) = 1 - 2 * (q.x * q.x + q.z * q.z);
+    m.at(1, 2) = 2 * (q.y * q.z + q.x * q.w);
+    m.at(2, 0) = 2 * (q.x * q.z + q.y * q.w);
+    m.at(2, 1) = 2 * (q.y * q.z - q.x * q.w);
+    m.at(2, 2) = 1 - 2 * (q.x * q.x + q.y * q.y);
+    m.at(3, 0) = t.x;
+    m.at(3, 1) = t.y;
+    m.at(3, 2) = t.z;
+    return m;
+}
+
+Vec3 rowTransform(const Vec3& v, const Mat4& m)
+{
+    return Vec3{v.x * m.at(0, 0) + v.y * m.at(1, 0) + v.z * m.at(2, 0) + m.at(3, 0),
+                v.x * m.at(0, 1) + v.y * m.at(1, 1) + v.z * m.at(2, 1) + m.at(3, 1),
+                v.x * m.at(0, 2) + v.y * m.at(1, 2) + v.z * m.at(2, 2) + m.at(3, 2)};
+}
+
+// 120 degrees around (1, 1, 1): every component 0.5, the row-vector matrix is
+// the exact permutation (x, y, z) -> (z, x, y). The same numbers the skinning
+// tests of the geometry module pin their answers with.
+constexpr Quat kTurn{0.5f, 0.5f, 0.5f, 0.5f};
+constexpr Quat kHalfZ{0, 0, 1, 0}; // 180 degrees around Z
+constexpr Quat kIdentity{0, 0, 0, 1};
+
+geometry::Bone makeBone(std::string name, i32 skinId, i32 parent, const Vec3& t, const Quat& q = kIdentity)
+{
+    geometry::Bone bone;
+    bone.name = std::move(name);
+    bone.skinId = skinId;
+    bone.parent = parent;
+    bone.translation = t;
+    bone.rotation = q;
+    bone.localRest = rowCompose(q, t);
+    return bone;
+}
+
+/// Bone A at (1, 2, 3), bone B ten units along X under it.
+geometry::Skeleton chainSkeleton()
+{
+    geometry::Skeleton skeleton;
+    skeleton.bones.push_back(makeBone("A", 0, -1, Vec3{1, 2, 3}));
+    skeleton.bones.push_back(makeBone("B", 1, 0, Vec3{10, 0, 0}));
+    skeleton.bones[0].firstChild = 1;
+    return skeleton;
+}
+
+/// One track bending bone A over three frames at 10 fps with two position
+/// keys, one keeping B still, one naming a bone the skeleton does not hold.
+geometry::Animation bendClip()
+{
+    geometry::BoneTrack a;
+    a.bone = "A";
+    a.durationUs = 1000000;
+    a.framesPerUs = 1e-5f;
+    a.positions = {{0, {0, 0, 4}}, {200000, {2, 0, 4}}};
+    a.rotations = {kIdentity, kTurn, kHalfZ};
+
+    geometry::BoneTrack b;
+    b.bone = "B";
+    b.durationUs = 1000000;
+    b.framesPerUs = 1e-5f;
+    b.rotations = {kIdentity, kIdentity, kIdentity};
+
+    geometry::BoneTrack loose;
+    loose.bone = "C";
+    loose.durationUs = 1000000;
+    loose.framesPerUs = 1e-5f;
+    loose.rotations = {kHalfZ, kHalfZ, kHalfZ};
+
+    geometry::Animation clip;
+    clip.name = "Bend";
+    clip.durationUs = 1000000;
+    clip.fps = 10.0f;
+    clip.tracks = {a, b, loose};
+    return clip;
+}
+
+geometry::Vertex skinnedVertex(f32 x, f32 y, f32 z, u8 bone0, u8 bone1, f32 weight0, f32 weight1)
+{
+    geometry::Vertex v;
+    v.position = {x, y, z};
+    v.normal = {0, 1, 0};
+    v.boneIndex[0] = bone0;
+    v.boneIndex[1] = bone1;
+    v.boneWeight[0] = weight0;
+    v.boneWeight[1] = weight1;
+    return v;
+}
+
+/// The chain, a skinned slot over both bones, a rigid slot on bone B and the
+/// bend clip; the answers below are the ones the skinning tests of the
+/// geometry module computed by hand for the same data.
+GltfScene chainScene()
+{
+    GltfScene scene;
+    scene.name = "chain";
+    scene.skeleton = chainSkeleton();
+
+    GltfPart blend;
+    blend.name = "blend";
+    blend.mesh.name = "blend";
+    blend.mesh.skinned = true;
+    blend.mesh.skinIds = {0, 1};
+    Mat4 shifted; // inverse bind of entry 0 moves by (-1, 0, -4)
+    shifted.at(3, 0) = -1;
+    shifted.at(3, 2) = -4;
+    blend.mesh.inverseBind = {shifted, Mat4{}};
+    blend.mesh.vertices = {
+        skinnedVertex(1, 0, 0, 0, 1, 1.0f, 0),    // the full weight on one bone
+        skinnedVertex(0, 0, 1, 1, 1, 0.5f, 0.5f), // the same bone twice: weights add
+        skinnedVertex(0, 0, 0, 0, 1, 0.5f, 0.5f), // an even blend of both bones
+    };
+    blend.mesh.indices = {0, 1, 2};
+    blend.joints = {0, 1};
+    blend.inverseBind = blend.mesh.inverseBind;
+    scene.parts.push_back(std::move(blend));
+
+    GltfPart prop;
+    prop.name = "prop";
+    prop.mesh.name = "prop";
+    prop.mesh.skinIds = {1};
+    prop.mesh.vertices = {skinnedVertex(0, 0, 1, 0, 0, 0, 0), skinnedVertex(1, 0, 0, 0, 0, 0, 0),
+                          skinnedVertex(0, 1, 0, 0, 0, 0, 0)};
+    prop.mesh.indices = {0, 1, 2};
+    prop.bone = 1;
+    scene.parts.push_back(std::move(prop));
+
+    scene.animations.push_back(bendClip());
+    return scene;
+}
+
+void checkClose(const Vec3& got, f32 x, f32 y, f32 z, f32 tolerance = 1e-5f)
+{
+    CHECK(std::fabs(got.x - x) <= tolerance);
+    CHECK(std::fabs(got.y - y) <= tolerance);
+    CHECK(std::fabs(got.z - z) <= tolerance);
+}
+
+/// Largest difference between a golden row matrix and the transpose of a
+/// column matrix the document evaluates to.
+f64 matrixDifference(const json::Value::Array& want, const thtest::GltfMatrix& got)
+{
+    const Mat4 rows = got.transposed();
+    f64 out = 0;
+    for (size_t k = 0; k < 16; ++k) {
+        out = std::max(out, std::abs(static_cast<f64>(rows.m[k]) - want[k].asNumber()));
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("a two bone chain comes back posed the way the game poses it", "[model][export]")
+{
+    const std::filesystem::path dir = makeOutputDir("th_gltf_chain");
+    const GltfScene scene = chainScene();
+    const Result<GltfOutput> written = writeGltf(scene, dir / "chain.gltf");
+    REQUIRE(written);
+    CHECK(written->warnings.size() == 1); // the track naming bone C
+    CHECK(written->warnings[0].find("name no bone") != std::string::npos);
+
+    const thtest::GltfDocument doc = thtest::readGltf(dir / "chain.gltf");
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+
+    // two slots, two bones and the root; B hangs under A, the rigid slot
+    // under B, the skinned slot and A under the root
+    REQUIRE(doc.nodes.size() == 5);
+    const int a = doc.findNode("A");
+    const int b = doc.findNode("B");
+    const int blend = doc.findNode("blend");
+    const int prop = doc.findNode("prop");
+    REQUIRE(a >= 0);
+    REQUIRE(b >= 0);
+    REQUIRE(blend >= 0);
+    REQUIRE(prop >= 0);
+    REQUIRE(doc.sceneNodes.size() == 1);
+    const int root = doc.sceneNodes[0];
+    CHECK(doc.parentOf(a) == root);
+    CHECK(doc.parentOf(b) == a);
+    CHECK(doc.parentOf(prop) == b);
+    CHECK(doc.parentOf(blend) == root);
+    checkClose(doc.nodes[static_cast<size_t>(a)].translation, 1, 2, 3);
+    checkClose(doc.nodes[static_cast<size_t>(b)].translation, 10, 0, 0);
+
+    // the skin over the palette in palette order, its root the model root
+    REQUIRE(doc.skins.size() == 1);
+    CHECK(doc.nodes[static_cast<size_t>(blend)].skin == 0);
+    CHECK(doc.nodes[static_cast<size_t>(prop)].skin == -1);
+    CHECK(doc.skins[0].joints == std::vector<int>{a, b});
+    CHECK(doc.skins[0].skeleton == root);
+    REQUIRE(doc.skins[0].inverseBind.size() == 2);
+
+    // the same bone named twice merges into one weight of one; every vertex
+    // adds up to one
+    const thtest::GltfPrimitive& skinned =
+        doc.meshes[static_cast<size_t>(doc.nodes[static_cast<size_t>(blend)].mesh)].primitives[0];
+    REQUIRE(skinned.hasSkin);
+    REQUIRE(skinned.weights.size() == 3);
+    CHECK(skinned.joints[1][0] == 1);
+    CHECK(skinned.weights[1][0] == 1.0f);
+    CHECK(skinned.weights[1][1] == 0.0f);
+    for (const std::array<f32, 4>& weights : skinned.weights) {
+        f64 sum = 0;
+        for (const f32 w : weights) {
+            sum += w;
+        }
+        CHECK(std::abs(sum - 1.0) <= 1e-6);
+    }
+
+    // one animation: rotation and translation for A, rotation for B, nothing
+    // for the bone the skeleton does not hold
+    REQUIRE(doc.animations.size() == 1);
+    CHECK(doc.animations[0].name == "Bend");
+    CHECK(doc.animations[0].channels.size() == 3);
+    for (const thtest::GltfSampler& sampler : doc.animations[0].samplers) {
+        CHECK(sampler.interpolation == "LINEAR");
+        CHECK(thtest::shortArcs(sampler));
+    }
+
+    // the rest pose: A at (1, 2, 3), B ten further along X
+    {
+        const std::vector<thtest::GltfMatrix> rest = thtest::globalTransforms(doc, -1, 0);
+        const std::vector<Vec3> body = thtest::worldPositions(doc, blend, rest);
+        REQUIRE(body.size() == 3);
+        checkClose(body[0], 1, 2, -1); // (1,0,0) shifted by (-1,0,-4), then moved to A
+        const std::vector<Vec3> rigid = thtest::worldPositions(doc, prop, rest);
+        REQUIRE(rigid.size() == 3);
+        checkClose(rigid[0], 11, 2, 4);
+    }
+
+    // 100 000 us at 10 fps is frame 1: A turned by kTurn and halfway between
+    // its position keys, the answers of the skinning tests of the geometry
+    // module
+    {
+        const std::vector<thtest::GltfMatrix> bent = thtest::globalTransforms(doc, 0, 0.1);
+        const std::vector<Vec3> body = thtest::worldPositions(doc, blend, bent);
+        REQUIRE(body.size() == 3);
+        checkClose(body[0], -3, 0, 4);
+        checkClose(body[1], 2, 10, 4);
+        checkClose(body[2], -1, 4.5f, 4);
+        const std::vector<Vec3> rigid = thtest::worldPositions(doc, prop, bent);
+        REQUIRE(rigid.size() == 3);
+        checkClose(rigid[0], 2, 10, 4);
+        checkClose(rigid[1], 1, 11, 4);
+        checkClose(rigid[2], 1, 10, 5);
+    }
+
+    // past the last key both the frame and the position clamp: A turned half
+    // way round Z at (2, 0, 4)
+    {
+        const std::vector<thtest::GltfMatrix> late = thtest::globalTransforms(doc, 0, 0.9);
+        const std::vector<Vec3> body = thtest::worldPositions(doc, blend, late);
+        checkClose(body[0], 2, 0, 0);
+        const std::vector<Vec3> rigid = thtest::worldPositions(doc, prop, late);
+        checkClose(rigid[0], -8, 0, 5);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a bone matrix goes out transposed, as a rotation and a translation", "[model][export]")
+{
+    const std::filesystem::path dir = makeOutputDir("th_gltf_transpose");
+    GltfScene scene;
+    scene.name = "one bone";
+    scene.skeleton.bones.push_back(makeBone("turned", 0, -1, Vec3{1, 2, 3}, kTurn));
+    const Mat4& rest = scene.skeleton.bones[0].localRest;
+    // the row form of kTurn is the permutation (x, y, z) -> (z, x, y)
+    CHECK(rest.at(0, 1) == 1.0f);
+    CHECK(rest.at(1, 2) == 1.0f);
+    CHECK(rest.at(2, 0) == 1.0f);
+
+    // a skinned slot whose one bind matrix is that same matrix, so both the
+    // node and the skin carry it
+    GltfPart part;
+    part.name = "skin";
+    part.mesh.skinIds = {0};
+    part.mesh.inverseBind = {rest};
+    part.mesh.vertices = {skinnedVertex(1, 0, 0, 0, 0, 1, 0), skinnedVertex(0, 1, 0, 0, 0, 1, 0),
+                          skinnedVertex(0, 0, 1, 0, 0, 1, 0)};
+    part.mesh.indices = {0, 1, 2};
+    part.joints = {0};
+    part.inverseBind = {rest};
+    scene.parts.push_back(std::move(part));
+
+    const Result<GltfOutput> written = writeGltf(scene, dir / "turned.gltf");
+    REQUIRE(written);
+    CHECK(written->warnings.empty()); // a pure rotation: no scale, nothing skewed
+    const thtest::GltfDocument doc = thtest::readGltf(dir / "turned.gltf");
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+
+    const int bone = doc.findNode("turned");
+    REQUIRE(bone >= 0);
+    const thtest::GltfNode& node = doc.nodes[static_cast<size_t>(bone)];
+    checkClose(node.translation, 1, 2, 3);
+    // the quaternion comes back as itself, up to the sign both spellings share
+    const f32 sign = node.rotation.w < 0 ? -1.0f : 1.0f;
+    CHECK(std::fabs(sign * node.rotation.x - 0.5f) <= 1e-6f);
+    CHECK(std::fabs(sign * node.rotation.y - 0.5f) <= 1e-6f);
+    CHECK(std::fabs(sign * node.rotation.z - 0.5f) <= 1e-6f);
+    CHECK(std::fabs(sign * node.rotation.w - 0.5f) <= 1e-6f);
+
+    // composed the glTF way (column vectors) the node is the transpose of the
+    // record matrix: the same points come out of both
+    const std::vector<thtest::GltfMatrix> globals = thtest::globalTransforms(doc, -1, 0);
+    const Mat4 back = globals[static_cast<size_t>(bone)].transposed();
+    for (size_t k = 0; k < 16; ++k) {
+        CAPTURE(k);
+        CHECK(std::fabs(back.m[k] - rest.m[k]) <= 1e-6f);
+    }
+    const Vec3 probe{0.25f, -2.0f, 7.5f};
+    const Vec3 viaRows = rowTransform(probe, rest);
+    const Vec3 viaColumns = globals[static_cast<size_t>(bone)].apply(probe);
+    checkClose(viaColumns, viaRows.x, viaRows.y, viaRows.z, 1e-6f);
+
+    // the bind matrix went out as the sixteen floats of the record: the
+    // row-major array of the row form is the column-major array glTF reads
+    REQUIRE(doc.skins.size() == 1);
+    REQUIRE(doc.skins[0].inverseBind.size() == 1);
+    for (size_t k = 0; k < 16; ++k) {
+        CAPTURE(k);
+        CHECK(doc.skins[0].inverseBind[0][k] == rest.m[k]);
+    }
+    thtest::GltfMatrix bind;
+    for (size_t k = 0; k < 16; ++k) {
+        bind.m[k] = doc.skins[0].inverseBind[0][k];
+    }
+    const Vec3 bound = bind.apply(probe);
+    checkClose(bound, viaRows.x, viaRows.y, viaRows.z, 1e-6f);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("antipodal keys are turned onto one hemisphere", "[model][export]")
+{
+    const std::filesystem::path dir = makeOutputDir("th_gltf_hemisphere");
+    GltfScene scene = chainScene();
+    // q and -q spell the same rotation; written as they are, a viewer would
+    // swing the long way round between them
+    const Quat flipped{-kTurn.x, -kTurn.y, -kTurn.z, -kTurn.w};
+    scene.animations[0].tracks[0].rotations = {kTurn, flipped, kTurn};
+    scene.animations[0].tracks[0].positions.clear();
+    const Result<GltfOutput> written = writeGltf(scene, dir / "flip.gltf");
+    REQUIRE(written);
+    const thtest::GltfDocument doc = thtest::readGltf(dir / "flip.gltf");
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+    REQUIRE(doc.animations.size() == 1);
+    for (const thtest::GltfSampler& sampler : doc.animations[0].samplers) {
+        CHECK(thtest::shortArcs(sampler));
+    }
+    // and half way between two keys the pose is still the one rotation
+    const int prop = doc.findNode("prop");
+    REQUIRE(prop >= 0);
+    const std::vector<Vec3> atKey = thtest::worldPositions(doc, prop, thtest::globalTransforms(doc, 0, 0.0));
+    const std::vector<Vec3> between = thtest::worldPositions(doc, prop, thtest::globalTransforms(doc, 0, 0.05));
+    REQUIRE(atKey.size() == 3);
+    REQUIRE(between.size() == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        checkClose(between[i], atKey[i].x, atKey[i].y, atKey[i].z);
+    }
+    // the turned bone A keeps its rest translation: (1, 2, 3), B along the
+    // turned X axis of A, which is world Y
+    checkClose(atKey[0], 2, 12, 3);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a rest matrix with a scale keeps it on the node and says so", "[model][export]")
+{
+    const std::filesystem::path dir = makeOutputDir("th_gltf_scaled");
+    GltfScene scene;
+    scene.name = "scaled";
+    geometry::Bone bone = makeBone("big", 0, -1, Vec3{0, 5, 0});
+    for (int i = 0; i < 3; ++i) {
+        bone.localRest.at(i, i) = 2.0f;
+    }
+    scene.skeleton.bones.push_back(bone);
+    GltfPart part;
+    part.name = "prop";
+    part.mesh.skinIds = {0};
+    part.mesh.vertices = {skinnedVertex(1, 0, 0, 0, 0, 0, 0), skinnedVertex(0, 1, 0, 0, 0, 0, 0),
+                          skinnedVertex(0, 0, 1, 0, 0, 0, 0)};
+    part.mesh.indices = {0, 1, 2};
+    part.bone = 0;
+    scene.parts.push_back(std::move(part));
+
+    const Result<GltfOutput> written = writeGltf(scene, dir / "scaled.gltf");
+    REQUIRE(written);
+    REQUIRE(written->warnings.size() == 1);
+    CHECK(written->warnings[0].find("carry a scale") != std::string::npos);
+    const thtest::GltfDocument doc = thtest::readGltf(dir / "scaled.gltf");
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+    const int big = doc.findNode("big");
+    REQUIRE(big >= 0);
+    checkClose(doc.nodes[static_cast<size_t>(big)].scale, 2, 2, 2);
+    const std::vector<Vec3> moved =
+        thtest::worldPositions(doc, doc.findNode("prop"), thtest::globalTransforms(doc, -1, 0));
+    REQUIRE(moved.size() == 3);
+    checkClose(moved[0], 2, 5, 0);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a clip selection nobody knows is refused", "[model][export]")
+{
+    CHECK(clipSelectionName(ClipSelection::Own) == std::string("own"));
+    ClipSelection selection = ClipSelection::Own;
+    CHECK(clipSelectionFromName("none", selection));
+    CHECK(selection == ClipSelection::None);
+    CHECK(clipSelectionFromName("all", selection));
+    CHECK(selection == ClipSelection::All);
+    CHECK_FALSE(clipSelectionFromName("some", selection));
+    CHECK(selection == ClipSelection::All);
+
+    const std::filesystem::path dir = makeOutputDir("th_gltf_clips");
+    ModelExporter exporter;
+    ExportTarget target;
+    target.directory = dir;
+    target.baseName = "thing";
+    ExportOptions options;
+    options.animations = "some";
+    const ExportContext context;
+    const CancelToken idle;
+    AssetRef asset;
+    asset.kind = AssetKind::Model;
+    asset.chunk = "[NS]OBJ\\1";
+    const Result<ExportOutput> output = exporter.run(asset, target, options, context, kQuiet, idle);
+    REQUIRE_FALSE(output);
+    CHECK(output.error().message.find("unknown animation selection") != std::string::npos);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("frame 5 of the Run out of the written document matches the golden pose", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<Bytes> text = file::readAll(std::filesystem::path(TH_TEST_DATA_DIR) / "beetle_run_frame5.json");
+    REQUIRE(text);
+    const Result<json::Value> golden =
+        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    REQUIRE(golden);
+
+    // the beetle written the way the exporter writes it, then read back
+    const std::filesystem::path out = makeOutputDir("th_model_export_golden");
+    ModelExporter exporter;
+    ExportTarget target;
+    target.directory = out;
+    target.baseName = "beetle";
+    ExportOptions options;
+    ExportContext context;
+    context.gameRoot = root;
+    AssetRef asset;
+    asset.kind = AssetKind::Model;
+    asset.file = std::filesystem::path("Resources") / "Character Beetle.prp";
+    asset.chunk = golden->get("model").asString();
+    const CancelToken idle;
+    const Result<ExportOutput> written = exporter.run(asset, target, options, context, kQuiet, idle);
+    REQUIRE(written);
+    const thtest::GltfDocument doc = thtest::readGltf(out / "beetle.gltf");
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+
+    // the rest pose out of the node hierarchy alone
+    const std::vector<thtest::GltfMatrix> rest = thtest::globalTransforms(doc, -1, 0);
+    f64 restDifference = 0;
+    for (const json::Value& entry : golden->get("restBones").asArray()) {
+        const int node = doc.findNode(entry.get("name").asString());
+        REQUIRE(node >= 0);
+        restDifference =
+            std::max(restDifference, matrixDifference(entry.get("world").asArray(), rest[static_cast<size_t>(node)]));
+    }
+    CAPTURE(restDifference);
+    CHECK(restDifference <= 1e-4);
+
+    // frame 5 of the Run: the samplers evaluated at the time the game plays
+    // that frame at, the world matrices through the hierarchy
+    const int run = doc.findAnimation(golden->get("animation").asString());
+    REQUIRE(run >= 0);
+    const f64 fps = golden->get("fps").asNumber();
+    const f64 seconds = static_cast<f64>(std::llround(golden->get("gameFrame").asNumber() * 1e6 / fps)) / 1e6;
+    const std::vector<thtest::GltfMatrix> frame = thtest::globalTransforms(doc, run, seconds);
+    f64 frameDifference = 0;
+    for (const json::Value& entry : golden->get("frameBones").asArray()) {
+        const int node = doc.findNode(entry.get("name").asString());
+        REQUIRE(node >= 0);
+        frameDifference =
+            std::max(frameDifference, matrixDifference(entry.get("world").asArray(), frame[static_cast<size_t>(node)]));
+    }
+    CAPTURE(frameDifference);
+    CHECK(frameDifference <= 1e-4);
+
+    // and the skinned vertices of both slots, the body through its skin and
+    // the eyes through theirs; slots are told apart by their vertex count
+    REQUIRE(golden->get("meshes").size() == 2);
+    for (const json::Value& slot : golden->get("meshes").asArray()) {
+        const auto vertexCount = static_cast<size_t>(slot.get("vertexCount").asInt());
+        CAPTURE(slot.get("chunk").asString());
+        int node = -1;
+        for (size_t i = 0; i < doc.nodes.size(); ++i) {
+            if (doc.nodes[i].mesh >= 0 &&
+                doc.meshes[static_cast<size_t>(doc.nodes[i].mesh)].primitives[0].positions.size() == vertexCount) {
+                node = static_cast<int>(i);
+            }
+        }
+        REQUIRE(node >= 0);
+        const std::vector<Vec3> positions = thtest::worldPositions(doc, node, frame);
+        REQUIRE(positions.size() == vertexCount);
+        const json::Value::Array& want = slot.get("positions").asArray();
+        REQUIRE(want.size() == vertexCount * 3);
+        f64 vertexDifference = 0;
+        for (size_t i = 0; i < vertexCount; ++i) {
+            vertexDifference = std::max(vertexDifference, std::abs(positions[i].x - want[i * 3].asNumber()));
+            vertexDifference = std::max(vertexDifference, std::abs(positions[i].y - want[i * 3 + 1].asNumber()));
+            vertexDifference = std::max(vertexDifference, std::abs(positions[i].z - want[i * 3 + 2].asNumber()));
+        }
+        CAPTURE(vertexDifference);
+        CHECK(vertexDifference <= 1e-4);
+    }
+    std::filesystem::remove_all(out);
+}
+
+TEST_CASE("the beetle with every clip its skeleton plays", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+    std::vector<AssetRef> assets;
+    for (const project::AssetEntry& asset : catalog->assets()) {
+        if (asset.kind == AssetKind::Model && asset.chunk == kBeetle) {
+            assets.push_back(catalog->refOf(asset));
+        }
+    }
+    REQUIRE(assets.size() == 1);
+
+    const std::filesystem::path out = makeOutputDir("th_model_export_shared");
+    project::PackCache packs;
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &packs;
+    context.catalog = &*catalog;
+    const ExporterRegistry registry = modelOnly();
+    ExportRequest request = makeRequest(assets, out, "glb", true);
+    request.options.animations = "all";
+    const Result<ExportReport> report = exportAssets(request, registry, context);
+    REQUIRE(report);
+    REQUIRE(report->totals.ok == 1);
+    REQUIRE(report->entries[0].files.size() == 1);
+    const thtest::GltfDocument doc = thtest::readGltf(out / file::fromUtf8(report->entries[0].files[0]));
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+    // the Run the record names and the thirteen other clips of its own pack
+    // that score on its bones, none of the human clips
+    CHECK(doc.animations.size() == 14);
+    CHECK(doc.findAnimation("Run") >= 0);
+    for (const thtest::GltfAnimation& animation : doc.animations) {
+        CHECK_FALSE(animation.channels.empty());
+        for (const thtest::GltfSampler& sampler : animation.samplers) {
+            CHECK(thtest::shortArcs(sampler));
+        }
+    }
+
+    // and none at all when asked for none: the skin stays
+    request.options.animations = "none";
+    const std::filesystem::path bare = makeOutputDir("th_model_export_bare");
+    request.options.outputDir = bare;
+    const Result<ExportReport> still = exportAssets(request, registry, context);
+    REQUIRE(still);
+    REQUIRE(still->totals.ok == 1);
+    const thtest::GltfDocument quiet = thtest::readGltf(bare / file::fromUtf8(still->entries[0].files[0]));
+    INFO(quiet.report());
+    REQUIRE(quiet.valid());
+    CHECK(quiet.animations.empty());
+    CHECK(quiet.skins.size() == 2);
+    std::filesystem::remove_all(out);
+    std::filesystem::remove_all(bare);
 }

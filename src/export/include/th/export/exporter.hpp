@@ -4,6 +4,7 @@
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
+#include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
@@ -25,7 +26,10 @@ struct ExportOptions
     bool overwrite = true;
     bool flipTextures = false;  // first row at the bottom
     bool embedTextures = false; // glTF: textures inside the .glb
-    bool includeAnimations = true;
+    /// Clips a model goes out with: "own" (the ones its record names), "all"
+    /// (those plus every shared clip its skeleton plays, matched by bone
+    /// names the way the viewer of the application lists them) or "none".
+    std::string animations = "own";
     std::string textureFormat = "png"; // png | dds | tga
     u32 textureMip = 0;                // level a png or a tga is written from, 0 being the base
     std::string modelFormat = "gltf";  // gltf | glb | obj
@@ -80,6 +84,12 @@ struct ExportContext
     /// without a catalog.
     [[nodiscard]] const project::ChunkIndex* chunkIndex() const;
 
+    /// The clips of the installation reduced to the bone names they drive,
+    /// built out of the catalog on first use and kept for the rest of the run;
+    /// what an export of a model with every clip its skeleton plays needs.
+    /// Fails without a catalog, or when the packs cannot be read.
+    [[nodiscard]] Result<std::shared_ptr<const project::AnimationIndex>> animationIndex() const;
+
 private:
     /// Held behind a pointer so that a context stays a plain value the callers
     /// fill member by member; several exporters may reach for the index at
@@ -89,6 +99,9 @@ private:
         std::mutex mutex;
         std::shared_ptr<const project::ChunkIndex> index;
         const project::Catalog* builtFrom = nullptr;
+        std::shared_ptr<const project::AnimationIndex> animations;
+        const project::Catalog* animationsFrom = nullptr;
+        std::unique_ptr<project::PackCache> ownPacks; // when the caller shares none
     };
 
     mutable std::shared_ptr<SharedIndex> m_index = std::make_shared<SharedIndex>();
