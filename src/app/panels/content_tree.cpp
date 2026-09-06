@@ -32,6 +32,8 @@ ContentTree::ContentTree(AppContext& context, QWidget* parent) : QWidget(parent)
 
     connect(m_tree, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem* current, QTreeWidgetItem*) { onCurrentChanged(current); });
+    connect(m_tree, &QTreeWidget::itemDoubleClicked, this,
+            [this](QTreeWidgetItem* item, int) { onItemDoubleClicked(item); });
     connect(&m_context, &AppContext::catalogReady, this, &ContentTree::rebuild);
     connect(&m_context, &AppContext::projectClosed, this, [this]() { m_tree->clear(); });
 }
@@ -149,6 +151,24 @@ void ContentTree::onCurrentChanged(QTreeWidgetItem* current)
     const auto expansion =
         expansionValue.isValid() ? static_cast<ExpansionFilter>(expansionValue.toInt()) : ExpansionFilter::Any;
     emit fileFilterChanged(std::filesystem::path(file.toStdWString()), kind, anyKind, expansion);
+}
+
+void ContentTree::onItemDoubleClicked(QTreeWidgetItem* item)
+{
+    if (!item) {
+        return;
+    }
+    // a pack row carries kRoleFile without kRoleKind; every other row either
+    // carries no file (a group header) or carries both (a Maps/Videos/Fonts/
+    // Text leaf, which no document reads by double click yet)
+    const QString file = item->data(0, kRoleFile).toString();
+    if (file.isEmpty() || item->data(0, kRoleKind).isValid() || !m_context.project()) {
+        return;
+    }
+    const AssetRef ref = AssetRef::makeRef(project::AssetKind::Text, std::filesystem::path(file.toStdWString()),
+                                           std::string(AppContext::kXmlChunkPrefix), item->text(0).toStdString(),
+                                           m_context.project()->gameRoot);
+    m_context.openAsset(ref);
 }
 
 } // namespace th::app

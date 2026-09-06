@@ -2,8 +2,11 @@
 
 #include "thumbnail_provider.hpp"
 
+#include <th/container/file_kind.hpp>
+#include <th/container/pack.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
+#include <th/core/strings.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
@@ -30,6 +33,108 @@ constexpr const char* kCancelledMessage = "cancelled";
 /// Template index cache of a project, beside the catalog cache. The path is
 /// built here because the project file only knows the folder.
 constexpr const char* kTemplateIndexCacheName = "templates.bin";
+
+/// One Lua chunk of a file, addressed the way a script key spells it: the
+/// selector is a record name on a map, a record chunk or name in a pack, or
+/// the number of the chunk among the ones the file carries; `which` picks one
+/// chunk of a record holding several.
+struct FoundScript
+{
+    std::string name;
+    std::string title;
+    std::string storedSource;
+    Bytes bytecode;
+};
+
+/// The chunks a record keeps: a pack holds byte code as a field of an entity
+/// template, and the field id depends on the class of the record, so the
+/// chunks are found in the bytes rather than looked up by field.
+void addRecordChunks(ByteSpan bytes, const std::string& name, const std::string& title, std::vector<FoundScript>& out)
+{
+    for (const Span& span : script::findChunks(bytes)) {
+        FoundScript found;
+        found.name = name;
+        found.title = title;
+        const auto begin = bytes.begin() + static_cast<ptrdiff_t>(span.offset);
+        found.bytecode.assign(begin, begin + static_cast<ptrdiff_t>(span.size()));
+        out.push_back(std::move(found));
+    }
+}
+
+/// The number a purely numeric selector stands for.
+std::optional<u64> asIndex(const std::string& text)
+{
+    if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) {
+        return std::nullopt;
+    }
+    try {
+        return std::stoull(text);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+Result<FoundScript> findScript(const std::filesystem::path& path, const std::string& selector, size_t which)
+{
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return data.error();
+    }
+    const std::optional<u64> index = asIndex(selector);
+    const container::FileKind kind = container::detectFileKind(*data, data->size());
+    std::vector<FoundScript> found;
+    if (kind == container::FileKind::MapFile) {
+        Result<map::Map> parsed = map::parseMap(*data, path);
+        if (!parsed) {
+            return parsed.error();
+        }
+        for (size_t i = 0; i < parsed->scripts.size(); ++i) {
+            map::ScriptEntry& entry = parsed->scripts[i];
+            const bool wanted = (!selector.empty() && str::iequals(entry.name, selector)) || (index && *index == i);
+            if (entry.bytecode.empty() || !wanted) {
+                continue;
+            }
+            FoundScript one;
+            one.name = entry.name;
+            one.storedSource = std::move(entry.source);
+            one.bytecode = std::move(entry.bytecode);
+            found.push_back(std::move(one));
+        }
+    } else if (kind == container::FileKind::ResourcePack) {
+        Result<container::Pack> opened = container::Pack::open(path);
+        if (!opened) {
+            return opened.error();
+        }
+        for (const container::Entry& item : opened->topList().entries) {
+            for (const container::AssetRecord& record : opened->recordsOf(item.id)) {
+                if (str::iequals(record.chunk, selector) ||
+                    (!record.name.empty() && str::iequals(record.name, selector))) {
+                    addRecordChunks(opened->recordBytes(record), record.chunk, record.name, found);
+                }
+            }
+        }
+    }
+    if (found.empty()) {
+        // a loose byte code file, the quest file, or a name nothing carried:
+        // the chunks of the raw bytes, addressed by number
+        std::vector<FoundScript> all;
+        addRecordChunks(*data, file::toUtf8(path.filename()), {}, all);
+        if (selector.empty() && all.size() == 1) {
+            found.push_back(std::move(all.front()));
+        } else if (index && *index < all.size()) {
+            found.push_back(std::move(all[static_cast<size_t>(*index)]));
+        }
+    }
+    if (found.empty()) {
+        return Error("no script " + (selector.empty() ? std::string("in ") + file::toUtf8(path) : selector) + " in " +
+                     file::toUtf8(path));
+    }
+    if (which >= found.size()) {
+        return Error("chunk " + std::to_string(which) + " of " + selector + ": the record carries " +
+                     std::to_string(found.size()));
+    }
+    return std::move(found[which]);
+}
 
 /// The pack cache of the application seen as the opener the object builder of
 /// a map asks for. The cache hands out shared pointers, so a pack stays alive
@@ -162,6 +267,9 @@ void AppContext::closeProject()
     closeModel();
     closeMap();
     closeTexture();
+    closeText();
+    closeScript();
+    closeXml();
     cancelJob(m_catalogJob);
     m_catalogJob = 0;
     m_catalogSlot.reset();
@@ -190,9 +298,95 @@ void AppContext::closeProject()
     }
 }
 
+void AppContext::openText()
+{
+    if (!m_project || m_text || m_textJob != 0) {
+        return; // read once per project
+    }
+    const std::filesystem::path root = m_project->gameRoot;
+    auto slot = std::make_shared<TextSlot>();
+    m_textSlot = slot;
+    m_textJob = runTracked(QStringLiteral("Reading the string tables"), [root, slot](const JobProgress& progress,
+                                                                                     const CancelToken& cancel) {
+        auto data = std::make_shared<TextData>();
+        Result<text::LocalizationIndex> strings = text::LocalizationIndex::build(
+            root, std::nullopt, [&progress, &cancel](float fraction, const std::string& what) {
+                if (!cancel.cancelled()) {
+                    progress(fraction * 0.95f, what);
+                }
+            });
+        if (cancel.cancelled()) {
+            return Status(Error(kCancelledMessage));
+        }
+        if (!strings) {
+            return Status(strings.error());
+        }
+        data->strings = std::move(*strings);
+        progress(0.97f, "reading the quests");
+        Result<std::vector<quest::Quest>> quests = quest::loadQuests(root / file::fromUtf8(kQuestFile));
+        if (!quests) {
+            return Status(quests.error());
+        }
+        data->quests = std::move(*quests);
+        slot->text = std::move(data);
+        progress(1.0f, "done");
+        return Status::success();
+    });
+}
+
+void AppContext::closeText()
+{
+    cancelJob(m_textJob);
+    m_textJob = 0;
+    m_textSlot.reset();
+    if (m_text) {
+        m_text.reset();
+        emit textClosed();
+    }
+}
+
+void AppContext::adoptText(quint64 id)
+{
+    m_textJob = 0;
+    const std::shared_ptr<TextSlot> slot = std::move(m_textSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->text) {
+        emit textFailed(info->message.empty() ? QStringLiteral("the string tables produced nothing")
+                                              : QString::fromStdString(info->message));
+        return;
+    }
+    m_text = slot->text;
+    emit textOpened();
+}
+
 void AppContext::openAsset(const AssetRef& ref)
 {
     m_pendingAssetRef.reset();
+    if (isScriptRef(ref)) {
+        // no catalog entry to resolve: a Lua chunk is a field of a record, not
+        // a record of its own; a map's own script still needs the map open,
+        // for Mentions and the Map panel to have something to show against.
+        // The chunk opens once the map job lands, not before it, so the map
+        // does not steal the centre widget back from the script afterwards.
+        if (file::extension(ref.file) == "omp") {
+            AssetRef mapRef;
+            mapRef.kind = AssetKind::Map;
+            mapRef.file = ref.file;
+            m_pendingScriptRef = ref;
+            openMap(mapRef);
+            return;
+        }
+        openScript(ref);
+        return;
+    }
+    if (isXmlRef(ref)) {
+        // an XML block is a field of the pack itself, not a record either
+        openXml(ref);
+        return;
+    }
     const project::AssetEntry* entry = m_catalog ? m_catalog->find(ref) : nullptr;
     if (entry == nullptr) {
         // no kind to report against, so this goes to the status bar and the log
@@ -470,6 +664,8 @@ void AppContext::openMap(const AssetRef& ref)
             // in the viewport names one entity of the file
             render::numberMapPicks(*scene);
 
+            progress(0.98f, "reading the scripts of the map");
+            slot->scripts = std::make_shared<const MapScriptIndex>(MapScriptIndex::build(*parsed));
             slot->scene = std::move(scene);
             slot->map = std::make_shared<const map::Map>(std::move(*parsed));
             progress(1.0f, "done");
@@ -482,11 +678,13 @@ void AppContext::closeMap()
     cancelJob(m_mapJob);
     m_mapJob = 0;
     m_mapSlot.reset();
+    m_pendingScriptRef.reset();
     if (!m_mapScene) {
         return;
     }
     m_mapScene.reset();
     m_map.reset();
+    m_mapScripts.reset();
     m_mapRef.reset();
     selectMapEntity(0);
     emit mapClosed();
@@ -545,10 +743,202 @@ AssetRef AppContext::mapModelRef() const
     return entry != nullptr ? m_catalog->refOf(*entry) : AssetRef{};
 }
 
+void AppContext::selectMapEntityById(u32 entityId)
+{
+    if (!m_mapScene) {
+        return;
+    }
+    // a pick id is a copy on screen, so the first copy of that record is the
+    // one a name resolves to
+    for (size_t i = 0; i < m_mapScene->picks.size(); ++i) {
+        if (m_mapScene->picks[i].entityId == entityId) {
+            selectMapEntity(static_cast<u32>(i) + 1);
+            return;
+        }
+    }
+    emit statusMessage(QStringLiteral("entity %1 stands nowhere on this map").arg(entityId), 5000);
+}
+
+bool AppContext::isScriptRef(const AssetRef& ref)
+{
+    return ref.chunk.rfind(std::string(kScriptChunkPrefix), 0) == 0;
+}
+
+AssetRef AppContext::scriptRef(const std::filesystem::path& file, std::string_view selector)
+{
+    AssetRef ref;
+    ref.kind = AssetKind::Script;
+    ref.file = file;
+    ref.chunk = std::string(kScriptChunkPrefix) + std::string(selector);
+    ref.name = std::string(selector);
+    return ref;
+}
+
+void AppContext::openScript(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    if (!m_project) {
+        return;
+    }
+    std::string selector = ref.chunk.substr(kScriptChunkPrefix.size());
+    size_t which = 0;
+    if (const size_t hash = selector.rfind('#'); hash != std::string::npos) {
+        if (const std::optional<u64> number = asIndex(selector.substr(hash + 1))) {
+            which = static_cast<size_t>(*number);
+            selector.resize(hash);
+        }
+    }
+    cancelJob(m_scriptJob);
+    auto slot = std::make_shared<ScriptSlot>();
+    m_scriptSlot = slot;
+    const std::filesystem::path path = m_project->gameRoot / ref.file;
+    m_scriptJob = runTracked(
+        QStringLiteral("Opening %1").arg(QString::fromStdString(selector.empty() ? ref.toString() : selector)),
+        [path, ref, selector, which, slot](const JobProgress& progress, const CancelToken& cancel) {
+            progress(0.1f, "reading the chunk");
+            Result<FoundScript> found = findScript(path, selector, which);
+            if (!found) {
+                return Status(found.error());
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            Result<script::LuaChunk> chunk = script::parseChunk(found->bytecode);
+            if (!chunk) {
+                return Status(chunk.error());
+            }
+            auto open = std::make_shared<OpenScript>();
+            open->ref = ref;
+            open->name = std::move(found->name);
+            open->title = std::move(found->title);
+            open->storedSource = std::move(found->storedSource);
+            progress(0.5f, "listing the byte code");
+            open->listing = script::disassemble(*chunk);
+            progress(0.7f, "rebuilding the source");
+            // the two records the decompiler refuses are named in the note of
+            // the format; the document shows the listing and says why
+            if (Result<std::string> source = script::decompile(*chunk)) {
+                open->source = std::move(*source);
+            } else {
+                open->sourceError = source.error().message;
+            }
+            open->chunk = std::move(*chunk);
+            slot->script = std::move(open);
+            progress(1.0f, "done");
+            return Status::success();
+        });
+}
+
+void AppContext::closeScript()
+{
+    cancelJob(m_scriptJob);
+    m_scriptJob = 0;
+    m_scriptSlot.reset();
+    if (!m_script) {
+        return;
+    }
+    m_script.reset();
+    emit scriptClosed();
+}
+
+void AppContext::adoptScript(quint64 id)
+{
+    m_scriptJob = 0;
+    const std::shared_ptr<ScriptSlot> slot = std::move(m_scriptSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->script) {
+        emit scriptFailed(info->message.empty() ? QStringLiteral("the script produced nothing")
+                                                : QString::fromStdString(info->message));
+        return;
+    }
+    m_script = slot->script;
+    emit scriptOpened(QString::fromStdString(m_script->name));
+}
+
+bool AppContext::isXmlRef(const AssetRef& ref)
+{
+    const std::string prefix(kXmlChunkPrefix);
+    return ref.chunk == prefix || ref.chunk.rfind(prefix + ":", 0) == 0;
+}
+
+void AppContext::openXml(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    if (!m_project) {
+        return;
+    }
+    u32 item = container::packItem::kEditorXml;
+    if (const size_t colon = ref.chunk.find(':'); colon != std::string::npos) {
+        if (const std::optional<u64> number = asIndex(ref.chunk.substr(colon + 1))) {
+            item = static_cast<u32>(*number);
+        }
+    }
+    cancelJob(m_xmlJob);
+    auto slot = std::make_shared<XmlSlot>();
+    m_xmlSlot = slot;
+    const std::filesystem::path path = m_project->gameRoot / ref.file;
+    m_xmlJob = runTracked(
+        QStringLiteral("Opening %1").arg(QString::fromStdString(ref.name.empty() ? ref.toString() : ref.name)),
+        [this, path, ref, item, slot](const JobProgress& progress, const CancelToken& cancel) {
+            progress(0.2f, "reading the pack");
+            const Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(path);
+            if (!pack) {
+                return Status(pack.error());
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            auto open = std::make_shared<OpenXml>();
+            open->ref = ref;
+            open->block = readXmlBlock(**pack, item);
+            if (!open->block.present) {
+                return Status(Error("no item " + std::to_string(item) + " in " + file::toUtf8(path.filename())));
+            }
+            slot->xml = std::move(open);
+            progress(1.0f, "done");
+            return Status::success();
+        });
+}
+
+void AppContext::closeXml()
+{
+    cancelJob(m_xmlJob);
+    m_xmlJob = 0;
+    m_xmlSlot.reset();
+    if (!m_xml) {
+        return;
+    }
+    m_xml.reset();
+    emit xmlClosed();
+}
+
+void AppContext::adoptXml(quint64 id)
+{
+    m_xmlJob = 0;
+    const std::shared_ptr<XmlSlot> slot = std::move(m_xmlSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->xml) {
+        emit xmlFailed(info->message.empty() ? QStringLiteral("the XML block produced nothing")
+                                             : QString::fromStdString(info->message));
+        return;
+    }
+    m_xml = slot->xml;
+    emit xmlOpened(QString::fromStdString(m_xml->ref.name.empty() ? m_xml->ref.toString() : m_xml->ref.name));
+}
+
 void AppContext::adoptMap(quint64 id)
 {
     m_mapJob = 0;
     const std::shared_ptr<MapSlot> slot = std::move(m_mapSlot);
+    // held across both outcomes below: a script the caller asked for opens
+    // either way, even when the map itself failed to come up
+    const std::optional<AssetRef> pendingScript = std::exchange(m_pendingScriptRef, std::nullopt);
     const std::optional<JobInfo> info = m_jobRegistry.find(id);
     if (!info || info->state == JobState::Cancelled) {
         return;
@@ -556,14 +946,21 @@ void AppContext::adoptMap(quint64 id)
     if (info->state == JobState::Failed || !slot || !slot->scene) {
         emit mapFailed(info->message.empty() ? QStringLiteral("the map produced nothing")
                                              : QString::fromStdString(info->message));
+        if (pendingScript) {
+            openScript(*pendingScript);
+        }
         return;
     }
     m_mapScene = slot->scene;
     m_map = slot->map;
+    m_mapScripts = slot->scripts;
     m_mapRef = slot->ref;
     m_mapPick = 0; // the ids of the map before name nothing here
     emit mapOpened(QString::fromStdString(m_mapRef->name));
     emit mapEntitySelected(0);
+    if (pendingScript) {
+        openScript(*pendingScript);
+    }
 }
 
 void AppContext::closeTexture()
@@ -910,6 +1307,18 @@ void AppContext::onJobFinished(quint64 id)
     }
     if (id == m_mapJob) {
         adoptMap(id);
+        return;
+    }
+    if (id == m_textJob) {
+        adoptText(id);
+        return;
+    }
+    if (id == m_scriptJob) {
+        adoptScript(id);
+        return;
+    }
+    if (id == m_xmlJob) {
+        adoptXml(id);
         return;
     }
     if (id == m_matchJob) {

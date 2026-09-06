@@ -35,6 +35,38 @@ std::string stringField(ByteSpan d, const List& list, u32 id)
     }
 }
 
+/// Field 21 of a script block: `i32 line count`, then that many lines of
+/// `i32 length + bytes` without a trailing NUL. Joined back with newlines.
+std::string scriptSource(ByteSpan d, const List& list, u32 id)
+{
+    const Entry* e = list.find(id);
+    if (!e) {
+        return {};
+    }
+    std::string out;
+    try {
+        ByteReader r = container::readerFor(d, *e);
+        const i32 lines = r.i32v();
+        if (lines < 0) {
+            return {};
+        }
+        for (i32 i = 0; i < lines; ++i) {
+            const i32 length = r.i32v();
+            if (length < 0) {
+                break;
+            }
+            const ByteSpan raw = r.bytes(static_cast<u64>(length));
+            if (i != 0) {
+                out += '\n';
+            }
+            out.append(reinterpret_cast<const char*>(raw.data()), raw.size());
+        }
+    } catch (const ReadError&) {
+        return out; // a cut short source is still worth what was read
+    }
+    return out;
+}
+
 bool readVec3(ByteSpan d, const List& list, u32 id, Vec3& out)
 {
     const Entry* e = list.find(id);
@@ -397,7 +429,7 @@ void parseScripts(ByteSpan d, const Entry& entry, Map& map)
         }
         ScriptEntry script;
         script.name = stringField(d, *fields, 20);
-        script.source = stringField(d, *fields, 21);
+        script.source = scriptSource(d, *fields, 21);
         if (const Entry* code = fields->find(23)) {
             script.bytecode.assign(d.begin() + static_cast<std::ptrdiff_t>(code->offset()),
                                    d.begin() + static_cast<std::ptrdiff_t>(std::min<u64>(code->data.end, d.size())));

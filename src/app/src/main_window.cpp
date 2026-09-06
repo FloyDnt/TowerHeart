@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 
 #include "app_context.hpp"
+#include "localization_document.hpp"
 #include "panels/asset_browser.hpp"
 #include "panels/console_panel.hpp"
 #include "panels/content_tree.hpp"
@@ -8,8 +9,11 @@
 #include "panels/jobs_panel.hpp"
 #include "panels/map_panel.hpp"
 #include "panels/timeline_panel.hpp"
+#include "quest_document.hpp"
+#include "script_document.hpp"
 #include "texture_document.hpp"
 #include "viewport_widget.hpp"
+#include "xml_document.hpp"
 
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
@@ -57,8 +61,16 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_centre = new QStackedWidget;
     m_viewport = new ViewportWidget(m_context);
     m_texture = new TextureDocument(m_context);
+    m_localization = new LocalizationDocument(m_context);
+    m_quests = new QuestDocument(m_context);
+    m_script = new ScriptDocument(m_context);
+    m_xml = new XmlDocument(m_context);
     m_centre->addWidget(m_viewport);
     m_centre->addWidget(m_texture);
+    m_centre->addWidget(m_localization);
+    m_centre->addWidget(m_quests);
+    m_centre->addWidget(m_script);
+    m_centre->addWidget(m_xml);
     setCentralWidget(m_centre);
 
     buildMenus();
@@ -198,6 +210,26 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
                               .arg(image.faces() == 1 ? QString() : QStringLiteral("s")));
     });
     connect(&m_context, &AppContext::textureClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::scriptOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_script);
+        m_status->setText(QStringLiteral("Script %1").arg(name));
+        applyPendingScript();
+    });
+    connect(&m_context, &AppContext::scriptClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::scriptFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("script", "{}", message.toStdString());
+    });
+    connect(&m_context, &AppContext::xmlOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_xml);
+        m_status->setText(QStringLiteral("XML %1").arg(name));
+        applyPendingXml();
+    });
+    connect(&m_context, &AppContext::xmlClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::xmlFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("xml", "{}", message.toStdString());
+    });
     connect(&m_context, &AppContext::textureFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("texture", "{}", message.toStdString());
@@ -260,6 +292,25 @@ void MainWindow::applyTextureView(const QString& settings)
     m_texture->applyView(settings);
 }
 
+void MainWindow::showDocument(const QString& name)
+{
+    // "localization:gold" opens the document and searches for "gold"
+    const qsizetype colon = name.indexOf(QLatin1Char(':'));
+    const QString wanted = (colon < 0 ? name : name.left(colon)).trimmed().toLower();
+    const QString search = colon < 0 ? QString() : name.mid(colon + 1);
+    if (wanted == QLatin1String("localization")) {
+        m_centre->setCurrentWidget(m_localization);
+        m_localization->open();
+        m_localization->setSearch(search);
+    } else if (wanted == QLatin1String("quests")) {
+        m_centre->setCurrentWidget(m_quests);
+        m_quests->open();
+        m_quests->setSearch(search);
+    } else {
+        log::warning("app", "unknown document: {}", name.toStdString());
+    }
+}
+
 void MainWindow::applyCameraView(const QString& name)
 {
     m_pendingCameraView = name;
@@ -270,9 +321,24 @@ void MainWindow::applyMapShow(const QString& names)
     m_pendingMapShow = names;
 }
 
+void MainWindow::applyMapSelect(const QString& name)
+{
+    m_pendingMapSelect = name;
+}
+
+void MainWindow::applyScript(const QString& settings)
+{
+    m_pendingScript = settings;
+}
+
 void MainWindow::applyMapEnvironment(const QString& name)
 {
     m_pendingMapEnvironment = name;
+}
+
+void MainWindow::applyXml(const QString& settings)
+{
+    m_pendingXml = settings;
 }
 
 void MainWindow::applyPendingMapShow()
@@ -286,6 +352,80 @@ void MainWindow::applyPendingMapShow()
         const QString name = m_pendingMapEnvironment;
         m_pendingMapEnvironment.clear();
         m_map->applyEnvironment(name);
+    }
+    if (!m_pendingMapSelect.isEmpty()) {
+        const QString name = m_pendingMapSelect;
+        m_pendingMapSelect.clear();
+        selectMapEntityNamed(name);
+    }
+    if (!m_pendingScript.isEmpty()) {
+        // the selector stands first; the rest is applied when the chunk arrives
+        const std::optional<AssetRef>& map = m_context.mapRef();
+        const QString selector = m_pendingScript.section(QLatin1Char(','), 0, 0).trimmed();
+        if (map && !selector.isEmpty() && !selector.contains(QLatin1Char('='))) {
+            m_context.openScript(AppContext::scriptRef(map->file, selector.toStdString()));
+        }
+    }
+}
+
+void MainWindow::selectMapEntityNamed(const QString& name)
+{
+    bool numeric = false;
+    if (const uint id = name.toUInt(&numeric); numeric) {
+        m_context.selectMapEntityById(id);
+        return;
+    }
+    const std::shared_ptr<const MapScriptIndex>& index = m_context.mapScripts();
+    const std::vector<u32>* ids = index ? index->entities(name.toStdString()) : nullptr;
+    if (ids == nullptr || ids->empty()) {
+        log::warning("app", "no entity named {} on the open map", name.toStdString());
+        return;
+    }
+    m_context.selectMapEntityById(ids->front());
+}
+
+void MainWindow::applyPendingScript()
+{
+    if (m_pendingScript.isEmpty()) {
+        return;
+    }
+    const QString settings = m_pendingScript;
+    m_pendingScript.clear();
+    for (const QString& part : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QString key = part.section(QLatin1Char('='), 0, 0).trimmed().toLower();
+        const QString value = part.section(QLatin1Char('='), 1).trimmed();
+        if (!part.contains(QLatin1Char('='))) {
+            continue; // the selector, already used to open the chunk
+        }
+        if (key == QLatin1String("view")) {
+            m_script->setView(value);
+        } else if (key == QLatin1String("find")) {
+            m_script->setSearch(value);
+        } else if (key == QLatin1String("mention")) {
+            m_script->selectMention(value);
+        } else {
+            log::warning("app", "unknown script setting: {}", part.toStdString());
+        }
+    }
+}
+
+void MainWindow::applyPendingXml()
+{
+    if (m_pendingXml.isEmpty()) {
+        return;
+    }
+    const QString settings = m_pendingXml;
+    m_pendingXml.clear();
+    for (const QString& part : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QString key = part.section(QLatin1Char('='), 0, 0).trimmed().toLower();
+        const QString value = part.section(QLatin1Char('='), 1).trimmed();
+        if (key == QLatin1String("view")) {
+            m_xml->setView(value);
+        } else if (key == QLatin1String("find")) {
+            m_xml->setSearch(value);
+        } else {
+            log::warning("app", "unknown xml setting: {}", part.toStdString());
+        }
     }
 }
 
@@ -496,6 +636,14 @@ void MainWindow::buildMenus()
                                     static_cast<float>(chosen.blueF()), 1.0f));
         }
     });
+
+    view->addSection(QStringLiteral("Text"));
+    QAction* localization = view->addAction(QStringLiteral("Locali&zation"));
+    localization->setToolTip(QStringLiteral("Every string table of the installation, one column per language"));
+    connect(localization, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("localization")); });
+    QAction* quests = view->addAction(QStringLiteral("&Quests"));
+    quests->setToolTip(QStringLiteral("The quests of the campaign with the strings their keys name"));
+    connect(quests, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("quests")); });
 
     QMenu* window = menuBar()->addMenu(QStringLiteral("&Window"));
     QAction* reset = window->addAction(QStringLiteral("&Reset layout"));

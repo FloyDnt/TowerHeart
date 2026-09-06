@@ -51,7 +51,13 @@ int main(int argc, char** argv)
 
     // TowerHeart.exe <project.thproj> skips the launcher; --open "<file>|<chunk>"
     // opens the document that fits that asset as soon as the catalog can resolve
-    // the key, --play "<name>" starts one of its animations as soon as it is
+    // the key, and a chunk spelled "script:<name>" opens one Lua chunk of that
+    // file instead (a record name on a map, a record chunk or name in a pack, or
+    // the number of the chunk in the file; an .omp file also raises the map,
+    // so Mentions and the Map panel have it to show against), a chunk spelled "xml" (or
+    // "xml:<item>" for one of System.psp's extra text items) opens the editor
+    // XML block of that pack instead, --xml "view=formatted|stored,find=<text>"
+    // says how to show it, --play "<name>" starts one of its animations as soon as it is
     // open, --part N highlights one part of it (the Material section of the
     // inspector follows that highlight), --overlays "skeleton,bounds" switches
     // viewer overlays on beforehand, --texture "channel=a,face=3" says how the
@@ -59,8 +65,14 @@ int main(int argc, char** argv)
     // preset once the model of --open finishes loading, --map-show
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
     // once a map is open, families by their labels plus helpers, spawns and
-    // cameras, and --map-env "<name part>" picks the environment variant of
-    // the map by preset name (all of them stand in for the addressed keyboard
+    // cameras, --map-env "<name part>" picks the environment variant of
+    // the map by preset name, --map-select "<name|id>" selects one entity of
+    // it, --script "<record>[,view=source|listing|stored][,find=<text>]
+    // [,mention=<name>]" opens one script of the open map and says how to show
+    // it, --document localization|quests opens a document
+    // of the text of the game the way its View menu entry does and searches it
+    // for the text behind a colon (all of them stand in for the addressed
+    // keyboard
     // and mouse input the GUI automation rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
@@ -70,6 +82,10 @@ int main(int argc, char** argv)
     QString cameraView;
     QString mapShow;
     QString mapEnvironment;
+    QString document;
+    QString mapSelect;
+    QString scriptView;
+    QString xmlView;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -88,6 +104,14 @@ int main(int argc, char** argv)
             mapShow = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--map-env")) {
             mapEnvironment = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--map-select")) {
+            mapSelect = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--script")) {
+            scriptView = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--xml")) {
+            xmlView = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--document")) {
+            document = arguments.at(i + 1);
         }
     }
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
@@ -109,6 +133,18 @@ int main(int argc, char** argv)
             }
             if (!mapEnvironment.isEmpty()) {
                 mainWindow->applyMapEnvironment(mapEnvironment);
+            }
+            if (!mapSelect.isEmpty()) {
+                mainWindow->applyMapSelect(mapSelect);
+            }
+            if (!scriptView.isEmpty()) {
+                mainWindow->applyScript(scriptView);
+            }
+            if (!xmlView.isEmpty()) {
+                mainWindow->applyXml(xmlView);
+            }
+            if (!document.isEmpty()) {
+                mainWindow->showDocument(document);
             }
             if (!openKey.isEmpty()) {
                 if (!playName.isEmpty()) {

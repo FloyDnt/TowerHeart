@@ -250,8 +250,11 @@ struct ResourceRef
 struct ScriptEntry
 {
     std::string name;
-    std::string source; // Lua source when present
-    Bytes bytecode;     // Lua 5.0 byte code
+    /// The Lua source the editor kept beside the byte code: field 21 stores it
+    /// as a line count and one length prefixed line each, joined here with
+    /// newlines. Empty when the record carries none.
+    std::string source;
+    Bytes bytecode; // Lua 5.0 byte code
 };
 
 struct Map
