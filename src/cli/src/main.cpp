@@ -111,6 +111,9 @@ int main(int argc, char** argv)
     if (args.command == "sound") {
         return runSound(args);
     }
+    if (args.command == "video") {
+        return runVideo(args);
+    }
     std::fprintf(stderr, "unknown command: %s\n", args.command.c_str());
     runHelp(args);
     return 2;

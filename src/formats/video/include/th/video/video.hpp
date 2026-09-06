@@ -6,9 +6,12 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace th::video {
 
+/// What a video file holds. The fields that need a decoder (the audio ones)
+/// stay at zero when only the container header was read.
 struct VideoInfo
 {
     u32 width = 0;
@@ -16,31 +19,41 @@ struct VideoInfo
     double fps = 0;
     u32 frameCount = 0;
     double durationSeconds = 0;
+    u32 audioTracks = 0;
     u32 audioSampleRate = 0;
     u16 audioChannels = 0;
-    std::string codec; // "bink"
+    std::string codec;      // signature of the header, "binki" and the like
+    std::string audioCodec; // codec of the first audio track, empty without one
 };
 
-/// One decoded frame (RGBA8, top row first) plus the audio that belongs to it.
+/// One decoded frame (RGBA8, top row first) plus the audio that belongs to it,
+/// interleaved 16 bit samples as an audio clip carries them.
 struct VideoFrame
 {
     u32 index = 0;
     double timeSeconds = 0;
     Bytes rgba;
-    std::vector<i16> audio; // interleaved samples decoded since the previous frame
+    std::vector<i16> audio; // samples decoded since the previous frame
+
+    [[nodiscard]] u64 audioFrameCount(u16 channels) const { return channels ? audio.size() / channels : 0; }
 };
 
-/// Frame by frame decoder. The implementation uses FFmpeg when the build has
-/// TH_WITH_FFMPEG; without it `open` reports that video is unavailable.
+/// Frame by frame decoder, forward only apart from `rewind`. The implementation
+/// uses FFmpeg when the build has TH_WITH_FFMPEG; without it `open` reports
+/// that video decoding is not in this binary.
 class VideoDecoder
 {
 public:
     virtual ~VideoDecoder() = default;
 
     [[nodiscard]] virtual const VideoInfo& info() const = 0;
-    /// Decodes the next frame; false at the end of the stream.
-    [[nodiscard]] virtual bool next(VideoFrame& frame) = 0;
-    virtual void rewind() = 0;
+
+    /// Decodes the next frame into `frame`, reusing its buffers. False without
+    /// an error means the stream ended.
+    [[nodiscard]] virtual Result<bool> next(VideoFrame& frame) = 0;
+
+    /// Starts over from the first frame.
+    [[nodiscard]] virtual Status rewind() = 0;
 };
 
 [[nodiscard]] Result<std::unique_ptr<VideoDecoder>> open(const std::filesystem::path& path);

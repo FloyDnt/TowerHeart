@@ -33,6 +33,7 @@ int runExtract(const Args& args); // extract <pack> <chunk> [<out>] | extract <p
 int runModel(const Args& args);   // model <pack> <chunk> [--root <gameRoot>] [--json]
 int runTexture(const Args& args); // texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]
 int runSound(const Args& args);   // sound <pack> <chunk|name> [--json] | sound <file.mp3> [--json]
+int runVideo(const Args& args);   // video <file.bik> [--json] | video <file.bik> --frame N <out.tga>
 int runHelp(const Args& args);
 
 } // namespace th::cli
