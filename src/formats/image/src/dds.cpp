@@ -1,4 +1,5 @@
 #include <th/core/byte_reader.hpp>
+#include <th/core/byte_writer.hpp>
 #include <th/image/dds.hpp>
 
 #include <algorithm>
@@ -13,6 +14,20 @@ constexpr u32 kDdpfRgb = 0x40;
 constexpr u32 kDdpfAlphaPixels = 0x1;
 constexpr u32 kDdpfLuminance = 0x20000;
 constexpr u32 kCubeMapFlag = 0x200;
+/// The six face bits that sit next to kCubeMapFlag in caps2.
+constexpr u32 kCubeMapFaces = 0xFC00;
+
+// header flags and caps a written file carries
+constexpr u32 kDdsdCaps = 0x1;
+constexpr u32 kDdsdHeight = 0x2;
+constexpr u32 kDdsdWidth = 0x4;
+constexpr u32 kDdsdPitch = 0x8;
+constexpr u32 kDdsdPixelFormat = 0x1000;
+constexpr u32 kDdsdMipMapCount = 0x20000;
+constexpr u32 kDdsdLinearSize = 0x80000;
+constexpr u32 kCapsComplex = 0x8;
+constexpr u32 kCapsTexture = 0x1000;
+constexpr u32 kCapsMipMap = 0x400000;
 
 constexpr u32 fourCc(char a, char b, char c, char d)
 {
@@ -80,7 +95,6 @@ Result<Image> decodeDds(ByteSpan data, const std::string& name)
             } else {
                 return Error("unsupported DDS bit depth");
             }
-            (void)kDdpfAlphaPixels;
         } else if (pfFlags & kDdpfLuminance) {
             image.format = PixelFormat::Gray8;
         } else {
@@ -211,6 +225,163 @@ Result<Image> decodeTga(ByteSpan data, const std::string& name)
     } catch (const ReadError& e) {
         return Error(std::string("malformed TGA: ") + e.what());
     }
+}
+
+Result<Bytes> encodeDds(const Image& image)
+{
+    if (image.levels.empty()) {
+        return Error("the picture holds no level");
+    }
+    const u32 faces = image.faces();
+    const u32 mips = image.mipCount();
+    if (mips == 0 || image.levels.size() != static_cast<size_t>(faces) * mips) {
+        return Error("the faces of the picture hold different numbers of levels");
+    }
+
+    u32 pfFlags = 0;
+    u32 code = 0;
+    u32 bitCount = 0;
+    u32 rMask = 0;
+    u32 gMask = 0;
+    u32 bMask = 0;
+    u32 aMask = 0;
+    switch (image.format) {
+    case PixelFormat::Bc1:
+        pfFlags = kDdpfFourCc;
+        code = fourCc('D', 'X', 'T', '1');
+        break;
+    case PixelFormat::Bc2:
+        pfFlags = kDdpfFourCc;
+        code = fourCc('D', 'X', 'T', '3');
+        break;
+    case PixelFormat::Bc3:
+        pfFlags = kDdpfFourCc;
+        code = fourCc('D', 'X', 'T', '5');
+        break;
+    // masks name the channels in the order the bytes lie, lowest byte first
+    case PixelFormat::Bgra8:
+        pfFlags = kDdpfRgb | kDdpfAlphaPixels;
+        bitCount = 32;
+        rMask = 0x00FF0000;
+        gMask = 0x0000FF00;
+        bMask = 0x000000FF;
+        aMask = 0xFF000000;
+        break;
+    case PixelFormat::Rgba8:
+        pfFlags = kDdpfRgb | kDdpfAlphaPixels;
+        bitCount = 32;
+        rMask = 0x000000FF;
+        gMask = 0x0000FF00;
+        bMask = 0x00FF0000;
+        aMask = 0xFF000000;
+        break;
+    case PixelFormat::Bgr8:
+        pfFlags = kDdpfRgb;
+        bitCount = 24;
+        rMask = 0x00FF0000;
+        gMask = 0x0000FF00;
+        bMask = 0x000000FF;
+        break;
+    case PixelFormat::Rgb8:
+        pfFlags = kDdpfRgb;
+        bitCount = 24;
+        rMask = 0x000000FF;
+        gMask = 0x0000FF00;
+        bMask = 0x00FF0000;
+        break;
+    case PixelFormat::Gray8:
+        pfFlags = kDdpfLuminance;
+        bitCount = 8;
+        rMask = 0x000000FF;
+        break;
+    case PixelFormat::Unknown: return Error("the picture has no pixel format");
+    }
+
+    const bool compressed = isCompressed(image.format);
+    const u64 topSize = levelByteSize(image.format, image.width, image.height);
+    u32 flags = kDdsdCaps | kDdsdHeight | kDdsdWidth | kDdsdPixelFormat;
+    flags |= compressed ? kDdsdLinearSize : kDdsdPitch;
+    if (mips > 1) {
+        flags |= kDdsdMipMapCount;
+    }
+    u32 caps = kCapsTexture;
+    if (mips > 1 || image.cubeMap) {
+        caps |= kCapsComplex;
+    }
+    if (mips > 1) {
+        caps |= kCapsMipMap;
+    }
+
+    ByteWriter w;
+    w.fixedString("DDS ", 4);
+    w.u32v(kDdsHeaderSize);
+    w.u32v(flags);
+    w.u32v(image.height);
+    w.u32v(image.width);
+    // linear size for a block format is the whole top level, pitch for a plain
+    // one is a row of it; our levels carry no row padding
+    w.u32v(static_cast<u32>(compressed ? topSize : static_cast<u64>(image.width) * (bitCount / 8)));
+    w.u32v(0); // depth
+    w.u32v(mips);
+    for (u32 i = 0; i < 11; ++i) {
+        w.u32v(0); // reserved
+    }
+    w.u32v(32); // pixel format size
+    w.u32v(pfFlags);
+    w.u32v(code);
+    w.u32v(bitCount);
+    w.u32v(rMask);
+    w.u32v(gMask);
+    w.u32v(bMask);
+    w.u32v(aMask);
+    w.u32v(caps);
+    w.u32v(image.cubeMap ? (kCubeMapFlag | kCubeMapFaces) : 0u);
+    w.u32v(0); // caps3
+    w.u32v(0); // caps4
+    w.u32v(0); // reserved
+
+    for (u32 face = 0; face < faces; ++face) {
+        for (u32 mip = 0; mip < mips; ++mip) {
+            const MipLevel& level = image.levels[static_cast<size_t>(face) * mips + mip];
+            const u64 size = levelByteSize(image.format, level.width, level.height);
+            if (level.data.size() < size) {
+                return Error("a level of the picture is shorter than its format asks for");
+            }
+            w.bytes(ByteSpan(level.data.data(), static_cast<size_t>(size)));
+        }
+    }
+    return w.take();
+}
+
+Result<Bytes> encodeTga(u32 width, u32 height, ByteSpan rgba)
+{
+    const u64 needed = static_cast<u64>(width) * height * 4;
+    if (width == 0 || height == 0 || width > 0xFFFF || height > 0xFFFF) {
+        return Error("a TGA takes a picture of 1 to 65535 texels a side");
+    }
+    if (rgba.size() < needed) {
+        return Error("truncated pixel data");
+    }
+    ByteWriter w;
+    w.u8v(0);
+    w.u8v(0);
+    w.u8v(2); // uncompressed true colour
+    for (u32 i = 0; i < 5; ++i) {
+        w.u8v(0);
+    }
+    w.u16v(0);
+    w.u16v(0);
+    w.u16v(static_cast<u16>(width));
+    w.u16v(static_cast<u16>(height));
+    w.u8v(32);
+    w.u8v(0x28); // eight alpha bits, first row on top
+    for (u64 i = 0; i < needed; i += 4) {
+        w.u8v(rgba[static_cast<size_t>(i) + 2]);
+        w.u8v(rgba[static_cast<size_t>(i) + 1]);
+        w.u8v(rgba[static_cast<size_t>(i)]);
+        w.u8v(rgba[static_cast<size_t>(i) + 3]);
+    }
+    return w.take();
 }
 
 } // namespace th::image

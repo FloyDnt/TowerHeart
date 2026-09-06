@@ -458,10 +458,14 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
     REQUIRE(catalog);
 
     // a hundred assets spread over as many kinds as the installation offers,
-    // taken round robin so no single pack carries them all
+    // taken round robin so no single pack carries them all; pictures are left
+    // out, they have an exporter of their own now
     std::map<AssetKind, std::vector<const project::AssetEntry*>> byKind;
     for (const project::AssetEntry& asset : catalog->assets()) {
-        if (!asset.chunk.empty() && byKind[asset.kind].size() < 20) {
+        if (asset.kind == AssetKind::Texture || asset.chunk.empty()) {
+            continue;
+        }
+        if (byKind[asset.kind].size() < 20) {
             byKind[asset.kind].push_back(&asset);
         }
     }
@@ -490,7 +494,10 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
     context.gameRoot = root;
     context.packs = &packs;
     context.catalog = &*catalog;
-    const ExporterRegistry registry = defaultExporters();
+    // the raw exporter alone: a picture would otherwise go out as an image
+    // file, whose length has nothing to do with the record it came from
+    ExporterRegistry registry;
+    registry.add(std::make_unique<RawExporter>());
     const Result<ExportReport> report = exportAssets(makeRequest(assets, out, ExportLayout::Mirror), registry, context);
     REQUIRE(report);
     CHECK(report->totals.assets == 100);

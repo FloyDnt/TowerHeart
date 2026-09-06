@@ -8,12 +8,12 @@ namespace th::exporter {
 bool RawExporter::accepts(AssetKind kind) const
 {
     switch (kind) {
-    // every class a resource pack record can carry, plus the loose pictures
-    // the catalog files under Texture and whatever it could not classify
+    // every class a resource pack record can carry that no format exporter
+    // takes yet, plus whatever the catalog could not classify; pictures are
+    // the image exporter's, which writes them as files instead of dumps
     case AssetKind::Model:
     case AssetKind::Mesh:
     case AssetKind::Animation:
-    case AssetKind::Texture:
     case AssetKind::Material:
     case AssetKind::Shader:
     case AssetKind::Sound:

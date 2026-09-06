@@ -1,5 +1,6 @@
 #include <th/core/file.hpp>
 #include <th/export/exporter.hpp>
+#include <th/export/image_exporter.hpp>
 #include <th/export/raw_exporter.hpp>
 
 namespace th::exporter {
@@ -80,6 +81,7 @@ ExporterRegistry defaultExporters()
 {
     ExporterRegistry registry;
     registry.add(std::make_unique<RawExporter>());
+    registry.add(std::make_unique<ImageExporter>());
     return registry;
 }
 

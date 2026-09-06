@@ -6,7 +6,6 @@
 #include <th/container/file_kind.hpp>
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
-#include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
@@ -14,6 +13,7 @@
 #include <th/core/version.hpp>
 #include <th/export/export_job.hpp>
 #include <th/geometry/loader.hpp>
+#include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
 #include <th/map/map.hpp>
 #include <th/map/template_index.hpp>
@@ -71,12 +71,12 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 }
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
-constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",   "list",
+constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",   "list", "flip",
                                         "entities", "unknown", "expansion", "source", "flat"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log",    "offset", "end",   "depth", "children", "kind",
-                                         "search", "cache",  "all",   "root",  "face",     "mip",
-                                         "csv",    "frame",  "table", "key",   "lang",     "out"};
+constexpr const char* kValueOptions[] = {"log",   "offset", "end",  "depth", "children",      "kind", "search",
+                                         "cache", "all",    "root", "face",  "mip",           "csv",  "frame",
+                                         "table", "key",    "lang", "out",   "texture-format"};
 
 /// Indexes the installation with a percent counter on stderr, the way both
 /// the `catalog` and the `export` commands want it. `cacheFolder` may be
@@ -123,30 +123,14 @@ std::string pad(std::string text, size_t width)
     return text;
 }
 
-/// Uncompressed 32 bit TGA, first row on top: BGRA bytes as the decoder hands
-/// them out, no conversion needed.
+/// One decoded level to a file, in the format the image writers agree on.
 Status writeTga(const std::filesystem::path& path, u32 width, u32 height, const Bytes& rgba)
 {
-    ByteWriter w;
-    w.u8v(0);
-    w.u8v(0);
-    w.u8v(2); // uncompressed true colour
-    for (u32 i = 0; i < 5; ++i) {
-        w.u8v(0);
+    const Result<Bytes> file = image::encodeTga(width, height, ByteSpan(rgba));
+    if (!file) {
+        return file.error();
     }
-    w.u16v(0);
-    w.u16v(0);
-    w.u16v(static_cast<u16>(width));
-    w.u16v(static_cast<u16>(height));
-    w.u8v(32);
-    w.u8v(0x28); // eight alpha bits, first row on top
-    for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
-        w.u8v(rgba[i + 2]);
-        w.u8v(rgba[i + 1]);
-        w.u8v(rgba[i]);
-        w.u8v(rgba[i + 3]);
-    }
-    return file::writeAll(path, w.buffer());
+    return file::writeAll(path, ByteSpan(*file));
 }
 
 /// The material chunk that governs a model mesh slot: the slot's own override
@@ -219,18 +203,21 @@ Args parseArgs(int argc, char** argv)
                                                                                 cxxopts::value<std::string>())(
         "cache", "catalog: folder holding catalog.bin",
         cxxopts::value<std::string>())("all", "extract: every record of the main list", cxxopts::value<std::string>())(
-        "root", "model/map: game root, resolves other packs / map template ids", cxxopts::value<std::string>())(
-        "face", "texture: cube map face to read", cxxopts::value<std::string>())("mip", "texture: mip level to read",
-                                                                                 cxxopts::value<std::string>())(
+        "root", "model/map: game root, resolves other packs / map template ids",
+        cxxopts::value<std::string>())("face", "texture: cube map face to read", cxxopts::value<std::string>())(
+        "mip", "texture/export: mip level to read", cxxopts::value<std::string>())(
         "csv", "map: write entities as CSV to this file (needs --root)",
         cxxopts::value<std::string>())("frame", "video: frame to decode and write", cxxopts::value<std::string>())(
         "table", "text: rows of the string table with this tag", cxxopts::value<std::string>())(
         "key", "text: the row named by TAG@SCENE ID@TEXT ID",
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
-        "out", "export: output folder", cxxopts::value<std::string>())(
-        "flat", "export: every file in the output folder")("command", "command", cxxopts::value<std::string>())(
-        "positional", "command arguments", cxxopts::value<std::vector<std::string>>());
+        "out", "export: output folder", cxxopts::value<std::string>())("flat",
+                                                                       "export: every file in the output folder")(
+        "texture-format", "export: picture format, png | tga | dds",
+        cxxopts::value<std::string>())("flip", "export: write pictures with the first row at the bottom")(
+        "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
+                                                             cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
 
     Args args;
@@ -282,6 +269,8 @@ int runHelp(const Args&)
     line("               [--kind name] [--search text]    same filters as catalog; --flat drops the folders");
     line("               [--expansion] [--flat]           of the mirrored layout, --cache reuses the index");
     line("               [--cache dir] [--json]");
+    line("               [--texture-format png|tga|dds]   pictures: format, mip level, first row at the bottom");
+    line("               [--mip N] [--flip]");
     line("  thcli model <pack> <chunk> [--json]          model: skeleton, mesh slots, animations");
     line("             [--root <gameRoot>]                --root resolves slots of other packs");
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
@@ -814,7 +803,7 @@ int runExport(const Args& args)
 {
     if (args.positional.empty() || args.get("out").empty()) {
         return fail("usage: thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
-                    "[--flat] [--cache dir] [--json]");
+                    "[--flat] [--cache dir] [--texture-format png|tga|dds] [--mip N] [--flip] [--json]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
@@ -835,6 +824,9 @@ int runExport(const Args& args)
         return fail("no asset of the catalog matches the filter");
     }
     request.options.outputDir = file::fromUtf8(args.get("out"));
+    request.options.textureFormat = args.get("texture-format", request.options.textureFormat);
+    request.options.textureMip = static_cast<u32>(args.getInt("mip", 0));
+    request.options.flipTextures = args.has("flip");
     request.layout = args.has("flat") ? exporter::ExportLayout::Flat : exporter::ExportLayout::Mirror;
 
     project::PackCache packs;

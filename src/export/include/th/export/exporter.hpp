@@ -25,6 +25,7 @@ struct ExportOptions
     bool embedTextures = false; // glTF: textures inside the .glb
     bool includeAnimations = true;
     std::string textureFormat = "png"; // png | dds | tga
+    u32 textureMip = 0;                // level a png or a tga is written from, 0 being the base
     std::string modelFormat = "gltf";  // gltf | glb | obj
     std::string audioFormat = "wav";   // wav | ogg
     std::string videoFormat = "mp4";   // mp4 | png-sequence

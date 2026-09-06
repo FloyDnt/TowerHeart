@@ -6,8 +6,8 @@ namespace th::exporter {
 
 /// Writes an asset exactly as the installation stores it: the bytes of the
 /// record inside its pack, or the whole file for an asset that is one. Nothing
-/// is decoded, so this is the fallback that works for every kind a pack
-/// carries and the reference the format exporters are checked against.
+/// is decoded, so this is the fallback for the kinds no format exporter takes
+/// yet, and the reference the format exporters are checked against.
 class RawExporter : public IExporter
 {
 public:

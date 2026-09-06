@@ -64,6 +64,7 @@ json::Value optionsToJson(const ExportOptions& options)
     out.set("embedTextures", options.embedTextures);
     out.set("includeAnimations", options.includeAnimations);
     out.set("textureFormat", options.textureFormat);
+    out.set("textureMip", options.textureMip);
     out.set("modelFormat", options.modelFormat);
     out.set("audioFormat", options.audioFormat);
     out.set("videoFormat", options.videoFormat);
@@ -78,6 +79,7 @@ ExportOptions optionsFromJson(const json::Value& value)
     options.embedTextures = value.get("embedTextures").asBool(options.embedTextures);
     options.includeAnimations = value.get("includeAnimations").asBool(options.includeAnimations);
     options.textureFormat = value.get("textureFormat").asString(options.textureFormat);
+    options.textureMip = static_cast<u32>(value.get("textureMip").asInt(options.textureMip));
     options.modelFormat = value.get("modelFormat").asString(options.modelFormat);
     options.audioFormat = value.get("audioFormat").asString(options.audioFormat);
     options.videoFormat = value.get("videoFormat").asString(options.videoFormat);
