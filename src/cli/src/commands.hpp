@@ -32,6 +32,8 @@ int runCatalog(const Args& args); // catalog <game root> [--unknown] [--kind nam
 int runExtract(const Args& args); // extract <pack> <chunk> [<out>] | extract <pack> --all <outDir>
 int runModel(const Args& args);   // model <pack> <chunk> [--root <gameRoot>] [--json]
 int runTexture(const Args& args); // texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]
+int runSound(const Args& args);   // sound <pack> <chunk|name> [--json] | sound <file.mp3> [--json]
+int runVideo(const Args& args);   // video <file.bik> [--json] | video <file.bik> --frame N <out.tga>
 int runScript(const Args& args);  // script <file> [<name|chunk|index>] [--json]
 int runText(const Args& args);    // text <gameRoot> [--table tag] [--key k] [--search t] [--lang l] [--json]
 int runQuests(const Args& args);  // quests <gameRoot> [--lang language] [--json]

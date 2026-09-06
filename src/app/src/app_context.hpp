@@ -5,6 +5,7 @@
 #include "script_mentions.hpp"
 #include "xml_block.hpp"
 
+#include <th/audio/audio.hpp>
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/image/image.hpp>
@@ -20,6 +21,7 @@
 #include <th/script/lua50.hpp>
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
+#include <th/video/video.hpp>
 
 #include <QObject>
 
@@ -246,6 +248,52 @@ public:
     [[nodiscard]] const std::shared_ptr<const OpenTexture>& texture() const { return m_texture; }
     [[nodiscard]] const std::optional<AssetRef>& textureRef() const { return m_textureRef; }
 
+    /// The decoded clip the sound document holds, plus what the record around
+    /// it says. The record fields stay empty for a loose file, which carries
+    /// nothing but the audio.
+    struct OpenSound
+    {
+        audio::AudioClip clip;
+        std::string sourceName; // field 100, the file the sound was imported from
+        std::optional<i32> format;
+        std::optional<i32> extra;
+        audio::Container container = audio::Container::Unknown;
+        std::string recordClass; // "(0,0,161,0)"; empty for a loose file
+        u64 byteSize = 0;        // the stored audio file, before decoding
+    };
+
+    /// Decodes the sound into PCM on the worker pool (a row in Jobs) and
+    /// publishes it with soundOpened(). A record of a pack and a loose
+    /// .mp3 / .wav both land here; the longest clip of the installation runs
+    /// 189 seconds, which is why the UI thread never does this.
+    void openSound(const AssetRef& ref);
+    void closeSound();
+
+    /// The open sound, or null. Shared: the player reads its samples on the
+    /// audio thread while the next one is already being decoded.
+    [[nodiscard]] const std::shared_ptr<const OpenSound>& sound() const { return m_sound; }
+    [[nodiscard]] const std::optional<AssetRef>& soundRef() const { return m_soundRef; }
+
+    /// The decoder of the open video and what the file says about itself.
+    /// Unlike a clip this is not read again and again: the player takes the
+    /// decoder onto its own thread and is the only thing that touches it.
+    struct OpenVideo
+    {
+        std::shared_ptr<video::VideoDecoder> decoder;
+        video::VideoInfo info;
+        u64 byteSize = 0;
+    };
+
+    /// Opens the video on the worker pool (a row in Jobs) and publishes it
+    /// with videoOpened(); opening reads the streams of the container, which
+    /// is why the UI thread does not do it. Only a loose .bik lands here, the
+    /// packs of the game carry no video.
+    void openVideo(const AssetRef& ref);
+    void closeVideo();
+
+    [[nodiscard]] const std::shared_ptr<const OpenVideo>& video() const { return m_video; }
+    [[nodiscard]] const std::optional<AssetRef>& videoRef() const { return m_videoRef; }
+
     /// The open model, or null. Shared: the panels read its parts, the
     /// viewport keeps the items it uploaded from them.
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& modelScene() const { return m_modelScene; }
@@ -339,6 +387,14 @@ signals:
     void textureClosed();
     void textureFailed(const QString& message);
 
+    void soundOpened(const QString& name);
+    void soundClosed();
+    void soundFailed(const QString& message);
+
+    void videoOpened(const QString& name);
+    void videoClosed();
+    void videoFailed(const QString& message);
+
     /// The string tables and the quests are read and text() holds them.
     void textOpened();
     void textClosed();
@@ -420,6 +476,20 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the sound job, read on the UI thread the same way.
+    struct SoundSlot
+    {
+        std::shared_ptr<OpenSound> sound;
+        AssetRef ref;
+    };
+
+    /// Result slot of the video job, read on the UI thread the same way.
+    struct VideoSlot
+    {
+        std::shared_ptr<OpenVideo> video;
+        AssetRef ref;
+    };
+
     /// Result slot of the XML job, read on the UI thread the same way.
     struct XmlSlot
     {
@@ -456,6 +526,8 @@ private:
     void adoptCatalog(std::shared_ptr<project::Catalog> catalog);
     void adoptModel(quint64 id);
     void adoptTexture(quint64 id);
+    void adoptSound(quint64 id);
+    void adoptVideo(quint64 id);
     void adoptMap(quint64 id);
     void adoptText(quint64 id);
     void adoptScript(quint64 id);
@@ -539,6 +611,14 @@ private:
     std::optional<AssetRef> m_textureRef;
     std::shared_ptr<TextureSlot> m_textureSlot;
     u64 m_textureJob = 0;
+    std::shared_ptr<const OpenSound> m_sound;
+    std::optional<AssetRef> m_soundRef;
+    std::shared_ptr<SoundSlot> m_soundSlot;
+    u64 m_soundJob = 0;
+    std::shared_ptr<const OpenVideo> m_video;
+    std::optional<AssetRef> m_videoRef;
+    std::shared_ptr<VideoSlot> m_videoSlot;
+    u64 m_videoJob = 0;
     std::shared_ptr<MatchSlot> m_matchSlot;
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;

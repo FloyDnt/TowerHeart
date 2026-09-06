@@ -5,16 +5,20 @@
 #include "panels/asset_browser.hpp"
 #include "panels/console_panel.hpp"
 #include "panels/content_tree.hpp"
+#include "panels/dialogue_browser.hpp"
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
 #include "panels/map_panel.hpp"
 #include "panels/timeline_panel.hpp"
 #include "quest_document.hpp"
 #include "script_document.hpp"
+#include "sound_document.hpp"
 #include "texture_document.hpp"
+#include "video_document.hpp"
 #include "viewport_widget.hpp"
 #include "xml_document.hpp"
 
+#include <th/audio/audio.hpp>
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
@@ -61,12 +65,16 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_centre = new QStackedWidget;
     m_viewport = new ViewportWidget(m_context);
     m_texture = new TextureDocument(m_context);
+    m_sound = new SoundDocument(m_context);
+    m_video = new VideoDocument(m_context);
     m_localization = new LocalizationDocument(m_context);
     m_quests = new QuestDocument(m_context);
     m_script = new ScriptDocument(m_context);
     m_xml = new XmlDocument(m_context);
     m_centre->addWidget(m_viewport);
     m_centre->addWidget(m_texture);
+    m_centre->addWidget(m_sound);
+    m_centre->addWidget(m_video);
     m_centre->addWidget(m_localization);
     m_centre->addWidget(m_quests);
     m_centre->addWidget(m_script);
@@ -234,6 +242,61 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         m_status->setText(message);
         log::error("texture", "{}", message.toStdString());
     });
+    connect(&m_context, &AppContext::soundOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_sound);
+        const std::shared_ptr<const AppContext::OpenSound>& open = m_context.sound();
+        if (!open) {
+            return;
+        }
+        const audio::AudioClip& clip = open->clip;
+        QString line = QStringLiteral("%1 - %2, %3 Hz, %4, %5 frames, %6 s")
+                           .arg(name)
+                           .arg(QString::fromLatin1(audio::codecName(clip.codec)))
+                           .arg(clip.sampleRate)
+                           .arg(clip.channels == 1 ? QStringLiteral("mono") : QStringLiteral("stereo"))
+                           .arg(QString::fromStdString(str::groupDigits(clip.frameCount())))
+                           .arg(clip.durationSeconds(), 0, 'f', 2);
+        if (clip.loop) {
+            line += QStringLiteral(", loop %1 .. %2").arg(clip.loop->start).arg(clip.loop->end);
+        }
+        m_status->setText(line);
+    });
+    connect(&m_context, &AppContext::soundClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::soundFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("sound", "{}", message.toStdString());
+    });
+    connect(m_sound, &SoundDocument::message, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 8000); });
+    connect(&m_context, &AppContext::videoOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_video);
+        const std::shared_ptr<const AppContext::OpenVideo>& open = m_context.video();
+        if (!open) {
+            return;
+        }
+        const video::VideoInfo& info = open->info;
+        QString line = QStringLiteral("%1 - %2 x %3, %4 fps, %5 frames, %6 s")
+                           .arg(name)
+                           .arg(info.width)
+                           .arg(info.height)
+                           .arg(info.fps, 0, 'f', 5)
+                           .arg(QString::fromStdString(str::groupDigits(info.frameCount)))
+                           .arg(info.durationSeconds, 0, 'f', 3);
+        line += info.audioTracks == 0
+                    ? QStringLiteral(", no sound")
+                    : QStringLiteral(", %1 %2 Hz %3")
+                          .arg(QString::fromStdString(info.audioCodec))
+                          .arg(info.audioSampleRate)
+                          .arg(info.audioChannels == 1 ? QStringLiteral("mono") : QStringLiteral("stereo"));
+        m_status->setText(line);
+    });
+    connect(&m_context, &AppContext::videoClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::videoFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("video", "{}", message.toStdString());
+    });
+    connect(m_video, &VideoDocument::message, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 8000); });
     connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
             [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
     connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
@@ -290,6 +353,16 @@ void MainWindow::applyOverlays(const QString& names)
 void MainWindow::applyTextureView(const QString& settings)
 {
     m_texture->applyView(settings);
+}
+
+void MainWindow::applySound(const QString& settings)
+{
+    m_sound->applyPlayback(settings);
+}
+
+void MainWindow::applyVideo(const QString& settings)
+{
+    m_video->applyPlayback(settings);
 }
 
 void MainWindow::showDocument(const QString& name)
@@ -687,11 +760,14 @@ void MainWindow::buildDocks()
     m_jobs = new JobsPanel(m_context);
     m_map = new MapPanel(m_context);
     m_timeline = new TimelinePanel(m_context);
+    m_dialogue = new DialogueBrowser(m_context);
 
     QDockWidget* content =
         makeDock(QStringLiteral("Content"), QStringLiteral("dockContent"), m_contentTree, Qt::LeftDockWidgetArea);
     QDockWidget* assets =
         makeDock(QStringLiteral("Assets"), QStringLiteral("dockAssets"), m_assetBrowser, Qt::BottomDockWidgetArea);
+    QDockWidget* dialogue =
+        makeDock(QStringLiteral("Dialogue"), QStringLiteral("dockDialogue"), m_dialogue, Qt::BottomDockWidgetArea);
     QDockWidget* console =
         makeDock(QStringLiteral("Console"), QStringLiteral("dockConsole"), m_console, Qt::BottomDockWidgetArea);
     QDockWidget* inspector =
@@ -700,6 +776,7 @@ void MainWindow::buildDocks()
     QDockWidget* timeline =
         makeDock(QStringLiteral("Timeline"), QStringLiteral("dockTimeline"), m_timeline, Qt::RightDockWidgetArea);
     QDockWidget* mapDock = makeDock(QStringLiteral("Map"), QStringLiteral("dockMap"), m_map, Qt::RightDockWidgetArea);
+    tabifyDockWidget(assets, dialogue);
     tabifyDockWidget(assets, console);
     assets->raise();
     splitDockWidget(content, jobs, Qt::Vertical);

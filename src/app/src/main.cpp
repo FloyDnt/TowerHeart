@@ -16,6 +16,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <utility>
 
 int main(int argc, char** argv)
 {
@@ -37,15 +38,6 @@ int main(int argc, char** argv)
 
     (void)th::log::addFileSink(th::file::userDataDir() / "logs");
 
-    th::app::AppContext context;
-    std::unique_ptr<th::app::MainWindow> mainWindow;
-
-    auto openMainWindow = [&](const th::project::ProjectFile& project) {
-        mainWindow = std::make_unique<th::app::MainWindow>(context);
-        mainWindow->show();
-        mainWindow->openProject(project);
-    };
-
     th::log::info("app", "{} {} started", th::kProductName, th::kVersionString);
     th::log::info("app", "user data directory: {}", th::file::toUtf8(th::file::userDataDir()));
 
@@ -65,15 +57,17 @@ int main(int argc, char** argv)
     // preset once the model of --open finishes loading, --map-show
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
     // once a map is open, families by their labels plus helpers, spawns and
-    // cameras, --map-env "<name part>" picks the environment variant of
-    // the map by preset name, --map-select "<name|id>" selects one entity of
-    // it, --script "<record>[,view=source|listing|stored][,find=<text>]
+    // cameras, --map-env "<name part>" picks the environment variant of the
+    // map by preset name, --map-select "<name|id>" selects one entity of it,
+    // --script "<record>[,view=source|listing|stored][,find=<text>]
     // [,mention=<name>]" opens one script of the open map and says how to show
-    // it, --document localization|quests opens a document
-    // of the text of the game the way its View menu entry does and searches it
-    // for the text behind a colon (all of them stand in for the addressed
-    // keyboard
-    // and mouse input the GUI automation rules keep off the owner's desktop)
+    // it, --document localization|quests opens a document of the text of the
+    // game the way its View menu entry does and searches it for the text
+    // behind a colon, --sound "play,loop=off,volume=40,seek=1.5" moves the
+    // transport of the sound document and --video "play,seek=20,volume=40,
+    // step=2" that of the video document (all of them stand in for the
+    // addressed keyboard and mouse input the GUI automation rules keep off the
+    // owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
@@ -82,6 +76,8 @@ int main(int argc, char** argv)
     QString cameraView;
     QString mapShow;
     QString mapEnvironment;
+    QString soundPlayback;
+    QString videoPlayback;
     QString document;
     QString mapSelect;
     QString scriptView;
@@ -104,6 +100,10 @@ int main(int argc, char** argv)
             mapShow = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--map-env")) {
             mapEnvironment = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--sound")) {
+            soundPlayback = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--video")) {
+            videoPlayback = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--map-select")) {
             mapSelect = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--script")) {
@@ -114,47 +114,66 @@ int main(int argc, char** argv)
             document = arguments.at(i + 1);
         }
     }
+
+    th::app::AppContext context;
+    std::unique_ptr<th::app::MainWindow> mainWindow;
+
+    // the switches belong to the window the run starts with, whichever way the
+    // project reaches it: the launcher opens the same window, and a switch
+    // dropped there is a switch the run silently ignores
+    auto openMainWindow = [&](const th::project::ProjectFile& project) {
+        mainWindow = std::make_unique<th::app::MainWindow>(context);
+        mainWindow->show();
+        mainWindow->openProject(project);
+        if (!overlays.isEmpty()) {
+            mainWindow->applyOverlays(std::exchange(overlays, QString()));
+        }
+        if (!textureView.isEmpty()) {
+            mainWindow->applyTextureView(std::exchange(textureView, QString()));
+        }
+        if (!cameraView.isEmpty()) {
+            mainWindow->applyCameraView(std::exchange(cameraView, QString()));
+        }
+        if (!mapShow.isEmpty()) {
+            mainWindow->applyMapShow(std::exchange(mapShow, QString()));
+        }
+        if (!mapEnvironment.isEmpty()) {
+            mainWindow->applyMapEnvironment(std::exchange(mapEnvironment, QString()));
+        }
+        if (!mapSelect.isEmpty()) {
+            mainWindow->applyMapSelect(std::exchange(mapSelect, QString()));
+        }
+        if (!scriptView.isEmpty()) {
+            mainWindow->applyScript(std::exchange(scriptView, QString()));
+        }
+        if (!xmlView.isEmpty()) {
+            mainWindow->applyXml(std::exchange(xmlView, QString()));
+        }
+        if (!document.isEmpty()) {
+            mainWindow->showDocument(std::exchange(document, QString()));
+        }
+        if (!soundPlayback.isEmpty()) {
+            mainWindow->applySound(std::exchange(soundPlayback, QString()));
+        }
+        if (!videoPlayback.isEmpty()) {
+            mainWindow->applyVideo(std::exchange(videoPlayback, QString()));
+        }
+        if (!openKey.isEmpty()) {
+            if (!playName.isEmpty()) {
+                context.playAnimationWhenOpened(std::exchange(playName, QString()));
+            }
+            if (part >= 0) {
+                context.selectPartWhenOpened(std::exchange(part, -1));
+            }
+            context.openAssetWhenReady(th::AssetRef::fromString(std::exchange(openKey, QString()).toStdString()));
+        }
+    };
+
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
         th::Result<th::project::ProjectFile> project =
             th::project::ProjectFile::load(std::filesystem::path(arguments.at(1).toStdWString()));
         if (project) {
             openMainWindow(*project);
-            if (!overlays.isEmpty()) {
-                mainWindow->applyOverlays(overlays);
-            }
-            if (!textureView.isEmpty()) {
-                mainWindow->applyTextureView(textureView);
-            }
-            if (!cameraView.isEmpty()) {
-                mainWindow->applyCameraView(cameraView);
-            }
-            if (!mapShow.isEmpty()) {
-                mainWindow->applyMapShow(mapShow);
-            }
-            if (!mapEnvironment.isEmpty()) {
-                mainWindow->applyMapEnvironment(mapEnvironment);
-            }
-            if (!mapSelect.isEmpty()) {
-                mainWindow->applyMapSelect(mapSelect);
-            }
-            if (!scriptView.isEmpty()) {
-                mainWindow->applyScript(scriptView);
-            }
-            if (!xmlView.isEmpty()) {
-                mainWindow->applyXml(xmlView);
-            }
-            if (!document.isEmpty()) {
-                mainWindow->showDocument(document);
-            }
-            if (!openKey.isEmpty()) {
-                if (!playName.isEmpty()) {
-                    context.playAnimationWhenOpened(playName);
-                }
-                if (part >= 0) {
-                    context.selectPartWhenOpened(part);
-                }
-                context.openAssetWhenReady(th::AssetRef::fromString(openKey.toStdString()));
-            }
             return app.exec();
         }
         th::log::error("app", "{}", project.error().message);

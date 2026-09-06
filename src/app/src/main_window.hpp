@@ -16,12 +16,15 @@ class AppContext;
 class ViewportWidget;
 class ContentTree;
 class AssetBrowser;
+class DialogueBrowser;
 class Inspector;
 class ConsolePanel;
 class JobsPanel;
 class MapPanel;
 class TimelinePanel;
 class TextureDocument;
+class SoundDocument;
+class VideoDocument;
 class LocalizationDocument;
 class QuestDocument;
 class ScriptDocument;
@@ -29,14 +32,15 @@ class XmlDocument;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
-/// bar and status bar. The centre holds the viewport and the texture document
-/// and shows whichever kind was opened last; a model and a map are both
-/// documents of the viewport, which keeps the application on one OpenGL
-/// context (see ViewportWidget). The text of the game has two documents of its
-/// own, opened from the View menu rather than by picking an asset: the string
-/// tables and the quests are of the installation, not of one record. The
-/// script document is of one Lua chunk and opens from a key: the inspector of
-/// a map entity, or the --open switch.
+/// bar and status bar. The centre holds the viewport, the texture document and
+/// the documents of sound, video, text and scripts, and shows whichever kind
+/// was opened last; a model and a map are both documents of the viewport,
+/// which keeps the application on one OpenGL context (see ViewportWidget). The
+/// text of the game has two documents of its own, opened from the View menu
+/// rather than by picking an asset: the string tables and the quests are of
+/// the installation, not of one record. The script document is of one Lua
+/// chunk and opens from a key: the inspector of a map entity, or the --open
+/// switch.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -56,6 +60,14 @@ public:
     /// Hands the texture document the view settings of the --texture switch;
     /// see TextureDocument::applyView().
     void applyTextureView(const QString& settings);
+
+    /// Hands the sound document the transport settings of the --sound switch;
+    /// see SoundDocument::applyPlayback().
+    void applySound(const QString& settings);
+
+    /// The same for the video document and the --video switch; see
+    /// VideoDocument::applyPlayback().
+    void applyVideo(const QString& settings);
 
     /// Brings one of the documents of the text of the game to the centre and
     /// starts its read: "localization" or "quests", as the --document switch
@@ -127,12 +139,15 @@ private:
     QStackedWidget* m_centre = nullptr;
     ViewportWidget* m_viewport = nullptr;
     TextureDocument* m_texture = nullptr;
+    SoundDocument* m_sound = nullptr;
+    VideoDocument* m_video = nullptr;
     LocalizationDocument* m_localization = nullptr;
     QuestDocument* m_quests = nullptr;
     ScriptDocument* m_script = nullptr;
     XmlDocument* m_xml = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
+    DialogueBrowser* m_dialogue = nullptr;
     Inspector* m_inspector = nullptr;
     ConsolePanel* m_console = nullptr;
     JobsPanel* m_jobs = nullptr;

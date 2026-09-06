@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
 
+# FFmpeg sits behind the "video" feature of the vcpkg manifest, so that a build
+# that does not ask for video never installs it. The toolchain reads the list
+# when project() runs, hence the placement.
+if(TH_WITH_FFMPEG AND NOT "video" IN_LIST VCPKG_MANIFEST_FEATURES)
+    list(APPEND VCPKG_MANIFEST_FEATURES "video")
+endif()
+
 project(TowerHeart
     VERSION 0.1.0
     DESCRIPTION "Asset studio for Overlord (2007): browse, view and export every kind of game content"

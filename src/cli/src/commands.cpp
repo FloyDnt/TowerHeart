@@ -2,6 +2,7 @@
 
 #include "map_report.hpp"
 
+#include <th/audio/audio.hpp>
 #include <th/container/file_kind.hpp>
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
@@ -72,8 +73,9 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",  "list",
                                         "entities", "unknown", "expansion", "source"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log", "offset", "end",  "depth", "children", "kind",  "search", "cache",
-                                         "all", "root",   "face", "mip",   "csv",      "table", "key",    "lang"};
+constexpr const char* kValueOptions[] = {"log",    "offset", "end",   "depth", "children", "kind",
+                                         "search", "cache",  "all",   "root",  "face",     "mip",
+                                         "csv",    "frame",  "table", "key",   "lang"};
 
 /// `text` widened to `width` with spaces, for a column of a listing.
 std::string pad(std::string text, size_t width)
@@ -196,7 +198,8 @@ Args parseArgs(int argc, char** argv)
         "root", "model/map: game root, resolves other packs / map template ids", cxxopts::value<std::string>())(
         "face", "texture: cube map face to read", cxxopts::value<std::string>())("mip", "texture: mip level to read",
                                                                                  cxxopts::value<std::string>())(
-        "csv", "map: write entities as CSV to this file (needs --root)", cxxopts::value<std::string>())(
+        "csv", "map: write entities as CSV to this file (needs --root)",
+        cxxopts::value<std::string>())("frame", "video: frame to decode and write", cxxopts::value<std::string>())(
         "table", "text: rows of the string table with this tag", cxxopts::value<std::string>())(
         "key", "text: the row named by TAG@SCENE ID@TEXT ID",
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
@@ -254,6 +257,10 @@ int runHelp(const Args&)
     line("             [--root <gameRoot>]                --root resolves slots of other packs");
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
     line("               [--face N] [--mip N] [--json]    <out.tga> writes the chosen face/mip");
+    line("  thcli sound <pack> <chunk|name> [--json]     sound: record fields, codec, frames, loop");
+    line("  thcli sound <file.mp3> [--json]              the same for a loose dialogue file");
+    line("  thcli video <file.bik> [--json]              video: size, fps, frames, audio track");
+    line("              [--frame N <out.tga>]             --frame writes one decoded frame");
     line("  thcli script <file> [<name>] [--json]        Lua 5.0 byte code listing, with the source when the");
     line("               [--source]                       file keeps one; --source prints the source decompiled");
     line("                                                from the byte code instead. <name> is a script name or");
@@ -428,14 +435,14 @@ int runInfo(const Args& args)
             out.set("frames", info->frameCount);
             out.set("fps", info->fps);
             out.set("durationSeconds", info->durationSeconds);
-            out.set("audio", info->audioChannels != 0);
+            out.set("audioTracks", info->audioTracks);
             printJson(out);
             return 0;
         }
         line("  codec      : {}", info->codec);
         line("  size       : {} x {}", info->width, info->height);
         line("  frames     : {} at {} fps ({} s)", info->frameCount, info->fps, info->durationSeconds);
-        line("  audio      : {}", info->audioChannels ? "yes" : "no");
+        line("  audio      : {} track(s)", info->audioTracks);
         return 0;
     }
     default:
@@ -1089,6 +1096,148 @@ int runTexture(const Args& args)
 
 namespace {
 
+/// Field ids of a record in the order it stores them.
+std::string fieldList(const container::List& list)
+{
+    std::string out;
+    for (const container::Entry& entry : list.entries) {
+        if (!out.empty()) {
+            out += ", ";
+        }
+        out += std::to_string(entry.id);
+    }
+    return out;
+}
+
+/// One report for both sources of a clip: a sound record of a pack (then
+/// `record` and `sound` are set) and a loose dialogue file.
+void reportSound(bool asJson, const std::filesystem::path& path, const container::AssetRecord* record,
+                 const audio::SoundEffect* sound, const audio::AudioInfo& info, const audio::AudioClip& clip)
+{
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        if (sound != nullptr && record != nullptr) {
+            out.set("chunk", sound->chunk);
+            out.set("name", sound->name);
+            out.set("sourceName", sound->sourceName);
+            json::Value ids = json::Value::array();
+            for (const container::Entry& entry : record->record.list.entries) {
+                ids.push(entry.id);
+            }
+            out.set("fields", std::move(ids));
+            if (sound->format) {
+                out.set("format", *sound->format);
+            }
+            if (sound->extra) {
+                out.set("extra", *sound->extra);
+            }
+        } else {
+            out.set("name", clip.name);
+        }
+        out.set("container", audio::containerName(info.container));
+        out.set("codec", audio::codecName(clip.codec));
+        out.set("sampleRate", clip.sampleRate);
+        out.set("channels", clip.channels);
+        out.set("frames", clip.frameCount());
+        out.set("duration", clip.durationSeconds());
+        out.set("bytes", info.byteSize);
+        if (clip.loop) {
+            json::Value loop = json::Value::object();
+            loop.set("start", clip.loop->start);
+            loop.set("end", clip.loop->end);
+            out.set("loop", std::move(loop));
+        } else {
+            out.set("loop", json::Value());
+        }
+        printJson(out);
+        return;
+    }
+
+    if (sound != nullptr && record != nullptr) {
+        line("sound      : {}  ({})", sound->name, sound->chunk);
+        line("pack       : {}", file::toUtf8(path));
+        line("source     : {}", sound->sourceName);
+        line("fields     : {}", fieldList(record->record.list));
+        if (sound->format) {
+            line("field 101  : {}", *sound->format);
+        }
+        if (sound->extra) {
+            line("field 104  : {}", *sound->extra);
+        }
+    } else {
+        line("sound      : {}", clip.name);
+        line("file       : {}", file::toUtf8(path));
+    }
+    line("container  : {}", audio::containerName(info.container));
+    line("codec      : {}", audio::codecName(clip.codec));
+    line("rate       : {} Hz", clip.sampleRate);
+    line("channels   : {}{}", clip.channels, clip.channels == 1 ? "  (mono)" : clip.channels == 2 ? "  (stereo)" : "");
+    line("frames     : {}", str::groupDigits(clip.frameCount()));
+    line("duration   : {} s", clip.durationSeconds());
+    line("loop       : {}", clip.loop ? str::format("{} .. {}", clip.loop->start, clip.loop->end) : "none");
+    line("bytes      : {}", str::groupDigits(info.byteSize));
+}
+
+} // namespace
+
+int runSound(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli sound <pack> <chunk|name> [--json] | thcli sound <file.mp3> [--json]");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    const bool asJson = args.has("json");
+
+    // one positional: a loose dialogue file, with no record around it
+    if (args.positional.size() < 2) {
+        Result<Bytes> bytes = file::readAll(path);
+        if (!bytes) {
+            return fail(bytes.error().message);
+        }
+        const std::string name = file::toUtf8(path.stem());
+        Result<audio::AudioInfo> info = audio::probe(*bytes, name);
+        Result<audio::AudioClip> clip = audio::decode(*bytes, name);
+        if (!clip) {
+            return fail(clip.error().message);
+        }
+        reportSound(asJson, path, nullptr, nullptr, *info, *clip);
+        return 0;
+    }
+
+    Result<container::Pack> pack = container::Pack::open(path);
+    if (!pack) {
+        return fail(pack.error().message);
+    }
+    const std::string& wanted = args.positional[1];
+    const container::AssetRecord* record = pack->findRecord(wanted);
+    if (record == nullptr) {
+        for (const container::AssetRecord& candidate : pack->assetRecords()) {
+            if (candidate.record.flag == audio::recordClass::kSoundEffect && str::iequals(candidate.name, wanted)) {
+                record = pack->findRecord(candidate.chunk);
+                break;
+            }
+        }
+    }
+    if (record == nullptr) {
+        return fail("no such record: " + wanted);
+    }
+
+    Result<audio::SoundEffect> sound = audio::soundEffectData(*pack, *record);
+    if (!sound) {
+        return fail(sound.error().message);
+    }
+    Result<audio::AudioInfo> info = audio::probe(sound->data, sound->name);
+    Result<audio::AudioClip> clip = audio::decode(sound->data, sound->name);
+    if (!clip) {
+        return fail(clip.error().message);
+    }
+    reportSound(asJson, path, record, &*sound, *info, *clip);
+    return 0;
+}
+
+namespace {
+
 /// One byte code chunk to list, with what the file keeps beside it.
 struct ScriptTarget
 {
@@ -1301,6 +1450,44 @@ int runScript(const Args& args)
 
 namespace {
 
+void reportVideo(bool asJson, const std::filesystem::path& path, const video::VideoInfo& info)
+{
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("codec", info.codec);
+        out.set("width", info.width);
+        out.set("height", info.height);
+        out.set("fps", info.fps);
+        out.set("frames", info.frameCount);
+        out.set("duration", info.durationSeconds);
+        out.set("audioTracks", info.audioTracks);
+        if (info.audioTracks != 0) {
+            out.set("audioCodec", info.audioCodec);
+            out.set("sampleRate", info.audioSampleRate);
+            out.set("channels", info.audioChannels);
+        }
+        printJson(out);
+        return;
+    }
+    line("video      : {}", file::toUtf8(path));
+    line("codec      : {}", info.codec);
+    line("size       : {} x {}", info.width, info.height);
+    line("fps        : {}", info.fps);
+    line("frames     : {}", str::groupDigits(info.frameCount));
+    line("duration   : {} s", info.durationSeconds);
+    if (info.audioTracks == 0) {
+        line("audio      : none");
+        return;
+    }
+    line("audio      : {} track(s), {}", info.audioTracks, info.audioCodec);
+    line("rate       : {} Hz", info.audioSampleRate);
+    line("channels   : {}{}", info.audioChannels,
+         info.audioChannels == 1   ? "  (mono)"
+         : info.audioChannels == 2 ? "  (stereo)"
+                                   : "");
+}
+
 /// Row of a table as one JSON object: where it stands and every language.
 json::Value stringRowJson(const text::StringTable& table, const text::StringRow& row)
 {
@@ -1347,6 +1534,61 @@ const text::StringTable* tableOf(const text::LocalizationIndex& index, const tex
 }
 
 } // namespace
+
+int runVideo(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli video <file.bik> [--json] | thcli video <file.bik> --frame N <out.tga>");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    const bool asJson = args.has("json");
+
+    Result<std::unique_ptr<video::VideoDecoder>> decoder = video::open(path);
+    if (!decoder) {
+        return fail(decoder.error().message);
+    }
+    const video::VideoInfo& info = (*decoder)->info();
+    reportVideo(asJson, path, info);
+
+    if (!args.has("frame")) {
+        return 0;
+    }
+    if (args.positional.size() < 2) {
+        return fail("usage: thcli video <file.bik> --frame N <out.tga>");
+    }
+    const long long wanted = args.getInt("frame", 0);
+    if (wanted < 0) {
+        return fail("frame numbers start at zero");
+    }
+
+    // Bink has no keyframe index worth seeking with, so the wanted frame is
+    // reached the way the player will reach it: by decoding up to it.
+    video::VideoFrame frame;
+    u64 decoded = 0;
+    for (;;) {
+        Result<bool> more = (*decoder)->next(frame);
+        if (!more) {
+            return fail(more.error().message);
+        }
+        if (!*more) {
+            return fail("the file ends after " + std::to_string(decoded) + " frames, no frame " +
+                        std::to_string(wanted));
+        }
+        ++decoded;
+        if (frame.index == static_cast<u32>(wanted)) {
+            break;
+        }
+    }
+
+    const std::filesystem::path out = file::fromUtf8(args.positional[1]);
+    if (const Status status = writeTga(out, info.width, info.height, frame.rgba); !status) {
+        return fail(status.error().message);
+    }
+    if (!asJson) {
+        line("wrote      : frame {} at {} s  ->  {}", frame.index, frame.timeSeconds, file::toUtf8(out));
+    }
+    return 0;
+}
 
 int runText(const Args& args)
 {

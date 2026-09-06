@@ -108,6 +108,12 @@ int main(int argc, char** argv)
     if (args.command == "texture") {
         return runTexture(args);
     }
+    if (args.command == "sound") {
+        return runSound(args);
+    }
+    if (args.command == "video") {
+        return runVideo(args);
+    }
     if (args.command == "script") {
         return runScript(args);
     }
