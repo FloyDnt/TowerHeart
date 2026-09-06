@@ -190,6 +190,7 @@ AppContext::AppContext(QObject* parent) : QObject(parent)
             Qt::QueuedConnection);
     });
 
+    m_exporters = exporter::defaultExporters();
     m_thumbnails = std::make_unique<ThumbnailProvider>(*this);
 }
 
@@ -1582,6 +1583,10 @@ void AppContext::onJobFinished(quint64 id)
         adoptMaterialThumbnails(id);
         return;
     }
+    if (id == m_exportJob) {
+        adoptExport(id);
+        return;
+    }
     if (id != m_catalogJob) {
         return;
     }
@@ -1670,6 +1675,71 @@ void AppContext::adoptTexture(quint64 id)
     m_texture = slot->texture;
     m_textureRef = slot->ref;
     emit textureOpened(QString::fromStdString(m_textureRef->name));
+}
+
+void AppContext::exportAssets(std::vector<AssetRef> assets, const std::filesystem::path& outputDir,
+                              exporter::ExportLayout layout)
+{
+    if (assets.empty() || outputDir.empty() || !m_project) {
+        return;
+    }
+    cancelJob(m_exportJob);
+    auto slot = std::make_shared<ExportSlot>();
+    m_exportSlot = slot;
+    exporter::ExportRequest request;
+    request.assets = std::move(assets);
+    request.options.outputDir = outputDir;
+    request.layout = layout;
+    const auto count = static_cast<qulonglong>(request.assets.size());
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    const std::filesystem::path gameRoot = m_project->gameRoot;
+    m_exportJob = runTracked(
+        QStringLiteral("Exporting %1 assets").arg(count), [this, request = std::move(request), catalog, gameRoot, slot](
+                                                              const JobProgress& progress, const CancelToken& cancel) {
+            exporter::ExportContext context;
+            context.gameRoot = gameRoot;
+            context.packs = &m_packs;
+            context.catalog = catalog.get();
+            Result<exporter::ExportReport> report = exporter::exportAssets(
+                request, m_exporters, context,
+                [&progress](const th::JobProgress& step) { progress(step.fraction, step.message); }, &cancel);
+            if (!report) {
+                return Status(report.error());
+            }
+            slot->report = std::make_shared<exporter::ExportReport>(std::move(*report));
+            return Status::success();
+        });
+}
+
+void AppContext::adoptExport(quint64 id)
+{
+    m_exportJob = 0;
+    const std::shared_ptr<ExportSlot> slot = std::move(m_exportSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info) {
+        return;
+    }
+    if (info->state == JobState::Cancelled) {
+        emit statusMessage(QStringLiteral("Export stopped"), 6000);
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->report) {
+        emit statusMessage(info->message.empty()
+                               ? QStringLiteral("The export produced nothing")
+                               : QStringLiteral("Export failed: %1").arg(QString::fromStdString(info->message)),
+                           10000);
+        return;
+    }
+    m_exportReport = slot->report;
+    const exporter::ExportTotals& totals = m_exportReport->totals;
+    emit statusMessage(QStringLiteral("Exported %1 of %2 assets (%3 failed, %4 skipped) - %5")
+                           .arg(static_cast<qulonglong>(totals.ok))
+                           .arg(static_cast<qulonglong>(totals.assets))
+                           .arg(static_cast<qulonglong>(totals.failed))
+                           .arg(static_cast<qulonglong>(totals.skipped))
+                           .arg(QString::fromStdString(file::toUtf8(m_exportReport->reportFile()))),
+                       15000);
+    emit exportFinished();
 }
 
 void AppContext::matchSharedAnimations()

@@ -43,6 +43,7 @@ add_executable(th_tests
     unit/video_stream_tests.cpp
     unit/material_view_tests.cpp
     unit/dialogue_tests.cpp
+    unit/export_tests.cpp
     # free of Qt on purpose, so they are tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
@@ -55,7 +56,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_format.cpp
     ${CMAKE_SOURCE_DIR}/src/cli/src/map_report.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image th::audio th::video th::script th::text th_lua_oracle Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::map th::geometry th::image th::audio th::video th::script th::text th_lua_oracle Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src ${CMAKE_SOURCE_DIR}/src/cli/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the

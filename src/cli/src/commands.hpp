@@ -30,6 +30,7 @@ int runDump(const Args& args);    // dump <file> [--offset N] [--end N] [--depth
 int runMap(const Args& args);     // map <file.omp> [--entities] [--json] [--root <gameRoot>] [--csv <out.csv>]
 int runCatalog(const Args& args); // catalog <game root> [--unknown] [--kind name]
 int runExtract(const Args& args); // extract <pack> <chunk> [<out>] | extract <pack> --all <outDir>
+int runExport(const Args& args);  // export <game root> --out <dir> [--kind n] [--search t] [--flat] [--json]
 int runModel(const Args& args);   // model <pack> <chunk> [--root <gameRoot>] [--json]
 int runTexture(const Args& args); // texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]
 int runSound(const Args& args);   // sound <pack> <chunk|name> [--json] | sound <file.mp3> [--json]

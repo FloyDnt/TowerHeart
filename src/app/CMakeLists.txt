@@ -22,6 +22,8 @@ th_add_executable(th_app
         src/main.cpp
         src/app_context.hpp
         src/app_context.cpp
+        src/export_action.hpp
+        src/export_action.cpp
         src/job_registry.hpp
         src/job_registry.cpp
         src/launcher_window.hpp
@@ -97,7 +99,7 @@ th_add_executable(th_app
         panels/dialogue_browser.hpp
         panels/dialogue_browser.cpp
         resources/app.qrc
-    DEPS th::project th::render th::map th::image th::audio th::video th::script th::text Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::export th::render th::map th::image th::audio th::video th::script th::text Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 if(Qt6Multimedia_FOUND)

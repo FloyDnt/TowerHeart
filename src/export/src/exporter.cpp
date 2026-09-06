@@ -1,6 +1,54 @@
+#include <th/core/file.hpp>
 #include <th/export/exporter.hpp>
+#include <th/export/raw_exporter.hpp>
 
 namespace th::exporter {
+
+const char* exportLayoutName(ExportLayout layout)
+{
+    switch (layout) {
+    case ExportLayout::Mirror: return "mirror";
+    case ExportLayout::Flat: return "flat";
+    }
+    return "mirror";
+}
+
+ExportLayout exportLayoutFromName(std::string_view name)
+{
+    return name == "flat" ? ExportLayout::Flat : ExportLayout::Mirror;
+}
+
+std::filesystem::path ExportTarget::file(std::string_view extension) const
+{
+    std::string name = baseName;
+    if (!extension.empty()) {
+        if (extension.front() != '.') {
+            name += '.';
+        }
+        name += extension;
+    }
+    return directory / file::fromUtf8(name);
+}
+
+std::filesystem::path ExportContext::resolve(const AssetRef& asset) const
+{
+    if (asset.file.is_absolute()) {
+        return asset.file;
+    }
+    return gameRoot / asset.file;
+}
+
+Result<std::shared_ptr<const container::Pack>> ExportContext::openPack(const std::filesystem::path& path) const
+{
+    if (packs != nullptr) {
+        return packs->open(path);
+    }
+    Result<container::Pack> pack = container::Pack::open(path);
+    if (!pack) {
+        return pack.error();
+    }
+    return std::shared_ptr<const container::Pack>(std::make_shared<container::Pack>(std::move(*pack)));
+}
 
 void ExporterRegistry::add(std::unique_ptr<IExporter> exporter)
 {
@@ -16,6 +64,23 @@ std::vector<IExporter*> ExporterRegistry::exportersFor(AssetKind kind) const
         }
     }
     return out;
+}
+
+IExporter* ExporterRegistry::find(std::string_view name) const
+{
+    for (const auto& e : m_exporters) {
+        if (e->name() == name) {
+            return e.get();
+        }
+    }
+    return nullptr;
+}
+
+ExporterRegistry defaultExporters()
+{
+    ExporterRegistry registry;
+    registry.add(std::make_unique<RawExporter>());
+    return registry;
 }
 
 } // namespace th::exporter

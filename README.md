@@ -6,8 +6,9 @@ asset browser, inspector, console) and exports it to open formats — models wit
 animations, textures, maps with all placed objects, sounds, videos, scripts.
 
 Status: early. The core libraries, the command line tool, the catalog and the Qt shell (launcher,
-main window, asset browser, inspector, OpenGL viewport) work on the whole game; format parsers
-beyond packs and maps, the viewers and the exporters are next.
+main window, asset browser, inspector, OpenGL viewport) work on the whole game, and the export
+pipeline writes assets as they are stored; the format exporters (glTF, images, media, tables) are
+next.
 
 ## Layout
 
@@ -19,7 +20,7 @@ src/render      OpenGL 4.5 renderer (no Qt)
 src/export      exporters (glTF, images, media, tables)
 src/project     project files and the asset catalog
 src/app         Qt 6 application (launcher, main window, panels, viewport)
-src/cli         thcli — scan / info / dump / map / catalog / extract / model / texture / script
+src/cli         thcli — scan / info / dump / map / catalog / extract / export / model / texture / script
 tests           Catch2 unit tests and tests over a real installation
 scripts         environment setup (setup_env.ps1, install_qt.py)
 ```
@@ -60,11 +61,13 @@ thcli map <file.omp> [--entities] [--json]   terrain, groups, entities, camera, 
 thcli catalog <game root> [--unknown] [--json]   asset catalog of the whole installation
 thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
 thcli extract <pack> --all <outDir>      raw bytes of every main list record
+thcli export <game root> --out <dir>     export assets of the catalog and write report.json
+    [--kind name] [--search text] [--expansion] [--flat] [--cache dir] [--json]
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
 
-global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / model / texture / script)
+global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / export / model / texture / script)
 ```
 
 `script` names the chunk the way the file stores it: on a map it is the name of the script record
@@ -79,6 +82,21 @@ byte code was patched by hand.
 `--json` replaces the text report with a single machine readable JSON document on stdout, for
 scripting and automated checks. `--quiet` lowers logging to errors only; `--log <file>` also writes
 every log line to that file.
+
+## Exporting
+
+`export` narrows the catalog the way `catalog` does (`--kind`, `--search`, `--expansion`) and
+writes every asset it kept. Files land under `<out>/<pack>/<kind>/<name>`, mirroring the
+installation, or straight into `<out>` with `--flat`; chunk names that no filesystem would take
+(back slashes, colons, control bytes) are cleaned up first. Every run leaves a `report.json` next
+to the files: what was asked for, when it ran, and one entry per asset with its status, the files
+written and their size. An asset of a kind no exporter reads yet is reported as skipped, naming
+the task that will bring it; the exit code is 1 when any asset failed.
+
+Only the raw exporter is in so far: it writes the bytes of a record exactly as the pack stores
+them. The application exports the same way — select assets in the browser and pick *Export
+selected...*, or *File → Export...* for the current one; the run shows up in the Jobs panel with
+progress and a cancel button, and the status bar names the report when it is done.
 
 ## Project file
 

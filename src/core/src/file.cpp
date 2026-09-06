@@ -14,6 +14,26 @@ std::string pathText(const std::filesystem::path& path)
     return toUtf8(path);
 }
 
+/// Characters no Windows path may carry; the other systems accept all but
+/// '/', and one set keeps a name portable between them.
+constexpr std::string_view kReservedChars = "\\/:*?\"<>|";
+
+/// Names Windows keeps reserved whatever the extension is; a file called
+/// exactly one of them cannot be created.
+bool isReservedDeviceName(std::string_view stem)
+{
+    static constexpr std::string_view kNames[] = {"con",  "prn",  "aux",  "nul",  "com1", "com2", "com3", "com4",
+                                                  "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3",
+                                                  "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"};
+    const std::string lowered = str::toLower(stem);
+    for (std::string_view name : kNames) {
+        if (lowered == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 Result<Bytes> readAll(const std::filesystem::path& path)
@@ -85,6 +105,31 @@ std::filesystem::path userDataDir()
         return std::filesystem::path(home) / ".towerheart";
     }
     return std::filesystem::temp_directory_path() / "TowerHeart";
+}
+
+std::string safeFileName(std::string_view name, size_t maxLength)
+{
+    std::string out;
+    out.reserve(name.size());
+    for (const char c : name) {
+        const auto byte = static_cast<unsigned char>(c);
+        const bool reserved = kReservedChars.find(c) != std::string_view::npos;
+        out += (reserved || byte < 0x20 || byte == 0x7f) ? '_' : c;
+    }
+    if (maxLength > 0 && out.size() > maxLength) {
+        out.resize(maxLength);
+    }
+    while (!out.empty() && (out.back() == '.' || out.back() == ' ')) {
+        out.pop_back();
+    }
+    if (out.empty()) {
+        return "_";
+    }
+    const size_t dot = out.find('.');
+    if (isReservedDeviceName(std::string_view(out).substr(0, dot == std::string::npos ? out.size() : dot))) {
+        out.insert(out.begin(), '_');
+    }
+    return out;
 }
 
 std::string extension(const std::filesystem::path& path)

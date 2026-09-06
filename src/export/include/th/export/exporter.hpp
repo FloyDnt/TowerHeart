@@ -4,6 +4,8 @@
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
+#include <th/project/catalog.hpp>
+#include <th/project/pack_cache.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -28,10 +30,53 @@ struct ExportOptions
     std::string videoFormat = "mp4";   // mp4 | png-sequence
 };
 
-struct ExportReport
+/// How the written files are spread over the output folder.
+enum class ExportLayout
+{
+    Mirror, // <out>/<pack>/<kind>/<name>
+    Flat    // <out>/<name>
+};
+
+[[nodiscard]] const char* exportLayoutName(ExportLayout layout);
+/// Reads back what exportLayoutName() writes; anything else stays Mirror.
+[[nodiscard]] ExportLayout exportLayoutFromName(std::string_view name);
+
+/// Where one asset goes: the folder the layout picked and the base file name
+/// without an extension, already safe for any filesystem. An exporter appends
+/// its own extension and may write several files side by side.
+struct ExportTarget
+{
+    std::filesystem::path directory;
+    std::string baseName;
+
+    /// `directory/baseName` plus `extension`, which may be spelled with or
+    /// without the leading dot; an empty extension leaves the name bare.
+    [[nodiscard]] std::filesystem::path file(std::string_view extension) const;
+};
+
+/// Everything an exporter needs beside the asset itself: where the
+/// installation lives, the packs that are already open and the catalog the
+/// keys were taken from.
+struct ExportContext
+{
+    std::filesystem::path gameRoot;
+    project::PackCache* packs = nullptr; // shared with the caller; may be null
+    const project::Catalog* catalog = nullptr;
+
+    /// Absolute path of the file an asset key names.
+    [[nodiscard]] std::filesystem::path resolve(const AssetRef& asset) const;
+
+    /// Opens a pack through the shared cache when there is one, otherwise
+    /// reads it on its own.
+    [[nodiscard]] Result<std::shared_ptr<const container::Pack>> openPack(const std::filesystem::path& path) const;
+};
+
+/// What one exporter produced for one asset.
+struct ExportOutput
 {
     std::vector<std::filesystem::path> written;
     std::vector<std::string> warnings;
+    u64 bytes = 0; // total size of the written files
 };
 
 /// One exporter per output family. Exporters are registered at start-up and
@@ -42,19 +87,30 @@ public:
     virtual ~IExporter() = default;
     [[nodiscard]] virtual std::string name() const = 0;
     [[nodiscard]] virtual bool accepts(AssetKind kind) const = 0;
-    [[nodiscard]] virtual Result<ExportReport> run(const AssetRef& asset, const ExportOptions& options,
+    [[nodiscard]] virtual Result<ExportOutput> run(const AssetRef& asset, const ExportTarget& target,
+                                                   const ExportOptions& options, const ExportContext& context,
                                                    const ProgressCallback& progress, const CancelToken& cancel) = 0;
 };
 
 class ExporterRegistry
 {
 public:
+    ExporterRegistry() = default;
+    ExporterRegistry(ExporterRegistry&&) = default;
+    ExporterRegistry& operator=(ExporterRegistry&&) = default;
+
     void add(std::unique_ptr<IExporter> exporter);
     [[nodiscard]] std::vector<IExporter*> exportersFor(AssetKind kind) const;
     [[nodiscard]] const std::vector<std::unique_ptr<IExporter>>& all() const { return m_exporters; }
 
+    /// Exporter of that name, or null. Names are compared as spelled.
+    [[nodiscard]] IExporter* find(std::string_view name) const;
+
 private:
     std::vector<std::unique_ptr<IExporter>> m_exporters;
 };
+
+/// Every exporter this build carries, in the order they are tried.
+[[nodiscard]] ExporterRegistry defaultExporters();
 
 } // namespace th::exporter

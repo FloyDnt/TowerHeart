@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 
 #include "app_context.hpp"
+#include "export_action.hpp"
 #include "localization_document.hpp"
 #include "panels/asset_browser.hpp"
 #include "panels/console_panel.hpp"
@@ -546,6 +547,22 @@ void MainWindow::applyPendingCameraView()
 void MainWindow::buildMenus()
 {
     QMenu* file = menuBar()->addMenu(QStringLiteral("&File"));
+    QAction* exportSelected = file->addAction(QStringLiteral("&Export..."));
+    exportSelected->setEnabled(false);
+    connect(exportSelected, &QAction::triggered, this, [this]() {
+        const project::Catalog* catalog = m_context.catalog();
+        const project::AssetEntry* entry = m_context.selected();
+        if (catalog == nullptr || entry == nullptr) {
+            return;
+        }
+        exportAssetsWithDialog(this, m_context, {catalog->refOf(*entry)});
+    });
+    // the menu exports what is selected, so it stays out of reach until
+    // something is; the browser exports its own rows through its context menu
+    connect(&m_context, &AppContext::selectionChanged, this,
+            [exportSelected](const project::AssetEntry* asset) { exportSelected->setEnabled(asset != nullptr); });
+    connect(&m_context, &AppContext::projectClosed, this, [exportSelected]() { exportSelected->setEnabled(false); });
+    file->addSeparator();
     QAction* closeProject = file->addAction(QStringLiteral("&Close project"));
     connect(closeProject, &QAction::triggered, this, [this]() { m_context.closeProject(); });
     file->addSeparator();

@@ -25,6 +25,13 @@ namespace th::file {
 /// Lower-case extension without the dot ("prp", "omp", "").
 [[nodiscard]] std::string extension(const std::filesystem::path& path);
 
+/// Turns a record chunk or an asset name into a file name every filesystem
+/// accepts: reserved characters and control bytes become '_', trailing dots
+/// and spaces are dropped (Windows would strip them silently), the reserved
+/// device names get a '_' in front, and the result is cut to `maxLength`
+/// bytes. An empty result becomes "_", so a name is never lost entirely.
+[[nodiscard]] std::string safeFileName(std::string_view name, size_t maxLength = 120);
+
 /// UTF-8 text with forward slashes <-> path (for JSON and logs).
 [[nodiscard]] std::string toUtf8(const std::filesystem::path& path);
 [[nodiscard]] std::filesystem::path fromUtf8(std::string_view text);

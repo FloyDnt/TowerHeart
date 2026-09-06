@@ -12,6 +12,7 @@
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
+#include <th/export/export_job.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/loader.hpp>
 #include <th/map/map.hpp>
@@ -70,12 +71,48 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 }
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
-constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",  "list",
-                                        "entities", "unknown", "expansion", "source"};
+constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",   "list",
+                                        "entities", "unknown", "expansion", "source", "flat"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {"log",    "offset", "end",   "depth", "children", "kind",
                                          "search", "cache",  "all",   "root",  "face",     "mip",
-                                         "csv",    "frame",  "table", "key",   "lang"};
+                                         "csv",    "frame",  "table", "key",   "lang",     "out"};
+
+/// Indexes the installation with a percent counter on stderr, the way both
+/// the `catalog` and the `export` commands want it. `cacheFolder` may be
+/// empty, and the catalog is then built from scratch.
+Result<project::Catalog> buildCatalog(const ContentRoot& root, const std::string& cacheFolder)
+{
+    size_t lastPercent = 101;
+    const project::Catalog::Progress progress = [&lastPercent](size_t done, size_t total, const std::string&) {
+        const size_t percent = total ? done * 100 / total : 100;
+        if (percent != lastPercent && percent % 10 == 0) {
+            lastPercent = percent;
+            std::fprintf(stderr, "\r%3zu%%", percent);
+        }
+    };
+    Result<project::Catalog> catalog =
+        cacheFolder.empty()
+            ? project::Catalog::build(root, progress)
+            : project::Catalog::buildCached(root, file::fromUtf8(cacheFolder) / "catalog.bin", progress);
+    std::fprintf(stderr, "\r     \r");
+    return catalog;
+}
+
+/// Shared narrowing of the catalog by the `catalog` and `export` switches:
+/// asset kind, text in the name or the chunk, expansion only.
+bool matchesFilter(const project::AssetEntry& asset, const std::string& kindName, const std::string& search,
+                   bool expansionOnly)
+{
+    if (!kindName.empty() && kindName != assetKindName(asset.kind)) {
+        return false;
+    }
+    if (!search.empty() && str::toLower(asset.name).find(str::toLower(search)) == std::string::npos &&
+        str::toLower(asset.chunk).find(str::toLower(search)) == std::string::npos) {
+        return false;
+    }
+    return !expansionOnly || asset.expansion;
+}
 
 /// `text` widened to `width` with spaces, for a column of a listing.
 std::string pad(std::string text, size_t width)
@@ -84,19 +121,6 @@ std::string pad(std::string text, size_t width)
         text.append(width - text.size(), ' ');
     }
     return text;
-}
-
-/// Chunk name turned into a filesystem-safe file name: reserved Windows path
-/// characters replaced with '_'.
-std::string safeFileName(const std::string& chunk)
-{
-    std::string out = chunk;
-    for (char& c : out) {
-        if (c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
-            c = '_';
-        }
-    }
-    return out;
 }
 
 /// Uncompressed 32 bit TGA, first row on top: BGRA bytes as the decoder hands
@@ -204,8 +228,9 @@ Args parseArgs(int argc, char** argv)
         "key", "text: the row named by TAG@SCENE ID@TEXT ID",
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
-        "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
-                                                             cxxopts::value<std::vector<std::string>>());
+        "out", "export: output folder", cxxopts::value<std::string>())(
+        "flat", "export: every file in the output folder")("command", "command", cxxopts::value<std::string>())(
+        "positional", "command arguments", cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
 
     Args args;
@@ -253,6 +278,10 @@ int runHelp(const Args&)
     line("                            [--kind name] [--search text] [--cache dir] [--json]");
     line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
     line("  thcli extract <pack> --all <outDir> [--json] raw bytes of every main list record");
+    line("  thcli export <game root> --out <dir>         export assets of the catalog and write report.json");
+    line("               [--kind name] [--search text]    same filters as catalog; --flat drops the folders");
+    line("               [--expansion] [--flat]           of the mirrored layout, --cache reuses the index");
+    line("               [--cache dir] [--json]");
     line("  thcli model <pack> <chunk> [--json]          model: skeleton, mesh slots, animations");
     line("             [--root <gameRoot>]                --root resolves slots of other packs");
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
@@ -697,20 +726,7 @@ int runCatalog(const Args& args)
             "usage: thcli catalog <game root> [--unknown] [--kind name] [--search text] [--expansion] [--cache dir]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
-    size_t lastPercent = 101;
-    const project::Catalog::Progress progress = [&](size_t done, size_t total, const std::string&) {
-        const size_t percent = total ? done * 100 / total : 100;
-        if (percent != lastPercent && percent % 10 == 0) {
-            lastPercent = percent;
-            std::fprintf(stderr, "\r%3zu%%", percent);
-        }
-    };
-    const std::string cacheFolder = args.get("cache");
-    Result<project::Catalog> catalog =
-        cacheFolder.empty()
-            ? project::Catalog::build(root, progress)
-            : project::Catalog::buildCached(root, file::fromUtf8(cacheFolder) / "catalog.bin", progress);
-    std::fprintf(stderr, "\r     \r");
+    Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
     if (!catalog) {
         return fail(catalog.error().message);
     }
@@ -745,14 +761,7 @@ int runCatalog(const Args& args)
             const bool expansionOnly = args.has("expansion");
             json::Value assets = json::Value::array();
             for (const project::AssetEntry& a : catalog->assets()) {
-                if (!kindName.empty() && kindName != assetKindName(a.kind)) {
-                    continue;
-                }
-                if (!search.empty() && str::toLower(a.name).find(str::toLower(search)) == std::string::npos &&
-                    str::toLower(a.chunk).find(str::toLower(search)) == std::string::npos) {
-                    continue;
-                }
-                if (expansionOnly && !a.expansion) {
+                if (!matchesFilter(a, kindName, search, expansionOnly)) {
                     continue;
                 }
                 json::Value item = json::Value::object();
@@ -789,14 +798,7 @@ int runCatalog(const Args& args)
         const std::string search = args.get("search");
         const bool expansionOnly = args.has("expansion");
         for (const project::AssetEntry& a : catalog->assets()) {
-            if (!kindName.empty() && kindName != assetKindName(a.kind)) {
-                continue;
-            }
-            if (!search.empty() && str::toLower(a.name).find(str::toLower(search)) == std::string::npos &&
-                str::toLower(a.chunk).find(str::toLower(search)) == std::string::npos) {
-                continue;
-            }
-            if (expansionOnly && !a.expansion) {
+            if (!matchesFilter(a, kindName, search, expansionOnly)) {
                 continue;
             }
             line("{}  {}  {}  {}", assetKindName(a.kind), a.name, a.chunk, file::toUtf8(a.file.filename()));
@@ -806,6 +808,87 @@ int runCatalog(const Args& args)
         line("warning: {}", w);
     }
     return 0;
+}
+
+int runExport(const Args& args)
+{
+    if (args.positional.empty() || args.get("out").empty()) {
+        return fail("usage: thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
+                    "[--flat] [--cache dir] [--json]");
+    }
+    ContentRoot root{file::fromUtf8(args.positional[0])};
+    Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
+    if (!catalog) {
+        return fail(catalog.error().message);
+    }
+
+    const std::string kindName = args.get("kind");
+    const std::string search = args.get("search");
+    const bool expansionOnly = args.has("expansion");
+    exporter::ExportRequest request;
+    for (const project::AssetEntry& a : catalog->assets()) {
+        if (matchesFilter(a, kindName, search, expansionOnly)) {
+            request.assets.push_back(catalog->refOf(a));
+        }
+    }
+    if (request.assets.empty()) {
+        return fail("no asset of the catalog matches the filter");
+    }
+    request.options.outputDir = file::fromUtf8(args.get("out"));
+    request.layout = args.has("flat") ? exporter::ExportLayout::Flat : exporter::ExportLayout::Mirror;
+
+    project::PackCache packs;
+    exporter::ExportContext context;
+    context.gameRoot = root.path();
+    context.packs = &packs;
+    context.catalog = &*catalog;
+    const exporter::ExporterRegistry registry = exporter::defaultExporters();
+
+    const bool asJson = args.has("json");
+    size_t lastPercent = 101;
+    const ProgressCallback progress = [&lastPercent](const JobProgress& step) {
+        const auto percent = static_cast<size_t>(step.fraction * 100.0f);
+        if (percent != lastPercent) {
+            lastPercent = percent;
+            std::fprintf(stderr, "\r%3zu%%  %-48.48s", percent, step.message.c_str());
+        }
+    };
+
+    // the pipeline the application runs too: one job on the pool, progress and
+    // a cancel token, the report written by the job itself
+    JobSystem jobs(1);
+    auto cancel = std::make_shared<CancelToken>();
+    std::future<Result<exporter::ExportReport>> pending =
+        exporter::submitExport(jobs, std::move(request), registry, context, progress, cancel);
+    Result<exporter::ExportReport> report = pending.get();
+    std::fprintf(stderr, "\r%s\r", std::string(56, ' ').c_str());
+    if (!report) {
+        return fail(report.error().message);
+    }
+
+    if (asJson) {
+        printJson(exporter::reportToJson(*report));
+    } else {
+        for (const exporter::ExportEntry& entry : report->entries) {
+            if (entry.status == exporter::ExportStatus::Failed) {
+                line("error: {}  {}", entry.asset.toString(), entry.message);
+            }
+        }
+        std::map<std::string, size_t> skippedKinds;
+        for (const exporter::ExportEntry& entry : report->entries) {
+            if (entry.status == exporter::ExportStatus::Skipped) {
+                ++skippedKinds[entry.message];
+            }
+        }
+        for (const auto& [message, count] : skippedKinds) {
+            line("skipped {}: {}", count, message);
+        }
+        line("{} assets: {} ok, {} failed, {} skipped", report->totals.assets, report->totals.ok, report->totals.failed,
+             report->totals.skipped);
+        line("{} files, {} bytes", report->totals.files, str::groupDigits(report->totals.bytes));
+        line("report: {}", file::toUtf8(report->reportFile()));
+    }
+    return report->totals.failed > 0 ? 1 : 0;
 }
 
 int runExtract(const Args& args)
@@ -828,7 +911,7 @@ int runExtract(const Args& args)
         json::Value extracted = json::Value::array();
         for (const container::AssetRecord& record : pack->assetRecords()) {
             const ByteSpan bytes = pack->recordBytes(record);
-            const std::filesystem::path file = outDir / file::fromUtf8(safeFileName(record.chunk) + ".bin");
+            const std::filesystem::path file = outDir / file::fromUtf8(file::safeFileName(record.chunk) + ".bin");
             if (const Status status = file::writeAll(file, bytes); !status) {
                 return fail(status.error().message);
             }
@@ -861,7 +944,7 @@ int runExtract(const Args& args)
         return fail("no such record: " + chunk);
     }
     const std::filesystem::path out =
-        args.positional.size() >= 3 ? file::fromUtf8(args.positional[2]) : file::fromUtf8(safeFileName(chunk));
+        args.positional.size() >= 3 ? file::fromUtf8(args.positional[2]) : file::fromUtf8(file::safeFileName(chunk));
     const ByteSpan bytes = pack->recordBytes(*record);
     if (const Status status = file::writeAll(out, bytes); !status) {
         return fail(status.error().message);
