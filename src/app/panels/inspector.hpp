@@ -4,6 +4,7 @@
 
 #include <QWidget>
 
+class QListWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QLabel;
@@ -28,6 +29,8 @@ private:
     void show(const project::AssetEntry* asset);
     void addRow(const QString& key, const QString& value, const QString& group = {});
     void showEntity();
+    /// The scripts of the open map that name the selected entity.
+    void showEntityScripts();
     void showParts();
     void highlightPart(int index);
     void showMaterial();
@@ -39,6 +42,8 @@ private:
     QTreeWidget* m_tree = nullptr;
     QLabel* m_entityTitle = nullptr;
     QTreeWidget* m_entity = nullptr;
+    QLabel* m_scriptsTitle = nullptr;
+    QListWidget* m_scripts = nullptr;
     QLabel* m_partsTitle = nullptr;
     QTreeWidget* m_parts = nullptr;
     QLabel* m_materialTitle = nullptr;

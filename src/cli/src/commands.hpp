@@ -34,6 +34,9 @@ int runModel(const Args& args);   // model <pack> <chunk> [--root <gameRoot>] [-
 int runTexture(const Args& args); // texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]
 int runSound(const Args& args);   // sound <pack> <chunk|name> [--json] | sound <file.mp3> [--json]
 int runVideo(const Args& args);   // video <file.bik> [--json] | video <file.bik> --frame N <out.tga>
+int runScript(const Args& args);  // script <file> [<name|chunk|index>] [--json]
+int runText(const Args& args);    // text <gameRoot> [--table tag] [--key k] [--search t] [--lang l] [--json]
+int runQuests(const Args& args);  // quests <gameRoot> [--lang language] [--json]
 int runHelp(const Args& args);
 
 } // namespace th::cli

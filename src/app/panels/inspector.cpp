@@ -16,6 +16,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QLabel>
+#include <QListWidget>
 #include <QPainter>
 #include <QPen>
 #include <QPixmap>
@@ -104,6 +105,17 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     m_entity->setAlternatingRowColors(true);
     m_entity->setVisible(false);
 
+    m_scriptsTitle = new QLabel;
+    m_scriptsTitle->setWordWrap(true);
+    m_scriptsTitle->setStyleSheet(QStringLiteral("font-weight: bold; padding: 4px;"));
+    m_scriptsTitle->setVisible(false);
+
+    m_scripts = new QListWidget;
+    m_scripts->setAlternatingRowColors(true);
+    m_scripts->setToolTip(QStringLiteral("Scripts of this map whose string constants name the entity; "
+                                         "a double click opens one"));
+    m_scripts->setVisible(false);
+
     m_partsTitle = new QLabel;
     m_partsTitle->setWordWrap(true);
     m_partsTitle->setStyleSheet(QStringLiteral("font-weight: bold; padding: 4px;"));
@@ -145,6 +157,8 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     layout->addWidget(m_tree, 2);
     layout->addWidget(m_entityTitle);
     layout->addWidget(m_entity, 2);
+    layout->addWidget(m_scriptsTitle);
+    layout->addWidget(m_scripts, 1);
     layout->addWidget(m_partsTitle);
     layout->addWidget(m_parts, 1);
     layout->addWidget(m_materialTitle);
@@ -174,6 +188,12 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
             m_context.openAsset(AssetRef::fromString(key.toStdString()));
         }
     });
+    connect(m_scripts, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        const std::optional<AssetRef>& map = m_context.mapRef();
+        if (item != nullptr && map) {
+            m_context.openScript(AppContext::scriptRef(map->file, item->text().toStdString()));
+        }
+    });
     connect(&m_context, &AppContext::materialChanged, this, &Inspector::showMaterial);
     connect(&m_context, &AppContext::materialThumbnailsChanged, this, &Inspector::showMaterialThumbnails);
     connect(m_material, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) { openSlot(item); });
@@ -190,6 +210,7 @@ void Inspector::showEntity()
     m_entityTitle->setVisible(shown);
     m_entity->setVisible(shown);
     if (!shown) {
+        showEntityScripts();
         return;
     }
 
@@ -276,6 +297,31 @@ void Inspector::showEntity()
     }
     row(QStringLiteral("Script"),
         entity->scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity->scriptName));
+    showEntityScripts();
+}
+
+void Inspector::showEntityScripts()
+{
+    m_scripts->clear();
+    const map::Entity* entity = m_context.mapEntity();
+    const std::shared_ptr<const MapScriptIndex>& index = m_context.mapScripts();
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const bool shown = entity != nullptr && index && file;
+    m_scriptsTitle->setVisible(shown);
+    m_scripts->setVisible(shown);
+    if (!shown) {
+        return;
+    }
+    // the link is the name in a string constant, so an entity carrying no
+    // name is named by nothing
+    const std::vector<size_t> scripts = index->scriptsOf(*entity);
+    for (const size_t script : scripts) {
+        if (script < file->scripts.size()) {
+            m_scripts->addItem(QString::fromStdString(file->scripts[script].name));
+        }
+    }
+    m_scriptsTitle->setText(
+        QStringLiteral("Scripts naming it (%1 of %2)").arg(scripts.size()).arg(index->scriptCount()));
 }
 
 void Inspector::showParts()

@@ -25,14 +25,22 @@ class TimelinePanel;
 class TextureDocument;
 class SoundDocument;
 class VideoDocument;
+class LocalizationDocument;
+class QuestDocument;
+class ScriptDocument;
+class XmlDocument;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
 /// bar and status bar. The centre holds the viewport, the texture document and
-/// the sound document and the video document, and shows whichever kind was
-/// opened last; a model and a
-/// map are both documents of the viewport, which keeps the application on one
-/// OpenGL context (see ViewportWidget).
+/// the documents of sound, video, text and scripts, and shows whichever kind
+/// was opened last; a model and a map are both documents of the viewport,
+/// which keeps the application on one OpenGL context (see ViewportWidget). The
+/// text of the game has two documents of its own, opened from the View menu
+/// rather than by picking an asset: the string tables and the quests are of
+/// the installation, not of one record. The script document is of one Lua
+/// chunk and opens from a key: the inspector of a map entity, or the --open
+/// switch.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -61,6 +69,13 @@ public:
     /// VideoDocument::applyPlayback().
     void applyVideo(const QString& settings);
 
+    /// Brings one of the documents of the text of the game to the centre and
+    /// starts its read: "localization" or "quests", as the --document switch
+    /// spells them and as the View menu opens them. Text behind a colon
+    /// ("quests:tower") goes into the search box of that document. An unknown
+    /// name is reported and nothing changes.
+    void showDocument(const QString& name);
+
     /// Hands the Map panel the switches of the --map-show list; see
     /// MapPanel::applyShow(). Held back until a map is open, because the group
     /// list and the counters are built from the file.
@@ -69,6 +84,26 @@ public:
     /// Picks the environment variant of the --map-env switch by name; see
     /// MapPanel::applyEnvironment(). Held back the same way.
     void applyMapEnvironment(const QString& name);
+
+    /// Selects one entity of the open map by the name scripts address it with,
+    /// by the label the editor shows, or by its record id, the way the --map-
+    /// select switch spells it. Held back until a map is open, and it stands
+    /// in for the click in the viewport the GUI automation rules keep off the
+    /// owner's desktop.
+    void applyMapSelect(const QString& name);
+
+    /// Opens one script of the open map and says how to show it, as the
+    /// --script switch spells it: the selector first (a record name of the map
+    /// or its number), then "view=source|listing|stored", "find=<text>" for
+    /// the search box, and "mention=<name>" to click that row of the Mentions
+    /// list. Held back until a map is open, because the selector names a
+    /// record of it.
+    void applyScript(const QString& settings);
+
+    /// Hands the XML document the view settings of the --xml switch, once the
+    /// block that --open named finishes reading: "view=formatted|stored",
+    /// "find=<text>" for the search box.
+    void applyXml(const QString& settings);
 
     /// Points the camera at a preset ("front"/"side"/"top", as the --view
     /// switch spells them) once the model this session is opening publishes
@@ -91,6 +126,12 @@ private:
     void applyPendingCameraView();
     /// The same for m_pendingMapShow, once a map is open.
     void applyPendingMapShow();
+    /// The same for m_pendingScript, once the script it names is open.
+    void applyPendingScript();
+    /// The same for m_pendingXml, once the block it names is open.
+    void applyPendingXml();
+    /// Selects the entity of the open map that name stands for.
+    void selectMapEntityNamed(const QString& name);
     /// Writes the status line of the open map with the counts the filter left.
     void showMapStatus(const render::MapFilterCounts& counts);
 
@@ -100,6 +141,10 @@ private:
     TextureDocument* m_texture = nullptr;
     SoundDocument* m_sound = nullptr;
     VideoDocument* m_video = nullptr;
+    LocalizationDocument* m_localization = nullptr;
+    QuestDocument* m_quests = nullptr;
+    ScriptDocument* m_script = nullptr;
+    XmlDocument* m_xml = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
     DialogueBrowser* m_dialogue = nullptr;
@@ -125,6 +170,12 @@ private:
     QString m_pendingMapShow;
     /// Environment variant named by --map-env, waiting the same way.
     QString m_pendingMapEnvironment;
+    /// Entity named by --map-select, waiting the same way.
+    QString m_pendingMapSelect;
+    /// Settings of --script, waiting for the map and then for the script.
+    QString m_pendingScript;
+    /// Settings of --xml, waiting for the block it names to open.
+    QString m_pendingXml;
     /// Head of the status line of the open map, up to the entity counts.
     QString m_mapStatusHead;
     QByteArray m_defaultState;

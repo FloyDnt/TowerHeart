@@ -114,6 +114,15 @@ int main(int argc, char** argv)
     if (args.command == "video") {
         return runVideo(args);
     }
+    if (args.command == "script") {
+        return runScript(args);
+    }
+    if (args.command == "text") {
+        return runText(args);
+    }
+    if (args.command == "quests") {
+        return runQuests(args);
+    }
     std::fprintf(stderr, "unknown command: %s\n", args.command.c_str());
     runHelp(args);
     return 2;
