@@ -94,8 +94,10 @@ public:
     };
 
     /// Opens whichever document fits the asset that key names: the viewport
-    /// for a model, the texture document for a picture. An asset of a kind no
-    /// document reads yet only says so in the status bar.
+    /// for a model, the texture document for a picture. A script chunk of a
+    /// map file raises the map first, so Mentions and the Map panel have
+    /// something to show against. An asset of a kind no document reads yet
+    /// only says so in the status bar.
     void openAsset(const AssetRef& ref);
 
     /// The same, held back until there is a catalog to resolve the key
@@ -518,6 +520,9 @@ private:
     std::optional<AssetRef> m_mapRef;
     std::shared_ptr<MapSlot> m_mapSlot;
     u64 m_mapJob = 0;
+    /// A script ref of openAsset() whose file is the map itself, waiting for
+    /// the map job it raised to land before the chunk opens over it.
+    std::optional<AssetRef> m_pendingScriptRef;
     /// Pick id of the selected entity of the open map, 0 for none.
     u32 m_mapPick = 0;
     std::shared_ptr<const MapScriptIndex> m_mapScripts;

@@ -367,7 +367,18 @@ void AppContext::openAsset(const AssetRef& ref)
     m_pendingAssetRef.reset();
     if (isScriptRef(ref)) {
         // no catalog entry to resolve: a Lua chunk is a field of a record, not
-        // a record of its own
+        // a record of its own; a map's own script still needs the map open,
+        // for Mentions and the Map panel to have something to show against.
+        // The chunk opens once the map job lands, not before it, so the map
+        // does not steal the centre widget back from the script afterwards.
+        if (file::extension(ref.file) == "omp") {
+            AssetRef mapRef;
+            mapRef.kind = AssetKind::Map;
+            mapRef.file = ref.file;
+            m_pendingScriptRef = ref;
+            openMap(mapRef);
+            return;
+        }
         openScript(ref);
         return;
     }
@@ -667,6 +678,7 @@ void AppContext::closeMap()
     cancelJob(m_mapJob);
     m_mapJob = 0;
     m_mapSlot.reset();
+    m_pendingScriptRef.reset();
     if (!m_mapScene) {
         return;
     }
@@ -924,6 +936,9 @@ void AppContext::adoptMap(quint64 id)
 {
     m_mapJob = 0;
     const std::shared_ptr<MapSlot> slot = std::move(m_mapSlot);
+    // held across both outcomes below: a script the caller asked for opens
+    // either way, even when the map itself failed to come up
+    const std::optional<AssetRef> pendingScript = std::exchange(m_pendingScriptRef, std::nullopt);
     const std::optional<JobInfo> info = m_jobRegistry.find(id);
     if (!info || info->state == JobState::Cancelled) {
         return;
@@ -931,6 +946,9 @@ void AppContext::adoptMap(quint64 id)
     if (info->state == JobState::Failed || !slot || !slot->scene) {
         emit mapFailed(info->message.empty() ? QStringLiteral("the map produced nothing")
                                              : QString::fromStdString(info->message));
+        if (pendingScript) {
+            openScript(*pendingScript);
+        }
         return;
     }
     m_mapScene = slot->scene;
@@ -940,6 +958,9 @@ void AppContext::adoptMap(quint64 id)
     m_mapPick = 0; // the ids of the map before name nothing here
     emit mapOpened(QString::fromStdString(m_mapRef->name));
     emit mapEntitySelected(0);
+    if (pendingScript) {
+        openScript(*pendingScript);
+    }
 }
 
 void AppContext::closeTexture()
