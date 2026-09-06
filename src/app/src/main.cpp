@@ -52,8 +52,9 @@ int main(int argc, char** argv)
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
     // once a map is open, families by their labels plus helpers, spawns and
     // cameras, --map-env "<name part>" picks the environment variant of the map
-    // by preset name, and --sound "play,loop=off,volume=40,seek=1.5" moves the
-    // transport of the sound document (all of them stand in for the addressed
+    // by preset name, --sound "play,loop=off,volume=40,seek=1.5" moves the
+    // transport of the sound document and --video "play,seek=20,volume=40,
+    // step=2" that of the video document (all of them stand in for the addressed
     // keyboard and mouse input the GUI automation rules keep off the owner's
     // desktop)
     const QStringList arguments = QCoreApplication::arguments();
@@ -65,6 +66,7 @@ int main(int argc, char** argv)
     QString mapShow;
     QString mapEnvironment;
     QString soundPlayback;
+    QString videoPlayback;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -85,6 +87,8 @@ int main(int argc, char** argv)
             mapEnvironment = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--sound")) {
             soundPlayback = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--video")) {
+            videoPlayback = arguments.at(i + 1);
         }
     }
 
@@ -115,6 +119,9 @@ int main(int argc, char** argv)
         }
         if (!soundPlayback.isEmpty()) {
             mainWindow->applySound(std::exchange(soundPlayback, QString()));
+        }
+        if (!videoPlayback.isEmpty()) {
+            mainWindow->applyVideo(std::exchange(videoPlayback, QString()));
         }
         if (!openKey.isEmpty()) {
             if (!playName.isEmpty()) {

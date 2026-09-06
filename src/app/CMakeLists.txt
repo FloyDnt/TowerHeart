@@ -50,6 +50,14 @@ th_add_executable(th_app
         src/sound_player.cpp
         src/sound_document.hpp
         src/sound_document.cpp
+        src/video_stream.hpp
+        src/video_stream.cpp
+        src/video_view.hpp
+        src/video_view.cpp
+        src/video_player.hpp
+        src/video_player.cpp
+        src/video_document.hpp
+        src/video_document.cpp
         src/thumbnail_provider.hpp
         src/thumbnail_provider.cpp
         src/theme.hpp
@@ -71,7 +79,7 @@ th_add_executable(th_app
         panels/dialogue_browser.hpp
         panels/dialogue_browser.cpp
         resources/app.qrc
-    DEPS th::project th::render th::map th::image th::audio Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::render th::map th::image th::audio th::video Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 if(Qt6Multimedia_FOUND)

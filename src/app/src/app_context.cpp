@@ -37,6 +37,11 @@ constexpr const char* kCancelledMessage = "cancelled";
     return extension == "mp3" || extension == "wav";
 }
 
+[[nodiscard]] bool namesVideoFile(const std::filesystem::path& file)
+{
+    return file::extension(file) == "bik";
+}
+
 /// Template index cache of a project, beside the catalog cache. The path is
 /// built here because the project file only knows the folder.
 constexpr const char* kTemplateIndexCacheName = "templates.bin";
@@ -173,6 +178,7 @@ void AppContext::closeProject()
     closeMap();
     closeTexture();
     closeSound();
+    closeVideo();
     cancelJob(m_catalogJob);
     m_catalogJob = 0;
     m_catalogSlot.reset();
@@ -209,6 +215,10 @@ void AppContext::openAsset(const AssetRef& ref)
         openSound(ref); // a loose audio file, catalogued or not
         return;
     }
+    if (entry == nullptr && ref.chunk.empty() && namesVideoFile(ref.file)) {
+        openVideo(ref); // the same for a video outside the folders of the game
+        return;
+    }
     if (entry == nullptr) {
         // no kind to report against, so this goes to the status bar and the log
         // rather than to one document's failed signal
@@ -224,6 +234,7 @@ void AppContext::openAsset(const AssetRef& ref)
     case AssetKind::Sound:
     case AssetKind::Voice:
     case AssetKind::Speech: openSound(ref); return;
+    case AssetKind::Video: openVideo(ref); return;
     default: break;
     }
     emit statusMessage(QStringLiteral("%1 is a %2; no document reads that kind yet")
@@ -524,6 +535,92 @@ void AppContext::adoptSound(quint64 id)
     m_sound = slot->sound;
     m_soundRef = slot->ref;
     emit soundOpened(QString::fromStdString(m_sound->clip.name));
+}
+
+void AppContext::openVideo(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    if (!m_project) {
+        return;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    const project::AssetEntry* entry = catalog ? catalog->find(ref) : nullptr;
+    if (entry == nullptr && !(ref.chunk.empty() && namesVideoFile(ref.file))) {
+        if (!catalog) {
+            m_pendingAssetRef = ref; // opened as soon as the catalog arrives
+            return;
+        }
+        emit videoFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
+        return;
+    }
+    if (entry != nullptr && entry->kind != AssetKind::Video) {
+        emit videoFailed(
+            QStringLiteral("%1 is a %2, not a video")
+                .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
+        return;
+    }
+
+    cancelJob(m_videoJob);
+    auto slot = std::make_shared<VideoSlot>();
+    slot->ref = entry != nullptr ? catalog->refOf(*entry) : ref;
+    m_videoSlot = slot;
+    std::filesystem::path path = entry != nullptr ? entry->file : ref.file;
+    if (path.is_relative()) {
+        path = m_project->gameRoot / path;
+    }
+    const std::string title = slot->ref.name.empty() ? file::toUtf8(path.filename()) : slot->ref.name;
+    m_videoJob = runTracked(QStringLiteral("Opening %1").arg(QString::fromStdString(title)),
+                            [path, slot](const JobProgress& progress, const CancelToken& cancel) {
+                                progress(0.3f, "reading the streams");
+                                Result<std::unique_ptr<video::VideoDecoder>> decoder = video::open(path);
+                                if (!decoder) {
+                                    return Status(decoder.error());
+                                }
+                                if (cancel.cancelled()) {
+                                    return Status(Error(kCancelledMessage));
+                                }
+                                auto open = std::make_shared<OpenVideo>();
+                                open->info = (*decoder)->info();
+                                open->decoder = std::shared_ptr<video::VideoDecoder>(std::move(*decoder));
+                                std::error_code code;
+                                const std::uintmax_t size = std::filesystem::file_size(path, code);
+                                open->byteSize = code ? 0 : static_cast<u64>(size);
+                                slot->video = std::move(open);
+                                progress(1.0f, "done");
+                                return Status::success();
+                            });
+}
+
+void AppContext::closeVideo()
+{
+    cancelJob(m_videoJob);
+    m_videoJob = 0;
+    m_videoSlot.reset();
+    if (!m_video) {
+        return;
+    }
+    m_video.reset();
+    m_videoRef.reset();
+    emit videoClosed();
+}
+
+void AppContext::adoptVideo(quint64 id)
+{
+    m_videoJob = 0;
+    const std::shared_ptr<VideoSlot> slot = std::move(m_videoSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->video) {
+        emit videoFailed(info->message.empty() ? QStringLiteral("the video did not open")
+                                               : QString::fromStdString(info->message));
+        return;
+    }
+    m_video = slot->video;
+    m_videoRef = slot->ref;
+    emit videoOpened(QString::fromStdString(m_videoRef->name.empty() ? file::toUtf8(m_videoRef->file.filename())
+                                                                     : m_videoRef->name));
 }
 
 void AppContext::openMap(const AssetRef& ref)
@@ -1050,6 +1147,10 @@ void AppContext::onJobFinished(quint64 id)
     }
     if (id == m_textureJob) {
         adoptTexture(id);
+        return;
+    }
+    if (id == m_videoJob) {
+        adoptVideo(id);
         return;
     }
     if (id == m_soundJob) {

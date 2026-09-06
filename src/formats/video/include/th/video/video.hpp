@@ -34,6 +34,12 @@ struct VideoFrame
     double timeSeconds = 0;
     Bytes rgba;
     std::vector<i16> audio; // samples decoded since the previous frame
+    /// Time of the first sample of `audio` in the file, meaningless when
+    /// there is none. A Bink audio packet covers several pictures, so the
+    /// sound handed over with a picture does not begin where the picture
+    /// does; a player that starts in the middle of a file needs this to know
+    /// where the samples it just buffered belong.
+    double audioStartSeconds = 0;
 
     [[nodiscard]] u64 audioFrameCount(u16 channels) const { return channels ? audio.size() / channels : 0; }
 };

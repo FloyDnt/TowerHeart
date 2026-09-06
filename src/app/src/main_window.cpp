@@ -11,6 +11,7 @@
 #include "panels/timeline_panel.hpp"
 #include "sound_document.hpp"
 #include "texture_document.hpp"
+#include "video_document.hpp"
 #include "viewport_widget.hpp"
 
 #include <th/audio/audio.hpp>
@@ -61,9 +62,11 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_viewport = new ViewportWidget(m_context);
     m_texture = new TextureDocument(m_context);
     m_sound = new SoundDocument(m_context);
+    m_video = new VideoDocument(m_context);
     m_centre->addWidget(m_viewport);
     m_centre->addWidget(m_texture);
     m_centre->addWidget(m_sound);
+    m_centre->addWidget(m_video);
     setCentralWidget(m_centre);
 
     buildMenus();
@@ -233,6 +236,35 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     });
     connect(m_sound, &SoundDocument::message, this,
             [this](const QString& text) { statusBar()->showMessage(text, 8000); });
+    connect(&m_context, &AppContext::videoOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_video);
+        const std::shared_ptr<const AppContext::OpenVideo>& open = m_context.video();
+        if (!open) {
+            return;
+        }
+        const video::VideoInfo& info = open->info;
+        QString line = QStringLiteral("%1 - %2 x %3, %4 fps, %5 frames, %6 s")
+                           .arg(name)
+                           .arg(info.width)
+                           .arg(info.height)
+                           .arg(info.fps, 0, 'f', 5)
+                           .arg(QString::fromStdString(str::groupDigits(info.frameCount)))
+                           .arg(info.durationSeconds, 0, 'f', 3);
+        line += info.audioTracks == 0
+                    ? QStringLiteral(", no sound")
+                    : QStringLiteral(", %1 %2 Hz %3")
+                          .arg(QString::fromStdString(info.audioCodec))
+                          .arg(info.audioSampleRate)
+                          .arg(info.audioChannels == 1 ? QStringLiteral("mono") : QStringLiteral("stereo"));
+        m_status->setText(line);
+    });
+    connect(&m_context, &AppContext::videoClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
+    connect(&m_context, &AppContext::videoFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("video", "{}", message.toStdString());
+    });
+    connect(m_video, &VideoDocument::message, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 8000); });
     connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
             [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
     connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
@@ -294,6 +326,11 @@ void MainWindow::applyTextureView(const QString& settings)
 void MainWindow::applySound(const QString& settings)
 {
     m_sound->applyPlayback(settings);
+}
+
+void MainWindow::applyVideo(const QString& settings)
+{
+    m_video->applyPlayback(settings);
 }
 
 void MainWindow::applyCameraView(const QString& name)

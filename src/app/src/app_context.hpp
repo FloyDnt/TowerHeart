@@ -16,6 +16,7 @@
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/playback.hpp>
+#include <th/video/video.hpp>
 
 #include <QObject>
 
@@ -170,6 +171,26 @@ public:
     [[nodiscard]] const std::shared_ptr<const OpenSound>& sound() const { return m_sound; }
     [[nodiscard]] const std::optional<AssetRef>& soundRef() const { return m_soundRef; }
 
+    /// The decoder of the open video and what the file says about itself.
+    /// Unlike a clip this is not read again and again: the player takes the
+    /// decoder onto its own thread and is the only thing that touches it.
+    struct OpenVideo
+    {
+        std::shared_ptr<video::VideoDecoder> decoder;
+        video::VideoInfo info;
+        u64 byteSize = 0;
+    };
+
+    /// Opens the video on the worker pool (a row in Jobs) and publishes it
+    /// with videoOpened(); opening reads the streams of the container, which
+    /// is why the UI thread does not do it. Only a loose .bik lands here, the
+    /// packs of the game carry no video.
+    void openVideo(const AssetRef& ref);
+    void closeVideo();
+
+    [[nodiscard]] const std::shared_ptr<const OpenVideo>& video() const { return m_video; }
+    [[nodiscard]] const std::optional<AssetRef>& videoRef() const { return m_videoRef; }
+
     /// The open model, or null. Shared: the panels read its parts, the
     /// viewport keeps the items it uploaded from them.
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& modelScene() const { return m_modelScene; }
@@ -267,6 +288,10 @@ signals:
     void soundClosed();
     void soundFailed(const QString& message);
 
+    void videoOpened(const QString& name);
+    void videoClosed();
+    void videoFailed(const QString& message);
+
     void mapOpened(const QString& name);
     void mapClosed();
     void mapFailed(const QString& message);
@@ -327,6 +352,13 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the video job, read on the UI thread the same way.
+    struct VideoSlot
+    {
+        std::shared_ptr<OpenVideo> video;
+        AssetRef ref;
+    };
+
     /// Result slot of the material job, and of the second job that decodes the
     /// pictures its slots name. They are two jobs because a class 36 material
     /// names five maps of up to 1024 squared: the rows are worth showing
@@ -358,6 +390,7 @@ private:
     void adoptModel(quint64 id);
     void adoptTexture(quint64 id);
     void adoptSound(quint64 id);
+    void adoptVideo(quint64 id);
     void adoptMap(quint64 id);
 
     /// Points the Material section at whatever the UI selected: a material
@@ -429,6 +462,10 @@ private:
     std::optional<AssetRef> m_soundRef;
     std::shared_ptr<SoundSlot> m_soundSlot;
     u64 m_soundJob = 0;
+    std::shared_ptr<const OpenVideo> m_video;
+    std::optional<AssetRef> m_videoRef;
+    std::shared_ptr<VideoSlot> m_videoSlot;
+    u64 m_videoJob = 0;
     std::shared_ptr<MatchSlot> m_matchSlot;
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;

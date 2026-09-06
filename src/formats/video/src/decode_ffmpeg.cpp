@@ -151,6 +151,8 @@ public:
             }
         }
         m_pendingAudio.clear();
+        m_pendingAudioStart = 0;
+        m_audioPosition = 0;
         m_nextIndex = 0;
         m_drained = false;
         return Status::success();
@@ -223,6 +225,15 @@ private:
         }
         const size_t channels = m_info.audioChannels;
         const size_t start = m_pendingAudio.size();
+        if (start == 0) {
+            // a Bink audio packet covers several pictures, so the time the
+            // buffer starts at is not the time of the picture it rides with
+            m_pendingAudioStart =
+                source.pts != AV_NOPTS_VALUE
+                    ? static_cast<double>(source.pts) * av_q2d(m_audioTimeBase)
+                    : (m_info.audioSampleRate > 0 ? static_cast<double>(m_audioPosition) / m_info.audioSampleRate
+                                                  : 0.0);
+        }
         m_pendingAudio.resize(start + static_cast<size_t>(capacity) * channels);
         auto* out = reinterpret_cast<u8*>(m_pendingAudio.data() + start);
         auto** in = const_cast<const u8**>(source.extended_data);
@@ -232,6 +243,7 @@ private:
             return failed("cannot convert the audio", written);
         }
         m_pendingAudio.resize(start + static_cast<size_t>(written) * channels);
+        m_audioPosition += static_cast<u64>(written);
         return Status::success();
     }
 
@@ -267,6 +279,7 @@ private:
                                 ? static_cast<double>(m_videoFrame->pts) * av_q2d(m_timeBase)
                                 : (m_info.fps > 0 ? frame.index / m_info.fps : 0.0);
         frame.audio.swap(m_pendingAudio);
+        frame.audioStartSeconds = m_pendingAudioStart;
         m_pendingAudio.clear();
         return Status::success();
     }
@@ -280,11 +293,14 @@ private:
     SwsContext* m_scaler = nullptr;
     SwrContext* m_resampler = nullptr;
     AVRational m_timeBase{1, 1};
+    AVRational m_audioTimeBase{1, 1};
     int m_videoStream = -1;
     int m_audioStream = -1;
     u32 m_nextIndex = 0;
     bool m_drained = false;
     std::vector<i16> m_pendingAudio;
+    double m_pendingAudioStart = 0; // time of the first sample of m_pendingAudio
+    u64 m_audioPosition = 0;        // samples converted, for a track without timestamps
     VideoInfo m_info;
 };
 
@@ -333,6 +349,7 @@ Result<std::unique_ptr<VideoDecoder>> FFmpegDecoder::make(const std::filesystem:
             return status.error();
         }
         AVCodecContext& codec = *decoder->m_audioCodec;
+        decoder->m_audioTimeBase = audio.time_base;
         info.audioSampleRate = static_cast<u32>(codec.sample_rate);
         info.audioChannels = static_cast<u16>(codec.ch_layout.nb_channels);
         info.audioCodec = avcodec_get_name(codec.codec_id);

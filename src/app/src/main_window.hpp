@@ -24,11 +24,13 @@ class MapPanel;
 class TimelinePanel;
 class TextureDocument;
 class SoundDocument;
+class VideoDocument;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
 /// bar and status bar. The centre holds the viewport, the texture document and
-/// the sound document, and shows whichever kind was opened last; a model and a
+/// the sound document and the video document, and shows whichever kind was
+/// opened last; a model and a
 /// map are both documents of the viewport, which keeps the application on one
 /// OpenGL context (see ViewportWidget).
 class MainWindow : public QMainWindow
@@ -54,6 +56,10 @@ public:
     /// Hands the sound document the transport settings of the --sound switch;
     /// see SoundDocument::applyPlayback().
     void applySound(const QString& settings);
+
+    /// The same for the video document and the --video switch; see
+    /// VideoDocument::applyPlayback().
+    void applyVideo(const QString& settings);
 
     /// Hands the Map panel the switches of the --map-show list; see
     /// MapPanel::applyShow(). Held back until a map is open, because the group
@@ -93,6 +99,7 @@ private:
     ViewportWidget* m_viewport = nullptr;
     TextureDocument* m_texture = nullptr;
     SoundDocument* m_sound = nullptr;
+    VideoDocument* m_video = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
     DialogueBrowser* m_dialogue = nullptr;
