@@ -62,7 +62,7 @@ thcli catalog <game root> [--unknown] [--json]   asset catalog of the whole inst
 thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
 thcli extract <pack> --all <outDir>      raw bytes of every main list record
 thcli export <game root> --out <dir>     export assets of the catalog and write report.json
-    [--kind name] [--search text] [--expansion] [--flat] [--cache dir] [--json]
+    [--kind name] [--search text] [--expansion] [--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] [--json]
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
@@ -87,11 +87,16 @@ every log line to that file.
 
 `export` narrows the catalog the way `catalog` does (`--kind`, `--search`, `--expansion`) and
 writes every asset it kept. Files land under `<out>/<pack>/<kind>/<name>`, mirroring the
-installation, or straight into `<out>` with `--flat`; chunk names that no filesystem would take
-(back slashes, colons, control bytes) are cleaned up first. Every run leaves a `report.json` next
-to the files: what was asked for, when it ran, and one entry per asset with its status, the files
-written and their size. An asset of a kind no exporter reads yet is reported as skipped, naming
-the task that will bring it; the exit code is 1 when any asset failed.
+installation, or straight into `<out>` with `--layout flat`; chunk names that no filesystem would
+take (back slashes, colons, control bytes) are cleaned up first, and two assets that would
+otherwise land on the same path (case-insensitively - `Attack01` and `attack01` are one file on
+Windows) are told apart by a suffix on the second. `--dry-run` prints the plan such a run would
+follow - every target path and which of them were renamed to avoid a collision - without writing
+anything. `--no-overwrite` keeps a file already at the target path instead of replacing it. Every
+run leaves a `report.json` next to the files: what was asked for, when it ran, and one entry per
+asset with its status, the files written and their size. An asset of a kind no exporter reads yet
+is reported as skipped, naming the task that will bring it; the exit code is 1 when any asset
+failed.
 
 Only the raw exporter is in so far: it writes the bytes of a record exactly as the pack stores
 them. The application exports the same way — select assets in the browser and pick *Export

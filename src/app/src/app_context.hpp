@@ -362,7 +362,7 @@ public:
     /// registry below, the outcome reaches the status bar together with the
     /// path of report.json. A second call replaces the export that is running.
     void exportAssets(std::vector<AssetRef> assets, const std::filesystem::path& outputDir,
-                      exporter::ExportLayout layout = exporter::ExportLayout::Mirror);
+                      exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool overwrite = true);
 
     /// The exporters this build carries, shared by every export.
     [[nodiscard]] const exporter::ExporterRegistry& exporters() const { return m_exporters; }

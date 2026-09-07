@@ -5,10 +5,12 @@
 
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
+#include <th/core/strings.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/raw_exporter.hpp>
 #include <th/project/catalog.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
@@ -16,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace th;
@@ -221,6 +224,111 @@ TEST_CASE("the layout decides where an asset lands", "[export]")
     const ExportTarget looseTarget = exportTargetFor(loose, out, ExportLayout::Mirror);
     CHECK(file::toUtf8(looseTarget.directory) == "D:/out/Maps/map");
     CHECK(looseTarget.baseName == "HeavensPeak");
+}
+
+TEST_CASE("the plan resolves collisions deterministically, first name kept", "[export]")
+{
+    const std::filesystem::path out = file::fromUtf8("D:/out");
+    const std::vector<AssetRef> assets = {
+        makeAsset(AssetKind::Mesh, "Resources/One.prp", "Attack01"),
+        makeAsset(AssetKind::Mesh, "Resources/Two.prp", "Attack01"),
+        // Windows tells no filesystem, and neither does the plan, that this
+        // one differs from the two above
+        makeAsset(AssetKind::Mesh, "Resources/Three.prp", "attack01"),
+    };
+    ExportRequest request;
+    request.assets = assets;
+    request.options.outputDir = out;
+    request.layout = ExportLayout::Flat;
+    const ExportContext context;
+
+    const ExportPlan first = planExport(request, context);
+    REQUIRE(first.entries.size() == 3);
+    CHECK_FALSE(first.entries[0].renamed);
+    CHECK(first.entries[0].target.baseName == "Attack01");
+    CHECK(first.entries[1].renamed);
+    CHECK(first.entries[2].renamed);
+    // the two renamed entries still land on different names
+    CHECK(first.entries[1].target.baseName != first.entries[2].target.baseName);
+    CHECK(first.collisions == 2);
+
+    // running the very same request again picks the very same suffixes
+    const ExportPlan second = planExport(request, context);
+    CHECK(second.entries[1].target.baseName == first.entries[1].target.baseName);
+    CHECK(second.entries[2].target.baseName == first.entries[2].target.baseName);
+
+    // and the suffix follows the asset, not its slot in the list: the pair
+    // reversed still lands the same two names on the same two assets
+    ExportRequest reversed = request;
+    std::swap(reversed.assets[1], reversed.assets[2]);
+    const ExportPlan third = planExport(reversed, context);
+    CHECK(third.entries[1].target.baseName == first.entries[2].target.baseName);
+    CHECK(third.entries[2].target.baseName == first.entries[1].target.baseName);
+}
+
+TEST_CASE("a name too long for the path budget is cut, the collision suffix kept whole", "[export]")
+{
+    const std::filesystem::path out = file::fromUtf8("D:/" + std::string(200, 'd'));
+    const std::string longChunk(400, 'x');
+    ExportRequest request;
+    request.assets = {makeAsset(AssetKind::Texture, "Resources/One.prp", longChunk),
+                      makeAsset(AssetKind::Texture, "Resources/Two.prp", longChunk)};
+    request.options.outputDir = out;
+    request.layout = ExportLayout::Flat;
+    const ExportContext context;
+
+    const ExportPlan plan = planExport(request, context);
+    REQUIRE(plan.entries.size() == 2);
+    CHECK(plan.collisions == 1);
+    for (const ExportPlanEntry& entry : plan.entries) {
+        const std::string path = file::toUtf8(entry.target.file(""));
+        INFO(path);
+        CHECK(path.size() < 260);
+        CHECK_FALSE(entry.target.baseName.empty());
+    }
+    // the renamed one still ends on its own seven character collision suffix
+    // ("_" + six hex digits), not on whatever the truncation happened to
+    // leave behind
+    const std::string& renamedName = plan.entries[1].target.baseName;
+    REQUIRE(renamedName.size() >= 7);
+    const std::string suffix = renamedName.substr(renamedName.size() - 7);
+    CHECK(suffix[0] == '_');
+    CHECK(suffix.find_first_not_of("0123456789abcdef", 1) == std::string::npos);
+    CHECK(plan.entries[0].target.baseName != plan.entries[1].target.baseName);
+}
+
+TEST_CASE("a reserved device name still collides and still renames", "[export]")
+{
+    const std::filesystem::path out = file::fromUtf8("D:/out");
+    ExportRequest request;
+    request.assets = {makeAsset(AssetKind::Mesh, "Resources/One.prp", "NUL"),
+                      makeAsset(AssetKind::Mesh, "Resources/Two.prp", "NUL")};
+    request.options.outputDir = out;
+    request.layout = ExportLayout::Flat;
+    const ExportContext context;
+
+    const ExportPlan plan = planExport(request, context);
+    CHECK(plan.entries[0].target.baseName == "_NUL");
+    CHECK(plan.entries[1].renamed);
+    CHECK(plan.entries[1].target.baseName != plan.entries[0].target.baseName);
+}
+
+TEST_CASE("planning a request touches no file", "[export]")
+{
+    const std::filesystem::path out = makeOutputDir("th_export_dry_run");
+    std::filesystem::remove_all(out); // planExport must not even recreate this
+    ExportRequest request;
+    request.assets = {makeAsset(AssetKind::Model, "Resources/Beetle.prp", "[1]0")};
+    request.options.outputDir = out;
+    const ExportContext context;
+
+    const ExportPlan plan = planExport(request, context);
+    CHECK(plan.entries.size() == 1);
+    CHECK_FALSE(std::filesystem::exists(out));
+
+    const json::Value asJson = planToJson(plan);
+    CHECK(asJson.get("collisions").asInt() == 0);
+    CHECK(asJson.get("entries").asArray().size() == 1);
 }
 
 TEST_CASE("a run writes report.json and reads it back", "[export]")
@@ -594,4 +702,72 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
     }
     CHECK(files == 1);
     std::filesystem::remove_all(out);
+}
+
+TEST_CASE("planning every asset of the installation names no invalid path and resolves every collision",
+          "[export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+
+    std::vector<AssetRef> assets;
+    for (const project::AssetEntry& entry : catalog->assets()) {
+        assets.push_back(catalog->refOf(entry));
+    }
+    REQUIRE(assets.size() == 67269); // the installation this was measured against; a game update moves this
+
+    const std::filesystem::path out = file::fromUtf8("D:/out");
+    ExportContext context;
+    context.gameRoot = root;
+    context.catalog = &*catalog;
+
+    for (const ExportLayout layout : {ExportLayout::Mirror, ExportLayout::Flat}) {
+        ExportRequest request;
+        request.assets = assets;
+        request.options.outputDir = out;
+        request.layout = layout;
+
+        const ExportPlan plan = planExport(request, context);
+        REQUIRE(plan.entries.size() == assets.size());
+
+        // every path the plan hands out is unique once compared the way
+        // Windows compares them, short enough for MAX_PATH, and carries no
+        // empty component
+        std::unordered_map<std::string, size_t> seen;
+        size_t longest = 0;
+        for (const ExportPlanEntry& entry : plan.entries) {
+            const std::string path = file::toUtf8(entry.target.file(""));
+            INFO(path);
+            CHECK_FALSE(entry.target.baseName.empty());
+            CHECK(path.size() < 260);
+            longest = std::max(longest, path.size());
+            const std::string key = str::toLower(path);
+            const auto [it, inserted] = seen.emplace(key, seen.size());
+            CHECK(inserted);
+            (void)it;
+        }
+        // Mirror's longest path measured 141 characters, Flat's 91, both
+        // against an output folder far shorter than most real ones
+        CHECK(longest < 260);
+    }
+
+    // the two layouts land on very different numbers of collisions - Mirror
+    // keeps every pack in its own folder, so almost nothing collides there;
+    // Flat throws every namespace into one folder, where the same chunk name
+    // recurs constantly
+    ExportRequest mirrorRequest;
+    mirrorRequest.assets = assets;
+    mirrorRequest.options.outputDir = out;
+    mirrorRequest.layout = ExportLayout::Mirror;
+    CHECK(planExport(mirrorRequest, context).collisions == 0);
+
+    ExportRequest flatRequest;
+    flatRequest.assets = assets;
+    flatRequest.options.outputDir = out;
+    flatRequest.layout = ExportLayout::Flat;
+    CHECK(planExport(flatRequest, context).collisions == 19168);
 }

@@ -71,30 +71,14 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 }
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
-constexpr const char* kBoolOptions[] = {"verbose",  "quiet",   "json",      "help",   "list", "flip",
-                                        "entities", "unknown", "expansion", "source", "flat", "embed-textures"};
+constexpr const char* kBoolOptions[] = {"verbose",        "quiet",    "json",        "help",      "list",
+                                        "flip",           "entities", "unknown",     "expansion", "source",
+                                        "embed-textures", "dry-run",  "no-overwrite"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log",
-                                         "offset",
-                                         "end",
-                                         "depth",
-                                         "children",
-                                         "kind",
-                                         "search",
-                                         "cache",
-                                         "all",
-                                         "root",
-                                         "face",
-                                         "mip",
-                                         "csv",
-                                         "frame",
-                                         "table",
-                                         "key",
-                                         "lang",
-                                         "out",
-                                         "texture-format",
-                                         "model-format",
-                                         "animations"};
+constexpr const char* kValueOptions[] = {"log",    "offset",         "end",          "depth",     "children", "kind",
+                                         "search", "cache",          "all",          "root",      "face",     "mip",
+                                         "csv",    "frame",          "table",        "key",       "lang",     "out",
+                                         "layout", "texture-format", "model-format", "animations"};
 
 /// Indexes the installation with a percent counter on stderr, the way both
 /// the `catalog` and the `export` commands want it. `cacheFolder` may be
@@ -230,8 +214,10 @@ Args parseArgs(int argc, char** argv)
         "key", "text: the row named by TAG@SCENE ID@TEXT ID",
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
-        "out", "export: output folder", cxxopts::value<std::string>())("flat",
-                                                                       "export: every file in the output folder")(
+        "out", "export: output folder", cxxopts::value<std::string>())(
+        "layout", "export: mirror the installation or flatten it, mirror | flat", cxxopts::value<std::string>())(
+        "no-overwrite", "export: keep a file already at the target path instead of replacing it")(
+        "dry-run", "export: print the plan and its collisions, write nothing")(
         "texture-format", "export: picture format, png | tga | dds",
         cxxopts::value<std::string>())("flip", "export: write pictures with the first row at the bottom")(
         "model-format", "export: model format, gltf | glb",
@@ -287,8 +273,9 @@ int runHelp(const Args&)
     line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
     line("  thcli extract <pack> --all <outDir> [--json] raw bytes of every main list record");
     line("  thcli export <game root> --out <dir>         export assets of the catalog and write report.json");
-    line("               [--kind name] [--search text]    same filters as catalog; --flat drops the folders");
-    line("               [--expansion] [--flat]           of the mirrored layout, --cache reuses the index");
+    line("               [--kind name] [--search text]    same filters as catalog; --layout flat drops the");
+    line("               [--expansion] [--layout mirror|flat] folders of the mirrored one, --cache reuses the index");
+    line("               [--no-overwrite] [--dry-run]     dry-run prints the plan and its collisions, writes nothing");
     line("               [--cache dir] [--json]");
     line("               [--texture-format png|tga|dds]   pictures: format, mip level, first row at the bottom");
     line("               [--mip N] [--flip]");
@@ -826,7 +813,8 @@ int runExport(const Args& args)
 {
     if (args.positional.empty() || args.get("out").empty()) {
         return fail("usage: thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
-                    "[--flat] [--cache dir] [--texture-format png|tga|dds] [--mip N] [--flip] "
+                    "[--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] "
+                    "[--texture-format png|tga|dds] [--mip N] [--flip] "
                     "[--model-format gltf|glb] [--embed-textures] [--animations own|all|none] [--json]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
@@ -854,16 +842,31 @@ int runExport(const Args& args)
     request.options.modelFormat = args.get("model-format", request.options.modelFormat);
     request.options.embedTextures = args.has("embed-textures");
     request.options.animations = args.get("animations", request.options.animations);
-    request.layout = args.has("flat") ? exporter::ExportLayout::Flat : exporter::ExportLayout::Mirror;
+    request.options.overwrite = !args.has("no-overwrite");
+    request.layout = exporter::exportLayoutFromName(args.get("layout"));
 
     project::PackCache packs;
     exporter::ExportContext context;
     context.gameRoot = root.path();
     context.packs = &packs;
     context.catalog = &*catalog;
-    const exporter::ExporterRegistry registry = exporter::defaultExporters();
 
     const bool asJson = args.has("json");
+    if (args.has("dry-run")) {
+        const exporter::ExportPlan plan = exporter::planExport(request, context);
+        if (asJson) {
+            printJson(exporter::planToJson(plan));
+        } else {
+            for (const exporter::ExportPlanEntry& entry : plan.entries) {
+                line("{}{}", file::toUtf8(entry.target.file("")), entry.renamed ? "  (renamed)" : "");
+            }
+            line("{} assets, {} collisions, layout {}", plan.entries.size(), plan.collisions,
+                 exporter::exportLayoutName(plan.layout));
+        }
+        return 0;
+    }
+
+    const exporter::ExporterRegistry registry = exporter::defaultExporters();
     size_t lastPercent = 101;
     const ProgressCallback progress = [&lastPercent](const JobProgress& step) {
         const auto percent = static_cast<size_t>(step.fraction * 100.0f);

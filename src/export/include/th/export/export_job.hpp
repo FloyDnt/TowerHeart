@@ -80,14 +80,49 @@ struct ExportReport
 
 /// Folder and base name one asset lands on. Mirror keeps the shape of the
 /// installation - <out>/<pack file>/<kind>/<name> - while Flat drops
-/// everything into the output folder; name collisions are the layout task's
-/// business, not this one's.
+/// everything into the output folder; this alone tells nothing of another
+/// asset landing on the same name - that is what a plan resolves.
 [[nodiscard]] ExportTarget exportTargetFor(const AssetRef& asset, const std::filesystem::path& outputDir,
                                            ExportLayout layout);
 
 /// Task of the plan that is to bring an exporter for that kind, or nullptr
 /// when none is planned.
 [[nodiscard]] const char* plannedExporterTask(AssetKind kind);
+
+/// One asset's place in a plan: the target after collisions and the path
+/// length were settled, and why it moved from the bare exportTargetFor()
+/// answer, if it did.
+struct ExportPlanEntry
+{
+    AssetRef asset; // resolved through the catalog, same as a run would use
+    ExportTarget target;
+    bool renamed = false; // the base name took a collision suffix
+    std::string warning;  // set together with renamed
+};
+
+/// Every asset of a request, laid out on the output folder ahead of writing
+/// anything: what the batch as a whole would produce, not just one asset in
+/// isolation. Two assets whose layout and safe name would otherwise land on
+/// the same path (compared case-insensitively - Windows does not tell
+/// `Attack01` from `attack01`) are told apart deterministically: the first
+/// keeps the clean name, the rest take a suffix built from a short hash of
+/// their own asset key, so the same request always resolves the same way.
+/// The base name is then cut, keeping any such suffix whole, so that
+/// `directory / name` never crosses the Windows path limit.
+struct ExportPlan
+{
+    std::filesystem::path outputDir;
+    ExportLayout layout = ExportLayout::Mirror;
+    std::vector<ExportPlanEntry> entries; // one per request.assets, same order
+    size_t collisions = 0;
+};
+
+/// Computes the plan a run would follow without reading or writing a single
+/// byte - the dry run, and what exportAssets() itself lays out a request on
+/// before calling the first exporter.
+[[nodiscard]] ExportPlan planExport(const ExportRequest& request, const ExportContext& context);
+
+[[nodiscard]] json::Value planToJson(const ExportPlan& plan);
 
 /// Runs the request: every asset through every exporter the registry holds for
 /// its kind, in registration order. The progress callback is called once per

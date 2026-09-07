@@ -1,10 +1,13 @@
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
+#include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/export/export_job.hpp>
 
 #include <chrono>
+#include <cstdio>
 #include <ctime>
+#include <unordered_map>
 #include <utility>
 
 namespace th::exporter {
@@ -12,6 +15,70 @@ namespace th::exporter {
 namespace {
 
 using Clock = std::chrono::system_clock;
+
+/// Windows' own limit (MAX_PATH, 260) less room for whatever extension an
+/// exporter appends - a texture's ".dds" costs little, but a cube map's
+/// "_negz.png" or a model's ".bin" want more, so the budget stops well short.
+constexpr size_t kPathBudget = 240;
+
+/// The asset a request names, resolved through the catalog the way a run
+/// reads it: a bare key on a command line carries neither kind nor name, and
+/// the catalog is what fills them in.
+AssetRef resolveAsset(const AssetRef& requested, const ExportContext& context)
+{
+    if (context.catalog == nullptr) {
+        return requested;
+    }
+    if (const project::AssetEntry* entry = context.catalog->find(requested); entry != nullptr) {
+        return context.catalog->refOf(*entry);
+    }
+    return requested;
+}
+
+/// A short, deterministic tag for one asset: same key, same suffix, every
+/// time and on every machine, which is all a collision suffix has to be.
+/// FNV-1a needs no seed and no library, and six hex digits are far more than
+/// this installation's few thousand collisions ever ask of it.
+std::string collisionSuffix(const AssetRef& asset)
+{
+    u64 hash = 1469598103934665603ull;
+    for (const char c : asset.toString()) {
+        hash ^= static_cast<unsigned char>(c);
+        hash *= 1099511628211ull;
+    }
+    char text[8];
+    std::snprintf(text, sizeof(text), "_%06llx", static_cast<unsigned long long>(hash & 0xffffffull));
+    return text;
+}
+
+/// Cuts `name` so `directory / name` stays inside kPathBudget, trimming the
+/// head and keeping `suffix` (a collision suffix, or empty) whole - that is
+/// the part a truncation must never touch, since it is what keeps the name
+/// unique.
+std::string capToPathBudget(std::string name, const std::filesystem::path& directory, std::string_view suffix)
+{
+    const size_t used = file::toUtf8(directory).size() + 1; // the separator before the name
+    if (used >= kPathBudget) {
+        return name; // the directory alone is already past hope; leave the name be
+    }
+    const size_t allowed = kPathBudget - used;
+    if (name.size() <= allowed) {
+        return name;
+    }
+    if (allowed <= suffix.size()) {
+        return name.substr(0, allowed);
+    }
+    std::string head = name.substr(0, name.size() - suffix.size());
+    head.resize(allowed - suffix.size());
+    return head + std::string(suffix);
+}
+
+/// A case-insensitive key for the collision table: Windows does not tell
+/// `Attack01` from `attack01`, so neither does this.
+std::string collisionKey(const ExportTarget& target)
+{
+    return str::toLower(file::toUtf8(target.directory)) + "/" + str::toLower(target.baseName);
+}
 
 std::string isoTime(Clock::time_point when)
 {
@@ -162,6 +229,62 @@ ExportTarget exportTargetFor(const AssetRef& asset, const std::filesystem::path&
     return target;
 }
 
+ExportPlan planExport(const ExportRequest& request, const ExportContext& context)
+{
+    ExportPlan plan;
+    plan.outputDir = request.options.outputDir;
+    plan.layout = request.layout;
+    plan.entries.reserve(request.assets.size());
+
+    std::unordered_map<std::string, size_t> taken; // collision key -> index into plan.entries
+    for (const AssetRef& requested : request.assets) {
+        ExportPlanEntry line;
+        line.asset = resolveAsset(requested, context);
+        line.target = exportTargetFor(line.asset, plan.outputDir, plan.layout);
+        const std::string rawName = line.target.baseName;
+
+        // compared the way two assets without a collision would end up: cut to
+        // the path budget, no suffix. Checking against this - rather than the
+        // bare exportTargetFor() answer - is what catches two names distinct
+        // enough on their own but identical once both are cut to the same
+        // length, the way two long chunk names in one flat folder are
+        line.target.baseName = capToPathBudget(rawName, line.target.directory, {});
+        if (const auto found = taken.find(collisionKey(line.target)); found != taken.end()) {
+            const std::string suffix = collisionSuffix(line.asset);
+            line.target.baseName = capToPathBudget(rawName + suffix, line.target.directory, suffix);
+            line.renamed = true;
+            line.warning = "renamed " + line.asset.toString() +
+                           " to avoid a name already taken: " + file::toUtf8(line.target.file(""));
+            ++plan.collisions;
+        }
+        taken.emplace(collisionKey(line.target), plan.entries.size());
+        plan.entries.push_back(std::move(line));
+    }
+    return plan;
+}
+
+json::Value planToJson(const ExportPlan& plan)
+{
+    json::Value entries = json::Value::array();
+    for (const ExportPlanEntry& line : plan.entries) {
+        json::Value item = json::Value::object();
+        item.set("asset", line.asset.toString());
+        item.set("kind", assetKindName(line.asset.kind));
+        item.set("path", file::toUtf8(line.target.file("")));
+        item.set("renamed", line.renamed);
+        if (!line.warning.empty()) {
+            item.set("warning", line.warning);
+        }
+        entries.push(std::move(item));
+    }
+    json::Value out = json::Value::object();
+    out.set("outputDir", file::toUtf8(plan.outputDir));
+    out.set("layout", exportLayoutName(plan.layout));
+    out.set("collisions", plan.collisions);
+    out.set("entries", std::move(entries));
+    return out;
+}
+
 Result<ExportReport> exportAssets(const ExportRequest& request, const ExporterRegistry& registry,
                                   const ExportContext& context, const ProgressCallback& progress,
                                   const CancelToken* cancel)
@@ -179,6 +302,7 @@ Result<ExportReport> exportAssets(const ExportRequest& request, const ExporterRe
         return status.error();
     }
 
+    const ExportPlan plan = planExport(request, context);
     const Clock::time_point started = Clock::now();
     report.startedAt = isoTime(started);
     const size_t total = request.assets.size();
@@ -191,14 +315,8 @@ Result<ExportReport> exportAssets(const ExportRequest& request, const ExporterRe
             report.cancelled = true;
             break;
         }
-        AssetRef asset = request.assets[index];
-        if (context.catalog != nullptr) {
-            // the key carries kind and name only for display, and a key typed
-            // on a command line carries neither: take them from the catalog
-            if (const project::AssetEntry* entry = context.catalog->find(asset); entry != nullptr) {
-                asset = context.catalog->refOf(*entry);
-            }
-        }
+        const ExportPlanEntry& planned = plan.entries[index];
+        const AssetRef& asset = planned.asset;
         const std::string label = asset.name.empty() ? asset.toString() : asset.name;
         if (progress) {
             progress({share(index, 0.0f), label});
@@ -207,6 +325,9 @@ Result<ExportReport> exportAssets(const ExportRequest& request, const ExporterRe
         ExportEntry line;
         line.asset = asset;
         line.kind = asset.kind;
+        if (planned.renamed) {
+            line.warnings.push_back(planned.warning);
+        }
         const std::vector<IExporter*> exporters = registry.exportersFor(asset.kind);
         if (exporters.empty()) {
             line.status = ExportStatus::Skipped;
@@ -217,7 +338,7 @@ Result<ExportReport> exportAssets(const ExportRequest& request, const ExporterRe
                 line.message += ")";
             }
         } else {
-            const ExportTarget target = exportTargetFor(asset, report.outputDir, request.layout);
+            const ExportTarget& target = planned.target;
             const auto count = static_cast<float>(exporters.size());
             const CancelToken idle;
             for (size_t slot = 0; slot < exporters.size(); ++slot) {

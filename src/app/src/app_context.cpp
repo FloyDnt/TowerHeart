@@ -1678,7 +1678,7 @@ void AppContext::adoptTexture(quint64 id)
 }
 
 void AppContext::exportAssets(std::vector<AssetRef> assets, const std::filesystem::path& outputDir,
-                              exporter::ExportLayout layout)
+                              exporter::ExportLayout layout, bool overwrite)
 {
     if (assets.empty() || outputDir.empty() || !m_project) {
         return;
@@ -1689,6 +1689,7 @@ void AppContext::exportAssets(std::vector<AssetRef> assets, const std::filesyste
     exporter::ExportRequest request;
     request.assets = std::move(assets);
     request.options.outputDir = outputDir;
+    request.options.overwrite = overwrite;
     request.layout = layout;
     const auto count = static_cast<qulonglong>(request.assets.size());
     const std::shared_ptr<const project::Catalog> catalog = m_catalog;
