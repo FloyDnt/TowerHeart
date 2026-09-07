@@ -45,6 +45,8 @@ add_executable(th_tests
     unit/dialogue_tests.cpp
     unit/export_tests.cpp
     unit/image_export_tests.cpp
+    unit/audio_export_tests.cpp
+    unit/video_export_tests.cpp
     unit/model_export_tests.cpp
     unit/gltf_reader.cpp
     unit/stb_image_impl.cpp

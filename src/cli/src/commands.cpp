@@ -75,10 +75,10 @@ constexpr const char* kBoolOptions[] = {"verbose",        "quiet",    "json",   
                                         "flip",           "entities", "unknown",     "expansion", "source",
                                         "embed-textures", "dry-run",  "no-overwrite"};
 // Options that take a value.
-constexpr const char* kValueOptions[] = {"log",    "offset",         "end",          "depth",     "children", "kind",
-                                         "search", "cache",          "all",          "root",      "face",     "mip",
-                                         "csv",    "frame",          "table",        "key",       "lang",     "out",
-                                         "layout", "texture-format", "model-format", "animations"};
+constexpr const char* kValueOptions[] = {
+    "log",    "offset",         "end",          "depth",      "children",     "kind",        "search", "cache", "all",
+    "root",   "face",           "mip",          "csv",        "frame",        "table",       "key",    "lang",  "out",
+    "layout", "texture-format", "model-format", "animations", "audio-format", "video-format"};
 
 /// Indexes the installation with a percent counter on stderr, the way both
 /// the `catalog` and the `export` commands want it. `cacheFolder` may be
@@ -223,6 +223,8 @@ Args parseArgs(int argc, char** argv)
         "model-format", "export: model format, gltf | glb",
         cxxopts::value<std::string>())("embed-textures", "export: pictures inside the model file")(
         "animations", "export: clips a model carries, own | all | none", cxxopts::value<std::string>())(
+        "audio-format", "export: sound format, wav | stored", cxxopts::value<std::string>())(
+        "video-format", "export: video format, png-sequence | mp4", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
@@ -281,6 +283,8 @@ int runHelp(const Args&)
     line("               [--mip N] [--flip]");
     line("               [--model-format gltf|glb]        models: one document beside its pictures, or one file");
     line("               [--embed-textures] [--animations own|all|none]");
+    line("               [--audio-format wav|stored]      sounds: decoded 16 bit PCM, or the payload as stored");
+    line("               [--video-format png-sequence|mp4] video: numbered pictures and a wave file, or one MP4");
     line("  thcli model <pack> <chunk> [--json]          model: skeleton, mesh slots, animations");
     line("             [--root <gameRoot>]                --root resolves slots of other packs");
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
@@ -815,7 +819,8 @@ int runExport(const Args& args)
         return fail("usage: thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
                     "[--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] "
                     "[--texture-format png|tga|dds] [--mip N] [--flip] "
-                    "[--model-format gltf|glb] [--embed-textures] [--animations own|all|none] [--json]");
+                    "[--model-format gltf|glb] [--embed-textures] [--animations own|all|none] "
+                    "[--audio-format wav|stored] [--video-format png-sequence|mp4] [--json]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
@@ -842,6 +847,8 @@ int runExport(const Args& args)
     request.options.modelFormat = args.get("model-format", request.options.modelFormat);
     request.options.embedTextures = args.has("embed-textures");
     request.options.animations = args.get("animations", request.options.animations);
+    request.options.audioFormat = args.get("audio-format", request.options.audioFormat);
+    request.options.videoFormat = args.get("video-format", request.options.videoFormat);
     request.options.overwrite = !args.has("no-overwrite");
     request.layout = exporter::exportLayoutFromName(args.get("layout"));
 

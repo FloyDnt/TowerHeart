@@ -212,19 +212,35 @@ const char* plannedExporterTask(AssetKind kind)
     }
 }
 
+/// The name a record goes out under. The chunk is the key, and for most
+/// classes it is also the readable name; a sound names itself
+/// `[<namespace>]SFX\<index>`, which says nothing about the sound, so those
+/// take the display name of the record instead - the one the game shows and
+/// the one the file was imported under. Two records of one pack do share a
+/// display name here and there (117 pairs over the installation), which is
+/// what the collision pass of the plan is for.
+std::string recordBaseName(const AssetRef& asset)
+{
+    const bool named = asset.kind == AssetKind::Sound || asset.kind == AssetKind::Voice;
+    return named && !asset.name.empty() ? asset.name : asset.chunk;
+}
+
 ExportTarget exportTargetFor(const AssetRef& asset, const std::filesystem::path& outputDir, ExportLayout layout)
 {
     ExportTarget target;
-    target.baseName = file::safeFileName(asset.chunk.empty() ? file::toUtf8(asset.file.stem()) : asset.chunk);
+    target.baseName = file::safeFileName(asset.chunk.empty() ? file::toUtf8(asset.file.stem()) : recordBaseName(asset));
     if (layout == ExportLayout::Flat) {
         target.directory = outputDir;
         return target;
     }
     // a record goes under the pack that carries it; an asset that is a file of
-    // its own keeps the folder it lies in, so the output mirrors the install
-    const std::filesystem::path container =
-        asset.chunk.empty() ? asset.file.parent_path()
-                            : file::fromUtf8(file::safeFileName(file::toUtf8(asset.file.filename())));
+    // its own keeps the folder it lies in, so the output mirrors the install.
+    // A file lying in the root of the installation has no folder to keep, and
+    // is named after itself rather than dropped into one bucket per kind
+    std::filesystem::path container = asset.chunk.empty() ? asset.file.parent_path() : std::filesystem::path();
+    if (container.empty()) {
+        container = file::fromUtf8(file::safeFileName(file::toUtf8(asset.file.filename())));
+    }
     target.directory = outputDir / container / file::fromUtf8(assetKindName(asset.kind));
     return target;
 }

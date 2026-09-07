@@ -8,7 +8,7 @@ th_add_library(th_video
 )
 
 # Without FFmpeg the library still builds: video files are listed and their
-# headers read, decoding reports that it is not in the binary.
+# headers read, decoding and writing report that they are not in the binary.
 if(TH_WITH_FFMPEG)
     # More than one find module for FFmpeg can be in reach here (Qt brings its
     # own along) and they disagree about what they set and about telling the
@@ -23,11 +23,11 @@ if(TH_WITH_FFMPEG)
         find_package(FFMPEG REQUIRED)
     endif()
 
-    target_sources(th_video PRIVATE src/decode_ffmpeg.cpp)
+    target_sources(th_video PRIVATE src/ffmpeg.hpp src/ffmpeg.cpp src/decode_ffmpeg.cpp src/encode_ffmpeg.cpp)
     target_include_directories(th_video SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
     target_link_directories(th_video PRIVATE ${FFMPEG_LIBRARY_DIRS})
     target_link_libraries(th_video PRIVATE ${FFMPEG_LIBRARIES})
 else()
-    target_sources(th_video PRIVATE src/decode_absent.cpp)
-    message(STATUS "TowerHeart: video decoding skipped (TH_WITH_FFMPEG is off)")
+    target_sources(th_video PRIVATE src/decode_absent.cpp src/encode_absent.cpp)
+    message(STATUS "TowerHeart: video decoding and media export skipped (TH_WITH_FFMPEG is off)")
 endif()

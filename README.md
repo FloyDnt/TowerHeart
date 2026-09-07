@@ -63,6 +63,9 @@ thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
 thcli extract <pack> --all <outDir>      raw bytes of every main list record
 thcli export <game root> --out <dir>     export assets of the catalog and write report.json
     [--kind name] [--search text] [--expansion] [--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] [--json]
+    [--texture-format png|tga|dds] [--mip N] [--flip]   pictures
+    [--model-format gltf|glb] [--embed-textures] [--animations own|all|none]   models
+    [--audio-format wav|stored] [--video-format png-sequence|mp4]   sounds and video
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
@@ -98,10 +101,20 @@ asset with its status, the files written and their size. An asset of a kind no e
 is reported as skipped, naming the task that will bring it; the exit code is 1 when any asset
 failed.
 
-Only the raw exporter is in so far: it writes the bytes of a record exactly as the pack stores
-them. The application exports the same way — select assets in the browser and pick *Export
-selected...*, or *File → Export...* for the current one; the run shows up in the Jobs panel with
-progress and a cancel button, and the status bar names the report when it is done.
+Pictures go out as PNG, TGA or DDS (`--texture-format`, `--mip`, `--flip`), models as glTF 2.0
+with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`), sounds as a
+decoded 16 bit PCM wave file or as the record stores them (`--audio-format`), and video as a
+numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
+build carries encoders for one (`--video-format`). Anything no format exporter reads is written as
+the bytes of its record, exactly as the pack stores them. The application exports the same way —
+select assets in the browser and pick *Export selected...*, or *File → Export...* for the current
+one; the run shows up in the Jobs panel with progress and a cancel button, and the status bar
+names the report when it is done.
+
+A sequence is named `<clip>_0000.png` upwards, wide enough for the frame count, so the files sort
+in playing order. The MP4 uses the encoders FFmpeg ships itself (MPEG-4 part 2 pictures, AAC
+sound); a build without them reports that it cannot write one instead of leaving a file nobody
+could play.
 
 ## Project file
 

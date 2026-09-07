@@ -224,6 +224,22 @@ TEST_CASE("the layout decides where an asset lands", "[export]")
     const ExportTarget looseTarget = exportTargetFor(loose, out, ExportLayout::Mirror);
     CHECK(file::toUtf8(looseTarget.directory) == "D:/out/Maps/map");
     CHECK(looseTarget.baseName == "HeavensPeak");
+
+    // a file lying in the root of the installation has no folder to mirror, so
+    // it goes under one named after itself instead of into a single bucket per
+    // kind with every other rootless file
+    const AssetRef atRoot = makeAsset(AssetKind::Unknown, "textureset1.map", "");
+    const ExportTarget rootTarget = exportTargetFor(atRoot, out, ExportLayout::Mirror);
+    CHECK(file::toUtf8(rootTarget.directory) == "D:/out/textureset1.map/unknown");
+    CHECK(rootTarget.baseName == "textureset1");
+
+    // and a sound is named after its record, the chunk of a sound naming only
+    // its number inside the namespace
+    const AssetRef sound =
+        makeAsset(AssetKind::Sound, "Resources/Character Beetle.prp", "[FIRE_BEETLE]SFX\0", "beet_hop01");
+    const ExportTarget soundTarget = exportTargetFor(sound, out, ExportLayout::Mirror);
+    CHECK(file::toUtf8(soundTarget.directory) == "D:/out/Character Beetle.prp/sound");
+    CHECK(soundTarget.baseName == "beet_hop01");
 }
 
 TEST_CASE("the plan resolves collisions deterministically, first name kept", "[export]")
@@ -567,11 +583,12 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
     REQUIRE(catalog);
 
     // a hundred assets spread over as many kinds as the installation offers,
-    // taken round robin so no single pack carries them all; pictures and
-    // models are left out, they have exporters of their own now
+    // taken round robin so no single pack carries them all; pictures, models
+    // and sounds are left out, they have exporters of their own now
     std::map<AssetKind, std::vector<const project::AssetEntry*>> byKind;
     for (const project::AssetEntry& asset : catalog->assets()) {
-        if (asset.kind == AssetKind::Texture || asset.kind == AssetKind::Model || asset.chunk.empty()) {
+        if (asset.kind == AssetKind::Texture || asset.kind == AssetKind::Model || asset.kind == AssetKind::Sound ||
+            asset.kind == AssetKind::Voice || asset.chunk.empty()) {
             continue;
         }
         if (byKind[asset.kind].size() < 20) {
@@ -660,9 +677,9 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
-    // the kinds phase 10 has still to reach: maps, video and the loose speech
+    // the one kind phase 10 has still to reach: the maps
     std::vector<AssetRef> assets;
-    for (const AssetKind kind : {AssetKind::Map, AssetKind::Video, AssetKind::Speech}) {
+    for (const AssetKind kind : {AssetKind::Map}) {
         size_t taken = 0;
         for (const project::AssetEntry& asset : catalog->assets()) {
             if (asset.kind == kind && taken < 5) {
@@ -673,7 +690,7 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
         INFO(assetKindName(kind));
         CHECK(taken > 0);
     }
-    REQUIRE(assets.size() >= 3);
+    REQUIRE(assets.size() == 5);
 
     const std::filesystem::path out = makeOutputDir("th_export_game_skipped");
     project::PackCache packs;
@@ -750,24 +767,26 @@ TEST_CASE("planning every asset of the installation names no invalid path and re
             CHECK(inserted);
             (void)it;
         }
-        // Mirror's longest path measured 141 characters, Flat's 91, both
+        // Mirror's longest path measured 104 characters, Flat's 56, both
         // against an output folder far shorter than most real ones
         CHECK(longest < 260);
     }
 
     // the two layouts land on very different numbers of collisions - Mirror
-    // keeps every pack in its own folder, so almost nothing collides there;
+    // keeps every pack in its own folder, so next to nothing collides there;
     // Flat throws every namespace into one folder, where the same chunk name
     // recurs constantly
     ExportRequest mirrorRequest;
     mirrorRequest.assets = assets;
     mirrorRequest.options.outputDir = out;
     mirrorRequest.layout = ExportLayout::Mirror;
-    CHECK(planExport(mirrorRequest, context).collisions == 0);
+    // the 117 sound records that share the display name of another record of
+    // their own pack, and nothing else
+    CHECK(planExport(mirrorRequest, context).collisions == 117);
 
     ExportRequest flatRequest;
     flatRequest.assets = assets;
     flatRequest.options.outputDir = out;
     flatRequest.layout = ExportLayout::Flat;
-    CHECK(planExport(flatRequest, context).collisions == 19168);
+    CHECK(planExport(flatRequest, context).collisions == 19862);
 }

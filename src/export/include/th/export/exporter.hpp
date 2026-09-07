@@ -30,11 +30,11 @@ struct ExportOptions
     /// (those plus every shared clip its skeleton plays, matched by bone
     /// names the way the viewer of the application lists them) or "none".
     std::string animations = "own";
-    std::string textureFormat = "png"; // png | dds | tga
-    u32 textureMip = 0;                // level a png or a tga is written from, 0 being the base
-    std::string modelFormat = "gltf";  // gltf | glb | obj
-    std::string audioFormat = "wav";   // wav | ogg
-    std::string videoFormat = "mp4";   // mp4 | png-sequence
+    std::string textureFormat = "png";        // png | dds | tga
+    u32 textureMip = 0;                       // level a png or a tga is written from, 0 being the base
+    std::string modelFormat = "gltf";         // gltf | glb | obj
+    std::string audioFormat = "wav";          // wav (decoded PCM) | stored (the payload as it lies)
+    std::string videoFormat = "png-sequence"; // png-sequence | mp4
 };
 
 /// How the written files are spread over the output folder.

@@ -3,6 +3,8 @@
 #include <th/export/image_exporter.hpp>
 #include <th/export/model_exporter.hpp>
 #include <th/export/raw_exporter.hpp>
+#include <th/export/sound_exporter.hpp>
+#include <th/export/video_exporter.hpp>
 
 namespace th::exporter {
 
@@ -121,6 +123,8 @@ ExporterRegistry defaultExporters()
     registry.add(std::make_unique<RawExporter>());
     registry.add(std::make_unique<ImageExporter>());
     registry.add(std::make_unique<ModelExporter>());
+    registry.add(std::make_unique<SoundExporter>());
+    registry.add(std::make_unique<VideoExporter>());
     return registry;
 }
 
