@@ -3,7 +3,9 @@
 #include <th/export/image_exporter.hpp>
 #include <th/export/model_exporter.hpp>
 #include <th/export/raw_exporter.hpp>
+#include <th/export/script_exporter.hpp>
 #include <th/export/sound_exporter.hpp>
+#include <th/export/text_exporter.hpp>
 #include <th/export/video_exporter.hpp>
 
 namespace th::exporter {
@@ -91,6 +93,27 @@ Result<std::shared_ptr<const project::AnimationIndex>> ExportContext::animationI
     return m_index->animations;
 }
 
+Result<std::shared_ptr<const text::LocalizationIndex>> ExportContext::localizationIndex() const
+{
+    if (gameRoot.empty()) {
+        return Error("the string tables of an installation need its root, and this export runs without one");
+    }
+    const std::lock_guard lock(m_index->mutex);
+    if (m_index->stringsFrom != gameRoot) {
+        // English on purpose rather than what Language.dat names: every
+        // language of a row goes out, so the column the index would read of
+        // its own accord plays no part, and an installation without a
+        // Language.dat still has its tables
+        Result<text::LocalizationIndex> built = text::LocalizationIndex::build(gameRoot, text::Language::English);
+        if (!built) {
+            return built.error();
+        }
+        m_index->strings = std::make_shared<const text::LocalizationIndex>(std::move(*built));
+        m_index->stringsFrom = gameRoot;
+    }
+    return m_index->strings;
+}
+
 void ExporterRegistry::add(std::unique_ptr<IExporter> exporter)
 {
     m_exporters.push_back(std::move(exporter));
@@ -101,6 +124,17 @@ std::vector<IExporter*> ExporterRegistry::exportersFor(AssetKind kind) const
     std::vector<IExporter*> out;
     for (const auto& e : m_exporters) {
         if (e->accepts(kind)) {
+            out.push_back(e.get());
+        }
+    }
+    return out;
+}
+
+std::vector<IExporter*> ExporterRegistry::exportersFor(const AssetRef& asset) const
+{
+    std::vector<IExporter*> out;
+    for (const auto& e : m_exporters) {
+        if (e->accepts(asset)) {
             out.push_back(e.get());
         }
     }
@@ -125,6 +159,8 @@ ExporterRegistry defaultExporters()
     registry.add(std::make_unique<ModelExporter>());
     registry.add(std::make_unique<SoundExporter>());
     registry.add(std::make_unique<VideoExporter>());
+    registry.add(std::make_unique<ScriptExporter>());
+    registry.add(std::make_unique<TextExporter>());
     return registry;
 }
 

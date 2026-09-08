@@ -20,6 +20,7 @@
 #include "xml_document.hpp"
 
 #include <th/audio/audio.hpp>
+#include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
@@ -562,6 +563,21 @@ void MainWindow::buildMenus()
     connect(&m_context, &AppContext::selectionChanged, this,
             [exportSelected](const project::AssetEntry* asset) { exportSelected->setEnabled(asset != nullptr); });
     connect(&m_context, &AppContext::projectClosed, this, [exportSelected]() { exportSelected->setEnabled(false); });
+
+    // the text of the installation is no asset of the catalog and nothing in
+    // the browser selects it, so it has an entry of its own; it asks for the
+    // folder and nothing else - there is one way to write a table
+    QAction* exportText = file->addAction(QStringLiteral("Export &text..."));
+    exportText->setEnabled(false);
+    connect(exportText, &QAction::triggered, this, [this]() {
+        const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Export the text to folder"));
+        if (dir.isEmpty()) {
+            return;
+        }
+        m_context.exportAssets({}, file::fromUtf8(dir.toStdString()), exporter::ExportLayout::Mirror, true, true);
+    });
+    connect(&m_context, &AppContext::projectOpened, this, [exportText]() { exportText->setEnabled(true); });
+    connect(&m_context, &AppContext::projectClosed, this, [exportText]() { exportText->setEnabled(false); });
     file->addSeparator();
     QAction* closeProject = file->addAction(QStringLiteral("&Close project"));
     connect(closeProject, &QAction::triggered, this, [this]() { m_context.closeProject(); });

@@ -66,6 +66,8 @@ thcli export <game root> --out <dir>     export assets of the catalog and write 
     [--texture-format png|tga|dds] [--mip N] [--flip]   pictures
     [--model-format gltf|glb] [--embed-textures] [--animations own|all|none]   models
     [--audio-format wav|stored] [--video-format png-sequence|mp4]   sounds and video
+    [--script-listing]                                  a byte code listing beside every script
+    [--text] [--text-only]                              the text of the installation, with the assets or alone
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
@@ -105,11 +107,24 @@ Pictures go out as PNG, TGA or DDS (`--texture-format`, `--mip`, `--flip`), mode
 with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`), sounds as a
 decoded 16 bit PCM wave file or as the record stores them (`--audio-format`), and video as a
 numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
-build carries encoders for one (`--video-format`). Anything no format exporter reads is written as
-the bytes of its record, exactly as the pack stores them. The application exports the same way —
-select assets in the browser and pick *Export selected...*, or *File → Export...* for the current
-one; the run shows up in the Jobs panel with progress and a cancel button, and the status bar
-names the report when it is done.
+build carries encoders for one (`--video-format`). Scripts go out as Lua source, rebuilt from the
+byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,
+of an entity template or of the quest file; where the record kept the source its editor compiled, a
+`<name>.stored.lua` lies beside it, and `--script-listing` adds the byte code listing. A chunk the
+decompiler refuses goes out as that listing under a comment naming the reason - a warning of the
+run, not a failure. Anything no format exporter reads is written as the bytes of its record, exactly
+as the pack stores them. The application exports the same way — select assets in the browser and
+pick *Export selected...*, or *File → Export...* for the current one; the run shows up in the Jobs
+panel with progress and a cancel button, and the status bar names the report when it is done.
+
+The text of the installation belongs to no asset of the catalog: a string table is a field of a
+pack or an enciphered file of its own, and the quests are read out of records. `--text` adds it to
+whatever the filters selected, `--text-only` writes just it, and *File → Export text...* does the
+same from the application. Every table goes out as a `.csv` (UTF-8, the two ids and the five
+language columns) and a `.json` of the same shape, a table stored in a pack also as the XML the
+editor wrote, and the quests as one `quests.json` with every string resolved in all five languages.
+They travel through the same plan as the assets, so they carry the same layout, the same collision
+handling and the same lines in `report.json`.
 
 A sequence is named `<clip>_0000.png` upwards, wide enough for the frame count, so the files sort
 in playing order. The MP4 uses the encoders FFmpeg ships itself (MPEG-4 part 2 pictures, AAC

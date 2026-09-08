@@ -8,6 +8,7 @@
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
+#include <th/text/localisation.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -35,6 +36,9 @@ struct ExportOptions
     std::string modelFormat = "gltf";         // gltf | glb | obj
     std::string audioFormat = "wav";          // wav (decoded PCM) | stored (the payload as it lies)
     std::string videoFormat = "png-sequence"; // png-sequence | mp4
+    /// Scripts: a byte code listing beside the source. A chunk the
+    /// decompiler refuses goes out as a listing whatever this says.
+    bool scriptListing = false;
 };
 
 /// How the written files are spread over the output folder.
@@ -90,6 +94,14 @@ struct ExportContext
     /// Fails without a catalog, or when the packs cannot be read.
     [[nodiscard]] Result<std::shared_ptr<const project::AnimationIndex>> animationIndex() const;
 
+    /// Every string table of the installation, read out of the packs and the
+    /// Language files on first use and kept for the rest of the run. Listing
+    /// the text an installation carries and writing it are two passes over
+    /// the same tables, and reading all 192 packs twice for them would cost
+    /// more than the writing. Needs the game root, not the catalog: the
+    /// tables are fields of the packs, not records of them.
+    [[nodiscard]] Result<std::shared_ptr<const text::LocalizationIndex>> localizationIndex() const;
+
 private:
     /// Held behind a pointer so that a context stays a plain value the callers
     /// fill member by member; several exporters may reach for the index at
@@ -101,6 +113,8 @@ private:
         const project::Catalog* builtFrom = nullptr;
         std::shared_ptr<const project::AnimationIndex> animations;
         const project::Catalog* animationsFrom = nullptr;
+        std::shared_ptr<const text::LocalizationIndex> strings;
+        std::filesystem::path stringsFrom;
         std::unique_ptr<project::PackCache> ownPacks; // when the caller shares none
     };
 
@@ -123,6 +137,14 @@ public:
     virtual ~IExporter() = default;
     [[nodiscard]] virtual std::string name() const = 0;
     [[nodiscard]] virtual bool accepts(AssetKind kind) const = 0;
+
+    /// Whether this exporter takes that one asset. A kind is the whole answer
+    /// for most of them, but `text` covers both the quest file, whose records
+    /// carry byte code, and the tables of the installation, which carry none,
+    /// so an exporter of one of the two says no to the other rather than
+    /// producing a file with nothing in it.
+    [[nodiscard]] virtual bool accepts(const AssetRef& asset) const { return accepts(asset.kind); }
+
     [[nodiscard]] virtual Result<ExportOutput> run(const AssetRef& asset, const ExportTarget& target,
                                                    const ExportOptions& options, const ExportContext& context,
                                                    const ProgressCallback& progress, const CancelToken& cancel) = 0;
@@ -137,6 +159,9 @@ public:
 
     void add(std::unique_ptr<IExporter> exporter);
     [[nodiscard]] std::vector<IExporter*> exportersFor(AssetKind kind) const;
+    /// The ones that take that asset, which is what a run asks: an exporter
+    /// may take only some of the assets of a kind it accepts.
+    [[nodiscard]] std::vector<IExporter*> exportersFor(const AssetRef& asset) const;
     [[nodiscard]] const std::vector<std::unique_ptr<IExporter>>& all() const { return m_exporters; }
 
     /// Exporter of that name, or null. Names are compared as spelled.

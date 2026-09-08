@@ -175,7 +175,23 @@ TEST_CASE("the registry looks exporters up by asset kind", "[export]")
     const ExporterRegistry shipped = defaultExporters();
     REQUIRE(shipped.find("raw") != nullptr);
     CHECK(shipped.exportersFor(AssetKind::Model).size() == 1);
-    CHECK(shipped.exportersFor(AssetKind::Map).empty());
+    // the scripts of a map go out already; the scene of one is still to come
+    CHECK(shipped.exportersFor(AssetKind::Map).size() == 1);
+    // a font is the one kind of the installation nothing writes at all
+    CHECK(shipped.exportersFor(AssetKind::Font).empty());
+    // two exporters take a template - the record as it lies, and the byte
+    // code of the fields that carry any - and each says which assets of the
+    // kind are its own
+    CHECK(shipped.exportersFor(AssetKind::Template).size() == 2);
+    AssetRef quests = makeAsset(AssetKind::Text, "Resources/System_Quests.spf", "");
+    REQUIRE(shipped.exportersFor(quests).size() == 1);
+    CHECK(shipped.exportersFor(quests)[0]->name() == "script");
+    AssetRef table = makeAsset(AssetKind::Text, "Resources/System.psp", "text:82");
+    REQUIRE(shipped.exportersFor(table).size() == 1);
+    CHECK(shipped.exportersFor(table)[0]->name() == "text");
+    // and the file that names the language of an installation is text no
+    // exporter claims
+    CHECK(shipped.exportersFor(makeAsset(AssetKind::Text, "Language.dat", "")).empty());
 }
 
 TEST_CASE("a chunk name becomes a file name every filesystem takes", "[export]")
@@ -240,6 +256,14 @@ TEST_CASE("the layout decides where an asset lands", "[export]")
     const ExportTarget soundTarget = exportTargetFor(sound, out, ExportLayout::Mirror);
     CHECK(file::toUtf8(soundTarget.directory) == "D:/out/Character Beetle.prp/sound");
     CHECK(soundTarget.baseName == "beet_hop01");
+
+    // a key is spelled relative to the installation, but a caller may name a
+    // file outright; appending an absolute path to the output folder would
+    // throw it away and write over the file the key names
+    const AssetRef absolute = makeAsset(AssetKind::Map, "D:/Games/Overlord/Maps/HeavensPeak.omp", "");
+    const ExportTarget absoluteTarget = exportTargetFor(absolute, out, ExportLayout::Mirror);
+    CHECK(file::toUtf8(absoluteTarget.directory) == "D:/out/Games/Overlord/Maps/map");
+    CHECK(absoluteTarget.baseName == "HeavensPeak");
 }
 
 TEST_CASE("the plan resolves collisions deterministically, first name kept", "[export]")
@@ -677,20 +701,23 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
-    // the one kind phase 10 has still to reach: the maps
+    // the fonts, which no exporter of the plan takes, and the file that names
+    // the language of an installation - a `text` asset the exporters of the
+    // text leave alone, since it carries neither a table nor byte code
     std::vector<AssetRef> assets;
-    for (const AssetKind kind : {AssetKind::Map}) {
+    for (const AssetKind kind : {AssetKind::Font, AssetKind::Text}) {
         size_t taken = 0;
         for (const project::AssetEntry& asset : catalog->assets()) {
-            if (asset.kind == kind && taken < 5) {
-                assets.push_back(catalog->refOf(asset));
+            const AssetRef ref = catalog->refOf(asset);
+            if (asset.kind == kind && taken < 3 && file::extension(ref.file) != "spf") {
+                assets.push_back(ref);
                 ++taken;
             }
         }
         INFO(assetKindName(kind));
         CHECK(taken > 0);
     }
-    REQUIRE(assets.size() == 5);
+    REQUIRE(assets.size() == 6);
 
     const std::filesystem::path out = makeOutputDir("th_export_game_skipped");
     project::PackCache packs;
@@ -709,7 +736,8 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
         INFO(entry.asset.toString());
         CHECK(entry.status == ExportStatus::Skipped);
         CHECK(entry.message.starts_with("no exporter for "));
-        CHECK(entry.message.find("planned: 10.") != std::string::npos);
+        // and no task of the plan is promised for either of them
+        CHECK(entry.message.find("planned: 10.") == std::string::npos);
     }
     // nothing but the report was written
     CHECK(std::filesystem::exists(report->reportFile()));

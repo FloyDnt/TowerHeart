@@ -135,6 +135,7 @@ json::Value optionsToJson(const ExportOptions& options)
     out.set("modelFormat", options.modelFormat);
     out.set("audioFormat", options.audioFormat);
     out.set("videoFormat", options.videoFormat);
+    out.set("scriptListing", options.scriptListing);
     return out;
 }
 
@@ -150,6 +151,7 @@ ExportOptions optionsFromJson(const json::Value& value)
     options.modelFormat = value.get("modelFormat").asString(options.modelFormat);
     options.audioFormat = value.get("audioFormat").asString(options.audioFormat);
     options.videoFormat = value.get("videoFormat").asString(options.videoFormat);
+    options.scriptListing = value.get("scriptListing").asBool(options.scriptListing);
     return options;
 }
 
@@ -205,9 +207,9 @@ const char* plannedExporterTask(AssetKind kind)
     case AssetKind::Voice:
     case AssetKind::Speech:
     case AssetKind::Video: return "10.7";
-    case AssetKind::Script:
-    case AssetKind::Text:
-    case AssetKind::Editor: return "10.8";
+    // the scene of a map is 10.6; its scripts go out already. Nothing is
+    // planned for a font, or for the file that names the language of an
+    // installation - the one `text` asset no exporter takes
     default: return nullptr;
     }
 }
@@ -218,10 +220,13 @@ const char* plannedExporterTask(AssetKind kind)
 /// take the display name of the record instead - the one the game shows and
 /// the one the file was imported under. Two records of one pack do share a
 /// display name here and there (117 pairs over the installation), which is
-/// what the collision pass of the plan is for.
+/// what the collision pass of the plan is for. The text of an installation
+/// goes the same way: `text:82` names an item, the name names the file the
+/// block records itself under.
 std::string recordBaseName(const AssetRef& asset)
 {
-    const bool named = asset.kind == AssetKind::Sound || asset.kind == AssetKind::Voice;
+    const bool named =
+        asset.kind == AssetKind::Sound || asset.kind == AssetKind::Voice || asset.kind == AssetKind::Text;
     return named && !asset.name.empty() ? asset.name : asset.chunk;
 }
 
@@ -238,6 +243,12 @@ ExportTarget exportTargetFor(const AssetRef& asset, const std::filesystem::path&
     // A file lying in the root of the installation has no folder to keep, and
     // is named after itself rather than dropped into one bucket per kind
     std::filesystem::path container = asset.chunk.empty() ? asset.file.parent_path() : std::filesystem::path();
+    if (container.is_absolute()) {
+        // a key is spelled relative to the installation, but nothing stops a
+        // caller from naming a file outright; appending an absolute path
+        // would throw the output folder away and write over the installation
+        container = container.relative_path();
+    }
     if (container.empty()) {
         container = file::fromUtf8(file::safeFileName(file::toUtf8(asset.file.filename())));
     }
@@ -344,7 +355,7 @@ Result<ExportReport> exportAssets(const ExportRequest& request, const ExporterRe
         if (planned.renamed) {
             line.warnings.push_back(planned.warning);
         }
-        const std::vector<IExporter*> exporters = registry.exportersFor(asset.kind);
+        const std::vector<IExporter*> exporters = registry.exportersFor(asset);
         if (exporters.empty()) {
             line.status = ExportStatus::Skipped;
             line.message = std::string("no exporter for ") + assetKindName(asset.kind);

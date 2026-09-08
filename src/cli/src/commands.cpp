@@ -12,6 +12,7 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/export/export_job.hpp>
+#include <th/export/text_exporter.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
@@ -30,6 +31,7 @@
 #include <cstdio>
 #include <cxxopts.hpp>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -71,9 +73,9 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 }
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
-constexpr const char* kBoolOptions[] = {"verbose",        "quiet",    "json",        "help",      "list",
-                                        "flip",           "entities", "unknown",     "expansion", "source",
-                                        "embed-textures", "dry-run",  "no-overwrite"};
+constexpr const char* kBoolOptions[] = {
+    "verbose",   "quiet",  "json",           "help",    "list",         "flip",           "entities", "unknown",
+    "expansion", "source", "embed-textures", "dry-run", "no-overwrite", "script-listing", "text",     "text-only"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",    "offset",         "end",          "depth",      "children",     "kind",        "search", "cache", "all",
@@ -224,7 +226,10 @@ Args parseArgs(int argc, char** argv)
         cxxopts::value<std::string>())("embed-textures", "export: pictures inside the model file")(
         "animations", "export: clips a model carries, own | all | none", cxxopts::value<std::string>())(
         "audio-format", "export: sound format, wav | stored", cxxopts::value<std::string>())(
-        "video-format", "export: video format, png-sequence | mp4", cxxopts::value<std::string>())(
+        "video-format", "export: video format, png-sequence | mp4",
+        cxxopts::value<std::string>())("script-listing", "export: write a byte code listing beside every script")(
+        "text", "export: add the text of the installation - tables, quests, XML blocks")(
+        "text-only", "export: the text of the installation and nothing else")(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     opts.parse_positional({"command", "positional"});
@@ -285,6 +290,10 @@ int runHelp(const Args&)
     line("               [--embed-textures] [--animations own|all|none]");
     line("               [--audio-format wav|stored]      sounds: decoded 16 bit PCM, or the payload as stored");
     line("               [--video-format png-sequence|mp4] video: numbered pictures and a wave file, or one MP4");
+    line("               [--script-listing]               scripts: a byte code listing beside every source");
+    line("               [--text] [--text-only]           the text of the installation (string tables as CSV and");
+    line("                                                JSON, quests.json, the XML blocks) beside the assets");
+    line("                                                the filters name, or on its own");
     line("  thcli model <pack> <chunk> [--json]          model: skeleton, mesh slots, animations");
     line("             [--root <gameRoot>]                --root resolves slots of other packs");
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
@@ -820,7 +829,8 @@ int runExport(const Args& args)
                     "[--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] "
                     "[--texture-format png|tga|dds] [--mip N] [--flip] "
                     "[--model-format gltf|glb] [--embed-textures] [--animations own|all|none] "
-                    "[--audio-format wav|stored] [--video-format png-sequence|mp4] [--json]");
+                    "[--audio-format wav|stored] [--video-format png-sequence|mp4] "
+                    "[--script-listing] [--text|--text-only] [--json]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
@@ -831,14 +841,18 @@ int runExport(const Args& args)
     const std::string kindName = args.get("kind");
     const std::string search = args.get("search");
     const bool expansionOnly = args.has("expansion");
+    const bool textOnly = args.has("text-only");
+    const bool withText = textOnly || args.has("text");
     exporter::ExportRequest request;
-    for (const project::AssetEntry& a : catalog->assets()) {
-        if (matchesFilter(a, kindName, search, expansionOnly)) {
-            request.assets.push_back(catalog->refOf(a));
+    if (!textOnly) {
+        for (const project::AssetEntry& a : catalog->assets()) {
+            if (matchesFilter(a, kindName, search, expansionOnly)) {
+                request.assets.push_back(catalog->refOf(a));
+            }
         }
-    }
-    if (request.assets.empty()) {
-        return fail("no asset of the catalog matches the filter");
+        if (request.assets.empty()) {
+            return fail("no asset of the catalog matches the filter");
+        }
     }
     request.options.outputDir = file::fromUtf8(args.get("out"));
     request.options.textureFormat = args.get("texture-format", request.options.textureFormat);
@@ -850,6 +864,7 @@ int runExport(const Args& args)
     request.options.audioFormat = args.get("audio-format", request.options.audioFormat);
     request.options.videoFormat = args.get("video-format", request.options.videoFormat);
     request.options.overwrite = !args.has("no-overwrite");
+    request.options.scriptListing = args.has("script-listing");
     request.layout = exporter::exportLayoutFromName(args.get("layout"));
 
     project::PackCache packs;
@@ -857,6 +872,22 @@ int runExport(const Args& args)
     context.gameRoot = root.path();
     context.packs = &packs;
     context.catalog = &*catalog;
+
+    // the text of an installation is no record of the catalog: the tables are
+    // fields of the packs, the quests are read out of a file of their own.
+    // They come in as assets under keys of their own, so the plan, the report
+    // and the dry run treat them like everything else
+    if (withText) {
+        Result<std::vector<AssetRef>> text = exporter::textAssets(context);
+        if (!text) {
+            return fail(text.error().message);
+        }
+        request.assets.insert(request.assets.end(), std::make_move_iterator(text->begin()),
+                              std::make_move_iterator(text->end()));
+    }
+    if (request.assets.empty()) {
+        return fail("this installation carries no text to export");
+    }
 
     const bool asJson = args.has("json");
     if (args.has("dry-run")) {

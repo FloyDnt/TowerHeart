@@ -361,8 +361,14 @@ public:
     /// with progress and a cancel button). The exporters come from the
     /// registry below, the outcome reaches the status bar together with the
     /// path of report.json. A second call replaces the export that is running.
+    ///
+    /// `installationText` adds the text of the installation - the string
+    /// tables, the quests, the XML blocks of the packs - which is no record of
+    /// the catalog and is listed by the job itself, since reading the tables
+    /// of 192 packs is no work for the interface thread.
     void exportAssets(std::vector<AssetRef> assets, const std::filesystem::path& outputDir,
-                      exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool overwrite = true);
+                      exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool overwrite = true,
+                      bool installationText = false);
 
     /// The exporters this build carries, shared by every export.
     [[nodiscard]] const exporter::ExporterRegistry& exporters() const { return m_exporters; }

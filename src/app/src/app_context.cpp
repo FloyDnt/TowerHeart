@@ -8,6 +8,7 @@
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
+#include <th/export/text_exporter.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -1678,9 +1680,9 @@ void AppContext::adoptTexture(quint64 id)
 }
 
 void AppContext::exportAssets(std::vector<AssetRef> assets, const std::filesystem::path& outputDir,
-                              exporter::ExportLayout layout, bool overwrite)
+                              exporter::ExportLayout layout, bool overwrite, bool installationText)
 {
-    if (assets.empty() || outputDir.empty() || !m_project) {
+    if ((assets.empty() && !installationText) || outputDir.empty() || !m_project) {
         return;
     }
     cancelJob(m_exportJob);
@@ -1695,12 +1697,22 @@ void AppContext::exportAssets(std::vector<AssetRef> assets, const std::filesyste
     const std::shared_ptr<const project::Catalog> catalog = m_catalog;
     const std::filesystem::path gameRoot = m_project->gameRoot;
     m_exportJob = runTracked(
-        QStringLiteral("Exporting %1 assets").arg(count), [this, request = std::move(request), catalog, gameRoot, slot](
-                                                              const JobProgress& progress, const CancelToken& cancel) {
+        installationText ? QStringLiteral("Exporting the text of the installation")
+                         : QStringLiteral("Exporting %1 assets").arg(count),
+        [this, request = std::move(request), catalog, gameRoot, slot,
+         installationText](const JobProgress& progress, const CancelToken& cancel) mutable {
             exporter::ExportContext context;
             context.gameRoot = gameRoot;
             context.packs = &m_packs;
             context.catalog = catalog.get();
+            if (installationText) {
+                Result<std::vector<AssetRef>> text = exporter::textAssets(context);
+                if (!text) {
+                    return Status(text.error());
+                }
+                request.assets.insert(request.assets.end(), std::make_move_iterator(text->begin()),
+                                      std::make_move_iterator(text->end()));
+            }
             Result<exporter::ExportReport> report = exporter::exportAssets(
                 request, m_exporters, context,
                 [&progress](const th::JobProgress& step) { progress(step.fraction, step.message); }, &cancel);
