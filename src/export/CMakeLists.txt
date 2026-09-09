@@ -13,6 +13,8 @@ th_add_library(th_export
         include/th/export/text_exporter.hpp
         include/th/export/video_exporter.hpp
         include/th/export/gltf_writer.hpp
+        include/th/export/obj_writer.hpp
+        src/texture_file.hpp
     SOURCES
         src/exporter.cpp
         src/export_job.cpp
@@ -26,5 +28,6 @@ th_add_library(th_export
         src/text_exporter.cpp
         src/video_exporter.cpp
         src/gltf_writer.cpp
+        src/obj_writer.cpp
     PUBLIC_DEPS th::project th::geometry th::image th::map th::audio th::video th::script th::text
 )

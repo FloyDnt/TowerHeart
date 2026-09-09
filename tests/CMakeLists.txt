@@ -48,9 +48,11 @@ add_executable(th_tests
     unit/audio_export_tests.cpp
     unit/video_export_tests.cpp
     unit/model_export_tests.cpp
+    unit/obj_export_tests.cpp
     unit/script_export_tests.cpp
     unit/text_export_tests.cpp
     unit/gltf_reader.cpp
+    unit/obj_reader.cpp
     unit/stb_image_impl.cpp
     # free of Qt on purpose, so they are tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp

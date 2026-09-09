@@ -3,6 +3,7 @@
 #include <th/core/strings.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/model_exporter.hpp>
+#include <th/export/obj_writer.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/loader.hpp>
 #include <th/project/installation_packs.hpp>
@@ -14,20 +15,6 @@
 namespace th::exporter {
 
 namespace {
-
-/// The two ways a model goes out, spelled the way ExportOptions::modelFormat
-/// takes them.
-bool modelFormatOf(std::string_view name, bool& binary)
-{
-    if (name == "gltf") {
-        binary = false;
-    } else if (name == "glb") {
-        binary = true;
-    } else {
-        return false;
-    }
-    return true;
-}
 
 Mat4 mul(const Mat4& a, const Mat4& b)
 {
@@ -337,7 +324,8 @@ bool clipSelectionFromName(std::string_view name, ClipSelection& out)
 }
 
 Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string& chunk, const ExportContext& context,
-                                 std::vector<std::string>& warnings, ClipSelection clips, SkinPose pose)
+                                 std::vector<std::string>& warnings, ClipSelection clips, SkinPose pose,
+                                 bool* hasSkeleton)
 {
     const bool rest = pose == SkinPose::Rest;
     project::PackCache own;
@@ -351,6 +339,9 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
     const Result<geometry::Model> model = loader.loadModel(chunk);
     if (!model) {
         return model.error();
+    }
+    if (hasSkeleton != nullptr) {
+        *hasSkeleton = model->hasSkeleton();
     }
 
     GltfScene scene;
@@ -498,10 +489,7 @@ Result<ExportOutput> ModelExporter::run(const AssetRef& asset, const ExportTarge
                                         const ExportContext& context, const ProgressCallback& progress,
                                         const CancelToken& cancel)
 {
-    GltfOptions writerOptions;
-    if (!modelFormatOf(str::toLower(options.modelFormat), writerOptions.binary)) {
-        return Error("unknown model format: " + options.modelFormat);
-    }
+    const std::string format = str::toLower(options.modelFormat);
     if (asset.chunk.empty()) {
         return Error("a model is a record of a pack, and this asset names none");
     }
@@ -509,9 +497,9 @@ Result<ExportOutput> ModelExporter::run(const AssetRef& asset, const ExportTarge
     if (!clipSelectionFromName(str::toLower(options.animations), clips)) {
         return Error("unknown animation selection: " + options.animations + " (own | all | none)");
     }
-    writerOptions.embedTextures = options.embedTextures;
-    writerOptions.overwrite = options.overwrite;
-    writerOptions.baseName = target.baseName;
+    if (format != "obj" && format != "gltf" && format != "glb") {
+        return Error("unknown model format: " + options.modelFormat);
+    }
 
     progress({0.1f, "reading the pack"});
     const Result<std::shared_ptr<const container::Pack>> pack = context.openPack(context.resolve(asset));
@@ -521,6 +509,43 @@ Result<ExportOutput> ModelExporter::run(const AssetRef& asset, const ExportTarge
     if (cancel.cancelled()) {
         return Error(kCancelledMessage);
     }
+
+    if (format == "obj") {
+        progress({0.3f, "reading the model"});
+        ExportOutput output;
+        bool hasSkeleton = false;
+        const Result<GltfScene> scene = buildGltfScene(**pack, asset.chunk, context, output.warnings,
+                                                       ClipSelection::None, SkinPose::Rest, &hasSkeleton);
+        if (!scene) {
+            return scene.error();
+        }
+        if (hasSkeleton) {
+            output.warnings.push_back("the record carries a skeleton, and OBJ carries no skin, so the document "
+                                      "holds its rest pose without one");
+        }
+        if (cancel.cancelled()) {
+            return Error(kCancelledMessage);
+        }
+
+        progress({0.7f, "writing"});
+        ObjOptions writerOptions;
+        writerOptions.overwrite = options.overwrite;
+        writerOptions.baseName = target.baseName;
+        const Result<ObjOutput> written = writeObj(*scene, target.file("obj"), writerOptions);
+        if (!written) {
+            return written.error();
+        }
+        output.written = written->files;
+        output.bytes = written->bytes;
+        output.warnings.insert(output.warnings.end(), written->warnings.begin(), written->warnings.end());
+        return output;
+    }
+
+    GltfOptions writerOptions;
+    writerOptions.binary = format == "glb";
+    writerOptions.embedTextures = options.embedTextures;
+    writerOptions.overwrite = options.overwrite;
+    writerOptions.baseName = target.baseName;
 
     progress({0.3f, "reading the model"});
     ExportOutput output;

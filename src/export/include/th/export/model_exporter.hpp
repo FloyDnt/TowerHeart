@@ -57,11 +57,15 @@ public:
 /// `clips` asks for, warnings for what the records leave open. `context`
 /// reaches the packs holding the records this one names. With
 /// SkinPose::Rest every slot comes out in game space and the scene carries
-/// neither skeleton nor clips, whatever `clips` says. Shared with the tests,
-/// which check the scene before it ever reaches a file.
+/// neither skeleton nor clips, whatever `clips` says. `hasSkeleton`, when
+/// given, is set to whether the record itself carries a skeleton - true even
+/// under SkinPose::Rest, where the scene it comes back with carries none -
+/// which is what a caller with no skin to give a skeleton (OBJ) tells its
+/// warning from. Shared with the tests, which check the scene before it ever
+/// reaches a file.
 [[nodiscard]] Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string& chunk,
                                                const ExportContext& context, std::vector<std::string>& warnings,
                                                ClipSelection clips = ClipSelection::Own,
-                                               SkinPose pose = SkinPose::Skinned);
+                                               SkinPose pose = SkinPose::Skinned, bool* hasSkeleton = nullptr);
 
 } // namespace th::exporter

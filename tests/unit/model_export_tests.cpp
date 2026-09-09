@@ -491,7 +491,7 @@ TEST_CASE("a format nobody writes is refused", "[model][export]")
     target.directory = dir;
     target.baseName = "thing";
     ExportOptions options;
-    options.modelFormat = "obj";
+    options.modelFormat = "fbx";
     const ExportContext context;
     const CancelToken idle;
     AssetRef asset;

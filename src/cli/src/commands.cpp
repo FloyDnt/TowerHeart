@@ -224,7 +224,7 @@ Args parseArgs(int argc, char** argv)
         "dry-run", "export: print the plan and its collisions, write nothing")(
         "texture-format", "export: picture format, png | tga | dds",
         cxxopts::value<std::string>())("flip", "export: write pictures with the first row at the bottom")(
-        "model-format", "export: model format, gltf | glb",
+        "model-format", "export: model format, gltf | glb | obj",
         cxxopts::value<std::string>())("embed-textures", "export: pictures inside the model file")(
         "animations", "export: clips a model carries, own | all | none", cxxopts::value<std::string>())(
         "audio-format", "export: sound format, wav | stored", cxxopts::value<std::string>())(
@@ -291,7 +291,8 @@ int runHelp(const Args&)
     line("               [--cache dir] [--json]");
     line("               [--texture-format png|tga|dds]   pictures: format, mip level, first row at the bottom");
     line("               [--mip N] [--flip]");
-    line("               [--model-format gltf|glb]        models: one document beside its pictures, or one file");
+    line("               [--model-format gltf|glb|obj]     models: one document beside its pictures, or one file;");
+    line("                                                obj carries no skin and goes out in its rest pose");
     line("               [--embed-textures] [--animations own|all|none]");
     line("               [--audio-format wav|stored]      sounds: decoded 16 bit PCM, or the payload as stored");
     line("               [--video-format png-sequence|mp4] video: numbered pictures and a wave file, or one MP4");
@@ -835,7 +836,7 @@ int runExport(const Args& args)
         return fail("usage: thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
                     "[--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] "
                     "[--texture-format png|tga|dds] [--mip N] [--flip] "
-                    "[--model-format gltf|glb] [--embed-textures] [--animations own|all|none] "
+                    "[--model-format gltf|glb|obj] [--embed-textures] [--animations own|all|none] "
                     "[--audio-format wav|stored] [--video-format png-sequence|mp4] "
                     "[--map-terrain-texture N] [--map-empty-nodes] "
                     "[--script-listing] [--text|--text-only] [--json]");
