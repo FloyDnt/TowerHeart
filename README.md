@@ -67,6 +67,7 @@ thcli export <game root> --out <dir>     export assets of the catalog and write 
     [--model-format gltf|glb] [--embed-textures] [--animations own|all|none]   models
     [--audio-format wav|stored] [--video-format png-sequence|mp4]   sounds and video
     [--script-listing]                                  a byte code listing beside every script
+    [--map-terrain-texture N] [--map-empty-nodes]       maps: the baked landscape picture, nodes for entities that draw nothing
     [--text] [--text-only]                              the text of the installation, with the assets or alone
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
@@ -112,7 +113,17 @@ byte code so that the compiler of the game gives the same bytes back, one file p
 of an entity template or of the quest file; where the record kept the source its editor compiled, a
 `<name>.stored.lua` lies beside it, and `--script-listing` adds the byte code listing. A chunk the
 decompiler refuses goes out as that listing under a comment naming the reason - a warning of the
-run, not a failure. Anything no format exporter reads is written as the bytes of its record, exactly
+run, not a failure.
+
+A map goes out as a glTF 2.0 scene of its landscape and its objects: the height grid as one mesh, and
+one node per placed entity over the models it draws, each model written once however many copies
+stand on the map. Since glTF carries no per cell texture atlas, the paint of the landscape is baked
+into one picture beside the document (`--map-terrain-texture N`, zero for none) and the raw cell data
+goes out with it, so a material of your own can be built from the data rather than from the bake. An
+entity that draws nothing keeps an empty node with `--map-empty-nodes`. Beside the scene lie the
+entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
+map, its water and the counts of the run; the water of a map that stores no level is marked as the
+inference it is. Anything no format exporter reads is written as the bytes of its record, exactly
 as the pack stores them. The application exports the same way — select assets in the browser and
 pick *Export selected...*, or *File → Export...* for the current one; the run shows up in the Jobs
 panel with progress and a cancel button, and the status bar names the report when it is done.

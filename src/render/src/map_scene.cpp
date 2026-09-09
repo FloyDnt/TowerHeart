@@ -376,42 +376,10 @@ Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templa
         return Error("map " + map.mapId + " names no environment preset");
     }
 
-    // The packs worth searching. The pack of the high bits of an id is only
-    // the first guess: pack ids collide across the installation (packFiles
-    // keeps one file per id), and a few presets live as copies in a pack of
-    // another id. The game loads the packs of the resource table of the map
-    // and resolves ids among them, so those files follow - matched by name,
-    // because the table stores ".rpk" names for what ships as ".prp".
-    std::vector<std::filesystem::path> shared;
-    const auto pushTo = [](std::vector<std::filesystem::path>& list, const std::filesystem::path& file) {
-        if (std::find(list.begin(), list.end(), file) == list.end()) {
-            list.push_back(file);
-        }
-    };
-    const auto lowerStem = [](const std::filesystem::path& file) {
-        std::string stem = file.stem().string();
-        std::transform(stem.begin(), stem.end(), stem.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return stem;
-    };
-    for (const map::ResourceRef& resource : map.resources) {
-        const std::string want = lowerStem(std::filesystem::path(resource.file));
-        for (const std::filesystem::path& file : templates.files()) {
-            if (lowerStem(file) == want) {
-                pushTo(shared, file);
-            }
-        }
-    }
-
-    // a preset by id: the pack the id names first, the shared packs after it
+    // a preset by id: the pack the id names first, then the packs of the
+    // resource table of the map (map::packsForGlobalId)
     const auto resolve = [&](u32 id) -> Result<map::EnvironmentPreset> {
-        std::vector<std::filesystem::path> candidates;
-        if (const auto file = templates.packFiles().find(id >> 22); file != templates.packFiles().end()) {
-            pushTo(candidates, file->second);
-        }
-        for (const std::filesystem::path& file : shared) {
-            pushTo(candidates, file);
-        }
+        const std::vector<std::filesystem::path> candidates = map::packsForGlobalId(map, templates, id);
         Error miss("no pack of the installation carries the environment id " + std::to_string(id));
         for (const std::filesystem::path& file : candidates) {
             Result<std::shared_ptr<const container::Pack>> pack = packs.open(file);
@@ -430,9 +398,10 @@ Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templa
 
     // the variants of the map, unique by preset id: the start preset, the
     // editor selection, then whatever the influencer zones of the map switch
-    // to. The influencer templates are read from the shared packs directly
-    // rather than through the template index: cut-down copies of a template
-    // store no preset id, and the index would hand back whichever copy won.
+    // to. The influencer templates are read from the resource table packs
+    // directly rather than through the template index: cut-down copies of a
+    // template store no preset id, and the index would hand back whichever
+    // copy won.
     std::vector<std::pair<u32, EnvironmentSource>> wanted;
     const auto want = [&wanted](u32 id, EnvironmentSource source) {
         if (id == 0) {
@@ -448,7 +417,7 @@ Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templa
     want(startId, EnvironmentSource::Start);
     want(map.environmentId, EnvironmentSource::Editor);
     std::map<u32, u32> influencers; // template id -> preset id
-    for (const std::filesystem::path& file : shared) {
+    for (const std::filesystem::path& file : map::packsOfResourceTable(map, templates)) {
         Result<std::shared_ptr<const container::Pack>> pack = packs.open(file);
         if (!pack) {
             continue;

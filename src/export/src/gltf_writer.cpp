@@ -495,18 +495,22 @@ Bytes packGlb(const std::string& json, const Bytes& binary)
     return out;
 }
 
-/// The nodes of a document before they become JSON: the slots first, then
-/// the bones, the root last, so a slot and a bone are found by their own
-/// index and the root by the total.
+/// The nodes of a document before they become JSON: the slots that stand on
+/// their own first, then the bones, then the root, and the instances of a
+/// scene of several models behind it. A slot written as a primitive of a
+/// group takes no node of its own and answers -1.
 struct NodeTable
 {
-    size_t parts = 0;
+    std::vector<int> partNode; // one entry per part, -1 for a grouped one
+    size_t parts = 0;          // of those, the ones that became a node
     size_t bones = 0;
+    size_t instances = 0;
 
-    [[nodiscard]] int part(size_t index) const { return static_cast<int>(index); }
+    [[nodiscard]] int part(size_t index) const { return partNode[index]; }
     [[nodiscard]] int bone(size_t index) const { return static_cast<int>(parts + index); }
     [[nodiscard]] int root() const { return static_cast<int>(parts + bones); }
-    [[nodiscard]] size_t count() const { return parts + bones + 1; }
+    [[nodiscard]] int instance(size_t index) const { return static_cast<int>(parts + bones + 1 + index); }
+    [[nodiscard]] size_t count() const { return parts + bones + 1 + instances; }
 };
 
 /// Turns q onto the hemisphere of the previous key, so that an interpolating
@@ -652,9 +656,26 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
     const std::string stem = options.baseName.empty() ? file::toUtf8(outputPath.stem()) : options.baseName;
     const std::filesystem::path directory = outputPath.parent_path();
 
+    // which group holds which part; a part of a group is a primitive of the
+    // mesh of that group rather than a node of its own
+    std::vector<int> groupOf(scene.parts.size(), -1);
+    for (size_t g = 0; g < scene.groups.size(); ++g) {
+        for (const int part : scene.groups[g].parts) {
+            if (part >= 0 && static_cast<size_t>(part) < groupOf.size()) {
+                groupOf[static_cast<size_t>(part)] = static_cast<int>(g);
+            }
+        }
+    }
+
     NodeTable table;
-    table.parts = scene.parts.size();
+    table.partNode.resize(scene.parts.size(), -1);
+    for (size_t p = 0; p < scene.parts.size(); ++p) {
+        if (groupOf[p] < 0) {
+            table.partNode[p] = static_cast<int>(table.parts++);
+        }
+    }
     table.bones = scene.skeleton.bones.size();
+    table.instances = scene.instances.size();
     std::vector<json::Value> nodes(table.count());
     std::vector<json::Value> childrenOf(table.count());
     for (json::Value& children : childrenOf) {
@@ -702,16 +723,26 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
     Buffer buffer;
     json::Value meshes = json::Value::array();
     json::Value skins = json::Value::array();
+    std::vector<json::Value> groupPrimitives(scene.groups.size());
+    for (json::Value& primitives : groupPrimitives) {
+        primitives = json::Value::array();
+    }
     for (size_t p = 0; p < scene.parts.size(); ++p) {
         const GltfPart& part = scene.parts[p];
+        const int group = groupOf[p];
         json::Value node = json::Value::object();
         node.set("name", part.name);
-        const bool skinned = !part.joints.empty() && table.bones > 0;
-        const bool rigid = !skinned && part.bone >= 0 && static_cast<size_t>(part.bone) < table.bones;
-        if (part.bone >= 0 && !rigid && !skinned) {
+        if (group >= 0 && (!part.joints.empty() || part.bone >= 0)) {
+            output.warnings.push_back("the slot " + part.name +
+                                      " rides a skeleton and is placed by nodes as well, so it goes out without "
+                                      "either");
+        }
+        const bool skinned = group < 0 && !part.joints.empty() && table.bones > 0;
+        const bool rigid = group < 0 && !skinned && part.bone >= 0 && static_cast<size_t>(part.bone) < table.bones;
+        if (group < 0 && part.bone >= 0 && !rigid && !skinned) {
             output.warnings.push_back("the slot " + part.name + " names a bone the skeleton does not hold");
         }
-        if (!part.joints.empty() && !skinned) {
+        if (group < 0 && !part.joints.empty() && !skinned) {
             output.warnings.push_back("the slot " + part.name + " carries a palette but the scene no skeleton");
         }
 
@@ -811,18 +842,61 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
             if (part.material >= 0 && static_cast<size_t>(part.material) < scene.materials.size()) {
                 drawn.set("material", part.material);
             }
-            json::Value mesh = json::Value::object();
-            mesh.set("name", part.name);
-            mesh.set("primitives", json::Value(json::Value::Array{std::move(drawn)}));
-            meshes.push(std::move(mesh));
-            node.set("mesh", static_cast<int>(meshes.size()) - 1);
+            if (group >= 0) {
+                groupPrimitives[static_cast<size_t>(group)].push(std::move(drawn));
+            } else {
+                json::Value mesh = json::Value::object();
+                mesh.set("name", part.name);
+                mesh.set("primitives", json::Value(json::Value::Array{std::move(drawn)}));
+                meshes.push(std::move(mesh));
+                node.set("mesh", static_cast<int>(meshes.size()) - 1);
+            }
         } else {
             output.warnings.push_back("no geometry in the slot " + part.name);
+        }
+        if (group >= 0) {
+            continue;
         }
         nodes[static_cast<size_t>(table.part(p))] = std::move(node);
         // a rigid slot follows its bone by hanging under it; everything else
         // hangs under the root, a skin ignoring the transform of its own node
         hang(rigid ? table.bone(static_cast<size_t>(part.bone)) : table.root(), table.part(p));
+    }
+
+    // one mesh per group, the parts of the group its primitives, and one node
+    // per copy over it
+    std::vector<int> groupMesh(scene.groups.size(), -1);
+    for (size_t g = 0; g < scene.groups.size(); ++g) {
+        if (groupPrimitives[g].size() == 0) {
+            output.warnings.push_back("no geometry in the group " + scene.groups[g].name);
+            continue;
+        }
+        json::Value mesh = json::Value::object();
+        mesh.set("name", scene.groups[g].name);
+        mesh.set("primitives", std::move(groupPrimitives[g]));
+        meshes.push(std::move(mesh));
+        groupMesh[g] = static_cast<int>(meshes.size()) - 1;
+    }
+    for (size_t i = 0; i < scene.instances.size(); ++i) {
+        const GltfInstance& instance = scene.instances[i];
+        json::Value node = json::Value::object();
+        node.set("name", instance.name);
+        // the sixteen floats as stored: the row-major array of a row vector
+        // matrix is the column-major array of its transpose, which is the
+        // order a glTF node holds
+        json::Value::Array matrix;
+        matrix.reserve(16);
+        for (const f32 value : instance.transform.m) {
+            matrix.push_back(value);
+        }
+        node.set("matrix", json::Value(std::move(matrix)));
+        if (instance.group >= 0 && static_cast<size_t>(instance.group) < groupMesh.size() &&
+            groupMesh[static_cast<size_t>(instance.group)] >= 0) {
+            node.set("mesh", groupMesh[static_cast<size_t>(instance.group)]);
+        }
+        nodes[static_cast<size_t>(table.instance(i))] = std::move(node);
+        const bool hasParent = instance.parent >= 0 && static_cast<size_t>(instance.parent) < i;
+        hang(hasParent ? table.instance(static_cast<size_t>(instance.parent)) : table.root(), table.instance(i));
     }
 
     json::Value animations = json::Value::array();
@@ -864,7 +938,7 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
         // a picture file already there is left alone: what it holds follows
         // from the chunk that names it, so encoding it again would only cost
         // time, and a pack names the same picture over and over
-        if (!options.embedTextures && std::filesystem::exists(file)) {
+        if (!options.embedTextures && !texture.derived && std::filesystem::exists(file)) {
             entry.set("uri", percentEncode(fileName));
         } else {
             const Result<Bytes> png = encodeTexture(texture);

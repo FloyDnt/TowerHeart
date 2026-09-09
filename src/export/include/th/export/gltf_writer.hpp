@@ -18,6 +18,11 @@ struct GltfTexture
     std::string chunk; // record the picture came from, empty for a loose file
     std::string name;  // stem of the file written beside the document
     std::shared_ptr<const image::Image> image;
+    /// The picture was built for this document rather than read from a record
+    /// (the baked albedo of a map terrain), so a file of that name left by an
+    /// earlier run is written over: what it holds follows from the options of
+    /// the run, not from a chunk.
+    bool derived = false;
 };
 
 /// How the alpha of a material is meant to be read. The material records of
@@ -71,10 +76,39 @@ struct GltfPart
     int bone = -1;
 };
 
+/// Slots written once and placed by nodes: the parts listed here become the
+/// primitives of one glTF mesh, and a copy of the group is then a single node
+/// carrying that mesh. What a map scene needs - a model stands on it hundreds
+/// of times - and what keeps the node count down to one per copy.
+struct GltfGroup
+{
+    std::string name;
+    std::vector<int> parts; // indices into GltfScene::parts
+};
+
+/// One node of a scene beside the slots: a copy of a group, or, with `group`
+/// left at -1, an empty node that only marks a place. `parent` is an earlier
+/// entry of GltfScene::instances, -1 hanging the node under the root.
+struct GltfInstance
+{
+    std::string name;
+    /// The transform in the row-vector form of the project (translation in
+    /// the last row); the document holds its transpose, which is the same
+    /// sixteen floats.
+    Mat4 transform;
+    int group = -1;
+    int parent = -1;
+};
+
 /// Everything a glTF 2.0 document needs for one model: mesh slots with their
 /// materials and pictures, the skeleton the skins and the rigid slots refer
 /// to, and the clips that become animations. Tracks are matched to bones by
 /// name, the way the game does it; a track naming no bone is left out.
+///
+/// A scene of several models - a map - fills `groups` and `instances` as well:
+/// a part named by a group is written as a primitive of the mesh of that group
+/// instead of becoming a node of its own, and every instance is a node over
+/// it. Groups and skins are not mixed: an instanced part carries no palette.
 struct GltfScene
 {
     std::string name;
@@ -83,6 +117,8 @@ struct GltfScene
     std::vector<GltfTexture> textures;
     geometry::Skeleton skeleton;
     std::vector<geometry::Animation> animations;
+    std::vector<GltfGroup> groups;
+    std::vector<GltfInstance> instances;
 };
 
 struct GltfOptions

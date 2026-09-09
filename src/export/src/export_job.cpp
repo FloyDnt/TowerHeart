@@ -136,6 +136,8 @@ json::Value optionsToJson(const ExportOptions& options)
     out.set("audioFormat", options.audioFormat);
     out.set("videoFormat", options.videoFormat);
     out.set("scriptListing", options.scriptListing);
+    out.set("mapTerrainTexture", options.mapTerrainTexture);
+    out.set("mapEmptyNodes", options.mapEmptyNodes);
     return out;
 }
 
@@ -152,6 +154,8 @@ ExportOptions optionsFromJson(const json::Value& value)
     options.audioFormat = value.get("audioFormat").asString(options.audioFormat);
     options.videoFormat = value.get("videoFormat").asString(options.videoFormat);
     options.scriptListing = value.get("scriptListing").asBool(options.scriptListing);
+    options.mapTerrainTexture = static_cast<u32>(value.get("mapTerrainTexture").asInt(options.mapTerrainTexture));
+    options.mapEmptyNodes = value.get("mapEmptyNodes").asBool(options.mapEmptyNodes);
     return options;
 }
 
@@ -202,14 +206,14 @@ const char* plannedExporterTask(AssetKind kind)
     case AssetKind::Mesh:
     case AssetKind::Material: return "10.3";
     case AssetKind::Animation: return "10.4";
-    case AssetKind::Map: return "10.6";
     case AssetKind::Sound:
     case AssetKind::Voice:
     case AssetKind::Speech:
     case AssetKind::Video: return "10.7";
-    // the scene of a map is 10.6; its scripts go out already. Nothing is
-    // planned for a font, or for the file that names the language of an
-    // installation - the one `text` asset no exporter takes
+    // a map goes out whole since 10.6 - its scene and its scripts both, so it
+    // never reaches this table. Nothing is planned for a font, or for the file
+    // that names the language of an installation - the one `text` asset no
+    // exporter takes
     default: return nullptr;
     }
 }

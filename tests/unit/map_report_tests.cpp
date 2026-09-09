@@ -1,14 +1,14 @@
-// Pure functions of thcli's map command (7.9): resolving a placed entity's
-// template name, model chunk, family and scale, and turning a map into a CSV
-// or JSON report. The command line tool itself is a thin wrapper over these,
-// so they are compiled straight from src/cli/src the way job_registry.cpp and
-// material_view.cpp are tested from src/app/src.
+// The entity report of a map (7.9): resolving a placed entity's template
+// name, model chunk, family and scale, and turning a map into a CSV or JSON
+// report. The map command of the command line tool and the map exporter (10.6)
+// are both thin wrappers over these, which is why they live in th_export.
 
 #include "geometry_builders.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
+#include <th/export/map_report.hpp>
 #include <th/map/map.hpp>
 #include <th/map/template_index.hpp>
 
@@ -18,7 +18,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
 #include <filesystem>
-#include <map_report.hpp>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -197,17 +196,17 @@ map::Map smallMap()
 
     map::Entity post = makeEntity(2, 200, 80, Vec3{30.0f, 2.0f, 40.0f});
 
-    map::Entity spawner = makeEntity(3, cli::kNoTemplateId, 64, Vec3{50.0f, 3.0f, 60.0f});
+    map::Entity spawner = makeEntity(3, map::kNoTemplateId, 64, Vec3{50.0f, 3.0f, 60.0f});
     spawner.targetId = 2; // the guard post above
 
-    map::Entity strayTarget = makeEntity(4, cli::kNoTemplateId, 64, Vec3{0.0f, 0.0f, 0.0f});
+    map::Entity strayTarget = makeEntity(4, map::kNoTemplateId, 64, Vec3{0.0f, 0.0f, 0.0f});
     strayTarget.targetId = 999; // no entity of the map carries this id
 
-    map::Entity logic = makeEntity(5, cli::kNoTemplateId, 0, Vec3{}, false);
+    map::Entity logic = makeEntity(5, map::kNoTemplateId, 0, Vec3{}, false);
     logic.scriptName = "Player 1";
     logic.displayName = "b_thrower1"; // the name a script agent carries in field 60
 
-    map::Entity agentSpawner = makeEntity(6, cli::kNoTemplateId, 64, Vec3{5.0f, 0.0f, 5.0f});
+    map::Entity agentSpawner = makeEntity(6, map::kNoTemplateId, 64, Vec3{5.0f, 0.0f, 5.0f});
     agentSpawner.targetId = 5; // the script agent above
 
     base.entities = {pine, post, spawner, strayTarget, logic, agentSpawner};
@@ -239,13 +238,13 @@ std::vector<std::string> splitCsvLine(const std::string& line)
 
 TEST_CASE("familyName names every family the game uses", "[map][cli]")
 {
-    CHECK(cli::familyName(map::EntityFamily::Object) == "object");
-    CHECK(cli::familyName(map::EntityFamily::Structure) == "structure");
-    CHECK(cli::familyName(map::EntityFamily::DestructibleProp) == "prop");
-    CHECK(cli::familyName(map::EntityFamily::Item) == "item");
-    CHECK(cli::familyName(map::EntityFamily::Spawner) == "spawner");
-    CHECK(cli::familyName(map::EntityFamily::LightOrZone) == "light_zone");
-    CHECK(cli::familyName(map::EntityFamily::Logic) == "logic");
+    CHECK(exporter::familyName(map::EntityFamily::Object) == "object");
+    CHECK(exporter::familyName(map::EntityFamily::Structure) == "structure");
+    CHECK(exporter::familyName(map::EntityFamily::DestructibleProp) == "prop");
+    CHECK(exporter::familyName(map::EntityFamily::Item) == "item");
+    CHECK(exporter::familyName(map::EntityFamily::Spawner) == "spawner");
+    CHECK(exporter::familyName(map::EntityFamily::LightOrZone) == "light_zone");
+    CHECK(exporter::familyName(map::EntityFamily::Logic) == "logic");
 }
 
 TEST_CASE("resolvedScale rolls the seed over the template's range", "[map][cli]")
@@ -253,33 +252,33 @@ TEST_CASE("resolvedScale rolls the seed over the template's range", "[map][cli]"
     const map::TemplateIndex index = smallIndex();
     map::Entity entity;
 
-    CHECK(cli::resolvedScale(nullptr, entity) == 1.0f);
+    CHECK(exporter::resolvedScale(nullptr, entity) == 1.0f);
 
     const map::ObjectTemplate* post = index.find(200);
     REQUIRE(post != nullptr);
-    CHECK(cli::resolvedScale(post, entity) == 1.0f); // no range: min == max == 1
+    CHECK(exporter::resolvedScale(post, entity) == 1.0f); // no range: min == max == 1
 
     const map::ObjectTemplate* pine = index.find(100);
     REQUIRE(pine != nullptr);
-    CHECK(cli::resolvedScale(pine, entity) == 1.0f); // a range, but never rolled
+    CHECK(exporter::resolvedScale(pine, entity) == 1.0f); // a range, but never rolled
 
     entity.seedPresent = true;
     entity.seed = 128;
-    CHECK(cli::resolvedScale(pine, entity) == Approx(0.9f + (1.1f - 0.9f) * 128.0f / 255.0f));
+    CHECK(exporter::resolvedScale(pine, entity) == Approx(0.9f + (1.1f - 0.9f) * 128.0f / 255.0f));
     entity.seed = 0;
-    CHECK(cli::resolvedScale(pine, entity) == Approx(0.9f));
+    CHECK(exporter::resolvedScale(pine, entity) == Approx(0.9f));
     entity.seed = 255;
-    CHECK(cli::resolvedScale(pine, entity) == Approx(1.1f));
+    CHECK(exporter::resolvedScale(pine, entity) == Approx(1.1f));
 }
 
 TEST_CASE("yawDegrees reads the heading straight off the quaternion", "[map][cli]")
 {
-    CHECK(cli::yawDegrees(Quat{}) == Approx(0.0f).margin(0.001));
+    CHECK(exporter::yawDegrees(Quat{}) == Approx(0.0f).margin(0.001));
     // a 90 degree turn around Y carries local +Z onto world +X
     const f32 half = 0.70710678f;
-    CHECK(cli::yawDegrees(Quat{0.0f, half, 0.0f, half}) == Approx(90.0f));
+    CHECK(exporter::yawDegrees(Quat{0.0f, half, 0.0f, half}) == Approx(90.0f));
     // a zero quaternion (no rotation stored at all) is read as no turn
-    CHECK(cli::yawDegrees(Quat{0.0f, 0.0f, 0.0f, 0.0f}) == 0.0f);
+    CHECK(exporter::yawDegrees(Quat{0.0f, 0.0f, 0.0f, 0.0f}) == 0.0f);
 }
 
 TEST_CASE("computeMapTemplateCounts resolves entities against the template index", "[map][cli]")
@@ -287,7 +286,7 @@ TEST_CASE("computeMapTemplateCounts resolves entities against the template index
     const map::TemplateIndex index = smallIndex();
     const map::Map map = smallMap();
 
-    const cli::MapTemplateCounts counts = cli::computeMapTemplateCounts(map, index);
+    const exporter::MapTemplateCounts counts = exporter::computeMapTemplateCounts(map, index);
     CHECK(counts.entities == 6);
     CHECK(counts.resolved == 2); // pine and the guard post; the rest name no template
     CHECK(counts.families == 4); // object (70), structure (80), spawner (64), logic (0)
@@ -299,10 +298,10 @@ TEST_CASE("computeMapTemplateCounts resolves entities against the template index
 TEST_CASE("findMapEntity searches every group for an id", "[map][cli]")
 {
     const map::Map map = smallMap();
-    const map::Entity* post = cli::findMapEntity(map, 2);
+    const map::Entity* post = exporter::findMapEntity(map, 2);
     REQUIRE(post != nullptr);
     CHECK(post->templateId == 200);
-    CHECK(cli::findMapEntity(map, 999) == nullptr);
+    CHECK(exporter::findMapEntity(map, 999) == nullptr);
 }
 
 TEST_CASE("addResolvedEntityFields fills in the template name, model, family and scale", "[map][cli]")
@@ -311,7 +310,7 @@ TEST_CASE("addResolvedEntityFields fills in the template name, model, family and
     const map::Map map = smallMap();
 
     json::Value pineJson = json::Value::object();
-    cli::addResolvedEntityFields(pineJson, map.groups[0].entities[0], map, index);
+    exporter::addResolvedEntityFields(pineJson, map.groups[0].entities[0], map, index);
     CHECK(pineJson.get("templateName").asString() == "Pine");
     CHECK(pineJson.get("modelChunk").asString() == "[TEST]OBJ\\0");
     CHECK(pineJson.get("family").asString() == "object");
@@ -320,30 +319,30 @@ TEST_CASE("addResolvedEntityFields fills in the template name, model, family and
 
     // the spawner names no template of its own, but its target resolves
     json::Value spawnerJson = json::Value::object();
-    cli::addResolvedEntityFields(spawnerJson, map.groups[0].entities[2], map, index);
+    exporter::addResolvedEntityFields(spawnerJson, map.groups[0].entities[2], map, index);
     CHECK(spawnerJson.get("templateName").asString().empty());
     CHECK(spawnerJson.get("family").asString() == "spawner");
     CHECK(spawnerJson.get("targetName").asString() == "Guard Post");
 
     // a spawner whose target names no entity of the map gets no targetName
     json::Value strayJson = json::Value::object();
-    cli::addResolvedEntityFields(strayJson, map.groups[0].entities[3], map, index);
+    exporter::addResolvedEntityFields(strayJson, map.groups[0].entities[3], map, index);
     CHECK_FALSE(strayJson.has("targetName"));
 
     // most spawner targets are script agents named through field 60 rather
     // than a template, and that name wins over an (absent) template one
     json::Value agentJson = json::Value::object();
-    cli::addResolvedEntityFields(agentJson, map.groups[0].entities[5], map, index);
+    exporter::addResolvedEntityFields(agentJson, map.groups[0].entities[5], map, index);
     CHECK(agentJson.get("targetName").asString() == "b_thrower1");
 }
 
 TEST_CASE("csvField quotes only the values that need it", "[map][cli]")
 {
-    CHECK(cli::csvField("Pine") == "Pine");
-    CHECK(cli::csvField("") == "");
-    CHECK(cli::csvField("A, B") == "\"A, B\"");
-    CHECK(cli::csvField("say \"hi\"") == "\"say \"\"hi\"\"\"");
-    CHECK(cli::csvField("line one\nline two") == "\"line one\nline two\"");
+    CHECK(exporter::csvField("Pine") == "Pine");
+    CHECK(exporter::csvField("") == "");
+    CHECK(exporter::csvField("A, B") == "\"A, B\"");
+    CHECK(exporter::csvField("say \"hi\"") == "\"say \"\"hi\"\"\"");
+    CHECK(exporter::csvField("line one\nline two") == "\"line one\nline two\"");
 }
 
 TEST_CASE("buildEntityCsv lists every entity with its resolved fields", "[map][cli]")
@@ -351,7 +350,7 @@ TEST_CASE("buildEntityCsv lists every entity with its resolved fields", "[map][c
     const map::TemplateIndex index = smallIndex();
     const map::Map map = smallMap();
 
-    const std::string csv = cli::buildEntityCsv(map, index);
+    const std::string csv = exporter::buildEntityCsv(map, index);
     std::istringstream stream(csv);
     std::string header;
     std::getline(stream, header);
@@ -413,13 +412,13 @@ TEST_CASE("thcli map's CSV and JSON augmentation agree with the installation", "
     const Result<map::Map> map = map::loadMap(slaveCamp);
     REQUIRE(map);
 
-    const cli::MapTemplateCounts counts = cli::computeMapTemplateCounts(*map, *index);
+    const exporter::MapTemplateCounts counts = exporter::computeMapTemplateCounts(*map, *index);
     CHECK(counts.entities == map->entityCount());
     CHECK(counts.groups == map->groups.size());
     CHECK(counts.spawnGroups == map->spawnGroups.size());
     CHECK(counts.cameras == map->cameras.size());
 
-    const std::string csv = cli::buildEntityCsv(*map, *index);
+    const std::string csv = exporter::buildEntityCsv(*map, *index);
     const size_t lines = static_cast<size_t>(std::count(csv.begin(), csv.end(), '\n'));
     CHECK(lines == map->entityCount() + 1); // header plus one row per entity
 
@@ -435,7 +434,7 @@ TEST_CASE("thcli map's CSV and JSON augmentation agree with the installation", "
             REQUIRE(entity.templateId == 0x0f400033u);
             found = true;
             json::Value entityJson = json::Value::object();
-            cli::addResolvedEntityFields(entityJson, entity, *map, *index);
+            exporter::addResolvedEntityFields(entityJson, entity, *map, *index);
             CHECK(entityJson.get("family").asString() == "structure");
             CHECK(entityJson.get("modelChunk").asString() == "[STRUCTURE_PALISADE]OBJ\\24");
             CHECK(entity.position.x == Approx(250.0f));

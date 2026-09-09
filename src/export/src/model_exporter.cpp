@@ -337,8 +337,9 @@ bool clipSelectionFromName(std::string_view name, ClipSelection& out)
 }
 
 Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string& chunk, const ExportContext& context,
-                                 std::vector<std::string>& warnings, ClipSelection clips)
+                                 std::vector<std::string>& warnings, ClipSelection clips, SkinPose pose)
 {
+    const bool rest = pose == SkinPose::Rest;
     project::PackCache own;
     project::PackCache& packs = context.packs != nullptr ? *context.packs : own;
     std::unique_ptr<project::InstallationPacks> source;
@@ -354,7 +355,7 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
 
     GltfScene scene;
     scene.name = model->name.empty() ? model->chunk : model->name;
-    if (model->hasSkeleton()) {
+    if (model->hasSkeleton() && !rest) {
         scene.skeleton = *model->skeleton;
     }
     if (model->scale.x != 1.0f || model->scale.y != 1.0f || model->scale.z != 1.0f) {
@@ -385,7 +386,12 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
         }
         const geometry::Mesh& mesh = *slot.mesh;
         const bool palette = skeleton != nullptr && !mesh.skinIds.empty();
-        if (palette && !mesh.inverseBind.empty()) {
+        if (rest) {
+            // the palette applied once here: a skinned slot becomes game
+            // space geometry and a rigid one carries the matrix of its bone,
+            // which is what poseIntoGameSpace() does to either
+            part.mesh = poseIntoGameSpace(mesh, skeleton, worlds);
+        } else if (palette && !mesh.inverseBind.empty()) {
             // a skinned slot keeps the space of the record: the bind matrices
             // carry the change into game space, and the skin applies them
             part.mesh = stored(mesh);
@@ -456,7 +462,7 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
         scene.parts.push_back(std::move(part));
     }
 
-    if (clips != ClipSelection::None) {
+    if (clips != ClipSelection::None && !rest) {
         if (skeleton == nullptr) {
             if (!model->animations.empty()) {
                 warnings.push_back("the record names " + std::to_string(model->animations.size()) +

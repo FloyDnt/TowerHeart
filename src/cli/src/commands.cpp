@@ -1,7 +1,5 @@
 #include "commands.hpp"
 
-#include "map_report.hpp"
-
 #include <th/audio/audio.hpp>
 #include <th/container/file_kind.hpp>
 #include <th/container/pack.hpp>
@@ -12,6 +10,7 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/export/export_job.hpp>
+#include <th/export/map_report.hpp>
 #include <th/export/text_exporter.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
@@ -73,14 +72,17 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 }
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
-constexpr const char* kBoolOptions[] = {
-    "verbose",   "quiet",  "json",           "help",    "list",         "flip",           "entities", "unknown",
-    "expansion", "source", "embed-textures", "dry-run", "no-overwrite", "script-listing", "text",     "text-only"};
+constexpr const char* kBoolOptions[] = {"verbose",        "quiet",          "json",         "help",           "list",
+                                        "flip",           "entities",       "unknown",      "expansion",      "source",
+                                        "embed-textures", "dry-run",        "no-overwrite", "script-listing", "text",
+                                        "text-only",      "map-empty-nodes"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
-    "log",    "offset",         "end",          "depth",      "children",     "kind",        "search", "cache", "all",
-    "root",   "face",           "mip",          "csv",        "frame",        "table",       "key",    "lang",  "out",
-    "layout", "texture-format", "model-format", "animations", "audio-format", "video-format"};
+    "log",          "offset",     "end",          "depth",        "children",
+    "kind",         "search",     "cache",        "all",          "root",
+    "face",         "mip",        "csv",          "frame",        "table",
+    "key",          "lang",       "out",          "layout",       "texture-format",
+    "model-format", "animations", "audio-format", "video-format", "map-terrain-texture"};
 
 /// Indexes the installation with a percent counter on stderr, the way both
 /// the `catalog` and the `export` commands want it. `cacheFolder` may be
@@ -228,6 +230,9 @@ Args parseArgs(int argc, char** argv)
         "audio-format", "export: sound format, wav | stored", cxxopts::value<std::string>())(
         "video-format", "export: video format, png-sequence | mp4",
         cxxopts::value<std::string>())("script-listing", "export: write a byte code listing beside every script")(
+        "map-terrain-texture", "export: side of the baked landscape picture of a map, 0 for none",
+        cxxopts::value<std::string>())("map-empty-nodes",
+                                       "export: a map keeps an empty node for an entity that draws nothing")(
         "text", "export: add the text of the installation - tables, quests, XML blocks")(
         "text-only", "export: the text of the installation and nothing else")(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
@@ -291,6 +296,8 @@ int runHelp(const Args&)
     line("               [--audio-format wav|stored]      sounds: decoded 16 bit PCM, or the payload as stored");
     line("               [--video-format png-sequence|mp4] video: numbered pictures and a wave file, or one MP4");
     line("               [--script-listing]               scripts: a byte code listing beside every source");
+    line("               [--map-terrain-texture N]        maps: side of the baked landscape picture, 0 for none");
+    line("               [--map-empty-nodes]              maps: a node for every entity that draws nothing");
     line("               [--text] [--text-only]           the text of the installation (string tables as CSV and");
     line("                                                JSON, quests.json, the XML blocks) beside the assets");
     line("                                                the filters name, or on its own");
@@ -578,7 +585,7 @@ int runMap(const Args& args)
 
     if (args.has("csv")) {
         const std::filesystem::path out = file::fromUtf8(args.get("csv"));
-        if (const Status status = file::writeText(out, cli::buildEntityCsv(m, *templates)); !status) {
+        if (const Status status = file::writeText(out, exporter::buildEntityCsv(m, *templates)); !status) {
             return fail(status.error().message);
         }
         if (!args.has("json")) {
@@ -624,7 +631,7 @@ int runMap(const Args& args)
                     entity.set("link", e.linkId);
                     entity.set("script", e.scriptName);
                     if (templates) {
-                        cli::addResolvedEntityFields(entity, e, m, *templates);
+                        exporter::addResolvedEntityFields(entity, e, m, *templates);
                     }
                     entities.push(std::move(entity));
                 }
@@ -642,7 +649,7 @@ int runMap(const Args& args)
         }
         json::Value counts;
         if (templates) {
-            const cli::MapTemplateCounts c = cli::computeMapTemplateCounts(m, *templates);
+            const exporter::MapTemplateCounts c = exporter::computeMapTemplateCounts(m, *templates);
             counts = json::Value::object();
             counts.set("entities", c.entities);
             counts.set("resolved", c.resolved);
@@ -721,7 +728,7 @@ int runMap(const Args& args)
         line("  kind {}: {}", static_cast<int>(family), count);
     }
     if (templates) {
-        const cli::MapTemplateCounts c = cli::computeMapTemplateCounts(m, *templates);
+        const exporter::MapTemplateCounts c = exporter::computeMapTemplateCounts(m, *templates);
         line("summary    : entities: {}, resolved: {}, families: {}, groups: {}, spawn groups: {}, cameras: {}",
              c.entities, c.resolved, c.families, c.groups, c.spawnGroups, c.cameras);
     }
@@ -830,6 +837,7 @@ int runExport(const Args& args)
                     "[--texture-format png|tga|dds] [--mip N] [--flip] "
                     "[--model-format gltf|glb] [--embed-textures] [--animations own|all|none] "
                     "[--audio-format wav|stored] [--video-format png-sequence|mp4] "
+                    "[--map-terrain-texture N] [--map-empty-nodes] "
                     "[--script-listing] [--text|--text-only] [--json]");
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
@@ -865,6 +873,9 @@ int runExport(const Args& args)
     request.options.videoFormat = args.get("video-format", request.options.videoFormat);
     request.options.overwrite = !args.has("no-overwrite");
     request.options.scriptListing = args.has("script-listing");
+    request.options.mapTerrainTexture =
+        static_cast<u32>(args.getInt("map-terrain-texture", static_cast<long long>(request.options.mapTerrainTexture)));
+    request.options.mapEmptyNodes = args.has("map-empty-nodes");
     request.layout = exporter::exportLayoutFromName(args.get("layout"));
 
     project::PackCache packs;

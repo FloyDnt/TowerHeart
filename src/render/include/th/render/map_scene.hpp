@@ -30,12 +30,10 @@ inline constexpr u32 kTerrainTiles = 4;
 /// fetch away from free.
 inline constexpr u32 kTerrainRampSteps = 64;
 
-/// World units one atlas tile repeat covers on the ground. The file stores no
-/// scale; this one was picked against screenshots of the game.
-inline constexpr f32 kTerrainTileSpan = 4.0f;
-
-/// World units one side texture repeat covers on a cliff face.
-inline constexpr f32 kTerrainSideSpan = 8.0f;
+// The two paint scales of the terrain, kept with the texture set they belong
+// to so that the shader and the CPU bake of the exporter cannot drift apart.
+using map::kTerrainSideSpan;
+using map::kTerrainTileSpan;
 
 /// The quad of an inferred basin is lifted one grid step - the smallest height
 /// the file can express - above the bed it was read from, so the two do not

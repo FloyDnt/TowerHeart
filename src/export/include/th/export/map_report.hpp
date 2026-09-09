@@ -1,37 +1,35 @@
 #pragma once
 
+// The entity report of a map: the CSV and the JSON fields the map command of
+// the command line tool prints and the map exporter writes beside its scene,
+// so that the two answer the same numbers.
+
 #include <th/core/json.hpp>
 #include <th/core/types.hpp>
 #include <th/map/map.hpp>
+#include <th/map/placement.hpp>
 #include <th/map/template_index.hpp>
 
 #include <string>
 
-namespace th::cli {
-
-/// Same sentinel as map::Entity::templateId "none"; named here so the CLI
-/// does not have to pull in th_render for render::kNoTemplateId.
-inline constexpr u32 kNoTemplateId = 0xFFFFFFFFu;
+namespace th::exporter {
 
 /// Lower case, singular name of an entity family, in the style
 /// asset_kind_name() uses for machine readable output.
 [[nodiscard]] std::string familyName(map::EntityFamily family);
 
-/// Scale a placed entity ends up at: the seed byte rolled over the template's
-/// range, or the plain size when the entity carries no seed or `tpl` is null.
-/// The same formula render::instanceScale uses (7.3), duplicated here so the
-/// command line tool stays free of th_render and its OpenGL dependency.
+/// Scale a placed entity ends up at: map::instanceScale, or one when `tpl` is
+/// null (an entity whose template no pack of the installation carries).
 [[nodiscard]] f32 resolvedScale(const map::ObjectTemplate* tpl, const map::Entity& entity);
 
 /// Heading in degrees of the entity's local +Z axis around world Y, read off
-/// the quaternion with the same column-vector convention
-/// render::instanceTransform builds it in (7.3): a cheap way to scan
-/// rotations in a spreadsheet, not a claim about which local axis the game
-/// treats as "forward".
+/// the quaternion with the same convention map::instanceMatrix builds it in
+/// (7.3): a cheap way to scan rotations in a spreadsheet, not a claim about
+/// which local axis the game treats as "forward".
 [[nodiscard]] f32 yawDegrees(const Quat& rotation);
 
-/// Counts thcli map prints once a template index resolves the entities of a
-/// map: entities carrying a template id that TemplateIndex actually finds,
+/// Counts the map command prints once a template index resolves the entities
+/// of a map: entities carrying a template id that TemplateIndex actually finds,
 /// alongside the layer counts of 7.7.
 struct MapTemplateCounts
 {
@@ -69,4 +67,4 @@ void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity,
 /// group, x, y, z, yaw, scale, script, modelChunk, targetId.
 [[nodiscard]] std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templates);
 
-} // namespace th::cli
+} // namespace th::exporter

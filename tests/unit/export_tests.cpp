@@ -175,8 +175,8 @@ TEST_CASE("the registry looks exporters up by asset kind", "[export]")
     const ExporterRegistry shipped = defaultExporters();
     REQUIRE(shipped.find("raw") != nullptr);
     CHECK(shipped.exportersFor(AssetKind::Model).size() == 1);
-    // the scripts of a map go out already; the scene of one is still to come
-    CHECK(shipped.exportersFor(AssetKind::Map).size() == 1);
+    // two exporters take a map: its scene, and the byte code of its scripts
+    CHECK(shipped.exportersFor(AssetKind::Map).size() == 2);
     // a font is the one kind of the installation nothing writes at all
     CHECK(shipped.exportersFor(AssetKind::Font).empty());
     // two exporters take a template - the record as it lies, and the byte

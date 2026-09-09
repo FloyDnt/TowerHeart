@@ -8,6 +8,7 @@
 #include <th/geometry/model.hpp>
 #include <th/image/image.hpp>
 #include <th/map/map.hpp>
+#include <th/map/placement.hpp>
 #include <th/map/template_index.hpp>
 #include <th/render/scene.hpp>
 
@@ -172,44 +173,17 @@ using MapObjectProgress = std::function<void(size_t done, size_t total)>;
 /// was hit rather than with one id for all of them.
 [[nodiscard]] Status uploadMapObjects(MapObjects& built, Scene& scene);
 
-/// Field 11 of an entity that names no template.
-inline constexpr u32 kNoTemplateId = 0xFFFFFFFFu;
+// Where an entity of a map stands and what it draws is arithmetic over the
+// records alone, so it lives in th_map, free of glm and of a context: the map
+// exporter reads the same placements without linking a renderer.
+using map::EntityPlacement;
+using map::instanceScale;
+using map::isEditorHelperModel;
+using map::kNoTemplateId;
+using map::placementOf;
 
-/// What one entity of a map becomes on screen.
-enum class EntityPlacement : u8
-{
-    Model,   // its template names a drawable record some pack of the installation holds
-    Marker,  // it names none, but it stands somewhere, so a marker can take its place
-    Skipped, // it has no place in the world at all
-};
-
-/// Sorts one entity into the three. `tpl` is the template its field 11 names,
-/// null when no pack carries that id, and `modelFound` says whether a pack
-/// holds the record the template names.
-///
-/// An entity without a position is skipped whatever else it carries: the logic
-/// records of a map (sides, squads, script agents) are of that kind, and there
-/// is nowhere to put a marker for them.
-[[nodiscard]] EntityPlacement placementOf(const map::Entity& entity, const map::ObjectTemplate* tpl, bool modelFound);
-
-/// Is `modelChunk` one of the stand-in models the map editor draws for
-/// entities that have no shape of their own? Two namespaces of the
-/// installation hold nothing else: MAPEDITOR (the point light, the trigger
-/// eye, the waypoint and minion signs, the fog and effect markers, the sound
-/// spheres) and WNBLOCKERS (the boxes that block minion navigation). The
-/// packs of the game name those records from templates of their own, so the
-/// pack a template was read from does not tell them apart - the record they
-/// draw does.
-[[nodiscard]] bool isEditorHelperModel(const std::string& modelChunk);
-
-/// Scale one entity is placed at: the range of its template sampled by its
-/// seed byte, `min + (max - min) * seed / 255`. An entity without a seed keeps
-/// the plain size of the model, clamped into the range of the template.
-[[nodiscard]] f32 instanceScale(const map::ObjectTemplate& tpl, const map::Entity& entity);
-
-/// Instance matrix of one entity: its position and rotation with `scale` on
-/// top, T * R * S. The quaternion of the file is the row-vector rotation the
-/// bone records also store, so it lands here as its column-vector transpose.
+/// Instance matrix of one entity: map::instanceMatrix in the column-vector
+/// form glm and the GPU read, which is its transpose.
 [[nodiscard]] glm::mat4 instanceTransform(const map::Entity& entity, f32 scale);
 
 } // namespace th::render

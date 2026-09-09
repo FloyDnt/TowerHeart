@@ -1,6 +1,8 @@
+#include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/export/exporter.hpp>
 #include <th/export/image_exporter.hpp>
+#include <th/export/map_exporter.hpp>
 #include <th/export/model_exporter.hpp>
 #include <th/export/raw_exporter.hpp>
 #include <th/export/script_exporter.hpp>
@@ -93,6 +95,36 @@ Result<std::shared_ptr<const project::AnimationIndex>> ExportContext::animationI
     return m_index->animations;
 }
 
+Result<std::shared_ptr<const map::TemplateIndex>> ExportContext::templateIndex() const
+{
+    if (templates) {
+        return templates;
+    }
+    if (catalog == nullptr) {
+        return Error("the templates of an installation need its catalog, and this export runs without one");
+    }
+    const std::lock_guard lock(m_index->mutex);
+    if (m_index->templatesFrom != catalog) {
+        std::vector<ContentFile> files;
+        for (const ContentFile& content : catalog->files()) {
+            if (content.kind == ContentKind::ResourcePack) {
+                files.push_back(content);
+            }
+        }
+        // a cold pass reads every pack of the installation, so the index is
+        // kept between runs the way the map command of the command line tool
+        // keeps its own, checked against the size and the time of every pack
+        const std::filesystem::path cacheFile = std::filesystem::temp_directory_path() / "th_export" / "templates.bin";
+        Result<map::TemplateIndex> built = map::TemplateIndex::buildCached(files, cacheFile);
+        if (!built) {
+            return built.error();
+        }
+        m_index->templates = std::make_shared<const map::TemplateIndex>(std::move(*built));
+        m_index->templatesFrom = catalog;
+    }
+    return m_index->templates;
+}
+
 Result<std::shared_ptr<const text::LocalizationIndex>> ExportContext::localizationIndex() const
 {
     if (gameRoot.empty()) {
@@ -159,6 +191,7 @@ ExporterRegistry defaultExporters()
     registry.add(std::make_unique<ModelExporter>());
     registry.add(std::make_unique<SoundExporter>());
     registry.add(std::make_unique<VideoExporter>());
+    registry.add(std::make_unique<MapExporter>());
     registry.add(std::make_unique<ScriptExporter>());
     registry.add(std::make_unique<TextExporter>());
     return registry;

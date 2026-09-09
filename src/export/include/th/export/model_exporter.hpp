@@ -15,6 +15,18 @@ enum class ClipSelection
     All  // those plus every shared clip the skeleton plays, matched by bone names
 };
 
+/// How a model that rides a skeleton reaches a document.
+enum class SkinPose
+{
+    /// The vertices as the records store them with a skin over the bone
+    /// palette, which is what a model document holds (10.4).
+    Skinned,
+    /// The palette applied once, so every slot is plain game space geometry
+    /// and the document needs neither skeleton nor clips. What a map places:
+    /// a character standing on a map stands in its rest pose.
+    Rest
+};
+
 /// Spelled the way ExportOptions::animations takes it: none | own | all.
 [[nodiscard]] const char* clipSelectionName(ClipSelection selection);
 /// Reads the spelling back; false and `out` untouched on anything else.
@@ -43,10 +55,13 @@ public:
 /// glTF document needs: slots with their palettes or their bone, static ones
 /// brought into game space, materials with their pictures loaded, the clips
 /// `clips` asks for, warnings for what the records leave open. `context`
-/// reaches the packs holding the records this one names. Shared with the
-/// tests, which check the scene before it ever reaches a file.
+/// reaches the packs holding the records this one names. With
+/// SkinPose::Rest every slot comes out in game space and the scene carries
+/// neither skeleton nor clips, whatever `clips` says. Shared with the tests,
+/// which check the scene before it ever reaches a file.
 [[nodiscard]] Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string& chunk,
                                                const ExportContext& context, std::vector<std::string>& warnings,
-                                               ClipSelection clips = ClipSelection::Own);
+                                               ClipSelection clips = ClipSelection::Own,
+                                               SkinPose pose = SkinPose::Skinned);
 
 } // namespace th::exporter

@@ -3,9 +3,6 @@
 #include <th/render/map_objects.hpp>
 #include <th/render/model_scene.hpp>
 
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
-
 #include <algorithm>
 #include <limits>
 #include <map>
@@ -17,10 +14,6 @@ namespace th::render {
 namespace {
 
 constexpr const char* kLog = "map";
-
-/// Namespaces whose drawable records exist for the map editor alone; a chunk
-/// of either is a stand-in, not a piece of the world.
-constexpr const char* kEditorNamespaces[] = {"[MAPEDITOR]", "[WNBLOCKERS]"};
 
 /// One pack kept open with the loader reading it. A model chunk is read
 /// through the loader of the pack that holds it, so the mesh and material
@@ -168,55 +161,19 @@ u64 MapObjects::triangleCount() const
     return count;
 }
 
-EntityPlacement placementOf(const map::Entity& entity, const map::ObjectTemplate* tpl, bool modelFound)
-{
-    if (!entity.hasTransform) {
-        return EntityPlacement::Skipped;
-    }
-    if (entity.templateId == kNoTemplateId || tpl == nullptr || tpl->modelChunk.empty() || !modelFound) {
-        return EntityPlacement::Marker;
-    }
-    return EntityPlacement::Model;
-}
-
-bool isEditorHelperModel(const std::string& modelChunk)
-{
-    for (const char* prefix : kEditorNamespaces) {
-        if (modelChunk.rfind(prefix, 0) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-f32 instanceScale(const map::ObjectTemplate& tpl, const map::Entity& entity)
-{
-    const f32 min = tpl.scaleMin;
-    const f32 max = tpl.scaleMax;
-    if (!(max > min)) {
-        return 1.0f;
-    }
-    if (!entity.seedPresent) {
-        // the ranges of the game sit around one and are a tenth of a unit
-        // wide, and the entities that carry no seed were never rolled, so the
-        // model stands at its stored size
-        return std::clamp(1.0f, min, max);
-    }
-    return min + (max - min) * static_cast<f32>(entity.seed) / 255.0f;
-}
-
 glm::mat4 instanceTransform(const map::Entity& entity, f32 scale)
 {
-    // the quaternions of the files are read the way the bone records are read:
-    // the rotation they describe is the row-vector one, whose transpose is the
-    // column-vector matrix glm builds from the same four numbers
-    glm::quat rotation(entity.rotation.w, entity.rotation.x, entity.rotation.y, entity.rotation.z);
-    const float length = glm::length(rotation);
-    rotation = length > 0.0f ? rotation / length : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    glm::mat4 matrix = glm::mat4_cast(rotation);
-    matrix[3] = glm::vec4(entity.position.x, entity.position.y, entity.position.z, 1.0f);
-    if (scale != 1.0f) {
-        matrix = glm::scale(matrix, glm::vec3(scale));
+    // The transpose of the row-vector matrix of the records, which is the
+    // column form glm and the instance buffer read. Transposing costs nothing
+    // here: the row-major array of a row-vector matrix is the column-major
+    // array of its transpose, so element (i, j) of the one is element (i, j)
+    // of the other - glm indexes [column][row], the stored form [row][column].
+    const Mat4 stored = map::instanceMatrix(entity, scale);
+    glm::mat4 matrix(1.0f);
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            matrix[i][j] = stored.at(i, j);
+        }
     }
     return matrix;
 }
@@ -261,26 +218,15 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
         if (const auto seen = known.find(chunk); seen != known.end()) {
             return seen->second;
         }
-        const std::vector<std::filesystem::path>& holders = templates.modelPacksOf(chunk);
-        if (holders.empty()) {
+        bool fromEnvironment = false;
+        const std::filesystem::path* holder =
+            map::modelPackFor(templates, built.environmentPack, chunk, &fromEnvironment);
+        if (holder == nullptr) {
             // no pack holds it: a different miss than a record that would not read
             known.emplace(chunk, -2);
             return -2;
         }
-        // the environment pack of the map wins over the first pack by sorted
-        // path: copies of one template point at their own pack's copy of the
-        // geometry, and the map loaded that pack for a reason
-        std::filesystem::path file = holders.front();
-        bool fromEnvironment = false;
-        if (!built.environmentPack.empty()) {
-            for (const std::filesystem::path& holder : holders) {
-                if (holder == built.environmentPack) {
-                    file = holder;
-                    fromEnvironment = true;
-                    break;
-                }
-            }
-        }
+        const std::filesystem::path file = *holder;
         PackReader* reader = readerFor(file);
         if (reader == nullptr) {
             known.emplace(chunk, -1);

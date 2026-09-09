@@ -4,6 +4,7 @@
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
+#include <th/map/template_index.hpp>
 #include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
@@ -39,6 +40,14 @@ struct ExportOptions
     /// Scripts: a byte code listing beside the source. A chunk the
     /// decompiler refuses goes out as a listing whatever this says.
     bool scriptListing = false;
+    /// Maps: side of the square picture the albedo of the landscape is baked
+    /// into. glTF holds no per cell atlas with side weights, so the paint of
+    /// the terrain is baked on the CPU instead; zero leaves the bake out and
+    /// the terrain material without a colour map.
+    u32 mapTerrainTexture = 4096;
+    /// Maps: an entity that stands somewhere but draws no model becomes an
+    /// empty node named after it, beside its row in the entity report.
+    bool mapEmptyNodes = false;
 };
 
 /// How the written files are spread over the output folder.
@@ -73,6 +82,9 @@ struct ExportContext
     std::filesystem::path gameRoot;
     project::PackCache* packs = nullptr; // shared with the caller; may be null
     const project::Catalog* catalog = nullptr;
+    /// The template index of the installation, when the caller already holds
+    /// one; templateIndex() then hands it over instead of building its own.
+    std::shared_ptr<const map::TemplateIndex> templates;
 
     /// Absolute path of the file an asset key names.
     [[nodiscard]] std::filesystem::path resolve(const AssetRef& asset) const;
@@ -93,6 +105,14 @@ struct ExportContext
     /// what an export of a model with every clip its skeleton plays needs.
     /// Fails without a catalog, or when the packs cannot be read.
     [[nodiscard]] Result<std::shared_ptr<const project::AnimationIndex>> animationIndex() const;
+
+    /// Every object template of the installation and which pack holds which
+    /// drawable record: what a map export resolves its entities through. The
+    /// one the caller shared, or else built out of the packs of the catalog on
+    /// first use and kept for the rest of the run, with a cache file beside
+    /// the other caches of the machine, because a cold pass reads every pack
+    /// of the installation.
+    [[nodiscard]] Result<std::shared_ptr<const map::TemplateIndex>> templateIndex() const;
 
     /// Every string table of the installation, read out of the packs and the
     /// Language files on first use and kept for the rest of the run. Listing
@@ -115,6 +135,8 @@ private:
         const project::Catalog* animationsFrom = nullptr;
         std::shared_ptr<const text::LocalizationIndex> strings;
         std::filesystem::path stringsFrom;
+        std::shared_ptr<const map::TemplateIndex> templates;
+        const project::Catalog* templatesFrom = nullptr;
         std::unique_ptr<project::PackCache> ownPacks; // when the caller shares none
     };
 
