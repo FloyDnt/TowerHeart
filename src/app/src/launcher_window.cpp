@@ -1,5 +1,7 @@
 #include "launcher_window.hpp"
 
+#include "icons.hpp"
+
 #include <th/core/content_root.hpp>
 #include <th/core/version.hpp>
 
@@ -45,14 +47,16 @@ LauncherWindow::LauncherWindow(QWidget* parent) : QWidget(parent)
     connect(m_recent, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem*) { openSelected(); });
     connect(m_recent, &QListWidget::currentRowChanged, this, [this](int row) { m_openButton->setEnabled(row >= 0); });
 
-    m_openButton = new QPushButton(QStringLiteral("Open"));
+    m_openButton = new QPushButton(actionIcon("open_project"), QStringLiteral("Open"));
+    m_openButton->setIconSize(smallIconSize(*this));
     m_openButton->setEnabled(false);
     connect(m_openButton, &QPushButton::clicked, this, &LauncherWindow::openSelected);
 
     auto* newButton = new QPushButton(QStringLiteral("New project..."));
     connect(newButton, &QPushButton::clicked, this, &LauncherWindow::createProject);
 
-    auto* browseButton = new QPushButton(QStringLiteral("Open project file..."));
+    auto* browseButton = new QPushButton(actionIcon("open_project"), QStringLiteral("Open project file..."));
+    browseButton->setIconSize(smallIconSize(*this));
     connect(browseButton, &QPushButton::clicked, this, &LauncherWindow::browseProject);
 
     m_hint =

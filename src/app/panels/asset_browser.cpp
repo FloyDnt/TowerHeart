@@ -2,6 +2,7 @@
 
 #include "src/app_context.hpp"
 #include "src/export_action.hpp"
+#include "src/icons.hpp"
 #include "src/thumbnail_provider.hpp"
 
 #include <th/core/strings.hpp>
@@ -96,6 +97,9 @@ QVariant AssetModel::data(const QModelIndex& index, int role) const
         // not rendered yet (or not renderable): the row waits for the answer
         m_pending[ref.toString()] = index.row();
         return m_context.thumbnails().placeholder();
+    }
+    if (role == Qt::DecorationRole && index.column() == 1) {
+        return iconForKind(e->kind);
     }
     if (role == Qt::ToolTipRole) {
         return QStringLiteral("%1\n%2 bytes at offset %3")

@@ -88,6 +88,8 @@ th_add_executable(th_app
         src/thumbnail_provider.cpp
         src/theme.hpp
         src/theme.cpp
+        src/icons.hpp
+        src/icons.cpp
         panels/asset_browser.hpp
         panels/asset_browser.cpp
         panels/content_tree.hpp

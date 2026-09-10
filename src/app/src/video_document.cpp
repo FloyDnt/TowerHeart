@@ -1,6 +1,7 @@
 #include "video_document.hpp"
 
 #include "app_context.hpp"
+#include "icons.hpp"
 #include "video_player.hpp"
 #include "video_view.hpp"
 
@@ -70,12 +71,18 @@ VideoDocument::VideoDocument(AppContext& context, QWidget* parent) : QWidget(par
 
     m_play = new QToolButton;
     m_play->setText(QStringLiteral("Play"));
+    m_play->setIcon(actionIcon("play"));
+    m_play->setIconSize(smallIconSize(*this));
     m_play->setToolTip(QStringLiteral("Play, or hold the picture"));
     m_stop = new QToolButton;
     m_stop->setText(QStringLiteral("Stop"));
+    m_stop->setIcon(actionIcon("stop"));
+    m_stop->setIconSize(smallIconSize(*this));
     m_stop->setToolTip(QStringLiteral("Stop and rewind"));
     m_step = new QToolButton;
     m_step->setText(QStringLiteral("Step"));
+    m_step->setIcon(actionIcon("step"));
+    m_step->setIconSize(smallIconSize(*this));
     m_step->setToolTip(QStringLiteral("One picture forward, the sound with it"));
 
     m_position = new QSlider(Qt::Horizontal);
@@ -168,6 +175,7 @@ VideoDocument::VideoDocument(AppContext& context, QWidget* parent) : QWidget(par
     connect(m_player, &VideoPlayer::positionChanged, this, &VideoDocument::refreshPosition);
     connect(m_player, &VideoPlayer::playingChanged, this, [this](bool playing) {
         m_play->setText(playing ? QStringLiteral("Pause") : QStringLiteral("Play"));
+        m_play->setIcon(playing ? actionIcon("pause") : actionIcon("play"));
         refreshEnabled();
     });
     connect(m_player, &VideoPlayer::busyChanged, this, [this](bool busy) {

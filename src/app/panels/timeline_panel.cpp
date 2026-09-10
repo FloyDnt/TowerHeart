@@ -1,6 +1,7 @@
 #include "timeline_panel.hpp"
 
 #include "src/app_context.hpp"
+#include "src/icons.hpp"
 
 #include <th/render/playback.hpp>
 
@@ -54,10 +55,14 @@ TimelinePanel::TimelinePanel(AppContext& context, QWidget* parent) : QWidget(par
     m_play = new QToolButton;
     m_play->setCheckable(true);
     m_play->setText(QStringLiteral("Play"));
+    m_play->setIcon(actionIcon("play"));
+    m_play->setIconSize(smallIconSize(*this));
     m_play->setToolTip(QStringLiteral("Play or pause the selected animation"));
     m_loop = new QToolButton;
     m_loop->setCheckable(true);
     m_loop->setText(QStringLiteral("Loop"));
+    m_loop->setIcon(actionIcon("loop"));
+    m_loop->setIconSize(smallIconSize(*this));
     m_loop->setToolTip(QStringLiteral("Start the clip over at its end"));
 
     m_speed = new QComboBox;
@@ -196,6 +201,7 @@ void TimelinePanel::onPlaybackChanged()
         const QSignalBlocker blocker(m_play);
         m_play->setChecked(player.playing());
         m_play->setText(player.playing() ? QStringLiteral("Pause") : QStringLiteral("Play"));
+        m_play->setIcon(player.playing() ? actionIcon("pause") : actionIcon("play"));
     }
     {
         const QSignalBlocker blocker(m_loop);

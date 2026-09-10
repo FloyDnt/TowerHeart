@@ -33,6 +33,7 @@ add_executable(th_tests
     unit/lua_decompile_tests.cpp
     unit/script_mentions_tests.cpp
     unit/xml_format_tests.cpp
+    unit/icons_tests.cpp
     unit/localization_tests.cpp
     unit/text_tests.cpp
     unit/golden_tests.cpp
@@ -92,6 +93,7 @@ else()
 endif()
 
 target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_compile_definitions(th_tests PRIVATE TH_APP_RESOURCES_DIR="${CMAKE_SOURCE_DIR}/src/app/resources")
 set_target_properties(th_tests PROPERTIES FOLDER "Tests")
 
 include(Catch)

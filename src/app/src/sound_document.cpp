@@ -1,6 +1,7 @@
 #include "sound_document.hpp"
 
 #include "app_context.hpp"
+#include "icons.hpp"
 #include "sound_player.hpp"
 #include "waveform_view.hpp"
 
@@ -68,9 +69,13 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
 
     m_play = new QToolButton;
     m_play->setText(QStringLiteral("Play"));
+    m_play->setIcon(actionIcon("play"));
+    m_play->setIconSize(smallIconSize(*this));
     m_play->setToolTip(QStringLiteral("Play, or hold the position"));
     m_stop = new QToolButton;
     m_stop->setText(QStringLiteral("Stop"));
+    m_stop->setIcon(actionIcon("stop"));
+    m_stop->setIconSize(smallIconSize(*this));
     m_stop->setToolTip(QStringLiteral("Stop and rewind"));
 
     m_position = new QSlider(Qt::Horizontal);
@@ -165,8 +170,10 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
     connect(m_waveform, &WaveformView::seekRequested, this,
             [this](quint64 frame) { m_player->seekFrame(static_cast<u64>(frame)); });
     connect(m_player, &SoundPlayer::positionChanged, this, &SoundDocument::refreshPosition);
-    connect(m_player, &SoundPlayer::playingChanged, this,
-            [this](bool playing) { m_play->setText(playing ? QStringLiteral("Pause") : QStringLiteral("Play")); });
+    connect(m_player, &SoundPlayer::playingChanged, this, [this](bool playing) {
+        m_play->setText(playing ? QStringLiteral("Pause") : QStringLiteral("Play"));
+        m_play->setIcon(playing ? actionIcon("pause") : actionIcon("play"));
+    });
     connect(m_player, &SoundPlayer::failed, this, &SoundDocument::message);
 
     clear();

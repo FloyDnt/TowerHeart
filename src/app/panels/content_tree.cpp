@@ -1,6 +1,7 @@
 #include "content_tree.hpp"
 
 #include "src/app_context.hpp"
+#include "src/icons.hpp"
 
 #include <QHeaderView>
 #include <QTreeWidget>
@@ -25,6 +26,7 @@ ContentTree::ContentTree(AppContext& context, QWidget* parent) : QWidget(parent)
     m_tree->setHeaderLabels({QStringLiteral("Content"), QStringLiteral("Items")});
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_tree->setUniformRowHeights(true);
+    m_tree->setIconSize(smallIconSize(*this));
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -52,6 +54,7 @@ void ContentTree::rebuild()
     auto* kinds = new QTreeWidgetItem(m_tree, {QStringLiteral("By kind"), QString()});
     for (const auto& [kind, count] : catalog->kindHistogram()) {
         auto* item = new QTreeWidgetItem(kinds, {QString::fromLatin1(assetKindName(kind)), QString::number(count)});
+        item->setIcon(0, iconForKind(kind));
         item->setData(0, kRoleKind, static_cast<int>(kind));
         item->setData(0, kRoleAnyKind, false);
     }
@@ -101,12 +104,14 @@ void ContentTree::rebuild()
             return;
         }
         auto* group = new QTreeWidgetItem(parent, {label, QString::number(entries.size())});
+        group->setIcon(0, iconForKind(kind));
         group->setData(0, kRoleKind, static_cast<int>(kind));
         group->setData(0, kRoleAnyKind, false);
         group->setData(0, kRoleExpansion,
                        static_cast<int>(expansionOnly ? ExpansionFilter::Expansion : ExpansionFilter::BaseGame));
         for (const project::AssetEntry* e : entries) {
             auto* item = new QTreeWidgetItem(group, {QString::fromStdString(e->name), QString()});
+            item->setIcon(0, iconForKind(kind));
             item->setData(0, kRoleFile, QString::fromStdWString(e->file.wstring()));
             item->setData(0, kRoleKind, static_cast<int>(kind));
             item->setData(0, kRoleAnyKind, false);

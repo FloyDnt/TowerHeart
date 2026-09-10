@@ -2,6 +2,7 @@
 
 #include "app_context.hpp"
 #include "export_action.hpp"
+#include "icons.hpp"
 #include "layout_state.hpp"
 #include "localization_document.hpp"
 #include "panels/asset_browser.hpp"
@@ -552,7 +553,7 @@ void MainWindow::applyPendingCameraView()
 void MainWindow::buildMenus()
 {
     QMenu* file = menuBar()->addMenu(QStringLiteral("&File"));
-    QAction* exportSelected = file->addAction(QStringLiteral("&Export..."));
+    QAction* exportSelected = file->addAction(actionIcon("export"), QStringLiteral("&Export..."));
     exportSelected->setEnabled(false);
     connect(exportSelected, &QAction::triggered, this, [this]() {
         const project::Catalog* catalog = m_context.catalog();
@@ -571,7 +572,7 @@ void MainWindow::buildMenus()
     // the text of the installation is no asset of the catalog and nothing in
     // the browser selects it, so it has an entry of its own; it asks for the
     // folder and nothing else - there is one way to write a table
-    QAction* exportText = file->addAction(QStringLiteral("Export &text..."));
+    QAction* exportText = file->addAction(actionIcon("export_text"), QStringLiteral("Export &text..."));
     exportText->setEnabled(false);
     connect(exportText, &QAction::triggered, this, [this]() {
         const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Export the text to folder"));
@@ -597,7 +598,7 @@ void MainWindow::buildMenus()
     connect(settings, &QAction::triggered, this, &MainWindow::openProjectSettings);
 
     QMenu* view = menuBar()->addMenu(QStringLiteral("&View"));
-    QAction* frame = view->addAction(QStringLiteral("&Frame scene"));
+    QAction* frame = view->addAction(actionIcon("frame_scene"), QStringLiteral("&Frame scene"));
     frame->setShortcut(QKeySequence(Qt::Key_F));
     // scoped to the viewport (and not the window at large), like the preset
     // shortcuts below: a digit or an F typed into a search box or a timeline
@@ -662,7 +663,7 @@ void MainWindow::buildMenus()
     m_bounds->setToolTip(QStringLiteral("The oriented box the model record carries"));
     connect(m_bounds, &QAction::toggled, this, [this](bool on) { m_viewport->setBoundsOverlay(on); });
 
-    QAction* grid = view->addAction(QStringLiteral("Show &grid"));
+    QAction* grid = view->addAction(actionIcon("show_grid"), QStringLiteral("Show &grid"));
     grid->setCheckable(true);
     grid->setChecked(true);
     grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
@@ -758,7 +759,7 @@ void MainWindow::buildMenus()
     connect(quests, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("quests")); });
 
     QMenu* window = menuBar()->addMenu(QStringLiteral("&Window"));
-    QAction* reset = window->addAction(QStringLiteral("&Reset layout"));
+    QAction* reset = window->addAction(actionIcon("reset_layout"), QStringLiteral("&Reset layout"));
     connect(reset, &QAction::triggered, this, &MainWindow::resetLayout);
     window->addSeparator();
     // dock toggles are appended in buildDocks()
