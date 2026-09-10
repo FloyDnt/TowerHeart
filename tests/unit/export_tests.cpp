@@ -8,6 +8,7 @@
 #include <th/core/strings.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/raw_exporter.hpp>
+#include <th/map/template_index.hpp>
 #include <th/project/catalog.hpp>
 
 #include <algorithm>
@@ -595,6 +596,27 @@ TEST_CASE("an export without an output folder refuses instead of guessing", "[ex
     request.assets.push_back(makeAsset(AssetKind::Model, "Resources/Beetle.prp", "[1]0"));
     const Result<ExportReport> report = exportAssets(request, registry, context);
     CHECK_FALSE(report);
+}
+
+TEST_CASE("a context given a template index hands it back instead of building one of its own", "[export]")
+{
+    // no packs and no catalog: a cold build would need both (templateIndex()
+    // without a shared index errors out on a null catalog), so getting the
+    // very index back proves nothing was built from scratch for it
+    const Result<map::TemplateIndex> empty = map::TemplateIndex::build({});
+    REQUIRE(empty);
+    const auto shared = std::make_shared<const map::TemplateIndex>(std::move(*empty));
+
+    ExportContext context;
+    context.templates = shared;
+    const Result<std::shared_ptr<const map::TemplateIndex>> got = context.templateIndex();
+    REQUIRE(got);
+    CHECK(got->get() == shared.get());
+
+    // asked twice, still the same object - no per-call rebuild either
+    const Result<std::shared_ptr<const map::TemplateIndex>> second = context.templateIndex();
+    REQUIRE(second);
+    CHECK(second->get() == shared.get());
 }
 
 TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[export][game]")

@@ -465,7 +465,7 @@ TEST_CASE("the statue and the beetle come out as OBJ documents a reader takes", 
     std::filesystem::remove_all(out);
 }
 
-TEST_CASE("a hundred models out of the installation match their glTF export", "[model][export][game]")
+TEST_CASE("thirty models out of the installation match their glTF export", "[model][export][game]")
 {
     const std::filesystem::path root = gameRoot();
     if (root.empty()) {
@@ -476,6 +476,12 @@ TEST_CASE("a hundred models out of the installation match their glTF export", "[
     const std::vector<AssetRef> all = modelsOf(*catalog);
     REQUIRE(all.size() == 7741);
 
+    // 30 rather than the 100 of 10.5: the full hundred, doubled by writing
+    // both OBJ and glTF for each, cost close to a hundred seconds of the plain
+    // run on their own (10.10, journal); a third of them still spreads over as
+    // many packs and still catches a name with a space in it (the statue) and
+    // a skeleton OBJ cannot skin (the beetle)
+    constexpr size_t kSampleSize = 30;
     std::map<std::string, std::vector<AssetRef>> byPack;
     for (const AssetRef& asset : all) {
         byPack[file::toUtf8(asset.file)].push_back(asset);
@@ -487,10 +493,10 @@ TEST_CASE("a hundred models out of the installation match their glTF export", "[
         }
     }
     REQUIRE(assets.size() == 2);
-    for (size_t round = 0; assets.size() < 100; ++round) {
+    for (size_t round = 0; assets.size() < kSampleSize; ++round) {
         bool any = false;
         for (const auto& [pack, entries] : byPack) {
-            if (round >= entries.size() || assets.size() >= 100) {
+            if (round >= entries.size() || assets.size() >= kSampleSize) {
                 continue;
             }
             any = true;
@@ -502,7 +508,7 @@ TEST_CASE("a hundred models out of the installation match their glTF export", "[
             break;
         }
     }
-    REQUIRE(assets.size() == 100);
+    REQUIRE(assets.size() == kSampleSize);
 
     const std::filesystem::path outObj = makeOutputDir("th_obj_export_sample");
     const std::filesystem::path outGltf = makeOutputDir("th_obj_export_sample_gltf");
@@ -514,10 +520,10 @@ TEST_CASE("a hundred models out of the installation match their glTF export", "[
     const ExporterRegistry registry = modelOnly();
     const Result<ExportReport> objReport = exportAssets(makeRequest(assets, outObj, "obj"), registry, context);
     REQUIRE(objReport);
-    CHECK(objReport->totals.ok == 100);
+    CHECK(objReport->totals.ok == kSampleSize);
     const Result<ExportReport> gltfReport = exportAssets(makeRequest(assets, outGltf, "gltf"), registry, context);
     REQUIRE(gltfReport);
-    CHECK(gltfReport->totals.ok == 100);
+    CHECK(gltfReport->totals.ok == kSampleSize);
 
     std::map<std::string, const ExportEntry*> gltfByAsset;
     for (const ExportEntry& entry : gltfReport->entries) {
@@ -559,7 +565,7 @@ TEST_CASE("a hundred models out of the installation match their glTF export", "[
         CHECK(objDoc.triangleCount() == gltfDoc.triangleCount());
         ++checked;
     }
-    CHECK(checked == 100);
+    CHECK(checked == kSampleSize);
     std::filesystem::remove_all(outObj);
     std::filesystem::remove_all(outGltf);
 }

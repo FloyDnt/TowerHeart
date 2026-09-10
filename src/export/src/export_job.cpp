@@ -138,6 +138,7 @@ json::Value optionsToJson(const ExportOptions& options)
     out.set("scriptListing", options.scriptListing);
     out.set("mapTerrainTexture", options.mapTerrainTexture);
     out.set("mapEmptyNodes", options.mapEmptyNodes);
+    out.set("preset", options.preset);
     return out;
 }
 
@@ -156,6 +157,7 @@ ExportOptions optionsFromJson(const json::Value& value)
     options.scriptListing = value.get("scriptListing").asBool(options.scriptListing);
     options.mapTerrainTexture = static_cast<u32>(value.get("mapTerrainTexture").asInt(options.mapTerrainTexture));
     options.mapEmptyNodes = value.get("mapEmptyNodes").asBool(options.mapEmptyNodes);
+    options.preset = value.get("preset").asString(options.preset);
     return options;
 }
 

@@ -44,6 +44,7 @@ add_executable(th_tests
     unit/material_view_tests.cpp
     unit/dialogue_tests.cpp
     unit/export_tests.cpp
+    unit/export_preset_tests.cpp
     unit/image_export_tests.cpp
     unit/audio_export_tests.cpp
     unit/video_export_tests.cpp

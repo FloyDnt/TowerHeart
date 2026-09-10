@@ -3,6 +3,7 @@ th_add_library(th_export
     HEADERS
         include/th/export/exporter.hpp
         include/th/export/export_job.hpp
+        include/th/export/export_preset.hpp
         include/th/export/raw_exporter.hpp
         include/th/export/image_exporter.hpp
         include/th/export/map_exporter.hpp
@@ -18,6 +19,7 @@ th_add_library(th_export
     SOURCES
         src/exporter.cpp
         src/export_job.cpp
+        src/export_preset.cpp
         src/raw_exporter.cpp
         src/image_exporter.cpp
         src/map_exporter.cpp

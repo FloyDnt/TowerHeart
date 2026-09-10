@@ -10,6 +10,7 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/export/export_job.hpp>
+#include <th/export/export_preset.hpp>
 #include <th/export/map_report.hpp>
 #include <th/export/text_exporter.hpp>
 #include <th/geometry/loader.hpp>
@@ -82,7 +83,8 @@ constexpr const char* kValueOptions[] = {
     "kind",         "search",     "cache",        "all",          "root",
     "face",         "mip",        "csv",          "frame",        "table",
     "key",          "lang",       "out",          "layout",       "texture-format",
-    "model-format", "animations", "audio-format", "video-format", "map-terrain-texture"};
+    "model-format", "animations", "audio-format", "video-format", "map-terrain-texture",
+    "preset"};
 
 /// Indexes the installation with a percent counter on stderr, the way both
 /// the `catalog` and the `export` commands want it. `cacheFolder` may be
@@ -219,7 +221,9 @@ Args parseArgs(int argc, char** argv)
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
         "out", "export: output folder", cxxopts::value<std::string>())(
-        "layout", "export: mirror the installation or flatten it, mirror | flat", cxxopts::value<std::string>())(
+        "preset", "export: named preset applied before the flags below, Blender | Unity | Godot | Archive | Custom",
+        cxxopts::value<std::string>())("layout", "export: mirror the installation or flatten it, mirror | flat",
+                                       cxxopts::value<std::string>())(
         "no-overwrite", "export: keep a file already at the target path instead of replacing it")(
         "dry-run", "export: print the plan and its collisions, write nothing")(
         "texture-format", "export: picture format, png | tga | dds",
@@ -289,6 +293,8 @@ int runHelp(const Args&)
     line("               [--expansion] [--layout mirror|flat] folders of the mirrored one, --cache reuses the index");
     line("               [--no-overwrite] [--dry-run]     dry-run prints the plan and its collisions, writes nothing");
     line("               [--cache dir] [--json]");
+    line("               [--preset Blender|Unity|Godot|Archive|Custom] applied before the flags below, which override");
+    line("                                                its fields; report.json carries the name it ran under");
     line("               [--texture-format png|tga|dds]   pictures: format, mip level, first row at the bottom");
     line("               [--mip N] [--flip]");
     line("               [--model-format gltf|glb|obj]     models: one document beside its pictures, or one file;");
@@ -834,6 +840,7 @@ int runExport(const Args& args)
 {
     if (args.positional.empty() || args.get("out").empty()) {
         return fail("usage: thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
+                    "[--preset Blender|Unity|Godot|Archive|Custom] "
                     "[--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] "
                     "[--texture-format png|tga|dds] [--mip N] [--flip] "
                     "[--model-format gltf|glb|obj] [--embed-textures] [--animations own|all|none] "
@@ -864,19 +871,40 @@ int runExport(const Args& args)
         }
     }
     request.options.outputDir = file::fromUtf8(args.get("out"));
+    // a preset runs before the flags below, so that a flag on the command
+    // line overrides the one field it names and leaves the rest of the
+    // preset standing
+    if (args.has("preset")) {
+        const Result<exporter::ExportOptions> withPreset = exporter::applyPreset(args.get("preset"), request.options);
+        if (!withPreset) {
+            return fail(withPreset.error().message);
+        }
+        request.options = *withPreset;
+    }
     request.options.textureFormat = args.get("texture-format", request.options.textureFormat);
-    request.options.textureMip = static_cast<u32>(args.getInt("mip", 0));
-    request.options.flipTextures = args.has("flip");
+    request.options.textureMip =
+        static_cast<u32>(args.getInt("mip", static_cast<long long>(request.options.textureMip)));
+    if (args.has("flip")) {
+        request.options.flipTextures = true;
+    }
     request.options.modelFormat = args.get("model-format", request.options.modelFormat);
-    request.options.embedTextures = args.has("embed-textures");
+    if (args.has("embed-textures")) {
+        request.options.embedTextures = true;
+    }
     request.options.animations = args.get("animations", request.options.animations);
     request.options.audioFormat = args.get("audio-format", request.options.audioFormat);
     request.options.videoFormat = args.get("video-format", request.options.videoFormat);
-    request.options.overwrite = !args.has("no-overwrite");
-    request.options.scriptListing = args.has("script-listing");
+    if (args.has("no-overwrite")) {
+        request.options.overwrite = false;
+    }
+    if (args.has("script-listing")) {
+        request.options.scriptListing = true;
+    }
     request.options.mapTerrainTexture =
         static_cast<u32>(args.getInt("map-terrain-texture", static_cast<long long>(request.options.mapTerrainTexture)));
-    request.options.mapEmptyNodes = args.has("map-empty-nodes");
+    if (args.has("map-empty-nodes")) {
+        request.options.mapEmptyNodes = true;
+    }
     request.layout = exporter::exportLayoutFromName(args.get("layout"));
 
     project::PackCache packs;

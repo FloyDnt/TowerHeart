@@ -1679,10 +1679,10 @@ void AppContext::adoptTexture(quint64 id)
     emit textureOpened(QString::fromStdString(m_textureRef->name));
 }
 
-void AppContext::exportAssets(std::vector<AssetRef> assets, const std::filesystem::path& outputDir,
-                              exporter::ExportLayout layout, bool overwrite, bool installationText)
+void AppContext::exportAssets(std::vector<AssetRef> assets, exporter::ExportOptions options,
+                              exporter::ExportLayout layout, bool installationText)
 {
-    if ((assets.empty() && !installationText) || outputDir.empty() || !m_project) {
+    if ((assets.empty() && !installationText) || options.outputDir.empty() || !m_project) {
         return;
     }
     cancelJob(m_exportJob);
@@ -1690,21 +1690,36 @@ void AppContext::exportAssets(std::vector<AssetRef> assets, const std::filesyste
     m_exportSlot = slot;
     exporter::ExportRequest request;
     request.assets = std::move(assets);
-    request.options.outputDir = outputDir;
-    request.options.overwrite = overwrite;
+    request.options = std::move(options);
     request.layout = layout;
     const auto count = static_cast<qulonglong>(request.assets.size());
     const std::shared_ptr<const project::Catalog> catalog = m_catalog;
     const std::filesystem::path gameRoot = m_project->gameRoot;
+    const std::filesystem::path cacheFile = m_project->cacheDir / kTemplateIndexCacheName;
+    const bool needsTemplates = std::any_of(request.assets.begin(), request.assets.end(),
+                                            [](const AssetRef& asset) { return asset.kind == AssetKind::Map; });
     m_exportJob = runTracked(
         installationText ? QStringLiteral("Exporting the text of the installation")
                          : QStringLiteral("Exporting %1 assets").arg(count),
-        [this, request = std::move(request), catalog, gameRoot, slot,
+        [this, request = std::move(request), catalog, gameRoot, cacheFile, needsTemplates, slot,
          installationText](const JobProgress& progress, const CancelToken& cancel) mutable {
             exporter::ExportContext context;
             context.gameRoot = gameRoot;
             context.packs = &m_packs;
             context.catalog = catalog.get();
+            // the application already builds and caches this index to open a
+            // map of its own; sharing it here is what keeps a map export from
+            // the browser or File -> Export from indexing the installation a
+            // second time (the export side already hands a shared index
+            // straight back - see ExportContext::templateIndex())
+            if (needsTemplates && catalog) {
+                const Result<std::shared_ptr<const map::TemplateIndex>> templates = templateIndexFor(
+                    catalog, cacheFile,
+                    [&progress](float /*fraction*/, const std::string& message) { progress(0.0f, message); }, cancel);
+                if (templates) {
+                    context.templates = *templates;
+                }
+            }
             if (installationText) {
                 Result<std::vector<AssetRef>> text = exporter::textAssets(context);
                 if (!text) {

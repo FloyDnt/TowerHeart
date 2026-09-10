@@ -357,18 +357,21 @@ public:
     /// openAssetWhenReady() waits for the catalog. Entry point of --play.
     void playAnimationWhenOpened(const QString& name);
 
-    /// Writes the assets into `outputDir` on the worker pool (a row in Jobs,
-    /// with progress and a cancel button). The exporters come from the
+    /// Writes the assets into `options.outputDir` on the worker pool (a row in
+    /// Jobs, with progress and a cancel button). The exporters come from the
     /// registry below, the outcome reaches the status bar together with the
     /// path of report.json. A second call replaces the export that is running.
+    ///
+    /// When `assets` names a map, the job shares the application's own
+    /// template index with the export instead of building a second one of the
+    /// installation - the same index `openMap` already keeps cached.
     ///
     /// `installationText` adds the text of the installation - the string
     /// tables, the quests, the XML blocks of the packs - which is no record of
     /// the catalog and is listed by the job itself, since reading the tables
     /// of 192 packs is no work for the interface thread.
-    void exportAssets(std::vector<AssetRef> assets, const std::filesystem::path& outputDir,
-                      exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool overwrite = true,
-                      bool installationText = false);
+    void exportAssets(std::vector<AssetRef> assets, exporter::ExportOptions options,
+                      exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool installationText = false);
 
     /// The exporters this build carries, shared by every export.
     [[nodiscard]] const exporter::ExporterRegistry& exporters() const { return m_exporters; }

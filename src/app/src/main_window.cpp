@@ -574,7 +574,9 @@ void MainWindow::buildMenus()
         if (dir.isEmpty()) {
             return;
         }
-        m_context.exportAssets({}, file::fromUtf8(dir.toStdString()), exporter::ExportLayout::Mirror, true, true);
+        exporter::ExportOptions options;
+        options.outputDir = file::fromUtf8(dir.toStdString());
+        m_context.exportAssets({}, std::move(options), exporter::ExportLayout::Mirror, true);
     });
     connect(&m_context, &AppContext::projectOpened, this, [exportText]() { exportText->setEnabled(true); });
     connect(&m_context, &AppContext::projectClosed, this, [exportText]() { exportText->setEnabled(false); });
