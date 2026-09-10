@@ -1,6 +1,7 @@
 #include "app_context.hpp"
 #include "launcher_window.hpp"
 #include "main_window.hpp"
+#include "shortcut_layout.hpp"
 #include "theme.hpp"
 
 #include <th/core/asset.hpp>
@@ -35,6 +36,9 @@ int main(int argc, char** argv)
     QApplication::setApplicationVersion(QString::fromLatin1(th::kVersionString));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
     th::app::applyDarkTheme(app);
+    // letter shortcuts of the menus and the panels on a non-Latin layout; the
+    // filter belongs to the application so the launcher window is covered too
+    app.installEventFilter(new th::app::ShortcutLayoutFilter(&app));
 
     (void)th::log::addFileSink(th::file::userDataDir() / "logs");
 

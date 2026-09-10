@@ -2,6 +2,7 @@
 
 #include "app_context.hpp"
 #include "export_action.hpp"
+#include "layout_state.hpp"
 #include "localization_document.hpp"
 #include "panels/asset_browser.hpp"
 #include "panels/console_panel.hpp"
@@ -319,6 +320,9 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(m_map, &MapPanel::environmentSelected, this,
             [this](int index) { m_viewport->setMapEnvironment(static_cast<size_t>(index)); });
 
+    // every dock and the tool bar exist by now: restoreState places only the
+    // docks it finds by name, and the default layout kept here has to carry
+    // every panel for Reset layout to put them all back
     m_defaultState = saveState();
     restoreLayout();
 }
@@ -769,7 +773,7 @@ void MainWindow::buildMenus()
     });
 
     QToolBar* toolbar = addToolBar(QStringLiteral("Main"));
-    toolbar->setObjectName(QStringLiteral("mainToolBar"));
+    toolbar->setObjectName(QString::fromLatin1(kMainToolBarName));
     toolbar->setMovable(false);
     toolbar->addAction(frame);
     toolbar->addAction(grid);
@@ -777,11 +781,23 @@ void MainWindow::buildMenus()
 
 void MainWindow::buildDocks()
 {
-    auto makeDock = [this](const QString& title, const QString& name, QWidget* widget, Qt::DockWidgetArea area) {
-        auto* dock = new QDockWidget(title, this);
-        dock->setObjectName(name);
+    const auto areaOf = [](DockSide side) {
+        switch (side) {
+        case DockSide::Right: return Qt::RightDockWidgetArea;
+        case DockSide::Bottom: return Qt::BottomDockWidgetArea;
+        case DockSide::Left: break;
+        }
+        return Qt::LeftDockWidgetArea;
+    };
+    // titles, objectNames and starting sides come from the one table the
+    // fingerprint of the saved layout is taken from, so a panel added or
+    // dropped here cannot leave that fingerprint behind
+    auto makeDock = [this, areaOf](Dock which, QWidget* widget) {
+        const DockPanel& panel = dockPanel(which);
+        auto* dock = new QDockWidget(QString::fromLatin1(panel.title), this);
+        dock->setObjectName(QString::fromLatin1(panel.objectName));
         dock->setWidget(widget);
-        addDockWidget(area, dock);
+        addDockWidget(areaOf(panel.side), dock);
         if (auto* menu = menuBar()->findChild<QMenu*>(QStringLiteral("menuWindow"))) {
             menu->addAction(dock->toggleViewAction());
         }
@@ -797,20 +813,14 @@ void MainWindow::buildDocks()
     m_timeline = new TimelinePanel(m_context);
     m_dialogue = new DialogueBrowser(m_context);
 
-    QDockWidget* content =
-        makeDock(QStringLiteral("Content"), QStringLiteral("dockContent"), m_contentTree, Qt::LeftDockWidgetArea);
-    QDockWidget* assets =
-        makeDock(QStringLiteral("Assets"), QStringLiteral("dockAssets"), m_assetBrowser, Qt::BottomDockWidgetArea);
-    QDockWidget* dialogue =
-        makeDock(QStringLiteral("Dialogue"), QStringLiteral("dockDialogue"), m_dialogue, Qt::BottomDockWidgetArea);
-    QDockWidget* console =
-        makeDock(QStringLiteral("Console"), QStringLiteral("dockConsole"), m_console, Qt::BottomDockWidgetArea);
-    QDockWidget* inspector =
-        makeDock(QStringLiteral("Inspector"), QStringLiteral("dockInspector"), m_inspector, Qt::RightDockWidgetArea);
-    QDockWidget* jobs = makeDock(QStringLiteral("Jobs"), QStringLiteral("dockJobs"), m_jobs, Qt::LeftDockWidgetArea);
-    QDockWidget* timeline =
-        makeDock(QStringLiteral("Timeline"), QStringLiteral("dockTimeline"), m_timeline, Qt::RightDockWidgetArea);
-    QDockWidget* mapDock = makeDock(QStringLiteral("Map"), QStringLiteral("dockMap"), m_map, Qt::RightDockWidgetArea);
+    QDockWidget* content = makeDock(Dock::Content, m_contentTree);
+    QDockWidget* assets = makeDock(Dock::Assets, m_assetBrowser);
+    QDockWidget* dialogue = makeDock(Dock::Dialogue, m_dialogue);
+    QDockWidget* console = makeDock(Dock::Console, m_console);
+    QDockWidget* inspector = makeDock(Dock::Inspector, m_inspector);
+    QDockWidget* jobs = makeDock(Dock::Jobs, m_jobs);
+    QDockWidget* timeline = makeDock(Dock::Timeline, m_timeline);
+    QDockWidget* mapDock = makeDock(Dock::Map, m_map);
     tabifyDockWidget(assets, dialogue);
     tabifyDockWidget(assets, console);
     assets->raise();
@@ -821,10 +831,12 @@ void MainWindow::buildDocks()
     // the Timeline holds for a model
     tabifyDockWidget(timeline, mapDock);
     timeline->raise();
+    // every height in one call, and never one dock on its own: a debug build of
+    // Qt checks the area number of each dock in resizeDocks against the length
+    // of the list it was handed, so a bottom dock (area 3) sized alone walks
+    // that check off the end and stops the application before it opens
     resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
-    resizeDocks({content, jobs}, {560, 200}, Qt::Vertical);
-    resizeDocks({inspector, timeline}, {480, 280}, Qt::Vertical);
-    resizeDocks({assets}, {260}, Qt::Vertical);
+    resizeDocks({content, jobs, inspector, timeline, assets}, {560, 200, 480, 280, 260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
     connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
@@ -849,7 +861,20 @@ void MainWindow::restoreLayout()
 {
     QSettings settings;
     restoreGeometry(settings.value(QStringLiteral("mainWindow/geometry")).toByteArray());
-    restoreState(settings.value(QStringLiteral("mainWindow/state")).toByteArray());
+    const QByteArray state = settings.value(QStringLiteral("mainWindow/state")).toByteArray();
+    const QString fingerprint = settings.value(QStringLiteral("mainWindow/layout")).toString();
+    // a blob of another set of panels restores as a window nobody laid out, so
+    // it is dropped rather than applied; the default layout above stands
+    if (!layoutStateUsable(fingerprint.toStdString(), static_cast<size_t>(state.size()))) {
+        if (!state.isEmpty()) {
+            log::info("app", "the saved window layout is of another set of panels: taking the default one");
+        }
+        return;
+    }
+    if (!restoreState(state)) {
+        log::warning("app", "the saved window layout could not be read: taking the default one");
+        restoreState(m_defaultState);
+    }
 }
 
 void MainWindow::saveLayout()
@@ -857,6 +882,7 @@ void MainWindow::saveLayout()
     QSettings settings;
     settings.setValue(QStringLiteral("mainWindow/geometry"), saveGeometry());
     settings.setValue(QStringLiteral("mainWindow/state"), saveState());
+    settings.setValue(QStringLiteral("mainWindow/layout"), QString::fromStdString(layoutFingerprint()));
 }
 
 void MainWindow::resetLayout()

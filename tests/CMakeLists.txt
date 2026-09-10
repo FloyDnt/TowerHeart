@@ -10,6 +10,8 @@ add_executable(th_tests
     unit/pack_cache_tests.cpp
     unit/job_system_tests.cpp
     unit/job_registry_tests.cpp
+    unit/key_layout_tests.cpp
+    unit/layout_state_tests.cpp
     unit/json_tests.cpp
     unit/catalog_cache_tests.cpp
     unit/game_files_tests.cpp
@@ -57,6 +59,8 @@ add_executable(th_tests
     unit/stb_image_impl.cpp
     # free of Qt on purpose, so they are tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/key_layout.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/layout_state.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/waveform.cpp

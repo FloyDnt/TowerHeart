@@ -1,6 +1,7 @@
 #include "viewport_widget.hpp"
 
 #include "app_context.hpp"
+#include "key_layout.hpp"
 
 #include <th/core/log.hpp>
 #include <th/map/map.hpp>
@@ -414,10 +415,6 @@ bool ViewportWidget::flying() const
 
 bool ViewportWidget::setFlyKey(const QKeyEvent& event, bool down)
 {
-    // a non-Latin layout hands Qt the letter the key types, not the one
-    // printed on the cap, so W reads as some other codepoint; the native
-    // virtual key is the cap itself (Latin letters on Windows), which is what
-    // a movement key means
     const auto flagOf = [this](int key) -> bool* {
         switch (key) {
         case Qt::Key_W: return &m_flyInput.forward;
@@ -434,7 +431,10 @@ bool ViewportWidget::setFlyKey(const QKeyEvent& event, bool down)
     };
     bool* flag = flagOf(event.key());
     if (flag == nullptr) {
-        flag = flagOf(static_cast<int>(event.nativeVirtualKey()));
+        // a non-Latin layout hands Qt the letter the key types, not the one
+        // printed on the cap, so W reads as some other codepoint; the cap of
+        // the native virtual key is what a movement key means
+        flag = flagOf(latinKeyForVirtualKey(event.nativeVirtualKey()));
     }
     if (flag == nullptr) {
         return false;

@@ -28,6 +28,12 @@ th_add_executable(th_app
         src/job_registry.cpp
         src/launcher_window.hpp
         src/launcher_window.cpp
+        src/key_layout.hpp
+        src/key_layout.cpp
+        src/layout_state.hpp
+        src/layout_state.cpp
+        src/shortcut_layout.hpp
+        src/shortcut_layout.cpp
         src/main_window.hpp
         src/main_window.cpp
         src/viewport_widget.hpp
