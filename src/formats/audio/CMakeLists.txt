@@ -5,6 +5,7 @@ th_add_library(th_audio
     SOURCES
         src/codecs.hpp
         src/audio.cpp
+        src/encode_wave.cpp
     PUBLIC_DEPS th::container
 )
 

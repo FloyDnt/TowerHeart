@@ -44,23 +44,6 @@ std::string_view asText(ByteSpan bytes)
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
-/// The XML of a {10 source path, 11 size, 12 text} block, or nothing when the
-/// item holds no such block: 74 packs carry item 28 as an empty list.
-std::optional<std::string_view> textBlock(const container::Pack& pack, u32 item)
-{
-    const container::Entry* entry = pack.topList().find(item);
-    if (!entry) {
-        return std::nullopt;
-    }
-    const std::optional<container::List> list = container::parseList(pack.bytes(), *entry);
-    if (!list || list->size() != 3 || list->entries[0].id != 10 || list->entries[1].id != 11 ||
-        list->entries[2].id != 12) {
-        return std::nullopt;
-    }
-    const container::Entry& text = list->entries[2];
-    return asText(pack.bytes().subspan(static_cast<size_t>(text.offset()), static_cast<size_t>(text.size())));
-}
-
 std::vector<std::filesystem::path> encryptedTextFiles(const std::filesystem::path& root)
 {
     std::vector<std::filesystem::path> files;
@@ -222,6 +205,24 @@ Result<StringTable> parseStringTable(std::string_view xml)
     return table;
 }
 
+std::optional<StoredText> storedTextBlock(const container::Pack& pack, u32 item)
+{
+    const container::Entry* entry = pack.topList().find(item);
+    if (!entry) {
+        return std::nullopt;
+    }
+    const std::optional<container::List> list = container::parseList(pack.bytes(), *entry);
+    if (!list || list->size() != 3 || list->entries[0].id != 10 || list->entries[1].id != 11 ||
+        list->entries[2].id != 12) {
+        return std::nullopt;
+    }
+    const container::Entry& text = list->entries[2];
+    StoredText block;
+    block.path = container::readLengthString(pack.bytes(), list->entries[0]);
+    block.text = pack.bytes().subspan(static_cast<size_t>(text.offset()), static_cast<size_t>(text.size()));
+    return block;
+}
+
 Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& gameRoot,
                                                    std::optional<Language> language, const Progress& progress)
 {
@@ -256,13 +257,14 @@ Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& 
     };
 
     const auto add = [&index](Result<StringTable> table, const std::string& source, const std::filesystem::path& path,
-                              u32 item) -> Status {
+                              u32 item, std::string storedPath = {}) -> Status {
         if (!table) {
             return Error(source + ": " + table.error().message);
         }
         table->source = source;
         table->path = path;
         table->item = item;
+        table->storedPath = std::move(storedPath);
         index.m_tables.push_back(std::move(*table));
         return Status::success();
     };
@@ -279,12 +281,12 @@ Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& 
             items.insert(items.end(), kSystemTextItems.begin(), kSystemTextItems.end());
         }
         for (const u32 item : items) {
-            const std::optional<std::string_view> xml = textBlock(*pack, item);
-            if (!xml) {
+            const std::optional<StoredText> block = storedTextBlock(*pack, item);
+            if (!block) {
                 continue;
             }
             const std::string source = relative + " item " + std::to_string(item);
-            if (Status status = add(parseStringTable(*xml), source, path, item); !status) {
+            if (Status status = add(parseStringTable(asText(block->text)), source, path, item, block->path); !status) {
                 return status.error();
             }
         }

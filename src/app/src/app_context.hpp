@@ -8,6 +8,7 @@
 #include <th/audio/audio.hpp>
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
+#include <th/export/export_job.hpp>
 #include <th/image/image.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/animation_index.hpp>
@@ -356,6 +357,28 @@ public:
     /// openAssetWhenReady() waits for the catalog. Entry point of --play.
     void playAnimationWhenOpened(const QString& name);
 
+    /// Writes the assets into `options.outputDir` on the worker pool (a row in
+    /// Jobs, with progress and a cancel button). The exporters come from the
+    /// registry below, the outcome reaches the status bar together with the
+    /// path of report.json. A second call replaces the export that is running.
+    ///
+    /// When `assets` names a map, the job shares the application's own
+    /// template index with the export instead of building a second one of the
+    /// installation - the same index `openMap` already keeps cached.
+    ///
+    /// `installationText` adds the text of the installation - the string
+    /// tables, the quests, the XML blocks of the packs - which is no record of
+    /// the catalog and is listed by the job itself, since reading the tables
+    /// of 192 packs is no work for the interface thread.
+    void exportAssets(std::vector<AssetRef> assets, exporter::ExportOptions options,
+                      exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool installationText = false);
+
+    /// The exporters this build carries, shared by every export.
+    [[nodiscard]] const exporter::ExporterRegistry& exporters() const { return m_exporters; }
+
+    /// The report of the last finished export, or null.
+    [[nodiscard]] const std::shared_ptr<const exporter::ExportReport>& exportReport() const { return m_exportReport; }
+
     /// Asset the user selected anywhere in the UI (browser, tree, viewport).
     /// Stored as a stable key, not a pointer into the catalog: a catalog
     /// rebuild reallocates its asset vector, so a raw pointer would dangle.
@@ -410,6 +433,9 @@ signals:
     void scriptOpened(const QString& name);
     void scriptClosed();
     void scriptFailed(const QString& message);
+
+    /// An export finished; the report says what came of it.
+    void exportFinished();
 
     /// The XML document holds a new block.
     void xmlOpened(const QString& name);
@@ -490,6 +516,12 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the export job, read on the UI thread the same way.
+    struct ExportSlot
+    {
+        std::shared_ptr<exporter::ExportReport> report;
+    };
+
     /// Result slot of the XML job, read on the UI thread the same way.
     struct XmlSlot
     {
@@ -532,6 +564,7 @@ private:
     void adoptText(quint64 id);
     void adoptScript(quint64 id);
     void adoptXml(quint64 id);
+    void adoptExport(quint64 id);
 
     /// Points the Material section at whatever the UI selected: a material
     /// asset picked in the browser wins, otherwise the material of the
@@ -619,6 +652,10 @@ private:
     std::optional<AssetRef> m_videoRef;
     std::shared_ptr<VideoSlot> m_videoSlot;
     u64 m_videoJob = 0;
+    exporter::ExporterRegistry m_exporters;
+    std::shared_ptr<const exporter::ExportReport> m_exportReport;
+    std::shared_ptr<ExportSlot> m_exportSlot;
+    u64 m_exportJob = 0;
     std::shared_ptr<MatchSlot> m_matchSlot;
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;

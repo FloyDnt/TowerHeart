@@ -55,6 +55,17 @@ struct TerrainTextureSet
 /// Number of tiles along each axis of the colour atlas.
 inline constexpr u32 kAtlasTilesPerSide = 4;
 
+/// World units one atlas tile repeat covers on the ground. Four sets of the
+/// game store the number as field 71 ("Terrain Texture Scale" in the property
+/// table of the game executable) and the rest live on this default, which is
+/// the same value.
+inline constexpr f32 kTerrainTileSpan = 4.0f;
+
+/// World units one side texture repeat covers on a cliff face. No set of the
+/// game stores it ("Cliff Texture Scale" is absent from all of them), so this
+/// one is picked against screenshots.
+inline constexpr f32 kTerrainSideSpan = 8.0f;
+
 /// Reads the terrain texture set record of `pack`. The record sits in the
 /// namespace item 24 with the chunk `[<ns>]TS\0`; a pack without one answers
 /// with an error (only environment packs and System.psp carry it).

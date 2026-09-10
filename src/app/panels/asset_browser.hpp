@@ -2,6 +2,7 @@
 
 #include "expansion_filter.hpp"
 
+#include <th/core/asset.hpp>
 #include <th/project/catalog.hpp>
 
 #include <QAbstractTableModel>
@@ -17,6 +18,7 @@ class QLineEdit;
 class QComboBox;
 class QTableView;
 class QLabel;
+class QPoint;
 
 namespace th::app {
 
@@ -60,12 +62,17 @@ class AssetBrowser : public QWidget
 public:
     explicit AssetBrowser(AppContext& context, QWidget* parent = nullptr);
 
+    /// Keys of every selected row, in the order the rows stand. Empty while no
+    /// catalog is open.
+    [[nodiscard]] std::vector<AssetRef> selectedAssets() const;
+
 public slots:
     void setFilter(const std::filesystem::path& file, th::project::AssetKind kind, bool anyKind,
                    ExpansionFilter expansion = ExpansionFilter::Any);
 
 private:
     void refresh();
+    void showContextMenu(const QPoint& where);
 
     AppContext& m_context;
     AssetModel* m_model = nullptr;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <th/container/pack.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 #include <th/text/spreadsheet.hpp>
@@ -82,6 +83,7 @@ struct StringTable
     std::string source;              // where it came from, relative to the installation
     std::filesystem::path path;      // the pack or the .8ld file
     u32 item = 0;                    // pack item the sheet sat in, 0 for a .8ld file
+    std::string storedPath;          // the file the block names itself after, empty for a .8ld file
     Sheet sheet;                     // every row of the sheet, as written
     std::vector<std::string> header; // the header row, by column
     size_t headerRow = 0;            // its position in the sheet
@@ -98,6 +100,21 @@ struct StringTable
 /// Items of the system pack that hold a table beside its own item 28: the
 /// quests, the tower messages, the two tutorial tables and the credits.
 inline constexpr std::array<u32, 5> kSystemTextItems{82, 83, 84, 85, 90};
+
+/// A {10 source path, 11 size, 12 text} block of a pack item as it lies. The
+/// path is the file the developers kept the sheet in
+/// (`D:\...\System_Quests.xml`) and is the only thing telling the five extra
+/// blocks of the system pack apart, since two of them share a tag; the text
+/// ends on the NUL the pack counts in its size.
+struct StoredText
+{
+    std::string path;
+    ByteSpan text;
+};
+
+/// The block of that item, or nothing when the item holds none: 74 packs
+/// carry item 28 as an empty list.
+[[nodiscard]] std::optional<StoredText> storedTextBlock(const container::Pack& pack, u32 item);
 
 /// Every string table of an installation, addressable by key.
 ///

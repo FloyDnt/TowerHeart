@@ -3,13 +3,11 @@
 // YUV pictures into RGBA8 and libswresample the planar float samples into the
 // interleaved 16 bit ones the rest of the tool works with.
 
+#include "ffmpeg.hpp"
+
 #include <th/core/file.hpp>
-#include <th/core/log.hpp>
 #include <th/video/video.hpp>
 
-#include <cstdarg>
-#include <cstdio>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -25,51 +23,6 @@ extern "C" {
 namespace th::video {
 
 namespace {
-
-std::string errorText(int code)
-{
-    char text[AV_ERROR_MAX_STRING_SIZE] = {};
-    if (av_strerror(code, text, sizeof(text)) < 0) {
-        std::snprintf(text, sizeof(text), "FFmpeg error %d", code);
-    }
-    return text;
-}
-
-Error failed(const std::string& what, int code)
-{
-    return Error(what + ": " + errorText(code));
-}
-
-/// FFmpeg writes to stderr of its own accord; its messages go to the log
-/// instead, so that the CLI and the tests keep their output to themselves.
-void logCallback(void* context, int level, const char* format, va_list args)
-{
-    if (level > av_log_get_level()) {
-        return;
-    }
-    char text[1024] = {};
-    int prefix = 1;
-    if (av_log_format_line2(context, level, format, args, text, static_cast<int>(sizeof(text)), &prefix) < 0) {
-        return;
-    }
-    std::string message(text);
-    while (!message.empty() && (message.back() == '\n' || message.back() == '\r')) {
-        message.pop_back();
-    }
-    if (message.empty()) {
-        return;
-    }
-    log::write(level <= AV_LOG_ERROR ? log::Level::Warning : log::Level::Debug, "video", std::move(message));
-}
-
-void installLogCallback()
-{
-    static std::once_flag once;
-    std::call_once(once, [] {
-        av_log_set_level(AV_LOG_WARNING);
-        av_log_set_callback(logCallback);
-    });
-}
 
 /// Opens the decoder of one stream into `codec`.
 [[nodiscard]] Status openStream(const AVStream& stream, AVCodecContext*& codec)

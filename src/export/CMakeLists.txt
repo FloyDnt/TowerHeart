@@ -2,9 +2,34 @@ th_add_library(th_export
     FOLDER "Export"
     HEADERS
         include/th/export/exporter.hpp
+        include/th/export/export_job.hpp
+        include/th/export/export_preset.hpp
+        include/th/export/raw_exporter.hpp
+        include/th/export/image_exporter.hpp
+        include/th/export/map_exporter.hpp
+        include/th/export/map_report.hpp
+        include/th/export/model_exporter.hpp
+        include/th/export/script_exporter.hpp
+        include/th/export/sound_exporter.hpp
+        include/th/export/text_exporter.hpp
+        include/th/export/video_exporter.hpp
         include/th/export/gltf_writer.hpp
+        include/th/export/obj_writer.hpp
+        src/texture_file.hpp
     SOURCES
         src/exporter.cpp
+        src/export_job.cpp
+        src/export_preset.cpp
+        src/raw_exporter.cpp
+        src/image_exporter.cpp
+        src/map_exporter.cpp
+        src/map_report.cpp
+        src/model_exporter.cpp
+        src/script_exporter.cpp
+        src/sound_exporter.cpp
+        src/text_exporter.cpp
+        src/video_exporter.cpp
         src/gltf_writer.cpp
-    PUBLIC_DEPS th::geometry th::image th::map th::audio th::video th::script th::text
+        src/obj_writer.cpp
+    PUBLIC_DEPS th::project th::geometry th::image th::map th::audio th::video th::script th::text
 )

@@ -43,6 +43,18 @@ add_executable(th_tests
     unit/video_stream_tests.cpp
     unit/material_view_tests.cpp
     unit/dialogue_tests.cpp
+    unit/export_tests.cpp
+    unit/export_preset_tests.cpp
+    unit/image_export_tests.cpp
+    unit/audio_export_tests.cpp
+    unit/video_export_tests.cpp
+    unit/model_export_tests.cpp
+    unit/obj_export_tests.cpp
+    unit/script_export_tests.cpp
+    unit/text_export_tests.cpp
+    unit/gltf_reader.cpp
+    unit/obj_reader.cpp
+    unit/stb_image_impl.cpp
     # free of Qt on purpose, so they are tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
@@ -53,19 +65,28 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/script_mentions.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_block.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_format.cpp
-    ${CMAKE_SOURCE_DIR}/src/cli/src/map_report.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::map th::geometry th::image th::audio th::video th::script th::text th_lua_oracle Catch2::Catch2WithMain)
-target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src ${CMAKE_SOURCE_DIR}/src/cli/src)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::map th::geometry th::image th::audio th::video th::script th::text th_lua_oracle Catch2::Catch2WithMain)
+target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the
 # machine cannot create an OpenGL 4.5 context, the playback controller needs no
 # context at all. glad comes along so a test can read pipeline state back; it is
 # one static copy in the executable, loaded by the renderer.
 if(TH_HAVE_RENDER)
-    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_pick_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_pick_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
     target_link_libraries(th_tests PRIVATE th::render glad::glad)
 endif()
+# The reader the written pictures are checked with; the writer under test is a
+# different library, so a file that comes back is a file a stranger can open.
+find_path(TH_STB_IMAGE_INCLUDE_DIR NAMES stb_image.h REQUIRED)
+target_include_directories(th_tests SYSTEM PRIVATE ${TH_STB_IMAGE_INCLUDE_DIR})
+if(MSVC)
+    set_source_files_properties(unit/stb_image_impl.cpp PROPERTIES COMPILE_OPTIONS "/W0")
+else()
+    set_source_files_properties(unit/stb_image_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
 target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 set_target_properties(th_tests PROPERTIES FOLDER "Tests")
 

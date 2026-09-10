@@ -1,15 +1,18 @@
 #include "asset_browser.hpp"
 
 #include "src/app_context.hpp"
+#include "src/export_action.hpp"
 #include "src/thumbnail_provider.hpp"
 
 #include <th/core/strings.hpp>
 
+#include <QAction>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QSize>
 #include <QTableView>
 #include <QVBoxLayout>
@@ -134,7 +137,9 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     m_view = new QTableView;
     m_view->setModel(m_model);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_view->setSelectionMode(QAbstractItemView::SingleSelection);
+    // several rows at once, so a batch export takes a selection
+    m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
     m_view->setAlternatingRowColors(true);
     m_view->verticalHeader()->setVisible(false);
     // room for a thumbnail: models show one, the other kinds keep the width
@@ -175,6 +180,7 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
             m_context.openAsset(catalog->refOf(*entry));
         }
     });
+    connect(m_view, &QWidget::customContextMenuRequested, this, &AssetBrowser::showContextMenu);
     connect(&m_context, &AppContext::catalogReady, this, &AssetBrowser::refresh);
     connect(&m_context, &AppContext::projectClosed, this, [this]() { m_model->setEntries({}); });
 }
@@ -222,6 +228,36 @@ void AssetBrowser::refresh()
     }
     m_count->setText(QStringLiteral("%1 assets").arg(entries.size()));
     m_model->setEntries(std::move(entries));
+}
+
+void AssetBrowser::showContextMenu(const QPoint& where)
+{
+    const std::vector<AssetRef> assets = selectedAssets();
+    if (assets.empty()) {
+        return;
+    }
+    QMenu menu(this);
+    QAction* action = menu.addAction(assets.size() == 1 ? QStringLiteral("Export selected...")
+                                                        : QStringLiteral("Export %1 selected...").arg(assets.size()));
+    connect(action, &QAction::triggered, this, [this, assets]() { exportAssetsWithDialog(this, m_context, assets); });
+    menu.exec(m_view->viewport()->mapToGlobal(where));
+}
+
+std::vector<AssetRef> AssetBrowser::selectedAssets() const
+{
+    const project::Catalog* catalog = m_context.catalog();
+    std::vector<AssetRef> assets;
+    if (catalog == nullptr) {
+        return assets;
+    }
+    // one index per selected row: the view selects whole rows, so the column
+    // of the index says nothing
+    for (const QModelIndex& index : m_view->selectionModel()->selectedRows()) {
+        if (const project::AssetEntry* entry = m_model->at(index.row()); entry != nullptr) {
+            assets.push_back(catalog->refOf(*entry));
+        }
+    }
+    return assets;
 }
 
 } // namespace th::app

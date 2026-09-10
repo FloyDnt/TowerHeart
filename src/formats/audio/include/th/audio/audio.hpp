@@ -106,6 +106,13 @@ struct AudioInfo
 /// Decodes by the container the blob names itself.
 [[nodiscard]] Result<AudioClip> decode(ByteSpan data, const std::string& name = {});
 
+/// One clip as a RIFF/WAVE file in memory: 16 bit PCM, and a "smpl" chunk
+/// carrying the loop when the clip has one, so that a decoded export keeps the
+/// only piece of metadata the game files hold. Written here rather than by the
+/// reader's library, which only reads. Needs channels, a sample rate and a
+/// whole number of frames.
+[[nodiscard]] Result<Bytes> encodeWav(const AudioClip& clip);
+
 /// A sound effect record taken apart. `data` views the pack buffer and stays
 /// valid as long as the pack is alive.
 struct SoundEffect

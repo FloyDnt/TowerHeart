@@ -6,8 +6,9 @@ asset browser, inspector, console) and exports it to open formats — models wit
 animations, textures, maps with all placed objects, sounds, videos, scripts.
 
 Status: early. The core libraries, the command line tool, the catalog and the Qt shell (launcher,
-main window, asset browser, inspector, OpenGL viewport) work on the whole game; format parsers
-beyond packs and maps, the viewers and the exporters are next.
+main window, asset browser, inspector, OpenGL viewport) work on the whole game, and the export
+pipeline writes assets as they are stored; the format exporters (glTF, images, media, tables) are
+next.
 
 ## Layout
 
@@ -19,7 +20,7 @@ src/render      OpenGL 4.5 renderer (no Qt)
 src/export      exporters (glTF, images, media, tables)
 src/project     project files and the asset catalog
 src/app         Qt 6 application (launcher, main window, panels, viewport)
-src/cli         thcli — scan / info / dump / map / catalog / extract / model / texture / script
+src/cli         thcli — scan / info / dump / map / catalog / extract / export / model / texture / script
 tests           Catch2 unit tests and tests over a real installation
 scripts         environment setup (setup_env.ps1, install_qt.py)
 ```
@@ -60,11 +61,19 @@ thcli map <file.omp> [--entities] [--json]   terrain, groups, entities, camera, 
 thcli catalog <game root> [--unknown] [--json]   asset catalog of the whole installation
 thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
 thcli extract <pack> --all <outDir>      raw bytes of every main list record
+thcli export <game root> --out <dir>     export assets of the catalog and write report.json
+    [--kind name] [--search text] [--expansion] [--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] [--json]
+    [--texture-format png|tga|dds] [--mip N] [--flip]   pictures
+    [--model-format gltf|glb] [--embed-textures] [--animations own|all|none]   models
+    [--audio-format wav|stored] [--video-format png-sequence|mp4]   sounds and video
+    [--script-listing]                                  a byte code listing beside every script
+    [--map-terrain-texture N] [--map-empty-nodes]       maps: the baked landscape picture, nodes for entities that draw nothing
+    [--text] [--text-only]                              the text of the installation, with the assets or alone
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
 
-global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / model / texture / script)
+global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / export / model / texture / script)
 ```
 
 `script` names the chunk the way the file stores it: on a map it is the name of the script record
@@ -79,6 +88,59 @@ byte code was patched by hand.
 `--json` replaces the text report with a single machine readable JSON document on stdout, for
 scripting and automated checks. `--quiet` lowers logging to errors only; `--log <file>` also writes
 every log line to that file.
+
+## Exporting
+
+`export` narrows the catalog the way `catalog` does (`--kind`, `--search`, `--expansion`) and
+writes every asset it kept. Files land under `<out>/<pack>/<kind>/<name>`, mirroring the
+installation, or straight into `<out>` with `--layout flat`; chunk names that no filesystem would
+take (back slashes, colons, control bytes) are cleaned up first, and two assets that would
+otherwise land on the same path (case-insensitively - `Attack01` and `attack01` are one file on
+Windows) are told apart by a suffix on the second. `--dry-run` prints the plan such a run would
+follow - every target path and which of them were renamed to avoid a collision - without writing
+anything. `--no-overwrite` keeps a file already at the target path instead of replacing it. Every
+run leaves a `report.json` next to the files: what was asked for, when it ran, and one entry per
+asset with its status, the files written and their size. An asset of a kind no exporter reads yet
+is reported as skipped, naming the task that will bring it; the exit code is 1 when any asset
+failed.
+
+Pictures go out as PNG, TGA or DDS (`--texture-format`, `--mip`, `--flip`), models as glTF 2.0
+with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`), sounds as a
+decoded 16 bit PCM wave file or as the record stores them (`--audio-format`), and video as a
+numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
+build carries encoders for one (`--video-format`). Scripts go out as Lua source, rebuilt from the
+byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,
+of an entity template or of the quest file; where the record kept the source its editor compiled, a
+`<name>.stored.lua` lies beside it, and `--script-listing` adds the byte code listing. A chunk the
+decompiler refuses goes out as that listing under a comment naming the reason - a warning of the
+run, not a failure.
+
+A map goes out as a glTF 2.0 scene of its landscape and its objects: the height grid as one mesh, and
+one node per placed entity over the models it draws, each model written once however many copies
+stand on the map. Since glTF carries no per cell texture atlas, the paint of the landscape is baked
+into one picture beside the document (`--map-terrain-texture N`, zero for none) and the raw cell data
+goes out with it, so a material of your own can be built from the data rather than from the bake. An
+entity that draws nothing keeps an empty node with `--map-empty-nodes`. Beside the scene lie the
+entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
+map, its water and the counts of the run; the water of a map that stores no level is marked as the
+inference it is. Anything no format exporter reads is written as the bytes of its record, exactly
+as the pack stores them. The application exports the same way — select assets in the browser and
+pick *Export selected...*, or *File → Export...* for the current one; the run shows up in the Jobs
+panel with progress and a cancel button, and the status bar names the report when it is done.
+
+The text of the installation belongs to no asset of the catalog: a string table is a field of a
+pack or an enciphered file of its own, and the quests are read out of records. `--text` adds it to
+whatever the filters selected, `--text-only` writes just it, and *File → Export text...* does the
+same from the application. Every table goes out as a `.csv` (UTF-8, the two ids and the five
+language columns) and a `.json` of the same shape, a table stored in a pack also as the XML the
+editor wrote, and the quests as one `quests.json` with every string resolved in all five languages.
+They travel through the same plan as the assets, so they carry the same layout, the same collision
+handling and the same lines in `report.json`.
+
+A sequence is named `<clip>_0000.png` upwards, wide enough for the frame count, so the files sort
+in playing order. The MP4 uses the encoders FFmpeg ships itself (MPEG-4 part 2 pictures, AAC
+sound); a build without them reports that it cannot write one instead of leaving a file nobody
+could play.
 
 ## Project file
 

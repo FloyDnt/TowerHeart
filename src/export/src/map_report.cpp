@@ -1,12 +1,10 @@
-#include "map_report.hpp"
-
 #include <th/core/strings.hpp>
+#include <th/export/map_report.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <set>
 
-namespace th::cli {
+namespace th::exporter {
 
 std::string familyName(map::EntityFamily family)
 {
@@ -24,19 +22,7 @@ std::string familyName(map::EntityFamily family)
 
 f32 resolvedScale(const map::ObjectTemplate* tpl, const map::Entity& entity)
 {
-    if (tpl == nullptr) {
-        return 1.0f;
-    }
-    const f32 min = tpl->scaleMin;
-    const f32 max = tpl->scaleMax;
-    if (!(max > min)) {
-        return 1.0f;
-    }
-    if (!entity.seedPresent) {
-        // an entity that was never rolled stands at its stored size
-        return std::clamp(1.0f, min, max);
-    }
-    return min + (max - min) * static_cast<f32>(entity.seed) / 255.0f;
+    return tpl != nullptr ? map::instanceScale(*tpl, entity) : 1.0f;
 }
 
 f32 yawDegrees(const Quat& rotation)
@@ -50,9 +36,8 @@ f32 yawDegrees(const Quat& rotation)
     const f32 y = rotation.y / length;
     const f32 z = rotation.z / length;
     const f32 w = rotation.w / length;
-    // third column of the rotation matrix glm::mat4_cast(quat(w, x, y, z))
-    // builds: the local +Z axis carried into world space, dropped to the
-    // ground plane
+    // third column of the column-vector rotation matrix of the quaternion:
+    // the local +Z axis carried into world space, dropped to the ground plane
     const f32 worldZx = 2.0f * (x * z + y * w);
     const f32 worldZz = 1.0f - 2.0f * (x * x + y * y);
     constexpr f32 kRadToDeg = 180.0f / 3.14159265358979323846f;
@@ -70,7 +55,7 @@ MapTemplateCounts computeMapTemplateCounts(const map::Map& map, const map::Templ
         for (const map::Entity& entity : group.entities) {
             ++counts.entities;
             families.insert(entity.flag[1]);
-            if (entity.templateId != kNoTemplateId && templates.find(entity.templateId) != nullptr) {
+            if (entity.templateId != map::kNoTemplateId && templates.find(entity.templateId) != nullptr) {
                 ++counts.resolved;
             }
         }
@@ -94,7 +79,8 @@ const map::Entity* findMapEntity(const map::Map& map, u32 id)
 void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity, const map::Map& map,
                              const map::TemplateIndex& templates)
 {
-    const map::ObjectTemplate* tpl = entity.templateId != kNoTemplateId ? templates.find(entity.templateId) : nullptr;
+    const map::ObjectTemplate* tpl =
+        entity.templateId != map::kNoTemplateId ? templates.find(entity.templateId) : nullptr;
     entityJson.set("templateName", tpl ? tpl->name : std::string());
     entityJson.set("modelChunk", tpl ? tpl->modelChunk : std::string());
     entityJson.set("family", familyName(entity.family()));
@@ -108,7 +94,7 @@ void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity,
             std::string name = target->displayName;
             if (name.empty()) {
                 const map::ObjectTemplate* targetTpl =
-                    target->templateId != kNoTemplateId ? templates.find(target->templateId) : nullptr;
+                    target->templateId != map::kNoTemplateId ? templates.find(target->templateId) : nullptr;
                 name = targetTpl ? targetTpl->name : std::string();
             }
             if (!name.empty()) {
@@ -141,8 +127,8 @@ std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templa
     for (const map::EntityGroup& group : map.groups) {
         for (const map::Entity& entity : group.entities) {
             const map::ObjectTemplate* tpl =
-                entity.templateId != kNoTemplateId ? templates.find(entity.templateId) : nullptr;
-            const bool hasTemplate = entity.templateId != kNoTemplateId;
+                entity.templateId != map::kNoTemplateId ? templates.find(entity.templateId) : nullptr;
+            const bool hasTemplate = entity.templateId != map::kNoTemplateId;
             const bool hasTarget = entity.targetId != 0;
 
             out += csvField(std::to_string(entity.id));
@@ -176,4 +162,4 @@ std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templa
     return out;
 }
 
-} // namespace th::cli
+} // namespace th::exporter

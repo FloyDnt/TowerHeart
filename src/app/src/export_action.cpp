@@ -1,0 +1,124 @@
+#include "export_action.hpp"
+
+#include "app_context.hpp"
+
+#include <th/core/file.hpp>
+#include <th/export/export_preset.hpp>
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QSettings>
+#include <QString>
+#include <QVBoxLayout>
+#include <QWidget>
+
+namespace th::app {
+
+namespace {
+
+constexpr const char* kCustomPreset = "Custom";
+constexpr const char* kPresetSettingsKey = "export/preset";
+
+} // namespace
+
+void exportAssetsWithDialog(QWidget* parent, AppContext& context, std::vector<AssetRef> assets)
+{
+    if (assets.empty()) {
+        return;
+    }
+    QString start;
+    if (context.project()) {
+        start = QString::fromStdString(file::toUtf8(context.project()->outputDir));
+    }
+
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("Export"));
+
+    auto* preset = new QComboBox;
+    for (const std::string& name : exporter::exportPresetNames()) {
+        preset->addItem(QString::fromStdString(name));
+    }
+    QSettings settings;
+    const QString rememberedPreset =
+        settings.value(QString::fromLatin1(kPresetSettingsKey), QString::fromLatin1(kCustomPreset)).toString();
+    if (const int index = preset->findText(rememberedPreset); index >= 0) {
+        preset->setCurrentIndex(index);
+    }
+
+    auto* folder = new QLineEdit(start);
+    auto* browse = new QPushButton(QStringLiteral("..."));
+    QObject::connect(browse, &QPushButton::clicked, &dialog, [&dialog, folder]() {
+        const QString dir =
+            QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Export to folder"), folder->text());
+        if (!dir.isEmpty()) {
+            folder->setText(dir);
+        }
+    });
+    auto* folderRow = new QHBoxLayout;
+    folderRow->addWidget(folder, 1);
+    folderRow->addWidget(browse);
+
+    auto* mirror = new QRadioButton(QStringLiteral("Mirror the installation"));
+    auto* flat = new QRadioButton(QStringLiteral("Flat: every file in one folder"));
+    mirror->setChecked(true);
+    auto* layoutColumn = new QVBoxLayout;
+    layoutColumn->addWidget(mirror);
+    layoutColumn->addWidget(flat);
+
+    auto* overwrite = new QCheckBox(QStringLiteral("Overwrite files already there"));
+    overwrite->setChecked(true);
+
+    // a preset picks the model format, whether its textures embed and which
+    // clips a model carries; none of the named presets ask for Flat, so
+    // picking one also settles the layout back to Mirror the way Blender's
+    // definition spells out - "Custom" leaves both alone
+    QObject::connect(preset, &QComboBox::currentTextChanged, &dialog, [mirror](const QString& name) {
+        if (name != QString::fromLatin1(kCustomPreset)) {
+            mirror->setChecked(true);
+        }
+    });
+
+    auto* form = new QFormLayout;
+    form->addRow(QStringLiteral("Preset"), preset);
+    form->addRow(QStringLiteral("Folder"), folderRow);
+    form->addRow(QStringLiteral("Layout"), layoutColumn);
+    form->addRow(QString(), overwrite);
+
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    auto* root = new QVBoxLayout(&dialog);
+    root->addLayout(form);
+    root->addWidget(box);
+
+    if (dialog.exec() != QDialog::Accepted || folder->text().isEmpty()) {
+        return;
+    }
+
+    const std::string presetName = preset->currentText().toStdString();
+    settings.setValue(QString::fromLatin1(kPresetSettingsKey), preset->currentText());
+
+    exporter::ExportOptions options;
+    options.outputDir = file::fromUtf8(folder->text().toStdString());
+    options.overwrite = overwrite->isChecked();
+    if (presetName != kCustomPreset) {
+        const Result<exporter::ExportOptions> withPreset = exporter::applyPreset(presetName, options);
+        if (withPreset) {
+            options = *withPreset;
+        }
+    }
+
+    context.exportAssets(std::move(assets), std::move(options),
+                         flat->isChecked() ? exporter::ExportLayout::Flat : exporter::ExportLayout::Mirror);
+}
+
+} // namespace th::app

@@ -102,6 +102,9 @@ int main(int argc, char** argv)
     if (args.command == "extract") {
         return runExtract(args);
     }
+    if (args.command == "export") {
+        return runExport(args);
+    }
     if (args.command == "model") {
         return runModel(args);
     }
