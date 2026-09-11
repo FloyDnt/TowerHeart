@@ -10,7 +10,7 @@ namespace th::app {
 
 namespace {
 
-constexpr std::array<DockPanel, 8> kPanels = {{
+constexpr std::array<DockPanel, kDockCount> kPanels = {{
     {"Content", "dockContent", DockSide::Left},
     {"Assets", "dockAssets", DockSide::Bottom},
     {"Dialogue", "dockDialogue", DockSide::Bottom},
@@ -37,8 +37,10 @@ constexpr std::array<LayoutPreset, 4> kPresets = {
 };
 
 using V = DockVisibility;
-// indexed like Dock: Content, Assets, Dialogue, Console, Inspector, Jobs, Timeline, Map
-constexpr std::array<std::array<DockVisibility, 8>, 4> kPresetDocks = {{
+// indexed like Dock: Content, Assets, Dialogue, Console, Inspector, Jobs, Timeline, Map.
+// A row short of kDockCount entries leaves its tail at V::Hidden (see the
+// honest warning on presetDocks() in the header) rather than failing to build.
+constexpr std::array<std::array<DockVisibility, kDockCount>, 4> kPresetDocks = {{
     // Default: every panel visible, Assets and Timeline raised - the layout
     // the window opens with
     {V::Visible, V::Raised, V::Visible, V::Visible, V::Visible, V::Visible, V::Raised, V::Visible},

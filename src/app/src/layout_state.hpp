@@ -30,6 +30,15 @@ enum class Dock
     Map
 };
 
+/// Count of Dock values, so the panel table, the preset table and the
+/// window's dock array are all sized from one place instead of the same
+/// literal typed three times. The static_assert ties it to Dock::Map, the
+/// last value, so a Dock appended without updating this line fails to build
+/// here rather than quietly under-sizing every table below.
+inline constexpr std::size_t kDockCount = 8;
+static_assert(kDockCount == static_cast<std::size_t>(Dock::Map) + 1,
+              "kDockCount must count every Dock value - update it with the enum");
+
 /// One dockable panel: the title of its bar, the objectName the saved layout
 /// keys it by, and the side it starts on. Qt leaves a dock without an
 /// objectName out of the saved state altogether and restores nothing of it, and
@@ -109,9 +118,12 @@ enum class LayoutPreset
 /// Finds the preset named `name`, case-insensitively; nullopt if there is none.
 [[nodiscard]] std::optional<LayoutPreset> findLayoutPreset(std::string_view name);
 
-/// The visibility decision of `preset` for every panel, indexed by `Dock`. A
-/// panel added to the table above without a decision here fails to compile,
-/// so a new panel never comes up silently hidden (or shown) under a preset.
+/// The visibility decision of `preset` for every panel, indexed by `Dock`.
+/// Appending a `Dock` without extending every row below is not a compile
+/// error: a missing initializer in a std::array row default-constructs to
+/// DockVisibility{}, which is Hidden. The Default row is what actually catches
+/// it - its test checks every panel visible, so a forgotten panel shows up
+/// there as a hole rather than at compile time.
 [[nodiscard]] std::span<const DockVisibility> presetDocks(LayoutPreset preset);
 
 } // namespace th::app

@@ -191,7 +191,7 @@ private:
     QByteArray m_defaultState;
     // one dock widget per Dock, filled by buildDocks() in that enum's order;
     // applyLayoutPreset() reads presetDocks() against this array
-    std::array<QDockWidget*, 8> m_docks{};
+    std::array<QDockWidget*, kDockCount> m_docks{};
 };
 
 } // namespace th::app

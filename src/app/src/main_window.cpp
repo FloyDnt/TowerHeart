@@ -832,6 +832,16 @@ void MainWindow::buildDocks()
     QDockWidget* mapDock = makeDock(Dock::Map, m_map);
     m_docks = {content, assets, dialogue, console, inspector, jobs, timeline, mapDock};
 
+    // splits before tabify: QMainWindow::splitDockWidget moves its second dock
+    // to the new area through addChildWidget, which pulls that dock out of
+    // whatever tab group it already sits in. Tabifying first (as a past
+    // revision did) let this split pull Timeline back out of the Timeline/Map
+    // group it had just joined, leaving Map alone as a third dock - see the
+    // plan's note on the 5.8 regression
+    splitDockWidget(content, jobs, Qt::Vertical);
+    // under the Inspector: both belong to the open model and stay side by side
+    splitDockWidget(inspector, timeline, Qt::Vertical);
+
     // tabify from the same table the presets and the test read, so the two
     // groups are named once
     for (const TabGroup& group : tabGroups()) {
@@ -841,9 +851,19 @@ void MainWindow::buildDocks()
         }
         base->raise();
     }
-    splitDockWidget(content, jobs, Qt::Vertical);
-    // under the Inspector: both belong to the open model and stay side by side
-    splitDockWidget(inspector, timeline, Qt::Vertical);
+    // a safety net for the next time this function changes: verify the tabify
+    // above actually landed, instead of trusting the call order to stay right
+    for (const TabGroup& group : tabGroups()) {
+        QDockWidget* base = m_docks.at(static_cast<size_t>(group.docks.front()));
+        const QList<QDockWidget*> tabified = tabifiedDockWidgets(base);
+        for (const Dock which : group.docks.subspan(1)) {
+            QDockWidget* dock = m_docks.at(static_cast<size_t>(which));
+            if (!tabified.contains(dock)) {
+                log::warning("app", "{} did not land in the tab group of {}", dockPanel(which).objectName,
+                             dockPanel(group.docks.front()).objectName);
+            }
+        }
+    }
     // every height in one call, and never one dock on its own: a debug build of
     // Qt checks the area number of each dock in resizeDocks against the length
     // of the list it was handed, so a bottom dock (area 3) sized alone walks
