@@ -73,7 +73,10 @@ int main(int argc, char** argv)
     // step=2" that of the video document, --layout-preset
     // "default|models|map|text" applies a Window > Layout preset over the
     // restored user layout, case-insensitively, before the switches above
-    // (an unknown name is logged and the layout is left alone) (all of them
+    // (an unknown name is logged and the layout is left alone), --console
+    // "show,level=warning,category=app,find=layout" raises the Console dock
+    // ("show") and sets its filter from the rest (see parseConsoleFilter; a
+    // bad field is logged and the filter is left as it was) (all of them
     // stand in for the addressed keyboard and mouse input the GUI automation
     // rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
@@ -91,6 +94,7 @@ int main(int argc, char** argv)
     QString scriptView;
     QString xmlView;
     QString layoutPreset;
+    QString consoleSettings;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -123,6 +127,8 @@ int main(int argc, char** argv)
             document = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--layout-preset")) {
             layoutPreset = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--console")) {
+            consoleSettings = arguments.at(i + 1);
         }
     }
 
@@ -143,6 +149,9 @@ int main(int argc, char** argv)
             } else {
                 th::log::error("app", "unknown layout preset: {}", name.toStdString());
             }
+        }
+        if (!consoleSettings.isEmpty()) {
+            mainWindow->applyConsole(std::exchange(consoleSettings, QString()));
         }
         if (!overlays.isEmpty()) {
             mainWindow->applyOverlays(std::exchange(overlays, QString()));

@@ -32,6 +32,8 @@ th_add_executable(th_app
         src/key_layout.cpp
         src/layout_state.hpp
         src/layout_state.cpp
+        src/console_log.hpp
+        src/console_log.cpp
         src/shortcut_layout.hpp
         src/shortcut_layout.cpp
         src/main_window.hpp

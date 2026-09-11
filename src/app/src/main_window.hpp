@@ -121,6 +121,12 @@ public:
     /// presetDocks(). Reset layout is this same call with LayoutPreset::Default.
     void applyLayoutPreset(LayoutPreset preset);
 
+    /// Applies the --console switch: a "show" field (mixed in with the rest,
+    /// comma separated) raises the Console dock; everything else is parsed by
+    /// parseConsoleFilter() and becomes the panel's filter. A parse error is
+    /// logged and the filter is left as it was.
+    void applyConsole(const QString& settings);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 

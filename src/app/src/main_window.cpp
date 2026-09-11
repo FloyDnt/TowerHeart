@@ -940,6 +940,24 @@ void MainWindow::resetLayout()
     applyLayoutPreset(LayoutPreset::Default);
 }
 
+void MainWindow::applyConsole(const QString& settings)
+{
+    for (const QString& raw : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        if (raw.trimmed().compare(QLatin1String("show"), Qt::CaseInsensitive) == 0) {
+            QDockWidget* dock = m_docks.at(static_cast<size_t>(Dock::Console));
+            dock->setVisible(true);
+            dock->raise();
+            break;
+        }
+    }
+    const Result<ConsoleFilter> filter = parseConsoleFilter(settings.toStdString());
+    if (!filter) {
+        log::error("app", "{}", filter.error().message);
+        return;
+    }
+    m_console->setFilter(*filter);
+}
+
 void MainWindow::openProjectSettings()
 {
     if (!m_context.project()) {
