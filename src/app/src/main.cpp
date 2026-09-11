@@ -1,5 +1,6 @@
 #include "app_context.hpp"
 #include "launcher_window.hpp"
+#include "layout_state.hpp"
 #include "main_window.hpp"
 #include "shortcut_layout.hpp"
 #include "theme.hpp"
@@ -69,9 +70,12 @@ int main(int argc, char** argv)
     // game the way its View menu entry does and searches it for the text
     // behind a colon, --sound "play,loop=off,volume=40,seek=1.5" moves the
     // transport of the sound document and --video "play,seek=20,volume=40,
-    // step=2" that of the video document (all of them stand in for the
-    // addressed keyboard and mouse input the GUI automation rules keep off the
-    // owner's desktop)
+    // step=2" that of the video document, --layout-preset
+    // "default|models|map|text" applies a Window > Layout preset over the
+    // restored user layout, case-insensitively, before the switches above
+    // (an unknown name is logged and the layout is left alone) (all of them
+    // stand in for the addressed keyboard and mouse input the GUI automation
+    // rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
@@ -86,6 +90,7 @@ int main(int argc, char** argv)
     QString mapSelect;
     QString scriptView;
     QString xmlView;
+    QString layoutPreset;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -116,6 +121,8 @@ int main(int argc, char** argv)
             xmlView = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--document")) {
             document = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--layout-preset")) {
+            layoutPreset = arguments.at(i + 1);
         }
     }
 
@@ -129,6 +136,14 @@ int main(int argc, char** argv)
         mainWindow = std::make_unique<th::app::MainWindow>(context);
         mainWindow->show();
         mainWindow->openProject(project);
+        if (!layoutPreset.isEmpty()) {
+            const QString name = std::exchange(layoutPreset, QString());
+            if (const auto preset = th::app::findLayoutPreset(name.toStdString())) {
+                mainWindow->applyLayoutPreset(*preset);
+            } else {
+                th::log::error("app", "unknown layout preset: {}", name.toStdString());
+            }
+        }
         if (!overlays.isEmpty()) {
             mainWindow->applyOverlays(std::exchange(overlays, QString()));
         }

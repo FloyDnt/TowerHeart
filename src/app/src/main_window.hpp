@@ -1,11 +1,16 @@
 #pragma once
 
+#include "layout_state.hpp"
+
 #include <th/project/project.hpp>
 #include <th/render/map_filter.hpp>
 
 #include <QMainWindow>
 
+#include <array>
+
 class QAction;
+class QDockWidget;
 class QProgressBar;
 class QLabel;
 class QStackedWidget;
@@ -111,6 +116,11 @@ public:
     /// main() parses the arguments.
     void applyCameraView(const QString& name);
 
+    /// Applies a window layout preset: restores the geometry of the default
+    /// layout, then sets each panel's visibility and raised tab from
+    /// presetDocks(). Reset layout is this same call with LayoutPreset::Default.
+    void applyLayoutPreset(LayoutPreset preset);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -179,6 +189,9 @@ private:
     /// Head of the status line of the open map, up to the entity counts.
     QString m_mapStatusHead;
     QByteArray m_defaultState;
+    // one dock widget per Dock, filled by buildDocks() in that enum's order;
+    // applyLayoutPreset() reads presetDocks() against this array
+    std::array<QDockWidget*, 8> m_docks{};
 };
 
 } // namespace th::app

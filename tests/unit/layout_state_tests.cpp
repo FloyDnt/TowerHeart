@@ -93,3 +93,94 @@ TEST_CASE("a saved layout is read only when it is of this panel set", "[app][lay
     // a stamp of the right shape but of no set
     CHECK_FALSE(layoutStateUsable("0123456789abcdef", 512));
 }
+
+TEST_CASE("the four layout presets are named in menu order", "[app][layout]")
+{
+    const std::span<const LayoutPreset> presets = layoutPresets();
+    REQUIRE(presets.size() == 4);
+    CHECK(presets[0] == LayoutPreset::Default);
+    CHECK(presets[1] == LayoutPreset::Models);
+    CHECK(presets[2] == LayoutPreset::Map);
+    CHECK(presets[3] == LayoutPreset::Text);
+
+    std::set<std::string> names;
+    for (const LayoutPreset preset : presets) {
+        CHECK_FALSE(std::string(presetName(preset)).empty());
+        CHECK(names.insert(presetName(preset)).second);
+    }
+}
+
+TEST_CASE("a layout preset is found by name without regard to case", "[app][layout]")
+{
+    CHECK(findLayoutPreset("models") == LayoutPreset::Models);
+    CHECK(findLayoutPreset("MODELS") == LayoutPreset::Models);
+    CHECK(findLayoutPreset("Models") == LayoutPreset::Models);
+    CHECK_FALSE(findLayoutPreset("foo").has_value());
+    CHECK_FALSE(findLayoutPreset("").has_value());
+}
+
+TEST_CASE("every layout preset shows the Content panel", "[app][layout]")
+{
+    for (const LayoutPreset preset : layoutPresets()) {
+        const std::span<const DockVisibility> decisions = presetDocks(preset);
+        CHECK(decisions[static_cast<size_t>(Dock::Content)] != DockVisibility::Hidden);
+    }
+}
+
+TEST_CASE("the Default preset shows every panel with two raised", "[app][layout]")
+{
+    const std::span<const DockVisibility> decisions = presetDocks(LayoutPreset::Default);
+    int raised = 0;
+    for (const DockVisibility decision : decisions) {
+        CHECK(decision != DockVisibility::Hidden);
+        raised += decision == DockVisibility::Raised ? 1 : 0;
+    }
+    CHECK(raised == 2);
+    CHECK(decisions[static_cast<size_t>(Dock::Assets)] == DockVisibility::Raised);
+    CHECK(decisions[static_cast<size_t>(Dock::Timeline)] == DockVisibility::Raised);
+}
+
+TEST_CASE("every tab group panel is a panel of the table, in one group only", "[app][layout]")
+{
+    std::set<std::string> seen;
+    for (const TabGroup& group : tabGroups()) {
+        for (const Dock which : group.docks) {
+            const std::string name = dockPanel(which).objectName;
+            CHECK(seen.insert(name).second);
+        }
+    }
+}
+
+TEST_CASE("no layout preset raises more than one dock of a tab group", "[app][layout]")
+{
+    for (const LayoutPreset preset : layoutPresets()) {
+        const std::span<const DockVisibility> decisions = presetDocks(preset);
+        for (const TabGroup& group : tabGroups()) {
+            int raised = 0;
+            for (const Dock which : group.docks) {
+                const DockVisibility decision = decisions[static_cast<size_t>(which)];
+                raised += decision == DockVisibility::Raised ? 1 : 0;
+                // a raised dock has to be visible, or the tab it names is
+                // brought forward in a group nobody can see
+                if (decision == DockVisibility::Raised) {
+                    CHECK(decision != DockVisibility::Hidden);
+                }
+            }
+            CHECK(raised <= 1);
+        }
+    }
+}
+
+TEST_CASE("Models and Map show opposite panels of the model/map pair", "[app][layout]")
+{
+    const std::span<const DockVisibility> models = presetDocks(LayoutPreset::Models);
+    CHECK(models[static_cast<size_t>(Dock::Timeline)] == DockVisibility::Raised);
+    CHECK(models[static_cast<size_t>(Dock::Map)] == DockVisibility::Hidden);
+
+    const std::span<const DockVisibility> map = presetDocks(LayoutPreset::Map);
+    CHECK(map[static_cast<size_t>(Dock::Map)] == DockVisibility::Raised);
+    CHECK(map[static_cast<size_t>(Dock::Timeline)] == DockVisibility::Hidden);
+
+    const std::span<const DockVisibility> text = presetDocks(LayoutPreset::Text);
+    CHECK(text[static_cast<size_t>(Dock::Dialogue)] == DockVisibility::Raised);
+}

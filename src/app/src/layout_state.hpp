@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -66,5 +67,51 @@ inline constexpr const char* kMainToolBarName = "mainToolBar";
 /// never knew about wedged into a corner. A blob without the current
 /// fingerprint is dropped instead, and the default layout stands.
 [[nodiscard]] bool layoutStateUsable(std::string_view fingerprint, std::size_t stateBytes);
+
+/// One group of panels tabified together: the first dock is the one the
+/// others are tabified onto (the base QMainWindow::tabifyDockWidget takes).
+struct TabGroup
+{
+    std::span<const Dock> docks;
+};
+
+/// The two groups of tabbed panels: Assets/Dialogue/Console at the bottom,
+/// Timeline/Map on the right. buildDocks() tabifies from this table so it
+/// is named once, and a preset's raised dock is checked against it.
+[[nodiscard]] std::span<const TabGroup> tabGroups();
+
+/// Whether a panel is hidden, visible, or visible and raised to the front of
+/// its tab group, under a layout preset.
+enum class DockVisibility
+{
+    Hidden,
+    Visible,
+    Raised
+};
+
+/// A named layout preset: what a window built for one occasion (models, a
+/// map, text) wants each panel to be, on top of the geometry of the default
+/// layout - a preset only ever decides visibility and which tab is raised.
+enum class LayoutPreset
+{
+    Default,
+    Models,
+    Map,
+    Text
+};
+
+/// The four presets, in the order the Window > Layout menu lists them.
+[[nodiscard]] std::span<const LayoutPreset> layoutPresets();
+
+/// Display name of a preset, as the menu and the --layout-preset switch spell it.
+[[nodiscard]] const char* presetName(LayoutPreset preset);
+
+/// Finds the preset named `name`, case-insensitively; nullopt if there is none.
+[[nodiscard]] std::optional<LayoutPreset> findLayoutPreset(std::string_view name);
+
+/// The visibility decision of `preset` for every panel, indexed by `Dock`. A
+/// panel added to the table above without a decision here fails to compile,
+/// so a new panel never comes up silently hidden (or shown) under a preset.
+[[nodiscard]] std::span<const DockVisibility> presetDocks(LayoutPreset preset);
 
 } // namespace th::app

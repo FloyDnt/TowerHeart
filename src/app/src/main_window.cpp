@@ -759,6 +759,14 @@ void MainWindow::buildMenus()
     connect(quests, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("quests")); });
 
     QMenu* window = menuBar()->addMenu(QStringLiteral("&Window"));
+    QMenu* layoutMenu = window->addMenu(QStringLiteral("&Layout"));
+    // no checkmarks: one would go stale the moment a panel is dragged out of
+    // place, and a checkmark that lies is worse than none
+    for (const LayoutPreset preset : layoutPresets()) {
+        QAction* action = layoutMenu->addAction(QString::fromLatin1(presetName(preset)));
+        connect(action, &QAction::triggered, this, [this, preset]() { applyLayoutPreset(preset); });
+    }
+    window->addSeparator();
     QAction* reset = window->addAction(actionIcon("reset_layout"), QStringLiteral("&Reset layout"));
     connect(reset, &QAction::triggered, this, &MainWindow::resetLayout);
     window->addSeparator();
@@ -822,16 +830,20 @@ void MainWindow::buildDocks()
     QDockWidget* jobs = makeDock(Dock::Jobs, m_jobs);
     QDockWidget* timeline = makeDock(Dock::Timeline, m_timeline);
     QDockWidget* mapDock = makeDock(Dock::Map, m_map);
-    tabifyDockWidget(assets, dialogue);
-    tabifyDockWidget(assets, console);
-    assets->raise();
+    m_docks = {content, assets, dialogue, console, inspector, jobs, timeline, mapDock};
+
+    // tabify from the same table the presets and the test read, so the two
+    // groups are named once
+    for (const TabGroup& group : tabGroups()) {
+        QDockWidget* base = m_docks.at(static_cast<size_t>(group.docks.front()));
+        for (const Dock which : group.docks.subspan(1)) {
+            tabifyDockWidget(base, m_docks.at(static_cast<size_t>(which)));
+        }
+        base->raise();
+    }
     splitDockWidget(content, jobs, Qt::Vertical);
     // under the Inspector: both belong to the open model and stay side by side
     splitDockWidget(inspector, timeline, Qt::Vertical);
-    // one document at a time in the centre, so the Map switches share the place
-    // the Timeline holds for a model
-    tabifyDockWidget(timeline, mapDock);
-    timeline->raise();
     // every height in one call, and never one dock on its own: a debug build of
     // Qt checks the area number of each dock in resizeDocks against the length
     // of the list it was handed, so a bottom dock (area 3) sized alone walks
@@ -886,9 +898,26 @@ void MainWindow::saveLayout()
     settings.setValue(QStringLiteral("mainWindow/layout"), QString::fromStdString(layoutFingerprint()));
 }
 
+void MainWindow::applyLayoutPreset(LayoutPreset preset)
+{
+    // the geometry always comes from the default layout - a preset only
+    // decides which panels show and which tab of a group is raised
+    restoreState(m_defaultState);
+    const std::span<const DockVisibility> decisions = presetDocks(preset);
+    for (size_t i = 0; i < m_docks.size(); ++i) {
+        QDockWidget* dock = m_docks.at(i);
+        const DockVisibility decision = decisions[i];
+        dock->setVisible(decision != DockVisibility::Hidden);
+        if (decision == DockVisibility::Raised) {
+            dock->raise();
+        }
+    }
+    m_status->setText(QStringLiteral("Layout: %1").arg(QString::fromLatin1(presetName(preset))));
+}
+
 void MainWindow::resetLayout()
 {
-    restoreState(m_defaultState);
+    applyLayoutPreset(LayoutPreset::Default);
 }
 
 void MainWindow::openProjectSettings()
