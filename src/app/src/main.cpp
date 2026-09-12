@@ -76,7 +76,12 @@ int main(int argc, char** argv)
     // (an unknown name is logged and the layout is left alone), --console
     // "show,level=warning,category=app,find=layout" raises the Console dock
     // ("show") and sets its filter from the rest (see parseConsoleFilter; a
-    // bad field is logged and the filter is left as it was) (all of them
+    // bad field is logged and the filter is left as it was), --settings
+    // "show,grid=off,msaa=8,background=#404040,fly-speed=30,volume=40,
+    // export-preset=Unity,export-layout=flat,export-overwrite=on,
+    // log-level=debug" opens the Settings dialog ("show") and applies the
+    // rest for this run alone, without writing the store (a bad field is
+    // logged and nothing changes) (all of them
     // stand in for the addressed keyboard and mouse input the GUI automation
     // rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
@@ -95,6 +100,7 @@ int main(int argc, char** argv)
     QString xmlView;
     QString layoutPreset;
     QString consoleSettings;
+    QString appSettings;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -129,6 +135,8 @@ int main(int argc, char** argv)
             layoutPreset = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--console")) {
             consoleSettings = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--settings")) {
+            appSettings = arguments.at(i + 1);
         }
     }
 
@@ -142,6 +150,11 @@ int main(int argc, char** argv)
         mainWindow = std::make_unique<th::app::MainWindow>(context);
         mainWindow->show();
         mainWindow->openProject(project);
+        // before the switches below: they are about this document, these are
+        // about the window they open in
+        if (!appSettings.isEmpty()) {
+            mainWindow->applySettingsSwitch(std::exchange(appSettings, QString()));
+        }
         if (!layoutPreset.isEmpty()) {
             const QString name = std::exchange(layoutPreset, QString());
             if (const auto preset = th::app::findLayoutPreset(name.toStdString())) {

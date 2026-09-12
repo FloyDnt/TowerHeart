@@ -17,6 +17,7 @@
 #include <th/render/map_objects.hpp>
 
 #include <QMetaObject>
+#include <QSettings>
 #include <QString>
 
 #include <algorithm>
@@ -32,6 +33,31 @@ namespace th::app {
 namespace {
 
 constexpr const char* kCancelledMessage = "cancelled";
+
+/// The settings store of the running application. QSettings is the registry on
+/// Windows; the keys are the ones app_settings names, so a value written by an
+/// older build under "sound/volume" or "export/preset" still reads back.
+class QtSettingsStore : public SettingsStore
+{
+public:
+    [[nodiscard]] std::optional<std::string> get(std::string_view key) const override
+    {
+        const QVariant value = m_settings.value(QString::fromUtf8(key.data(), static_cast<qsizetype>(key.size())));
+        if (!value.isValid()) {
+            return std::nullopt;
+        }
+        return value.toString().toStdString();
+    }
+
+    void set(std::string_view key, std::string_view value) override
+    {
+        m_settings.setValue(QString::fromUtf8(key.data(), static_cast<qsizetype>(key.size())),
+                            QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size())));
+    }
+
+private:
+    mutable QSettings m_settings;
+};
 
 /// A key with no chunk that names an audio file. A loose .wav is no content
 /// kind of the catalog, so such a key is opened from the path it carries
@@ -194,6 +220,14 @@ AppContext::AppContext(QObject* parent) : QObject(parent)
 
     m_exporters = exporter::defaultExporters();
     m_thumbnails = std::make_unique<ThumbnailProvider>(*this);
+
+    m_settingsStore = std::make_unique<QtSettingsStore>();
+    StoredSettings stored = fromStore(*m_settingsStore);
+    for (const std::string& problem : stored.problems) {
+        log::warning("app", "stored setting taken as the default: {}", problem);
+    }
+    m_settings = std::move(stored.settings);
+    log::setMinimumLevel(m_settings.logLevel);
 }
 
 AppContext::~AppContext()
@@ -269,6 +303,22 @@ void AppContext::openProject(const project::ProjectFile& project)
             slot->catalog = std::make_shared<project::Catalog>(std::move(*result));
             return Status::success();
         });
+}
+
+void AppContext::applySettings(const AppSettings& settings, bool persist)
+{
+    AppSettings edited = settings;
+    for (const std::string& key : clampSettings(edited)) {
+        log::warning("app", "setting out of range, corrected: {}", key);
+    }
+    m_settings = std::move(edited);
+    if (persist) {
+        toStore(m_settings, *m_settingsStore);
+    }
+    // the level is process wide rather than a property of any widget, so it is
+    // set here and not by whoever draws the settings
+    log::setMinimumLevel(m_settings.logLevel);
+    emit settingsChanged();
 }
 
 void AppContext::applyProjectSettings(const project::ProjectFile& project)

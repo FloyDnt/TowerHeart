@@ -15,6 +15,7 @@
 #include "panels/timeline_panel.hpp"
 #include "quest_document.hpp"
 #include "script_document.hpp"
+#include "settings_dialog.hpp"
 #include "sound_document.hpp"
 #include "texture_document.hpp"
 #include "video_document.hpp"
@@ -55,6 +56,34 @@
 #include <QVBoxLayout>
 
 namespace th::app {
+namespace {
+
+/// The clear colour is a screen colour already (see spaceToGame/sRGB in
+/// th_render), so the digits of "#rrggbb" map straight onto it.
+glm::vec4 colorFromHex(const std::string& hex)
+{
+    const QColor color(QString::fromStdString(hex));
+    return glm::vec4(static_cast<float>(color.redF()), static_cast<float>(color.greenF()),
+                     static_cast<float>(color.blueF()), 1.0f);
+}
+
+/// A copy of the settings with `edit` applied, put in force and stored.
+/// Everything the menus change goes through here, so a menu item and the
+/// dialog write the same value to the same place.
+template <typename Edit>
+void editSettings(AppContext& context, Edit edit)
+{
+    AppSettings settings = context.settings();
+    edit(settings);
+    context.applySettings(settings, true);
+}
+
+} // namespace
+
+// the renderer carries the same default, and the settings put theirs on it at
+// start-up, so the two spellings have to agree
+static_assert(render::RenderSettings{}.msaaSamples == kMsaaSamplesDefault,
+              "the default sample count of the settings is the renderer's own default");
 
 MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(parent), m_context(context)
 {
@@ -321,6 +350,10 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(m_map, &MapPanel::environmentSelected, this,
             [this](int index) { m_viewport->setMapEnvironment(static_cast<size_t>(index)); });
 
+    connect(&m_context, &AppContext::settingsChanged, this, &MainWindow::syncSettings);
+    // the stored settings reach the viewport and the menus before the first paint
+    syncSettings();
+
     // every dock and the tool bar exist by now: restoreState places only the
     // docks it finds by name, and the default layout kept here has to carry
     // every panel for Reset layout to put them all back
@@ -347,10 +380,12 @@ void MainWindow::applyOverlays(const QString& names)
             m_skeletonOff->setChecked(true);
         } else if (name == QLatin1String("bounds")) {
             m_bounds->setChecked(true);
-        } else if (name == QLatin1String("grid")) {
-            m_grid->setChecked(true);
-        } else if (name == QLatin1String("no-grid")) {
-            m_grid->setChecked(false);
+        } else if (name == QLatin1String("grid") || name == QLatin1String("no-grid")) {
+            // a switch of this run, not a wish to store: the menu follows it
+            // through settingsChanged, the store stays as the owner left it
+            AppSettings settings = m_context.settings();
+            settings.gridVisible = name == QLatin1String("grid");
+            m_context.applySettings(settings, false);
         } else {
             log::warning("app", "unknown overlay: {}", name.toStdString());
         }
@@ -589,6 +624,10 @@ void MainWindow::buildMenus()
     QAction* closeProject = file->addAction(QStringLiteral("&Close project"));
     connect(closeProject, &QAction::triggered, this, [this]() { m_context.closeProject(); });
     file->addSeparator();
+    QAction* appSettings = file->addAction(QStringLiteral("&Settings..."));
+    appSettings->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
+    connect(appSettings, &QAction::triggered, this, &MainWindow::openSettings);
+    file->addSeparator();
     QAction* quit = file->addAction(QStringLiteral("E&xit"));
     quit->setShortcut(QKeySequence::Quit);
     connect(quit, &QAction::triggered, this, &QWidget::close);
@@ -667,7 +706,8 @@ void MainWindow::buildMenus()
     grid->setCheckable(true);
     grid->setChecked(true);
     grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
-    connect(grid, &QAction::toggled, this, [this](bool on) { m_viewport->setGridVisible(on); });
+    connect(grid, &QAction::toggled, this,
+            [this](bool on) { editSettings(m_context, [on](AppSettings& s) { s.gridVisible = on; }); });
     m_grid = grid;
 
     view->addSeparator();
@@ -705,48 +745,37 @@ void MainWindow::buildMenus()
     addShadingMode(QStringLiteral("&Unlit"), render::ViewMode::Unlit, false);
     addShadingMode(QStringLiteral("&Normals"), render::ViewMode::Normals, false);
 
+    // the menu and the settings dialog show one value: both write through the
+    // settings, and syncSettings() moves the checkmarks back
     QMenu* msaaMenu = view->addMenu(QStringLiteral("&MSAA"));
-    auto* msaaGroup = new QActionGroup(this);
-    const auto addMsaaOption = [this, msaaMenu, msaaGroup](const QString& label, int samples, bool checked) {
-        QAction* action = msaaMenu->addAction(label);
+    m_msaaGroup = new QActionGroup(this);
+    for (const int samples : msaaSampleCounts()) {
+        QAction* action =
+            msaaMenu->addAction(samples == 0 ? QStringLiteral("&Off") : QStringLiteral("&%1x").arg(samples));
         action->setCheckable(true);
-        action->setChecked(checked);
-        msaaGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, samples]() {
-            m_viewport->renderer().settings().msaaSamples = samples;
-            m_viewport->update();
-        });
-    };
-    const int msaaDefault = m_viewport->renderer().settings().msaaSamples;
-    addMsaaOption(QStringLiteral("&Off"), 0, msaaDefault == 0);
-    addMsaaOption(QStringLiteral("&2x"), 2, msaaDefault == 2);
-    addMsaaOption(QStringLiteral("&4x"), 4, msaaDefault == 4);
-    addMsaaOption(QStringLiteral("&8x"), 8, msaaDefault == 8);
+        action->setData(samples);
+        m_msaaGroup->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [this, samples]() { editSettings(m_context, [samples](AppSettings& s) { s.msaaSamples = samples; }); });
+    }
 
     QMenu* backgroundMenu = view->addMenu(QStringLiteral("&Background"));
-    const auto setBackground = [this](const glm::vec4& color) {
-        m_viewport->scene().background = color;
-        m_viewport->update();
+    const auto setBackground = [this](const QString& hex) {
+        editSettings(m_context, [&hex](AppSettings& s) { s.background = hex.toStdString(); });
     };
     QAction* darkBackground = backgroundMenu->addAction(QStringLiteral("&Dark (default)"));
     connect(darkBackground, &QAction::triggered, this,
-            [setBackground]() { setBackground(glm::vec4(0.12f, 0.13f, 0.16f, 1.0f)); });
+            [setBackground]() { setBackground(QString::fromStdString(settingsDefaults().background)); });
     // a neutral mid grey to judge the diffuse colour of a model against
     QAction* greyBackground = backgroundMenu->addAction(QStringLiteral("&Grey"));
-    connect(greyBackground, &QAction::triggered, this,
-            [setBackground]() { setBackground(glm::vec4(0.5f, 0.5f, 0.5f, 1.0f)); });
+    connect(greyBackground, &QAction::triggered, this, [setBackground]() { setBackground(QStringLiteral("#808080")); });
     backgroundMenu->addSeparator();
     QAction* customBackground = backgroundMenu->addAction(QStringLiteral("&Custom..."));
     connect(customBackground, &QAction::triggered, this, [this, setBackground]() {
-        const glm::vec4& current = m_viewport->scene().background;
-        // the clear colour is a screen colour already (see spaceToGame/sRGB in
-        // th_render), so the dialog's sRGB values map straight across
-        const QColor initial = QColor::fromRgbF(static_cast<double>(current.r), static_cast<double>(current.g),
-                                                static_cast<double>(current.b));
+        const QColor initial(QString::fromStdString(m_context.settings().background));
         const QColor chosen = QColorDialog::getColor(initial, this, QStringLiteral("Background Color"));
         if (chosen.isValid()) {
-            setBackground(glm::vec4(static_cast<float>(chosen.redF()), static_cast<float>(chosen.greenF()),
-                                    static_cast<float>(chosen.blueF()), 1.0f));
+            setBackground(chosen.name(QColor::HexRgb));
         }
     });
 
@@ -836,8 +865,7 @@ void MainWindow::buildDocks()
     // to the new area through addChildWidget, which pulls that dock out of
     // whatever tab group it already sits in. Tabifying first (as a past
     // revision did) let this split pull Timeline back out of the Timeline/Map
-    // group it had just joined, leaving Map alone as a third dock - see the
-    // plan's note on the 5.8 regression
+    // group it had just joined, leaving Map alone as a third dock
     splitDockWidget(content, jobs, Qt::Vertical);
     // under the Inspector: both belong to the open model and stay side by side
     splitDockWidget(inspector, timeline, Qt::Vertical);
@@ -956,6 +984,56 @@ void MainWindow::applyConsole(const QString& settings)
         return;
     }
     m_console->setFilter(*filter);
+}
+
+void MainWindow::applySettingsSwitch(const QString& settings)
+{
+    bool show = false;
+    for (const QString& raw : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        if (raw.trimmed().compare(QLatin1String("show"), Qt::CaseInsensitive) == 0) {
+            show = true;
+            break;
+        }
+    }
+    const Result<SettingsUpdate> update = parseSettingsSwitch(settings.toStdString());
+    if (!update) {
+        log::error("app", "{}", update.error().message);
+        return;
+    }
+    if (!update->empty()) {
+        AppSettings edited = m_context.settings();
+        update->applyTo(edited);
+        // for this session alone: an automation run must leave the store the
+        // way the owner set it
+        m_context.applySettings(edited, false);
+    }
+    if (show) {
+        openSettings();
+    }
+}
+
+void MainWindow::openSettings()
+{
+    auto* dialog = new SettingsDialog(m_context, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->open();
+}
+
+void MainWindow::syncSettings()
+{
+    const AppSettings& settings = m_context.settings();
+    {
+        const QSignalBlocker blocker(m_grid); // the menu shows the value, it does not set it again
+        m_grid->setChecked(settings.gridVisible);
+    }
+    m_viewport->setGridVisible(settings.gridVisible);
+    for (QAction* action : m_msaaGroup->actions()) {
+        action->setChecked(action->data().toInt() == settings.msaaSamples);
+    }
+    m_viewport->renderer().settings().msaaSamples = settings.msaaSamples;
+    m_viewport->setBackground(colorFromHex(settings.background));
+    m_viewport->setFlySpeed(settings.flySpeed);
+    m_viewport->update();
 }
 
 void MainWindow::openProjectSettings()

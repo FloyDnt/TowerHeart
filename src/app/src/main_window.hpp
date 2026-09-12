@@ -10,6 +10,7 @@
 #include <array>
 
 class QAction;
+class QActionGroup;
 class QDockWidget;
 class QProgressBar;
 class QLabel;
@@ -127,6 +128,13 @@ public:
     /// logged and the filter is left as it was.
     void applyConsole(const QString& settings);
 
+    /// Applies the --settings switch: a "show" field (mixed in with the rest,
+    /// comma separated) opens the Settings dialog; everything else is parsed
+    /// by parseSettingsSwitch() and applied for this session alone, without
+    /// reaching the store - an automation run must not overwrite what the
+    /// owner set. A parse error is logged and nothing changes.
+    void applySettingsSwitch(const QString& settings);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -138,6 +146,12 @@ private:
     void saveLayout();
     void resetLayout();
     void openProjectSettings();
+    /// File > Settings...: opened with QDialog::open(), so the rest of the
+    /// start-up switches and the automation's screenshots keep running.
+    void openSettings();
+    /// Puts AppContext::settings() on the viewport, the log and the menu items
+    /// that show the same values; connected to AppContext::settingsChanged().
+    void syncSettings();
     /// Applies and clears m_pendingCameraView, once there is a box to frame.
     void applyPendingCameraView();
     /// The same for m_pendingMapShow, once a map is open.
@@ -180,6 +194,9 @@ private:
     QAction* m_skeletonCurrent = nullptr;
     QAction* m_bounds = nullptr;
     QAction* m_grid = nullptr;
+    // the MSAA options of the View menu; the sample count rides along as the
+    // action's data, so the settings pick the right checkmark by value
+    QActionGroup* m_msaaGroup = nullptr;
     /// Camera view named by --view, waiting for the document it frames to open.
     QString m_pendingCameraView;
     /// Switches named by --map-show, waiting for a map to open.

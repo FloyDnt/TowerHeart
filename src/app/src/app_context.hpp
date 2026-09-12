@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app_settings.hpp"
 #include "job_registry.hpp"
 #include "material_view.hpp"
 #include "script_mentions.hpp"
@@ -81,6 +82,17 @@ public:
     /// Opens the project and starts indexing the installation in the background.
     void openProject(const project::ProjectFile& project);
     void closeProject();
+
+    /// Settings of the application: the viewport defaults, the volume, the
+    /// fields of the export dialog and the log level. One owner, so a panel
+    /// reads a value instead of reaching into the store on its own.
+    [[nodiscard]] const AppSettings& settings() const { return m_settings; }
+
+    /// Puts `settings` in force: clamps them, writes them to the store when
+    /// `persist` (the --settings switch applies for the session alone and
+    /// leaves the store untouched), sets the minimum log level and reports
+    /// settingsChanged() so the viewport, the documents and the menus follow.
+    void applySettings(const AppSettings& settings, bool persist);
 
     /// Applies settings edited in the Project Settings dialog: replaces the
     /// stored project (already saved to disk by the dialog) and applies the
@@ -395,6 +407,9 @@ signals:
     void selectionChanged(const th::project::AssetEntry* asset);
     void statusMessage(const QString& message, int timeoutMs);
 
+    /// settings() holds new values; every reader applies what it is in charge of.
+    void settingsChanged();
+
     void modelOpened(const QString& name);
     void modelClosed();
     void modelFailed(const QString& message);
@@ -607,6 +622,10 @@ private:
     JobSystem m_jobs;
     JobRegistry m_jobRegistry;
     project::PackCache m_packs;
+    AppSettings m_settings;
+    // QSettings behind the interface app_settings declares; the constructor
+    // reads it once and applySettings() writes it back when asked to
+    std::unique_ptr<SettingsStore> m_settingsStore;
     // its worker thread reads through m_packs, so it stands after the cache
     // and the destructor lets it go before anything else
     std::unique_ptr<ThumbnailProvider> m_thumbnails;
