@@ -14,6 +14,7 @@ add_executable(th_tests
     unit/layout_state_tests.cpp
     unit/console_log_tests.cpp
     unit/app_settings_tests.cpp
+    unit/toast_queue_tests.cpp
     unit/json_tests.cpp
     unit/catalog_cache_tests.cpp
     unit/game_files_tests.cpp
@@ -66,6 +67,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/layout_state.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/console_log.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/app_settings.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/toast_queue.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/waveform.cpp

@@ -35,6 +35,7 @@ class LocalizationDocument;
 class QuestDocument;
 class ScriptDocument;
 class XmlDocument;
+class ToastStack;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
@@ -167,6 +168,7 @@ private:
 
     AppContext& m_context;
     QStackedWidget* m_centre = nullptr;
+    ToastStack* m_toasts = nullptr;
     ViewportWidget* m_viewport = nullptr;
     TextureDocument* m_texture = nullptr;
     SoundDocument* m_sound = nullptr;

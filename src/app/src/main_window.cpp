@@ -18,6 +18,7 @@
 #include "settings_dialog.hpp"
 #include "sound_document.hpp"
 #include "texture_document.hpp"
+#include "toast_stack.hpp"
 #include "video_document.hpp"
 #include "viewport_widget.hpp"
 #include "xml_document.hpp"
@@ -35,6 +36,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QColorDialog>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -53,6 +55,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace th::app {
@@ -113,6 +116,9 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_centre->addWidget(m_script);
     m_centre->addWidget(m_xml);
     setCentralWidget(m_centre);
+    // over whichever page m_centre shows, not one of its own - a toast has no
+    // business replacing the document in the middle of the window
+    m_toasts = new ToastStack(m_centre);
 
     buildMenus();
     buildDocks();
@@ -349,6 +355,57 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
             [this](const render::MapFilter& filter) { m_viewport->setMapFilter(filter); });
     connect(m_map, &MapPanel::environmentSelected, this,
             [this](int index) { m_viewport->setMapEnvironment(static_cast<size_t>(index)); });
+
+    // toasts: only the outcome of a long operation and the failure to open
+    // something, never the running commentary statusMessage() already carries
+    connect(&m_context, &AppContext::exportFinished, this, [this]() {
+        const std::shared_ptr<const exporter::ExportReport>& report = m_context.exportReport();
+        if (!report) {
+            return;
+        }
+        const exporter::ExportTotals& totals = report->totals;
+        const QString text = QStringLiteral("%1 of %2 assets, %3 failed, %4 skipped")
+                                 .arg(static_cast<qulonglong>(totals.ok))
+                                 .arg(static_cast<qulonglong>(totals.assets))
+                                 .arg(static_cast<qulonglong>(totals.failed))
+                                 .arg(static_cast<qulonglong>(totals.skipped));
+        m_toasts->push(ToastKind::Info, QStringLiteral("Export finished"), text,
+                       {QStringLiteral("Open folder"), QStringLiteral("Report")});
+    });
+    connect(&m_context, &AppContext::exportFailed, this, [this](const QString& message) {
+        m_toasts->push(ToastKind::Error, QStringLiteral("Export failed"), message);
+    });
+    connect(&m_context, &AppContext::openFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Open"), message); });
+    connect(&m_context, &AppContext::catalogFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Catalog"), message); });
+    connect(&m_context, &AppContext::modelFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Model"), message); });
+    connect(&m_context, &AppContext::textureFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Texture"), message); });
+    connect(&m_context, &AppContext::soundFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Sound"), message); });
+    connect(&m_context, &AppContext::videoFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Video"), message); });
+    connect(&m_context, &AppContext::mapFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Map"), message); });
+    connect(&m_context, &AppContext::textFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Text"), message); });
+    connect(&m_context, &AppContext::scriptFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Script"), message); });
+    connect(&m_context, &AppContext::xmlFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("XML"), message); });
+    connect(m_toasts, &ToastStack::actionTriggered, this, [this](quint64, const QString& action) {
+        const std::shared_ptr<const exporter::ExportReport>& report = m_context.exportReport();
+        if (!report) {
+            return;
+        }
+        if (action == QStringLiteral("Open folder")) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(report->outputDir.wstring())));
+        } else if (action == QStringLiteral("Report")) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(report->reportFile().wstring())));
+        }
+    });
 
     connect(&m_context, &AppContext::settingsChanged, this, &MainWindow::syncSettings);
     // the stored settings reach the viewport and the menus before the first paint

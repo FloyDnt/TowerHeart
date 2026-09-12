@@ -4,11 +4,13 @@
 #include "main_window.hpp"
 #include "shortcut_layout.hpp"
 #include "theme.hpp"
+#include "toast_queue.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/version.hpp>
+#include <th/export/export_preset.hpp>
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -81,7 +83,11 @@ int main(int argc, char** argv)
     // export-preset=Unity,export-layout=flat,export-overwrite=on,
     // log-level=debug" opens the Settings dialog ("show") and applies the
     // rest for this run alone, without writing the store (a bad field is
-    // logged and nothing changes) (all of them
+    // logged and nothing changes), --export "folder=<folder>[,preset=<name>]
+    // [,layout=mirror|flat]" exports the asset --open names as soon as the
+    // catalog can resolve it, with the settings' own export preset, layout and
+    // overwrite unless the switch overrides the preset or the layout (needs
+    // --open; without it the switch is only logged) (all of them
     // stand in for the addressed keyboard and mouse input the GUI automation
     // rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
@@ -101,6 +107,7 @@ int main(int argc, char** argv)
     QString layoutPreset;
     QString consoleSettings;
     QString appSettings;
+    QString exportSwitch;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -137,6 +144,8 @@ int main(int argc, char** argv)
             consoleSettings = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--settings")) {
             appSettings = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--export")) {
+            exportSwitch = arguments.at(i + 1);
         }
     }
 
@@ -206,7 +215,34 @@ int main(int argc, char** argv)
             if (part >= 0) {
                 context.selectPartWhenOpened(std::exchange(part, -1));
             }
-            context.openAssetWhenReady(th::AssetRef::fromString(std::exchange(openKey, QString()).toStdString()));
+            const th::AssetRef ref = th::AssetRef::fromString(std::exchange(openKey, QString()).toStdString());
+            if (!exportSwitch.isEmpty()) {
+                const th::Result<th::app::ExportSwitch> parsed =
+                    th::app::parseExportSwitch(std::exchange(exportSwitch, QString()).toStdString());
+                if (!parsed) {
+                    th::log::error("app", "{}", parsed.error().message);
+                } else {
+                    // the same overlay order the export dialog follows: the
+                    // settings' own preset/layout/overwrite, then the fields the
+                    // switch actually named on top of them
+                    const th::app::AppSettings& settings = context.settings();
+                    th::exporter::ExportOptions options;
+                    options.outputDir = th::file::fromUtf8(parsed->folder);
+                    options.overwrite = settings.exportOverwrite;
+                    const std::string presetName = parsed->preset.value_or(settings.exportPreset);
+                    const th::exporter::ExportLayout layout = parsed->layout.value_or(settings.exportLayout);
+                    if (presetName != "Custom") {
+                        if (const th::Result<th::exporter::ExportOptions> withPreset =
+                                th::exporter::applyPreset(presetName, options)) {
+                            options = *withPreset;
+                        }
+                    }
+                    context.exportAssetWhenReady(ref, std::move(options), layout);
+                }
+            }
+            context.openAssetWhenReady(ref);
+        } else if (!exportSwitch.isEmpty()) {
+            th::log::error("app", "--export needs --open to name what it exports");
         }
     };
 

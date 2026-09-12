@@ -467,11 +467,14 @@ void AppContext::openAsset(const AssetRef& ref)
         return;
     }
     if (entry == nullptr) {
-        // no kind to report against, so this goes to the status bar and the log
-        // rather than to one document's failed signal
+        // no kind to report against, so there is no one document's failed
+        // signal for this - the status bar, the log and the toast all carry
+        // the same line
+        const QString message =
+            QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString()));
         log::error("app", "no asset {} in the catalog", ref.toString());
-        emit statusMessage(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())),
-                           8000);
+        emit statusMessage(message, 8000);
+        emit openFailed(message);
         return;
     }
     switch (entry->kind) {
@@ -1789,6 +1792,23 @@ void AppContext::exportAssets(std::vector<AssetRef> assets, exporter::ExportOpti
         });
 }
 
+void AppContext::exportAssetWhenReady(const AssetRef& ref, exporter::ExportOptions options,
+                                      exporter::ExportLayout layout)
+{
+    if (m_catalog) {
+        const project::AssetEntry* entry = m_catalog->find(ref);
+        if (entry == nullptr) {
+            emit exportFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
+            return;
+        }
+        exportAssets({m_catalog->refOf(*entry)}, std::move(options), layout);
+        return;
+    }
+    m_pendingExportRef = ref;
+    m_pendingExportOptions = std::move(options);
+    m_pendingExportLayout = layout;
+}
+
 void AppContext::adoptExport(quint64 id)
 {
     m_exportJob = 0;
@@ -1806,6 +1826,8 @@ void AppContext::adoptExport(quint64 id)
                                ? QStringLiteral("The export produced nothing")
                                : QStringLiteral("Export failed: %1").arg(QString::fromStdString(info->message)),
                            10000);
+        emit exportFailed(info->message.empty() ? QStringLiteral("the export produced nothing")
+                                                : QString::fromStdString(info->message));
         return;
     }
     m_exportReport = slot->report;
@@ -2006,6 +2028,13 @@ void AppContext::adoptCatalog(std::shared_ptr<project::Catalog> catalog)
         const AssetRef pending = *m_pendingAssetRef;
         m_pendingAssetRef.reset();
         openAsset(pending);
+    }
+    if (m_pendingExportRef) {
+        const AssetRef ref = *m_pendingExportRef;
+        exporter::ExportOptions options = std::move(m_pendingExportOptions);
+        const exporter::ExportLayout layout = m_pendingExportLayout;
+        m_pendingExportRef.reset();
+        exportAssetWhenReady(ref, std::move(options), layout);
     }
 }
 

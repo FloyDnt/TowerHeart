@@ -385,6 +385,13 @@ public:
     void exportAssets(std::vector<AssetRef> assets, exporter::ExportOptions options,
                       exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool installationText = false);
 
+    /// The same, for one asset named by a key rather than resolved already:
+    /// held back until there is a catalog to resolve it against, the way
+    /// openAssetWhenReady() holds an --open key. Entry point of the --export
+    /// switch.
+    void exportAssetWhenReady(const AssetRef& ref, exporter::ExportOptions options,
+                              exporter::ExportLayout layout = exporter::ExportLayout::Mirror);
+
     /// The exporters this build carries, shared by every export.
     [[nodiscard]] const exporter::ExporterRegistry& exporters() const { return m_exporters; }
 
@@ -406,6 +413,11 @@ signals:
     void catalogCancelled();
     void selectionChanged(const th::project::AssetEntry* asset);
     void statusMessage(const QString& message, int timeoutMs);
+
+    /// openAsset() found no asset the key names - the same text
+    /// statusMessage() already carries for the status bar and the log, here
+    /// for the toast that shows it too.
+    void openFailed(const QString& message);
 
     /// settings() holds new values; every reader applies what it is in charge of.
     void settingsChanged();
@@ -451,6 +463,9 @@ signals:
 
     /// An export finished; the report says what came of it.
     void exportFinished();
+    /// An export failed; "Export stopped" (the user cancelled it) is neither
+    /// this nor exportFinished() and stays a status bar line only.
+    void exportFailed(const QString& message);
 
     /// The XML document holds a new block.
     void xmlOpened(const QString& name);
@@ -675,6 +690,10 @@ private:
     std::shared_ptr<const exporter::ExportReport> m_exportReport;
     std::shared_ptr<ExportSlot> m_exportSlot;
     u64 m_exportJob = 0;
+    /// A --export switch waiting for the catalog, like m_pendingAssetRef.
+    std::optional<AssetRef> m_pendingExportRef;
+    exporter::ExportOptions m_pendingExportOptions;
+    exporter::ExportLayout m_pendingExportLayout = exporter::ExportLayout::Mirror;
     std::shared_ptr<MatchSlot> m_matchSlot;
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;

@@ -34,6 +34,10 @@ th_add_executable(th_app
         src/layout_state.cpp
         src/console_log.hpp
         src/console_log.cpp
+        src/toast_queue.hpp
+        src/toast_queue.cpp
+        src/toast_stack.hpp
+        src/toast_stack.cpp
         src/app_settings.hpp
         src/app_settings.cpp
         src/settings_dialog.hpp
