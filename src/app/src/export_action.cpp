@@ -51,9 +51,12 @@ void exportAssetsWithDialog(QWidget* parent, AppContext& context, std::vector<As
     if (const int index = preset->findText(QString::fromStdString(stored.exportPreset)); index >= 0) {
         preset->setCurrentIndex(index);
     }
+    preset->setToolTip(QStringLiteral("Model format, embedded textures and animations this export writes"));
 
     auto* folder = new QLineEdit(start);
+    folder->setToolTip(QStringLiteral("Folder the export writes into"));
     auto* browse = new QPushButton(QStringLiteral("..."));
+    browse->setToolTip(QStringLiteral("Pick a folder"));
     QObject::connect(browse, &QPushButton::clicked, &dialog, [&dialog, folder]() {
         const QString dir =
             QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Export to folder"), folder->text());
@@ -66,7 +69,9 @@ void exportAssetsWithDialog(QWidget* parent, AppContext& context, std::vector<As
     folderRow->addWidget(browse);
 
     auto* mirror = new QRadioButton(QStringLiteral("Mirror the installation"));
+    mirror->setToolTip(QStringLiteral("One folder per pack and map, the way the game lays them out"));
     auto* flat = new QRadioButton(QStringLiteral("Flat: every file in one folder"));
+    flat->setToolTip(QStringLiteral("Every exported file next to the others, name collisions numbered apart"));
     mirror->setChecked(stored.exportLayout == exporter::ExportLayout::Mirror);
     flat->setChecked(stored.exportLayout == exporter::ExportLayout::Flat);
     auto* layoutColumn = new QVBoxLayout;
@@ -75,6 +80,7 @@ void exportAssetsWithDialog(QWidget* parent, AppContext& context, std::vector<As
 
     auto* overwrite = new QCheckBox(QStringLiteral("Overwrite files already there"));
     overwrite->setChecked(stored.exportOverwrite);
+    overwrite->setToolTip(QStringLiteral("Replace a file this export would otherwise skip"));
 
     // a preset picks the model format, whether its textures embed and which
     // clips a model carries; none of the named presets ask for Flat, so
@@ -93,6 +99,8 @@ void exportAssetsWithDialog(QWidget* parent, AppContext& context, std::vector<As
     form->addRow(QString(), overwrite);
 
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setToolTip(QStringLiteral("Start the export"));
+    box->button(QDialogButtonBox::Cancel)->setToolTip(QStringLiteral("Close without exporting"));
     QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 

@@ -28,14 +28,20 @@ public:
     explicit ToastStack(QWidget* parent);
 
     /// Pushes onto the queue and rebuilds the widgets over it; `actions` are
-    /// the labels of the buttons the toast offers, e.g. "Open folder".
-    void push(ToastKind kind, const QString& title, const QString& text, const QStringList& actions = {});
+    /// the labels of the buttons the toast offers, e.g. "Open folder", and
+    /// `targets` (aligned with `actions`, or empty for none of them) is what
+    /// pressing each one opens - a path handed back verbatim by
+    /// actionTriggered() rather than read from whatever state the caller
+    /// holds when the button is actually pressed.
+    void push(ToastKind kind, const QString& title, const QString& text, const QStringList& actions = {},
+              const QStringList& targets = {});
 
 signals:
-    /// One of a toast's action buttons was pressed - the id of the toast and
-    /// the label of the button, so MainWindow tells "Open folder" from
-    /// "Report" apart without the stack knowing what either one does.
-    void actionTriggered(quint64 id, const QString& action);
+    /// One of a toast's action buttons was pressed - the id of the toast, the
+    /// label of the button, and the target that came with it (empty if the
+    /// push carried none), so MainWindow acts on the toast's own target
+    /// rather than looking up its own current state by the button's label.
+    void actionTriggered(quint64 id, const QString& action, const QString& target);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

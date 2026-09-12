@@ -12,6 +12,7 @@ add_executable(th_tests
     unit/job_registry_tests.cpp
     unit/key_layout_tests.cpp
     unit/layout_state_tests.cpp
+    unit/shortcut_table_tests.cpp
     unit/console_log_tests.cpp
     unit/app_settings_tests.cpp
     unit/toast_queue_tests.cpp
@@ -65,6 +66,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/key_layout.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/layout_state.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/shortcut_table.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/console_log.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/app_settings.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/toast_queue.cpp

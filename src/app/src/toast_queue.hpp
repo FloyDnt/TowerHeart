@@ -25,7 +25,7 @@ using ToastTime = ToastClock::time_point;
 
 /// One notification on the stack. `count` and `expiresAt` are the queue's own
 /// bookkeeping - a caller building one to push only fills kind/title/text/
-/// actions, the rest is overwritten by push().
+/// actions/targets, the rest is overwritten by push().
 struct Toast
 {
     std::uint64_t id = 0;
@@ -33,6 +33,10 @@ struct Toast
     std::string title;
     std::string text;
     std::vector<std::string> actions; // button labels, e.g. "Open folder", "Report"
+    // aligned with actions - what pressing actions[i] opens. Carried by the
+    // toast itself rather than read back from whatever the application holds
+    // at click time, which may by then be a later export's report.
+    std::vector<std::string> targets;
     int count = 1;
     ToastTime expiresAt{}; // meaningless for Error, which tick() never drops
 };

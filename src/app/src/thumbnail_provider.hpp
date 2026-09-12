@@ -80,6 +80,10 @@ private:
     {
         AssetRef ref;
         QString key;
+        // the screen's scale when the row asked for its icon, so the worker
+        // renders a physical-pixel bitmap instead of one that reads as a
+        // blurry upscale above 100%
+        qreal dpr = 1.0;
     };
 
     void setSession(std::shared_ptr<Session> session);

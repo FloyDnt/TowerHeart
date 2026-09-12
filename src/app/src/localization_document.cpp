@@ -68,6 +68,7 @@ LocalizationDocument::LocalizationDocument(AppContext& context, QWidget* parent)
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search the tables and every language"));
     m_search->setClearButtonEnabled(true);
+    m_search->setToolTip(QStringLiteral("Filter the tables below by key or string, in any language"));
 
     m_rows = new QTableWidget;
     m_rows->setEditTriggers(QAbstractItemView::NoEditTriggers);

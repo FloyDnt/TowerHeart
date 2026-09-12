@@ -56,11 +56,13 @@ SettingsDialog::SettingsDialog(AppContext& context, QWidget* parent) : QDialog(p
     setWindowTitle(QStringLiteral("Settings"));
 
     m_grid = new QCheckBox(QStringLiteral("Show the reference grid"));
+    m_grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
 
     m_msaa = new QComboBox;
     for (const int samples : msaaSampleCounts()) {
         m_msaa->addItem(msaaLabel(samples), samples);
     }
+    m_msaa->setToolTip(QStringLiteral("Multisample anti-aliasing"));
 
     m_background = new QLineEdit;
     m_background->setMaxLength(7);
@@ -97,6 +99,7 @@ SettingsDialog::SettingsDialog(AppContext& context, QWidget* parent) : QDialog(p
     m_volume = new QSpinBox;
     m_volume->setRange(kVolumeMin, kVolumeMax);
     m_volume->setSuffix(QStringLiteral(" %"));
+    m_volume->setToolTip(QStringLiteral("Volume the sound and video documents open with"));
     auto* soundForm = new QFormLayout;
     soundForm->addRow(QStringLiteral("Volume"), m_volume);
     auto* soundGroup = new QGroupBox(QStringLiteral("Sound"));
@@ -106,11 +109,14 @@ SettingsDialog::SettingsDialog(AppContext& context, QWidget* parent) : QDialog(p
     for (const std::string& name : exporter::exportPresetNames()) {
         m_exportPreset->addItem(QString::fromStdString(name), QString::fromStdString(name));
     }
+    m_exportPreset->setToolTip(QStringLiteral("Preset the export dialog opens on"));
     m_exportLayout = new QComboBox;
     for (const exporter::ExportLayout layout : kLayouts) {
         m_exportLayout->addItem(layoutLabel(layout), static_cast<int>(layout));
     }
+    m_exportLayout->setToolTip(QStringLiteral("Layout the export dialog opens on"));
     m_exportOverwrite = new QCheckBox(QStringLiteral("Overwrite files already there"));
+    m_exportOverwrite->setToolTip(QStringLiteral("Whether the export dialog opens with overwrite already checked"));
     auto* exportForm = new QFormLayout;
     exportForm->addRow(QStringLiteral("Preset"), m_exportPreset);
     exportForm->addRow(QStringLiteral("Layout"), m_exportLayout);
@@ -124,6 +130,7 @@ SettingsDialog::SettingsDialog(AppContext& context, QWidget* parent) : QDialog(p
     for (const log::Level level : kLevels) {
         m_logLevel->addItem(QString::fromLatin1(log::levelName(level)), static_cast<int>(level));
     }
+    m_logLevel->setToolTip(QStringLiteral("Lowest level the console and the log file keep"));
     auto* logForm = new QFormLayout;
     logForm->addRow(QStringLiteral("Minimum level"), m_logLevel);
     auto* logGroup = new QGroupBox(QStringLiteral("Logging"));
@@ -131,6 +138,12 @@ SettingsDialog::SettingsDialog(AppContext& context, QWidget* parent) : QDialog(p
 
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply |
                                      QDialogButtonBox::RestoreDefaults);
+    box->button(QDialogButtonBox::Ok)->setToolTip(QStringLiteral("Apply these settings and close"));
+    box->button(QDialogButtonBox::Cancel)
+        ->setToolTip(QStringLiteral("Close without applying anything Apply did not already"));
+    box->button(QDialogButtonBox::Apply)->setToolTip(QStringLiteral("Put these settings in force and store them"));
+    box->button(QDialogButtonBox::RestoreDefaults)
+        ->setToolTip(QStringLiteral("Fill the fields with their defaults; Apply or OK still has to put them in force"));
     connect(box, &QDialogButtonBox::accepted, this, [this]() {
         apply();
         accept();

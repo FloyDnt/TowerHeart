@@ -47,7 +47,8 @@ ToastStack::ToastStack(QWidget* parent) : QWidget(parent)
     m_timer->start();
 }
 
-void ToastStack::push(ToastKind kind, const QString& title, const QString& text, const QStringList& actions)
+void ToastStack::push(ToastKind kind, const QString& title, const QString& text, const QStringList& actions,
+                      const QStringList& targets)
 {
     Toast toast;
     toast.kind = kind;
@@ -56,6 +57,10 @@ void ToastStack::push(ToastKind kind, const QString& title, const QString& text,
     toast.actions.reserve(static_cast<std::size_t>(actions.size()));
     for (const QString& action : actions) {
         toast.actions.push_back(action.toStdString());
+    }
+    toast.targets.reserve(static_cast<std::size_t>(targets.size()));
+    for (const QString& target : targets) {
+        toast.targets.push_back(target.toStdString());
     }
     m_queue.push(std::move(toast), ToastClock::now());
     rebuild();
@@ -120,10 +125,13 @@ void ToastStack::rebuild()
         if (!toast.actions.empty()) {
             auto* buttons = new QHBoxLayout;
             buttons->addStretch(1);
-            for (const std::string& action : toast.actions) {
+            for (size_t i = 0; i < toast.actions.size(); ++i) {
+                const std::string& action = toast.actions[i];
+                const QString target = i < toast.targets.size() ? QString::fromStdString(toast.targets[i]) : QString();
                 auto* button = new QPushButton(QString::fromStdString(action), frame);
-                connect(button, &QPushButton::clicked, this,
-                        [this, id, action]() { emit actionTriggered(id, QString::fromStdString(action)); });
+                connect(button, &QPushButton::clicked, this, [this, id, action, target]() {
+                    emit actionTriggered(id, QString::fromStdString(action), target);
+                });
                 buttons->addWidget(button);
             }
             frameLayout->addLayout(buttons);

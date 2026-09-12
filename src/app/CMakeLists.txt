@@ -44,6 +44,12 @@ th_add_executable(th_app
         src/settings_dialog.cpp
         src/shortcut_layout.hpp
         src/shortcut_layout.cpp
+        src/shortcut_table.hpp
+        src/shortcut_table.cpp
+        src/shortcuts_dialog.hpp
+        src/shortcuts_dialog.cpp
+        src/tooltip_audit.hpp
+        src/tooltip_audit.cpp
         src/main_window.hpp
         src/main_window.cpp
         src/viewport_widget.hpp

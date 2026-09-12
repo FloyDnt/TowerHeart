@@ -28,6 +28,7 @@ DialogueBrowser::DialogueBrowser(AppContext& context, QWidget* parent) : QWidget
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search dialogue (scene or file)..."));
     m_search->setClearButtonEnabled(true);
+    m_search->setToolTip(QStringLiteral("Filter the tree below by scene or file name"));
 
     m_tree = new QTreeWidget;
     m_tree->setHeaderLabels({QStringLiteral("Dialogue"), QStringLiteral("Info")});

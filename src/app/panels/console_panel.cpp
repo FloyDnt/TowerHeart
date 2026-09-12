@@ -59,6 +59,7 @@ ConsolePanel::ConsolePanel(QWidget* parent) : QWidget(parent)
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Filter text..."));
     m_search->setClearButtonEnabled(true);
+    m_search->setToolTip(QStringLiteral("Show only lines containing this text"));
 
     auto* copyButton = new QPushButton(QStringLiteral("Copy"));
     copyButton->setToolTip(QStringLiteral("Copy the selection, or every visible line if nothing is selected"));
@@ -197,9 +198,15 @@ void ConsolePanel::openLogFile()
 void ConsolePanel::showContextMenu(const QPoint& where)
 {
     QMenu menu(this);
-    connect(menu.addAction(QStringLiteral("Copy")), &QAction::triggered, this, &ConsolePanel::copySelectionOrAll);
-    connect(menu.addAction(QStringLiteral("Clear")), &QAction::triggered, this, &ConsolePanel::clearLog);
-    connect(menu.addAction(QStringLiteral("Open log file")), &QAction::triggered, this, &ConsolePanel::openLogFile);
+    QAction* copy = menu.addAction(QStringLiteral("Copy"));
+    copy->setToolTip(QStringLiteral("Copy the selection, or every visible line if nothing is selected"));
+    connect(copy, &QAction::triggered, this, &ConsolePanel::copySelectionOrAll);
+    QAction* clear = menu.addAction(QStringLiteral("Clear"));
+    clear->setToolTip(QStringLiteral("Clear the console; the log file is not touched"));
+    connect(clear, &QAction::triggered, this, &ConsolePanel::clearLog);
+    QAction* openLog = menu.addAction(QStringLiteral("Open log file"));
+    openLog->setToolTip(QString::fromStdWString(logFilePath().wstring()));
+    connect(openLog, &QAction::triggered, this, &ConsolePanel::openLogFile);
     menu.exec(m_view->viewport()->mapToGlobal(where));
 }
 

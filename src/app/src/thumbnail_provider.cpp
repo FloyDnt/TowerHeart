@@ -10,11 +10,15 @@
 #include <th/render/thumbnail.hpp>
 
 #include <QColor>
+#include <QGuiApplication>
 #include <QMetaObject>
 #include <QPainter>
 #include <QPen>
 #include <QRectF>
+#include <QScreen>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace th::app {
@@ -22,10 +26,23 @@ namespace {
 
 constexpr const char* kLogCategory = "thumbs";
 
-/// Frame drawn in place of a thumbnail that is not there yet.
-QPixmap makePlaceholder(int size)
+/// The scale a pixmap of a fixed logical size has to be drawn at to stay
+/// crisp on this screen; QT_SCALE_FACTOR moves it the same way a real 150%
+/// display would.
+qreal currentDevicePixelRatio()
 {
-    QPixmap pixmap(size, size);
+    const QScreen* screen = QGuiApplication::primaryScreen();
+    return screen ? screen->devicePixelRatio() : 1.0;
+}
+
+/// Frame drawn in place of a thumbnail that is not there yet, at `size`
+/// logical pixels; the pixmap itself is `size * dpr` physical pixels so it
+/// reads as crisp lines rather than a scaled-up blur above 100% scale.
+QPixmap makePlaceholder(int size, qreal dpr)
+{
+    const int physical = std::max(1, static_cast<int>(std::lround(size * dpr)));
+    QPixmap pixmap(physical, physical);
+    pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -39,7 +56,7 @@ QPixmap makePlaceholder(int size)
 } // namespace
 
 ThumbnailProvider::ThumbnailProvider(AppContext& context, QObject* parent)
-    : QObject(parent), m_context(context), m_placeholder(makePlaceholder(kIconSize)),
+    : QObject(parent), m_context(context), m_placeholder(makePlaceholder(kIconSize, currentDevicePixelRatio())),
       m_cancel(std::make_shared<CancelToken>())
 {
     connect(&m_context, &AppContext::catalogReady, this, [this]() {
@@ -83,7 +100,7 @@ QPixmap ThumbnailProvider::icon(const AssetRef& ref)
             m_requested.erase(key);
             return {};
         }
-        m_queue.push_back(Request{ref, QString::fromStdString(std::move(key))});
+        m_queue.push_back(Request{ref, QString::fromStdString(std::move(key)), currentDevicePixelRatio()});
         if (!m_worker.joinable()) {
             m_worker = std::thread([this]() { workerLoop(); });
         }
@@ -223,7 +240,14 @@ void ThumbnailProvider::workerLoop()
             // transparent clear produces, and what a smooth scale needs
             const QImage full(pixels->data(), static_cast<int>(render::kThumbnailSize),
                               static_cast<int>(render::kThumbnailSize), QImage::Format_RGBA8888_Premultiplied);
-            icon = full.scaled(kIconSize, kIconSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            // render::kThumbnailSize (256) is a raw render resolution with no
+            // notion of screen scale, and stays that way on disk; only this
+            // in-memory icon has to carry the display's scale, so it is scaled
+            // to physical pixels and marked with it rather than left at
+            // kIconSize logical pixels the way a 100% screen would want
+            const int physical = std::max(1, static_cast<int>(std::lround(kIconSize * request.dpr)));
+            icon = full.scaled(physical, physical, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            icon.setDevicePixelRatio(request.dpr);
         }
         QMetaObject::invokeMethod(
             this, [this, key = request.key, icon]() { deliver(key, icon); }, Qt::QueuedConnection);

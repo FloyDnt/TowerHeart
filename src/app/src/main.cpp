@@ -5,6 +5,7 @@
 #include "shortcut_layout.hpp"
 #include "theme.hpp"
 #include "toast_queue.hpp"
+#include "tooltip_audit.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/core/file.hpp>
@@ -87,7 +88,10 @@ int main(int argc, char** argv)
     // [,layout=mirror|flat]" exports the asset --open names as soon as the
     // catalog can resolve it, with the settings' own export preset, layout and
     // overwrite unless the switch overrides the preset or the layout (needs
-    // --open; without it the switch is only logged) (all of them
+    // --open; without it the switch is only logged), --audit tooltips walks
+    // every top level window once the switches above have run and logs every
+    // QAction, button, combo box, line edit, slider and spin box that carries
+    // no real tooltip, plus a final count (all of them
     // stand in for the addressed keyboard and mouse input the GUI automation
     // rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
@@ -108,6 +112,7 @@ int main(int argc, char** argv)
     QString consoleSettings;
     QString appSettings;
     QString exportSwitch;
+    QString audit;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -146,6 +151,8 @@ int main(int argc, char** argv)
             appSettings = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--export")) {
             exportSwitch = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--audit")) {
+            audit = arguments.at(i + 1);
         }
     }
 
@@ -246,11 +253,23 @@ int main(int argc, char** argv)
         }
     };
 
+    // run once every window the switches above build is up: --audit tooltips
+    // is the only way any of this reads a tooltip back, since neither a
+    // PrintWindow screenshot nor a Qt-free test can see one
+    const auto runAudit = [&audit]() {
+        if (audit.trimmed().compare(QStringLiteral("tooltips"), Qt::CaseInsensitive) == 0) {
+            th::app::auditTooltips();
+        } else if (!audit.isEmpty()) {
+            th::log::error("app", "unknown audit: {}", audit.toStdString());
+        }
+    };
+
     if (arguments.size() > 1 && arguments.at(1).endsWith(QStringLiteral(".thproj"), Qt::CaseInsensitive)) {
         th::Result<th::project::ProjectFile> project =
             th::project::ProjectFile::load(std::filesystem::path(arguments.at(1).toStdWString()));
         if (project) {
             openMainWindow(*project);
+            runAudit();
             return app.exec();
         }
         th::log::error("app", "{}", project.error().message);
@@ -260,5 +279,6 @@ int main(int argc, char** argv)
     launcher->setAttribute(Qt::WA_DeleteOnClose);
     QObject::connect(launcher, &th::app::LauncherWindow::projectChosen, &app, openMainWindow);
     launcher->show();
+    runAudit();
     return app.exec();
 }

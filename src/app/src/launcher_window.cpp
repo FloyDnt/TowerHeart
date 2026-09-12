@@ -50,13 +50,16 @@ LauncherWindow::LauncherWindow(QWidget* parent) : QWidget(parent)
     m_openButton = new QPushButton(actionIcon("open_project"), QStringLiteral("Open"));
     m_openButton->setIconSize(smallIconSize(*this));
     m_openButton->setEnabled(false);
+    m_openButton->setToolTip(QStringLiteral("Open the selected project"));
     connect(m_openButton, &QPushButton::clicked, this, &LauncherWindow::openSelected);
 
     auto* newButton = new QPushButton(QStringLiteral("New project..."));
+    newButton->setToolTip(QStringLiteral("Create a project pointing at a game installation folder"));
     connect(newButton, &QPushButton::clicked, this, &LauncherWindow::createProject);
 
     auto* browseButton = new QPushButton(actionIcon("open_project"), QStringLiteral("Open project file..."));
     browseButton->setIconSize(smallIconSize(*this));
+    browseButton->setToolTip(QStringLiteral("Open a .thproj file from disk"));
     connect(browseButton, &QPushButton::clicked, this, &LauncherWindow::browseProject);
 
     m_hint =
@@ -114,10 +117,15 @@ void LauncherWindow::createProject()
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("New project"));
     auto* name = new QLineEdit(QStringLiteral("Overlord"));
+    name->setToolTip(QStringLiteral("Name shown in the recent projects list"));
     auto* gameRoot = new QLineEdit;
+    gameRoot->setToolTip(QStringLiteral("Folder of the game installation (the one with Resources and Maps)"));
     auto* gameBrowse = new QPushButton(QStringLiteral("..."));
+    gameBrowse->setToolTip(QStringLiteral("Pick a folder"));
     auto* location = new QLineEdit(pathText(project::userDataDir() / "projects"));
+    location->setToolTip(QStringLiteral("Folder the project file and its cache are written to"));
     auto* locationBrowse = new QPushButton(QStringLiteral("..."));
+    locationBrowse->setToolTip(QStringLiteral("Pick a folder"));
 
     connect(gameBrowse, &QPushButton::clicked, &dialog, [&]() {
         const QString dir = QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Game installation folder"));
@@ -145,6 +153,8 @@ void LauncherWindow::createProject()
     form->addRow(QStringLiteral("Project folder"), rowWith(location, locationBrowse));
 
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setToolTip(QStringLiteral("Create the project"));
+    box->button(QDialogButtonBox::Cancel)->setToolTip(QStringLiteral("Close without creating anything"));
     connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 

@@ -102,6 +102,7 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
         auto* box = new QCheckBox;
         box->setChecked(true);
         box->setIcon(swatch(render::familyColor(family)));
+        box->setToolTip(QStringLiteral("Show entities of this family, marked with the same colour in the viewport"));
         m_families.push_back(box);
         switches->addWidget(box);
     }
@@ -140,7 +141,9 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     auto* groupsLabel = new QLabel(QStringLiteral("Groups"));
     groupsLabel->setObjectName(QStringLiteral("hint"));
     auto* all = new QPushButton(QStringLiteral("Select all"));
+    all->setToolTip(QStringLiteral("Draw every group except BASE, which is always drawn"));
     auto* none = new QPushButton(QStringLiteral("Select none"));
+    none->setToolTip(QStringLiteral("Hide every group except BASE, which is always drawn"));
     auto* groupHeader = new QHBoxLayout;
     groupHeader->setContentsMargins(0, 0, 0, 0);
     groupHeader->addWidget(groupsLabel);

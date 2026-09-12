@@ -142,6 +142,25 @@ TEST_CASE("merging an Info restarts its deadline from the last push", "[app][toa
     CHECK(queue.all().empty());
 }
 
+TEST_CASE("targets ride along with actions and survive a merge", "[app][toast]")
+{
+    ToastQueue queue;
+    Toast built = toast(ToastKind::Info, "done", "ok");
+    built.actions = {"Open folder", "Report"};
+    built.targets = {"C:/out", "C:/out/report.json"};
+    const std::uint64_t id = queue.push(built, at(0));
+    REQUIRE(queue.all().size() == 1);
+    CHECK(queue.all().front().targets == std::vector<std::string>{"C:/out", "C:/out/report.json"});
+
+    // the same push again merges into the one toast (same kind/title/text);
+    // the targets it already carries are not touched by the merge
+    const std::uint64_t merged = queue.push(built, at(1));
+    CHECK(merged == id);
+    REQUIRE(queue.all().size() == 1);
+    CHECK(queue.all().front().count == 2);
+    CHECK(queue.all().front().targets == std::vector<std::string>{"C:/out", "C:/out/report.json"});
+}
+
 TEST_CASE("parseExportSwitch reads folder, preset and layout", "[app][toast][export]")
 {
     const Result<ExportSwitch> parsed = app::parseExportSwitch("folder=D:/out,preset=Unity,layout=flat");
