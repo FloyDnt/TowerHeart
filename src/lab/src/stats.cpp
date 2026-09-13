@@ -1,3 +1,5 @@
+#include "walk.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
@@ -84,6 +86,16 @@ void StatsCollector::addRecord(ByteSpan file, Span span)
     addList(file, list);
 }
 
+void StatsCollector::addRecord(ByteSpan file, const std::array<u8, 4>& flag, const container::List& list)
+{
+    ++m_records;
+    if (!m_haveFlag) {
+        m_flag = flag;
+        m_haveFlag = true;
+    }
+    addList(file, list);
+}
+
 void StatsCollector::addList(ByteSpan file, const container::List& list)
 {
     ++m_surveyed;
@@ -140,6 +152,13 @@ ClassStats StatsCollector::build() const
     stats.flag = m_flag;
     stats.flagText = container::Record{m_flag, {}}.flagText();
     stats.path = m_path;
+    stats.walk = m_walk;
+    for (const u32 id : m_path) {
+        if (!stats.pathText.empty()) {
+            stats.pathText += '/';
+        }
+        stats.pathText += std::to_string(id);
+    }
     stats.records = m_records;
     stats.surveyed = m_surveyed;
     stats.files = m_files;
@@ -254,6 +273,34 @@ Result<ClassStats> fieldStats(const project::Catalog& catalog, const StatsReques
     return collector.build();
 }
 
+Result<ClassStats> fileStats(const std::filesystem::path& path, const FileStatsRequest& request)
+{
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return Error(data.error().message);
+    }
+    const ByteSpan bytes(*data);
+    std::optional<container::List> root = container::parseList(bytes, Span{request.start, bytes.size()});
+    if (!root) {
+        return Error("no list starts at offset " + std::to_string(request.start) + " of " +
+                     file::toUtf8(path.filename()));
+    }
+    StatsCollector collector;
+    collector.noteFile();
+    collector.setWalk(request.path);
+    walk::forEach(bytes, *root, request.path, true, [&](const walk::Target& target) {
+        if (target.hasFlag) {
+            if (!request.accept.matches(target.flag)) {
+                return;
+            }
+            collector.addRecord(bytes, target.flag, target.list);
+        } else {
+            collector.addList(bytes, target.list);
+        }
+    });
+    return collector.build();
+}
+
 std::vector<std::array<u8, 4>> classesOfKind(const project::Catalog& catalog, AssetKind kind)
 {
     std::map<std::array<u8, 4>, size_t> counts;
@@ -299,7 +346,11 @@ std::optional<std::vector<u32>> parseFieldPath(std::string_view text)
     if (str::trim(text).empty()) {
         return path;
     }
-    for (const std::string& part : str::split(text, '.')) {
+    // the schema spells a path with slashes and the switch was documented with
+    // dots, so both separators are read
+    std::string spelling(text);
+    std::replace(spelling.begin(), spelling.end(), '/', '.');
+    for (const std::string& part : str::split(spelling, '.')) {
         const std::string trimmed = str::trim(part);
         if (trimmed.empty() || trimmed.find_first_not_of("0123456789") != std::string::npos) {
             return std::nullopt;

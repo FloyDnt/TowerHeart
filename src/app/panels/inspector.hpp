@@ -27,7 +27,10 @@ public:
 
 private:
     void show(const project::AssetEntry* asset);
-    void addRow(const QString& key, const QString& value, const QString& group = {});
+    /// The Structure section of a record: one row per field, named after the
+    /// schema of its class wherever the schema knows the name.
+    void showStructure(const project::AssetEntry& asset);
+    QTreeWidgetItem* addRow(const QString& key, const QString& value, const QString& group = {});
     void showEntity();
     /// The scripts of the open map that name the selected entity.
     void showEntityScripts();

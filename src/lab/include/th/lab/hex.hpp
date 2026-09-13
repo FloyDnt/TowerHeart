@@ -2,6 +2,7 @@
 
 #include <th/container/list.hpp>
 #include <th/core/types.hpp>
+#include <th/lab/schema.hpp>
 
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@ struct FieldBound
     u32 id = 0;
     Span span;
     int depth = 0;
+    std::string path; // from the record: "16", "1/16"
 };
 
 /// Field starts of `list`, and of the lists nested inside its entries down to
@@ -27,7 +29,8 @@ struct HexOptions
     u64 from = 0;      // first byte to show, counted from the start of the range
     u64 count = 0;     // bytes to show, 0 = to the end of the range
     bool ascii = true;
-    bool marks = true; // annotate the lines where a field starts
+    bool marks = true;                   // annotate the lines where a field starts
+    const ClassSchema* schema = nullptr; // when set, a mark carries the name of its field
 };
 
 /// One line of the dump: the absolute offset, the bytes as hex, the same

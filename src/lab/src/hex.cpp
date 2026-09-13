@@ -3,21 +3,24 @@
 #include <algorithm>
 #include <cstdio>
 #include <optional>
+#include <string>
 
 namespace th::lab {
 
 namespace {
 
-void collect(ByteSpan file, const container::List& list, int depth, int maxDepth, std::vector<FieldBound>& out)
+void collect(ByteSpan file, const container::List& list, const std::string& parent, int depth, int maxDepth,
+             std::vector<FieldBound>& out)
 {
     for (const container::Entry& entry : list.entries) {
-        out.push_back(FieldBound{entry.id, entry.data, depth});
+        std::string path = joinPath(parent, entry.id);
+        out.push_back(FieldBound{entry.id, entry.data, depth, path});
         if (depth >= maxDepth) {
             continue;
         }
         std::optional<container::List> nested = container::parseList(file, entry);
         if (nested && !nested->empty()) {
-            collect(file, *nested, depth + 1, maxDepth, out);
+            collect(file, *nested, path, depth + 1, maxDepth, out);
         }
     }
 }
@@ -32,7 +35,7 @@ char printable(u8 byte)
 std::vector<FieldBound> fieldBounds(ByteSpan file, const container::List& list, int maxDepth)
 {
     std::vector<FieldBound> bounds;
-    collect(file, list, 0, maxDepth, bounds);
+    collect(file, list, std::string(), 0, maxDepth, bounds);
     std::stable_sort(bounds.begin(), bounds.end(),
                      [](const FieldBound& a, const FieldBound& b) { return a.span.offset < b.span.offset; });
     return bounds;
@@ -75,9 +78,14 @@ HexDump hexDump(ByteSpan file, Span span, const std::vector<FieldBound>& bounds,
         if (options.marks) {
             while (nextBound < sorted.size() && sorted[nextBound].span.offset < stop) {
                 const FieldBound& bound = sorted[nextBound++];
-                line.marks.push_back(std::string(static_cast<size_t>(bound.depth) * 2, ' ') + "[" +
-                                     std::to_string(bound.id) + "] @" + std::to_string(bound.span.offset) + " " +
-                                     std::to_string(bound.span.size()) + " bytes");
+                const FieldEntry* named = options.schema ? fieldEntry(*options.schema, bound.path) : nullptr;
+                std::string mark =
+                    std::string(static_cast<size_t>(bound.depth) * 2, ' ') + "[" + std::to_string(bound.id) + "]";
+                if (named) {
+                    mark += " " + std::string(named->name);
+                }
+                mark += " @" + std::to_string(bound.span.offset) + " " + std::to_string(bound.span.size()) + " bytes";
+                line.marks.push_back(std::move(mark));
             }
         }
         dump.lines.push_back(std::move(line));

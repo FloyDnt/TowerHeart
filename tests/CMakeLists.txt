@@ -18,6 +18,7 @@ add_executable(th_tests
     unit/toast_queue_tests.cpp
     unit/json_tests.cpp
     unit/lab_tests.cpp
+    unit/schema_tests.cpp
     unit/catalog_cache_tests.cpp
     unit/game_files_tests.cpp
     unit/mesh_tests.cpp

@@ -5,8 +5,10 @@
 #include <th/core/asset.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
+#include <th/lab/schema.hpp>
 
 #include <array>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -71,8 +73,10 @@ struct ClassStats
     std::array<u8, 4> flag{};
     std::string flagText;
     std::vector<u32> path; // field ids descended into before the survey
+    std::string pathText;  // the same path as the schema spells it, "1/16"
+    std::string walk;      // the path a file sweep took to the records, empty otherwise
     size_t records = 0;    // records of the class that were read
-    size_t surveyed = 0;   // records whose path resolved to a list
+    size_t surveyed = 0;   // lists the path resolved to
     size_t files = 0;
     std::vector<FieldStats> fields; // ascending id
 };
@@ -89,6 +93,13 @@ public:
 
     /// Adds one record; `span` covers the four class bytes and the list.
     void addRecord(ByteSpan file, Span span);
+
+    /// Adds a record that is already parsed, without descending the path.
+    void addRecord(ByteSpan file, const std::array<u8, 4>& flag, const container::List& list);
+
+    /// The path a file sweep took to reach the records. It stands in front of
+    /// them, not inside them, so it is reported but never used to name a field.
+    void setWalk(std::string text) { m_walk = std::move(text); }
 
     /// Adds the fields of an already parsed list (no record, no path descent).
     void addList(ByteSpan file, const container::List& list);
@@ -115,6 +126,7 @@ private:
     };
 
     std::vector<u32> m_path;
+    std::string m_walk;
     std::array<u8, 4> m_flag{};
     bool m_haveFlag = false;
     size_t m_records = 0;
@@ -137,13 +149,25 @@ struct StatsRequest
 [[nodiscard]] Result<ClassStats> fieldStats(const project::Catalog& catalog, const StatsRequest& request,
                                             const Progress& progress = {});
 
+/// A survey of the records inside one file. The catalog indexes the records of
+/// a pack, but the entities of a map lie deep in its main list and no entry
+/// names them, so they are reached by walking a path instead.
+struct FileStatsRequest
+{
+    u64 start = 0;    // where the structure begins: the main list of a map
+    std::string path; // "21/20/1/*/32/1/*", a "*" standing for every entry
+    ClassFlag accept; // by default every class the path ends on is counted
+};
+
+[[nodiscard]] Result<ClassStats> fileStats(const std::filesystem::path& file, const FileStatsRequest& request);
+
 /// Class flags the catalog holds for assets of `kind`, by descending count.
 [[nodiscard]] std::vector<std::array<u8, 4>> classesOfKind(const project::Catalog& catalog, AssetKind kind);
 
 /// "53,0,65,0" -> the four bytes. Fails on anything else.
 [[nodiscard]] std::optional<std::array<u8, 4>> parseClassFlag(std::string_view text);
 
-/// "1.16" -> {1, 16}. An empty text is the empty path.
+/// "1.16" or "1/16" -> {1, 16}. An empty text is the empty path.
 [[nodiscard]] std::optional<std::vector<u32>> parseFieldPath(std::string_view text);
 
 } // namespace th::lab

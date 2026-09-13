@@ -1,10 +1,12 @@
 #pragma once
 
+#include <th/container/tree.hpp>
 #include <th/core/json.hpp>
 #include <th/lab/address.hpp>
 #include <th/lab/diff.hpp>
 #include <th/lab/find.hpp>
 #include <th/lab/hex.hpp>
+#include <th/lab/schema.hpp>
 #include <th/lab/stats.hpp>
 
 #include <optional>
@@ -19,11 +21,26 @@ namespace th::lab {
 [[nodiscard]] std::string renderHex(const HexDump& dump);
 [[nodiscard]] json::Value hexJson(const HexDump& dump);
 
-/// `field`, when set, prints that field id alone and in full.
-[[nodiscard]] std::string renderStats(const ClassStats& stats, std::optional<u32> field = {});
-[[nodiscard]] json::Value statsJson(const ClassStats& stats, std::optional<u32> field = {});
+/// The structure tree with the name the schema gives every field it knows.
+[[nodiscard]] std::string renderTree(const container::Node& root, const ClassSchema* schema, int maxDepth);
 
-[[nodiscard]] std::string renderDiff(const RecordDiff& diff);
+/// `field`, when set, prints that field id alone and in full. A field the
+/// schema does not name and that at least one record in a hundred carries is
+/// marked with a question mark: that is the list of what is still unknown.
+[[nodiscard]] std::string renderStats(const ClassStats& stats, std::optional<u32> field = {},
+                                      const ClassSchema* schema = nullptr);
+[[nodiscard]] json::Value statsJson(const ClassStats& stats, std::optional<u32> field = {},
+                                    const ClassSchema* schema = nullptr);
+
+/// Share a field has to reach before an unnamed one is worth reporting.
+inline constexpr double kUnknownShare = 0.01;
+
+/// Only the fields the schema does not name: what they hold and how often they
+/// are there.
+[[nodiscard]] std::string renderUnknown(const ClassStats& stats, const ClassSchema* schema, double minShare);
+[[nodiscard]] json::Value unknownJson(const ClassStats& stats, const ClassSchema* schema, double minShare);
+
+[[nodiscard]] std::string renderDiff(const RecordDiff& diff, const ClassSchema* schema = nullptr);
 [[nodiscard]] json::Value diffJson(const RecordDiff& diff);
 
 [[nodiscard]] std::string renderFind(const FindResult& result, const FindQuery& query);

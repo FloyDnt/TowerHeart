@@ -200,13 +200,33 @@ json::Value fieldJson(const FieldStats& field)
     return out;
 }
 
-std::string pathText(const std::vector<u32>& path)
+/// The schema entry of one field of a survey, empty when the schema names none.
+const FieldEntry* namedField(const ClassSchema* schema, const ClassStats& stats, u32 id)
 {
-    std::string out;
-    for (u32 id : path) {
-        out += (out.empty() ? "" : ".") + std::to_string(id);
+    return schema ? fieldEntry(*schema, joinPath(stats.pathText, id)) : nullptr;
+}
+
+/// One line per node of the structure tree, with the name the schema knows.
+void renderNode(const container::Node& node, const std::string& path, const ClassSchema* schema, int depth,
+                int maxDepth, std::string& out)
+{
+    out.append(static_cast<size_t>(depth) * 2, ' ');
+    out += "[" + std::to_string(node.id) + "]";
+    if (const FieldEntry* named = (schema && depth > 0) ? fieldEntry(*schema, path) : nullptr) {
+        out += " " + std::string(named->name);
     }
-    return out;
+    out +=
+        " @" + std::to_string(node.span.offset) + " +" + std::to_string(node.span.size()) + "  " + node.preview + "\n";
+    if (depth >= maxDepth) {
+        return;
+    }
+    for (const container::Node& child : node.children) {
+        renderNode(child, joinPath(path, child.id), schema, depth + 1, maxDepth, out);
+    }
+    if (node.truncated) {
+        out.append(static_cast<size_t>(depth + 1) * 2, ' ');
+        out += "...\n";
+    }
 }
 
 const char* modeName(FindQuery::Mode mode)
@@ -309,21 +329,43 @@ json::Value hexJson(const HexDump& dump)
     return out;
 }
 
-std::string renderStats(const ClassStats& stats, std::optional<u32> field)
+std::string renderTree(const container::Node& root, const ClassSchema* schema, int maxDepth)
+{
+    std::string out;
+    renderNode(root, std::string(), schema, 0, maxDepth, out);
+    return out;
+}
+
+std::string renderStats(const ClassStats& stats, std::optional<u32> field, const ClassSchema* schema)
 {
     std::ostringstream out;
-    out << "class " << stats.flagText << ": " << stats.records << " records in " << stats.files << " files";
-    if (!stats.path.empty()) {
-        out << ", field path " << pathText(stats.path) << " resolved in " << stats.surveyed;
+    out << "class " << stats.flagText;
+    if (schema) {
+        out << " " << schema->name;
+    }
+    out << ": " << stats.records << " records in " << stats.files << " files";
+    if (!stats.pathText.empty()) {
+        out << ", field path " << stats.pathText << " resolved in " << stats.surveyed;
+    }
+    if (!stats.walk.empty()) {
+        out << ", walked to along " << stats.walk;
     }
     out << "\n";
     for (const FieldStats& item : stats.fields) {
         if (field && item.id != *field) {
             continue;
         }
-        out << "  [" << pad(std::to_string(item.id), 4) << "] " << pad(std::to_string(item.present), 7) << " "
-            << pad(percent(item.share), 7) << " " << kindList(item.kinds) << "\n";
-        appendFieldDetail(out, item, "         ");
+        const FieldEntry* named = namedField(schema, stats, item.id);
+        std::string label;
+        if (named) {
+            label = std::string(named->name);
+        } else if (schema && item.share >= kUnknownShare) {
+            label = "?";
+        }
+        out << "  [" << pad(std::to_string(item.id), 4) << "] " << pad(label, 20)
+            << pad(std::to_string(item.present), 7) << " " << pad(percent(item.share), 7) << " " << kindList(item.kinds)
+            << "\n";
+        appendFieldDetail(out, item, "                             ");
     }
     if (field && std::none_of(stats.fields.begin(), stats.fields.end(),
                               [field](const FieldStats& item) { return item.id == *field; })) {
@@ -332,26 +374,92 @@ std::string renderStats(const ClassStats& stats, std::optional<u32> field)
     return out.str();
 }
 
-json::Value statsJson(const ClassStats& stats, std::optional<u32> field)
+json::Value statsJson(const ClassStats& stats, std::optional<u32> field, const ClassSchema* schema)
 {
     json::Value fields = json::Value::array();
     for (const FieldStats& item : stats.fields) {
         if (field && item.id != *field) {
             continue;
         }
-        fields.push(fieldJson(item));
+        json::Value entry = fieldJson(item);
+        if (const FieldEntry* named = namedField(schema, stats, item.id)) {
+            entry.set("name", std::string(named->name));
+            entry.set("type", std::string(typeName(named->type)));
+            entry.set("meaning", std::string(named->meaning));
+            entry.set("confidence", std::string(confidenceName(named->confidence)));
+        }
+        fields.push(std::move(entry));
     }
     json::Value out = json::Value::object();
     out.set("class", stats.flagText);
+    if (schema) {
+        out.set("schema", std::string(schema->name));
+    }
     out.set("records", stats.records);
     out.set("surveyed", stats.surveyed);
     out.set("files", stats.files);
-    out.set("path", pathText(stats.path));
+    out.set("path", stats.pathText);
     out.set("fields", std::move(fields));
     return out;
 }
 
-std::string renderDiff(const RecordDiff& diff)
+std::string renderUnknown(const ClassStats& stats, const ClassSchema* schema, double minShare)
+{
+    std::ostringstream out;
+    out << "class " << stats.flagText;
+    if (schema) {
+        out << " " << schema->name;
+    } else {
+        out << " (no class of the schema)";
+    }
+    out << ": " << stats.records << " records in " << stats.files << " files";
+    if (!stats.pathText.empty()) {
+        out << ", field path " << stats.pathText << " resolved in " << stats.surveyed;
+    }
+    if (!stats.walk.empty()) {
+        out << ", walked to along " << stats.walk;
+    }
+    out << "\n";
+    size_t unnamed = 0;
+    for (const FieldStats& item : stats.fields) {
+        if (namedField(schema, stats, item.id) || item.share < minShare) {
+            continue;
+        }
+        ++unnamed;
+        out << "  [" << pad(std::to_string(item.id), 4) << "] " << pad(std::to_string(item.present), 7) << " "
+            << pad(percent(item.share), 7) << " " << kindList(item.kinds) << "\n";
+        appendFieldDetail(out, item, "                  ");
+    }
+    out << "  " << unnamed << (unnamed == 1 ? " unnamed field" : " unnamed fields") << " at " << percent(minShare)
+        << " of the records or more\n";
+    return out.str();
+}
+
+json::Value unknownJson(const ClassStats& stats, const ClassSchema* schema, double minShare)
+{
+    json::Value fields = json::Value::array();
+    size_t unnamed = 0;
+    for (const FieldStats& item : stats.fields) {
+        if (namedField(schema, stats, item.id) || item.share < minShare) {
+            continue;
+        }
+        ++unnamed;
+        fields.push(fieldJson(item));
+    }
+    json::Value out = json::Value::object();
+    out.set("class", stats.flagText);
+    if (schema) {
+        out.set("schema", std::string(schema->name));
+    }
+    out.set("records", stats.records);
+    out.set("path", stats.pathText);
+    out.set("unnamed", unnamed);
+    out.set("minShare", minShare);
+    out.set("fields", std::move(fields));
+    return out;
+}
+
+std::string renderDiff(const RecordDiff& diff, const ClassSchema* schema)
 {
     std::ostringstream out;
     out << "A " << diff.labelA << "  " << diff.flagA << "\n";
@@ -360,7 +468,9 @@ std::string renderDiff(const RecordDiff& diff)
         out << "class flags differ\n";
     }
     for (const FieldDiff& field : diff.fields) {
-        out << "  [" << pad(std::to_string(field.id), 4) << "] " << pad(diffStateName(field.state), 8);
+        const FieldEntry* named = schema ? fieldEntry(*schema, std::to_string(field.id)) : nullptr;
+        out << "  [" << pad(std::to_string(field.id), 4) << "] "
+            << pad(named ? std::string(named->name) : std::string(), 20) << pad(diffStateName(field.state), 8);
         switch (field.state) {
         case DiffState::OnlyA: out << field.sizeA << " bytes"; break;
         case DiffState::OnlyB: out << field.sizeB << " bytes"; break;

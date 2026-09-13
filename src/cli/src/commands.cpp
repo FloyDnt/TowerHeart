@@ -86,8 +86,9 @@ constexpr const char* kValueOptions[] = {
     "face",         "mip",        "csv",          "frame",        "table",
     "key",          "lang",       "out",          "layout",       "texture-format",
     "model-format", "animations", "audio-format", "video-format", "map-terrain-texture",
-    "preset",       "class",      "field",        "path",         "width",
-    "f32",          "i32",        "bytes",        "limit"};
+    "preset",       "class",      "field",        "path",         "walk",
+    "min-share",    "width",      "f32",          "i32",          "bytes",
+    "limit"};
 
 /// `export --text` is a flag while `lab find --text <string>` carries the
 /// string, so the option is declared to match the command that is running.
@@ -248,9 +249,11 @@ Args parseArgs(int argc, char** argv)
         cxxopts::value<std::string>())("map-empty-nodes",
                                        "export: a map keeps an empty node for an entity that draws nothing")(
         "text-only", "export: the text of the installation and nothing else")(
-        "class", "lab stats: record class a,b,c,d or an asset kind name",
+        "class", "lab stats: record class a,b,c,d, a schema class name or an asset kind name",
         cxxopts::value<std::string>())("field", "lab stats: report this field id alone", cxxopts::value<std::string>())(
-        "path", "lab stats: field ids to descend into before the survey, 1.16",
+        "path", "lab stats: field ids to descend into before the survey, 1.16 or 1/16", cxxopts::value<std::string>())(
+        "walk", "lab unknown: path to the records inside one file, 21/20/1/*/32/1/*", cxxopts::value<std::string>())(
+        "min-share", "lab unknown: smallest share of the records a field is reported at, per cent",
         cxxopts::value<std::string>())("width", "lab hex: bytes per line", cxxopts::value<std::string>())(
         "f32", "lab find: float value or range lo:hi", cxxopts::value<std::string>())(
         "i32", "lab find: signed 32 bit value", cxxopts::value<std::string>())("bytes", "lab find: hex byte pattern",
@@ -366,8 +369,17 @@ int runHelp(const Args&)
     line("            [--path a.b] [--field N]            many records carry it, its sizes, the kind of its");
     line("            [--cache dir] [--json]              bytes, i32/f32 ranges and the most frequent values;");
     line("                                                --class also takes an asset kind name (mesh,");
-    line("                                                material, ...) and surveys each of its classes,");
-    line("                                                --path descends into nested lists first");
+    line("                                                material, ...) or a schema class name and surveys");
+    line("                                                each of its classes, --path descends first;");
+    line("                                                a field the schema names is printed by name and an");
+    line("                                                unnamed one that reaches 1% is marked ?");
+    line("  thcli lab unknown <root> --class a,b,c,d     only the fields no class of the schema names: what");
+    line("            [--path a.b] [--min-share N]        they hold and how many records carry them - the");
+    line("            [--cache dir] [--json]              backlog of the class, read off the data");
+    line("  thcli lab unknown <file> --walk <path>       the same inside one file, for the records the");
+    line("            [--class a,b,c,d] [--min-share N]   catalog does not index: --walk is a field path from");
+    line("            [--json]                            the start of the structure, * standing for every");
+    line("                                                entry (map entities: 21/20/1/*/32/1/*)");
     line("  thcli lab diff <root> <key A> <key B>        two records field by field: only A, only B, same or");
     line("            [--json]                            different with the first byte that differs");
     line("  thcli lab find <file> | <root> <key>         offsets of a value in a file or in one record");
@@ -2109,6 +2121,69 @@ Result<lab::Target> labTarget(const Args& args, size_t first, bool windowed)
     return target;
 }
 
+/// A record of a map file means something else than a record of a pack with
+/// the same class bytes, so the schema is asked with the scope of the file.
+lab::Scope scopeOf(const lab::Target& target)
+{
+    return container::detectFileKind(target.data, target.data.size()) == container::FileKind::MapFile
+               ? lab::Scope::Map
+               : lab::Scope::Pack;
+}
+
+const lab::ClassSchema* schemaOf(const lab::Target& target)
+{
+    return target.record ? lab::classSchema(target.record->flag, scopeOf(target)) : nullptr;
+}
+
+/// `--class` takes the four bytes, the name of a class of the schema, or the
+/// name of an asset kind; the last two stand for every class of the catalog
+/// they cover.
+Result<std::vector<std::array<u8, 4>>> classesOf(const project::Catalog& catalog, const std::string& text)
+{
+    if (const std::optional<std::array<u8, 4>> flag = lab::parseClassFlag(text)) {
+        return std::vector<std::array<u8, 4>>{*flag};
+    }
+    if (const lab::ClassSchema* schema = lab::classSchema(text)) {
+        std::vector<std::array<u8, 4>> classes;
+        for (const project::AssetEntry& asset : catalog.assets()) {
+            if (asset.chunk.empty() || !schema->flagged || !schema->flag.matches(asset.flag)) {
+                continue;
+            }
+            if (lab::classSchema(asset.flag, schema->scope) != schema) {
+                continue;
+            }
+            if (std::find(classes.begin(), classes.end(), asset.flag) == classes.end()) {
+                classes.push_back(asset.flag);
+            }
+        }
+        if (classes.empty()) {
+            return Error("no record of the catalog carries the class " + text);
+        }
+        std::sort(classes.begin(), classes.end());
+        return classes;
+    }
+    if (const std::optional<AssetKind> kind = kindByName(text)) {
+        std::vector<std::array<u8, 4>> classes = lab::classesOfKind(catalog, *kind);
+        if (classes.empty()) {
+            return Error("the catalog holds no record of the kind " + text);
+        }
+        return classes;
+    }
+    return Error("--class expects four bytes (53,0,65,0), a class of the schema (mesh, entity) or an asset kind");
+}
+
+/// Prints the percentage the sweeps take, on stderr so a pipe stays clean.
+lab::Progress sweepProgress(size_t& lastPercent)
+{
+    return [&lastPercent](size_t done, size_t total, const std::string&) {
+        const size_t percent = total ? done * 100 / total : 100;
+        if (percent != lastPercent && percent % 10 == 0) {
+            lastPercent = percent;
+            std::fprintf(stderr, "\r%3zu%%", percent);
+        }
+    };
+}
+
 int labTree(const Args& args)
 {
     Result<lab::Target> target = labTarget(args, 1, false);
@@ -2120,7 +2195,7 @@ int labTree(const Args& args)
     limits.maxChildren = static_cast<size_t>(args.getInt("children", 48));
     line("{}", lab::describe(*target));
     const container::Node root = container::buildTree(target->bytes(), target->span, limits);
-    print(container::renderTree(root, target->bytes(), limits.maxDepth));
+    print(lab::renderTree(root, schemaOf(*target), limits.maxDepth));
     return 0;
 }
 
@@ -2133,6 +2208,7 @@ int labHex(const Args& args)
     }
     lab::HexOptions options;
     options.width = static_cast<size_t>(args.getInt("width", 16));
+    options.schema = schemaOf(*target);
     // a key addresses a record, so its window counts from the first byte of
     // the record; a plain file is already cut to the range that was asked for
     if (byKey && args.has("offset")) {
@@ -2170,37 +2246,23 @@ int labStats(const Args& args)
         return fail(catalog.error().message);
     }
 
-    const std::string classText = args.get("class");
-    std::vector<std::array<u8, 4>> classes;
-    if (const std::optional<std::array<u8, 4>> flag = lab::parseClassFlag(classText)) {
-        classes.push_back(*flag);
-    } else if (const std::optional<AssetKind> kind = kindByName(classText)) {
-        classes = lab::classesOfKind(*catalog, *kind);
-        if (classes.empty()) {
-            return fail("the catalog holds no record of the kind " + classText);
-        }
-    } else {
-        return fail("--class expects four bytes (53,0,65,0) or an asset kind name");
+    Result<std::vector<std::array<u8, 4>>> classes = classesOf(*catalog, args.get("class"));
+    if (!classes) {
+        return fail(classes.error().message);
     }
 
     const std::optional<std::vector<u32>> path = lab::parseFieldPath(args.get("path"));
     if (!path) {
-        return fail("--path expects field ids separated by dots, for instance 1.16");
+        return fail("--path expects field ids separated by dots or slashes, for instance 1/16");
     }
     const std::optional<u32> field =
         args.has("field") ? std::optional<u32>(static_cast<u32>(args.getInt("field", 0))) : std::nullopt;
 
     size_t lastPercent = 101;
-    const lab::Progress progress = [&lastPercent](size_t done, size_t total, const std::string&) {
-        const size_t percent = total ? done * 100 / total : 100;
-        if (percent != lastPercent && percent % 10 == 0) {
-            lastPercent = percent;
-            std::fprintf(stderr, "\r%3zu%%", percent);
-        }
-    };
+    const lab::Progress progress = sweepProgress(lastPercent);
 
     json::Value all = json::Value::array();
-    for (const std::array<u8, 4>& flag : classes) {
+    for (const std::array<u8, 4>& flag : *classes) {
         lab::StatsRequest request;
         request.flag = flag;
         request.path = *path;
@@ -2210,10 +2272,110 @@ int labStats(const Args& args)
         if (!stats) {
             return fail(stats.error().message);
         }
+        const lab::ClassSchema* schema = lab::classSchema(flag, lab::Scope::Pack);
         if (args.has("json")) {
-            all.push(lab::statsJson(*stats, field));
+            all.push(lab::statsJson(*stats, field, schema));
         } else {
-            print(lab::renderStats(*stats, field));
+            print(lab::renderStats(*stats, field, schema));
+        }
+    }
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("gameRoot", file::toUtf8(root.path()));
+        out.set("classes", std::move(all));
+        printJson(out);
+    }
+    return 0;
+}
+
+/// The share a field has to reach before `unknown` reports it, in per cent.
+double minShareOf(const Args& args)
+{
+    return args.has("min-share") ? static_cast<double>(args.getInt("min-share", 1)) / 100.0 : lab::kUnknownShare;
+}
+
+/// One file rather than the catalog: the records of a map are nested too deep
+/// for an entry of the catalog to name them.
+int labUnknownInFile(const Args& args)
+{
+    Result<lab::Target> target = labTarget(args, 1, false);
+    if (!target) {
+        return fail(target.error().message);
+    }
+    lab::FileStatsRequest request;
+    request.start = target->span.offset;
+    request.path = args.get("walk");
+    const lab::ClassSchema* schema = nullptr;
+    const std::string classText = args.get("class");
+    if (!classText.empty()) {
+        if (const std::optional<std::array<u8, 4>> flag = lab::parseClassFlag(classText)) {
+            request.accept = lab::ClassFlag(*flag);
+            schema = lab::classSchema(*flag, scopeOf(*target));
+        } else if (const lab::ClassSchema* named = lab::classSchema(classText); named && named->flagged) {
+            request.accept = named->flag;
+            schema = named;
+        } else {
+            return fail("--class expects four bytes (53,0,65,0) or a class of the schema (entity, mapState)");
+        }
+    }
+    Result<lab::ClassStats> stats = lab::fileStats(target->address.file, request);
+    if (!stats) {
+        return fail(stats.error().message);
+    }
+    if (args.has("json")) {
+        printJson(lab::unknownJson(*stats, schema, minShareOf(args)));
+    } else {
+        line("{}", lab::describe(*target));
+        print(lab::renderUnknown(*stats, schema, minShareOf(args)));
+    }
+    return 0;
+}
+
+int labUnknown(const Args& args)
+{
+    if (args.positional.size() < 2) {
+        return fail("usage: thcli lab unknown <game root> --class a,b,c,d|<class>|<kind> [--path a.b] "
+                    "[--min-share N] [--cache dir] [--json], or thcli lab unknown <file> --walk <path>");
+    }
+    if (args.has("walk")) {
+        return labUnknownInFile(args);
+    }
+    if (args.get("class").empty()) {
+        return fail("thcli lab unknown needs --class, or --walk to look inside one file");
+    }
+    ContentRoot root{file::fromUtf8(args.positional[1])};
+    Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
+    if (!catalog) {
+        return fail(catalog.error().message);
+    }
+    Result<std::vector<std::array<u8, 4>>> classes = classesOf(*catalog, args.get("class"));
+    if (!classes) {
+        return fail(classes.error().message);
+    }
+    const std::optional<std::vector<u32>> path = lab::parseFieldPath(args.get("path"));
+    if (!path) {
+        return fail("--path expects field ids separated by dots or slashes, for instance 1/16");
+    }
+    const double minShare = minShareOf(args);
+
+    size_t lastPercent = 101;
+    const lab::Progress progress = sweepProgress(lastPercent);
+    json::Value all = json::Value::array();
+    for (const std::array<u8, 4>& flag : *classes) {
+        lab::StatsRequest request;
+        request.flag = flag;
+        request.path = *path;
+        lastPercent = 101;
+        Result<lab::ClassStats> stats = lab::fieldStats(*catalog, request, progress);
+        std::fprintf(stderr, "\r     \r");
+        if (!stats) {
+            return fail(stats.error().message);
+        }
+        const lab::ClassSchema* schema = lab::classSchema(flag, lab::Scope::Pack);
+        if (args.has("json")) {
+            all.push(lab::unknownJson(*stats, schema, minShare));
+        } else {
+            print(lab::renderUnknown(*stats, schema, minShare));
         }
     }
     if (args.has("json")) {
@@ -2247,7 +2409,7 @@ int labDiff(const Args& args)
     if (args.has("json")) {
         printJson(lab::diffJson(*diff));
     } else {
-        print(lab::renderDiff(*diff));
+        print(lab::renderDiff(*diff, schemaOf(*a)));
     }
     return 0;
 }
@@ -2312,13 +2474,16 @@ int runLab(const Args& args)
     if (sub == "stats") {
         return labStats(args);
     }
+    if (sub == "unknown") {
+        return labUnknown(args);
+    }
     if (sub == "diff") {
         return labDiff(args);
     }
     if (sub == "find") {
         return labFind(args);
     }
-    return fail("usage: thcli lab tree|hex|stats|diff|find ...  (thcli help lists the arguments)");
+    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find ...  (thcli help lists the arguments)");
 }
 
 } // namespace th::cli

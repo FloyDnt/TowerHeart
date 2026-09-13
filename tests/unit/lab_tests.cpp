@@ -376,6 +376,7 @@ TEST_CASE("the argument spellings of the bench are read back", "[lab]")
     const std::optional<std::vector<u32>> path = lab::parseFieldPath("1.16");
     REQUIRE(path);
     CHECK(*path == std::vector<u32>{1, 16});
+    CHECK(lab::parseFieldPath("1/16") == path);
     CHECK(lab::parseFieldPath("")->empty());
     CHECK_FALSE(lab::parseFieldPath("1.x"));
 
