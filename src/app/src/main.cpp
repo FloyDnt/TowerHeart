@@ -69,7 +69,12 @@ int main(int argc, char** argv)
     // map by preset name, --map-select "<name|id>" selects one entity of it,
     // --script "<record>[,view=source|listing|stored][,find=<text>]
     // [,mention=<name>]" opens one script of the open map and says how to show
-    // it, --document localization|quests opens a document of the text of the
+    // it, --lab "<file>|<chunk>[,view=hex|tree|stats|find][,select=<field
+    // path>][,find=f32:lo:hi|i32:N|bytes:<hex>|text:<string>][,offset=N]"
+    // opens the Format Lab on those bytes (a switch of its own: it reads the
+    // pack itself and needs no catalog, so a run naming --lab and --open both
+    // ends on the document of --open), --document localization|quests opens a
+    // document of the text of the
     // game the way its View menu entry does and searches it for the text
     // behind a colon, --sound "play,loop=off,volume=40,seek=1.5" moves the
     // transport of the sound document and --video "play,seek=20,volume=40,
@@ -108,6 +113,7 @@ int main(int argc, char** argv)
     QString mapSelect;
     QString scriptView;
     QString xmlView;
+    QString labSwitch;
     QString layoutPreset;
     QString consoleSettings;
     QString appSettings;
@@ -141,6 +147,8 @@ int main(int argc, char** argv)
             scriptView = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--xml")) {
             xmlView = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--lab")) {
+            labSwitch = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--document")) {
             document = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--layout-preset")) {
@@ -214,6 +222,9 @@ int main(int argc, char** argv)
         }
         if (!videoPlayback.isEmpty()) {
             mainWindow->applyVideo(std::exchange(videoPlayback, QString()));
+        }
+        if (!labSwitch.isEmpty()) {
+            mainWindow->applyLab(std::exchange(labSwitch, QString()));
         }
         if (!openKey.isEmpty()) {
             if (!playName.isEmpty()) {

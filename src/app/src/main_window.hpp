@@ -2,6 +2,7 @@
 
 #include "layout_state.hpp"
 
+#include <th/core/asset.hpp>
 #include <th/project/project.hpp>
 #include <th/render/map_filter.hpp>
 
@@ -35,6 +36,7 @@ class LocalizationDocument;
 class QuestDocument;
 class ScriptDocument;
 class XmlDocument;
+class LabDocument;
 class ToastStack;
 
 /// Editor style main window: the open document in the centre, dockable panels
@@ -47,7 +49,8 @@ class ToastStack;
 /// rather than by picking an asset: the string tables and the quests are of
 /// the installation, not of one record. The script document is of one Lua
 /// chunk and opens from a key: the inspector of a map entity, or the --open
-/// switch.
+/// switch. The Format Lab document stands beside them all and reads the bytes
+/// of any of it: a record, a whole pack or a map.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -111,6 +114,17 @@ public:
     /// block that --open named finishes reading: "view=formatted|stored",
     /// "find=<text>" for the search box.
     void applyXml(const QString& settings);
+
+    /// Brings the Format Lab to the centre on the bytes `ref` names: the
+    /// record of a pack, or the whole file when the key carries no chunk.
+    void openInLab(const AssetRef& ref);
+
+    /// Applies the --lab switch: the key of the asset first, then the page,
+    /// the node, the search and the cursor (see lab::parseLabSwitch). The key
+    /// is read through the pack itself, so this needs no catalog and is
+    /// applied as soon as the window is up. A run naming --lab and --open both
+    /// ends on the document of --open, which arrives with the catalog.
+    void applyLab(const QString& settings);
 
     /// Points the camera at a preset ("front"/"side"/"top", as the --view
     /// switch spells them) once the model this session is opening publishes
@@ -177,6 +191,7 @@ private:
     QuestDocument* m_quests = nullptr;
     ScriptDocument* m_script = nullptr;
     XmlDocument* m_xml = nullptr;
+    LabDocument* m_lab = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
     DialogueBrowser* m_dialogue = nullptr;

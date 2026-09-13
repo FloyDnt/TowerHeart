@@ -8,8 +8,11 @@
 #include <th/lab/diff.hpp>
 #include <th/lab/find.hpp>
 #include <th/lab/hex.hpp>
+#include <th/lab/hex_layout.hpp>
 #include <th/lab/report.hpp>
+#include <th/lab/request.hpp>
 #include <th/lab/stats.hpp>
+#include <th/lab/values.hpp>
 #include <th/map/map.hpp>
 #include <th/project/catalog.hpp>
 
@@ -577,4 +580,177 @@ TEST_CASE("the water level of a map is the float of terrain field 36", "[lab][ga
         INFO(where << " x" << count);
         CHECK(where.rfind("20/", 0) != 0); // nothing of the kind inside the terrain element
     }
+}
+
+TEST_CASE("the cursor readings name what the bytes under it could be", "[lab]")
+{
+    ByteWriter writer;
+    writer.f32v(16.0f); // 0
+    writer.i32v(5);     // 4: an int32 length and five characters make a string
+    writer.bytes(ByteSpan(reinterpret_cast<const u8*>("Alpha"), 5));
+    writer.f32v(0.0f); // 13: a unit quaternion, x y z w
+    writer.f32v(0.0f);
+    writer.f32v(0.0f);
+    writer.f32v(1.0f);
+    for (int i = 0; i < 16; ++i) {
+        writer.u8v(static_cast<u8>(0xf0 + i)); // 29: neither a float nor a rotation
+    }
+    const Bytes data = writer.take();
+
+    const lab::CursorValues number = lab::interpretAt(data, 0);
+    CHECK(number.offset == 0);
+    CHECK(number.available == data.size());
+    const lab::Reading* single = number.of(lab::ValueKind::F32);
+    REQUIRE(single != nullptr);
+    CHECK(single->text == "16");
+    CHECK(single->size == 4);
+    CHECK(single->plausible);
+    const lab::Reading* byte = number.of(lab::ValueKind::U8);
+    REQUIRE(byte != nullptr);
+    CHECK(byte->text == "0 (0x00)");
+
+    const lab::CursorValues text = lab::interpretAt(data, 4);
+    const lab::Reading* string = text.of(lab::ValueKind::String);
+    REQUIRE(string != nullptr);
+    CHECK(string->text == "\"Alpha\" (5)");
+    CHECK(string->size == 9);
+    CHECK(string->plausible);
+
+    const lab::CursorValues rotation = lab::interpretAt(data, 13);
+    const lab::Reading* quaternion = rotation.of(lab::ValueKind::Quaternion);
+    REQUIRE(quaternion != nullptr);
+    CHECK(quaternion->size == 16);
+    CHECK(quaternion->text == "0, 0, 0, 1");
+    CHECK(quaternion->plausible);
+
+    const lab::CursorValues rubbish = lab::interpretAt(data, 29);
+    REQUIRE(rubbish.of(lab::ValueKind::F32) != nullptr);
+    CHECK_FALSE(rubbish.of(lab::ValueKind::F32)->plausible); // -1.9e29
+    REQUIRE(rubbish.of(lab::ValueKind::Quaternion) != nullptr);
+    CHECK_FALSE(rubbish.of(lab::ValueKind::Quaternion)->plausible);
+    CHECK(rubbish.of(lab::ValueKind::String) == nullptr); // the length runs past the end
+    REQUIRE(rubbish.of(lab::ValueKind::Color) != nullptr);
+    CHECK(rubbish.of(lab::ValueKind::Color)->text == "#f0f1f2, a=243");
+
+    // the last byte of a buffer carries the one byte readings and nothing else
+    const lab::CursorValues edge = lab::interpretAt(data, data.size() - 1);
+    CHECK(edge.available == 1);
+    CHECK(edge.of(lab::ValueKind::I8) != nullptr);
+    CHECK(edge.of(lab::ValueKind::I16) == nullptr);
+    CHECK(lab::interpretAt(data, data.size()).readings.empty());
+}
+
+TEST_CASE("the hex layout turns an offset into a row and a column and back", "[lab]")
+{
+    const lab::HexLayout wide{Span{1000, 1040}, 16};
+    CHECK(wide.rows() == 3); // 16 + 16 + 8
+    CHECK(wide.rowOf(1000) == 0);
+    CHECK(wide.columnOf(1000) == 0);
+    CHECK(wide.rowOf(1015) == 0);
+    CHECK(wide.columnOf(1015) == 15);
+    CHECK(wide.rowOf(1016) == 1);
+    CHECK(wide.columnOf(1016) == 0);
+    CHECK(wide.rowOf(1039) == 2);
+    CHECK(wide.columnOf(1039) == 7);
+    CHECK(wide.offsetAt(1, 4) == 1020);
+    CHECK(wide.bytesOnRow(0) == 16);
+    CHECK(wide.bytesOnRow(2) == 8);
+    CHECK(wide.bytesOnRow(3) == 0);
+    // an offset outside the range comes back as the nearest byte inside it
+    CHECK(wide.offsetAt(99, 0) == 1039);
+    CHECK(wide.rowOf(0) == 0);
+    CHECK(wide.rowOf(5000) == 2);
+    CHECK_FALSE(wide.contains(1040));
+
+    const lab::HexLayout narrow{Span{1000, 1040}, 8};
+    CHECK(narrow.rows() == 5);
+    CHECK(narrow.rowOf(1016) == 2);
+    CHECK(narrow.columnOf(1016) == 0);
+    CHECK(narrow.rowOf(1015) == 1);
+    CHECK(narrow.columnOf(1015) == 7);
+    CHECK(narrow.offsetAt(3, 2) == 1026);
+
+    // a range that starts inside one line and ends inside the next
+    const Span selection{1014, 1019};
+    lab::HexLayout::Cells first = wide.rowCells(0, selection);
+    CHECK(first.first == 14);
+    CHECK(first.last == 16);
+    lab::HexLayout::Cells second = wide.rowCells(1, selection);
+    CHECK(second.first == 0);
+    CHECK(second.last == 3);
+    CHECK(wide.rowCells(2, selection).empty());
+    CHECK(wide.rowCells(0, Span{}).empty());
+    // the last line is short, so a range past its end is cut to the bytes drawn
+    CHECK(wide.rowCells(2, Span{1030, 1100}).count() == 8);
+}
+
+TEST_CASE("the bench switch is read back field by field", "[lab]")
+{
+    const Result<lab::LabRequest> full = lab::parseLabSwitch(
+        "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\\10,view=hex,select=1/16,find=f32:16:16,offset=1048981");
+    REQUIRE(full);
+    CHECK(full->key == "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\\10");
+    CHECK(full->view == lab::LabView::Hex);
+    CHECK(full->select == "1/16");
+    CHECK(full->offset == 1048981);
+    REQUIRE(full->find);
+    CHECK(full->find->mode == lab::FindQuery::Mode::F32Range);
+    CHECK(full->find->low == Approx(16.0f));
+    CHECK(full->find->high == Approx(16.0f));
+
+    const Result<lab::LabRequest> bare = lab::parseLabSwitch("Maps/domain_01/Main Domain/HalflingMain.omp");
+    REQUIRE(bare);
+    CHECK(bare->key == "Maps/domain_01/Main Domain/HalflingMain.omp");
+    CHECK(bare->view == lab::LabView::Tree);
+    CHECK(bare->select.empty());
+    CHECK_FALSE(bare->find);
+    CHECK_FALSE(bare->offset);
+
+    const Result<lab::LabRequest> text = lab::parseLabSwitch("a.prp|x,find=text:OUTDOORSET,view=find");
+    REQUIRE(text);
+    CHECK(text->view == lab::LabView::Find);
+    REQUIRE(text->find);
+    CHECK(text->find->mode == lab::FindQuery::Mode::Text);
+    CHECK(text->find->text == "OUTDOORSET");
+
+    const Result<lab::LabRequest> bytes = lab::parseLabSwitch("a.prp|x,find=bytes:4f4e");
+    REQUIRE(bytes);
+    REQUIRE(bytes->find);
+    CHECK(bytes->find->pattern == Bytes{0x4f, 0x4e});
+
+    const Result<lab::LabRequest> whole = lab::parseLabSwitch("a.prp|x,find=i32:-1,view=stats");
+    REQUIRE(whole);
+    CHECK(whole->view == lab::LabView::Stats);
+    REQUIRE(whole->find);
+    CHECK(whole->find->value == -1);
+
+    CHECK_FALSE(lab::parseLabSwitch("a.prp|x,zoom=2"));
+    CHECK_FALSE(lab::parseLabSwitch("a.prp|x,view=raw"));
+    CHECK_FALSE(lab::parseLabSwitch("a.prp|x,find=f32:sixteen"));
+    CHECK_FALSE(lab::parseLabSwitch("a.prp|x,find=none"));
+    CHECK_FALSE(lab::parseLabSwitch("a.prp|x,offset=start"));
+    CHECK_FALSE(lab::parseLabSwitch("a.prp|x,select"));
+    CHECK_FALSE(lab::parseLabSwitch(""));
+    CHECK_FALSE(lab::parseLabSwitch("   "));
+}
+
+TEST_CASE("no asset key of the installation carries a comma", "[lab][game]")
+{
+    const project::Catalog* catalog = gameCatalog();
+    if (catalog == nullptr) {
+        SKIP("TH_GAME_ROOT is not set or the catalog could not be built");
+    }
+    // the --lab switch puts the key in front of comma separated fields, which
+    // holds only while no key of the game carries a comma of its own
+    size_t checked = 0;
+    for (const project::AssetEntry& asset : catalog->assets()) {
+        const std::string key = catalog->refOf(asset).toString();
+        if (key.find(',') != std::string::npos) {
+            INFO(key);
+            FAIL("an asset key carries a comma");
+        }
+        ++checked;
+    }
+    CHECK(checked == catalog->assets().size());
+    CHECK(checked > 60000);
 }

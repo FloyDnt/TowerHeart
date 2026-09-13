@@ -3,6 +3,7 @@
 #include <th/container/list.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/asset.hpp>
+#include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 #include <th/lab/schema.hpp>
@@ -145,9 +146,11 @@ struct StatsRequest
 
 /// Surveys every record of `request.flag` in the installation the catalog
 /// indexes. Each pack is opened once and its records are read through the
-/// pack's own record cache.
+/// pack's own record cache. A flagged `cancel` stops the sweep between files
+/// and reports "cancelled", so a window can put the survey on a worker and
+/// still let the user take it back.
 [[nodiscard]] Result<ClassStats> fieldStats(const project::Catalog& catalog, const StatsRequest& request,
-                                            const Progress& progress = {});
+                                            const Progress& progress = {}, const CancelToken* cancel = nullptr);
 
 /// A survey of the records inside one file. The catalog indexes the records of
 /// a pack, but the entities of a map lie deep in its main list and no entry

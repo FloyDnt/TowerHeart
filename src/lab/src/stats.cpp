@@ -235,7 +235,8 @@ ClassStats StatsCollector::build() const
     return stats;
 }
 
-Result<ClassStats> fieldStats(const project::Catalog& catalog, const StatsRequest& request, const Progress& progress)
+Result<ClassStats> fieldStats(const project::Catalog& catalog, const StatsRequest& request, const Progress& progress,
+                              const CancelToken* cancel)
 {
     std::map<std::filesystem::path, std::vector<const project::AssetEntry*>> byFile;
     for (const project::AssetEntry& asset : catalog.assets()) {
@@ -250,6 +251,9 @@ Result<ClassStats> fieldStats(const project::Catalog& catalog, const StatsReques
     StatsCollector collector(request.path);
     size_t done = 0;
     for (const auto& [path, entries] : byFile) {
+        if (cancel != nullptr && cancel->cancelled()) {
+            return Error("cancelled");
+        }
         if (progress) {
             progress(done, byFile.size(), file::toUtf8(path.filename()));
         }

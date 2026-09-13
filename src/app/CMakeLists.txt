@@ -100,6 +100,10 @@ th_add_executable(th_app
         src/xml_highlighter.cpp
         src/xml_document.hpp
         src/xml_document.cpp
+        src/hex_view.hpp
+        src/hex_view.cpp
+        src/lab_document.hpp
+        src/lab_document.cpp
         src/thumbnail_provider.hpp
         src/thumbnail_provider.cpp
         src/theme.hpp
