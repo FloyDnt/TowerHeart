@@ -3,6 +3,7 @@
 #include "app_context.hpp"
 #include "export_action.hpp"
 #include "icons.hpp"
+#include "lab_document.hpp"
 #include "layout_state.hpp"
 #include "localization_document.hpp"
 #include "panels/asset_browser.hpp"
@@ -30,6 +31,7 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
+#include <th/lab/request.hpp>
 #include <th/map/map.hpp>
 
 #include <QAction>
@@ -116,6 +118,7 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_quests = new QuestDocument(m_context);
     m_script = new ScriptDocument(m_context);
     m_xml = new XmlDocument(m_context);
+    m_lab = new LabDocument(m_context);
     m_centre->addWidget(m_viewport);
     m_centre->addWidget(m_texture);
     m_centre->addWidget(m_sound);
@@ -124,6 +127,7 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_centre->addWidget(m_quests);
     m_centre->addWidget(m_script);
     m_centre->addWidget(m_xml);
+    m_centre->addWidget(m_lab);
     setCentralWidget(m_centre);
     // over whichever page m_centre shows, not one of its own - a toast has no
     // business replacing the document in the middle of the window
@@ -285,6 +289,12 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(&m_context, &AppContext::xmlFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("xml", "{}", message.toStdString());
+    });
+    connect(m_lab, &LabDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
+    connect(m_lab, &LabDocument::failed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("lab", "{}", message.toStdString());
+        m_toasts->push(ToastKind::Error, QStringLiteral("Format Lab"), message);
     });
     connect(&m_context, &AppContext::textureFailed, this, [this](const QString& message) {
         m_status->setText(message);
@@ -519,6 +529,23 @@ void MainWindow::applyMapEnvironment(const QString& name)
 void MainWindow::applyXml(const QString& settings)
 {
     m_pendingXml = settings;
+}
+
+void MainWindow::openInLab(const AssetRef& ref)
+{
+    m_centre->setCurrentWidget(m_lab);
+    m_lab->open(ref);
+}
+
+void MainWindow::applyLab(const QString& settings)
+{
+    const Result<lab::LabRequest> request = lab::parseLabSwitch(settings.toStdString());
+    if (!request) {
+        log::error("lab", "{}", request.error().message);
+        return;
+    }
+    openInLab(AssetRef::fromString(request->key));
+    m_lab->applyRequest(*request);
 }
 
 void MainWindow::applyPendingMapShow()
@@ -868,6 +895,22 @@ void MainWindow::buildMenus()
         }
     });
 
+    view->addSection(QStringLiteral("Research"));
+    QAction* formatLab = view->addAction(QStringLiteral("Format &Lab"));
+    formatLab->setEnabled(false);
+    formatLab->setToolTip(QStringLiteral("Bytes, structure and field names of the selected asset"));
+    connect(formatLab, &QAction::triggered, this, [this]() {
+        const project::Catalog* catalog = m_context.catalog();
+        const project::AssetEntry* entry = m_context.selected();
+        if (catalog != nullptr && entry != nullptr) {
+            openInLab(catalog->refOf(*entry));
+        }
+    });
+    // the same rule File > Export... follows: nothing selected, nothing to open
+    connect(&m_context, &AppContext::selectionChanged, this,
+            [formatLab](const project::AssetEntry* asset) { formatLab->setEnabled(asset != nullptr); });
+    connect(&m_context, &AppContext::projectClosed, this, [formatLab]() { formatLab->setEnabled(false); });
+
     view->addSection(QStringLiteral("Text"));
     QAction* localization = view->addAction(QStringLiteral("Locali&zation"));
     localization->setToolTip(QStringLiteral("Every string table of the installation, one column per language"));
@@ -1002,6 +1045,8 @@ void MainWindow::buildDocks()
     resizeDocks({content, jobs, inspector, timeline, assets}, {560, 200, 480, 280, 260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
+    connect(m_contentTree, &ContentTree::openInLabRequested, this, &MainWindow::openInLab);
+    connect(m_assetBrowser, &AssetBrowser::openInLabRequested, this, &MainWindow::openInLab);
     connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
 }
 

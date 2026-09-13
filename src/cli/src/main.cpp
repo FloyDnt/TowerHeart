@@ -126,6 +126,9 @@ int main(int argc, char** argv)
     if (args.command == "quests") {
         return runQuests(args);
     }
+    if (args.command == "lab") {
+        return runLab(args);
+    }
     std::fprintf(stderr, "unknown command: %s\n", args.command.c_str());
     runHelp(args);
     return 2;

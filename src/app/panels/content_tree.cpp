@@ -3,7 +3,9 @@
 #include "src/app_context.hpp"
 #include "src/icons.hpp"
 
+#include <QAction>
 #include <QHeaderView>
+#include <QMenu>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -27,6 +29,7 @@ ContentTree::ContentTree(AppContext& context, QWidget* parent) : QWidget(parent)
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_tree->setUniformRowHeights(true);
     m_tree->setIconSize(smallIconSize(*this));
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -36,6 +39,7 @@ ContentTree::ContentTree(AppContext& context, QWidget* parent) : QWidget(parent)
             [this](QTreeWidgetItem* current, QTreeWidgetItem*) { onCurrentChanged(current); });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this,
             [this](QTreeWidgetItem* item, int) { onItemDoubleClicked(item); });
+    connect(m_tree, &QWidget::customContextMenuRequested, this, &ContentTree::showContextMenu);
     connect(&m_context, &AppContext::catalogReady, this, &ContentTree::rebuild);
     connect(&m_context, &AppContext::projectClosed, this, [this]() { m_tree->clear(); });
 }
@@ -174,6 +178,30 @@ void ContentTree::onItemDoubleClicked(QTreeWidgetItem* item)
                                            std::string(AppContext::kXmlChunkPrefix), item->text(0).toStdString(),
                                            m_context.project()->gameRoot);
     m_context.openAsset(ref);
+}
+
+void ContentTree::showContextMenu(const QPoint& where)
+{
+    QTreeWidgetItem* item = m_tree->itemAt(where);
+    if (item == nullptr || !m_context.project()) {
+        return;
+    }
+    const QString file = item->data(0, kRoleFile).toString();
+    if (file.isEmpty()) {
+        return; // a group header stands for many files, the bench reads one
+    }
+    const QVariant kindValue = item->data(0, kRoleKind);
+    const auto kind =
+        kindValue.isValid() ? static_cast<project::AssetKind>(kindValue.toInt()) : project::AssetKind::Unknown;
+    // a row of this panel names a file, never a record inside one, so the
+    // bench opens the whole file: the top list of a pack, the main list of a map
+    const AssetRef ref = AssetRef::makeRef(kind, std::filesystem::path(file.toStdWString()), std::string(),
+                                           item->text(0).toStdString(), m_context.project()->gameRoot);
+    QMenu menu(this);
+    QAction* lab = menu.addAction(QStringLiteral("Open in Format Lab"));
+    lab->setToolTip(QStringLiteral("Bytes and structure of the whole file"));
+    connect(lab, &QAction::triggered, this, [this, ref]() { emit openInLabRequested(ref); });
+    menu.exec(m_tree->viewport()->mapToGlobal(where));
 }
 
 } // namespace th::app

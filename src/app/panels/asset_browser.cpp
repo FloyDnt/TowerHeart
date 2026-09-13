@@ -247,6 +247,12 @@ void AssetBrowser::showContextMenu(const QPoint& where)
                                                         : QStringLiteral("Export %1 selected...").arg(assets.size()));
     action->setToolTip(QStringLiteral("Export the selected rows"));
     connect(action, &QAction::triggered, this, [this, assets]() { exportAssetsWithDialog(this, m_context, assets); });
+    // the bench reads one record at a time, so a wider selection opens the row
+    // the menu was asked on
+    QAction* lab = menu.addAction(QStringLiteral("Open in Format Lab"));
+    lab->setToolTip(QStringLiteral("Bytes, structure and field names of this record"));
+    const AssetRef first = assets.front();
+    connect(lab, &QAction::triggered, this, [this, first]() { emit openInLabRequested(first); });
     menu.exec(m_view->viewport()->mapToGlobal(where));
 }
 

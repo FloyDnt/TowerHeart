@@ -17,6 +17,8 @@ add_executable(th_tests
     unit/app_settings_tests.cpp
     unit/toast_queue_tests.cpp
     unit/json_tests.cpp
+    unit/lab_tests.cpp
+    unit/schema_tests.cpp
     unit/catalog_cache_tests.cpp
     unit/game_files_tests.cpp
     unit/mesh_tests.cpp
@@ -79,7 +81,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_block.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_format.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::export th::map th::geometry th::image th::audio th::video th::script th::text th_lua_oracle Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::text th_lua_oracle Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the

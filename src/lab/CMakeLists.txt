@@ -1,0 +1,37 @@
+th_add_library(th_lab
+    FOLDER "Project"
+    HEADERS
+        include/th/lab/address.hpp
+        include/th/lab/hex.hpp
+        include/th/lab/hex_layout.hpp
+        include/th/lab/values.hpp
+        include/th/lab/request.hpp
+        include/th/lab/schema.hpp
+        include/th/lab/stats.hpp
+        include/th/lab/diff.hpp
+        include/th/lab/find.hpp
+        include/th/lab/report.hpp
+    SOURCES
+        src/address.cpp
+        src/hex.cpp
+        src/hex_layout.cpp
+        src/values.cpp
+        src/request.cpp
+        src/stats.cpp
+        src/diff.cpp
+        src/find.cpp
+        src/report.cpp
+        src/walk.hpp
+        src/walk.cpp
+        src/schema/tables.hpp
+        src/schema/schema.cpp
+        src/schema/presence.cpp
+        src/schema/schema_models.cpp
+        src/schema/schema_materials.cpp
+        src/schema/schema_audio.cpp
+        src/schema/schema_maps.cpp
+        src/schema/schema_text.cpp
+        src/schema/schema_templates.cpp
+        src/schema/schema_packs.cpp
+    PUBLIC_DEPS th::container th::project
+)

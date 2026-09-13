@@ -6,6 +6,7 @@
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/strings.hpp>
+#include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_scene.hpp>
@@ -33,6 +34,36 @@
 
 namespace th::app {
 namespace {
+
+/// "[16] boundingBox - 60 bytes" when the schema knows the field, and the
+/// plain "[16] 60 bytes" when it does not.
+QString fieldLabel(const container::Node& node, const th::lab::ClassSchema* schema, const std::string& path)
+{
+    const th::lab::FieldEntry* named = schema ? th::lab::fieldEntry(*schema, path) : nullptr;
+    if (!named) {
+        return QStringLiteral("[%1] %2 bytes").arg(node.id).arg(node.size());
+    }
+    return QStringLiteral("[%1] %2 - %3 bytes")
+        .arg(node.id)
+        .arg(QString::fromUtf8(named->name.data(), static_cast<int>(named->name.size())))
+        .arg(node.size());
+}
+
+/// The meaning of a named field, on the tooltip of its row.
+void annotate(QTreeWidgetItem* item, const th::lab::ClassSchema* schema, const std::string& path)
+{
+    const th::lab::FieldEntry* named = (item && schema) ? th::lab::fieldEntry(*schema, path) : nullptr;
+    if (!named) {
+        return;
+    }
+    QString tip = QString::fromUtf8(named->meaning.data(), static_cast<int>(named->meaning.size()));
+    tip += QStringLiteral(" (%1").arg(QString::fromLatin1(th::lab::typeName(named->type)));
+    if (named->confidence == th::lab::Confidence::Hypothesis) {
+        tip += QStringLiteral(", hypothesis");
+    }
+    tip += QLatin1Char(')');
+    item->setToolTip(0, tip);
+}
 
 /// Frame drawn in a slot row while its picture is still being decoded.
 QPixmap slotPlaceholder()
@@ -448,7 +479,7 @@ void Inspector::openSlot(QTreeWidgetItem* item)
     m_context.openAsset(open->slotRefs[static_cast<size_t>(slot)]);
 }
 
-void Inspector::addRow(const QString& key, const QString& value, const QString& group)
+QTreeWidgetItem* Inspector::addRow(const QString& key, const QString& value, const QString& group)
 {
     QTreeWidgetItem* parent = nullptr;
     if (!group.isEmpty()) {
@@ -465,6 +496,7 @@ void Inspector::addRow(const QString& key, const QString& value, const QString& 
     }
     auto* item = parent ? new QTreeWidgetItem(parent, {key, value}) : new QTreeWidgetItem(m_tree, {key, value});
     item->setToolTip(1, value);
+    return item;
 }
 
 void Inspector::show(const project::AssetEntry* asset)
@@ -493,20 +525,48 @@ void Inspector::show(const project::AssetEntry* asset)
                general);
         addRow(QStringLiteral("Offset"), QString::number(asset->offset), general);
 
-        // structure of the record: the first two levels of fields
-        Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(asset->file);
-        if (pack) {
-            container::TreeLimits limits;
-            limits.maxDepth = 2;
-            limits.maxChildren = 64;
-            const container::Node root =
-                container::buildTree((*pack)->bytes(), Span{asset->offset, asset->offset + asset->size}, limits);
-            const QString structure = QStringLiteral("Structure");
-            addRow(QStringLiteral("Record"), QString::fromStdString(root.preview), structure);
-            for (const container::Node& child : root.children) {
-                addRow(QStringLiteral("[%1] %2 bytes").arg(child.id).arg(child.size()),
-                       QString::fromStdString(child.preview), structure);
+        showStructure(*asset);
+    }
+}
+
+void Inspector::showStructure(const project::AssetEntry& asset)
+{
+    Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(asset.file);
+    if (!pack) {
+        return;
+    }
+    container::TreeLimits limits;
+    limits.maxDepth = 2;
+    limits.maxChildren = 64;
+    const container::Node root =
+        container::buildTree((*pack)->bytes(), Span{asset.offset, asset.offset + asset.size}, limits);
+    const lab::ClassSchema* schema = lab::classSchema(asset.flag);
+
+    const QString structure = QStringLiteral("Structure");
+    QTreeWidgetItem* head = addRow(QStringLiteral("Record"), QString::fromStdString(root.preview), structure);
+    if (schema && head) {
+        head->setToolTip(0, QString::fromUtf8(schema->summary.data(), static_cast<int>(schema->summary.size())));
+    }
+    for (const container::Node& child : root.children) {
+        const std::string path = lab::joinPath(std::string(), child.id);
+        QTreeWidgetItem* row =
+            addRow(fieldLabel(child, schema, path), QString::fromStdString(child.preview), structure);
+        annotate(row, schema, path);
+        if (!schema || !row) {
+            continue;
+        }
+        // the box of a mesh and the rest of its geometry sit one level down,
+        // so a named grandchild earns a row of its own
+        for (const container::Node& leaf : child.children) {
+            const std::string leafPath = lab::joinPath(path, leaf.id);
+            if (!lab::fieldEntry(*schema, leafPath)) {
+                continue;
             }
+            auto* item =
+                new QTreeWidgetItem(row, {fieldLabel(leaf, schema, leafPath), QString::fromStdString(leaf.preview)});
+            item->setToolTip(1, item->text(1));
+            annotate(item, schema, leafPath);
+            row->setExpanded(true);
         }
     }
 }

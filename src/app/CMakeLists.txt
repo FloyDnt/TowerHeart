@@ -100,6 +100,10 @@ th_add_executable(th_app
         src/xml_highlighter.cpp
         src/xml_document.hpp
         src/xml_document.cpp
+        src/hex_view.hpp
+        src/hex_view.cpp
+        src/lab_document.hpp
+        src/lab_document.cpp
         src/thumbnail_provider.hpp
         src/thumbnail_provider.cpp
         src/theme.hpp
@@ -123,7 +127,7 @@ th_add_executable(th_app
         panels/dialogue_browser.hpp
         panels/dialogue_browser.cpp
         resources/app.qrc
-    DEPS th::project th::export th::render th::map th::image th::audio th::video th::script th::text Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 if(Qt6Multimedia_FOUND)

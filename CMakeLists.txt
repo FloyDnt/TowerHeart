@@ -72,6 +72,7 @@ add_subdirectory(src/formats/script)
 add_subdirectory(src/formats/text)
 add_subdirectory(src/project)
 add_subdirectory(src/export)
+add_subdirectory(src/lab)
 
 if(TH_HAVE_RENDER)
     add_subdirectory(src/render)

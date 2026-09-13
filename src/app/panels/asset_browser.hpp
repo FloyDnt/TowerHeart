@@ -66,6 +66,11 @@ public:
     /// catalog is open.
     [[nodiscard]] std::vector<AssetRef> selectedAssets() const;
 
+signals:
+    /// The context menu asked for the bytes of that asset; the window brings
+    /// the Format Lab up on it.
+    void openInLabRequested(const th::AssetRef& ref);
+
 public slots:
     void setFilter(const std::filesystem::path& file, th::project::AssetKind kind, bool anyKind,
                    ExpansionFilter expansion = ExpansionFilter::Any);

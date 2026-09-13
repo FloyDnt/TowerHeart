@@ -1,0 +1,376 @@
+// The schema of the known fields: it has to be well formed on its own, and
+// every field it names has to be there in the files of the game. The [game]
+// cases also pin how many fields of the busiest classes are still unnamed -
+// that count is the research backlog of the class, read off the data.
+
+#include <th/container/pack.hpp>
+#include <th/core/content_root.hpp>
+#include <th/core/file.hpp>
+#include <th/core/json.hpp>
+#include <th/lab/report.hpp>
+#include <th/lab/schema.hpp>
+#include <th/lab/stats.hpp>
+#include <th/map/map.hpp>
+#include <th/project/catalog.hpp>
+
+#include <algorithm>
+#include <array>
+#include <catch2/catch_test_macros.hpp>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+
+using namespace th;
+
+namespace {
+
+std::filesystem::path gameRoot()
+{
+    const char* env = std::getenv("TH_GAME_ROOT");
+    return env ? std::filesystem::path(env) : std::filesystem::path();
+}
+
+/// One catalog for every [game] case of this file.
+const project::Catalog* gameCatalog()
+{
+    static std::optional<project::Catalog> catalog;
+    static bool attempted = false;
+    if (!attempted) {
+        attempted = true;
+        const std::filesystem::path root = gameRoot();
+        if (!root.empty()) {
+            Result<project::Catalog> built = project::Catalog::build(ContentRoot(root));
+            if (built) {
+                catalog = std::move(*built);
+            }
+        }
+    }
+    return catalog ? &*catalog : nullptr;
+}
+
+bool isIdentifier(std::string_view name)
+{
+    if (name.empty() || std::isalpha(static_cast<unsigned char>(name.front())) == 0) {
+        return false;
+    }
+    return std::all_of(name.begin(), name.end(),
+                       [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; });
+}
+
+/// The maps the [game] cases walk. Between them they carry every layer a map
+/// can hold: SlaveCamp the plain one, HalflingMain the states and the water,
+/// Tower the cutscenes, their bodies and the camera rails.
+std::vector<std::filesystem::path> sampleMaps()
+{
+    const std::filesystem::path root = gameRoot();
+    std::vector<std::filesystem::path> maps;
+    for (const char* name : {"Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp",
+                             "Maps/domain_01/Main Domain/HalflingMain.omp", "Maps/Tower/Tower.omp"}) {
+        std::filesystem::path path = root / name;
+        if (std::filesystem::exists(path)) {
+            maps.push_back(std::move(path));
+        }
+    }
+    return maps;
+}
+
+/// Adds one run of the walker into the totals.
+void merge(std::map<std::string, lab::ClassPresence>& totals, const std::vector<lab::ClassPresence>& run)
+{
+    for (const lab::ClassPresence& one : run) {
+        auto [it, inserted] = totals.emplace(std::string(one.className), one);
+        if (inserted) {
+            continue;
+        }
+        it->second.records += one.records;
+        for (size_t i = 0; i < one.fields.size() && i < it->second.fields.size(); ++i) {
+            it->second.fields[i].present += one.fields[i].present;
+        }
+    }
+}
+
+/// Records of the class the catalog holds, surveyed at `path`.
+Result<lab::ClassStats> surveyOf(const project::Catalog& catalog, std::array<u8, 4> flag, std::vector<u32> path)
+{
+    lab::StatsRequest request;
+    request.flag = flag;
+    request.path = std::move(path);
+    return lab::fieldStats(catalog, request);
+}
+
+/// Field ids of the survey the schema of `flag` does not name.
+std::set<u32> unnamedOf(const lab::ClassStats& stats, const lab::ClassSchema* schema, double minShare)
+{
+    std::set<u32> out;
+    for (const lab::FieldStats& field : stats.fields) {
+        if (field.share < minShare) {
+            continue;
+        }
+        if (!schema || !lab::fieldEntry(*schema, lab::joinPath(stats.pathText, field.id))) {
+            out.insert(field.id);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("every class of the schema is well formed", "[lab]")
+{
+    std::set<std::string_view> classNames;
+    REQUIRE(lab::allClasses().size() > 30);
+    for (const lab::ClassSchema& schema : lab::allClasses()) {
+        INFO("class " << schema.name);
+        CHECK(isIdentifier(schema.name));
+        CHECK(classNames.insert(schema.name).second);
+        CHECK_FALSE(schema.summary.empty());
+        CHECK_FALSE(schema.fields.empty());
+        CHECK(schema.outer.empty() == schema.outerPath.empty());
+        if (!schema.outer.empty()) {
+            CHECK(lab::classSchema(schema.outer) != nullptr);
+        }
+
+        std::set<std::string_view> paths;
+        std::set<std::string_view> names;
+        for (const lab::FieldEntry& field : schema.fields) {
+            INFO("field " << field.path << " " << field.name);
+            CHECK_FALSE(field.path.empty());
+            CHECK(paths.insert(field.path).second);
+            CHECK(isIdentifier(field.name));
+            CHECK(names.insert(field.name).second);
+            CHECK(std::string_view(lab::typeName(field.type)) != "?");
+            CHECK_FALSE(field.meaning.empty());
+            CHECK(field.meaning.back() == '.');
+        }
+    }
+}
+
+TEST_CASE("a family of class flags stands for every class that shares its layout", "[lab]")
+{
+    // materials are (x,6,65,0): the shader class is the first byte
+    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    REQUIRE(material != nullptr);
+    CHECK(material->name == "material");
+    CHECK(lab::classSchema(std::array<u8, 4>{8, 6, 65, 0}) == material);
+    CHECK(lab::classSchema(std::array<u8, 4>{55, 6, 65, 0}) == material);
+
+    // an exact class beats the family that covers its bytes
+    const lab::ClassSchema* quest = lab::classSchema(std::array<u8, 4>{92, 0, 70, 0});
+    REQUIRE(quest != nullptr);
+    CHECK(quest->name == "quest");
+    const lab::ClassSchema* prefab = lab::classSchema(std::array<u8, 4>{46, 0, 70, 0});
+    REQUIRE(prefab != nullptr);
+    CHECK(prefab->name == "objectTemplate");
+
+    // the same bytes mean a placed entity inside a map
+    const lab::ClassSchema* entity = lab::classSchema(std::array<u8, 4>{46, 0, 70, 0}, lab::Scope::Map);
+    REQUIRE(entity != nullptr);
+    CHECK(entity->name == "entity");
+
+    CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "1/16") == "boundingBox");
+    CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "16").empty());
+    CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "50").empty());
+    CHECK(lab::fieldName(std::array<u8, 4>{0, 0, 161, 0}, "100") == "sourceFile");
+
+    CHECK(lab::pathMatches("30/1/*", "30/1/7"));
+    CHECK_FALSE(lab::pathMatches("30/1/*", "30/1"));
+    CHECK_FALSE(lab::pathMatches("30/1/*", "30/1/7/20"));
+    CHECK(lab::joinPath("1", 16) == "1/16");
+    CHECK(lab::joinPath("", 16) == "16");
+}
+
+TEST_CASE("thcli lab schema --json round trips through th_core json with the totals of allClasses()", "[lab]")
+{
+    const Result<json::Value> parsed = json::parse(json::stringify(lab::schemaListJson()));
+    REQUIRE(parsed);
+    const json::Value::Array& classes = parsed->get("classes").asArray();
+    CHECK(classes.size() == lab::allClasses().size());
+
+    size_t totalFields = 0;
+    for (const lab::ClassSchema& schema : lab::allClasses()) {
+        totalFields += schema.fields.size();
+    }
+    size_t jsonFields = 0;
+    for (const json::Value& item : classes) {
+        jsonFields += static_cast<size_t>(item.get("fieldCount").asInt());
+    }
+    CHECK(jsonFields == totalFields);
+}
+
+TEST_CASE("thcli lab schema --class --json round trips one class with all of its fields", "[lab]")
+{
+    const lab::ClassSchema* mesh = lab::classSchema("mesh");
+    REQUIRE(mesh != nullptr);
+    const Result<json::Value> parsed = json::parse(json::stringify(lab::schemaClassJson(*mesh)));
+    REQUIRE(parsed);
+    CHECK(parsed->get("name").asString() == "mesh");
+    CHECK(parsed->get("fields").asArray().size() == mesh->fields.size());
+}
+
+TEST_CASE("thcli lab schema --markdown gives one row per field and a header", "[lab]")
+{
+    const lab::ClassSchema* mesh = lab::classSchema("mesh");
+    REQUIRE(mesh != nullptr);
+    const std::string table = lab::renderSchemaMarkdown(*mesh);
+    const auto lines = static_cast<size_t>(std::count(table.begin(), table.end(), '\n'));
+    CHECK(lines == mesh->fields.size() + 2); // the header row and the separator row
+    CHECK(table.substr(0, 2) == "| ");
+}
+
+TEST_CASE("thcli lab schema --class refuses a name neither the schema nor the flag parser knows", "[lab]")
+{
+    CHECK(lab::classSchema("notAClass") == nullptr);
+    CHECK_FALSE(lab::parseClassFlag("notAClass").has_value());
+}
+
+TEST_CASE("the material family covers the fifteen shader classes of the installation", "[lab][game]")
+{
+    const project::Catalog* catalog = gameCatalog();
+    if (!catalog) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    REQUIRE(material != nullptr);
+
+    std::set<std::array<u8, 4>> classes;
+    size_t records = 0;
+    for (const project::AssetEntry& asset : catalog->assets()) {
+        if (asset.chunk.empty() || asset.kind != AssetKind::Material) {
+            continue;
+        }
+        CHECK(lab::classSchema(asset.flag) == material);
+        classes.insert(asset.flag);
+        ++records;
+    }
+    CHECK(classes.size() == 15);
+    CHECK(records == 2969);
+}
+
+TEST_CASE("every field the schema names is there in the files of the game", "[lab][game]")
+{
+    const project::Catalog* catalog = gameCatalog();
+    if (!catalog) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const std::filesystem::path root = gameRoot();
+
+    std::map<std::string, lab::ClassPresence> totals;
+    Result<std::vector<lab::ClassPresence>> packs = lab::schemaPresence(*catalog);
+    REQUIRE(packs);
+    merge(totals, *packs);
+
+    // the classes no catalog entry names: they are walked from the file they
+    // live in - a map, a pack, the quest settings
+    const std::vector<std::filesystem::path> maps = sampleMaps();
+    REQUIRE_FALSE(maps.empty());
+    for (const std::filesystem::path& map : maps) {
+        Result<Bytes> bytes = file::readAll(map);
+        REQUIRE(bytes);
+        Result<u64> main = map::mainListOffset(*bytes);
+        REQUIRE(main);
+        Result<std::vector<lab::ClassPresence>> inMap = lab::schemaPresenceInFile(map, "map", *main);
+        REQUIRE(inMap);
+        merge(totals, *inMap);
+        Result<std::vector<lab::ClassPresence>> header = lab::schemaPresenceInFile(map, "mapHeader", 0x2B);
+        REQUIRE(header);
+        merge(totals, *header);
+    }
+
+    const std::filesystem::path pack = root / "Resources/Character Beetle.prp";
+    Result<std::vector<lab::ClassPresence>> inPack =
+        lab::schemaPresenceInFile(pack, "pack", container::PackHeader::kSize);
+    REQUIRE(inPack);
+    merge(totals, *inPack);
+
+    const std::filesystem::path system = root / "Resources/System.psp";
+    Result<std::vector<lab::ClassPresence>> inSystem =
+        lab::schemaPresenceInFile(system, "systemTables", container::PackHeader::kSize);
+    REQUIRE(inSystem);
+    merge(totals, *inSystem);
+
+    Result<std::vector<lab::ClassPresence>> inQuests =
+        lab::schemaPresenceInFile(root / "Resources/System_Quests.spf", "questFile", 0);
+    REQUIRE(inQuests);
+    merge(totals, *inQuests);
+
+    for (const lab::ClassSchema& schema : lab::allClasses()) {
+        INFO("class " << schema.name);
+        const auto found = totals.find(std::string(schema.name));
+        REQUIRE(found != totals.end());
+        const lab::ClassPresence& presence = found->second;
+        CHECK(presence.records > 0);
+        for (size_t i = 0; i < schema.fields.size(); ++i) {
+            INFO("field " << schema.fields[i].path << " " << schema.fields[i].name);
+            CHECK(presence.fields[i].present > 0);
+            if (schema.fields[i].always) {
+                CHECK(presence.fields[i].present == presence.records);
+            }
+        }
+    }
+}
+
+TEST_CASE("the fields the schema leaves unnamed are the backlog of their class", "[lab][game]")
+{
+    const project::Catalog* catalog = gameCatalog();
+    if (!catalog) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const double share = lab::kUnknownShare;
+
+    // the mesh record itself: only the array of boxes of field 50
+    const std::array<u8, 4> meshClass{53, 0, 65, 0};
+    const lab::ClassSchema* mesh = lab::classSchema(meshClass);
+    Result<lab::ClassStats> record = surveyOf(*catalog, meshClass, {});
+    REQUIRE(record);
+    CHECK(record->records == 26666);
+    CHECK(unnamedOf(*record, mesh, share) == std::set<u32>{50});
+
+    // its geometry: only the byte of field 17
+    Result<lab::ClassStats> geometry = surveyOf(*catalog, meshClass, {1});
+    REQUIRE(geometry);
+    CHECK(unnamedOf(*geometry, mesh, share) == std::set<u32>{17});
+
+    // the model has nothing left unnamed
+    const std::array<u8, 4> modelClass{75, 0, 65, 0};
+    Result<lab::ClassStats> model = surveyOf(*catalog, modelClass, {});
+    REQUIRE(model);
+    CHECK(model->records == 7741);
+    CHECK(unnamedOf(*model, lab::classSchema(modelClass), share).empty());
+
+    // the material leaves the byte of field 40 and the numbers unnamed, over
+    // all fifteen shader classes
+    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    std::set<u32> materialUnnamed;
+    size_t materials = 0;
+    for (const std::array<u8, 4>& flag : lab::classesOfKind(*catalog, AssetKind::Material)) {
+        Result<lab::ClassStats> stats = surveyOf(*catalog, flag, {});
+        REQUIRE(stats);
+        materials += stats->records;
+        const std::set<u32> unnamed = unnamedOf(*stats, material, share);
+        materialUnnamed.insert(unnamed.begin(), unnamed.end());
+    }
+    CHECK(materials == 2969);
+    CHECK(materialUnnamed == std::set<u32>{31, 40, 41, 45, 46, 47, 48, 51, 52, 53, 54, 59, 62, 63});
+
+    // the entities of a map: the nested records that belong to one class of
+    // entity and nothing else
+    const std::filesystem::path slaveCamp = gameRoot() / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp";
+    Result<Bytes> bytes = file::readAll(slaveCamp);
+    REQUIRE(bytes);
+    Result<u64> main = map::mainListOffset(*bytes);
+    REQUIRE(main);
+    lab::FileStatsRequest request;
+    request.start = *main;
+    request.path = "21/20/1/*/32/1/*";
+    const lab::ClassSchema* entity = lab::classSchema(std::array<u8, 4>{46, 0, 70, 0}, lab::Scope::Map);
+    REQUIRE(entity != nullptr);
+    request.accept = entity->flag;
+    Result<lab::ClassStats> entities = lab::fileStats(slaveCamp, request);
+    REQUIRE(entities);
+    CHECK(entities->records == 1505);
+    CHECK(unnamedOf(*entities, entity, share).size() == 21);
+}

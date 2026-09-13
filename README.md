@@ -2,7 +2,7 @@
 
 Asset studio for *Overlord* (2007). Point it at an installation of the game and it indexes every
 resource pack, map and media file, shows the content in an editor-style window (OpenGL viewport,
-asset browser, inspector, console) and exports it to open formats — models with skeletons and
+asset browser, inspector, console, and a Format Lab document over the raw bytes) and exports it to open formats — models with skeletons and
 animations, textures, maps with all placed objects, sounds, videos, scripts.
 
 Status: early. The core libraries, the command line tool, the catalog and the Qt shell (launcher,
@@ -19,8 +19,10 @@ src/formats     geometry · image · map · audio · video · script · text
 src/render      OpenGL 4.5 renderer (no Qt)
 src/export      exporters (glTF, images, media, tables)
 src/project     project files and the asset catalog
+src/lab         format research bench: field schema, class statistics, hex with field marks,
+                record diff, value search, and the Qt-free half of the Format Lab window
 src/app         Qt 6 application (launcher, main window, panels, viewport)
-src/cli         thcli — scan / info / dump / map / catalog / extract / export / model / texture / script
+src/cli         thcli — scan / info / dump / map / catalog / extract / export / model / texture / script / lab
 tests           Catch2 unit tests and tests over a real installation
 scripts         environment setup (setup_env.ps1, install_qt.py)
 ```
@@ -50,6 +52,18 @@ Older presets (`vs2022*`, `vs2019*`) exist for machines without Visual Studio 20
 folder (the one with `Resources/` and `Maps/`) or open a `.thproj` file.
 `TowerHeart.exe <project.thproj>` skips the launcher.
 
+The Format Lab document opens from the context menu of the asset browser or the content tree, from
+*View → Format Lab*, or from a switch of its own:
+
+```powershell
+TowerHeart.exe <project.thproj> --lab "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\10,select=34"
+TowerHeart.exe <project.thproj> --lab "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp,find=f32:16:16,view=find"
+```
+
+The asset key comes first; the fields behind it are `view=hex|tree|stats|find`, `select=<field path>`,
+`find=f32:lo[:hi]|i32:N|bytes:<hex digits>|text:<string>` and `offset=N`. A key with no chunk opens the
+whole file: the top list of a pack, the main list of a map.
+
 ## Command line
 
 ```
@@ -72,8 +86,23 @@ thcli export <game root> --out <dir>     export assets of the catalog and write 
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
+thcli lab tree <root> <file>|<chunk>     structure tree of one record
+thcli lab hex <root> <file>|<chunk>      hex dump with the field starts of the record marked
+thcli lab hex <file> [--offset N] [--end N] [--width N]
+thcli lab stats <root> --class a,b,c,d   every record of a class, field by field: how many carry it,
+    [--path a.b] [--field N] [--cache dir] [--json]  its sizes, the kind of its bytes, i32/f32 ranges
+                                         and the most frequent values; --class also takes an asset
+                                         kind name, --path descends into a nested list first
+thcli lab diff <root> <key A> <key B>    two records: only A, only B, same, or the first byte that differs
+thcli lab find <file> | <root> <key>     offsets of a value: --f32 lo[:hi] | --i32 N | --bytes 4f4e |
+    [--fields] [--aligned] [--ignore-case] [--limit N]   --text <string>; --fields looks only inside
+                                         the leaf fields of the list tree and names the field
+thcli lab schema [--class <name|a,b,c,d>]   classes of the schema, or the fields of one class; no
+    [--json] [--markdown]                game root needed; --markdown prints the field table a
+                                         format note carries, path/name/type/confidence, one class
+                                         at a time
 
-global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / export / model / texture / script)
+global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / export / model / texture / script / lab)
 ```
 
 `script` names the chunk the way the file stores it: on a map it is the name of the script record
