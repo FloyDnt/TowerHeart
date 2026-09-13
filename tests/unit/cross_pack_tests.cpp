@@ -288,6 +288,187 @@ TEST_CASE("loading the same model concurrently hands out one mesh", "[geometry]"
     }
 }
 
+// ------------------------------------------------ dead chunks and the name rule
+
+TEST_CASE("a dead material chunk falls back to the material of that name in the own pack", "[geometry]")
+{
+    // the mesh names "[TEST]MAT\9" under the name "Stone"; no pack holds that
+    // chunk, and the own pack holds exactly one material called Stone
+    MeshOptions mesh = meshOptions("[TEST]MESH\\1", false);
+    mesh.materialChunk = "[TEST]MAT\\9";
+    test::MaterialOptions stone;
+    stone.chunk = "[TEST]MAT\\0";
+    stone.name = "Stone";
+    Result<container::Pack> own =
+        container::Pack::fromMemory(test::packOf({test::meshRecord(mesh), test::materialRecord(stone)}, "Own"));
+    REQUIRE(own);
+    Result<container::Pack> shared = container::Pack::fromMemory(sharedPackBytes());
+    REQUIRE(shared);
+    const SharedPack source(*shared);
+
+    SECTION("with a source the name decides, and the stored chunk is kept beside it")
+    {
+        const geometry::GeometryLoader loader(*own, &source);
+        Result<std::shared_ptr<const geometry::Mesh>> loaded = loader.mesh("[TEST]MESH\\1");
+        REQUIRE(loaded);
+        CHECK((*loaded)->materialChunk == "[TEST]MAT\\0");
+        CHECK((*loaded)->storedMaterialChunk == "[TEST]MAT\\9");
+        CHECK((*loaded)->materialName == "Stone");
+        Result<std::shared_ptr<const geometry::Material>> material = loader.material((*loaded)->materialChunk);
+        REQUIRE(material);
+        CHECK((*material)->name == "Stone");
+    }
+
+    SECTION("without a source nothing tells a dead chunk from one of another pack")
+    {
+        const geometry::GeometryLoader loader(*own);
+        Result<std::shared_ptr<const geometry::Mesh>> loaded = loader.mesh("[TEST]MESH\\1");
+        REQUIRE(loaded);
+        CHECK((*loaded)->materialChunk == "[TEST]MAT\\9");
+        CHECK((*loaded)->storedMaterialChunk.empty());
+    }
+
+    SECTION("the fallback can be switched off")
+    {
+        const geometry::GeometryLoader loader(*own, &source, geometry::DanglingReference::LeaveEmpty);
+        Result<std::shared_ptr<const geometry::Mesh>> loaded = loader.mesh("[TEST]MESH\\1");
+        REQUIRE(loaded);
+        CHECK((*loaded)->materialChunk == "[TEST]MAT\\9");
+        CHECK((*loaded)->storedMaterialChunk.empty());
+    }
+
+    SECTION("a chunk another pack does hold is never replaced, whatever its name")
+    {
+        test::MaterialOptions other;
+        other.chunk = "[TEST]MAT\\9";
+        other.name = "Other";
+        Result<container::Pack> holder = container::Pack::fromMemory(test::packOf({test::materialRecord(other)}, "H"));
+        REQUIRE(holder);
+        const SharedPack holding(*holder);
+        const geometry::GeometryLoader loader(*own, &holding);
+        Result<std::shared_ptr<const geometry::Mesh>> loaded = loader.mesh("[TEST]MESH\\1");
+        REQUIRE(loaded);
+        CHECK((*loaded)->materialChunk == "[TEST]MAT\\9");
+        CHECK((*loaded)->storedMaterialChunk.empty());
+        Result<std::shared_ptr<const geometry::Material>> material = loader.material((*loaded)->materialChunk);
+        REQUIRE(material);
+        CHECK((*material)->name == "Other");
+    }
+
+    SECTION("two materials of that name decide nothing")
+    {
+        test::MaterialOptions twin = stone;
+        twin.chunk = "[TEST]MAT\\1";
+        Result<container::Pack> doubled = container::Pack::fromMemory(
+            test::packOf({test::meshRecord(mesh), test::materialRecord(stone), test::materialRecord(twin)}, "Own"));
+        REQUIRE(doubled);
+        const geometry::GeometryLoader loader(*doubled, &source);
+        Result<std::shared_ptr<const geometry::Mesh>> loaded = loader.mesh("[TEST]MESH\\1");
+        REQUIRE(loaded);
+        CHECK((*loaded)->materialChunk == "[TEST]MAT\\9");
+        CHECK((*loaded)->storedMaterialChunk.empty());
+    }
+}
+
+TEST_CASE("a dead mesh chunk falls back to the mesh of that name when it fits the palette", "[geometry]")
+{
+    // the second slot names "[TEST]MESH\7" under the name Shield with a palette
+    // of one bone; the own pack holds one mesh called Shield
+    ModelOptions model = crossPackModel();
+    model.slots[1].chunk = "[]MESH\\7";
+    Result<container::Pack> shared = container::Pack::fromMemory(sharedPackBytes());
+    REQUIRE(shared);
+    const SharedPack source(*shared);
+
+    const auto packWith = [&model](const MeshOptions& shield) {
+        return container::Pack::fromMemory(
+            test::packOf({test::meshRecord(meshOptions("[TEST]MESH\\1", true)), test::meshRecord(shield),
+                          test::textureRecord("[TEST]TX\\0", "Colour.dds"), test::materialRecord(crossPackMaterial()),
+                          test::modelRecord(model)},
+                         "Own"));
+    };
+
+    SECTION("a rigid mesh takes the slot of one bone")
+    {
+        MeshOptions shield = meshOptions("[TEST]MESH\\5", false);
+        shield.name = "Shield";
+        Result<container::Pack> own = packWith(shield);
+        REQUIRE(own);
+        const geometry::GeometryLoader loader(*own, &source);
+        Result<geometry::Model> loaded = loader.loadModel("[TEST]OBJ\\0");
+        REQUIRE(loaded);
+        REQUIRE(loaded->meshes.size() == 2);
+        const geometry::ModelMesh& slot = loaded->meshes[1];
+        CHECK(slot.chunk == "[TEST]MESH\\5");
+        CHECK(slot.storedChunk == "[TEST]MESH\\7");
+        REQUIRE(slot.mesh);
+        CHECK(slot.mesh->chunk == "[TEST]MESH\\5");
+        CHECK(slot.mesh->name == "Shield");
+        CHECK(slot.mesh->skinIds == std::vector<i32>{3}); // the palette of the slot reaches it
+        // the first slot resolved by chunk and was not touched
+        CHECK(loaded->meshes[0].storedChunk.empty());
+        CHECK(loaded->meshes[0].chunk == "[TEST]MESH\\1");
+    }
+
+    SECTION("a skinned mesh does not take a slot of one bone")
+    {
+        MeshOptions shield = meshOptions("[TEST]MESH\\5", true);
+        shield.name = "Shield";
+        Result<container::Pack> own = packWith(shield);
+        REQUIRE(own);
+        const geometry::GeometryLoader loader(*own, &source);
+        Result<geometry::Model> loaded = loader.loadModel("[TEST]OBJ\\0");
+        REQUIRE(loaded);
+        REQUIRE(loaded->meshes.size() == 2);
+        const geometry::ModelMesh& slot = loaded->meshes[1];
+        CHECK_FALSE(slot.mesh);
+        CHECK(slot.chunk == "[TEST]MESH\\7");
+        CHECK(slot.storedChunk.empty());
+        CHECK(slot.skinIds == std::vector<i32>{3});
+    }
+}
+
+TEST_CASE("a dead texture chunk falls back to the texture of that name in the own pack", "[geometry]")
+{
+    // the reflection slot names "[TEST]TX\9" under the name Reflection.dds; the
+    // own pack holds one texture of that name and the shared pack another one,
+    // which the rule does not reach: the own pack alone answers by name
+    test::MaterialOptions material = crossPackMaterial();
+    material.slots[1].chunk = "[]TX\\9";
+    Result<container::Pack> own = container::Pack::fromMemory(
+        test::packOf({test::textureRecord("[TEST]TX\\0", "Colour.dds"),
+                      test::textureRecord("[TEST]TX\\1", "Reflection.dds"), test::materialRecord(material)},
+                     "Own"));
+    REQUIRE(own);
+    Result<container::Pack> shared = container::Pack::fromMemory(sharedPackBytes());
+    REQUIRE(shared);
+    const SharedPack source(*shared);
+
+    SECTION("with a source the slot resolves to the record of that name")
+    {
+        const geometry::GeometryLoader loader(*own, &source);
+        Result<geometry::Material> loaded = loader.loadMaterial("[TEST]MAT\\1");
+        REQUIRE(loaded);
+        REQUIRE(loaded->textures.size() == 2);
+        CHECK(loaded->textures[0].resolved);
+        CHECK(loaded->textures[0].storedChunk.empty());
+        CHECK(loaded->textures[1].resolved);
+        CHECK(loaded->textures[1].chunk == "[TEST]TX\\1");
+        CHECK(loaded->textures[1].storedChunk == "[TEST]TX\\9");
+    }
+
+    SECTION("without a source the slot stays as stored")
+    {
+        const geometry::GeometryLoader loader(*own);
+        Result<geometry::Material> loaded = loader.loadMaterial("[TEST]MAT\\1");
+        REQUIRE(loaded);
+        REQUIRE(loaded->textures.size() == 2);
+        CHECK_FALSE(loaded->textures[1].resolved);
+        CHECK(loaded->textures[1].chunk == "[TEST]TX\\9");
+        CHECK(loaded->textures[1].storedChunk.empty());
+    }
+}
+
 // ------------------------------------------------------------ the whole game
 
 namespace {
@@ -324,6 +505,7 @@ TEST_CASE("every geometry reference of the installation resolves", "[geometry][g
     size_t slotsNameless = 0; // references that name no mesh at all
     size_t slotsOwn = 0;
     size_t slotsCrossPack = 0;
+    size_t slotsByName = 0;     // the chunk is dead, the mesh of that name in the own pack took the slot
     size_t slotsMissing = 0;    // the chunk is in no pack of the installation
     size_t paletteVariants = 0; // one mesh record used with two different bone palettes
 
@@ -336,12 +518,27 @@ TEST_CASE("every geometry reference of the installation resolves", "[geometry][g
     size_t textureNameless = 0;
     size_t textureOwn = 0;
     size_t textureCrossPack = 0;
+    size_t textureByName = 0;
     size_t textureMissing = 0;
 
     size_t meshMaterials = 0;
     size_t meshMaterialsOwn = 0;
     size_t meshMaterialsCrossPack = 0;
+    size_t meshMaterialsByName = 0;
     size_t meshMaterialsMissing = 0;
+
+    // a reference the name rule answered names a chunk no pack of the
+    // installation holds, and the record it took is one of the own pack
+    // carrying the very name the reference stored
+    const auto checkByName = [&index](const container::Pack& pack, const std::string& storedChunk,
+                                      const std::string& chunk, const std::string& storedName,
+                                      const std::string& recordName) {
+        INFO(storedChunk << " -> " << chunk);
+        CHECK(index.file(storedChunk) == nullptr);
+        CHECK(pack.findRecord(storedChunk) == nullptr);
+        CHECK(pack.findRecord(chunk) != nullptr);
+        CHECK(recordName == storedName);
+    };
 
     project::PackCache packs;
     for (const ContentFile& f : content.scan()) {
@@ -371,7 +568,13 @@ TEST_CASE("every geometry reference of the installation resolves", "[geometry][g
                     continue;
                 }
                 if (!slot.mesh) {
+                    CHECK(slot.storedChunk.empty());
                     ++slotsMissing;
+                    continue;
+                }
+                if (!slot.storedChunk.empty()) {
+                    ++slotsByName;
+                    checkByName(**pack, slot.storedChunk, slot.chunk, slot.name, slot.mesh->name);
                     continue;
                 }
                 (((*pack)->findRecord(slot.chunk) != nullptr) ? slotsOwn : slotsCrossPack) += 1;
@@ -403,7 +606,15 @@ TEST_CASE("every geometry reference of the installation resolves", "[geometry][g
                     continue;
                 }
                 if (!slot.resolved) {
+                    CHECK(slot.storedChunk.empty());
                     ++textureMissing;
+                    continue;
+                }
+                if (!slot.storedChunk.empty()) {
+                    ++textureByName;
+                    const container::AssetRecord* texture = (*pack)->findRecord(slot.chunk);
+                    checkByName(**pack, slot.storedChunk, slot.chunk, slot.name,
+                                texture ? texture->name : std::string());
                     continue;
                 }
                 (((*pack)->findRecord(slot.chunk) != nullptr) ? textureOwn : textureCrossPack) += 1;
@@ -422,25 +633,38 @@ TEST_CASE("every geometry reference of the installation resolves", "[geometry][g
             INFO(chunk);
             Result<std::shared_ptr<const geometry::Material>> material = loader.material(chunk);
             if (!material) {
+                CHECK((*mesh)->storedMaterialChunk.empty());
                 ++meshMaterialsMissing;
+                continue;
+            }
+            if (!(*mesh)->storedMaterialChunk.empty()) {
+                ++meshMaterialsByName;
+                checkByName(**pack, (*mesh)->storedMaterialChunk, chunk, (*mesh)->materialName, (*material)->name);
                 continue;
             }
             (((*pack)->findRecord(chunk) != nullptr) ? meshMaterialsOwn : meshMaterialsCrossPack) += 1;
         }
     }
 
-    // the references a pack cannot answer itself split in two: the shared packs
-    // hold most of them, the rest name a record the installation does not ship
+    // the references a pack cannot answer itself split in three: the shared
+    // packs hold most of them; of the rest, which name a record the installation
+    // does not ship, some find the record of the same name in their own pack
+    // (the name rule of 11.13), and the others stay empty. Before the rule the
+    // dead references were 673 / 86 / 220 / 1 357, the sums below
     CHECK(slots == 26603);
     CHECK(slotsNameless == 6);
     CHECK(slotsOwn == 25655);
     CHECK(slotsCrossPack == 269);
-    CHECK(slotsMissing == 673);
-    CHECK(slotsOwn + slotsCrossPack + slotsNameless + slotsMissing == slots);
+    CHECK(slotsByName == 9);
+    CHECK(slotsMissing == 664);
+    CHECK(slotsByName + slotsMissing == 673);
+    CHECK(slotsOwn + slotsCrossPack + slotsNameless + slotsByName + slotsMissing == slots);
     // one mesh record does get two different bone palettes, which is why the
     // palette lives in a copy of the mesh rather than in the shared record
     CHECK(paletteVariants == 258);
 
+    // no clip reference has a record of its name in its own pack: the rule
+    // does not reach the animations, and the 86 stay as they were
     CHECK(clips == 542);
     CHECK(clipsOwn == 427);
     CHECK(clipsCrossPack == 29);
@@ -450,12 +674,16 @@ TEST_CASE("every geometry reference of the installation resolves", "[geometry][g
     CHECK(textureNameless == 1); // the one slot that carries a name and no chunk
     CHECK(textureOwn == 7031);
     CHECK(textureCrossPack == 1409);
-    CHECK(textureMissing == 220);
+    CHECK(textureByName == 12);
+    CHECK(textureMissing == 208);
+    CHECK(textureByName + textureMissing == 220);
 
     CHECK(meshMaterials == 13700);
     CHECK(meshMaterialsOwn == 10902);
     CHECK(meshMaterialsCrossPack == 1441);
-    CHECK(meshMaterialsMissing == 1357);
+    CHECK(meshMaterialsByName == 820);
+    CHECK(meshMaterialsMissing == 537);
+    CHECK(meshMaterialsByName + meshMaterialsMissing == 1357);
 
     // shared content is copied into several packs, so a chunk alone is not a
     // key of the installation: the first file by path is the pick. The copies

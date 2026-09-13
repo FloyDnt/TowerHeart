@@ -18,6 +18,18 @@ bool flagIs(const container::AssetRecord& record, const std::array<u8, 4>& flag)
     return record.record.flag == flag;
 }
 
+bool isMesh(const std::array<u8, 4>& flag)
+{
+    return flag == recordClass::kMesh;
+}
+
+/// Whether a mesh can take the bone palette of a slot: applyPalette() accepts
+/// the same shapes, this only asks the question before the mesh is adopted.
+bool paletteFits(const Mesh& mesh, const std::vector<i32>& skinIds)
+{
+    return mesh.inverseBind.empty() ? skinIds.size() <= 1 : mesh.inverseBind.size() == skinIds.size();
+}
+
 /// Field 1 of a mesh record holds the geometry; these are its elements.
 namespace meshItem {
 inline constexpr u32 kGeometry = 1;
@@ -493,7 +505,9 @@ Status parseMesh(ByteSpan file, const container::AssetRecord& record, Mesh& mesh
     if (const Entry* material = parts->find(meshItem::kMaterial)) {
         // 5 574 of the 13 700 meshes that name a material write "[]MAT\n", so
         // the chunk needs the namespace of the mesh itself substituted in
-        mesh.materialChunk = resolveChunk(referenceIn(file, *material).chunk, mesh.chunk);
+        const Reference named = referenceIn(file, *material);
+        mesh.materialChunk = resolveChunk(named.chunk, mesh.chunk);
+        mesh.materialName = named.name;
     }
     // element 15 is a triangle BVH and record field 50 an array of boxes; both are left unread
 
@@ -941,9 +955,15 @@ std::vector<int> bind(const Animation& animation, const Skeleton& skeleton)
     return out;
 }
 
-GeometryLoader::GeometryLoader(const container::Pack& pack, const PackSource* source)
-    : m_pack(pack), m_source(source), m_records(pack.assetRecords())
-{}
+GeometryLoader::GeometryLoader(const container::Pack& pack, const PackSource* source, DanglingReference dangling)
+    : m_pack(pack), m_source(source), m_dangling(dangling), m_records(pack.assetRecords())
+{
+    for (const container::AssetRecord& record : m_records) {
+        if (!record.name.empty()) {
+            m_byName[record.name].push_back(&record);
+        }
+    }
+}
 
 GeometryLoader::~GeometryLoader() = default;
 
@@ -1008,6 +1028,35 @@ GeometryLoader::Located GeometryLoader::locate(const std::string& chunk) const
     return {};
 }
 
+GeometryLoader::Located GeometryLoader::matchByName(const Located& owner, const std::string& chunk,
+                                                    const std::string& name, ClassCheck wanted) const
+{
+    if (m_dangling != DanglingReference::MatchByName || m_source == nullptr || owner.pack != &m_pack || chunk.empty() ||
+        name.empty()) {
+        return {};
+    }
+    const auto candidates = m_byName.find(name);
+    if (candidates == m_byName.end()) {
+        return {};
+    }
+    const container::AssetRecord* found = nullptr;
+    for (const container::AssetRecord* record : candidates->second) {
+        if (!wanted(record->record.flag)) {
+            continue;
+        }
+        if (found != nullptr) {
+            return {}; // two records of that name: nothing decides between them
+        }
+        found = record;
+    }
+    // the chunk is asked last: the name is only a way out when the chunk is
+    // dead, and the source is what tells a dead chunk from one of another pack
+    if (found == nullptr || m_pack.findRecord(chunk) != nullptr || m_source->packFor(chunk) != nullptr) {
+        return {};
+    }
+    return {&m_pack, found};
+}
+
 Result<std::shared_ptr<const Mesh>> GeometryLoader::mesh(const std::string& chunk,
                                                          const std::vector<i32>& skinIds) const
 {
@@ -1034,6 +1083,13 @@ Result<std::shared_ptr<const Mesh>> GeometryLoader::meshOf(const Located& locate
             }
         } catch (const ReadError& e) {
             return Error("malformed mesh " + chunk + ": " + e.what());
+        }
+        // 1 357 meshes of the game name a material no pack holds; 820 of them
+        // find the material of the same name in their own pack
+        if (const Located named =
+                matchByName(located, value.materialChunk, value.materialName, recordClass::isMaterial)) {
+            value.storedMaterialChunk = value.materialChunk;
+            value.materialChunk = named.record->chunk;
         }
         parsed = publishMesh(chunk, std::make_shared<const Mesh>(std::move(value)));
     }
@@ -1083,11 +1139,16 @@ Result<std::shared_ptr<const Material>> GeometryLoader::materialOf(const Located
         if (slot.chunk.empty()) {
             continue; // one slot of the game carries a name and no chunk
         }
-        const Located target = locate(slot.chunk);
+        Located target = locate(slot.chunk);
         if (!target) {
             // either the record is in a pack out of reach, or in none at all:
             // the game ships texture slots whose chunk it no longer holds
-            continue;
+            target = matchByName(located, slot.chunk, slot.name, recordClass::isTexture);
+            if (!target) {
+                continue;
+            }
+            slot.storedChunk = slot.chunk;
+            slot.chunk = target.record->chunk;
         }
         if (!recordClass::isTexture(target.record->record.flag)) {
             return Error("malformed material " + chunk + ": texture slot " + slot.chunk + " points at a " +
@@ -1187,11 +1248,23 @@ Result<Model> GeometryLoader::loadModel(const std::string& chunk) const
         if (slot.chunk.empty()) {
             continue; // six references of the game name no mesh at all
         }
-        const Located target = locate(slot.chunk);
+        Located target = locate(slot.chunk);
         if (!target) {
             // the mesh sits in a pack out of reach, or in none at all: the game
             // ships mesh references whose record it no longer holds
-            continue;
+            target = matchByName(located, slot.chunk, slot.name, isMesh);
+            if (!target) {
+                continue;
+            }
+            // the mesh of that name has to fit the palette of the slot: one
+            // bind matrix per entry, or no matrices for a slot of one bone at
+            // most - the palette is the one thing the record can be held to
+            const Result<std::shared_ptr<const Mesh>> plain = meshOf(target, target.record->chunk, {});
+            if (!plain || !paletteFits(**plain, slot.skinIds)) {
+                continue;
+            }
+            slot.storedChunk = slot.chunk;
+            slot.chunk = target.record->chunk;
         }
         Result<std::shared_ptr<const Mesh>> resolved = meshOf(target, slot.chunk, slot.skinIds);
         if (!resolved) {

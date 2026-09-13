@@ -53,9 +53,16 @@ struct PackSummary
 /// editor side actions and the remaining editor objects.
 [[nodiscard]] AssetKind classifyNamespaceRecord(const std::array<u8, 4>& flag);
 
+/// The kind of a content file that is an asset of its own (everything but a
+/// resource pack): decided by the content kind of the scan and, for the
+/// families that mix, by the place and name of the file. A file nothing is
+/// known about stays Unknown.
+[[nodiscard]] AssetKind classifyContentFile(const ContentFile& file);
+
 /// Layout version of the on-disk catalog cache. Bump it whenever the cached
 /// records change shape; a cache written by any other version is discarded.
-inline constexpr u32 kCatalogCacheVersion = 2;
+/// The kind is stored by number, so a new member of AssetKind bumps it too.
+inline constexpr u32 kCatalogCacheVersion = 3;
 
 class Catalog
 {

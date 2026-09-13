@@ -83,7 +83,12 @@ struct Mesh
 {
     std::string chunk; // "[PROPS_SEWERS]MESH\75"
     std::string name;
-    std::string materialChunk; // MAT chunk used by this mesh
+    /// MAT chunk used by this mesh: the one the record stores, or the record of
+    /// the same display name in the own pack when the stored chunk is in no
+    /// pack of the installation (`storedMaterialChunk` then keeps the original).
+    std::string materialChunk;
+    std::string materialName;        // display name the material reference carries
+    std::string storedMaterialChunk; // empty unless the loader substituted the chunk by name
     Space space = Space::Game;
     bool skinned = false;
     VertexLayout layout;
@@ -139,9 +144,10 @@ struct Skeleton
 struct TextureSlot
 {
     u32 field = 0;
-    std::string chunk;     // "[FIRE_BEETLE]TX\9", a leading "[]" already substituted
-    std::string name;      // "Green_Beetle_Color copy.DDS"; one slot of the game carries only this
-    bool resolved = false; // a record of that chunk was found (own pack, or another one)
+    std::string chunk;       // "[FIRE_BEETLE]TX\9", a leading "[]" already substituted
+    std::string name;        // "Green_Beetle_Color copy.DDS"; one slot of the game carries only this
+    std::string storedChunk; // the chunk as stored when the loader took a record of the same name instead
+    bool resolved = false;   // a record of that chunk was found (own pack, or another one)
 };
 
 /// Numeric material parameter under its field id. The numbers reach the
@@ -247,6 +253,10 @@ struct ModelMesh
 {
     std::string chunk; // "[]MESH\1" already carries the namespace of the model
     std::string name;
+    /// The chunk as stored when the loader took the mesh of the same display
+    /// name in the own pack instead: the game ships references whose record
+    /// no pack holds. Empty when `chunk` is the stored one.
+    std::string storedChunk;
     std::string materialChunk; // overrides the material named by the mesh itself
     /// Bone palette: a vertex bone index selects an entry here, the entry is a
     /// skeleton skin id. Empty on models without a skeleton, a single entry on

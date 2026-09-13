@@ -20,6 +20,7 @@ add_executable(th_tests
     unit/lab_tests.cpp
     unit/schema_tests.cpp
     unit/catalog_cache_tests.cpp
+    unit/catalog_kinds_tests.cpp
     unit/game_files_tests.cpp
     unit/mesh_tests.cpp
     unit/model_tests.cpp

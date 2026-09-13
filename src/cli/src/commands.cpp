@@ -2137,7 +2137,12 @@ lab::Scope scopeOf(const lab::Target& target)
 
 const lab::ClassSchema* schemaOf(const lab::Target& target)
 {
-    return target.record ? lab::classSchema(target.record->flag, scopeOf(target)) : nullptr;
+    if (target.record) {
+        return lab::classSchema(target.record->flag, scopeOf(target));
+    }
+    // a whole file: the lists of a map or a pack, or the bare preset of a .env
+    return lab::fileSchema(container::detectFileKind(target.data, target.data.size()),
+                           file::extension(target.address.file));
 }
 
 /// `--class` takes the four bytes, the name of a class of the schema, or the

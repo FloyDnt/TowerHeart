@@ -32,16 +32,7 @@ FileScan scanContentFile(const ContentFile& cf)
         entry.name = file::toUtf8(cf.path.filename());
         entry.size = cf.size;
         entry.expansion = cf.expansion;
-        switch (cf.kind) {
-        case ContentKind::Map: entry.kind = AssetKind::Map; break;
-        case ContentKind::Video: entry.kind = AssetKind::Video; break;
-        case ContentKind::Speech: entry.kind = AssetKind::Speech; break;
-        case ContentKind::Font: entry.kind = AssetKind::Font; break;
-        case ContentKind::Localisation:
-        case ContentKind::Quests: entry.kind = AssetKind::Text; break;
-        case ContentKind::LooseTexture: entry.kind = AssetKind::Texture; break;
-        default: entry.kind = AssetKind::Unknown; break;
-        }
+        entry.kind = classifyContentFile(cf);
         out.assets.push_back(std::move(entry));
         return out;
     }
@@ -348,6 +339,42 @@ AssetKind classifyRecord(const std::array<u8, 4>& flag)
         return AssetKind::Sound;
     }
     return AssetKind::Unknown;
+}
+
+AssetKind classifyContentFile(const ContentFile& file)
+{
+    switch (file.kind) {
+    case ContentKind::Map: return AssetKind::Map;
+    case ContentKind::Video: return AssetKind::Video;
+    case ContentKind::Speech: return AssetKind::Speech;
+    case ContentKind::Font: return AssetKind::Font;
+    case ContentKind::Localisation:
+    case ContentKind::Quests: return AssetKind::Text;
+    case ContentKind::LooseTexture: return AssetKind::Texture;
+    // a bare .env file is the field list of an environment preset without the
+    // record around it, and the preset records of the packs are editor objects
+    case ContentKind::Environment: return AssetKind::Editor;
+    case ContentKind::AmbientLight: {
+        // the .8ld files directly under Language/ and Language/Apps/ are the
+        // enciphered subtitle tables of the scenes, the ones the localization
+        // index reads; every other .8ld (amBXData/) is a peripheral lighting
+        // script under the same cipher
+        const std::string folder = str::toLower(file::toUtf8(file.relative.parent_path()));
+        return folder == "language" || folder == "language/apps" ? AssetKind::Text : AssetKind::Peripheral;
+    }
+    case ContentKind::Config: {
+        // lightset<n>.dta and diffuse<n>.clr share one 16 byte header and are
+        // the light and colour presets of the peripheral lighting; the
+        // textureset<n>.map tables, Retail.dta, the ini files and the installer
+        // script are files nothing is known about yet
+        const std::string extension = file::extension(file.relative);
+        const std::string stem = str::toLower(file::toUtf8(file.relative.stem()));
+        const bool lightSet = extension == "dta" && str::startsWith(stem, "lightset");
+        const bool colourSet = extension == "clr" && str::startsWith(stem, "diffuse");
+        return lightSet || colourSet ? AssetKind::Peripheral : AssetKind::Unknown;
+    }
+    default: return AssetKind::Unknown;
+    }
 }
 
 AssetKind classifyNamespaceRecord(const std::array<u8, 4>& flag)

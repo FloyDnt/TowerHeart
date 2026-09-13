@@ -3,10 +3,13 @@
 // cases also pin how many fields of the busiest classes are still unnamed -
 // that count is the research backlog of the class, read off the data.
 
+#include <th/container/file_kind.hpp>
+#include <th/container/list.hpp>
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
+#include <th/lab/address.hpp>
 #include <th/lab/report.hpp>
 #include <th/lab/schema.hpp>
 #include <th/lab/stats.hpp>
@@ -225,6 +228,62 @@ TEST_CASE("thcli lab schema --class refuses a name neither the schema nor the fl
 {
     CHECK(lab::classSchema("notAClass") == nullptr);
     CHECK_FALSE(lab::parseClassFlag("notAClass").has_value());
+}
+
+TEST_CASE("a whole file gets the schema of its structure, a bare .env that of the environment preset", "[lab]")
+{
+    CHECK(lab::fileSchema(container::FileKind::MapFile, "omp") == lab::classSchema("map"));
+    CHECK(lab::fileSchema(container::FileKind::ResourcePack, "prp") == lab::classSchema("pack"));
+    CHECK(lab::fileSchema(container::FileKind::ResourcePack, "psp") == lab::classSchema("pack"));
+    // the two bare lists of the game are told apart by their extension alone
+    CHECK(lab::fileSchema(container::FileKind::BareList, "env") == lab::classSchema("environmentPreset"));
+    CHECK(lab::fileSchema(container::FileKind::BareList, "ENV") == lab::classSchema("environmentPreset"));
+    CHECK(lab::fileSchema(container::FileKind::BareList, "spf") == lab::classSchema("questFile"));
+    CHECK(lab::fileSchema(container::FileKind::BareList, "dat") == nullptr);
+    // a file whose bytes carry no named fields gets no schema, whatever its name
+    CHECK(lab::fileSchema(container::FileKind::DdsTexture, "dds") == nullptr);
+    CHECK(lab::fileSchema(container::FileKind::Text, "env") == nullptr);
+    CHECK(lab::fileSchema(container::FileKind::Unknown, "omp") == nullptr);
+}
+
+TEST_CASE("the bare preset beside the Blue Cave map opens with the names of the environment preset", "[lab][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    // the way the bench opens it: the key names the file and no chunk
+    const Result<lab::Target> target = lab::openKey(root, "Maps/domain_03/Sub 01 - Blue Cave/Env_Bluecave.env");
+    REQUIRE(target);
+    const container::FileKind kind = container::detectFileKind(target->bytes(), target->data.size());
+    CHECK(kind == container::FileKind::BareList);
+    const lab::ClassSchema* schema = lab::fileSchema(kind, file::extension(target->address.file));
+    REQUIRE(schema != nullptr);
+    CHECK(schema->name == "environmentPreset");
+
+    // the file is the field list of the record "Blue cave_07" without the
+    // record around it: 33 fields, the ones the schema names get their names
+    const std::optional<container::List> fields = container::parseList(target->bytes(), target->span);
+    REQUIRE(fields);
+    CHECK(fields->entries.size() == 33);
+    size_t named = 0;
+    std::set<std::string_view> names;
+    for (const container::Entry& field : fields->entries) {
+        if (const lab::FieldEntry* entry = lab::fieldEntry(*schema, std::to_string(field.id))) {
+            ++named;
+            names.insert(entry->name);
+        }
+    }
+    CHECK(names.contains("fogColor"));
+    CHECK(names.contains("fogStart"));
+    CHECK(names.contains("light0Color"));
+    CHECK(names.contains("waterAlpha"));
+    // the head of a record (chunk, name, global id) is not in the file; of the
+    // 33 fields the schema names 19 - the range, the fog, the two lights, the
+    // avatar light, the horizon ring, the water alpha, the glint and the
+    // specular power - and the 14 others are the open questions of the preset
+    CHECK_FALSE(names.contains("chunk"));
+    CHECK(named == 19);
 }
 
 TEST_CASE("the material family covers the fifteen shader classes of the installation", "[lab][game]")

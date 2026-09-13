@@ -178,22 +178,24 @@ TEST_CASE("the catalog lists the namespace records of the installation", "[game]
     REQUIRE(catalog);
     const auto histogram = catalog->kindHistogram();
 
-    // the namespace items of all 192 packs hold 10 930 records
+    // the namespace items of all 192 packs hold 10 930 records; the editor
+    // objects count one more, the bare .env preset beside the Blue Cave map,
+    // which is the field list of such a record without the record around it
     CHECK(histogram.at(project::AssetKind::Template) == 5973);
     CHECK(histogram.at(project::AssetKind::Effect) == 2576);
     CHECK(histogram.at(project::AssetKind::Action) == 1984);
-    CHECK(histogram.at(project::AssetKind::Editor) == 397);
+    CHECK(histogram.at(project::AssetKind::Editor) == 397 + 1);
 
+    // a namespace record is a record: the loose file of a namespace kind has
+    // no chunk and no global id
+    const auto namespaceRecord = [](const project::AssetEntry& a) {
+        return !a.chunk.empty() && (a.kind == project::AssetKind::Template || a.kind == project::AssetKind::Effect ||
+                                    a.kind == project::AssetKind::Action || a.kind == project::AssetKind::Editor);
+    };
     size_t mainList = 0;
     size_t withGlobalId = 0;
     for (const project::AssetEntry& a : catalog->assets()) {
-        switch (a.kind) {
-        case project::AssetKind::Template:
-        case project::AssetKind::Effect:
-        case project::AssetKind::Action:
-        case project::AssetKind::Editor: ++withGlobalId; break;
-        default: ++mainList; break;
-        }
+        (namespaceRecord(a) ? withGlobalId : mainList) += 1;
     }
     CHECK(mainList == 56339); // the kinds the catalog listed before
     CHECK(withGlobalId == 10930);
@@ -204,14 +206,12 @@ TEST_CASE("the catalog lists the namespace records of the installation", "[game]
     size_t zero = 0;
     size_t stray = 0;
     for (const project::AssetEntry& a : catalog->assets()) {
-        const bool namespaceRecord = a.kind == project::AssetKind::Template || a.kind == project::AssetKind::Effect ||
-                                     a.kind == project::AssetKind::Action || a.kind == project::AssetKind::Editor;
-        if (namespaceRecord && a.globalId == 0) {
+        if (namespaceRecord(a) && a.globalId == 0) {
             ++zero;
             CHECK(a.packId == 0);
             CHECK(a.chunk == "[17]0\\0");
         }
-        if (!namespaceRecord && a.globalId != 0) {
+        if (!namespaceRecord(a) && a.globalId != 0) {
             ++stray;
         }
     }

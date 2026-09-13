@@ -49,14 +49,32 @@ public:
     [[nodiscard]] virtual const container::Pack* packFor(const std::string& chunk) const = 0;
 };
 
+/// What becomes of a reference whose chunk no pack of the installation holds.
+/// The game ships 2 336 of them: a copy of a namespace kept the numbering of
+/// the original while records were cut, and materials moved to another
+/// namespace kept their display name.
+enum class DanglingReference
+{
+    LeaveEmpty,  // the slot stays empty and the stored chunk is kept
+    MatchByName, // the one record of the wanted class in the own pack that carries the stored name takes the slot
+};
+
 /// Reads geometry assets out of a pack. One loader per open pack; a chunk the
 /// pack does not hold is looked up through the pack source when one is given,
 /// and stays unresolved when none is. Parsed meshes and materials are kept for
 /// the life of the loader, so a record read by several models is read once.
+///
+/// A reference that neither the pack nor the source answers may fall back to
+/// the display name it stores (DanglingReference::MatchByName): exactly one
+/// record of the wanted class in the own pack with that name takes it, and a
+/// mesh only when it fits the bone palette of the slot. The fallback needs a
+/// source, since only then "no pack holds the chunk" is known rather than
+/// assumed; a chunk any pack does hold is never touched.
 class GeometryLoader
 {
 public:
-    explicit GeometryLoader(const container::Pack& pack, const PackSource* source = nullptr);
+    explicit GeometryLoader(const container::Pack& pack, const PackSource* source = nullptr,
+                            DanglingReference dangling = DanglingReference::MatchByName);
     ~GeometryLoader();
 
     [[nodiscard]] std::vector<const container::AssetRecord*> models() const;
@@ -90,6 +108,17 @@ private:
     };
 
     [[nodiscard]] Located locate(const std::string& chunk) const;
+
+    using ClassCheck = bool (*)(const std::array<u8, 4>&);
+    /// The fallback of a dangling reference made by a record of `owner`:
+    /// `chunk` is in no pack and exactly one record of the owner's pack passing
+    /// `wanted` carries `name`. Only the loader's own pack is indexed by name,
+    /// so a reference made from a record of another pack is left to the loader
+    /// of that pack. Empty whenever the chunk does resolve, so a reference the
+    /// chunk answers never changes.
+    [[nodiscard]] Located matchByName(const Located& owner, const std::string& chunk, const std::string& name,
+                                      ClassCheck wanted) const;
+
     [[nodiscard]] Result<std::shared_ptr<const Mesh>> meshOf(const Located& located, const std::string& chunk,
                                                              const std::vector<i32>& skinIds) const;
     [[nodiscard]] Result<std::shared_ptr<const Material>> materialOf(const Located& located,
@@ -128,7 +157,12 @@ private:
 
     const container::Pack& m_pack;
     const PackSource* m_source = nullptr;
+    DanglingReference m_dangling = DanglingReference::MatchByName;
     std::vector<container::AssetRecord> m_records;
+    /// Display name -> records of the own pack carrying it; the name fallback
+    /// reads it, and it points into m_records, which never changes after the
+    /// constructor.
+    std::unordered_map<std::string, std::vector<const container::AssetRecord*>> m_byName;
     std::unique_ptr<Cache> m_cache = std::make_unique<Cache>();
 };
 
