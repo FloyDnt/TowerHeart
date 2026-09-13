@@ -16,6 +16,7 @@
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
+#include <th/lab/report.hpp>
 #include <th/map/map.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/catalog.hpp>
@@ -35,6 +36,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 namespace th::cli {
 
@@ -73,10 +75,10 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 }
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
-constexpr const char* kBoolOptions[] = {"verbose",        "quiet",          "json",         "help",           "list",
-                                        "flip",           "entities",       "unknown",      "expansion",      "source",
-                                        "embed-textures", "dry-run",        "no-overwrite", "script-listing", "text",
-                                        "text-only",      "map-empty-nodes"};
+constexpr const char* kBoolOptions[] = {
+    "verbose",   "quiet",           "json",    "help",           "list",       "flip",         "entities",
+    "unknown",   "expansion",       "source",  "embed-textures", "dry-run",    "no-overwrite", "script-listing",
+    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",          "offset",     "end",          "depth",        "children",
@@ -84,7 +86,15 @@ constexpr const char* kValueOptions[] = {
     "face",         "mip",        "csv",          "frame",        "table",
     "key",          "lang",       "out",          "layout",       "texture-format",
     "model-format", "animations", "audio-format", "video-format", "map-terrain-texture",
-    "preset"};
+    "preset",       "class",      "field",        "path",         "width",
+    "f32",          "i32",        "bytes",        "limit"};
+
+/// `export --text` is a flag while `lab find --text <string>` carries the
+/// string, so the option is declared to match the command that is running.
+bool isLabCommand(int argc, char** argv)
+{
+    return argc > 1 && std::string_view(argv[1]) == "lab";
+}
 
 /// Indexes the installation with a percent counter on stderr, the way both
 /// the `catalog` and the `export` commands want it. `cacheFolder` may be
@@ -237,10 +247,25 @@ Args parseArgs(int argc, char** argv)
         "map-terrain-texture", "export: side of the baked landscape picture of a map, 0 for none",
         cxxopts::value<std::string>())("map-empty-nodes",
                                        "export: a map keeps an empty node for an entity that draws nothing")(
-        "text", "export: add the text of the installation - tables, quests, XML blocks")(
         "text-only", "export: the text of the installation and nothing else")(
+        "class", "lab stats: record class a,b,c,d or an asset kind name",
+        cxxopts::value<std::string>())("field", "lab stats: report this field id alone", cxxopts::value<std::string>())(
+        "path", "lab stats: field ids to descend into before the survey, 1.16",
+        cxxopts::value<std::string>())("width", "lab hex: bytes per line", cxxopts::value<std::string>())(
+        "f32", "lab find: float value or range lo:hi", cxxopts::value<std::string>())(
+        "i32", "lab find: signed 32 bit value", cxxopts::value<std::string>())("bytes", "lab find: hex byte pattern",
+                                                                               cxxopts::value<std::string>())(
+        "limit", "lab find: hits to print, 0 for every one", cxxopts::value<std::string>())(
+        "aligned", "lab find: match numbers only where the offset is a multiple of four")(
+        "fields", "lab find: look only inside the leaf fields of the list tree")(
+        "ignore-case", "lab find: match the string without regard to case")(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
+    if (isLabCommand(argc, argv)) {
+        opts.add_options()("text", "lab find: ASCII string", cxxopts::value<std::string>());
+    } else {
+        opts.add_options()("text", "export: add the text of the installation - tables, quests, XML blocks");
+    }
     opts.parse_positional({"command", "positional"});
 
     Args args;
@@ -268,6 +293,9 @@ Args parseArgs(int argc, char** argv)
         if (result.count(key)) {
             args.options.emplace_back(key, result[key].as<std::string>());
         }
+    }
+    if (result.count("text")) {
+        args.options.emplace_back("text", isLabCommand(argc, argv) ? result["text"].as<std::string>() : "true");
     }
     return args;
 }
@@ -326,6 +354,28 @@ int runHelp(const Args&)
     line("             [--lang <language>] [--json]       --search matches the text of the chosen language");
     line("  thcli quests <game root> [--lang <language>] the 82 quest records with their strings resolved");
     line("               [--json]");
+    line("");
+    line("  format research bench - a record is addressed by <file>|<chunk> under a game root:");
+    line("  thcli lab tree <root> <file>|<chunk>         structure tree of one record");
+    line("            [--depth N] [--children N]         (dump does the same for a whole file)");
+    line("  thcli lab hex <root> <file>|<chunk>          hex dump with the field starts of the record marked;");
+    line("            [--offset N] [--end N] [--width N]  with a key the offsets count from the record start,");
+    line("            [--depth N] [--json]                --depth marks the fields of nested lists too");
+    line("  thcli lab hex <file> [--offset N] [--end N]  the same for a range of any file");
+    line("  thcli lab stats <root> --class a,b,c,d       survey of every record of a class: per field id how");
+    line("            [--path a.b] [--field N]            many records carry it, its sizes, the kind of its");
+    line("            [--cache dir] [--json]              bytes, i32/f32 ranges and the most frequent values;");
+    line("                                                --class also takes an asset kind name (mesh,");
+    line("                                                material, ...) and surveys each of its classes,");
+    line("                                                --path descends into nested lists first");
+    line("  thcli lab diff <root> <key A> <key B>        two records field by field: only A, only B, same or");
+    line("            [--json]                            different with the first byte that differs");
+    line("  thcli lab find <file> | <root> <key>         offsets of a value in a file or in one record");
+    line("            --f32 lo[:hi] | --i32 N |           --f32 takes a value or a range, --bytes hex digits");
+    line("            --bytes 4f4e | --text <string>");
+    line("            [--fields] [--aligned]              --fields walks the list tree and looks only inside");
+    line("            [--ignore-case] [--limit N] [--json] its leaf fields, --aligned keeps numbers on the");
+    line("                                                four byte grid, --limit 0 prints every hit");
     return 0;
 }
 
@@ -2000,6 +2050,275 @@ int runQuests(const Args& args)
         line("{} quests, strings in {}", quests->size(), text::languageName(language));
     }
     return 0;
+}
+
+namespace {
+
+/// The asset kind a name spells, for `--class mesh`.
+std::optional<AssetKind> kindByName(const std::string& name)
+{
+    for (int i = 0; i <= static_cast<int>(AssetKind::Unknown); ++i) {
+        const AssetKind kind = static_cast<AssetKind>(i);
+        if (str::iequals(name, assetKindName(kind))) {
+            return kind;
+        }
+    }
+    return std::nullopt;
+}
+
+/// A whole file starts where its structure starts: a pack after its header, a
+/// map at its main list. Same rule as `dump`, so both commands agree.
+void startAtStructure(lab::Target& target)
+{
+    if (target.record || target.span.offset != 0) {
+        return;
+    }
+    const container::FileKind kind = container::detectFileKind(target.data, target.data.size());
+    if (kind == container::FileKind::ResourcePack) {
+        target.span.offset = container::PackHeader::kSize;
+    } else if (kind == container::FileKind::MapFile) {
+        Result<u64> main = map::mainListOffset(target.data);
+        if (main) {
+            target.span.offset = *main;
+        }
+    }
+    target.address.span = target.span;
+}
+
+/// `lab` addresses bytes either by a key under a game root (two arguments) or
+/// by a plain file (one argument).
+Result<lab::Target> labTarget(const Args& args, size_t first, bool windowed)
+{
+    if (args.positional.size() <= first) {
+        return Error("a file, or a game root and a key, is expected");
+    }
+    Result<lab::Target> target = Error("unreachable");
+    if (args.positional.size() > first + 1) {
+        target = lab::openKey(file::fromUtf8(args.positional[first]), args.positional[first + 1]);
+    } else {
+        const std::optional<u64> offset = windowed && args.has("offset")
+                                              ? std::optional<u64>(static_cast<u64>(args.getInt("offset", 0)))
+                                              : std::nullopt;
+        const std::optional<u64> end =
+            windowed && args.has("end") ? std::optional<u64>(static_cast<u64>(args.getInt("end", 0))) : std::nullopt;
+        target = lab::openFile(file::fromUtf8(args.positional[first]), offset, end);
+    }
+    if (target && !args.has("offset")) {
+        startAtStructure(*target);
+    }
+    return target;
+}
+
+int labTree(const Args& args)
+{
+    Result<lab::Target> target = labTarget(args, 1, false);
+    if (!target) {
+        return fail(target.error().message);
+    }
+    container::TreeLimits limits;
+    limits.maxDepth = static_cast<int>(args.getInt("depth", 6));
+    limits.maxChildren = static_cast<size_t>(args.getInt("children", 48));
+    line("{}", lab::describe(*target));
+    const container::Node root = container::buildTree(target->bytes(), target->span, limits);
+    print(container::renderTree(root, target->bytes(), limits.maxDepth));
+    return 0;
+}
+
+int labHex(const Args& args)
+{
+    const bool byKey = args.positional.size() > 2;
+    Result<lab::Target> target = labTarget(args, 1, true);
+    if (!target) {
+        return fail(target.error().message);
+    }
+    lab::HexOptions options;
+    options.width = static_cast<size_t>(args.getInt("width", 16));
+    // a key addresses a record, so its window counts from the first byte of
+    // the record; a plain file is already cut to the range that was asked for
+    if (byKey && args.has("offset")) {
+        options.from = static_cast<u64>(args.getInt("offset", 0));
+    }
+    if (byKey && args.has("end")) {
+        const u64 end = static_cast<u64>(args.getInt("end", 0));
+        options.count = end > options.from ? end - options.from : 0;
+    }
+    std::vector<lab::FieldBound> bounds;
+    if (target->record) {
+        bounds = lab::fieldBounds(target->bytes(), target->record->list, static_cast<int>(args.getInt("depth", 1)));
+    }
+    const lab::HexDump dump = lab::hexDump(target->bytes(), target->span, bounds, options);
+    if (args.has("json")) {
+        json::Value out = lab::targetJson(*target);
+        out.set("hex", lab::hexJson(dump));
+        printJson(out);
+        return 0;
+    }
+    line("{}", lab::describe(*target));
+    print(lab::renderHex(dump));
+    return 0;
+}
+
+int labStats(const Args& args)
+{
+    if (args.positional.size() < 2 || args.get("class").empty()) {
+        return fail("usage: thcli lab stats <game root> --class a,b,c,d|<kind> [--path a.b] [--field N] "
+                    "[--cache dir] [--json]");
+    }
+    ContentRoot root{file::fromUtf8(args.positional[1])};
+    Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
+    if (!catalog) {
+        return fail(catalog.error().message);
+    }
+
+    const std::string classText = args.get("class");
+    std::vector<std::array<u8, 4>> classes;
+    if (const std::optional<std::array<u8, 4>> flag = lab::parseClassFlag(classText)) {
+        classes.push_back(*flag);
+    } else if (const std::optional<AssetKind> kind = kindByName(classText)) {
+        classes = lab::classesOfKind(*catalog, *kind);
+        if (classes.empty()) {
+            return fail("the catalog holds no record of the kind " + classText);
+        }
+    } else {
+        return fail("--class expects four bytes (53,0,65,0) or an asset kind name");
+    }
+
+    const std::optional<std::vector<u32>> path = lab::parseFieldPath(args.get("path"));
+    if (!path) {
+        return fail("--path expects field ids separated by dots, for instance 1.16");
+    }
+    const std::optional<u32> field =
+        args.has("field") ? std::optional<u32>(static_cast<u32>(args.getInt("field", 0))) : std::nullopt;
+
+    size_t lastPercent = 101;
+    const lab::Progress progress = [&lastPercent](size_t done, size_t total, const std::string&) {
+        const size_t percent = total ? done * 100 / total : 100;
+        if (percent != lastPercent && percent % 10 == 0) {
+            lastPercent = percent;
+            std::fprintf(stderr, "\r%3zu%%", percent);
+        }
+    };
+
+    json::Value all = json::Value::array();
+    for (const std::array<u8, 4>& flag : classes) {
+        lab::StatsRequest request;
+        request.flag = flag;
+        request.path = *path;
+        lastPercent = 101;
+        Result<lab::ClassStats> stats = lab::fieldStats(*catalog, request, progress);
+        std::fprintf(stderr, "\r     \r");
+        if (!stats) {
+            return fail(stats.error().message);
+        }
+        if (args.has("json")) {
+            all.push(lab::statsJson(*stats, field));
+        } else {
+            print(lab::renderStats(*stats, field));
+        }
+    }
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("gameRoot", file::toUtf8(root.path()));
+        out.set("classes", std::move(all));
+        printJson(out);
+    }
+    return 0;
+}
+
+int labDiff(const Args& args)
+{
+    if (args.positional.size() < 4) {
+        return fail("usage: thcli lab diff <game root> <key A> <key B> [--json]");
+    }
+    const std::filesystem::path root = file::fromUtf8(args.positional[1]);
+    Result<lab::Target> a = lab::openKey(root, args.positional[2]);
+    if (!a) {
+        return fail(a.error().message);
+    }
+    Result<lab::Target> b = lab::openKey(root, args.positional[3]);
+    if (!b) {
+        return fail(b.error().message);
+    }
+    Result<lab::RecordDiff> diff = lab::recordDiff(lab::RecordView{a->bytes(), a->span, a->label()},
+                                                   lab::RecordView{b->bytes(), b->span, b->label()});
+    if (!diff) {
+        return fail(diff.error().message);
+    }
+    if (args.has("json")) {
+        printJson(lab::diffJson(*diff));
+    } else {
+        print(lab::renderDiff(*diff));
+    }
+    return 0;
+}
+
+int labFind(const Args& args)
+{
+    Result<lab::Target> target = labTarget(args, 1, true);
+    if (!target) {
+        return fail(target.error().message);
+    }
+    lab::FindQuery query;
+    query.alignedOnly = args.has("aligned");
+    query.fieldsOnly = args.has("fields");
+    query.caseSensitive = !args.has("ignore-case");
+    query.maxHits = static_cast<size_t>(args.getInt("limit", 200));
+    if (args.has("f32")) {
+        query.mode = lab::FindQuery::Mode::F32Range;
+        if (!lab::parseFloatRange(args.get("f32"), query.low, query.high)) {
+            return fail("--f32 expects a value or a range, for instance 16 or 0.0001:1000");
+        }
+    } else if (args.has("i32")) {
+        query.mode = lab::FindQuery::Mode::I32Equal;
+        query.value = static_cast<i32>(args.getInt("i32", 0));
+    } else if (args.has("bytes")) {
+        query.mode = lab::FindQuery::Mode::ByteString;
+        if (!lab::parseHexBytes(args.get("bytes"), query.pattern)) {
+            return fail("--bytes expects an even number of hex digits, for instance 4f4e");
+        }
+    } else if (args.has("text")) {
+        query.mode = lab::FindQuery::Mode::Text;
+        query.text = args.get("text");
+    } else {
+        return fail("one of --f32 lo[:hi], --i32 N, --bytes 4f4e or --text <string> is expected");
+    }
+
+    Result<lab::FindResult> found = lab::findValues(target->bytes(), target->span, query);
+    if (!found) {
+        return fail(found.error().message);
+    }
+    if (args.has("json")) {
+        json::Value out = lab::targetJson(*target);
+        out.set("find", lab::findJson(*found, query));
+        printJson(out);
+        return 0;
+    }
+    line("{}", lab::describe(*target));
+    print(lab::renderFind(*found, query));
+    return 0;
+}
+
+} // namespace
+
+int runLab(const Args& args)
+{
+    const std::string sub = args.positional.empty() ? std::string() : args.positional[0];
+    if (sub == "tree") {
+        return labTree(args);
+    }
+    if (sub == "hex") {
+        return labHex(args);
+    }
+    if (sub == "stats") {
+        return labStats(args);
+    }
+    if (sub == "diff") {
+        return labDiff(args);
+    }
+    if (sub == "find") {
+        return labFind(args);
+    }
+    return fail("usage: thcli lab tree|hex|stats|diff|find ...  (thcli help lists the arguments)");
 }
 
 } // namespace th::cli

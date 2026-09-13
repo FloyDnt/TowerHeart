@@ -19,8 +19,9 @@ src/formats     geometry · image · map · audio · video · script · text
 src/render      OpenGL 4.5 renderer (no Qt)
 src/export      exporters (glTF, images, media, tables)
 src/project     project files and the asset catalog
+src/lab         format research bench: class statistics, hex with field marks, record diff, value search
 src/app         Qt 6 application (launcher, main window, panels, viewport)
-src/cli         thcli — scan / info / dump / map / catalog / extract / export / model / texture / script
+src/cli         thcli — scan / info / dump / map / catalog / extract / export / model / texture / script / lab
 tests           Catch2 unit tests and tests over a real installation
 scripts         environment setup (setup_env.ps1, install_qt.py)
 ```
@@ -72,8 +73,19 @@ thcli export <game root> --out <dir>     export assets of the catalog and write 
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
+thcli lab tree <root> <file>|<chunk>     structure tree of one record
+thcli lab hex <root> <file>|<chunk>      hex dump with the field starts of the record marked
+thcli lab hex <file> [--offset N] [--end N] [--width N]
+thcli lab stats <root> --class a,b,c,d   every record of a class, field by field: how many carry it,
+    [--path a.b] [--field N] [--cache dir] [--json]  its sizes, the kind of its bytes, i32/f32 ranges
+                                         and the most frequent values; --class also takes an asset
+                                         kind name, --path descends into a nested list first
+thcli lab diff <root> <key A> <key B>    two records: only A, only B, same, or the first byte that differs
+thcli lab find <file> | <root> <key>     offsets of a value: --f32 lo[:hi] | --i32 N | --bytes 4f4e |
+    [--fields] [--aligned] [--ignore-case] [--limit N]   --text <string>; --fields looks only inside
+                                         the leaf fields of the list tree and names the field
 
-global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / export / model / texture / script)
+global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / export / model / texture / script / lab)
 ```
 
 `script` names the chunk the way the file stores it: on a map it is the name of the script record

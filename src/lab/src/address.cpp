@@ -1,0 +1,136 @@
+#include <th/container/pack.hpp>
+#include <th/core/file.hpp>
+#include <th/core/strings.hpp>
+#include <th/lab/address.hpp>
+#include <th/project/catalog.hpp>
+
+#include <algorithm>
+
+namespace th::lab {
+
+namespace {
+
+/// Parses the record in `span` when the bytes hold one; a range that is not a
+/// record (a whole file, an arbitrary window) simply carries no record.
+void attachRecord(Target& target)
+{
+    if (target.span.size() > 5) {
+        target.record = container::parseRecord(target.bytes(), target.span);
+        if (target.record && target.record->list.empty()) {
+            target.record.reset();
+        }
+    }
+}
+
+std::filesystem::path underRoot(const std::filesystem::path& root, const std::filesystem::path& relative)
+{
+    return relative.is_absolute() ? relative : root / relative;
+}
+
+} // namespace
+
+std::string Target::label() const
+{
+    const std::string name = file::toUtf8(address.file.filename());
+    if (!address.chunk.empty()) {
+        return name + "|" + address.chunk;
+    }
+    return name + "@" + std::to_string(span.offset);
+}
+
+std::string Target::flagText() const
+{
+    return record ? record->flagText() : std::string();
+}
+
+Result<RecordAddress> addressOf(const project::Catalog& catalog, const AssetRef& ref)
+{
+    const project::AssetEntry* entry = catalog.find(ref);
+    if (!entry) {
+        return Error("no asset of the catalog carries the key " + ref.toString());
+    }
+    RecordAddress address;
+    address.file = entry->file;
+    address.chunk = entry->chunk;
+    address.name = entry->name;
+    address.span = Span{entry->offset, entry->offset + entry->size};
+    return address;
+}
+
+Result<Target> open(const RecordAddress& address)
+{
+    Result<Bytes> data = file::readAll(address.file);
+    if (!data) {
+        return data.error();
+    }
+    Target target;
+    target.address = address;
+    target.data = std::move(*data);
+    target.span = address.span;
+    if (target.span.end == 0 || target.span.end > target.data.size()) {
+        target.span.end = target.data.size();
+    }
+    attachRecord(target);
+    return target;
+}
+
+Result<Target> openKey(const std::filesystem::path& root, std::string_view key)
+{
+    const AssetRef ref = AssetRef::fromString(key);
+    const std::filesystem::path path = underRoot(root, ref.file);
+    if (ref.chunk.empty()) {
+        return openFile(path, std::nullopt, std::nullopt);
+    }
+
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return data.error();
+    }
+    // the pack takes the buffer over, so the target keeps its own copy of it;
+    // one copy costs less than reading the file a second time
+    Bytes own = *data;
+    Result<container::Pack> pack = container::Pack::fromMemory(std::move(*data), path);
+    if (!pack) {
+        return pack.error();
+    }
+    const container::AssetRecord* record = pack->findRecord(ref.chunk);
+    if (!record) {
+        return Error("no record with the chunk " + ref.chunk + " in " + file::toUtf8(path.filename()));
+    }
+
+    Target target;
+    target.address.file = path;
+    target.address.chunk = record->chunk;
+    target.address.name = record->name;
+    target.address.span = record->span;
+    target.data = std::move(own);
+    target.span = record->span;
+    attachRecord(target);
+    return target;
+}
+
+Result<Target> openFile(const std::filesystem::path& path, std::optional<u64> offset, std::optional<u64> end)
+{
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return data.error();
+    }
+    Target target;
+    target.address.file = path;
+    target.data = std::move(*data);
+    target.span.offset = offset.value_or(0);
+    target.span.end = end.value_or(target.data.size());
+    if (target.span.offset > target.data.size()) {
+        return Error(str::format("offset {} is past the end of {} ({} bytes)", target.span.offset,
+                                 file::toUtf8(path.filename()), target.data.size()));
+    }
+    target.span.end = std::min<u64>(target.span.end, target.data.size());
+    target.address.span = target.span;
+    // a whole file is not a record; a window the caller cut out may well be one
+    if (offset || end) {
+        attachRecord(target);
+    }
+    return target;
+}
+
+} // namespace th::lab
