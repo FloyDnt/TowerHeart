@@ -708,10 +708,14 @@ void LabDocument::open(const AssetRef& ref)
     }
     if (m_record) {
         m_schema = lab::classSchema(m_record->flag, m_scope);
-    } else {
-        // a whole pack or map is a list of its own, and the schema names those
-        // by name because there are no class bytes in front of them
-        m_schema = lab::classSchema(kind == container::FileKind::MapFile ? "map" : "pack");
+    } else if (kind == container::FileKind::MapFile) {
+        // the main list of a map and the top list of a pack are lists of their
+        // own, and the schema names those two by name: no class bytes stand in
+        // front of them. Every other file - a loose picture, a video - carries
+        // no named fields at all, and a name borrowed from a pack would lie
+        m_schema = lab::classSchema("map");
+    } else if (kind == container::FileKind::ResourcePack) {
+        m_schema = lab::classSchema("pack");
     }
     showTarget();
 }
