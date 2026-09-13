@@ -54,8 +54,16 @@ constexpr FieldEntry kSystemTables[] = {
      "description.",
      Confidence::Fact},
     {"70", "campaign", FieldType::List,
-     "The campaign: domains and their sub maps, gates, story variables, morality forks, minion names, banners and "
-     "the debug commands.",
+     "The campaign: domains and their sub maps, gates, story variables, morality forks, minion names, the buyables "
+     "of the tower and the debug commands.",
+     Confidence::Fact},
+    {"70/92", "buyables", FieldType::Records,
+     "The 45 rooms, banners and upgrades the tower is rebuilt with, each keeping two Lua chunks.", Confidence::Fact},
+    {"70/98", "debugCommands", FieldType::Records, "The 62 debug commands, each keeping one Lua chunk.",
+     Confidence::Fact},
+    {"70/99", "quests", FieldType::List,
+     "A copy of System_Quests.spf byte for byte: its size and the list of the 82 quest records, 28 of which keep a "
+     "Lua chunk.",
      Confidence::Fact},
     {"71", "targetPriorities", FieldType::List, "Seven weighted target sets the minions choose by.", Confidence::Fact},
     {"74", "playerColors", FieldType::Ints, "Eight packed colours.", Confidence::Hypothesis},
@@ -72,6 +80,32 @@ constexpr FieldEntry kSystemTables[] = {
     {"90", "credits", FieldType::List, "FE_Credits.xml.", Confidence::Fact},
 };
 
+// The campaign records that hold Lua byte code outside the namespaces. Both
+// classes live in item 70 of System.psp and nowhere else.
+constexpr FieldEntry kTowerBuyable[] = {
+    {"1", "id", FieldType::Int32, "Id of the entry, 1 to 57, unique over the 45.", Confidence::Fact, true},
+    {"2", "name", FieldType::String, "Name of the entry, Banner 02 R 01 or Block 010 - V1.", Confidence::Fact, true},
+    {"40", "nameKey", FieldType::Ref, "String key of the menu entry, SYSTEM_RPK@BUYABLE_MENU_NAME@...",
+     Confidence::Fact, true},
+    {"41", "descriptionKey", FieldType::Ref, "String key of its description, SYSTEM_RPK@BUYABLE_MENU_DESC@...",
+     Confidence::Fact, true},
+    {"42", "scriptOnBought", FieldType::List,
+     "Lua chunk run once the entry is bought: every one of the 45 raises the cutscene event of the entry with the "
+     "suffix _BOUGHT.",
+     Confidence::Fact, true},
+    {"43", "scriptOnShown", FieldType::List,
+     "Lua chunk raising the same cutscene event without the suffix; what the game shows on it is not settled.",
+     Confidence::Hypothesis, true},
+    {"44", "price", FieldType::Int32, "10 to 5000, on 44 of the 45; the one without it is the broken starting banner.",
+     Confidence::Hypothesis},
+};
+
+constexpr FieldEntry kDebugCommand[] = {
+    {"20", "script", FieldType::List, "Lua chunk the command runs.", Confidence::Fact, true},
+    {"21", "name", FieldType::String, "Name of the command, Unlock Tower Heart or Set Corruption Lvl3.",
+     Confidence::Fact, true},
+};
+
 constexpr ClassSchema kClasses[] = {
     {"pack", ClassFlag(), false, Scope::Pack, "The top level list of a resource pack, after its 176 byte header.",
      kPack},
@@ -81,6 +115,10 @@ constexpr ClassSchema kClasses[] = {
      "packNamespace", "30/1/*"},
     {"systemTables", ClassFlag(), false, Scope::Pack,
      "The top level items 60 and above of System.psp: tables of game data rather than namespaces.", kSystemTables},
+    {"towerBuyable", ClassFlag(191, 0, 70, 0), true, Scope::Pack,
+     "One entry of the buy menu of the tower: its two scripts, its price and its string keys.", kTowerBuyable},
+    {"debugCommand", ClassFlag(199, 0, 70, 0), true, Scope::Pack, "One debug command of the campaign and its script.",
+     kDebugCommand},
 };
 
 } // namespace

@@ -373,7 +373,7 @@ TEST_CASE("every asset key in the installation resolves and duplicates are count
     }
     Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
-    REQUIRE(catalog->assets().size() == 67'269);
+    REQUIRE(catalog->assets().size() == 67'404);
 
     std::unordered_map<std::string, size_t> seen;
     seen.reserve(catalog->assets().size());

@@ -23,6 +23,7 @@
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
 #include <th/project/pack_cache.hpp>
+#include <th/project/pack_scripts.hpp>
 #include <th/script/lua50.hpp>
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
@@ -352,7 +353,8 @@ int runHelp(const Args&)
     line("               [--source]                       file keeps one; --source prints the source decompiled");
     line("                                                from the byte code instead. <name> is a script name or");
     line("                                                its number on a map, a record chunk or name in a pack,");
-    line("                                                and may be left out for a file that is one chunk");
+    line("                                                the field path of a campaign record of the system pack");
+    line("                                                (70/92/1/0), and may be left out for a one chunk file");
     line("  thcli text <game root> [--table <tag>]       string tables of the installation and their rows");
     line("             [--key <key>] [--search <text>]    --key looks TAG@SCENE ID@TEXT ID up in every language,");
     line("             [--lang <language>] [--json]       --search matches the text of the chosen language");
@@ -1600,6 +1602,20 @@ int runScript(const Args& args)
                 if (matches(record.chunk, wanted) || matches(record.name, wanted)) {
                     addRecordChunks(pack->recordBytes(record), record.chunk, record.name, targets);
                 }
+            }
+        }
+        // a campaign record of the system pack carries no chunk of its own: it
+        // is named by the field path that reaches it, or by its own name
+        if (const std::optional<project::PackScriptRecord> at = project::findPackScriptRecord(*pack, wanted)) {
+            const ByteSpan record =
+                pack->bytes().subspan(static_cast<size_t>(at->span.offset), static_cast<size_t>(at->span.size()));
+            for (const project::RecordChunk& held : project::recordChunks(record)) {
+                ScriptTarget target;
+                target.name = at->name.empty() ? at->path : at->name;
+                target.source = held.stored;
+                target.bytecode =
+                    record.subspan(static_cast<size_t>(held.span.offset), static_cast<size_t>(held.span.size()));
+                targets.push_back(target);
             }
         }
     } else {

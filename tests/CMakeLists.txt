@@ -60,6 +60,7 @@ add_executable(th_tests
     unit/video_export_tests.cpp
     unit/model_export_tests.cpp
     unit/obj_export_tests.cpp
+    unit/pack_scripts_tests.cpp
     unit/script_export_tests.cpp
     unit/text_export_tests.cpp
     unit/gltf_reader.cpp

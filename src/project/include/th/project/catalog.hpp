@@ -62,7 +62,7 @@ struct PackSummary
 /// Layout version of the on-disk catalog cache. Bump it whenever the cached
 /// records change shape; a cache written by any other version is discarded.
 /// The kind is stored by number, so a new member of AssetKind bumps it too.
-inline constexpr u32 kCatalogCacheVersion = 3;
+inline constexpr u32 kCatalogCacheVersion = 4;
 
 class Catalog
 {

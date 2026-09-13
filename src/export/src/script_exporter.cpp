@@ -4,6 +4,7 @@
 #include <th/export/export_job.hpp>
 #include <th/export/script_exporter.hpp>
 #include <th/map/map.hpp>
+#include <th/project/pack_scripts.hpp>
 #include <th/script/lua50.hpp>
 #include <th/text/quests.hpp>
 
@@ -54,6 +55,33 @@ std::vector<Chunk> chunksOf(ByteSpan bytes, std::vector<std::string>& warnings, 
         if (offsets != nullptr) {
             offsets->push_back(spans[i].offset);
         }
+    }
+    return chunks;
+}
+
+/// The chunks of one record of a pack. A record holds byte code in a block of
+/// its own - {21 source, 22 size, 23 byte code} - so the field the block sits
+/// in names the chunk, and the source the editor compiled comes out beside it.
+std::vector<Chunk> recordChunksOf(ByteSpan record, std::vector<std::string>& warnings)
+{
+    std::vector<Chunk> chunks;
+    const std::vector<project::RecordChunk> found = project::recordChunks(record);
+    for (size_t i = 0; i < found.size(); ++i) {
+        const ByteSpan span =
+            record.subspan(static_cast<size_t>(found[i].span.offset), static_cast<size_t>(found[i].span.size()));
+        Result<script::LuaChunk> parsed = script::parseChunk(span);
+        if (!parsed) {
+            warnings.push_back("chunk " + std::to_string(i) + ": " + parsed.error().message);
+            continue;
+        }
+        Chunk chunk;
+        // "115/13" is a field of a field, and a file name holds no slash
+        std::string path = found[i].path;
+        std::replace(path.begin(), path.end(), '/', '_');
+        chunk.name = path.empty() ? "chunk" + std::to_string(i) : "field" + path;
+        chunk.stored = found[i].stored;
+        chunk.code = std::move(*parsed);
+        chunks.push_back(std::move(chunk));
     }
     return chunks;
 }
@@ -135,8 +163,21 @@ void nameQuestChunks(ByteSpan file, const std::vector<u64>& offsets, std::vector
     }
     for (size_t i = 0; i < chunks.size(); ++i) {
         const auto found = byOffset.find(offsets[i]);
-        if (found != byOffset.end() && !found->second->name.empty()) {
+        if (found == byOffset.end()) {
+            continue;
+        }
+        if (!found->second->name.empty()) {
             chunks[i].name = found->second->name;
+        }
+        // the block around the byte code keeps the source the editor
+        // compiled, the same way a map record and a template do
+        const Span record = found->second->span;
+        const ByteSpan bytes = file.subspan(static_cast<size_t>(record.offset), static_cast<size_t>(record.size()));
+        for (const project::RecordChunk& held : project::recordChunks(bytes)) {
+            if (record.offset + held.span.offset == offsets[i]) {
+                chunks[i].stored = held.stored;
+                break;
+            }
         }
     }
 }
@@ -201,6 +242,13 @@ Result<ByteSpan> recordBytes(const AssetRef& asset, const container::Pack& pack,
     if (const container::AssetRecord* record = pack.findRecord(asset.chunk); record != nullptr) {
         return pack.recordBytes(*record);
     }
+    // a campaign record carries no chunk of its own: its key is the field
+    // path down to it, which reaches the same bytes without the catalog
+    if (const std::string_view path = project::scriptChunkPath(asset.chunk); !path.empty()) {
+        if (const Span span = project::packSpanAt(pack, path); !span.empty()) {
+            return pack.bytes().subspan(static_cast<size_t>(span.offset), static_cast<size_t>(span.size()));
+        }
+    }
     return Error("no record " + asset.chunk + " in " + file::toUtf8(pack.path()));
 }
 
@@ -239,7 +287,9 @@ Result<ExportOutput> ScriptExporter::run(const AssetRef& asset, const ExportTarg
     std::vector<Chunk> chunks;
 
     progress({0.05f, "reading"});
-    if (asset.kind == AssetKind::Template) {
+    // a record of a pack: an entity template, or one of the campaign records
+    // of the system pack, whose key is the field path that reaches it
+    if (asset.kind == AssetKind::Template || (asset.kind == AssetKind::Script && !asset.chunk.empty())) {
         const Result<std::shared_ptr<const container::Pack>> pack = context.openPack(source);
         if (!pack) {
             return pack.error();
@@ -248,7 +298,7 @@ Result<ExportOutput> ScriptExporter::run(const AssetRef& asset, const ExportTarg
         if (!bytes) {
             return bytes.error();
         }
-        chunks = chunksOf(*bytes, output.warnings);
+        chunks = recordChunksOf(*bytes, output.warnings);
         if (chunks.empty()) {
             // the common case by far: a template carries a script only where
             // its class has a field for one, and most classes have none

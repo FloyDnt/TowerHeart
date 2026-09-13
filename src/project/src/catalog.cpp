@@ -5,6 +5,7 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/pack_scripts.hpp>
 
 #include <algorithm>
 #include <system_error>
@@ -107,6 +108,23 @@ FileScan scanContentFile(const ContentFile& cf)
             entry.expansion = cf.expansion;
             out.assets.push_back(std::move(entry));
         }
+    }
+    // byte code a pack keeps outside both walks above: the campaign item of
+    // the system pack holds the buyables of the tower, the debug commands and
+    // a copy of the quest file, and each of those records carries a chunk of
+    // its own. The chunk key is the field path that leads to the record
+    for (const PackScriptRecord& record : packScriptRecords(*pack)) {
+        AssetEntry entry;
+        entry.kind = AssetKind::Script;
+        entry.name = record.name.empty() ? record.path : record.name;
+        entry.chunk = scriptChunkKey(record.path);
+        entry.file = cf.path;
+        entry.packId = summary.packId;
+        entry.flag = record.flag;
+        entry.offset = record.span.offset;
+        entry.size = record.span.size();
+        entry.expansion = cf.expansion;
+        out.assets.push_back(std::move(entry));
     }
     out.packs.push_back(std::move(summary));
     return out;

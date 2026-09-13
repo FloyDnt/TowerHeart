@@ -444,10 +444,11 @@ TEST_CASE("the scripts of the quest file go out under the quests that carry them
     const AssetRef asset = AssetRef::makeRef(AssetKind::Text, questFile, {}, "System_Quests.spf", root);
     const Result<ExportOutput> written = exportOne(exporter, asset, options, context, out);
     REQUIRE(written);
-    // the 28 quests of the 82 that carry an OnCompleted script
-    CHECK(written->written.size() == 28);
+    // the 28 quests of the 82 that carry an OnCompleted script, each with the
+    // source the editor stored beside the byte code
+    CHECK(written->written.size() == 56);
     const std::vector<std::string> names = namesUnder(out);
-    CHECK(names.size() == 28);
+    CHECK(names.size() == 56);
     // named after their quests, not numbered: the record is the only thing
     // that names a chunk of this file
     CHECK(std::find(names.begin(), names.end(), "PEASANT_KILLS_20.lua") != names.end());
@@ -516,7 +517,7 @@ TEST_CASE("every chunk of the installation goes out as source", "[.sweep][script
     std::vector<AssetRef> assets;
     for (const project::AssetEntry& entry : catalog->assets()) {
         const AssetRef ref = catalog->refOf(entry);
-        if (entry.kind == AssetKind::Map || entry.kind == AssetKind::Template ||
+        if (entry.kind == AssetKind::Map || entry.kind == AssetKind::Template || entry.kind == AssetKind::Script ||
             (entry.kind == AssetKind::Text && file::extension(ref.file) == "spf")) {
             assets.push_back(ref);
         }
@@ -566,10 +567,10 @@ TEST_CASE("every chunk of the installation goes out as source", "[.sweep][script
             refused += warning.find("byte code listing instead of source") != std::string::npos ? 1 : 0;
         }
     }
-    // every chunk an asset of the installation names: 6 196 on the maps,
-    // 1 101 in the entity templates of the packs, 28 in the quest file and
-    // the 20 loose files
-    CHECK(sources + listings == 7345);
+    // every chunk of the installation: 6 196 on the maps, 1 101 in the entity
+    // templates of the packs, 180 in the campaign records of the system pack,
+    // 28 in the quest file and the 20 loose files
+    CHECK(sources + listings == 7525);
     // one chunk of the game is refused: EVIL_MINIONS_05_B on HalflingMain
     // calls a global whose name had a letter zeroed by hand, which no source
     // spells. It goes out as a listing under its reason, as a warning of the
@@ -578,21 +579,20 @@ TEST_CASE("every chunk of the installation goes out as source", "[.sweep][script
     // byte for byte, one of its calls carrying a garbage line number
     CHECK(listings == 1);
     CHECK(refused == 1);
-    CHECK(sources == 7344);
-    // the source the editor stored: every record of item 25 of every map that
-    // carries byte code
-    CHECK(stored == 4890);
+    CHECK(sources == 7524);
+    // the source the editor stored, which every chunk but the ones of a map
+    // that are no records carries: 4 890 on the maps, 1 101 in the entity
+    // templates, 180 in the campaign records and 28 in the quest file
+    CHECK(stored == 4890 + 1101 + 180 + 28);
 
-    // the 180 chunks the installation holds that no asset names. The system
-    // pack keeps 207 of them, and the catalog indexes 27 inside its entity
-    // templates; the rest lie in a branch of the pack nothing has parsed yet
-    // (task 9.1 counted them there), so no key reaches them - neither this
-    // export nor the application
+    // the system pack keeps 207 chunks: 27 inside the entity templates the
+    // catalog indexes, and 180 in the campaign item, which the catalog now
+    // reaches as 135 records of kind script. Nothing of the installation is
+    // left without a key
     const Result<Bytes> systemPack = file::readAll(root / "Resources" / "System.psp");
     REQUIRE(systemPack);
     CHECK(script::findChunks(ByteSpan(*systemPack)).size() == 207);
-    CHECK(inSystemPack == 27);
-    CHECK(sources + listings + (207 - 27) == 7525);
+    CHECK(inSystemPack == 207);
 
     removeTree(out);
 }

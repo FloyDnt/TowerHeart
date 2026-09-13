@@ -197,7 +197,9 @@ TEST_CASE("the catalog lists the namespace records of the installation", "[game]
     for (const project::AssetEntry& a : catalog->assets()) {
         (namespaceRecord(a) ? withGlobalId : mainList) += 1;
     }
-    CHECK(mainList == 56339); // the kinds the catalog listed before
+    // the kinds the catalog listed before, plus the 135 campaign records of
+    // the system pack, which are records of no namespace and carry no chunk
+    CHECK(mainList == 56339 + 135);
     CHECK(withGlobalId == 10930);
 
     // every namespace record carries a global id, main list records carry none.

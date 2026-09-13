@@ -629,12 +629,12 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
     REQUIRE(catalog);
 
     // a hundred assets spread over as many kinds as the installation offers,
-    // taken round robin so no single pack carries them all; pictures, models
-    // and sounds are left out, they have exporters of their own now
+    // taken round robin so no single pack carries them all; pictures, models,
+    // sounds and byte code are left out, they have exporters of their own now
     std::map<AssetKind, std::vector<const project::AssetEntry*>> byKind;
     for (const project::AssetEntry& asset : catalog->assets()) {
         if (asset.kind == AssetKind::Texture || asset.kind == AssetKind::Model || asset.kind == AssetKind::Sound ||
-            asset.kind == AssetKind::Voice || asset.chunk.empty()) {
+            asset.kind == AssetKind::Voice || asset.kind == AssetKind::Script || asset.chunk.empty()) {
             continue;
         }
         if (byKind[asset.kind].size() < 20) {
@@ -785,7 +785,7 @@ TEST_CASE("planning every asset of the installation names no invalid path and re
     for (const project::AssetEntry& entry : catalog->assets()) {
         assets.push_back(catalog->refOf(entry));
     }
-    REQUIRE(assets.size() == 67269); // the installation this was measured against; a game update moves this
+    REQUIRE(assets.size() == 67404); // the installation this was measured against; a game update moves this
 
     const std::filesystem::path out = file::fromUtf8("D:/out");
     ExportContext context;

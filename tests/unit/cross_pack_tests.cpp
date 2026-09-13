@@ -694,8 +694,10 @@ TEST_CASE("every geometry reference of the installation resolves", "[geometry][g
     size_t differentClass = 0;
     std::unordered_map<std::string, const project::AssetEntry*> byChunk;
     for (const project::AssetEntry& entry : catalog->assets()) {
+        // the same records the chunk index leaves out: those of the
+        // namespaces, and the campaign records whose key is a field path
         if (entry.chunk.empty() || entry.kind == AssetKind::Template || entry.kind == AssetKind::Effect ||
-            entry.kind == AssetKind::Action || entry.kind == AssetKind::Editor) {
+            entry.kind == AssetKind::Action || entry.kind == AssetKind::Editor || entry.kind == AssetKind::Script) {
             continue;
         }
         const auto known = byChunk.emplace(entry.chunk, &entry);

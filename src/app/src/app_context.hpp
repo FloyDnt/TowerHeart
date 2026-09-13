@@ -16,6 +16,7 @@
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/pack_cache.hpp>
+#include <th/project/pack_scripts.hpp>
 #include <th/project/project.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
@@ -169,9 +170,10 @@ public:
     /// of item 25, which carry no chunk, and a pack keeps them inside the
     /// record of an entity template - so the key names the file plus the
     /// selector the CLI takes: a record name on a map, a record chunk or name
-    /// in a pack, or the number of the chunk among the ones the file carries.
-    /// "#N" behind the selector picks one chunk of a record holding several.
-    static constexpr std::string_view kScriptChunkPrefix = "script:";
+    /// in a pack, the field path of a campaign record of the system pack, or
+    /// the number of the chunk among the ones the file carries. "#N" behind
+    /// the selector picks one chunk of a record holding several.
+    static constexpr std::string_view kScriptChunkPrefix = project::kScriptChunkPrefix;
     [[nodiscard]] static bool isScriptRef(const AssetRef& ref);
     /// Builds such a key. `file` is relative to the installation root.
     [[nodiscard]] static AssetRef scriptRef(const std::filesystem::path& file, std::string_view selector);

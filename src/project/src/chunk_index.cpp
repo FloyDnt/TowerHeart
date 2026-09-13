@@ -11,11 +11,12 @@ namespace {
 
 /// The records of the namespace items carry chunks of their own, but nothing
 /// looks them up by chunk and their names collide with nothing; only the main
-/// asset list belongs in the index.
+/// asset list belongs in the index. A script record carries no chunk at all -
+/// its key is the field path that reaches it.
 bool inMainList(AssetKind kind)
 {
     return kind != AssetKind::Template && kind != AssetKind::Effect && kind != AssetKind::Action &&
-           kind != AssetKind::Editor;
+           kind != AssetKind::Editor && kind != AssetKind::Script;
 }
 
 } // namespace
