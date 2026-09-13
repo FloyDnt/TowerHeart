@@ -76,9 +76,9 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
 constexpr const char* kBoolOptions[] = {
-    "verbose",   "quiet",           "json",    "help",           "list",       "flip",         "entities",
-    "unknown",   "expansion",       "source",  "embed-textures", "dry-run",    "no-overwrite", "script-listing",
-    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case"};
+    "verbose",   "quiet",           "json",    "help",           "list",        "flip",         "entities",
+    "unknown",   "expansion",       "source",  "embed-textures", "dry-run",     "no-overwrite", "script-listing",
+    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",          "offset",     "end",          "depth",        "children",
@@ -262,6 +262,7 @@ Args parseArgs(int argc, char** argv)
         "aligned", "lab find: match numbers only where the offset is a multiple of four")(
         "fields", "lab find: look only inside the leaf fields of the list tree")(
         "ignore-case", "lab find: match the string without regard to case")(
+        "markdown", "lab schema: print the field table the format notes carry, path/name/type/confidence only")(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     if (isLabCommand(argc, argv)) {
@@ -388,6 +389,10 @@ int runHelp(const Args&)
     line("            [--fields] [--aligned]              --fields walks the list tree and looks only inside");
     line("            [--ignore-case] [--limit N] [--json] its leaf fields, --aligned keeps numbers on the");
     line("                                                four byte grid, --limit 0 prints every hit");
+    line("  thcli lab schema [--class <name|a,b,c,d>]     classes of the schema, or the fields of one class;");
+    line("            [--json | --markdown]                needs no game root, the schema is fixed data;");
+    line("                                                --markdown prints the field table a format note");
+    line("                                                carries, path/name/type/confidence, one class at a time");
     return 0;
 }
 
@@ -2460,6 +2465,47 @@ int labFind(const Args& args)
     return 0;
 }
 
+/// Looks a schema class up by its name or by four flag bytes; the game root
+/// and a catalog are not needed, the schema is fixed data.
+const lab::ClassSchema* schemaClassOf(const std::string& text)
+{
+    if (const lab::ClassSchema* named = lab::classSchema(text)) {
+        return named;
+    }
+    if (const std::optional<std::array<u8, 4>> flag = lab::parseClassFlag(text)) {
+        return lab::classSchema(*flag);
+    }
+    return nullptr;
+}
+
+int labSchema(const Args& args)
+{
+    const std::string classText = args.get("class");
+    if (classText.empty()) {
+        if (args.has("markdown")) {
+            return fail("--markdown needs --class: the markdown table is one class at a time");
+        }
+        if (args.has("json")) {
+            printJson(lab::schemaListJson());
+        } else {
+            print(lab::renderSchemaList());
+        }
+        return 0;
+    }
+    const lab::ClassSchema* schema = schemaClassOf(classText);
+    if (!schema) {
+        return fail("--class expects a class of the schema (mesh, entity) or four bytes (53,0,65,0)");
+    }
+    if (args.has("markdown")) {
+        print(lab::renderSchemaMarkdown(*schema));
+    } else if (args.has("json")) {
+        printJson(lab::schemaClassJson(*schema));
+    } else {
+        print(lab::renderSchemaClass(*schema));
+    }
+    return 0;
+}
+
 } // namespace
 
 int runLab(const Args& args)
@@ -2483,7 +2529,10 @@ int runLab(const Args& args)
     if (sub == "find") {
         return labFind(args);
     }
-    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find ...  (thcli help lists the arguments)");
+    if (sub == "schema") {
+        return labSchema(args);
+    }
+    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find|schema ...  (thcli help lists the arguments)");
 }
 
 } // namespace th::cli

@@ -550,6 +550,129 @@ std::string renderFind(const FindResult& result, const FindQuery& query)
     return out.str();
 }
 
+namespace {
+
+std::string flagColumn(const ClassSchema& schema)
+{
+    return schema.flagged ? schema.flag.text() : "-";
+}
+
+void countConfidence(const ClassSchema& schema, size_t& facts, size_t& hypotheses)
+{
+    facts = 0;
+    hypotheses = 0;
+    for (const FieldEntry& field : schema.fields) {
+        (field.confidence == Confidence::Fact ? facts : hypotheses)++;
+    }
+}
+
+// The markdown table is pasted straight into a Russian format note, so its
+// words have to read as Russian; the repository keeps source files ASCII, so
+// they are spelled as UTF-8 byte escapes rather than literal Cyrillic.
+std::string russianConfidence(Confidence confidence)
+{
+    return confidence == Confidence::Fact
+               ? "\xd1\x84\xd0\xb0\xd0\xba\xd1\x82"                                  // fact
+               : "\xd0\xb3\xd0\xb8\xd0\xbf\xd0\xbe\xd1\x82\xd0\xb5\xd0\xb7\xd0\xb0"; // hypothesis
+}
+
+} // namespace
+
+std::string renderSchemaList()
+{
+    std::ostringstream out;
+    for (const ClassSchema& schema : allClasses()) {
+        size_t facts = 0;
+        size_t hypotheses = 0;
+        countConfidence(schema, facts, hypotheses);
+        const std::string fieldWord = schema.fields.size() == 1 ? " field" : " fields";
+        out << pad(std::string(schema.name), 22) << pad(flagColumn(schema), 16) << pad(scopeName(schema.scope), 6)
+            << pad(std::to_string(schema.fields.size()) + fieldWord, 12) << facts
+            << (facts == 1 ? " fact, " : " facts, ") << hypotheses
+            << (hypotheses == 1 ? " hypothesis\n" : " hypotheses\n");
+    }
+    return out.str();
+}
+
+json::Value schemaListJson()
+{
+    json::Value classes = json::Value::array();
+    for (const ClassSchema& schema : allClasses()) {
+        size_t facts = 0;
+        size_t hypotheses = 0;
+        countConfidence(schema, facts, hypotheses);
+        json::Value item = json::Value::object();
+        item.set("name", std::string(schema.name));
+        item.set("flag", flagColumn(schema));
+        item.set("flagged", schema.flagged);
+        item.set("scope", std::string(scopeName(schema.scope)));
+        item.set("fieldCount", schema.fields.size());
+        item.set("facts", facts);
+        item.set("hypotheses", hypotheses);
+        classes.push(std::move(item));
+    }
+    json::Value out = json::Value::object();
+    out.set("classes", std::move(classes));
+    return out;
+}
+
+std::string renderSchemaClass(const ClassSchema& schema)
+{
+    std::ostringstream out;
+    out << "class " << schema.name << " " << flagColumn(schema) << " (" << scopeName(schema.scope)
+        << "): " << schema.summary << "\n";
+    if (!schema.outer.empty()) {
+        out << "  nested in " << schema.outer << " at " << schema.outerPath << "\n";
+    }
+    for (const FieldEntry& field : schema.fields) {
+        out << "  " << pad(std::string(field.path), 10) << pad(std::string(field.name), 20)
+            << pad(typeName(field.type), 12) << pad(confidenceName(field.confidence), 12)
+            << pad(field.always ? "always" : "", 8) << field.meaning << "\n";
+    }
+    return out.str();
+}
+
+json::Value schemaClassJson(const ClassSchema& schema)
+{
+    json::Value fields = json::Value::array();
+    for (const FieldEntry& field : schema.fields) {
+        json::Value item = json::Value::object();
+        item.set("path", std::string(field.path));
+        item.set("name", std::string(field.name));
+        item.set("type", std::string(typeName(field.type)));
+        item.set("confidence", std::string(confidenceName(field.confidence)));
+        item.set("always", field.always);
+        item.set("meaning", std::string(field.meaning));
+        fields.push(std::move(item));
+    }
+    json::Value out = json::Value::object();
+    out.set("name", std::string(schema.name));
+    out.set("flag", flagColumn(schema));
+    out.set("flagged", schema.flagged);
+    out.set("scope", std::string(scopeName(schema.scope)));
+    out.set("summary", std::string(schema.summary));
+    if (!schema.outer.empty()) {
+        out.set("outer", std::string(schema.outer));
+        out.set("outerPath", std::string(schema.outerPath));
+    }
+    out.set("fields", std::move(fields));
+    return out;
+}
+
+std::string renderSchemaMarkdown(const ClassSchema& schema)
+{
+    // Header cells, in order: "path", "name", "type", "confidence".
+    std::ostringstream out;
+    out << "| \xd0\xbf\xd1\x83\xd1\x82\xd1\x8c | \xd0\xb8\xd0\xbc\xd1\x8f | \xd1\x82\xd0\xb8\xd0\xbf | "
+           "\xd1\x83\xd0\xb2\xd0\xb5\xd1\x80\xd0\xb5\xd0\xbd\xd0\xbd\xd0\xbe\xd1\x81\xd1\x82\xd1\x8c |\n";
+    out << "|---|---|---|---|\n";
+    for (const FieldEntry& field : schema.fields) {
+        out << "| " << field.path << " | " << field.name << " | " << typeName(field.type) << " | "
+            << russianConfidence(field.confidence) << " |\n";
+    }
+    return out.str();
+}
+
 json::Value findJson(const FindResult& result, const FindQuery& query)
 {
     json::Value hits = json::Value::array();

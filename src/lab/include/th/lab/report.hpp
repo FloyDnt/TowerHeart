@@ -46,4 +46,18 @@ inline constexpr double kUnknownShare = 0.01;
 [[nodiscard]] std::string renderFind(const FindResult& result, const FindQuery& query);
 [[nodiscard]] json::Value findJson(const FindResult& result, const FindQuery& query);
 
+/// Every class of the schema: name, flag, scope, field count and how many of
+/// its fields are a fact rather than a hypothesis.
+[[nodiscard]] std::string renderSchemaList();
+[[nodiscard]] json::Value schemaListJson();
+
+/// The fields of one class: path, name, type, confidence, whether every
+/// record carries it, and the meaning the note gives it.
+[[nodiscard]] std::string renderSchemaClass(const ClassSchema& schema);
+[[nodiscard]] json::Value schemaClassJson(const ClassSchema& schema);
+
+/// The table a format note carries by hand: path, name and type only. The
+/// note writes the meaning itself, in Russian, so this does not invent one.
+[[nodiscard]] std::string renderSchemaMarkdown(const ClassSchema& schema);
+
 } // namespace th::lab

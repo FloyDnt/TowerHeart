@@ -6,6 +6,7 @@
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
 #include <th/lab/report.hpp>
 #include <th/lab/schema.hpp>
 #include <th/lab/stats.hpp>
@@ -180,6 +181,50 @@ TEST_CASE("a family of class flags stands for every class that shares its layout
     CHECK_FALSE(lab::pathMatches("30/1/*", "30/1/7/20"));
     CHECK(lab::joinPath("1", 16) == "1/16");
     CHECK(lab::joinPath("", 16) == "16");
+}
+
+TEST_CASE("thcli lab schema --json round trips through th_core json with the totals of allClasses()", "[lab]")
+{
+    const Result<json::Value> parsed = json::parse(json::stringify(lab::schemaListJson()));
+    REQUIRE(parsed);
+    const json::Value::Array& classes = parsed->get("classes").asArray();
+    CHECK(classes.size() == lab::allClasses().size());
+
+    size_t totalFields = 0;
+    for (const lab::ClassSchema& schema : lab::allClasses()) {
+        totalFields += schema.fields.size();
+    }
+    size_t jsonFields = 0;
+    for (const json::Value& item : classes) {
+        jsonFields += static_cast<size_t>(item.get("fieldCount").asInt());
+    }
+    CHECK(jsonFields == totalFields);
+}
+
+TEST_CASE("thcli lab schema --class --json round trips one class with all of its fields", "[lab]")
+{
+    const lab::ClassSchema* mesh = lab::classSchema("mesh");
+    REQUIRE(mesh != nullptr);
+    const Result<json::Value> parsed = json::parse(json::stringify(lab::schemaClassJson(*mesh)));
+    REQUIRE(parsed);
+    CHECK(parsed->get("name").asString() == "mesh");
+    CHECK(parsed->get("fields").asArray().size() == mesh->fields.size());
+}
+
+TEST_CASE("thcli lab schema --markdown gives one row per field and a header", "[lab]")
+{
+    const lab::ClassSchema* mesh = lab::classSchema("mesh");
+    REQUIRE(mesh != nullptr);
+    const std::string table = lab::renderSchemaMarkdown(*mesh);
+    const auto lines = static_cast<size_t>(std::count(table.begin(), table.end(), '\n'));
+    CHECK(lines == mesh->fields.size() + 2); // the header row and the separator row
+    CHECK(table.substr(0, 2) == "| ");
+}
+
+TEST_CASE("thcli lab schema --class refuses a name neither the schema nor the flag parser knows", "[lab]")
+{
+    CHECK(lab::classSchema("notAClass") == nullptr);
+    CHECK_FALSE(lab::parseClassFlag("notAClass").has_value());
 }
 
 TEST_CASE("the material family covers the fifteen shader classes of the installation", "[lab][game]")

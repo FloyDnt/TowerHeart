@@ -97,6 +97,10 @@ thcli lab diff <root> <key A> <key B>    two records: only A, only B, same, or t
 thcli lab find <file> | <root> <key>     offsets of a value: --f32 lo[:hi] | --i32 N | --bytes 4f4e |
     [--fields] [--aligned] [--ignore-case] [--limit N]   --text <string>; --fields looks only inside
                                          the leaf fields of the list tree and names the field
+thcli lab schema [--class <name|a,b,c,d>]   classes of the schema, or the fields of one class; no
+    [--json] [--markdown]                game root needed; --markdown prints the field table a
+                                         format note carries, path/name/type/confidence, one class
+                                         at a time
 
 global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / export / model / texture / script / lab)
 ```
