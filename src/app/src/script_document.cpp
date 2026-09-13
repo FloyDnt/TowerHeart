@@ -70,6 +70,7 @@ ScriptDocument::ScriptDocument(AppContext& context, QWidget* parent) : QWidget(p
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search the text (Enter for the next match)"));
     m_search->setClearButtonEnabled(true);
+    m_search->setToolTip(QStringLiteral("Find text in the source, listing or byte code shown below"));
 
     m_text = new QPlainTextEdit;
     m_text->setReadOnly(true);

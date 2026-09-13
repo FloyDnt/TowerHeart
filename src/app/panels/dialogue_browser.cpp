@@ -2,6 +2,7 @@
 
 #include "src/app_context.hpp"
 #include "src/dialogue_index.hpp"
+#include "src/icons.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/core/content_root.hpp>
@@ -27,11 +28,13 @@ DialogueBrowser::DialogueBrowser(AppContext& context, QWidget* parent) : QWidget
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search dialogue (scene or file)..."));
     m_search->setClearButtonEnabled(true);
+    m_search->setToolTip(QStringLiteral("Filter the tree below by scene or file name"));
 
     m_tree = new QTreeWidget;
     m_tree->setHeaderLabels({QStringLiteral("Dialogue"), QStringLiteral("Info")});
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_tree->setUniformRowHeights(true);
+    m_tree->setIconSize(smallIconSize(*this));
 
     m_count = new QLabel;
     m_count->setObjectName(QStringLiteral("hint"));
@@ -84,6 +87,7 @@ void DialogueBrowser::rebuild()
             const QString info = scene.hasLightingScript ? QStringLiteral("%1 lines, .8ld").arg(scene.lines.size())
                                                          : QStringLiteral("%1 lines").arg(scene.lines.size());
             auto* sceneItem = new QTreeWidgetItem(languageItem, {QString::fromStdString(scene.name), info});
+            sceneItem->setIcon(0, iconForKind(AssetKind::Speech));
             for (const DialogueLine& line : scene.lines) {
                 const QString label = line.name.matched
                                           ? QStringLiteral("%1/%2").arg(QString::fromStdString(line.name.line),
@@ -92,6 +96,7 @@ void DialogueBrowser::rebuild()
                 const QString sizeText =
                     QStringLiteral("%1 bytes").arg(QString::fromStdString(str::groupDigits(line.size)));
                 auto* lineItem = new QTreeWidgetItem(sceneItem, {label, sizeText});
+                lineItem->setIcon(0, iconForKind(AssetKind::Speech));
                 lineItem->setToolTip(0, QString::fromStdString(line.fileName));
                 lineItem->setData(0, kRoleFileName, QString::fromStdString(line.fileName));
                 if (line.asset != nullptr) {

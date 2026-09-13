@@ -66,6 +66,7 @@ QuestDocument::QuestDocument(AppContext& context, QWidget* parent) : QWidget(par
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search the names and the strings"));
     m_search->setClearButtonEnabled(true);
+    m_search->setToolTip(QStringLiteral("Filter the quests below by key, name or string"));
 
     m_quests = new QTableWidget;
     m_quests->setEditTriggers(QAbstractItemView::NoEditTriggers);

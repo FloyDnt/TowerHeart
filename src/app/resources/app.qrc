@@ -3,9 +3,39 @@
   <qresource prefix="/styles">
     <file>styles/dark.qss</file>
   </qresource>
-  <qresource prefix="/icons">
+  <qresource prefix="/">
     <file>icons/close.svg</file>
     <file>icons/float.svg</file>
     <file>icons/app.svg</file>
+    <file>icons/kinds/model.svg</file>
+    <file>icons/kinds/mesh.svg</file>
+    <file>icons/kinds/animation.svg</file>
+    <file>icons/kinds/texture.svg</file>
+    <file>icons/kinds/material.svg</file>
+    <file>icons/kinds/shader.svg</file>
+    <file>icons/kinds/sound.svg</file>
+    <file>icons/kinds/voice.svg</file>
+    <file>icons/kinds/script.svg</file>
+    <file>icons/kinds/template.svg</file>
+    <file>icons/kinds/effect.svg</file>
+    <file>icons/kinds/action.svg</file>
+    <file>icons/kinds/editor.svg</file>
+    <file>icons/kinds/map.svg</file>
+    <file>icons/kinds/video.svg</file>
+    <file>icons/kinds/speech.svg</file>
+    <file>icons/kinds/font.svg</file>
+    <file>icons/kinds/text.svg</file>
+    <file>icons/kinds/unknown.svg</file>
+    <file>icons/actions/frame_scene.svg</file>
+    <file>icons/actions/show_grid.svg</file>
+    <file>icons/actions/reset_layout.svg</file>
+    <file>icons/actions/export.svg</file>
+    <file>icons/actions/export_text.svg</file>
+    <file>icons/actions/open_project.svg</file>
+    <file>icons/actions/play.svg</file>
+    <file>icons/actions/pause.svg</file>
+    <file>icons/actions/stop.svg</file>
+    <file>icons/actions/loop.svg</file>
+    <file>icons/actions/step.svg</file>
   </qresource>
 </RCC>

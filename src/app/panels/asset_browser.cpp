@@ -2,6 +2,7 @@
 
 #include "src/app_context.hpp"
 #include "src/export_action.hpp"
+#include "src/icons.hpp"
 #include "src/thumbnail_provider.hpp"
 
 #include <th/core/strings.hpp>
@@ -97,6 +98,9 @@ QVariant AssetModel::data(const QModelIndex& index, int role) const
         m_pending[ref.toString()] = index.row();
         return m_context.thumbnails().placeholder();
     }
+    if (role == Qt::DecorationRole && index.column() == 1) {
+        return iconForKind(e->kind);
+    }
     if (role == Qt::ToolTipRole) {
         return QStringLiteral("%1\n%2 bytes at offset %3")
             .arg(QString::fromStdWString(e->file.wstring()))
@@ -128,11 +132,13 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search assets (name or chunk)..."));
     m_search->setClearButtonEnabled(true);
+    m_search->setToolTip(QStringLiteral("Filter the rows below by name or chunk"));
 
     m_expansionFilter = new QComboBox;
     m_expansionFilter->addItem(QStringLiteral("All"), static_cast<int>(ExpansionFilter::Any));
     m_expansionFilter->addItem(QStringLiteral("Base game"), static_cast<int>(ExpansionFilter::BaseGame));
     m_expansionFilter->addItem(QStringLiteral("Expansion"), static_cast<int>(ExpansionFilter::Expansion));
+    m_expansionFilter->setToolTip(QStringLiteral("Narrow the rows to the base game, the expansion, or both"));
 
     m_view = new QTableView;
     m_view->setModel(m_model);
@@ -239,6 +245,7 @@ void AssetBrowser::showContextMenu(const QPoint& where)
     QMenu menu(this);
     QAction* action = menu.addAction(assets.size() == 1 ? QStringLiteral("Export selected...")
                                                         : QStringLiteral("Export %1 selected...").arg(assets.size()));
+    action->setToolTip(QStringLiteral("Export the selected rows"));
     connect(action, &QAction::triggered, this, [this, assets]() { exportAssetsWithDialog(this, m_context, assets); });
     menu.exec(m_view->viewport()->mapToGlobal(where));
 }

@@ -1,12 +1,17 @@
 #include "app_context.hpp"
 #include "launcher_window.hpp"
+#include "layout_state.hpp"
 #include "main_window.hpp"
+#include "shortcut_layout.hpp"
 #include "theme.hpp"
+#include "toast_queue.hpp"
+#include "tooltip_audit.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/version.hpp>
+#include <th/export/export_preset.hpp>
 
 #include <QApplication>
 #include <QCoreApplication>
@@ -35,6 +40,9 @@ int main(int argc, char** argv)
     QApplication::setApplicationVersion(QString::fromLatin1(th::kVersionString));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app.svg")));
     th::app::applyDarkTheme(app);
+    // letter shortcuts of the menus and the panels on a non-Latin layout; the
+    // filter belongs to the application so the launcher window is covered too
+    app.installEventFilter(new th::app::ShortcutLayoutFilter(&app));
 
     (void)th::log::addFileSink(th::file::userDataDir() / "logs");
 
@@ -65,9 +73,27 @@ int main(int argc, char** argv)
     // game the way its View menu entry does and searches it for the text
     // behind a colon, --sound "play,loop=off,volume=40,seek=1.5" moves the
     // transport of the sound document and --video "play,seek=20,volume=40,
-    // step=2" that of the video document (all of them stand in for the
-    // addressed keyboard and mouse input the GUI automation rules keep off the
-    // owner's desktop)
+    // step=2" that of the video document, --layout-preset
+    // "default|models|map|text" applies a Window > Layout preset over the
+    // restored user layout, case-insensitively, before the switches above
+    // (an unknown name is logged and the layout is left alone), --console
+    // "show,level=warning,category=app,find=layout" raises the Console dock
+    // ("show") and sets its filter from the rest (see parseConsoleFilter; a
+    // bad field is logged and the filter is left as it was), --settings
+    // "show,grid=off,msaa=8,background=#404040,fly-speed=30,volume=40,
+    // export-preset=Unity,export-layout=flat,export-overwrite=on,
+    // log-level=debug" opens the Settings dialog ("show") and applies the
+    // rest for this run alone, without writing the store (a bad field is
+    // logged and nothing changes), --export "folder=<folder>[,preset=<name>]
+    // [,layout=mirror|flat]" exports the asset --open names as soon as the
+    // catalog can resolve it, with the settings' own export preset, layout and
+    // overwrite unless the switch overrides the preset or the layout (needs
+    // --open; without it the switch is only logged), --audit tooltips walks
+    // every top level window once the switches above have run and logs every
+    // QAction, button, combo box, line edit, slider and spin box that carries
+    // no real tooltip, plus a final count (all of them
+    // stand in for the addressed keyboard and mouse input the GUI automation
+    // rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
@@ -82,6 +108,11 @@ int main(int argc, char** argv)
     QString mapSelect;
     QString scriptView;
     QString xmlView;
+    QString layoutPreset;
+    QString consoleSettings;
+    QString appSettings;
+    QString exportSwitch;
+    QString audit;
     int part = -1;
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
@@ -112,6 +143,16 @@ int main(int argc, char** argv)
             xmlView = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--document")) {
             document = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--layout-preset")) {
+            layoutPreset = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--console")) {
+            consoleSettings = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--settings")) {
+            appSettings = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--export")) {
+            exportSwitch = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--audit")) {
+            audit = arguments.at(i + 1);
         }
     }
 
@@ -125,6 +166,22 @@ int main(int argc, char** argv)
         mainWindow = std::make_unique<th::app::MainWindow>(context);
         mainWindow->show();
         mainWindow->openProject(project);
+        // before the switches below: they are about this document, these are
+        // about the window they open in
+        if (!appSettings.isEmpty()) {
+            mainWindow->applySettingsSwitch(std::exchange(appSettings, QString()));
+        }
+        if (!layoutPreset.isEmpty()) {
+            const QString name = std::exchange(layoutPreset, QString());
+            if (const auto preset = th::app::findLayoutPreset(name.toStdString())) {
+                mainWindow->applyLayoutPreset(*preset);
+            } else {
+                th::log::error("app", "unknown layout preset: {}", name.toStdString());
+            }
+        }
+        if (!consoleSettings.isEmpty()) {
+            mainWindow->applyConsole(std::exchange(consoleSettings, QString()));
+        }
         if (!overlays.isEmpty()) {
             mainWindow->applyOverlays(std::exchange(overlays, QString()));
         }
@@ -165,7 +222,45 @@ int main(int argc, char** argv)
             if (part >= 0) {
                 context.selectPartWhenOpened(std::exchange(part, -1));
             }
-            context.openAssetWhenReady(th::AssetRef::fromString(std::exchange(openKey, QString()).toStdString()));
+            const th::AssetRef ref = th::AssetRef::fromString(std::exchange(openKey, QString()).toStdString());
+            if (!exportSwitch.isEmpty()) {
+                const th::Result<th::app::ExportSwitch> parsed =
+                    th::app::parseExportSwitch(std::exchange(exportSwitch, QString()).toStdString());
+                if (!parsed) {
+                    th::log::error("app", "{}", parsed.error().message);
+                } else {
+                    // the same overlay order the export dialog follows: the
+                    // settings' own preset/layout/overwrite, then the fields the
+                    // switch actually named on top of them
+                    const th::app::AppSettings& settings = context.settings();
+                    th::exporter::ExportOptions options;
+                    options.outputDir = th::file::fromUtf8(parsed->folder);
+                    options.overwrite = settings.exportOverwrite;
+                    const std::string presetName = parsed->preset.value_or(settings.exportPreset);
+                    const th::exporter::ExportLayout layout = parsed->layout.value_or(settings.exportLayout);
+                    if (presetName != "Custom") {
+                        if (const th::Result<th::exporter::ExportOptions> withPreset =
+                                th::exporter::applyPreset(presetName, options)) {
+                            options = *withPreset;
+                        }
+                    }
+                    context.exportAssetWhenReady(ref, std::move(options), layout);
+                }
+            }
+            context.openAssetWhenReady(ref);
+        } else if (!exportSwitch.isEmpty()) {
+            th::log::error("app", "--export needs --open to name what it exports");
+        }
+    };
+
+    // run once every window the switches above build is up: --audit tooltips
+    // is the only way any of this reads a tooltip back, since neither a
+    // PrintWindow screenshot nor a Qt-free test can see one
+    const auto runAudit = [&audit]() {
+        if (audit.trimmed().compare(QStringLiteral("tooltips"), Qt::CaseInsensitive) == 0) {
+            th::app::auditTooltips();
+        } else if (!audit.isEmpty()) {
+            th::log::error("app", "unknown audit: {}", audit.toStdString());
         }
     };
 
@@ -174,6 +269,7 @@ int main(int argc, char** argv)
             th::project::ProjectFile::load(std::filesystem::path(arguments.at(1).toStdWString()));
         if (project) {
             openMainWindow(*project);
+            runAudit();
             return app.exec();
         }
         th::log::error("app", "{}", project.error().message);
@@ -183,5 +279,6 @@ int main(int argc, char** argv)
     launcher->setAttribute(Qt::WA_DeleteOnClose);
     QObject::connect(launcher, &th::app::LauncherWindow::projectChosen, &app, openMainWindow);
     launcher->show();
+    runAudit();
     return app.exec();
 }

@@ -28,6 +28,28 @@ th_add_executable(th_app
         src/job_registry.cpp
         src/launcher_window.hpp
         src/launcher_window.cpp
+        src/key_layout.hpp
+        src/key_layout.cpp
+        src/layout_state.hpp
+        src/layout_state.cpp
+        src/console_log.hpp
+        src/console_log.cpp
+        src/toast_queue.hpp
+        src/toast_queue.cpp
+        src/toast_stack.hpp
+        src/toast_stack.cpp
+        src/app_settings.hpp
+        src/app_settings.cpp
+        src/settings_dialog.hpp
+        src/settings_dialog.cpp
+        src/shortcut_layout.hpp
+        src/shortcut_layout.cpp
+        src/shortcut_table.hpp
+        src/shortcut_table.cpp
+        src/shortcuts_dialog.hpp
+        src/shortcuts_dialog.cpp
+        src/tooltip_audit.hpp
+        src/tooltip_audit.cpp
         src/main_window.hpp
         src/main_window.cpp
         src/viewport_widget.hpp
@@ -82,6 +104,8 @@ th_add_executable(th_app
         src/thumbnail_provider.cpp
         src/theme.hpp
         src/theme.cpp
+        src/icons.hpp
+        src/icons.cpp
         panels/asset_browser.hpp
         panels/asset_browser.cpp
         panels/content_tree.hpp

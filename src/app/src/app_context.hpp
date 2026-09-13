@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app_settings.hpp"
 #include "job_registry.hpp"
 #include "material_view.hpp"
 #include "script_mentions.hpp"
@@ -81,6 +82,17 @@ public:
     /// Opens the project and starts indexing the installation in the background.
     void openProject(const project::ProjectFile& project);
     void closeProject();
+
+    /// Settings of the application: the viewport defaults, the volume, the
+    /// fields of the export dialog and the log level. One owner, so a panel
+    /// reads a value instead of reaching into the store on its own.
+    [[nodiscard]] const AppSettings& settings() const { return m_settings; }
+
+    /// Puts `settings` in force: clamps them, writes them to the store when
+    /// `persist` (the --settings switch applies for the session alone and
+    /// leaves the store untouched), sets the minimum log level and reports
+    /// settingsChanged() so the viewport, the documents and the menus follow.
+    void applySettings(const AppSettings& settings, bool persist);
 
     /// Applies settings edited in the Project Settings dialog: replaces the
     /// stored project (already saved to disk by the dialog) and applies the
@@ -373,6 +385,13 @@ public:
     void exportAssets(std::vector<AssetRef> assets, exporter::ExportOptions options,
                       exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool installationText = false);
 
+    /// The same, for one asset named by a key rather than resolved already:
+    /// held back until there is a catalog to resolve it against, the way
+    /// openAssetWhenReady() holds an --open key. Entry point of the --export
+    /// switch.
+    void exportAssetWhenReady(const AssetRef& ref, exporter::ExportOptions options,
+                              exporter::ExportLayout layout = exporter::ExportLayout::Mirror);
+
     /// The exporters this build carries, shared by every export.
     [[nodiscard]] const exporter::ExporterRegistry& exporters() const { return m_exporters; }
 
@@ -394,6 +413,14 @@ signals:
     void catalogCancelled();
     void selectionChanged(const th::project::AssetEntry* asset);
     void statusMessage(const QString& message, int timeoutMs);
+
+    /// openAsset() found no asset the key names - the same text
+    /// statusMessage() already carries for the status bar and the log, here
+    /// for the toast that shows it too.
+    void openFailed(const QString& message);
+
+    /// settings() holds new values; every reader applies what it is in charge of.
+    void settingsChanged();
 
     void modelOpened(const QString& name);
     void modelClosed();
@@ -436,6 +463,9 @@ signals:
 
     /// An export finished; the report says what came of it.
     void exportFinished();
+    /// An export failed; "Export stopped" (the user cancelled it) is neither
+    /// this nor exportFinished() and stays a status bar line only.
+    void exportFailed(const QString& message);
 
     /// The XML document holds a new block.
     void xmlOpened(const QString& name);
@@ -607,6 +637,10 @@ private:
     JobSystem m_jobs;
     JobRegistry m_jobRegistry;
     project::PackCache m_packs;
+    AppSettings m_settings;
+    // QSettings behind the interface app_settings declares; the constructor
+    // reads it once and applySettings() writes it back when asked to
+    std::unique_ptr<SettingsStore> m_settingsStore;
     // its worker thread reads through m_packs, so it stands after the cache
     // and the destructor lets it go before anything else
     std::unique_ptr<ThumbnailProvider> m_thumbnails;
@@ -656,6 +690,10 @@ private:
     std::shared_ptr<const exporter::ExportReport> m_exportReport;
     std::shared_ptr<ExportSlot> m_exportSlot;
     u64 m_exportJob = 0;
+    /// A --export switch waiting for the catalog, like m_pendingAssetRef.
+    std::optional<AssetRef> m_pendingExportRef;
+    exporter::ExportOptions m_pendingExportOptions;
+    exporter::ExportLayout m_pendingExportLayout = exporter::ExportLayout::Mirror;
     std::shared_ptr<MatchSlot> m_matchSlot;
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;

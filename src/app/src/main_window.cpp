@@ -2,6 +2,8 @@
 
 #include "app_context.hpp"
 #include "export_action.hpp"
+#include "icons.hpp"
+#include "layout_state.hpp"
 #include "localization_document.hpp"
 #include "panels/asset_browser.hpp"
 #include "panels/console_panel.hpp"
@@ -13,8 +15,12 @@
 #include "panels/timeline_panel.hpp"
 #include "quest_document.hpp"
 #include "script_document.hpp"
+#include "settings_dialog.hpp"
+#include "shortcut_table.hpp"
+#include "shortcuts_dialog.hpp"
 #include "sound_document.hpp"
 #include "texture_document.hpp"
+#include "toast_stack.hpp"
 #include "video_document.hpp"
 #include "viewport_widget.hpp"
 #include "xml_document.hpp"
@@ -32,6 +38,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QColorDialog>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -50,9 +57,45 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace th::app {
+namespace {
+
+/// The clear colour is a screen colour already (see spaceToGame/sRGB in
+/// th_render), so the digits of "#rrggbb" map straight onto it.
+glm::vec4 colorFromHex(const std::string& hex)
+{
+    const QColor color(QString::fromStdString(hex));
+    return glm::vec4(static_cast<float>(color.redF()), static_cast<float>(color.greenF()),
+                     static_cast<float>(color.blueF()), 1.0f);
+}
+
+/// A copy of the settings with `edit` applied, put in force and stored.
+/// Everything the menus change goes through here, so a menu item and the
+/// dialog write the same value to the same place.
+template <typename Edit>
+void editSettings(AppContext& context, Edit edit)
+{
+    AppSettings settings = context.settings();
+    edit(settings);
+    context.applySettings(settings, true);
+}
+
+/// The QKeySequence a row of shortcut_table.hpp spells, read the one place a
+/// QAction actually binds it: the table itself stays free of Qt.
+QKeySequence keysOf(Shortcut id)
+{
+    return QKeySequence::fromString(QString::fromLatin1(shortcutEntry(id).keys), QKeySequence::PortableText);
+}
+
+} // namespace
+
+// the renderer carries the same default, and the settings put theirs on it at
+// start-up, so the two spellings have to agree
+static_assert(render::RenderSettings{}.msaaSamples == kMsaaSamplesDefault,
+              "the default sample count of the settings is the renderer's own default");
 
 MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(parent), m_context(context)
 {
@@ -82,6 +125,9 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     m_centre->addWidget(m_script);
     m_centre->addWidget(m_xml);
     setCentralWidget(m_centre);
+    // over whichever page m_centre shows, not one of its own - a toast has no
+    // business replacing the document in the middle of the window
+    m_toasts = new ToastStack(m_centre);
 
     buildMenus();
     buildDocks();
@@ -319,6 +365,63 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(m_map, &MapPanel::environmentSelected, this,
             [this](int index) { m_viewport->setMapEnvironment(static_cast<size_t>(index)); });
 
+    // toasts: only the outcome of a long operation and the failure to open
+    // something, never the running commentary statusMessage() already carries
+    connect(&m_context, &AppContext::exportFinished, this, [this]() {
+        const std::shared_ptr<const exporter::ExportReport>& report = m_context.exportReport();
+        if (!report) {
+            return;
+        }
+        const exporter::ExportTotals& totals = report->totals;
+        const QString text = QStringLiteral("%1 of %2 assets, %3 failed, %4 skipped")
+                                 .arg(static_cast<qulonglong>(totals.ok))
+                                 .arg(static_cast<qulonglong>(totals.assets))
+                                 .arg(static_cast<qulonglong>(totals.failed))
+                                 .arg(static_cast<qulonglong>(totals.skipped));
+        // the paths of this export ride along on the toast itself, so its
+        // buttons still open the right folder and report once a later export
+        // has replaced exportReport() with its own
+        m_toasts->push(ToastKind::Info, QStringLiteral("Export finished"), text,
+                       {QStringLiteral("Open folder"), QStringLiteral("Report")},
+                       {QString::fromStdWString(report->outputDir.wstring()),
+                        QString::fromStdWString(report->reportFile().wstring())});
+    });
+    connect(&m_context, &AppContext::exportFailed, this, [this](const QString& message) {
+        m_toasts->push(ToastKind::Error, QStringLiteral("Export failed"), message);
+    });
+    connect(&m_context, &AppContext::openFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Open"), message); });
+    connect(&m_context, &AppContext::catalogFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Catalog"), message); });
+    connect(&m_context, &AppContext::modelFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Model"), message); });
+    connect(&m_context, &AppContext::textureFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Texture"), message); });
+    connect(&m_context, &AppContext::soundFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Sound"), message); });
+    connect(&m_context, &AppContext::videoFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Video"), message); });
+    connect(&m_context, &AppContext::mapFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Map"), message); });
+    connect(&m_context, &AppContext::textFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Text"), message); });
+    connect(&m_context, &AppContext::scriptFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Script"), message); });
+    connect(&m_context, &AppContext::xmlFailed, this,
+            [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("XML"), message); });
+    connect(m_toasts, &ToastStack::actionTriggered, this, [](quint64, const QString&, const QString& target) {
+        if (!target.isEmpty()) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+        }
+    });
+
+    connect(&m_context, &AppContext::settingsChanged, this, &MainWindow::syncSettings);
+    // the stored settings reach the viewport and the menus before the first paint
+    syncSettings();
+
+    // every dock and the tool bar exist by now: restoreState places only the
+    // docks it finds by name, and the default layout kept here has to carry
+    // every panel for Reset layout to put them all back
     m_defaultState = saveState();
     restoreLayout();
 }
@@ -342,10 +445,12 @@ void MainWindow::applyOverlays(const QString& names)
             m_skeletonOff->setChecked(true);
         } else if (name == QLatin1String("bounds")) {
             m_bounds->setChecked(true);
-        } else if (name == QLatin1String("grid")) {
-            m_grid->setChecked(true);
-        } else if (name == QLatin1String("no-grid")) {
-            m_grid->setChecked(false);
+        } else if (name == QLatin1String("grid") || name == QLatin1String("no-grid")) {
+            // a switch of this run, not a wish to store: the menu follows it
+            // through settingsChanged, the store stays as the owner left it
+            AppSettings settings = m_context.settings();
+            settings.gridVisible = name == QLatin1String("grid");
+            m_context.applySettings(settings, false);
         } else {
             log::warning("app", "unknown overlay: {}", name.toStdString());
         }
@@ -548,8 +653,9 @@ void MainWindow::applyPendingCameraView()
 void MainWindow::buildMenus()
 {
     QMenu* file = menuBar()->addMenu(QStringLiteral("&File"));
-    QAction* exportSelected = file->addAction(QStringLiteral("&Export..."));
+    QAction* exportSelected = file->addAction(actionIcon("export"), QStringLiteral("&Export..."));
     exportSelected->setEnabled(false);
+    exportSelected->setToolTip(QStringLiteral("Export the selected asset"));
     connect(exportSelected, &QAction::triggered, this, [this]() {
         const project::Catalog* catalog = m_context.catalog();
         const project::AssetEntry* entry = m_context.selected();
@@ -567,8 +673,9 @@ void MainWindow::buildMenus()
     // the text of the installation is no asset of the catalog and nothing in
     // the browser selects it, so it has an entry of its own; it asks for the
     // folder and nothing else - there is one way to write a table
-    QAction* exportText = file->addAction(QStringLiteral("Export &text..."));
+    QAction* exportText = file->addAction(actionIcon("export_text"), QStringLiteral("Export &text..."));
     exportText->setEnabled(false);
+    exportText->setToolTip(QStringLiteral("Export every string table, quest and XML block of the installation"));
     connect(exportText, &QAction::triggered, this, [this]() {
         const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Export the text to folder"));
         if (dir.isEmpty()) {
@@ -582,19 +689,28 @@ void MainWindow::buildMenus()
     connect(&m_context, &AppContext::projectClosed, this, [exportText]() { exportText->setEnabled(false); });
     file->addSeparator();
     QAction* closeProject = file->addAction(QStringLiteral("&Close project"));
+    closeProject->setToolTip(QStringLiteral("Close the open project and its catalog"));
     connect(closeProject, &QAction::triggered, this, [this]() { m_context.closeProject(); });
     file->addSeparator();
+    QAction* appSettings = file->addAction(QStringLiteral("&Settings..."));
+    appSettings->setShortcut(keysOf(Shortcut::Settings));
+    appSettings->setToolTip(QStringLiteral("Viewport, sound, export and log settings of the application"));
+    connect(appSettings, &QAction::triggered, this, &MainWindow::openSettings);
+    file->addSeparator();
     QAction* quit = file->addAction(QStringLiteral("E&xit"));
-    quit->setShortcut(QKeySequence::Quit);
+    quit->setShortcut(keysOf(Shortcut::Quit));
+    quit->setToolTip(QStringLiteral("Quit the application"));
     connect(quit, &QAction::triggered, this, &QWidget::close);
 
     QMenu* project = menuBar()->addMenu(QStringLiteral("&Project"));
     QAction* settings = project->addAction(QStringLiteral("Project &Settings..."));
+    settings->setToolTip(QStringLiteral("Output folder and pack cache of this project"));
     connect(settings, &QAction::triggered, this, &MainWindow::openProjectSettings);
 
     QMenu* view = menuBar()->addMenu(QStringLiteral("&View"));
-    QAction* frame = view->addAction(QStringLiteral("&Frame scene"));
-    frame->setShortcut(QKeySequence(Qt::Key_F));
+    QAction* frame = view->addAction(actionIcon("frame_scene"), QStringLiteral("&Frame scene"));
+    frame->setShortcut(keysOf(Shortcut::FrameScene));
+    frame->setToolTip(QStringLiteral("Fit the camera to whatever is open"));
     // scoped to the viewport (and not the window at large), like the preset
     // shortcuts below: a digit or an F typed into a search box or a timeline
     // field must not be read as a camera command
@@ -603,23 +719,25 @@ void MainWindow::buildMenus()
     connect(frame, &QAction::triggered, this, [this]() { m_viewport->frameScene(); });
 
     QMenu* cameraMenu = view->addMenu(QStringLiteral("&Camera"));
-    const auto addCameraPreset = [this, cameraMenu](const QString& label, Qt::Key key, render::Camera::Preset preset) {
+    const auto addCameraPreset = [this, cameraMenu](const QString& label, Shortcut shortcut,
+                                                    render::Camera::Preset preset) {
         QAction* action = cameraMenu->addAction(label);
-        action->setShortcut(QKeySequence(key));
+        action->setShortcut(keysOf(shortcut));
         action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        action->setToolTip(QStringLiteral("Camera preset: %1").arg(QString(label).remove(QLatin1Char('&'))));
         m_viewport->addAction(action);
         connect(action, &QAction::triggered, this, [this, preset]() { m_viewport->applyCameraPreset(preset); });
     };
     // the numpad convention DCC tools use: 1 front, 3 side, 7 top
-    addCameraPreset(QStringLiteral("&Front"), Qt::Key_1, render::Camera::Preset::Front);
-    addCameraPreset(QStringLiteral("&Side"), Qt::Key_3, render::Camera::Preset::Side);
-    addCameraPreset(QStringLiteral("&Top"), Qt::Key_7, render::Camera::Preset::Top);
+    addCameraPreset(QStringLiteral("&Front"), Shortcut::CameraFront, render::Camera::Preset::Front);
+    addCameraPreset(QStringLiteral("&Side"), Shortcut::CameraSide, render::Camera::Preset::Side);
+    addCameraPreset(QStringLiteral("&Top"), Shortcut::CameraTop, render::Camera::Preset::Top);
 
     cameraMenu->addSeparator();
     QAction* flyMode = cameraMenu->addAction(QStringLiteral("F&ly"));
     flyMode->setCheckable(true);
     flyMode->setToolTip(QStringLiteral("WASD moves, Q/E up and down, right button looks, wheel sets speed"));
-    flyMode->setShortcut(QKeySequence(Qt::Key_F5));
+    flyMode->setShortcut(keysOf(Shortcut::FlyMode));
     flyMode->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     m_viewport->addAction(flyMode);
     connect(flyMode, &QAction::toggled, this, [this](bool on) {
@@ -636,11 +754,12 @@ void MainWindow::buildMenus()
     view->addSection(QStringLiteral("Overlays"));
     QMenu* skeletonMenu = view->addMenu(QStringLiteral("S&keleton"));
     auto* skeletonGroup = new QActionGroup(this);
-    const auto addSkeletonMode = [this, skeletonMenu, skeletonGroup](const QString& label,
+    const auto addSkeletonMode = [this, skeletonMenu, skeletonGroup](const QString& label, const QString& tip,
                                                                      ViewportWidget::SkeletonOverlay mode) {
         QAction* action = skeletonMenu->addAction(label);
         action->setCheckable(true);
         action->setChecked(mode == m_viewport->skeletonOverlay());
+        action->setToolTip(tip);
         skeletonGroup->addAction(action);
         connect(action, &QAction::toggled, this, [this, mode](bool on) {
             if (on) {
@@ -649,25 +768,31 @@ void MainWindow::buildMenus()
         });
         return action;
     };
-    m_skeletonOff = addSkeletonMode(QStringLiteral("&Off"), ViewportWidget::SkeletonOverlay::Off);
-    m_skeletonRest = addSkeletonMode(QStringLiteral("&Rest pose"), ViewportWidget::SkeletonOverlay::Rest);
-    m_skeletonCurrent = addSkeletonMode(QStringLiteral("&Current pose"), ViewportWidget::SkeletonOverlay::Current);
+    m_skeletonOff = addSkeletonMode(QStringLiteral("&Off"), QStringLiteral("No skeleton overlay"),
+                                    ViewportWidget::SkeletonOverlay::Off);
+    m_skeletonRest = addSkeletonMode(QStringLiteral("&Rest pose"), QStringLiteral("Bones as the record stores them"),
+                                     ViewportWidget::SkeletonOverlay::Rest);
+    m_skeletonCurrent =
+        addSkeletonMode(QStringLiteral("&Current pose"), QStringLiteral("Bones as the playing clip poses them"),
+                        ViewportWidget::SkeletonOverlay::Current);
 
     m_bounds = view->addAction(QStringLiteral("&Bounds"));
     m_bounds->setCheckable(true);
     m_bounds->setToolTip(QStringLiteral("The oriented box the model record carries"));
     connect(m_bounds, &QAction::toggled, this, [this](bool on) { m_viewport->setBoundsOverlay(on); });
 
-    QAction* grid = view->addAction(QStringLiteral("Show &grid"));
+    QAction* grid = view->addAction(actionIcon("show_grid"), QStringLiteral("Show &grid"));
     grid->setCheckable(true);
     grid->setChecked(true);
     grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
-    connect(grid, &QAction::toggled, this, [this](bool on) { m_viewport->setGridVisible(on); });
+    connect(grid, &QAction::toggled, this,
+            [this](bool on) { editSettings(m_context, [on](AppSettings& s) { s.gridVisible = on; }); });
     m_grid = grid;
 
     view->addSeparator();
     QAction* wireframe = view->addAction(QStringLiteral("&Wireframe"));
     wireframe->setCheckable(true);
+    wireframe->setToolTip(QStringLiteral("Draw triangle edges instead of shaded faces"));
     connect(wireframe, &QAction::toggled, this, [this](bool on) {
         m_viewport->renderer().settings().wireframe = on;
         m_viewport->update();
@@ -686,62 +811,60 @@ void MainWindow::buildMenus()
     // exclusive: Unlit stays a global override even though DrawMaterial also
     // carries its own per-item switch (used by thumbnails, not this menu)
     auto* shadingGroup = new QActionGroup(this);
-    const auto addShadingMode = [this, view, shadingGroup](const QString& label, render::ViewMode mode, bool checked) {
+    const auto addShadingMode = [this, view, shadingGroup](const QString& label, const QString& tip,
+                                                           render::ViewMode mode, bool checked) {
         QAction* action = view->addAction(label);
         action->setCheckable(true);
         action->setChecked(checked);
+        action->setToolTip(tip);
         shadingGroup->addAction(action);
         connect(action, &QAction::triggered, this, [this, mode]() {
             m_viewport->renderer().settings().viewMode = mode;
             m_viewport->update();
         });
     };
-    addShadingMode(QStringLiteral("&Lit"), render::ViewMode::Lit, true);
-    addShadingMode(QStringLiteral("&Unlit"), render::ViewMode::Unlit, false);
-    addShadingMode(QStringLiteral("&Normals"), render::ViewMode::Normals, false);
+    addShadingMode(QStringLiteral("&Lit"), QStringLiteral("Shade with the model's materials"), render::ViewMode::Lit,
+                   true);
+    addShadingMode(QStringLiteral("&Unlit"), QStringLiteral("Flat colour, no lighting"), render::ViewMode::Unlit,
+                   false);
+    addShadingMode(QStringLiteral("&Normals"), QStringLiteral("Colour by surface normal"), render::ViewMode::Normals,
+                   false);
 
+    // the menu and the settings dialog show one value: both write through the
+    // settings, and syncSettings() moves the checkmarks back
     QMenu* msaaMenu = view->addMenu(QStringLiteral("&MSAA"));
-    auto* msaaGroup = new QActionGroup(this);
-    const auto addMsaaOption = [this, msaaMenu, msaaGroup](const QString& label, int samples, bool checked) {
-        QAction* action = msaaMenu->addAction(label);
+    m_msaaGroup = new QActionGroup(this);
+    for (const int samples : msaaSampleCounts()) {
+        QAction* action =
+            msaaMenu->addAction(samples == 0 ? QStringLiteral("&Off") : QStringLiteral("&%1x").arg(samples));
         action->setCheckable(true);
-        action->setChecked(checked);
-        msaaGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, samples]() {
-            m_viewport->renderer().settings().msaaSamples = samples;
-            m_viewport->update();
-        });
-    };
-    const int msaaDefault = m_viewport->renderer().settings().msaaSamples;
-    addMsaaOption(QStringLiteral("&Off"), 0, msaaDefault == 0);
-    addMsaaOption(QStringLiteral("&2x"), 2, msaaDefault == 2);
-    addMsaaOption(QStringLiteral("&4x"), 4, msaaDefault == 4);
-    addMsaaOption(QStringLiteral("&8x"), 8, msaaDefault == 8);
+        action->setData(samples);
+        action->setToolTip(QStringLiteral("Multisample anti-aliasing"));
+        m_msaaGroup->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [this, samples]() { editSettings(m_context, [samples](AppSettings& s) { s.msaaSamples = samples; }); });
+    }
 
     QMenu* backgroundMenu = view->addMenu(QStringLiteral("&Background"));
-    const auto setBackground = [this](const glm::vec4& color) {
-        m_viewport->scene().background = color;
-        m_viewport->update();
+    const auto setBackground = [this](const QString& hex) {
+        editSettings(m_context, [&hex](AppSettings& s) { s.background = hex.toStdString(); });
     };
     QAction* darkBackground = backgroundMenu->addAction(QStringLiteral("&Dark (default)"));
+    darkBackground->setToolTip(QStringLiteral("Clear colour of the viewport"));
     connect(darkBackground, &QAction::triggered, this,
-            [setBackground]() { setBackground(glm::vec4(0.12f, 0.13f, 0.16f, 1.0f)); });
+            [setBackground]() { setBackground(QString::fromStdString(settingsDefaults().background)); });
     // a neutral mid grey to judge the diffuse colour of a model against
     QAction* greyBackground = backgroundMenu->addAction(QStringLiteral("&Grey"));
-    connect(greyBackground, &QAction::triggered, this,
-            [setBackground]() { setBackground(glm::vec4(0.5f, 0.5f, 0.5f, 1.0f)); });
+    greyBackground->setToolTip(QStringLiteral("Clear colour of the viewport"));
+    connect(greyBackground, &QAction::triggered, this, [setBackground]() { setBackground(QStringLiteral("#808080")); });
     backgroundMenu->addSeparator();
     QAction* customBackground = backgroundMenu->addAction(QStringLiteral("&Custom..."));
+    customBackground->setToolTip(QStringLiteral("Pick a clear colour"));
     connect(customBackground, &QAction::triggered, this, [this, setBackground]() {
-        const glm::vec4& current = m_viewport->scene().background;
-        // the clear colour is a screen colour already (see spaceToGame/sRGB in
-        // th_render), so the dialog's sRGB values map straight across
-        const QColor initial = QColor::fromRgbF(static_cast<double>(current.r), static_cast<double>(current.g),
-                                                static_cast<double>(current.b));
+        const QColor initial(QString::fromStdString(m_context.settings().background));
         const QColor chosen = QColorDialog::getColor(initial, this, QStringLiteral("Background Color"));
         if (chosen.isValid()) {
-            setBackground(glm::vec4(static_cast<float>(chosen.redF()), static_cast<float>(chosen.greenF()),
-                                    static_cast<float>(chosen.blueF()), 1.0f));
+            setBackground(chosen.name(QColor::HexRgb));
         }
     });
 
@@ -754,14 +877,33 @@ void MainWindow::buildMenus()
     connect(quests, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("quests")); });
 
     QMenu* window = menuBar()->addMenu(QStringLiteral("&Window"));
-    QAction* reset = window->addAction(QStringLiteral("&Reset layout"));
+    QMenu* layoutMenu = window->addMenu(QStringLiteral("&Layout"));
+    // no checkmarks: one would go stale the moment a panel is dragged out of
+    // place, and a checkmark that lies is worse than none
+    for (const LayoutPreset preset : layoutPresets()) {
+        QAction* action = layoutMenu->addAction(QString::fromLatin1(presetName(preset)));
+        action->setToolTip(QStringLiteral("Show and raise the panels this occasion needs"));
+        connect(action, &QAction::triggered, this, [this, preset]() { applyLayoutPreset(preset); });
+    }
+    window->addSeparator();
+    QAction* reset = window->addAction(actionIcon("reset_layout"), QStringLiteral("&Reset layout"));
+    reset->setToolTip(QStringLiteral("Put every panel back where the default layout starts it"));
     connect(reset, &QAction::triggered, this, &MainWindow::resetLayout);
     window->addSeparator();
     // dock toggles are appended in buildDocks()
     window->setObjectName(QStringLiteral("menuWindow"));
 
     QMenu* help = menuBar()->addMenu(QStringLiteral("&Help"));
+    QAction* shortcuts = help->addAction(QStringLiteral("&Keyboard shortcuts..."));
+    shortcuts->setShortcut(keysOf(Shortcut::KeyboardShortcuts));
+    shortcuts->setToolTip(QStringLiteral("Every shortcut of the window, the viewport and the browser"));
+    connect(shortcuts, &QAction::triggered, this, [this]() {
+        auto* dialog = new ShortcutsDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->open();
+    });
     QAction* about = help->addAction(QStringLiteral("&About"));
+    about->setToolTip(QStringLiteral("Version of %1").arg(QString::fromLatin1(kProductName)));
     connect(about, &QAction::triggered, this, [this]() {
         QMessageBox::about(this, QStringLiteral("About %1").arg(QString::fromLatin1(kProductName)),
                            QStringLiteral("<b>%1 %2</b><br>Asset studio for Overlord (2007).")
@@ -769,7 +911,7 @@ void MainWindow::buildMenus()
     });
 
     QToolBar* toolbar = addToolBar(QStringLiteral("Main"));
-    toolbar->setObjectName(QStringLiteral("mainToolBar"));
+    toolbar->setObjectName(QString::fromLatin1(kMainToolBarName));
     toolbar->setMovable(false);
     toolbar->addAction(frame);
     toolbar->addAction(grid);
@@ -777,13 +919,27 @@ void MainWindow::buildMenus()
 
 void MainWindow::buildDocks()
 {
-    auto makeDock = [this](const QString& title, const QString& name, QWidget* widget, Qt::DockWidgetArea area) {
-        auto* dock = new QDockWidget(title, this);
-        dock->setObjectName(name);
+    const auto areaOf = [](DockSide side) {
+        switch (side) {
+        case DockSide::Right: return Qt::RightDockWidgetArea;
+        case DockSide::Bottom: return Qt::BottomDockWidgetArea;
+        case DockSide::Left: break;
+        }
+        return Qt::LeftDockWidgetArea;
+    };
+    // titles, objectNames and starting sides come from the one table the
+    // fingerprint of the saved layout is taken from, so a panel added or
+    // dropped here cannot leave that fingerprint behind
+    auto makeDock = [this, areaOf](Dock which, QWidget* widget) {
+        const DockPanel& panel = dockPanel(which);
+        auto* dock = new QDockWidget(QString::fromLatin1(panel.title), this);
+        dock->setObjectName(QString::fromLatin1(panel.objectName));
         dock->setWidget(widget);
-        addDockWidget(area, dock);
+        addDockWidget(areaOf(panel.side), dock);
         if (auto* menu = menuBar()->findChild<QMenu*>(QStringLiteral("menuWindow"))) {
-            menu->addAction(dock->toggleViewAction());
+            QAction* toggle = dock->toggleViewAction();
+            toggle->setToolTip(QStringLiteral("Show or hide the %1 panel").arg(QString::fromLatin1(panel.title)));
+            menu->addAction(toggle);
         }
         return dock;
     };
@@ -797,34 +953,53 @@ void MainWindow::buildDocks()
     m_timeline = new TimelinePanel(m_context);
     m_dialogue = new DialogueBrowser(m_context);
 
-    QDockWidget* content =
-        makeDock(QStringLiteral("Content"), QStringLiteral("dockContent"), m_contentTree, Qt::LeftDockWidgetArea);
-    QDockWidget* assets =
-        makeDock(QStringLiteral("Assets"), QStringLiteral("dockAssets"), m_assetBrowser, Qt::BottomDockWidgetArea);
-    QDockWidget* dialogue =
-        makeDock(QStringLiteral("Dialogue"), QStringLiteral("dockDialogue"), m_dialogue, Qt::BottomDockWidgetArea);
-    QDockWidget* console =
-        makeDock(QStringLiteral("Console"), QStringLiteral("dockConsole"), m_console, Qt::BottomDockWidgetArea);
-    QDockWidget* inspector =
-        makeDock(QStringLiteral("Inspector"), QStringLiteral("dockInspector"), m_inspector, Qt::RightDockWidgetArea);
-    QDockWidget* jobs = makeDock(QStringLiteral("Jobs"), QStringLiteral("dockJobs"), m_jobs, Qt::LeftDockWidgetArea);
-    QDockWidget* timeline =
-        makeDock(QStringLiteral("Timeline"), QStringLiteral("dockTimeline"), m_timeline, Qt::RightDockWidgetArea);
-    QDockWidget* mapDock = makeDock(QStringLiteral("Map"), QStringLiteral("dockMap"), m_map, Qt::RightDockWidgetArea);
-    tabifyDockWidget(assets, dialogue);
-    tabifyDockWidget(assets, console);
-    assets->raise();
+    QDockWidget* content = makeDock(Dock::Content, m_contentTree);
+    QDockWidget* assets = makeDock(Dock::Assets, m_assetBrowser);
+    QDockWidget* dialogue = makeDock(Dock::Dialogue, m_dialogue);
+    QDockWidget* console = makeDock(Dock::Console, m_console);
+    QDockWidget* inspector = makeDock(Dock::Inspector, m_inspector);
+    QDockWidget* jobs = makeDock(Dock::Jobs, m_jobs);
+    QDockWidget* timeline = makeDock(Dock::Timeline, m_timeline);
+    QDockWidget* mapDock = makeDock(Dock::Map, m_map);
+    m_docks = {content, assets, dialogue, console, inspector, jobs, timeline, mapDock};
+
+    // splits before tabify: QMainWindow::splitDockWidget moves its second dock
+    // to the new area through addChildWidget, which pulls that dock out of
+    // whatever tab group it already sits in. Tabifying first (as a past
+    // revision did) let this split pull Timeline back out of the Timeline/Map
+    // group it had just joined, leaving Map alone as a third dock
     splitDockWidget(content, jobs, Qt::Vertical);
     // under the Inspector: both belong to the open model and stay side by side
     splitDockWidget(inspector, timeline, Qt::Vertical);
-    // one document at a time in the centre, so the Map switches share the place
-    // the Timeline holds for a model
-    tabifyDockWidget(timeline, mapDock);
-    timeline->raise();
+
+    // tabify from the same table the presets and the test read, so the two
+    // groups are named once
+    for (const TabGroup& group : tabGroups()) {
+        QDockWidget* base = m_docks.at(static_cast<size_t>(group.docks.front()));
+        for (const Dock which : group.docks.subspan(1)) {
+            tabifyDockWidget(base, m_docks.at(static_cast<size_t>(which)));
+        }
+        base->raise();
+    }
+    // a safety net for the next time this function changes: verify the tabify
+    // above actually landed, instead of trusting the call order to stay right
+    for (const TabGroup& group : tabGroups()) {
+        QDockWidget* base = m_docks.at(static_cast<size_t>(group.docks.front()));
+        const QList<QDockWidget*> tabified = tabifiedDockWidgets(base);
+        for (const Dock which : group.docks.subspan(1)) {
+            QDockWidget* dock = m_docks.at(static_cast<size_t>(which));
+            if (!tabified.contains(dock)) {
+                log::warning("app", "{} did not land in the tab group of {}", dockPanel(which).objectName,
+                             dockPanel(group.docks.front()).objectName);
+            }
+        }
+    }
+    // every height in one call, and never one dock on its own: a debug build of
+    // Qt checks the area number of each dock in resizeDocks against the length
+    // of the list it was handed, so a bottom dock (area 3) sized alone walks
+    // that check off the end and stops the application before it opens
     resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
-    resizeDocks({content, jobs}, {560, 200}, Qt::Vertical);
-    resizeDocks({inspector, timeline}, {480, 280}, Qt::Vertical);
-    resizeDocks({assets}, {260}, Qt::Vertical);
+    resizeDocks({content, jobs, inspector, timeline, assets}, {560, 200, 480, 280, 260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
     connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
@@ -849,7 +1024,20 @@ void MainWindow::restoreLayout()
 {
     QSettings settings;
     restoreGeometry(settings.value(QStringLiteral("mainWindow/geometry")).toByteArray());
-    restoreState(settings.value(QStringLiteral("mainWindow/state")).toByteArray());
+    const QByteArray state = settings.value(QStringLiteral("mainWindow/state")).toByteArray();
+    const QString fingerprint = settings.value(QStringLiteral("mainWindow/layout")).toString();
+    // a blob of another set of panels restores as a window nobody laid out, so
+    // it is dropped rather than applied; the default layout above stands
+    if (!layoutStateUsable(fingerprint.toStdString(), static_cast<size_t>(state.size()))) {
+        if (!state.isEmpty()) {
+            log::info("app", "the saved window layout is of another set of panels: taking the default one");
+        }
+        return;
+    }
+    if (!restoreState(state)) {
+        log::warning("app", "the saved window layout could not be read: taking the default one");
+        restoreState(m_defaultState);
+    }
 }
 
 void MainWindow::saveLayout()
@@ -857,11 +1045,97 @@ void MainWindow::saveLayout()
     QSettings settings;
     settings.setValue(QStringLiteral("mainWindow/geometry"), saveGeometry());
     settings.setValue(QStringLiteral("mainWindow/state"), saveState());
+    settings.setValue(QStringLiteral("mainWindow/layout"), QString::fromStdString(layoutFingerprint()));
+}
+
+void MainWindow::applyLayoutPreset(LayoutPreset preset)
+{
+    // the geometry always comes from the default layout - a preset only
+    // decides which panels show and which tab of a group is raised
+    restoreState(m_defaultState);
+    const std::span<const DockVisibility> decisions = presetDocks(preset);
+    for (size_t i = 0; i < m_docks.size(); ++i) {
+        QDockWidget* dock = m_docks.at(i);
+        const DockVisibility decision = decisions[i];
+        dock->setVisible(decision != DockVisibility::Hidden);
+        if (decision == DockVisibility::Raised) {
+            dock->raise();
+        }
+    }
+    m_status->setText(QStringLiteral("Layout: %1").arg(QString::fromLatin1(presetName(preset))));
 }
 
 void MainWindow::resetLayout()
 {
-    restoreState(m_defaultState);
+    applyLayoutPreset(LayoutPreset::Default);
+}
+
+void MainWindow::applyConsole(const QString& settings)
+{
+    for (const QString& raw : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        if (raw.trimmed().compare(QLatin1String("show"), Qt::CaseInsensitive) == 0) {
+            QDockWidget* dock = m_docks.at(static_cast<size_t>(Dock::Console));
+            dock->setVisible(true);
+            dock->raise();
+            break;
+        }
+    }
+    const Result<ConsoleFilter> filter = parseConsoleFilter(settings.toStdString());
+    if (!filter) {
+        log::error("app", "{}", filter.error().message);
+        return;
+    }
+    m_console->setFilter(*filter);
+}
+
+void MainWindow::applySettingsSwitch(const QString& settings)
+{
+    bool show = false;
+    for (const QString& raw : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        if (raw.trimmed().compare(QLatin1String("show"), Qt::CaseInsensitive) == 0) {
+            show = true;
+            break;
+        }
+    }
+    const Result<SettingsUpdate> update = parseSettingsSwitch(settings.toStdString());
+    if (!update) {
+        log::error("app", "{}", update.error().message);
+        return;
+    }
+    if (!update->empty()) {
+        AppSettings edited = m_context.settings();
+        update->applyTo(edited);
+        // for this session alone: an automation run must leave the store the
+        // way the owner set it
+        m_context.applySettings(edited, false);
+    }
+    if (show) {
+        openSettings();
+    }
+}
+
+void MainWindow::openSettings()
+{
+    auto* dialog = new SettingsDialog(m_context, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->open();
+}
+
+void MainWindow::syncSettings()
+{
+    const AppSettings& settings = m_context.settings();
+    {
+        const QSignalBlocker blocker(m_grid); // the menu shows the value, it does not set it again
+        m_grid->setChecked(settings.gridVisible);
+    }
+    m_viewport->setGridVisible(settings.gridVisible);
+    for (QAction* action : m_msaaGroup->actions()) {
+        action->setChecked(action->data().toInt() == settings.msaaSamples);
+    }
+    m_viewport->renderer().settings().msaaSamples = settings.msaaSamples;
+    m_viewport->setBackground(colorFromHex(settings.background));
+    m_viewport->setFlySpeed(settings.flySpeed);
+    m_viewport->update();
 }
 
 void MainWindow::openProjectSettings()
@@ -875,7 +1149,9 @@ void MainWindow::openProjectSettings()
     dialog.setWindowTitle(QStringLiteral("Project Settings"));
 
     auto* outputDir = new QLineEdit(QString::fromStdWString(edited.outputDir.wstring()));
+    outputDir->setToolTip(QStringLiteral("Folder an export writes into by default"));
     auto* outputBrowse = new QPushButton(QStringLiteral("..."));
+    outputBrowse->setToolTip(QStringLiteral("Pick a folder"));
     connect(outputBrowse, &QPushButton::clicked, &dialog, [&]() {
         const QString dir =
             QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Output folder"), outputDir->text());
@@ -891,9 +1167,11 @@ void MainWindow::openProjectSettings()
     cacheLimit->setRange(64, 8192);
     cacheLimit->setSuffix(QStringLiteral(" MB"));
     cacheLimit->setValue(static_cast<int>(edited.settings.packCacheLimitMb));
+    cacheLimit->setToolTip(QStringLiteral("Resource packs kept decoded in memory before the oldest is evicted"));
 
     auto* useCache = new QCheckBox(QStringLiteral("Cache the catalog on disk"));
     useCache->setChecked(edited.settings.useCatalogCache);
+    useCache->setToolTip(QStringLiteral("Skip re-scanning every pack the next time this project opens"));
 
     auto* form = new QFormLayout;
     form->addRow(QStringLiteral("Output folder"), outputRow);
@@ -901,6 +1179,8 @@ void MainWindow::openProjectSettings()
     form->addRow(QString(), useCache);
 
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setToolTip(QStringLiteral("Save these settings"));
+    box->button(QDialogButtonBox::Cancel)->setToolTip(QStringLiteral("Close without saving"));
     connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 

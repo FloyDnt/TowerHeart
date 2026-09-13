@@ -50,9 +50,13 @@ private:
     /// the ask.
     void takeWantedPlayback();
     void refreshPosition();
-    /// Puts the volume on the player, the slider, the label and the settings
-    /// at once, as the sound document does.
-    void setVolumePercent(int percent);
+    /// Puts the volume on the player, the slider and the label. The value
+    /// itself lives in AppSettings: the slider and the --sound switch write it
+    /// through AppContext::applySettings(), and this follows settingsChanged().
+    void showVolumePercent(int percent);
+    /// Writes the volume into the settings, where it is remembered between
+    /// runs and shared with the other document that plays sound.
+    void storeVolumePercent(int percent);
     /// Buttons and slider follow the transport: nothing is to be clicked
     /// while a seek walks the file.
     void refreshEnabled();

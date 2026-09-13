@@ -10,6 +10,12 @@ add_executable(th_tests
     unit/pack_cache_tests.cpp
     unit/job_system_tests.cpp
     unit/job_registry_tests.cpp
+    unit/key_layout_tests.cpp
+    unit/layout_state_tests.cpp
+    unit/shortcut_table_tests.cpp
+    unit/console_log_tests.cpp
+    unit/app_settings_tests.cpp
+    unit/toast_queue_tests.cpp
     unit/json_tests.cpp
     unit/catalog_cache_tests.cpp
     unit/game_files_tests.cpp
@@ -31,6 +37,7 @@ add_executable(th_tests
     unit/lua_decompile_tests.cpp
     unit/script_mentions_tests.cpp
     unit/xml_format_tests.cpp
+    unit/icons_tests.cpp
     unit/localization_tests.cpp
     unit/text_tests.cpp
     unit/golden_tests.cpp
@@ -57,6 +64,12 @@ add_executable(th_tests
     unit/stb_image_impl.cpp
     # free of Qt on purpose, so they are tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/key_layout.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/layout_state.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/shortcut_table.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/console_log.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/app_settings.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/toast_queue.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/waveform.cpp
@@ -88,6 +101,7 @@ else()
 endif()
 
 target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_compile_definitions(th_tests PRIVATE TH_APP_RESOURCES_DIR="${CMAKE_SOURCE_DIR}/src/app/resources")
 set_target_properties(th_tests PROPERTIES FOLDER "Tests")
 
 include(Catch)

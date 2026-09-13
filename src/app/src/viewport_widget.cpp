@@ -1,6 +1,7 @@
 #include "viewport_widget.hpp"
 
 #include "app_context.hpp"
+#include "key_layout.hpp"
 
 #include <th/core/log.hpp>
 #include <th/map/map.hpp>
@@ -59,6 +60,13 @@ float longestSide(const glm::vec3& min, const glm::vec3& max)
 }
 
 } // namespace
+
+// the settings carry the same two numbers and write them back through
+// setFlySpeed(), so the spellings have to agree
+static_assert(ViewportWidget::kDefaultFlySpeed == kFlySpeedDefault,
+              "the default fly speed of the settings is the speed a fresh map starts at");
+static_assert(kFlySpeedMin == render::kFlySpeedMin && kFlySpeedMax == render::kFlySpeedMax,
+              "the fly speed range of the settings is the range the mouse wheel steps through");
 
 ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWidget(parent), m_context(context)
 {
@@ -191,10 +199,11 @@ void ViewportWidget::uploadContent()
     m_uploadPending = false;
     m_scene.items.clear(); // the GPU objects of the document before go here
     // the map before may have set its environment; a model (or a map whose
-    // preset did not resolve) gets the defaults back
+    // preset did not resolve) gets the default lighting back and the
+    // background the settings ask for
     m_scene.light = render::Light{};
     m_scene.fog = render::Fog{};
-    m_scene.background = render::Scene{}.background;
+    m_scene.background = m_backgroundWanted;
     rebuildOverlays();
     if (m_map) {
         if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {
@@ -271,6 +280,19 @@ void ViewportWidget::setGridVisible(bool on)
 {
     m_gridWanted = on;
     m_scene.showGrid = on && !m_map;
+    update();
+}
+
+void ViewportWidget::setFlySpeed(float unitsPerSecond)
+{
+    // no notches: the wheel's step function is also the clamp of its range
+    m_flySpeed = render::flySpeedStep(unitsPerSecond, 0);
+}
+
+void ViewportWidget::setBackground(const glm::vec4& color)
+{
+    m_backgroundWanted = color;
+    m_scene.background = color;
     update();
 }
 
@@ -414,10 +436,6 @@ bool ViewportWidget::flying() const
 
 bool ViewportWidget::setFlyKey(const QKeyEvent& event, bool down)
 {
-    // a non-Latin layout hands Qt the letter the key types, not the one
-    // printed on the cap, so W reads as some other codepoint; the native
-    // virtual key is the cap itself (Latin letters on Windows), which is what
-    // a movement key means
     const auto flagOf = [this](int key) -> bool* {
         switch (key) {
         case Qt::Key_W: return &m_flyInput.forward;
@@ -434,7 +452,10 @@ bool ViewportWidget::setFlyKey(const QKeyEvent& event, bool down)
     };
     bool* flag = flagOf(event.key());
     if (flag == nullptr) {
-        flag = flagOf(static_cast<int>(event.nativeVirtualKey()));
+        // a non-Latin layout hands Qt the letter the key types, not the one
+        // printed on the cap, so W reads as some other codepoint; the cap of
+        // the native virtual key is what a movement key means
+        flag = flagOf(latinKeyForVirtualKey(event.nativeVirtualKey()));
     }
     if (flag == nullptr) {
         return false;

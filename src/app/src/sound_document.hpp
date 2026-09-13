@@ -52,10 +52,13 @@ private:
     void takeWantedPlayback();
     void refreshPosition();
     void refreshRange();
-    /// Puts the volume on the player, the slider, the label and the settings
-    /// at once. Everything that changes the volume goes through here, so a
-    /// value the slider already sits on still reaches the player.
-    void setVolumePercent(int percent);
+    /// Puts the volume on the player, the slider and the label. The value
+    /// itself lives in AppSettings: the slider and the --sound switch write it
+    /// through AppContext::applySettings(), and this follows settingsChanged().
+    void showVolumePercent(int percent);
+    /// Writes the volume into the settings, where it is remembered between
+    /// runs and shared with the other document that plays sound.
+    void storeVolumePercent(int percent);
     /// Position line under the waveform: where the clip is, out of how long.
     void showTime(u64 frame);
 

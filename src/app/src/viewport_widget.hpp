@@ -104,6 +104,18 @@ public:
     void setGridVisible(bool on);
     [[nodiscard]] bool gridVisible() const { return m_gridWanted; }
 
+    /// Base fly speed in world units per second, held to the range the mouse
+    /// wheel steps through. The settings dialog and the wheel set the same
+    /// number.
+    void setFlySpeed(float unitsPerSecond);
+    [[nodiscard]] float flySpeed() const { return m_flySpeed; }
+
+    /// Clear colour of the viewport. Remembered like the grid switch, because
+    /// opening a document puts the scene's lighting back to its defaults; a
+    /// map with an environment preset still lights and colours itself.
+    void setBackground(const glm::vec4& color);
+    [[nodiscard]] const glm::vec4& background() const { return m_backgroundWanted; }
+
     void frameScene();
     /// Points the camera at one of the axis presets, framing the same box
     /// frameScene() would.
@@ -235,6 +247,7 @@ private:
     SkeletonOverlay m_skeletonOverlay = SkeletonOverlay::Off;
     bool m_boundsOverlay = false;
     bool m_gridWanted = true;
+    glm::vec4 m_backgroundWanted{render::Scene{}.background};
     /// Place of the skeleton batch in Scene::lines, -1 while there is none;
     /// a playback frame rewrites that one entry.
     int m_skeletonLine = -1;

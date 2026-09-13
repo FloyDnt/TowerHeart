@@ -1,6 +1,7 @@
 #include "video_document.hpp"
 
 #include "app_context.hpp"
+#include "icons.hpp"
 #include "video_player.hpp"
 #include "video_view.hpp"
 
@@ -10,7 +11,6 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
-#include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QToolButton>
@@ -70,12 +70,18 @@ VideoDocument::VideoDocument(AppContext& context, QWidget* parent) : QWidget(par
 
     m_play = new QToolButton;
     m_play->setText(QStringLiteral("Play"));
+    m_play->setIcon(actionIcon("play"));
+    m_play->setIconSize(smallIconSize(*this));
     m_play->setToolTip(QStringLiteral("Play, or hold the picture"));
     m_stop = new QToolButton;
     m_stop->setText(QStringLiteral("Stop"));
+    m_stop->setIcon(actionIcon("stop"));
+    m_stop->setIconSize(smallIconSize(*this));
     m_stop->setToolTip(QStringLiteral("Stop and rewind"));
     m_step = new QToolButton;
     m_step->setText(QStringLiteral("Step"));
+    m_step->setIcon(actionIcon("step"));
+    m_step->setIconSize(smallIconSize(*this));
     m_step->setToolTip(QStringLiteral("One picture forward, the sound with it"));
 
     m_position = new QSlider(Qt::Horizontal);
@@ -94,7 +100,7 @@ VideoDocument::VideoDocument(AppContext& context, QWidget* parent) : QWidget(par
     m_volumeValue->setObjectName(QStringLiteral("hint"));
     m_volumeValue->setMinimumWidth(36);
 
-    setVolumePercent(QSettings().value(QStringLiteral("sound/volume"), kDefaultVolume).toInt());
+    showVolumePercent(m_context.settings().soundVolume);
 
     auto* buttons = new QHBoxLayout;
     buttons->setContentsMargins(6, 0, 6, 4);
@@ -145,7 +151,9 @@ VideoDocument::VideoDocument(AppContext& context, QWidget* parent) : QWidget(par
     });
     connect(m_stop, &QToolButton::clicked, m_player, &VideoPlayer::stop);
     connect(m_step, &QToolButton::clicked, m_player, &VideoPlayer::stepFrame);
-    connect(m_volume, &QSlider::valueChanged, this, [this](int value) { setVolumePercent(value); });
+    connect(m_volume, &QSlider::valueChanged, this, [this](int value) { storeVolumePercent(value); });
+    connect(&m_context, &AppContext::settingsChanged, this,
+            [this]() { showVolumePercent(m_context.settings().soundVolume); });
     connect(m_position, &QSlider::valueChanged, this, [this](int value) {
         if (m_syncing) {
             return;
@@ -168,6 +176,7 @@ VideoDocument::VideoDocument(AppContext& context, QWidget* parent) : QWidget(par
     connect(m_player, &VideoPlayer::positionChanged, this, &VideoDocument::refreshPosition);
     connect(m_player, &VideoPlayer::playingChanged, this, [this](bool playing) {
         m_play->setText(playing ? QStringLiteral("Pause") : QStringLiteral("Play"));
+        m_play->setIcon(playing ? actionIcon("pause") : actionIcon("play"));
         refreshEnabled();
     });
     connect(m_player, &VideoPlayer::busyChanged, this, [this](bool busy) {
@@ -239,7 +248,7 @@ void VideoDocument::applyPlayback(const QString& settings)
                 log::warning("app", "volume is not a number: {}", value.toStdString());
                 continue;
             }
-            setVolumePercent(percent); // clamped there, and stored as the slider stores it
+            storeVolumePercent(percent); // clamped and stored the way the slider stores it
         } else if (key == QLatin1String("seek")) {
             bool number = false;
             const double seconds = value.toDouble(&number);
@@ -285,14 +294,21 @@ void VideoDocument::takeWantedPlayback()
     }
 }
 
-void VideoDocument::setVolumePercent(int percent)
+void VideoDocument::showVolumePercent(int percent)
 {
     m_player->setVolume(percent);
     const int applied = m_player->volume(); // clamped into 0..100 by the player
     const QSignalBlocker blocker(m_volume);
     m_volume->setValue(applied);
     m_volumeValue->setText(QStringLiteral("%1%").arg(applied));
-    QSettings().setValue(QStringLiteral("sound/volume"), applied);
+}
+
+void VideoDocument::storeVolumePercent(int percent)
+{
+    AppSettings settings = m_context.settings();
+    settings.soundVolume = percent;
+    // one volume for both documents, and it is remembered between runs
+    m_context.applySettings(settings, true);
 }
 
 void VideoDocument::refreshPosition()

@@ -1,0 +1,172 @@
+#include "toast_queue.hpp"
+
+#include <th/export/export_preset.hpp>
+
+#include <algorithm>
+#include <cctype>
+
+namespace th::app {
+
+namespace {
+
+std::string toLower(std::string_view text)
+{
+    std::string result(text);
+    std::transform(result.begin(), result.end(), result.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return result;
+}
+
+std::string trimmed(std::string_view text)
+{
+    std::size_t begin = 0;
+    std::size_t end = text.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(text[begin]))) {
+        ++begin;
+    }
+    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1]))) {
+        --end;
+    }
+    return std::string(text.substr(begin, end - begin));
+}
+
+std::optional<exporter::ExportLayout> parseLayoutName(std::string_view text)
+{
+    const std::string lower = toLower(trimmed(text));
+    if (lower == "mirror") {
+        return exporter::ExportLayout::Mirror;
+    }
+    if (lower == "flat") {
+        return exporter::ExportLayout::Flat;
+    }
+    return std::nullopt;
+}
+
+/// The preset spelled the way the exporter spells it, whatever case the
+/// caller used; nullopt when no preset goes by that name.
+std::optional<std::string> canonicalPreset(std::string_view name)
+{
+    const std::string lower = toLower(trimmed(name));
+    for (const std::string& known : exporter::exportPresetNames()) {
+        if (toLower(known) == lower) {
+            return known;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::uint64_t ToastQueue::push(Toast toast, ToastTime now)
+{
+    if (!m_toasts.empty()) {
+        Toast& last = m_toasts.back();
+        if (last.kind == toast.kind && last.title == toast.title && last.text == toast.text) {
+            ++last.count;
+            if (last.kind == ToastKind::Info) {
+                last.expiresAt = now + kInfoLifetime;
+            }
+            return last.id;
+        }
+    }
+    toast.id = m_nextId++;
+    toast.count = 1;
+    toast.expiresAt = toast.kind == ToastKind::Info ? now + kInfoLifetime : ToastTime{};
+    m_toasts.push_back(std::move(toast));
+    return m_toasts.back().id;
+}
+
+std::vector<Toast> ToastQueue::visible() const
+{
+    const std::size_t count = std::min(kMaxVisible, m_toasts.size());
+    return std::vector<Toast>(m_toasts.begin(), m_toasts.begin() + static_cast<std::ptrdiff_t>(count));
+}
+
+void ToastQueue::tick(ToastTime now)
+{
+    std::erase_if(m_toasts, [this, now](const Toast& toast) {
+        if (toast.kind != ToastKind::Info) {
+            return false;
+        }
+        const bool held =
+            std::any_of(m_held.begin(), m_held.end(), [&toast](const Held& held) { return held.id == toast.id; });
+        return !held && now >= toast.expiresAt;
+    });
+}
+
+void ToastQueue::hold(std::uint64_t id, bool on, ToastTime now)
+{
+    const auto held = std::find_if(m_held.begin(), m_held.end(), [id](const Held& held) { return held.id == id; });
+    if (on) {
+        if (held == m_held.end()) {
+            m_held.push_back(Held{id, now});
+        }
+        return;
+    }
+    if (held == m_held.end()) {
+        return;
+    }
+    const ToastTime since = held->since;
+    m_held.erase(held);
+    const auto toast = std::find_if(m_toasts.begin(), m_toasts.end(), [id](const Toast& t) { return t.id == id; });
+    if (toast != m_toasts.end()) {
+        toast->expiresAt += (now - since);
+    }
+}
+
+void ToastQueue::dismiss(std::uint64_t id)
+{
+    std::erase_if(m_toasts, [id](const Toast& t) { return t.id == id; });
+    std::erase_if(m_held, [id](const Held& held) { return held.id == id; });
+}
+
+Result<ExportSwitch> parseExportSwitch(std::string_view text)
+{
+    ExportSwitch update;
+    bool sawFolder = false;
+    const std::string body(text);
+    std::size_t pos = 0;
+    while (pos <= body.size()) {
+        const std::size_t comma = body.find(',', pos);
+        const std::string token = body.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        pos = comma == std::string::npos ? body.size() + 1 : comma + 1;
+
+        if (trimmed(token).empty()) {
+            continue;
+        }
+        const std::size_t equals = token.find('=');
+        if (equals == std::string::npos) {
+            return Error("unknown export switch key: " + trimmed(token));
+        }
+        const std::string key = toLower(trimmed(token.substr(0, equals)));
+        const std::string value = trimmed(token.substr(equals + 1));
+
+        if (key == "folder") {
+            if (value.empty()) {
+                return Error("folder is empty");
+            }
+            update.folder = value;
+            sawFolder = true;
+        } else if (key == "preset") {
+            const std::optional<std::string> preset = canonicalPreset(value);
+            if (!preset) {
+                return Error("unknown export preset: " + value);
+            }
+            update.preset = *preset;
+        } else if (key == "layout") {
+            const std::optional<exporter::ExportLayout> layout = parseLayoutName(value);
+            if (!layout) {
+                return Error("layout is neither mirror nor flat: " + value);
+            }
+            update.layout = *layout;
+        } else {
+            return Error("unknown export switch key: " + key);
+        }
+    }
+    if (!sawFolder) {
+        return Error("--export needs folder=<path>");
+    }
+    return update;
+}
+
+} // namespace th::app
