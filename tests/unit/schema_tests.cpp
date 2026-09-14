@@ -154,12 +154,18 @@ TEST_CASE("every class of the schema is well formed", "[lab]")
 
 TEST_CASE("a family of class flags stands for every class that shares its layout", "[lab]")
 {
-    // materials are (x,6,65,0): the shader class is the first byte
-    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    // materials are (x,6,65,0): the shader class is the first byte, and the
+    // fourteen classes with a table of their own beat the family; the one
+    // record of class 55 falls back to it
+    const lab::ClassSchema* metal = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    REQUIRE(metal != nullptr);
+    CHECK(metal->name == "materialMetal");
+    REQUIRE(lab::classSchema(std::array<u8, 4>{8, 6, 65, 0}) != nullptr);
+    CHECK(lab::classSchema(std::array<u8, 4>{8, 6, 65, 0})->name == "materialDefaultVL");
+    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{55, 6, 65, 0});
     REQUIRE(material != nullptr);
     CHECK(material->name == "material");
-    CHECK(lab::classSchema(std::array<u8, 4>{8, 6, 65, 0}) == material);
-    CHECK(lab::classSchema(std::array<u8, 4>{55, 6, 65, 0}) == material);
+    CHECK(lab::classSchema("material") == material);
 
     // an exact class beats the family that covers its bytes
     const lab::ClassSchema* quest = lab::classSchema(std::array<u8, 4>{92, 0, 70, 0});
@@ -286,27 +292,36 @@ TEST_CASE("the bare preset beside the Blue Cave map opens with the names of the 
     CHECK(named == 19);
 }
 
-TEST_CASE("the material family covers the fifteen shader classes of the installation", "[lab][game]")
+TEST_CASE("every shader class of the installation resolves to a material table", "[lab][game]")
 {
     const project::Catalog* catalog = gameCatalog();
     if (!catalog) {
         SKIP("TH_GAME_ROOT is not set");
     }
-    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
-    REQUIRE(material != nullptr);
 
-    std::set<std::array<u8, 4>> classes;
+    std::map<std::array<u8, 4>, std::string_view> classes;
     size_t records = 0;
     for (const project::AssetEntry& asset : catalog->assets()) {
         if (asset.chunk.empty() || asset.kind != AssetKind::Material) {
             continue;
         }
-        CHECK(lab::classSchema(asset.flag) == material);
-        classes.insert(asset.flag);
+        const lab::ClassSchema* schema = lab::classSchema(asset.flag);
+        REQUIRE(schema != nullptr);
+        CHECK(schema->flag.matches(asset.flag));
+        CHECK(schema->name.rfind("material", 0) == 0);
+        classes[asset.flag] = schema->name;
         ++records;
     }
     CHECK(classes.size() == 15);
     CHECK(records == 2969);
+    // fourteen tables of their own, the family for the one record of class 55
+    size_t exact = 0;
+    for (const auto& [flag, name] : classes) {
+        exact += name != "material" ? 1 : 0;
+    }
+    CHECK(exact == 14);
+    CHECK(classes[std::array<u8, 4>{55, 6, 65, 0}] == "material");
+    CHECK(classes[std::array<u8, 4>{36, 6, 65, 0}] == "materialMetal");
 }
 
 TEST_CASE("every field the schema names is there in the files of the game", "[lab][game]")
@@ -400,20 +415,20 @@ TEST_CASE("the fields the schema leaves unnamed are the backlog of their class",
     CHECK(model->records == 7741);
     CHECK(unnamedOf(*model, lab::classSchema(modelClass), share).empty());
 
-    // the material leaves the byte of field 40 and the numbers unnamed, over
-    // all fifteen shader classes
-    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    // the materials, each class against its own table: what is left unnamed
+    // is the zero of field 48 on Overlord and the five odd fields of the one
+    // record of class 55
     std::set<u32> materialUnnamed;
     size_t materials = 0;
     for (const std::array<u8, 4>& flag : lab::classesOfKind(*catalog, AssetKind::Material)) {
         Result<lab::ClassStats> stats = surveyOf(*catalog, flag, {});
         REQUIRE(stats);
         materials += stats->records;
-        const std::set<u32> unnamed = unnamedOf(*stats, material, share);
+        const std::set<u32> unnamed = unnamedOf(*stats, lab::classSchema(flag), share);
         materialUnnamed.insert(unnamed.begin(), unnamed.end());
     }
     CHECK(materials == 2969);
-    CHECK(materialUnnamed == std::set<u32>{31, 40, 41, 45, 46, 47, 48, 51, 52, 53, 54, 59, 62, 63});
+    CHECK(materialUnnamed == std::set<u32>{48, 50, 51, 59, 62, 63});
 
     // the entities of a map: the nested records that belong to one class of
     // entity and nothing else

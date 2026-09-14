@@ -14,13 +14,19 @@ uniform int uInstancePick;
 // whole of its quad and hides what stands behind the hole
 uniform sampler2D uDiffuse;
 uniform int uAlphaTest;
+// the alpha of Metal, Relief and Overlord is the red channel of the mask
+uniform sampler2D uMask;
+uniform int uAlphaFromMask;
 
 out vec4 fragColor;
 
 void main()
 {
-    if (uAlphaTest != 0 && texture(uDiffuse, vUv).a < 0.5) {
-        discard;
+    if (uAlphaTest != 0) {
+        float alpha = uAlphaFromMask != 0 ? texture(uMask, vUv).r : texture(uDiffuse, vUv).a;
+        if (alpha < 0.5) {
+            discard;
+        }
     }
     uint id = uInstancePick != 0 ? vInstanceId : uPickId;
     fragColor = vec4(float(id & 0xFFu), float((id >> 8) & 0xFFu), float((id >> 16) & 0xFFu),

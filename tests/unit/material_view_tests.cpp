@@ -19,6 +19,7 @@
 #include <vector>
 
 using namespace th;
+using app::materialNumberLabel;
 using app::MaterialRow;
 using app::MaterialRowKind;
 using app::materialRows;
@@ -73,22 +74,24 @@ TEST_CASE("the section names the slots of a class 36 material", "[material]")
     // two properties, four numbers and five slots, in that order
     REQUIRE(rows.size() == 11);
     CHECK(rows[0].key == "Shader class");
-    CHECK(rows[0].value == "36");
-    CHECK(rows[1].key == "Flags");
-    CHECK(rows[1].value == "0x7f");
+    CHECK(rows[0].value == "36 Metal");
+    CHECK(rows[1].key == "Blend mode");
+    CHECK(rows[1].value == "0x7f alpha test");
     CHECK(rows[2].kind == MaterialRowKind::Scalar);
     CHECK(rows[5].kind == MaterialRowKind::Scalar);
     CHECK(rows[6].kind == MaterialRowKind::Texture);
 
-    CHECK(rowOf(rows, "45")->value == "1");
-    CHECK(rowOf(rows, "46")->value == "-1");
-    CHECK(rowOf(rows, "47")->value == "10");
-    CHECK(rowOf(rows, "52")->value == "2");
+    // the numbers carry the names the schema of the class gives them
+    REQUIRE(rowOf(rows, "45 fresnel min") != nullptr);
+    CHECK(rowOf(rows, "45 fresnel min")->value == "1");
+    CHECK(rowOf(rows, "46 specular strength")->value == "-1");
+    CHECK(rowOf(rows, "47 specular power")->value == "10");
+    CHECK(rowOf(rows, "52 fresnel max")->value == "2");
 
     // every slot of this class has an established meaning, and the row carries
     // the index the inspector opens the picture by
-    const std::vector<std::string> keys{"30 diffuse", "42 normal map", "43 reflection map", "44 specular mask",
-                                        "49 specular colour"};
+    const std::vector<std::string> keys{"30 diffuse map", "42 normal map", "43 reflection map", "44 mask",
+                                        "49 specular color map"};
     for (size_t i = 0; i < keys.size(); ++i) {
         const MaterialRow* row = rowOf(rows, keys[i]);
         REQUIRE(row != nullptr);
@@ -96,7 +99,7 @@ TEST_CASE("the section names the slots of a class 36 material", "[material]")
         CHECK(row->slot == static_cast<int>(i));
         CHECK(row->note.empty());
     }
-    CHECK(rowOf(rows, "30 diffuse")->value == "Colour.dds");
+    CHECK(rowOf(rows, "30 diffuse map")->value == "Colour.dds");
     CHECK(rowOf(rows, "43 reflection map")->value == "Ref.DDS");
 }
 
@@ -111,13 +114,14 @@ TEST_CASE("the labels follow the shader class, not the field id alone", "[materi
     material.scalars = {{42, 0.5f}};
 
     const std::vector<MaterialRow> rows = materialRows(material);
-    CHECK(rowOf(rows, "42") != nullptr); // the number keeps the bare id
-    CHECK(rowOf(rows, "42")->kind == MaterialRowKind::Scalar);
-    CHECK(rowOf(rows, "42")->value == "0.5");
+    CHECK(rowOf(rows, "Shader class")->value == "42 Wind Per Pixel Lighting");
+    REQUIRE(rowOf(rows, "42 wind frequency") != nullptr); // a number on this class
+    CHECK(rowOf(rows, "42 wind frequency")->kind == MaterialRowKind::Scalar);
+    CHECK(rowOf(rows, "42 wind frequency")->value == "0.5");
     CHECK(rowOf(rows, "42 normal map") == nullptr);
     REQUIRE(rowOf(rows, "50 normal map") != nullptr);
     CHECK(rowOf(rows, "50 normal map")->value == "Normal.dds");
-    // a slot whose meaning is not established says its id and nothing more
+    // a slot where the class keeps a number says its id and nothing more
     REQUIRE(rowOf(rows, "51") != nullptr);
     CHECK(rowOf(rows, "51")->kind == MaterialRowKind::Texture);
 
@@ -125,9 +129,13 @@ TEST_CASE("the labels follow the shader class, not the field id alone", "[materi
     CHECK(materialSlotLabel(42, 42).empty());
     CHECK(materialSlotLabel(50, 42) == "normal map");
     CHECK(materialSlotLabel(50, 36).empty());
-    CHECK(materialSlotLabel(30, 8) == "diffuse");
-    CHECK(materialSlotLabel(30, 55) == "diffuse");
+    CHECK(materialSlotLabel(30, 8) == "diffuse map");
+    CHECK(materialSlotLabel(30, 55) == "diffuse map"); // the family names the colour map of the odd class
     CHECK(materialSlotLabel(31, 36).empty());
+    CHECK(materialNumberLabel(47, 36) == "specular power");
+    CHECK(materialNumberLabel(47, 8).empty());
+    CHECK(materialNumberLabel(42, 22) == "fill color red");
+    CHECK(materialNumberLabel(41, 8) == "blend value");
 }
 
 TEST_CASE("a material without a diffuse map and a slot no pack holds", "[material]")
@@ -140,23 +148,25 @@ TEST_CASE("a material without a diffuse map and a slot no pack holds", "[materia
     material.scalars = {{44, 8.0f}};
 
     const std::vector<MaterialRow> rows = materialRows(material);
-    CHECK(rows[1].key == "Flags");
+    CHECK(rows[0].value == "22 Fill");
+    CHECK(rows[1].key == "Blend mode");
     CHECK(rows[1].value == "-");
-    CHECK(rowOf(rows, "30 diffuse") == nullptr);
-    REQUIRE(rowOf(rows, "43 reflection map") != nullptr);
-    CHECK(rowOf(rows, "43 reflection map")->note == "missing");
-    CHECK(rowOf(rows, "43 reflection map")->slot == 0);
-    // field 44 is a number on this class, so it is not a slot row
-    REQUIRE(rowOf(rows, "44") != nullptr);
-    CHECK(rowOf(rows, "44")->kind == MaterialRowKind::Scalar);
-    CHECK(rowOf(rows, "44")->value == "8");
+    CHECK(rowOf(rows, "30 diffuse map") == nullptr);
+    // Fill keeps its green in field 43, so a slot there carries the bare id
+    REQUIRE(rowOf(rows, "43") != nullptr);
+    CHECK(rowOf(rows, "43")->note == "missing");
+    CHECK(rowOf(rows, "43")->slot == 0);
+    // field 44 is a number on this class, the blue of the fill
+    REQUIRE(rowOf(rows, "44 fill color blue") != nullptr);
+    CHECK(rowOf(rows, "44 fill color blue")->kind == MaterialRowKind::Scalar);
+    CHECK(rowOf(rows, "44 fill color blue")->value == "8");
 
     // a slot that carries only a name falls back to it, one without a name to
     // its chunk
     geometry::Material odd;
     odd.shaderClass = 38;
     odd.textures = {slotOf(49, "", "CC_cr_Sewer_drain_norm.dds", false)};
-    CHECK(rowOf(materialRows(odd), "49 specular colour")->value == "CC_cr_Sewer_drain_norm.dds");
+    CHECK(rowOf(materialRows(odd), "49 specular color map")->value == "CC_cr_Sewer_drain_norm.dds");
 }
 
 TEST_CASE("a thumbnail is the top level scaled down", "[material]")
@@ -233,14 +243,14 @@ TEST_CASE("the material of a beetle part reaches the section", "[material][game]
 
     const std::vector<MaterialRow> rows = materialRows(*material);
     REQUIRE(rows.size() == 11);
-    CHECK(rows[0].value == "36");
+    CHECK(rows[0].value == "36 Metal");
     CHECK(rows[1].value == "-");
 
-    CHECK(rowOf(rows, "45")->value == "1");
-    CHECK(rowOf(rows, "46")->value == "-1");
-    CHECK(rowOf(rows, "47")->value == "10");
-    CHECK(rowOf(rows, "52")->value == "2");
-    CHECK(rowOf(rows, "50") == nullptr); // class 36 leaves field 50 out here
+    CHECK(rowOf(rows, "45 fresnel min")->value == "1");
+    CHECK(rowOf(rows, "46 specular strength")->value == "-1");
+    CHECK(rowOf(rows, "47 specular power")->value == "10");
+    CHECK(rowOf(rows, "52 fresnel max")->value == "2");
+    CHECK(rowOf(rows, "50 fade start") == nullptr); // this record leaves the fade pair out
 
     struct Slot
     {
@@ -249,11 +259,11 @@ TEST_CASE("the material of a beetle part reaches the section", "[material][game]
         const char* chunk;
     };
     const std::vector<Slot> slots{
-        {"30 diffuse", "Green_Beetle_Color copy.DDS", "[FIRE_BEETLE]TX\\9"},
+        {"30 diffuse map", "Green_Beetle_Color copy.DDS", "[FIRE_BEETLE]TX\\9"},
         {"42 normal map", "Blue_Beetle_NMAP.dds", "[FIRE_BEETLE]TX\\6"},
         {"43 reflection map", "refmap_brown.DDS", "[REFLECTIONMAPS]TX\\9"},
-        {"44 specular mask", "Fire_Beetle_Specular_Mask_Map.dds", "[FIRE_BEETLE]TX\\3"},
-        {"49 specular colour", "Green_Beetle_Specular_Color.dds", "[FIRE_BEETLE]TX\\10"},
+        {"44 mask", "Fire_Beetle_Specular_Mask_Map.dds", "[FIRE_BEETLE]TX\\3"},
+        {"49 specular color map", "Green_Beetle_Specular_Color.dds", "[FIRE_BEETLE]TX\\10"},
     };
     for (const Slot& wanted : slots) {
         INFO(wanted.key);

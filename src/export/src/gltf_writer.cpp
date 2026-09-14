@@ -977,13 +977,15 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
         return value;
     };
     json::Value materials = json::Value::array();
+    bool specularUsed = false;
     for (const GltfMaterial& material : scene.materials) {
         json::Value pbr = json::Value::object();
         if (known(material.baseColorTexture)) {
             pbr.set("baseColorTexture", reference(material.baseColorTexture));
         }
-        // the shading numbers of the records mean nothing established, so the
-        // document asks for a plain diffuse surface: no metal, no gloss
+        // the highlight of the game is a Phong exponent and a multiplier,
+        // which no roughness stands for honestly, so the document asks for a
+        // plain diffuse surface and carries the numbers as extras
         pbr.set("metallicFactor", 0);
         pbr.set("roughnessFactor", 1);
         json::Value entry = json::Value::object();
@@ -999,6 +1001,17 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
             entry.set("alphaCutoff", material.alphaCutoff);
         }
         entry.set("doubleSided", material.doubleSided);
+        if (known(material.specularColorTexture)) {
+            json::Value specular = json::Value::object();
+            specular.set("specularColorTexture", reference(material.specularColorTexture));
+            json::Value extensions = json::Value::object();
+            extensions.set("KHR_materials_specular", std::move(specular));
+            entry.set("extensions", std::move(extensions));
+            specularUsed = true;
+        }
+        if (material.extras.isObject() && material.extras.size() > 0) {
+            entry.set("extras", material.extras);
+        }
         materials.push(std::move(entry));
     }
 
@@ -1009,6 +1022,9 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
 
     json::Value document = json::Value::object();
     document.set("asset", std::move(asset));
+    if (specularUsed) {
+        document.set("extensionsUsed", json::Value(json::Value::Array{json::Value("KHR_materials_specular")}));
+    }
     document.set("scene", 0);
     json::Value sceneEntry = json::Value::object();
     sceneEntry.set("name", scene.name);

@@ -4,16 +4,67 @@
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 #include <th/geometry/loader.hpp>
+#include <th/geometry/material_class.hpp>
 #include <th/image/image.hpp>
+#include <th/render/gpu_resources.hpp>
 #include <th/render/scene.hpp>
 
 #include <glm/glm.hpp>
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace th::render {
+
+/// The maps and numbers of a material beyond its colour map, read off the
+/// record through its shader class (geometry::materialClass): how it blends,
+/// which of its pictures are the normal map, the mask and the colour of the
+/// highlight, and the highlight itself.
+struct MaterialLook
+{
+    geometry::BlendMode blendMode = geometry::BlendMode::Opaque;
+    float blendValue = 1.0f; // field 41, the alpha multiplier
+    /// The alpha the shader tests is the red of the mask (Metal, Relief, Overlord).
+    bool alphaFromMask = false;
+    /// The part is drawn alpha tested: the blend byte says so, or the alpha
+    /// of its colour map is a coverage mask (image::isCutoutAlpha) on a class
+    /// whose alpha is that of the colour map. The second half keeps the 25
+    /// materials whose byte says opaque over a cut out map, the bush of the
+    /// halfling set among them, cut out the way their map asks.
+    bool cutout = false;
+    float specularPower = 0.0f; // zero when the class has no highlight or the record states none
+    float specularStrength = 0.0f;
+    std::string normalMapChunk;
+    std::shared_ptr<const image::Image> normalMap;
+    std::string specularMapChunk;
+    std::shared_ptr<const image::Image> specularMap;
+    std::string maskChunk;
+    std::shared_ptr<const image::Image> mask;
+};
+
+/// Reads the look of a material record: the blend byte and the highlight off
+/// the record, the pictures of its class roles out of the packs, the cutout
+/// off the byte and the colour map handed in. A slot no reachable pack holds,
+/// or a cube map where a plane picture is wanted, leaves its picture null.
+[[nodiscard]] MaterialLook materialLookOf(const geometry::Material& material, const container::Pack& pack,
+                                          const geometry::PackSource* source, const image::Image* diffuse);
+
+/// Uploads the pictures of parts once per chunk and fills the material of a
+/// draw item from them; one per scene upload, so parts naming one picture
+/// share one texture.
+class MaterialUploader
+{
+public:
+    void apply(DrawMaterial& material, const std::string& diffuseChunk,
+               const std::shared_ptr<const image::Image>& diffuse, const MaterialLook& look);
+
+private:
+    std::shared_ptr<GpuTexture> textureOf(const std::string& chunk, const image::Image& image, bool srgb);
+
+    std::unordered_map<std::string, std::shared_ptr<GpuTexture>> m_textures;
+};
 
 /// One mesh slot of a model record, read and made ready to draw. A slot whose
 /// mesh no reachable pack holds keeps its place in the list with an empty
@@ -28,6 +79,8 @@ struct ModelPart
     std::shared_ptr<const geometry::Mesh> mesh;
     /// Null leaves the part on the neutral grey the renderer keeps.
     std::shared_ptr<const image::Image> diffuse;
+    /// The rest of the material: its blend mode, highlight and other maps.
+    MaterialLook look;
     /// Rest pose palette; empty on a part the skeleton does not deform.
     std::vector<glm::mat4> skinMatrices;
     /// Draw transform of a part without a palette: the rotation out of the

@@ -3,6 +3,7 @@
 #include <th/render/gpu_resources.hpp>
 #include <th/render/model_scene.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -42,73 +43,146 @@ struct DiffuseMap
     std::shared_ptr<const image::Image> image;
 };
 
-/// Diffuse map of a material, or nothing when the material, the slot or the
-/// picture is missing: the renderer then draws the neutral grey it keeps,
-/// which is a better part than none.
-[[nodiscard]] DiffuseMap loadDiffuse(const geometry::GeometryLoader& loader, const container::Pack& pack,
-                                     const geometry::PackSource* source, const std::string& materialChunk)
+/// Everything a material record gives the renderer, read once per record.
+struct MaterialMaps
 {
+    DiffuseMap diffuse;
+    MaterialLook look;
+};
+
+/// The plane picture a slot names, out of its own pack or another one, or
+/// null when the slot is empty, unresolved, unreadable or a cube map.
+[[nodiscard]] std::shared_ptr<const image::Image>
+loadPicture(const container::Pack& pack, const geometry::PackSource* source, const geometry::TextureSlot& slot)
+{
+    if (!slot.resolved || slot.chunk.empty()) {
+        return nullptr;
+    }
+    const container::Pack* home = pack.findRecord(slot.chunk) != nullptr ? &pack : nullptr;
+    if (home == nullptr && source != nullptr) {
+        home = source->packFor(slot.chunk);
+    }
+    if (home == nullptr) {
+        return nullptr;
+    }
+    Result<image::Image> picture = image::TextureLoader(*home).load(slot.chunk);
+    if (!picture || picture->cubeMap) {
+        return nullptr;
+    }
+    return std::make_shared<const image::Image>(std::move(*picture));
+}
+
+/// The maps of a material, or nothing when the material is missing: the
+/// renderer then draws the neutral grey it keeps, which is a better part than
+/// none.
+[[nodiscard]] MaterialMaps loadMaterialMaps(const geometry::GeometryLoader& loader, const container::Pack& pack,
+                                            const geometry::PackSource* source, const std::string& materialChunk)
+{
+    MaterialMaps maps;
     if (materialChunk.empty()) {
-        return {};
+        return maps;
     }
     const Result<std::shared_ptr<const geometry::Material>> material = loader.material(materialChunk);
     if (!material) {
-        return {};
+        return maps;
     }
-    const geometry::TextureSlot* diffuse = (*material)->diffuse();
-    if (diffuse == nullptr || !diffuse->resolved || diffuse->chunk.empty()) {
-        return {};
+    if (const geometry::TextureSlot* diffuse = (*material)->diffuse(); diffuse != nullptr) {
+        maps.diffuse.image = loadPicture(pack, source, *diffuse);
+        if (maps.diffuse.image) {
+            maps.diffuse.chunk = diffuse->chunk;
+        }
     }
-    const container::Pack* home = pack.findRecord(diffuse->chunk) != nullptr ? &pack : nullptr;
-    if (home == nullptr && source != nullptr) {
-        home = source->packFor(diffuse->chunk);
-    }
-    if (home == nullptr) {
-        return {};
-    }
-    Result<image::Image> picture = image::TextureLoader(*home).load(diffuse->chunk);
-    if (!picture) {
-        return {};
-    }
-    return DiffuseMap{diffuse->chunk, std::make_shared<const image::Image>(std::move(*picture))};
+    maps.look = materialLookOf(**material, pack, source, maps.diffuse.image.get());
+    return maps;
 }
 
-/// The diffuse map of a material, read once per material record: several parts
-/// of a model share one material far more often than not.
-[[nodiscard]] const DiffuseMap& diffuseOf(std::unordered_map<std::string, DiffuseMap>& cache,
-                                          const geometry::GeometryLoader& loader, const container::Pack& pack,
-                                          const geometry::PackSource* source, const std::string& materialChunk)
+/// The maps of a material, read once per material record: several parts of a
+/// model share one material far more often than not.
+[[nodiscard]] const MaterialMaps& mapsOf(std::unordered_map<std::string, MaterialMaps>& cache,
+                                         const geometry::GeometryLoader& loader, const container::Pack& pack,
+                                         const geometry::PackSource* source, const std::string& materialChunk)
 {
     const auto known = cache.find(materialChunk);
     if (known != cache.end()) {
         return known->second;
     }
-    return cache.emplace(materialChunk, loadDiffuse(loader, pack, source, materialChunk)).first->second;
+    return cache.emplace(materialChunk, loadMaterialMaps(loader, pack, source, materialChunk)).first->second;
 }
 
-/// The texture of a part, shared with the parts naming the same chunk.
-[[nodiscard]] std::shared_ptr<GpuTexture> textureOf(std::unordered_map<std::string, std::shared_ptr<GpuTexture>>& cache,
-                                                    const ModelPart& part)
+} // namespace
+
+MaterialLook materialLookOf(const geometry::Material& material, const container::Pack& pack,
+                            const geometry::PackSource* source, const image::Image* diffuse)
 {
-    if (!part.diffuse) {
-        return nullptr;
+    MaterialLook look;
+    look.blendMode = geometry::blendModeOf(material);
+    look.blendValue = geometry::blendValueOf(material);
+    const geometry::MaterialClass* type = geometry::materialClass(material.shaderClass);
+    look.alphaFromMask = type != nullptr && type->alphaFromMask;
+    const bool blended =
+        look.blendMode == geometry::BlendMode::Blend || look.blendMode == geometry::BlendMode::Additive;
+    look.cutout = !blended && (look.blendMode == geometry::BlendMode::AlphaTest ||
+                               (!look.alphaFromMask && diffuse != nullptr && diffuse->cutoutAlpha));
+    const geometry::SpecularSettings highlight = geometry::specularOf(material);
+    if (highlight.set) {
+        look.specularPower = highlight.power;
+        look.specularStrength = highlight.strength;
     }
-    if (!part.textureChunk.empty()) {
-        if (const auto known = cache.find(part.textureChunk); known != cache.end()) {
+    if (const geometry::TextureSlot* slot = geometry::normalMapOf(material); slot != nullptr) {
+        look.normalMap = loadPicture(pack, source, *slot);
+        look.normalMapChunk = slot->chunk;
+    }
+    if (const geometry::TextureSlot* slot = geometry::specularColorMapOf(material); slot != nullptr) {
+        look.specularMap = loadPicture(pack, source, *slot);
+        look.specularMapChunk = slot->chunk;
+    }
+    if (const geometry::TextureSlot* slot = geometry::maskOf(material); slot != nullptr) {
+        look.mask = loadPicture(pack, source, *slot);
+        look.maskChunk = slot->chunk;
+    }
+    return look;
+}
+
+std::shared_ptr<GpuTexture> MaterialUploader::textureOf(const std::string& chunk, const image::Image& image, bool srgb)
+{
+    // a picture is keyed with the colour space it went up in: a colour map
+    // is sRGB, a normal map or a mask is not
+    const std::string key = chunk + (srgb ? "#srgb" : "#linear");
+    if (!chunk.empty()) {
+        if (const auto known = m_textures.find(key); known != m_textures.end()) {
             return known->second;
         }
     }
     auto texture = std::make_shared<GpuTexture>();
-    if (Status status = texture->upload(*part.diffuse, true); !status) { // a colour map, so sRGB
+    if (Status status = texture->upload(image, srgb); !status) {
         return nullptr;
     }
-    if (!part.textureChunk.empty()) {
-        cache.emplace(part.textureChunk, texture);
+    if (!chunk.empty()) {
+        m_textures.emplace(key, texture);
     }
     return texture;
 }
 
-} // namespace
+void MaterialUploader::apply(DrawMaterial& material, const std::string& diffuseChunk,
+                             const std::shared_ptr<const image::Image>& diffuse, const MaterialLook& look)
+{
+    material.diffuse = diffuse ? textureOf(diffuseChunk, *diffuse, true) : nullptr;
+    material.normalMap = look.normalMap ? textureOf(look.normalMapChunk, *look.normalMap, false) : nullptr;
+    material.specularMap = look.specularMap ? textureOf(look.specularMapChunk, *look.specularMap, true) : nullptr;
+    material.mask = look.mask ? textureOf(look.maskChunk, *look.mask, false) : nullptr;
+    // the class says where the alpha is; without that picture there is
+    // nothing honest to test, so such a part draws whole
+    material.alphaFromMask = look.alphaFromMask && material.mask != nullptr;
+    material.alphaTest = look.cutout && (look.alphaFromMask ? material.alphaFromMask : material.diffuse != nullptr);
+    material.blend = look.blendMode == geometry::BlendMode::Blend || look.blendMode == geometry::BlendMode::Additive;
+    material.color.a = look.blendValue;
+    material.specularPower = look.specularPower;
+    // a handful of Metal records state a negative strength (-2 to -1); the
+    // program of the game would turn their highlight into a shadow and their
+    // bumps inside out, which reads as a slip of the artist, so the viewer
+    // draws them without a highlight rather than with a dark one
+    material.specularStrength = std::max(0.0f, look.specularStrength);
+}
 
 const geometry::Skeleton* ModelScene::skeleton() const
 {
@@ -183,7 +257,7 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
 
     glm::vec3 min(std::numeric_limits<float>::max());
     glm::vec3 max(std::numeric_limits<float>::lowest());
-    std::unordered_map<std::string, DiffuseMap> maps;
+    std::unordered_map<std::string, MaterialMaps> maps;
     built.parts.reserve(built.model.meshes.size());
     for (const geometry::ModelMesh& slot : built.model.meshes) {
         ModelPart part;
@@ -218,9 +292,10 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
         } else {
             part.transform = spaceToGame(mesh.space);
         }
-        const DiffuseMap& map = diffuseOf(maps, loader, pack, source, part.materialChunk);
-        part.textureChunk = map.chunk;
-        part.diffuse = map.image;
+        const MaterialMaps& map = mapsOf(maps, loader, pack, source, part.materialChunk);
+        part.textureChunk = map.diffuse.chunk;
+        part.diffuse = map.diffuse.image;
+        part.look = map.look;
         part.mesh = slot.mesh;
         part.drawable = true;
         // framed by the positions that are actually drawn, not by the box of
@@ -238,7 +313,7 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
 
 Status uploadModelScene(ModelScene& built, Scene& scene)
 {
-    std::unordered_map<std::string, std::shared_ptr<GpuTexture>> textures;
+    MaterialUploader uploader;
     size_t uploaded = 0;
     for (size_t i = 0; i < built.parts.size(); ++i) {
         ModelPart& part = built.parts[i];
@@ -261,10 +336,9 @@ Status uploadModelScene(ModelScene& built, Scene& scene)
         // faces are not culled: a part wound the other way round is worth more
         // on screen than an empty place, and a closed mesh looks the same
         item.material.doubleSided = true;
-        item.material.diffuse = textureOf(textures, part);
-        // the colour map answers for the cutout: a material record names no
-        // such flag, so the alpha of the map is what says it (isCutoutAlpha)
-        item.material.alphaTest = item.material.diffuse != nullptr && part.diffuse->cutoutAlpha;
+        // the blend byte of the record says how the part blends or cuts out,
+        // its class where the other maps and the highlight are
+        uploader.apply(item.material, part.textureChunk, part.diffuse, part.look);
         part.item = static_cast<int>(scene.items.size());
         scene.items.push_back(std::move(item));
         ++uploaded;

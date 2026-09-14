@@ -10,6 +10,7 @@
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
 #include <th/map/template_index.hpp>
+#include <th/render/model_scene.hpp>
 #include <th/render/scene.hpp>
 
 #include <glm/glm.hpp>
@@ -68,6 +69,8 @@ struct MapModelPart
     std::shared_ptr<const geometry::Mesh> mesh;
     std::shared_ptr<const image::Image> diffuse;
     std::string textureChunk;
+    /// The rest of the material: its blend mode, highlight and other maps.
+    MaterialLook look;
     /// Space change of the mesh, and for a mesh tied to a single bone the
     /// matrix of that bone: applied before the instance matrix.
     glm::mat4 transform{1.0f};

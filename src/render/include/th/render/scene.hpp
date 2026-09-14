@@ -38,6 +38,19 @@ struct DrawMaterial
     /// of sampling `diffuse` by the vertex uv.
     std::shared_ptr<TerrainMaps> terrain;
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    /// The other maps of a material record, null when its class has no such
+    /// slot or no pack holds the picture. The normal map is the two channel
+    /// kind of the game, x in alpha and y in green; the mask carries the
+    /// alpha in red and the scale of the highlight in green.
+    std::shared_ptr<GpuTexture> normalMap;
+    std::shared_ptr<GpuTexture> specularMap;
+    std::shared_ptr<GpuTexture> mask;
+    /// The alpha that is tested or blended is the red channel of `mask`, not
+    /// the alpha of `diffuse` (the Metal, Relief and Overlord classes).
+    bool alphaFromMask = false;
+    /// Highlight of the record: exponent and multiplier, zero for none.
+    float specularPower = 0.0f;
+    float specularStrength = 0.0f;
     bool alphaTest = false;
     bool doubleSided = true;
     bool unlit = false;

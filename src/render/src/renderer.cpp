@@ -401,8 +401,10 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
     shader.use();
     shader.set("uViewProj", viewProj);
     if (pass == Pass::Pick) {
-        // the cut out items sample their colour map here too, for their alpha
+        // the cut out items sample their colour map here too, for their alpha,
+        // or the mask that carries it
         shader.set("uDiffuse", 0);
+        shader.set("uMask", 1);
     }
     if (pass == Pass::Main) {
         shader.set("uLightDir", glm::normalize(scene.light.direction));
@@ -423,6 +425,9 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         shader.set("uSideB", 3);
         shader.set("uSideC", 4);
         shader.set("uSideD", 5);
+        shader.set("uNormalMap", 6);
+        shader.set("uSpecularMap", 7);
+        shader.set("uMask", 8);
         shader.set("uSelectTint", glm::vec3(scene.selectionColor));
         shader.set("uViewMode", static_cast<int>(m_settings.viewMode));
         if (m_settings.wireframe) {
@@ -524,6 +529,14 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
                                                     : &m_neutralTexture;
                     glActiveTexture(GL_TEXTURE0);
                     glBindTexture(GL_TEXTURE_2D, texture->id());
+                    const bool fromMask =
+                        item.material.alphaFromMask && item.material.mask && item.material.mask->valid();
+                    if (fromMask) {
+                        glActiveTexture(GL_TEXTURE1);
+                        glBindTexture(GL_TEXTURE_2D, item.material.mask->id());
+                        glActiveTexture(GL_TEXTURE0);
+                    }
+                    shader.set("uAlphaFromMask", fromMask ? 1 : 0);
                 }
             } else if (pass == Pass::Main) {
                 const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
@@ -547,6 +560,23 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
                     shader.set("uTileSpan", terrain->tileSpan);
                     shader.set("uSideSpan", terrain->sideSpan);
                 }
+                // the other maps of the record: each bound to its own unit, a
+                // switch saying whether the unit holds anything
+                const auto bindOptional = [this, &shader](unsigned unit, const char* flag,
+                                                          const std::shared_ptr<GpuTexture>& map) {
+                    const bool present = map && map->valid();
+                    glActiveTexture(GL_TEXTURE0 + unit);
+                    glBindTexture(GL_TEXTURE_2D, present ? map->id() : m_neutralTexture.id());
+                    shader.set(flag, present ? 1 : 0);
+                    return present;
+                };
+                bindOptional(6, "uHasNormalMap", item.material.normalMap);
+                bindOptional(7, "uHasSpecularMap", item.material.specularMap);
+                const bool mask = bindOptional(8, "uHasMask", item.material.mask);
+                glActiveTexture(GL_TEXTURE0);
+                shader.set("uAlphaFromMask", item.material.alphaFromMask && mask ? 1 : 0);
+                shader.set("uSpecularPower", item.material.specularPower);
+                shader.set("uSpecularStrength", item.material.specularStrength);
                 shader.set("uColor", item.material.color);
                 shader.set("uUnlit", item.material.unlit ? 1 : 0);
                 shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);

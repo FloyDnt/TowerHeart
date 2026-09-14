@@ -126,6 +126,9 @@ int main(int argc, char** argv)
     if (args.command == "quests") {
         return runQuests(args);
     }
+    if (args.command == "shader") {
+        return runShader(args);
+    }
     if (args.command == "lab") {
         return runLab(args);
     }

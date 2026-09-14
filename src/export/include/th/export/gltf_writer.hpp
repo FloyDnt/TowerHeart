@@ -1,5 +1,6 @@
 #pragma once
 
+#include <th/core/json.hpp>
 #include <th/core/result.hpp>
 #include <th/geometry/model.hpp>
 #include <th/image/image.hpp>
@@ -25,9 +26,8 @@ struct GltfTexture
     bool derived = false;
 };
 
-/// How the alpha of a material is meant to be read. The material records of
-/// the game carry no established transparency flag, so a writer that cannot
-/// tell says Opaque and leaves a warning rather than guessing.
+/// How the alpha of a material is meant to be read: the blend byte of the
+/// record (field 40) says it, 0x7f cutting out and 1 or 6 blending.
 enum class GltfAlphaMode
 {
     Opaque,
@@ -35,17 +35,25 @@ enum class GltfAlphaMode
     Blend
 };
 
-/// A material reduced to what glTF carries: a base colour map, a normal map
-/// and how the alpha is read. The game shades with numbers whose meaning is
-/// not established, so nothing else of the record reaches the document.
+/// A material reduced to what glTF carries: a base colour map, a normal map,
+/// the colour of the highlight and how the alpha is read. The highlight of
+/// the game is an exponent and a multiplier, which the metallic roughness
+/// model has no honest place for, so those numbers travel as extras.
 struct GltfMaterial
 {
     std::string name;
     int baseColorTexture = -1; // index into GltfScene::textures, -1 for none
     int normalTexture = -1;
+    /// Colour of the highlight, written as the specular colour texture of
+    /// KHR_materials_specular.
+    int specularColorTexture = -1;
     GltfAlphaMode alphaMode = GltfAlphaMode::Opaque;
     f32 alphaCutoff = 0.5f; // only written for Mask
     bool doubleSided = true;
+    /// What the record says beyond glTF: the shader class and its type, the
+    /// blend byte and every number by field id. Written as the extras of the
+    /// material when not empty.
+    json::Value extras;
 };
 
 /// One mesh slot of a model, ready to be written. A slot goes out one of
