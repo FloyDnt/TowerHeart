@@ -47,10 +47,18 @@ constexpr FieldEntry kMesh[] = {
      Confidence::Hypothesis, true},
     {"20", "chunk", FieldType::String, "Chunk of the record, [namespace]MESH\\index.", Confidence::Fact, true},
     {"21", "name", FieldType::String, "Display name of the mesh, the node it was authored as.", Confidence::Fact, true},
+    {"50", "volumes", FieldType::List,
+     "Oriented boxes on 3 832 meshes, one mesh of a model as a rule, 1 to 132 of them. They bound neither the mesh "
+     "nor the posed model (every vertex inside the union on 479 of 3 916 models), so they are volumes placed "
+     "beside the geometry; the executable names a TREMeshHitVolume and a TREOBBoxDataList, and the editor speaks "
+     "of hit volumes, which is the hypothesis for what they are.",
+     Confidence::Hypothesis},
+    {"50/21", "volumeCount", FieldType::Int32, "Number of boxes.", Confidence::Fact},
+    {"50/22", "volumeData", FieldType::Bytes, "The boxes, 60 bytes each: axes, half sizes, centre.", Confidence::Fact},
     {"51", "boundingSphere", FieldType::Sphere,
-     "Centre and radius, or zeros; the centre of the first box of field 50 with the length of its half sizes on the "
-     "records checked.",
-     Confidence::Hypothesis, true},
+     "Centre and radius on the 3 832 meshes that carry field 50 (the sphere of the first box on 1 874 of them); "
+     "zeros on 17 735 records and the 0xED filler on 5 099.",
+     Confidence::Fact, true},
     {"1/10", "indices", FieldType::List, "Triangle indices of the mesh.", Confidence::Fact, true},
     {"1/10/20", "primitiveType", FieldType::Byte, "Always 1: a triangle list, the game holds no strips.",
      Confidence::Fact},
@@ -68,28 +76,46 @@ constexpr FieldEntry kMesh[] = {
      "The vertex buffer: one block per vertex, elements in declaration order.", Confidence::Fact},
     {"1/13", "skinData", FieldType::List, "Skin data of the mesh and the local nodes it was built from.",
      Confidence::Fact},
+    {"1/13/20", "rootNode", FieldType::Int32,
+     "Index of a root of the local node hierarchy (a node without a parent) on all 2 124 meshes that carry nodes; "
+     "0 to 18.",
+     Confidence::Fact},
     {"1/13/21", "localNodeCount", FieldType::Int32, "Number of local nodes.", Confidence::Fact},
     {"1/13/22", "localNodes", FieldType::Bytes,
-     "Local nodes, 160 bytes each: name, matrix, scale, translation, quaternion and six links.", Confidence::Fact},
+     "Local nodes, 160 bytes each: char[32] name, f32[16] matrix, f32[3] scale, f32[3] translation, f32[4] "
+     "quaternion, i32[6]: the index of the bind matrix of the node in 13.24 (exactly 0 .. M-1 over a mesh), the "
+     "index of its box in 13.25 (0 .. K-1), parent, next sibling, first child, and a flag of 0 or 1.",
+     Confidence::Fact},
+    {"1/13/23", "meshNode", FieldType::Int32,
+     "Index of a node on 2 118 meshes: the bone a one-entry bone map hangs the mesh on (662 pairs) or its own "
+     "transform node; the node is a root on 1 841.",
+     Confidence::Hypothesis},
     {"1/13/24", "bindMatrices", FieldType::List, "Inverse bind matrices, one per entry of the bone map.",
      Confidence::Fact},
     {"1/13/24/21", "matrixCount", FieldType::Int32, "Number of bind matrices.", Confidence::Fact},
     {"1/13/24/22", "matrices", FieldType::Bytes, "The bind matrices, 64 bytes each.", Confidence::Fact},
-    {"1/13/25", "boneBoxes", FieldType::List, "Oriented boxes of the bones of the palette.", Confidence::Fact},
+    {"1/13/25", "boneBoxes", FieldType::List,
+     "Oriented boxes of the bones of the palette, fewer than the matrices on 382 meshes: a node without a box "
+     "carries -1 in the second link.",
+     Confidence::Fact},
     {"1/13/25/21", "boxCount", FieldType::Int32, "Number of bone boxes.", Confidence::Fact},
     {"1/13/25/22", "boxData", FieldType::Bytes, "The bone boxes, 60 bytes each.", Confidence::Fact},
     {"1/14", "localBoundingBox", FieldType::Box, "Oriented box of the mesh in the space its vertex data lives in.",
      Confidence::Fact, true},
-    {"1/15", "bvh", FieldType::List, "Hierarchy of boxes over the triangles of the mesh.", Confidence::Fact},
-    {"1/15/20", "bvhNodeCount", FieldType::Int32, "Number of nodes of the hierarchy.", Confidence::Fact},
+    {"1/15", "bvh", FieldType::List,
+     "Bounding volume hierarchy over the triangles: a full binary tree of oriented boxes rooted at node 0, its "
+     "root the box of element 14, its leaves ranges of a permutation of the triangles; on every mesh but one. "
+     "Built for every mesh, leaf cards included, so what the game asks of it is not written in the files.",
+     Confidence::Fact},
+    {"1/15/20", "bvhNodeCount", FieldType::Int32, "Number of nodes, 2 * leaves - 1.", Confidence::Fact},
     {"1/15/21", "bvhNodes", FieldType::Bytes,
-     "Nodes, 64 bytes each: a 60 byte box and a pair of u16 that is either two children or, when the high bit of the "
-     "second is set, a range of the triangle order.",
+     "Nodes, 64 bytes each: a 60 byte box and a pair of u16 that is either two children, both after the node, or, "
+     "when the high bit of the second is set, the start and length of a range of the triangle order.",
      Confidence::Fact},
     {"1/15/22", "triangleOrder", FieldType::List, "The triangle order the leaves address.", Confidence::Fact},
     {"1/15/22/22", "triangleCount", FieldType::Int32, "Number of triangles in the order.", Confidence::Fact},
-    {"1/15/22/23", "triangleIndices", FieldType::Bytes, "A permutation of the triangle indices, two bytes each.",
-     Confidence::Fact},
+    {"1/15/22/23", "triangleIndices", FieldType::Bytes,
+     "A permutation of the triangle indices, two bytes each; the identity on 4 245 meshes.", Confidence::Fact},
     {"1/16", "boundingBox", FieldType::Box, "The same oriented box in game space.", Confidence::Fact, true},
     {"1/18", "material", FieldType::Ref, "Material of the mesh itself: chunk and name.", Confidence::Fact},
     {"1/19", "texture", FieldType::Ref, "Direct reference to a texture record; five meshes carry it.",

@@ -140,7 +140,13 @@ inline ListBuilder indexBlock(u8 primitive, const std::vector<u16>& indices)
 }
 
 /// Element 13 with the inverse bind matrices only, the shape a skinned mesh has.
-inline ListBuilder skinBlock(i32 matrices)
+inline Bytes obbBytes(f32 centerX, f32 centerY, f32 centerZ);
+
+/// Element 13: the inverse bind matrices (24) and, when `localNodes` is not
+/// zero, that many local nodes (20 the root, 21/22 the nodes, 23 the node of
+/// the mesh) in one chain parent -> child, the first `matrices` of them
+/// carrying a bind matrix and a bone box (25) each.
+inline ListBuilder skinBlock(i32 matrices, i32 localNodes = 0)
 {
     ByteWriter data;
     for (i32 i = 0; i < matrices; ++i) {
@@ -155,7 +161,87 @@ inline ListBuilder skinBlock(i32 matrices)
     inner.add(22, data.buffer());
 
     ListBuilder block;
+    if (localNodes > 0) {
+        block.add(20, i32Bytes(0));
+        block.add(21, i32Bytes(localNodes));
+        ByteWriter nodes;
+        for (i32 i = 0; i < localNodes; ++i) {
+            const std::string name = "node" + std::to_string(i);
+            for (u64 k = 0; k < 32; ++k) {
+                nodes.u8v(k < name.size() ? static_cast<u8>(name[k]) : 0);
+            }
+            for (int row = 0; row < 4; ++row) {
+                for (int col = 0; col < 4; ++col) {
+                    nodes.f32v(row == col ? 1.0f : 0.0f);
+                }
+            }
+            for (int k = 0; k < 3; ++k) {
+                nodes.f32v(1.0f); // scale
+            }
+            nodes.f32v(static_cast<f32>(i)); // translation
+            nodes.f32v(0.0f);
+            nodes.f32v(0.0f);
+            nodes.f32v(0.0f); // quaternion
+            nodes.f32v(0.0f);
+            nodes.f32v(0.0f);
+            nodes.f32v(1.0f);
+            nodes.i32v(i < matrices ? i : -1);           // bind matrix
+            nodes.i32v(i < matrices ? i : -1);           // bone box
+            nodes.i32v(i - 1);                           // parent
+            nodes.i32v(-1);                              // next sibling
+            nodes.i32v(i + 1 < localNodes ? i + 1 : -1); // first child
+            nodes.i32v(i + 1 < localNodes ? 0 : 1);      // flag
+        }
+        block.add(22, nodes.buffer());
+        block.add(23, i32Bytes(localNodes - 1));
+    }
     block.addList(24, inner);
+    if (localNodes > 0) {
+        ByteWriter boxes;
+        for (i32 i = 0; i < matrices; ++i) {
+            const Bytes box = obbBytes(static_cast<f32>(i), 0.0f, 0.0f);
+            boxes.bytes(ByteSpan(box));
+        }
+        ListBuilder boneBoxes;
+        boneBoxes.add(21, i32Bytes(matrices));
+        boneBoxes.add(22, boxes.buffer());
+        block.addList(25, boneBoxes);
+    }
+    return block;
+}
+
+/// Element 15 over `triangles` triangles: one node is a lone leaf holding
+/// them all; three are a root whose two leaves split them in half. The order
+/// is the identity, or reversed when `shuffled`.
+inline ListBuilder bvhBlock(int nodeCount, i32 triangles, bool shuffled)
+{
+    ByteWriter nodes;
+    const auto node = [&nodes](f32 centerX, u16 first, u16 second) {
+        const Bytes box = obbBytes(centerX, 0.0f, 0.0f);
+        nodes.bytes(ByteSpan(box));
+        nodes.u16v(first);
+        nodes.u16v(second);
+    };
+    const u16 all = static_cast<u16>(triangles);
+    if (nodeCount == 1) {
+        node(0.0f, 0, static_cast<u16>(0x8000u | all));
+    } else {
+        const u16 half = static_cast<u16>(all / 2);
+        node(0.0f, 1, 2);
+        node(-1.0f, 0, static_cast<u16>(0x8000u | half));
+        node(1.0f, half, static_cast<u16>(0x8000u | (all - half)));
+    }
+    ByteWriter order;
+    for (i32 i = 0; i < triangles; ++i) {
+        order.u16v(static_cast<u16>(shuffled ? triangles - 1 - i : i));
+    }
+    ListBuilder inner;
+    inner.add(22, i32Bytes(triangles));
+    inner.add(23, order.buffer());
+    ListBuilder block;
+    block.add(20, i32Bytes(nodeCount));
+    block.add(21, nodes.buffer());
+    block.addList(22, inner);
     return block;
 }
 
@@ -225,6 +311,16 @@ struct MeshOptions
     f32 gameBoundsCenter[3] = {20.0f, 21.0f, 22.0f};
     bool hasMaterial = true; // element 18 is left out when this is false
     std::string materialChunk = "[TEST]MAT\\0";
+    /// Element 15: 0 leaves it out, 1 writes a lone leaf, 3 a root with two
+    /// leaves; `bvhShuffled` reverses the triangle order.
+    int bvhNodes = 0;
+    bool bvhShuffled = false;
+    /// Field 50: one box per centre x, left out when empty.
+    std::vector<f32> boxCenters;
+    /// Field 51, written when the radius is above zero.
+    f32 sphere[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    /// Element 13: that many local nodes in one chain, none by default.
+    i32 localNodes = 0;
 };
 
 inline Bytes meshRecord(const MeshOptions& options)
@@ -233,10 +329,14 @@ inline Bytes meshRecord(const MeshOptions& options)
     geometry.addList(10, indexBlock(options.primitive, options.indices));
     geometry.addList(11,
                      vertexBlock(options.declaredVertices, options.storedVertices, options.stride, options.skinned));
-    if (options.matrices > 0) {
-        geometry.addList(13, skinBlock(options.matrices));
+    if (options.matrices > 0 || options.localNodes > 0) {
+        geometry.addList(13, skinBlock(options.matrices, options.localNodes));
     }
     geometry.add(14, obbBytes(options.boundsCenter[0], options.boundsCenter[1], options.boundsCenter[2]));
+    if (options.bvhNodes > 0) {
+        geometry.addList(15,
+                         bvhBlock(options.bvhNodes, static_cast<i32>(options.indices.size() / 3), options.bvhShuffled));
+    }
     geometry.add(16, obbBytes(options.gameBoundsCenter[0], options.gameBoundsCenter[1], options.gameBoundsCenter[2]));
     if (options.hasMaterial) {
         geometry.addList(18, referenceBlock(options.materialChunk, "Stone"));
@@ -247,6 +347,24 @@ inline Bytes meshRecord(const MeshOptions& options)
     record.add(21, options.name);
     record.add(19, i32Bytes(-1));
     record.addList(1, geometry);
+    if (!options.boxCenters.empty()) {
+        ByteWriter boxes;
+        for (const f32 centerX : options.boxCenters) {
+            const Bytes box = obbBytes(centerX, 0.0f, 0.0f);
+            boxes.bytes(ByteSpan(box));
+        }
+        ListBuilder array;
+        array.add(21, i32Bytes(static_cast<i32>(options.boxCenters.size())));
+        array.add(22, boxes.buffer());
+        record.addList(50, array);
+    }
+    if (options.sphere[3] > 0.0f) {
+        ByteWriter sphere;
+        for (const f32 value : options.sphere) {
+            sphere.f32v(value);
+        }
+        record.add(51, sphere.buffer());
+    }
     return recordBytes({53, 0, 65, 0}, record);
 }
 

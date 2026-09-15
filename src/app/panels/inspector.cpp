@@ -153,12 +153,12 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     m_partsTitle->setVisible(false);
 
     m_parts = new QTreeWidget;
-    m_parts->setHeaderLabels(
-        {QStringLiteral("Part"), QStringLiteral("Verts"), QStringLiteral("Tris"), QStringLiteral("Material")});
+    m_parts->setHeaderLabels({QStringLiteral("Part"), QStringLiteral("Verts"), QStringLiteral("Tris"),
+                              QStringLiteral("Material"), QStringLiteral("Hierarchy")});
     // the name takes what the counts and the material leave: the dock is
     // narrow and the numbers are what a part list is read for
     m_parts->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    for (int column = 1; column < 4; ++column) {
+    for (int column = 1; column < 5; ++column) {
         m_parts->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
     }
     m_parts->header()->setStretchLastSection(false);
@@ -379,9 +379,27 @@ void Inspector::showParts()
         if (!part.note.empty()) {
             label += QStringLiteral(" - %1").arg(QString::fromStdString(part.note));
         }
+        // what the record carries beside the geometry: the triangle hierarchy
+        // of element 15, the volumes of field 50 and the local nodes of element 13
+        QString hierarchy;
+        if (part.mesh) {
+            QStringList pieces;
+            if (!part.mesh->bvh.empty()) {
+                pieces << QStringLiteral("bvh %1 nodes, depth %2")
+                              .arg(part.mesh->bvh.nodes.size())
+                              .arg(part.mesh->bvh.depth());
+            }
+            if (!part.mesh->boxes.empty()) {
+                pieces << QStringLiteral("%1 volumes").arg(part.mesh->boxes.size());
+            }
+            if (!part.mesh->localNodes.empty()) {
+                pieces << QStringLiteral("%1 local nodes").arg(part.mesh->localNodes.size());
+            }
+            hierarchy = pieces.join(QStringLiteral(", "));
+        }
         auto* item = new QTreeWidgetItem(m_parts, {label, part.drawable ? QString::number(part.vertexCount) : QString(),
                                                    part.drawable ? QString::number(part.triangleCount) : QString(),
-                                                   QString::fromStdString(part.materialChunk)});
+                                                   QString::fromStdString(part.materialChunk), hierarchy});
         if (part.drawable) {
             item->setCheckState(0, part.visible ? Qt::Checked : Qt::Unchecked);
         } else {

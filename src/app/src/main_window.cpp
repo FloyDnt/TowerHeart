@@ -455,6 +455,10 @@ void MainWindow::applyOverlays(const QString& names)
             m_skeletonOff->setChecked(true);
         } else if (name == QLatin1String("bounds")) {
             m_bounds->setChecked(true);
+        } else if (name == QLatin1String("bvh")) {
+            m_bvh->setChecked(true);
+        } else if (name == QLatin1String("boxes")) {
+            m_boxes->setChecked(true);
         } else if (name == QLatin1String("grid") || name == QLatin1String("no-grid")) {
             // a switch of this run, not a wish to store: the menu follows it
             // through settingsChanged, the store stays as the owner left it
@@ -807,6 +811,16 @@ void MainWindow::buildMenus()
     m_bounds->setCheckable(true);
     m_bounds->setToolTip(QStringLiteral("The oriented box the model record carries"));
     connect(m_bounds, &QAction::toggled, this, [this](bool on) { m_viewport->setBoundsOverlay(on); });
+
+    m_bvh = view->addAction(QStringLiteral("Triangle &hierarchy"));
+    m_bvh->setCheckable(true);
+    m_bvh->setToolTip(QStringLiteral("The leaf boxes of the triangle hierarchy every mesh record carries"));
+    connect(m_bvh, &QAction::toggled, this, [this](bool on) { m_viewport->setBvhOverlay(on); });
+
+    m_boxes = view->addAction(QStringLiteral("Mesh &volumes"));
+    m_boxes->setCheckable(true);
+    m_boxes->setToolTip(QStringLiteral("The oriented boxes of field 50 of the mesh records, as stored"));
+    connect(m_boxes, &QAction::toggled, this, [this](bool on) { m_viewport->setBoxesOverlay(on); });
 
     QAction* grid = view->addAction(actionIcon("show_grid"), QStringLiteral("Show &grid"));
     grid->setCheckable(true);

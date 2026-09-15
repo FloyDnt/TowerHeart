@@ -27,6 +27,13 @@ constexpr FieldEntry kMap[] = {
      Confidence::Fact},
     {"20/37", "coverMask", FieldType::Bytes, "One bit per quarter cell, a grid of twice the width and height.",
      Confidence::Fact},
+    {"20/38", "terrainFlag38", FieldType::Byte, "One byte, 01 on all 37 maps.", Confidence::Hypothesis},
+    {"20/39", "sectors", FieldType::Bytes,
+     "One byte per 32 x 32 cells, a 16 x 16 grid on 36 maps (the player map carries none): 1 over the played area, "
+     "0 over the unused border sectors, 2 and 3 on 66 sectors of six maps. Reads as nested lists to a structure "
+     "walk because its bytes are mostly 01.",
+     Confidence::Hypothesis},
+    {"20/40", "terrainFlag40", FieldType::Byte, "One byte, 01 on 36 maps, absent on one.", Confidence::Hypothesis},
     {"21", "objectGroups", FieldType::List, "The object groups of the map, one per layer.", Confidence::Fact, true},
     {"22", "cameraPosition", FieldType::Vec3, "Position of the start camera.", Confidence::Fact},
     {"23", "cameraForward", FieldType::Vec3, "Direction the start camera looks along.", Confidence::Fact},

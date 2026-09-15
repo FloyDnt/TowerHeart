@@ -62,9 +62,10 @@ public:
 
     /// Switches viewer overlays on from a comma separated list, the way the
     /// --overlays switch spells them: "skeleton" (the pose that is playing),
-    /// "rest" (the rest pose), "bounds", "grid", and "no-skeleton" / "no-grid"
-    /// for the other way. An unknown name is reported and left out; the menu
-    /// follows the list either way.
+    /// "rest" (the rest pose), "bounds", "bvh" (the leaves of the triangle
+    /// hierarchy), "boxes" (the volumes of field 50), "grid", and
+    /// "no-skeleton" / "no-grid" for the other way. An unknown name is
+    /// reported and left out; the menu follows the list either way.
     void applyOverlays(const QString& names);
 
     /// Hands the texture document the view settings of the --texture switch;
@@ -210,6 +211,8 @@ private:
     QAction* m_skeletonRest = nullptr;
     QAction* m_skeletonCurrent = nullptr;
     QAction* m_bounds = nullptr;
+    QAction* m_bvh = nullptr;
+    QAction* m_boxes = nullptr;
     QAction* m_grid = nullptr;
     // the MSAA options of the View menu; the sample count rides along as the
     // action's data, so the settings pick the right checkmark by value

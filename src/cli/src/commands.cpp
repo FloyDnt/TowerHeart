@@ -1267,9 +1267,20 @@ int runModel(const Args& args)
         }
         const std::string material = effectiveMaterial(slot);
         const bool materialResolved = !material.empty() && bool(loader.material(material));
-        line("  {}  {}  {} vertices, {} triangles, {}  material {} ({})", slot.chunk, slot.name,
+        std::string beside;
+        if (!slot.mesh->bvh.empty()) {
+            beside += "  bvh " + std::to_string(slot.mesh->bvh.nodes.size()) + " nodes, depth " +
+                      std::to_string(slot.mesh->bvh.depth());
+        }
+        if (!slot.mesh->boxes.empty()) {
+            beside += "  volumes " + std::to_string(slot.mesh->boxes.size());
+        }
+        if (!slot.mesh->localNodes.empty()) {
+            beside += "  local nodes " + std::to_string(slot.mesh->localNodes.size());
+        }
+        line("  {}  {}  {} vertices, {} triangles, {}  material {} ({}){}", slot.chunk, slot.name,
              slot.mesh->vertices.size(), slot.mesh->indices.size() / 3, slot.mesh->skinned ? "skinned" : "rigid",
-             material.empty() ? "none" : material, materialResolved ? "resolved" : "unresolved");
+             material.empty() ? "none" : material, materialResolved ? "resolved" : "unresolved", beside);
     }
 
     line("animations : {}", model->animations.size());

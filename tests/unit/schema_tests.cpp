@@ -182,7 +182,7 @@ TEST_CASE("a family of class flags stands for every class that shares its layout
 
     CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "1/16") == "boundingBox");
     CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "16").empty());
-    CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "50").empty());
+    CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "50") == "volumes");
     CHECK(lab::fieldName(std::array<u8, 4>{0, 0, 161, 0}, "100") == "sourceFile");
 
     CHECK(lab::pathMatches("30/1/*", "30/1/7"));
@@ -395,13 +395,14 @@ TEST_CASE("the fields the schema leaves unnamed are the backlog of their class",
     }
     const double share = lab::kUnknownShare;
 
-    // the mesh record itself: only the array of boxes of field 50
+    // the mesh record itself: nothing left, the array of boxes of field 50
+    // got its name in 11.8
     const std::array<u8, 4> meshClass{53, 0, 65, 0};
     const lab::ClassSchema* mesh = lab::classSchema(meshClass);
     Result<lab::ClassStats> record = surveyOf(*catalog, meshClass, {});
     REQUIRE(record);
     CHECK(record->records == 26666);
-    CHECK(unnamedOf(*record, mesh, share) == std::set<u32>{50});
+    CHECK(unnamedOf(*record, mesh, share).empty());
 
     // its geometry: only the byte of field 17
     Result<lab::ClassStats> geometry = surveyOf(*catalog, meshClass, {1});

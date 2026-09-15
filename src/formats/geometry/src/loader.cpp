@@ -1,5 +1,6 @@
 #include <th/geometry/loader.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -37,9 +38,16 @@ inline constexpr u32 kIndices = 10;
 inline constexpr u32 kVertices = 11;
 inline constexpr u32 kSkin = 13;
 inline constexpr u32 kBounds = 14;
+inline constexpr u32 kBvh = 15;
 inline constexpr u32 kGameBounds = 16;
 inline constexpr u32 kMaterial = 18;
 } // namespace meshItem
+
+/// Fields of a mesh record beside the geometry.
+namespace meshField {
+inline constexpr u32 kBoxes = 50;  // { 21: i32 count, 22: count x 60 bytes }
+inline constexpr u32 kSphere = 51; // 16 bytes: centre and radius
+} // namespace meshField
 
 /// Fields of a model record.
 namespace modelField {
@@ -107,6 +115,8 @@ constexpr u64 kObbSize = 60;
 constexpr u64 kMatrixSize = 64;
 constexpr u64 kBoneSize = 144;
 constexpr u64 kBoneNameSize = 32;
+constexpr u64 kLocalNodeSize = 160; // element 13.22
+constexpr u64 kBvhNodeSize = 64;    // element 15.21: a box and two u16
 constexpr std::array<u8, 4> kTrackFlag{7, 0, 65, 0};
 constexpr u64 kPositionKeySize = 16;  // u32 time in microseconds + 3 floats
 constexpr u64 kRotationFrameSize = 6; // i16 x, y, z
@@ -147,17 +157,36 @@ u8 readU8(ByteSpan file, const Entry& entry)
     return container::readerFor(file, entry).u8v();
 }
 
+/// The 15 floats of a box in file order: three axes, half sizes, centre.
+Obb readObbFrom(ByteReader& r)
+{
+    Obb out;
+    for (Vec3& axis : out.axes) {
+        axis = r.vec3();
+    }
+    out.halfSize = r.vec3();
+    out.center = r.vec3();
+    return out;
+}
+
 void readObb(ByteSpan file, const Entry& entry, Obb& out)
 {
     if (entry.size() < kObbSize) {
         return;
     }
     ByteReader r = container::readerFor(file, entry);
-    for (Vec3& axis : out.axes) {
-        axis = r.vec3();
+    out = readObbFrom(r);
+}
+
+/// Field 51: centre and radius, or zeros.
+void readSphere(ByteSpan file, const Entry& entry, Sphere& out)
+{
+    if (entry.size() < 16) {
+        return;
     }
-    out.halfSize = r.vec3();
+    ByteReader r = container::readerFor(file, entry);
     out.center = r.vec3();
+    out.radius = r.f32v();
 }
 
 /// Reference block: 20 is the chunk, 21 the display name. Either may be absent.
@@ -426,38 +455,177 @@ Status parseIndices(ByteSpan file, const Entry& entry, Mesh& mesh)
     return Status::success();
 }
 
-/// Element 13, one inverse bind matrix per bone palette entry. The same
-/// element also carries local nodes (22), the node the mesh hangs from (23)
-/// and one box per palette entry (25); none of them is read yet.
-Status parseInverseBind(ByteSpan file, const Entry& entry, Mesh& mesh)
+/// A counted block { 21: i32 count, 22: count * itemSize bytes }; an empty
+/// block (one zero byte) or a missing pair reads as zero items.
+Result<std::pair<i32, const Entry*>> countedBlock(ByteSpan file, const Entry& entry, u64 itemSize, const char* what)
+{
+    const std::optional<List> block = container::parseList(file, entry);
+    if (!block) {
+        return Error(std::string(what) + " block is not a list");
+    }
+    const Entry* count = block->find(21);
+    const Entry* data = block->find(22);
+    if (!count || !data) {
+        return std::pair<i32, const Entry*>{0, nullptr};
+    }
+    const i32 items = container::readI32(file, *count);
+    if (items < 0 || static_cast<u64>(items) * itemSize != data->size()) {
+        return Error(std::string(what) + " buffer holds " + std::to_string(data->size()) + " bytes for " +
+                     std::to_string(items) + " items");
+    }
+    return std::pair<i32, const Entry*>{items, data};
+}
+
+/// Element 13: the local node hierarchy the mesh was authored in (20 the root
+/// node, 21 and 22 the nodes, 23 the node of the mesh), one inverse bind
+/// matrix per bone palette entry (24) and one box per palette entry (25).
+Status parseSkinBlock(ByteSpan file, const Entry& entry, Mesh& mesh)
 {
     const std::optional<List> list = container::parseList(file, entry);
     if (!list) {
         return Error("skin block is not a list");
     }
-    const Entry* matrices = list->find(24);
-    if (!matrices) {
+    if (const Entry* root = list->find(20); root && root->size() == 4) {
+        mesh.localNodeOfMesh = container::readI32(file, *root);
+    }
+    if (const Entry* attach = list->find(23); attach && attach->size() == 4) {
+        mesh.localAttachNode = container::readI32(file, *attach);
+    }
+    if (const Entry* count = list->find(21)) {
+        const Entry* data = list->find(22);
+        const i32 nodeCount = container::readI32(file, *count);
+        if (nodeCount < 0 || !data || static_cast<u64>(nodeCount) * kLocalNodeSize != data->size()) {
+            return Error("local node buffer holds " + std::to_string(data ? data->size() : 0) + " bytes for " +
+                         std::to_string(nodeCount) + " nodes");
+        }
+        ByteReader r = container::readerFor(file, *data);
+        mesh.localNodes.reserve(static_cast<size_t>(nodeCount));
+        for (i32 i = 0; i < nodeCount; ++i) {
+            // char[32] name, f32[16] matrix, f32[3] scale, f32[3] translation,
+            // f32[4] quaternion, i32[6] links: the order differs from a bone
+            LocalNode node;
+            node.name = r.fixedString(32);
+            node.matrix = r.mat4();
+            node.scale = r.vec3();
+            node.translation = r.vec3();
+            node.rotation = r.quat();
+            for (i32& link : node.links) {
+                link = r.i32v();
+            }
+            mesh.localNodes.push_back(std::move(node));
+        }
+    }
+    if (const Entry* matrices = list->find(24)) {
+        Result<std::pair<i32, const Entry*>> block = countedBlock(file, *matrices, kMatrixSize, "inverse bind");
+        if (!block) {
+            return block.error();
+        }
+        if (block->second != nullptr) {
+            ByteReader r = container::readerFor(file, *block->second);
+            mesh.inverseBind.reserve(static_cast<size_t>(block->first));
+            for (i32 i = 0; i < block->first; ++i) {
+                mesh.inverseBind.push_back(r.mat4());
+            }
+        }
+    }
+    if (const Entry* boxes = list->find(25)) {
+        Result<std::pair<i32, const Entry*>> block = countedBlock(file, *boxes, kObbSize, "bone box");
+        if (!block) {
+            return block.error();
+        }
+        if (block->second != nullptr) {
+            ByteReader r = container::readerFor(file, *block->second);
+            mesh.boneBoxes.reserve(static_cast<size_t>(block->first));
+            for (i32 i = 0; i < block->first; ++i) {
+                mesh.boneBoxes.push_back(readObbFrom(r));
+            }
+        }
+    }
+    return Status::success();
+}
+
+/// Element 15: { 20: i32 node count, 21: nodes of 64 bytes, 22: { 22: i32
+/// triangle count, 23: u16 order } }. The one mesh whose element holds only
+/// an empty 22 has no hierarchy.
+Status parseBvh(ByteSpan file, const Entry& entry, Mesh& mesh)
+{
+    const std::optional<List> list = container::parseList(file, entry);
+    if (!list) {
+        return Error("triangle hierarchy is not a list");
+    }
+    const Entry* count = list->find(20);
+    const Entry* nodes = list->find(21);
+    const Entry* order = list->find(22);
+    if (!count || !nodes) {
         return Status::success();
     }
-    const std::optional<List> block = container::parseList(file, *matrices);
-    if (!block) {
-        return Error("inverse bind block is not a list");
+    const i32 nodeCount = container::readI32(file, *count);
+    if (nodeCount < 0 || static_cast<u64>(nodeCount) * kBvhNodeSize != nodes->size()) {
+        return Error("hierarchy holds " + std::to_string(nodes->size()) + " bytes for " + std::to_string(nodeCount) +
+                     " nodes");
     }
-    const Entry* count = block->find(21);
-    const Entry* data = block->find(22);
-    if (!count || !data) {
-        return Status::success(); // empty block on meshes without a skin
+    ByteReader r = container::readerFor(file, *nodes);
+    mesh.bvh.nodes.reserve(static_cast<size_t>(nodeCount));
+    for (i32 i = 0; i < nodeCount; ++i) {
+        BvhNode node;
+        node.box = readObbFrom(r);
+        node.first = r.u16v();
+        node.second = r.u16v();
+        mesh.bvh.nodes.push_back(node);
     }
+    if (order) {
+        const std::optional<List> block = container::parseList(file, *order);
+        if (!block) {
+            return Error("triangle order is not a list");
+        }
+        const Entry* triangles = block->find(22);
+        const Entry* data = block->find(23);
+        if (triangles && data) {
+            const i32 triangleCount = container::readI32(file, *triangles);
+            if (triangleCount < 0 || static_cast<u64>(triangleCount) * 2 != data->size()) {
+                return Error("triangle order holds " + std::to_string(data->size()) + " bytes for " +
+                             std::to_string(triangleCount) + " triangles");
+            }
+            ByteReader o = container::readerFor(file, *data);
+            mesh.bvh.order.reserve(static_cast<size_t>(triangleCount));
+            for (i32 i = 0; i < triangleCount; ++i) {
+                mesh.bvh.order.push_back(o.u16v());
+            }
+        }
+    }
+    // every child index and every leaf range must land inside what was read
+    const size_t triangles = mesh.indices.size() / 3;
+    for (const BvhNode& node : mesh.bvh.nodes) {
+        if (node.leaf()) {
+            if (static_cast<size_t>(node.start()) + node.count() > mesh.bvh.order.size()) {
+                return Error("a leaf of the hierarchy addresses triangles beyond the order");
+            }
+        } else if (node.left() >= mesh.bvh.nodes.size() || node.right() >= mesh.bvh.nodes.size()) {
+            return Error("a node of the hierarchy names a child beyond the node list");
+        }
+    }
+    for (const u16 index : mesh.bvh.order) {
+        if (index >= triangles) {
+            return Error("the triangle order names triangle " + std::to_string(index) + " of " +
+                         std::to_string(triangles));
+        }
+    }
+    return Status::success();
+}
 
-    const i32 matrixCount = container::readI32(file, *count);
-    if (matrixCount < 0 || static_cast<u64>(matrixCount) * kMatrixSize != data->size()) {
-        return Error("inverse bind buffer holds " + std::to_string(data->size()) + " bytes for " +
-                     std::to_string(matrixCount) + " matrices");
+/// Field 50 of the record: an array of oriented boxes.
+Status parseBoxes(ByteSpan file, const Entry& entry, Mesh& mesh)
+{
+    Result<std::pair<i32, const Entry*>> block = countedBlock(file, entry, kObbSize, "box array");
+    if (!block) {
+        return block.error();
     }
-    ByteReader r = container::readerFor(file, *data);
-    mesh.inverseBind.reserve(static_cast<size_t>(matrixCount));
-    for (i32 i = 0; i < matrixCount; ++i) {
-        mesh.inverseBind.push_back(r.mat4());
+    if (block->second != nullptr) {
+        ByteReader r = container::readerFor(file, *block->second);
+        mesh.boxes.reserve(static_cast<size_t>(block->first));
+        for (i32 i = 0; i < block->first; ++i) {
+            mesh.boxes.push_back(readObbFrom(r));
+        }
     }
     return Status::success();
 }
@@ -491,7 +659,7 @@ Status parseMesh(ByteSpan file, const container::AssetRecord& record, Mesh& mesh
         return s;
     }
     if (const Entry* skin = parts->find(meshItem::kSkin)) {
-        if (Status s = parseInverseBind(file, *skin, mesh); !s) {
+        if (Status s = parseSkinBlock(file, *skin, mesh); !s) {
             return s;
         }
     }
@@ -502,6 +670,19 @@ Status parseMesh(ByteSpan file, const container::AssetRecord& record, Mesh& mesh
     if (const Entry* bounds = parts->find(meshItem::kGameBounds)) {
         readObb(file, *bounds, mesh.gameBounds);
     }
+    if (const Entry* hierarchy = parts->find(meshItem::kBvh)) {
+        if (Status s = parseBvh(file, *hierarchy, mesh); !s) {
+            return s;
+        }
+    }
+    if (const Entry* boxes = record.record.list.find(meshField::kBoxes)) {
+        if (Status s = parseBoxes(file, *boxes, mesh); !s) {
+            return s;
+        }
+    }
+    if (const Entry* sphere = record.record.list.find(meshField::kSphere)) {
+        readSphere(file, *sphere, mesh.boundingSphere);
+    }
     if (const Entry* material = parts->find(meshItem::kMaterial)) {
         // 5 574 of the 13 700 meshes that name a material write "[]MAT\n", so
         // the chunk needs the namespace of the mesh itself substituted in
@@ -509,8 +690,6 @@ Status parseMesh(ByteSpan file, const container::AssetRecord& record, Mesh& mesh
         mesh.materialChunk = resolveChunk(named.chunk, mesh.chunk);
         mesh.materialName = named.name;
     }
-    // element 15 is a triangle BVH and record field 50 an array of boxes; both are left unread
-
     // a skinned mesh keeps its vertices in skin space; a mesh tied to a single
     // bone does the same, which only the bone map of the model reveals
     mesh.space = mesh.skinned ? Space::Skin : Space::Game;
@@ -923,6 +1102,39 @@ const TextureSlot* Material::slot(u32 field) const
         }
     }
     return nullptr;
+}
+
+size_t TriangleBvh::leafCount() const
+{
+    size_t count = 0;
+    for (const BvhNode& node : nodes) {
+        count += node.leaf() ? 1 : 0;
+    }
+    return count;
+}
+
+u32 TriangleBvh::depth() const
+{
+    if (nodes.empty()) {
+        return 0;
+    }
+    // children always follow their parent, so one forward pass settles the
+    // depth of every node before it is read as a parent
+    std::vector<u32> depthOf(nodes.size(), 0);
+    u32 deepest = 0;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        deepest = std::max(deepest, depthOf[i]);
+        const BvhNode& node = nodes[i];
+        if (node.leaf()) {
+            continue;
+        }
+        for (const u32 child : {node.left(), node.right()}) {
+            if (child > i && child < nodes.size()) {
+                depthOf[child] = depthOf[i] + 1;
+            }
+        }
+    }
+    return deepest;
 }
 
 int Skeleton::findBone(const std::string& boneName) const
