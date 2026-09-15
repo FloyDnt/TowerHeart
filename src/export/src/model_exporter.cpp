@@ -323,7 +323,7 @@ public:
             if (!carriesAlpha(*map)) {
                 index = add(slot);
             } else if (Result<image::Image> rgb = normalMapAsRgb(*map); rgb) {
-                index = derived(key, pictureName(slot) + "_normal", std::move(*rgb));
+                index = derived(key, pictureName(slot) + "_normal", slot.chunk + "_normal", std::move(*rgb));
             } else {
                 m_warnings.push_back(slot.chunk + ": " + rgb.error().message);
             }
@@ -345,7 +345,12 @@ public:
         const std::shared_ptr<const image::Image> maskMap = colourMap ? picture(mask) : nullptr;
         if (colourMap && maskMap) {
             if (Result<image::Image> cut = withMaskAlpha(*colourMap, *maskMap); cut) {
-                index = derived(key, pictureName(colour) + "_cutout", std::move(*cut));
+                // the mask is part of the name: one colour map of the game is
+                // read through two different masks, so the pair is what a
+                // picture of this kind is, and two documents of one folder
+                // agree on the file only when both records name it
+                index = derived(key, pictureName(colour) + "_cutout_" + pictureName(mask),
+                                colour.chunk + "_cutout_" + mask.chunk, std::move(*cut));
             } else {
                 m_warnings.push_back(colour.chunk + ": " + cut.error().message);
             }
@@ -395,12 +400,15 @@ private:
         return std::make_shared<const image::Image>(std::move(*loaded));
     }
 
-    /// A picture built for this document rather than read from a record.
-    int derived(const std::string& key, std::string name, image::Image picture)
+    /// A picture built for this document rather than read from a record:
+    /// `key` tells it apart from every other entry, `file` names the file it
+    /// writes to, and both are built out of the chunks it came from.
+    int derived(const std::string& key, std::string name, std::string file, image::Image picture)
     {
         GltfTexture texture;
         texture.chunk = key;
         texture.name = std::move(name);
+        texture.file = std::move(file);
         texture.image = std::make_shared<const image::Image>(std::move(picture));
         texture.derived = true;
         m_scene.textures.push_back(std::move(texture));
@@ -654,7 +662,7 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
                         entry.alphaCutoff = 0.5f; // the threshold the renderer discards at
                         break;
                     case geometry::BlendMode::Blend:
-                    case geometry::BlendMode::Additive: entry.alphaMode = GltfAlphaMode::Blend; break;
+                    case geometry::BlendMode::Effect: entry.alphaMode = GltfAlphaMode::Blend; break;
                     case geometry::BlendMode::Opaque: break;
                     }
                     // 25 records say opaque over a colour map whose alpha is a
@@ -667,6 +675,16 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
                     if (cutByMap) {
                         entry.alphaMode = GltfAlphaMode::Mask;
                         entry.alphaCutoff = 0.5f;
+                    }
+                    // the classes whose programs carry no light say so, and
+                    // the flat colour of a Fill record is the whole of its
+                    // surface: it has no colour map to carry it
+                    entry.unlit = type != nullptr && !type->lit;
+                    if (const geometry::FillColor fill = geometry::fillColorOf(record); fill.set) {
+                        const bool blended =
+                            blend == geometry::BlendMode::Blend || blend == geometry::BlendMode::Effect;
+                        entry.baseColorFactor = {fill.r, fill.g, fill.b,
+                                                 blended ? geometry::blendValueOf(record) : 1.0f};
                     }
                     if (type == nullptr) {
                         warnings.push_back("the material " + materialChunk + " is of the shader class " +

@@ -71,7 +71,7 @@ TEST_CASE("the blend byte reads as one of four modes and the blend value scales 
     CHECK(geometry::blendModeOf(materialOf(36, std::nullopt, {}, {})) == geometry::BlendMode::Opaque);
     CHECK(geometry::blendModeOf(materialOf(8, 0x00, {}, {})) == geometry::BlendMode::Opaque);
     CHECK(geometry::blendModeOf(materialOf(8, 0x01, {}, {})) == geometry::BlendMode::Blend);
-    CHECK(geometry::blendModeOf(materialOf(8, 0x06, {}, {})) == geometry::BlendMode::Additive);
+    CHECK(geometry::blendModeOf(materialOf(8, 0x06, {}, {})) == geometry::BlendMode::Effect);
     CHECK(geometry::blendModeOf(materialOf(40, 0x7f, {}, {})) == geometry::BlendMode::AlphaTest);
     CHECK(geometry::blendModeOf(materialOf(8, 0x02, {}, {})) ==
           geometry::BlendMode::Opaque); // no such byte in the files
@@ -123,6 +123,36 @@ TEST_CASE("the slots of a material are found by role through its class", "[geome
     CHECK_FALSE(geometry::specularOf(odd).set);
 }
 
+TEST_CASE("the two classes without light say so, and Fill carries a flat colour", "[geometry][material]")
+{
+    CHECK_FALSE(geometry::materialClass(22)->lit);
+    CHECK_FALSE(geometry::materialClass(32)->lit);
+    CHECK(geometry::materialClass(8)->lit);
+    CHECK(geometry::materialClass(36)->lit);
+
+    // fields 42, 43 and 44 are FillColorR, G and B; a field the record leaves
+    // out is one, so a black fill states three zeroes and a white one nothing
+    const geometry::FillColor black =
+        geometry::fillColorOf(materialOf(22, 0x00, {}, {{42, 0.0f}, {43, 0.0f}, {44, 0.0f}}));
+    CHECK(black.set);
+    CHECK(black.r == Approx(0.0f));
+    CHECK(black.g == Approx(0.0f));
+    CHECK(black.b == Approx(0.0f));
+    const geometry::FillColor white = geometry::fillColorOf(materialOf(22, 0x00, {}, {}));
+    CHECK(white.set);
+    CHECK(white.r == Approx(1.0f));
+    CHECK(white.g == Approx(1.0f));
+    CHECK(white.b == Approx(1.0f));
+    const geometry::FillColor half = geometry::fillColorOf(materialOf(22, 0x00, {}, {{43, 0.5f}}));
+    CHECK(half.r == Approx(1.0f));
+    CHECK(half.g == Approx(0.5f));
+    CHECK(half.b == Approx(1.0f));
+    // no other class carries one: 42 is the normal map of Metal
+    CHECK_FALSE(geometry::fillColorOf(materialOf(36, 0x00, {30, 42}, {})).set);
+    CHECK_FALSE(geometry::fillColorOf(materialOf(32, 0x00, {30}, {})).set);
+    CHECK_FALSE(geometry::fillColorOf(materialOf(55, 0x00, {30}, {})).set);
+}
+
 TEST_CASE("every material of the installation fits its class: records, slots, numbers and blend bytes",
           "[geometry][material][game]")
 {
@@ -144,6 +174,12 @@ TEST_CASE("every material of the installation fits its class: records, slots, nu
     };
     std::map<u8, ClassCount> classes;
     size_t total = 0;
+    // The colour map of a cut out Metal, Relief or Overlord record and the
+    // mask its alpha comes out of: the picture the exporter builds is that
+    // pair, and the census below says whether the colour map alone would name
+    // it without meeting two different pictures under one file name.
+    std::map<std::string, std::set<std::string>> masksOfColour;
+    size_t cutoutPairs = 0;
     for (const ContentFile& f : content.scan()) {
         if (f.kind != ContentKind::ResourcePack) {
             continue;
@@ -194,6 +230,14 @@ TEST_CASE("every material of the installation fits its class: records, slots, nu
                 CHECK(highlight.set);
                 CHECK(highlight.power > 0.0f);
                 CHECK(highlight.power <= 100.0f);
+            }
+            if (type->alphaFromMask && geometry::blendModeOf(*material) != geometry::BlendMode::Opaque) {
+                const geometry::TextureSlot* colour = material->diffuse();
+                const geometry::TextureSlot* mask = geometry::maskOf(*material);
+                if (colour != nullptr && mask != nullptr && !colour->chunk.empty() && !mask->chunk.empty()) {
+                    masksOfColour[colour->chunk].insert(mask->chunk);
+                    ++cutoutPairs;
+                }
             }
         }
     }
@@ -264,4 +308,21 @@ TEST_CASE("every material of the installation fits its class: records, slots, nu
     CHECK(classes[54].withoutBlendByte == 24);
     CHECK(classes[50].blendBytes[0x01] == 16);
     CHECK(classes[22].blendBytes[0x00] == 30);
+
+    // The pictures the exporter builds out of a colour map and a mask: 253
+    // records name such a pair, 156 colour maps among them, and one of those
+    // is read through two different masks. That one record is why the file
+    // written beside a document is named after both chunks and not after the
+    // colour map alone.
+    CHECK(cutoutPairs == 253);
+    CHECK(masksOfColour.size() == 156);
+    std::map<std::string, std::set<std::string>> shared;
+    for (const auto& [colour, masks] : masksOfColour) {
+        if (masks.size() > 1) {
+            shared.emplace(colour, masks);
+        }
+    }
+    REQUIRE(shared.size() == 1);
+    CHECK(shared.begin()->first == "[MINION_BLACK]TX\\5");
+    CHECK(shared.begin()->second == std::set<std::string>{"[MINION]TX\\28", "[MINION_BLACK]TX\\6"});
 }

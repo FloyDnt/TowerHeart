@@ -119,14 +119,18 @@ MaterialLook materialLookOf(const geometry::Material& material, const container:
     look.blendValue = geometry::blendValueOf(material);
     const geometry::MaterialClass* type = geometry::materialClass(material.shaderClass);
     look.alphaFromMask = type != nullptr && type->alphaFromMask;
-    const bool blended =
-        look.blendMode == geometry::BlendMode::Blend || look.blendMode == geometry::BlendMode::Additive;
+    const bool blended = look.blendMode == geometry::BlendMode::Blend || look.blendMode == geometry::BlendMode::Effect;
     look.cutout = !blended && (look.blendMode == geometry::BlendMode::AlphaTest ||
                                (!look.alphaFromMask && diffuse != nullptr && diffuse->cutoutAlpha));
     const geometry::SpecularSettings highlight = geometry::specularOf(material);
     if (highlight.set) {
         look.specularPower = highlight.power;
         look.specularStrength = highlight.strength;
+    }
+    look.unlit = type != nullptr && !type->lit;
+    if (const geometry::FillColor fill = geometry::fillColorOf(material); fill.set) {
+        look.flatColor = true;
+        look.color = glm::vec3(fill.r, fill.g, fill.b);
     }
     if (const geometry::TextureSlot* slot = geometry::normalMapOf(material); slot != nullptr) {
         look.normalMap = loadPicture(pack, source, *slot);
@@ -174,8 +178,10 @@ void MaterialUploader::apply(DrawMaterial& material, const std::string& diffuseC
     // nothing honest to test, so such a part draws whole
     material.alphaFromMask = look.alphaFromMask && material.mask != nullptr;
     material.alphaTest = look.cutout && (look.alphaFromMask ? material.alphaFromMask : material.diffuse != nullptr);
-    material.blend = look.blendMode == geometry::BlendMode::Blend || look.blendMode == geometry::BlendMode::Additive;
-    material.color.a = look.blendValue;
+    material.blend = look.blendMode == geometry::BlendMode::Blend || look.blendMode == geometry::BlendMode::Effect;
+    material.unlit = look.unlit;
+    material.flatColor = look.flatColor;
+    material.color = glm::vec4(look.color, look.blendValue);
     material.specularPower = look.specularPower;
     // a handful of Metal records state a negative strength (-2 to -1); the
     // program of the game would turn their highlight into a shadow and their

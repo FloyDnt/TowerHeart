@@ -25,6 +25,8 @@ uniform vec3 uFogColor;
 uniform vec2 uFogRange; // start, end; end > start guaranteed by the caller
 uniform vec3 uCameraPos;
 uniform int uUnlit;
+// the material paints one colour and samples no map at all
+uniform int uFlatColor;
 uniform int uAlphaTest;
 // the other maps of the material record, each with a switch saying it is
 // bound: the normal map keeps x in alpha and y in green, the mask the alpha
@@ -179,7 +181,10 @@ void main()
     }
     // the alpha of the atlas is a specular mask, not coverage, so the terrain
     // path answers opaque
-    vec4 base = uColor * (uTerrain != 0 ? vec4(terrainColour(), 1.0) : texture(uDiffuse, vUv));
+    vec4 base = uColor;
+    if (uFlatColor == 0) {
+        base *= (uTerrain != 0 ? vec4(terrainColour(), 1.0) : texture(uDiffuse, vUv));
+    }
     vec4 maskTexel = uHasMask != 0 ? texture(uMask, vUv) : vec4(1.0);
     // the alpha the game tests and blends with: the colour map, or the red of
     // the mask on the classes that keep it there; the blend value of the

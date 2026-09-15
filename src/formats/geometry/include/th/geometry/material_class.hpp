@@ -36,11 +36,16 @@ enum class ShadingModel : u8
 [[nodiscard]] const char* shadingModelName(ShadingModel model);
 
 /// The byte of field 40. Absent on 852 records, which draw opaque.
+///
+/// Mode 6 is the one the light beams, the fire and the magic shields carry,
+/// which is where the name comes from; whether the engine adds such a surface
+/// instead of blending it stays a guess off those names, as the executable
+/// holds no string for any of the four modes and no program decides it.
 enum class BlendMode : u8
 {
     Opaque = 0x00,
     Blend = 0x01,     // alpha blending, the alpha scaled by the blend value of field 41
-    Additive = 0x06,  // the mode of light beams, fire and magic shields
+    Effect = 0x06,    // the mode of light beams, fire and magic shields
     AlphaTest = 0x7f, // cut out where the alpha is below the threshold
 };
 
@@ -74,6 +79,8 @@ struct MaterialClass
     u32 specularStrengthField = 0; // multiplier of highlight and reflection
     u32 fresnelMinField = 0;
     u32 fresnelMaxField = 0;
+    /// The red of the flat colour; green and blue follow in the next two ids.
+    u32 fillColorField = 0;
     /// The pixel program writes the red channel of the mask as alpha, so the
     /// blend byte reads that channel and not the alpha of the colour map.
     bool alphaFromMask = false;
@@ -117,5 +124,18 @@ struct SpecularSettings
 };
 
 [[nodiscard]] SpecularSettings specularOf(const Material& material);
+
+/// The flat colour of a class that has one. Every component is one where the
+/// record leaves its field out, which is how the files spell white: a black
+/// fill writes three zeroes and a white one writes nothing.
+struct FillColor
+{
+    f32 r = 1.0f;
+    f32 g = 1.0f;
+    f32 b = 1.0f;
+    bool set = false; // the class carries a flat colour at all
+};
+
+[[nodiscard]] FillColor fillColorOf(const Material& material);
 
 } // namespace th::geometry

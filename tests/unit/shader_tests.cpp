@@ -588,6 +588,29 @@ TEST_CASE("every shader program of the system pack parses with a constant table 
     }
     CHECK_FALSE(byKey["vertex DefaultVL"]->code.declaresInput(shader::InputUsage::Tangent));
 
+    // The family class 32 draws with carries no light at all: neither the
+    // ambient nor the array of directional lights every lit family is fed,
+    // and no normal on the way in. Fill is fed one colour and samples nothing.
+    // That is what the unlit flag of the class table stands on.
+    for (const char* name : {"vertex Default", "pixel Default", "pixel Fill"}) {
+        REQUIRE(byKey.count(name) == 1);
+        INFO(name);
+        CHECK(byKey[name]->code.constantTable->find("DL") == nullptr);
+        CHECK(byKey[name]->code.constantTable->find("Ambient") == nullptr);
+        CHECK(byKey[name]->code.constantTable->find("PL") == nullptr);
+    }
+    CHECK_FALSE(byKey["vertex Default"]->code.declaresInput(shader::InputUsage::Normal));
+    CHECK(byKey["vertex Default"]->code.declaresInput(shader::InputUsage::TexCoord));
+    // where a family lights follows from its model: the vertex lit one is fed
+    // the lights in the vertex program, the per pixel ones in the pixel program
+    for (const char* name : {"vertex DefaultVL", "pixel DefaultPPL", "pixel Metal", "pixel Relief"}) {
+        REQUIRE(byKey.count(name) == 1);
+        INFO(name);
+        CHECK(byKey[name]->code.constantTable->find("DL") != nullptr);
+        CHECK(byKey[name]->code.constantTable->find("Ambient") != nullptr);
+    }
+    CHECK(byKey["vertex Metal"]->code.constantTable->find("PL") != nullptr);
+
     // the four include texts and what they declare
     std::map<std::string, std::vector<shader::Declaration>> texts;
     for (const container::AssetRecord* record : includes) {

@@ -80,7 +80,7 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 constexpr const char* kBoolOptions[] = {
     "verbose",   "quiet",           "json",    "help",           "list",        "flip",         "entities",
     "unknown",   "expansion",       "source",  "embed-textures", "dry-run",     "no-overwrite", "script-listing",
-    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown"};
+    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown",     "disasm"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",          "offset",     "end",          "depth",        "children",
@@ -233,7 +233,8 @@ Args parseArgs(int argc, char** argv)
         "key", "text: the row named by TAG@SCENE ID@TEXT ID",
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
-        "out", "export: output folder", cxxopts::value<std::string>())(
+        "disasm", "shader: print the byte code instruction by instruction")("out", "export: output folder",
+                                                                            cxxopts::value<std::string>())(
         "preset", "export: named preset applied before the flags below, Blender | Unity | Godot | Archive | Custom",
         cxxopts::value<std::string>())("layout", "export: mirror the installation or flatten it, mirror | flat",
                                        cxxopts::value<std::string>())(
@@ -363,8 +364,9 @@ int runHelp(const Args&)
     line("               [--json]");
     line("  thcli shader <game root|System.psp>          the vertex and pixel programs of the system pack and");
     line("               [<name|chunk>] [--source]        their include texts: one line each, or for one name the");
-    line("               [--json]                         profile, the inputs, the samplers, the constant table");
-    line("                                                and the console build; --source prints an include text");
+    line("               [--disasm] [--json]              profile, the inputs, the samplers, the constant table");
+    line("                                                and the console build; --source prints an include text,");
+    line("                                                --disasm the byte code instruction by instruction");
     line("");
     line("  format research bench - a record is addressed by <file>|<chunk> under a game root:");
     line("  thcli lab tree <root> <file>|<chunk>         structure tree of one record");
@@ -2193,7 +2195,7 @@ json::Value programJson(const shader::Program& program)
     out.set("sourcePath", program.sourcePath);
     out.set("secondSourcePath", program.secondSourcePath);
     out.set("byteCodeBytes", static_cast<unsigned long long>(program.byteCode.size()));
-    out.set("instructions", program.code.instructions);
+    out.set("instructionCount", program.code.instructions);
     out.set("textureLoads", program.code.textureLoads);
     json::Value inputs = json::Value::array();
     for (const shader::InputDeclaration& input : program.code.inputs) {
@@ -2248,6 +2250,66 @@ json::Value programJson(const shader::Program& program)
     return out;
 }
 
+/// One operand of a disassembled instruction: the text it is written as and
+/// the register it names.
+json::Value operandJson(const shader::Operand& operand)
+{
+    json::Value out = json::Value::object();
+    out.set("text", operand.text());
+    out.set("file", shader::registerTypeName(operand.type));
+    out.set("index", static_cast<int>(operand.index));
+    if (operand.destination) {
+        std::string mask;
+        for (int i = 0; i < 4; ++i) {
+            if ((operand.writeMask & (1u << i)) != 0) {
+                mask += "xyzw"[i];
+            }
+        }
+        out.set("writeMask", mask);
+    } else {
+        std::string swizzle;
+        for (const u8 component : operand.swizzle) {
+            swizzle += "xyzw"[component & 3u];
+        }
+        out.set("swizzle", swizzle);
+        if (operand.modifier != shader::SourceModifier::None) {
+            out.set("modifier", shader::sourceModifierName(operand.modifier));
+        }
+    }
+    if (operand.relative) {
+        out.set("relative", true);
+    }
+    return out;
+}
+
+json::Value instructionJson(const shader::Instruction& instruction)
+{
+    json::Value out = json::Value::object();
+    out.set("name", instruction.name);
+    out.set("opcode", shader::opcodeName(instruction.opcode));
+    out.set("text", instruction.text());
+    json::Value operands = json::Value::array();
+    for (const shader::Operand& operand : instruction.operands) {
+        operands.push(operandJson(operand));
+    }
+    out.set("operands", std::move(operands));
+    if (!instruction.constants.empty()) {
+        json::Value values = json::Value::array();
+        for (const f32 value : instruction.constants) {
+            values.push(static_cast<double>(value));
+        }
+        out.set("constants", std::move(values));
+    }
+    if (instruction.input) {
+        out.set("usage", shader::inputUsageName(instruction.input->usage));
+        out.set("usageIndex", static_cast<int>(instruction.input->usageIndex));
+    }
+    if (instruction.sampler) {
+        out.set("sampler", shader::samplerKindName(*instruction.sampler));
+    }
+    return out;
+}
+
 json::Value includeJson(const shader::Include& include)
 {
     json::Value out = json::Value::object();
@@ -2279,6 +2341,20 @@ json::Value includeJson(const shader::Include& include)
     }
     out.set("declarations", std::move(declarations));
     return out;
+}
+
+/// The listing of a program, or the reason there is none.
+void printDisassembly(const shader::Program& program)
+{
+    const Result<shader::Disassembly> listing = shader::disassemble(ByteSpan(program.byteCode));
+    if (!listing) {
+        line("disassembly: {}", listing.error().message);
+        return;
+    }
+    line("");
+    for (const shader::Instruction& instruction : listing->instructions) {
+        line("  {}", instruction.text());
+    }
 }
 
 void printProgram(const shader::Program& program)
@@ -2369,7 +2445,7 @@ void printInclude(const shader::Include& include, bool withText)
 int runShader(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli shader <game root|System.psp> [<name|chunk>] [--source] [--json]");
+        return fail("usage: thcli shader <game root|System.psp> [<name|chunk>] [--source] [--disasm] [--json]");
     }
     const std::filesystem::path path = shaderPackPath(file::fromUtf8(args.positional[0]));
     Result<container::Pack> opened = container::Pack::open(path);
@@ -2379,6 +2455,7 @@ int runShader(const Args& args)
     const shader::ShaderLoader loader(*opened);
     const std::string wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
     const bool asJson = args.has("json");
+    const bool withListing = args.has("disasm");
 
     if (wanted.empty()) {
         // the whole list: one line per record
@@ -2461,7 +2538,19 @@ int runShader(const Args& args)
             return fail(program.error().message);
         }
         if (asJson) {
-            all.push(programJson(*program));
+            json::Value entry = programJson(*program);
+            if (withListing) {
+                const Result<shader::Disassembly> listing = shader::disassemble(ByteSpan(program->byteCode));
+                if (!listing) {
+                    return fail(listing.error().message);
+                }
+                json::Value instructions = json::Value::array();
+                for (const shader::Instruction& instruction : listing->instructions) {
+                    instructions.push(instructionJson(instruction));
+                }
+                entry.set("instructions", std::move(instructions));
+            }
+            all.push(std::move(entry));
             continue;
         }
         if (!first) {
@@ -2470,6 +2559,9 @@ int runShader(const Args& args)
         first = false;
         line("file       : {}", file::toUtf8(path));
         printProgram(*program);
+        if (withListing) {
+            printDisassembly(*program);
+        }
     }
     if (asJson) {
         json::Value out = json::Value::object();

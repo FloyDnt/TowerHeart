@@ -54,6 +54,10 @@ struct DrawMaterial
     bool alphaTest = false;
     bool doubleSided = true;
     bool unlit = false;
+    /// The material has no colour map by its class (the flat fill of the
+    /// game, the markers of a map): `color` is the whole of the surface and no
+    /// stand-in picture is multiplied into it.
+    bool flatColor = false;
     /// The alpha of the item is coverage, not a cutout: it is drawn after the
     /// opaque items and leaves the depth buffer alone. Items of one scene are
     /// not sorted against each other, so this is for the few surfaces that do

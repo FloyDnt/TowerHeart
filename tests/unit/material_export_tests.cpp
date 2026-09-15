@@ -6,12 +6,14 @@
 #include "image_builders.hpp"
 
 #include <th/container/pack.hpp>
+#include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/export/gltf_writer.hpp>
 #include <th/export/model_exporter.hpp>
 #include <th/geometry/material_class.hpp>
 #include <th/image/png.hpp>
 
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -198,8 +200,95 @@ TEST_CASE("a metal material goes out cut by its mask, its normal map as RGB and 
     CHECK(material0.get("extras").get("shaderClass").asInt(-1) == 36);
     // three pictures beside the document: the cut colour map, the RGB normal
     // map and the specular colour map, the two derived ones under names of
-    // their own
-    CHECK(doc.images.size() == 3);
+    // their own. A picture built here is named after the records it was built
+    // out of, so two documents of one folder write one file and not two.
+    REQUIRE(doc.images.size() == 3);
+    std::vector<std::string> pictures;
+    for (const std::filesystem::directory_entry& beside : std::filesystem::directory_iterator(dir)) {
+        if (file::extension(beside.path()) == "png") {
+            pictures.push_back(file::toUtf8(beside.path().filename()));
+        }
+    }
+    std::sort(pictures.begin(), pictures.end());
+    CHECK(pictures ==
+          std::vector<std::string>{"[TEST]TX_0_cutout_[TEST]TX_2.png", "[TEST]TX_1_normal.png", "[TEST]TX_3.png"});
+}
+
+TEST_CASE("a fill material goes out as its flat colour, lit by nothing", "[model][export][material]")
+{
+    // FillColorR/G/B are fields 42, 43 and 44; a component the record leaves
+    // out is one, which is how the files spell white
+    test::MaterialOptions material;
+    material.shaderClass = 22;
+    material.flags = 0x00;
+    material.scalars = {{42, 0.0f}, {44, 0.25f}};
+
+    std::vector<Bytes> records = modelRecords();
+    records.push_back(test::materialRecord(material));
+
+    std::vector<std::string> warnings;
+    Result<GltfScene> scene = sceneOf(test::packOf(records, "Fill Export"), warnings);
+    REQUIRE(scene);
+    REQUIRE(scene->materials.size() == 1);
+    const GltfMaterial& entry = scene->materials[0];
+    CHECK(entry.baseColorTexture == -1);
+    CHECK(entry.unlit);
+    CHECK(entry.baseColorFactor[0] == Approx(0.0f));
+    CHECK(entry.baseColorFactor[1] == Approx(1.0f)); // the field the record leaves out
+    CHECK(entry.baseColorFactor[2] == Approx(0.25f));
+    CHECK(entry.baseColorFactor[3] == Approx(1.0f)); // not blended, so opaque
+    CHECK(entry.extras.get("shadingModel").asString() == "fill");
+    CHECK(materialWarnings(warnings).empty());
+
+    if (!image::pngWriterAvailable()) {
+        SKIP("this build carries no PNG writer");
+    }
+    const std::filesystem::path dir = makeOutputDir("th_gltf_fill");
+    const Result<GltfOutput> written = writeGltf(*scene, dir / "fill.gltf");
+    REQUIRE(written);
+    const thtest::GltfDocument doc = thtest::readGltf(dir / "fill.gltf");
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+    REQUIRE(doc.json.has("extensionsUsed"));
+    REQUIRE(doc.json.get("extensionsUsed").asArray().size() == 1);
+    CHECK(doc.json.get("extensionsUsed").asArray()[0].asString() == "KHR_materials_unlit");
+    const json::Value& material0 = doc.json.get("materials").asArray()[0];
+    REQUIRE(material0.has("extensions"));
+    CHECK(material0.get("extensions").has("KHR_materials_unlit"));
+    const json::Value& factor = material0.get("pbrMetallicRoughness").get("baseColorFactor");
+    REQUIRE(factor.asArray().size() == 4);
+    CHECK(factor.asArray()[0].asNumber(-1) == Approx(0.0));
+    CHECK(factor.asArray()[2].asNumber(-1) == Approx(0.25));
+    CHECK(doc.images.empty());
+}
+
+TEST_CASE("the unlit class goes out with its colour map and no light", "[model][export][material]")
+{
+    const Bytes colour = bgraLevel([](u32, u32) { return std::array<u8, 4>{5, 6, 7, 255}; });
+    test::MaterialOptions material;
+    material.shaderClass = 32;
+    material.flags = 0x01;
+    material.scalars = {{41, 0.5f}};
+    material.slots = {{30, "[]TX\\0", "Glass.dds", false}};
+
+    std::vector<Bytes> records = modelRecords();
+    records.push_back(pictureRecordOf("[TEST]TX\\0", "Glass.dds", colour));
+    records.push_back(test::materialRecord(material));
+
+    std::vector<std::string> warnings;
+    Result<GltfScene> scene = sceneOf(test::packOf(records, "Unlit Export"), warnings);
+    REQUIRE(scene);
+    REQUIRE(scene->materials.size() == 1);
+    const GltfMaterial& entry = scene->materials[0];
+    CHECK(entry.unlit);
+    CHECK(entry.baseColorTexture >= 0);
+    CHECK(entry.alphaMode == GltfAlphaMode::Blend);
+    // the class carries no flat colour of its own, so the factor stays white
+    CHECK(entry.baseColorFactor[0] == Approx(1.0f));
+    CHECK(entry.baseColorFactor[3] == Approx(1.0f));
+    CHECK(entry.extras.get("shadingModel").asString() == "unlit");
+    CHECK(entry.extras.get("materialType").asString() == "Default");
+    CHECK(materialWarnings(warnings).empty());
 }
 
 TEST_CASE("the blend byte of a default material says how its alpha reads", "[model][export][material]")
@@ -213,7 +302,7 @@ TEST_CASE("the blend byte of a default material says how its alpha reads", "[mod
         const char* mode;
     };
     const std::vector<Case> cases{
-        {true, 0x01, {{41, 0.6f}}, GltfAlphaMode::Blend, "blend"}, {true, 0x06, {}, GltfAlphaMode::Blend, "additive"},
+        {true, 0x01, {{41, 0.6f}}, GltfAlphaMode::Blend, "blend"}, {true, 0x06, {}, GltfAlphaMode::Blend, "effect"},
         {true, 0x7f, {}, GltfAlphaMode::Mask, "alphaTest"},        {true, 0x00, {}, GltfAlphaMode::Opaque, "opaque"},
         {false, 0x00, {}, GltfAlphaMode::Opaque, "opaque"},
     };

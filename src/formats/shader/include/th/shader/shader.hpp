@@ -236,6 +236,141 @@ struct ByteCode
 /// Reads a constant table from the bytes that follow the "CTAB" tag.
 [[nodiscard]] Result<ConstantTable> parseConstantTable(ByteSpan table);
 
+/// Register file an operand names. The numbers are the ones the token stream
+/// spells; three bits sit at 28 and two more at 11.
+enum class RegisterType : u8
+{
+    Temp = 0,         // r
+    Input = 1,        // v
+    Const = 2,        // c
+    Address = 3,      // a on a vertex program, t (a texture coordinate) on a pixel one
+    RasterOut = 4,    // oPos, oFog, oPts
+    AttributeOut = 5, // oD
+    TextureOut = 6,   // oT
+    ConstInt = 7,     // i
+    ColorOut = 8,     // oC
+    DepthOut = 9,     // oDepth
+    Sampler = 10,     // s
+    Const2 = 11,      // c, the second bank
+    Const3 = 12,
+    Const4 = 13,
+    ConstBool = 14,   // b
+    Loop = 15,        // aL
+    TempFloat16 = 16, // half precision temporary
+    Misc = 17,        // vPos, vFace
+    Label = 18,       // l
+    Predicate = 19    // p
+};
+
+/// What a source operand does to the value it reads before the instruction
+/// sees it. Only the sign is used by the shaders of the game.
+enum class SourceModifier : u8
+{
+    None = 0,
+    Negate = 1,     // -r0
+    Bias = 2,       // r0_bias
+    BiasNegate = 3, // -r0_bias
+    Sign = 4,       // r0_bx2
+    SignNegate = 5,
+    Complement = 6, // 1-r0
+    X2 = 7,         // r0_x2
+    X2Negate = 8,
+    DivideByZ = 9, // r0_dz
+    DivideByW = 10,
+    Abs = 11, // r0_abs
+    AbsNegate = 12,
+    Not = 13 // !p0
+};
+
+/// Comparison an if, break or setp carries.
+enum class Comparison : u8
+{
+    None = 0,
+    Greater = 1,
+    Equal = 2,
+    GreaterEqual = 3,
+    Less = 4,
+    NotEqual = 5,
+    LessEqual = 6
+};
+
+/// One operand of an instruction. A destination writes the components of
+/// `writeMask`, a source reads them through `swizzle`.
+struct Operand
+{
+    RegisterType type = RegisterType::Temp;
+    u16 index = 0;
+    /// Register file 3 is the address register of a vertex program and the
+    /// texture coordinate file of a pixel one, so the operand carries the
+    /// stage it was read in.
+    Stage stage = Stage::Vertex;
+    bool destination = false;
+    u8 writeMask = 0xF;                    // bit per component, x to w
+    std::array<u8, 4> swizzle{0, 1, 2, 3}; // component read into each slot
+    SourceModifier modifier = SourceModifier::None;
+    /// The index is an offset from the address register: "c40[a0.y]".
+    bool relative = false;
+    RegisterType relativeType = RegisterType::Address;
+    u16 relativeIndex = 0;
+    u8 relativeComponent = 0;
+
+    /// "r0.xyz", "-c11.x", "c40[a0.y]", "oPos".
+    [[nodiscard]] std::string text() const;
+};
+
+/// One instruction of the stream: its opcode with the modifiers that ride on
+/// the name, its operands, and what a declaration or a constant definition
+/// carries beyond them.
+struct Instruction
+{
+    u16 opcode = 0;
+    std::string name; // mnemonic with its modifiers: "dp3_sat", "dcl_position1"
+    bool saturate = false;
+    bool partialPrecision = false;
+    bool centroid = false;
+    Comparison comparison = Comparison::None;
+    std::vector<Operand> operands; // destination first
+    std::vector<f32> constants;    // def
+    std::vector<i32> integers;     // defi and defb
+    /// The vertex element a dcl of an input register names.
+    std::optional<InputDeclaration> input;
+    /// The texture kind a dcl of a sampler names.
+    std::optional<SamplerKind> sampler;
+    /// The register an instruction is predicated on.
+    std::optional<Operand> predicate;
+
+    /// "mad r0.xyz, r1.yzxw, r2.zxyw, -r3".
+    [[nodiscard]] std::string text() const;
+};
+
+/// A token stream read instruction by instruction.
+struct Disassembly
+{
+    Stage stage = Stage::Vertex;
+    u8 major = 0;
+    u8 minor = 0;
+    std::vector<Instruction> instructions;
+
+    [[nodiscard]] std::string profile() const;
+    /// The listing: the profile and one line per instruction, comment blocks
+    /// left out.
+    [[nodiscard]] std::string text() const;
+};
+
+/// Mnemonic of an opcode, "?" for a number no shader model spells.
+[[nodiscard]] const char* opcodeName(u16 opcode);
+
+/// "temp", "input", "const", "sampler" and the rest of the register files.
+[[nodiscard]] const char* registerTypeName(RegisterType type);
+
+/// "negate", "bias", "abs"; "none" for a source read as it stands.
+[[nodiscard]] const char* sourceModifierName(SourceModifier modifier);
+
+/// Reads every instruction of a token stream. Comment blocks (the constant
+/// table among them) are skipped; a stream that runs past its end, or holds
+/// no version or end token, is refused.
+[[nodiscard]] Result<Disassembly> disassemble(ByteSpan tokens);
+
 /// Header of the second blob of a program record: big-endian, a magic of
 /// 0x102A1101 on vertex and 0x102A1100 on pixel programs, then two part sizes
 /// that add up to the blob and a zero. The names of the same constants and

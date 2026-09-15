@@ -38,6 +38,7 @@ add_executable(th_tests
     unit/map_report_tests.cpp
     unit/lua50_tests.cpp
     unit/shader_tests.cpp
+    unit/shader_disasm_tests.cpp
     unit/material_class_tests.cpp
     unit/lua_decompile_tests.cpp
     unit/script_mentions_tests.cpp

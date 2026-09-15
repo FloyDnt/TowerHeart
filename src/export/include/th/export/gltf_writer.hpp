@@ -5,6 +5,7 @@
 #include <th/geometry/model.hpp>
 #include <th/image/image.hpp>
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -17,7 +18,12 @@ namespace th::exporter {
 struct GltfTexture
 {
     std::string chunk; // record the picture came from, empty for a loose file
-    std::string name;  // stem of the file written beside the document
+    std::string name;  // name the picture carries inside the document
+    /// Stem of the file written beside the document, when it is not the chunk:
+    /// a picture built here out of two records is named after both of them
+    /// ("<colour>_cutout_<mask>"), so documents sharing an output folder agree
+    /// on one file instead of each writing its own.
+    std::string file;
     std::shared_ptr<const image::Image> image;
     /// The picture was built for this document rather than read from a record
     /// (the baked albedo of a map terrain), so a file of that name left by an
@@ -43,6 +49,13 @@ struct GltfMaterial
 {
     std::string name;
     int baseColorTexture = -1; // index into GltfScene::textures, -1 for none
+    /// Colour the material carries of its own, written as baseColorFactor
+    /// when it is not plain white: the flat fill of a Fill record, its alpha
+    /// the blend value of a blended one.
+    std::array<f32, 4> baseColorFactor{1.0f, 1.0f, 1.0f, 1.0f};
+    /// The class of the record carries no light, written as
+    /// KHR_materials_unlit.
+    bool unlit = false;
     int normalTexture = -1;
     /// Colour of the highlight, written as the specular colour texture of
     /// KHR_materials_specular.

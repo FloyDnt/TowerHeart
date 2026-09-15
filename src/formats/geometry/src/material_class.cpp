@@ -15,16 +15,16 @@ constexpr std::array<MaterialClass, 14> kClasses{{
     {15, ShadingModel::ReflectiveVertexLit, "Reflective Vertex Lighting", "ReflectiveVL", "ReflectiveVL", 0, 42, 43},
     {18, ShadingModel::ReflectivePerPixel, "Reflective Per Pixel Lighting", "ReflectivePPL", "ReflectivePPL", 50, 42,
      43, 0, 0, 0, 0, 51, 52},
-    {22, ShadingModel::Fill, "Fill", "Default", "Fill", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false},
+    {22, ShadingModel::Fill, "Fill", "Default", "Fill", 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, false, false},
     {27, ShadingModel::WindVertexLit, "Wind Vertex Lighting", "WindVL", "DefaultVL"},
-    {32, ShadingModel::Unlit, "Default", "Default", "Default", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false},
-    {36, ShadingModel::Metal, "Metal", "Metal", "Metal", 42, 43, 0, 44, 49, 47, 46, 45, 52, true},
-    {38, ShadingModel::Relief, "Relief", "Relief", "Relief", 42, 0, 0, 44, 49, 47, 0, 0, 0, true},
+    {32, ShadingModel::Unlit, "Default", "Default", "Default", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false},
+    {36, ShadingModel::Metal, "Metal", "Metal", "Metal", 42, 43, 0, 44, 49, 47, 46, 45, 52, 0, true},
+    {38, ShadingModel::Relief, "Relief", "Relief", "Relief", 42, 0, 0, 44, 49, 47, 0, 0, 0, 0, true},
     {40, ShadingModel::Tree, "Tree", "Tree", "Tree"},
     {42, ShadingModel::WindPerPixel, "Wind Per Pixel Lighting", "WindPPL", "DefaultPPL", 50},
     {48, ShadingModel::Lava, "Lava", "Lava", "Lava"},
     {50, ShadingModel::Waterfall, "Waterfall", "Waterfall", "Waterfall"},
-    {54, ShadingModel::Overlord, "Overlord", "Overlord", "Overlord", 42, 43, 0, 44, 0, 47, 46, 45, 52, true},
+    {54, ShadingModel::Overlord, "Overlord", "Overlord", "Overlord", 42, 43, 0, 44, 0, 47, 46, 45, 52, 0, true},
 }};
 
 const TextureSlot* slotOfRole(const Material& material, u32 MaterialClass::* field)
@@ -65,7 +65,7 @@ const char* blendModeName(BlendMode mode)
     switch (mode) {
     case BlendMode::Opaque: return "opaque";
     case BlendMode::Blend: return "blend";
-    case BlendMode::Additive: return "additive";
+    case BlendMode::Effect: return "effect";
     case BlendMode::AlphaTest: return "alphaTest";
     }
     return "?";
@@ -93,7 +93,7 @@ BlendMode blendModeOf(const Material& material)
     }
     switch (*material.flags) {
     case static_cast<u8>(BlendMode::Blend): return BlendMode::Blend;
-    case static_cast<u8>(BlendMode::Additive): return BlendMode::Additive;
+    case static_cast<u8>(BlendMode::Effect): return BlendMode::Effect;
     case static_cast<u8>(BlendMode::AlphaTest): return BlendMode::AlphaTest;
     default: return BlendMode::Opaque;
     }
@@ -148,6 +148,21 @@ SpecularSettings specularOf(const Material& material)
     out.power = *power;
     // Relief states no strength of its own; the highlight then rides at one
     out.strength = type->specularStrengthField ? scalarOf(material, type->specularStrengthField).value_or(1.0f) : 1.0f;
+    out.set = true;
+    return out;
+}
+
+FillColor fillColorOf(const Material& material)
+{
+    FillColor out;
+    const MaterialClass* type = materialClass(material.shaderClass);
+    if (type == nullptr || type->fillColorField == 0) {
+        return out;
+    }
+    const u32 first = type->fillColorField;
+    out.r = scalarOf(material, first).value_or(1.0f);
+    out.g = scalarOf(material, first + 1).value_or(1.0f);
+    out.b = scalarOf(material, first + 2).value_or(1.0f);
     out.set = true;
     return out;
 }

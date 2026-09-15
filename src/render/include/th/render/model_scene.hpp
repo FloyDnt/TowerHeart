@@ -36,6 +36,13 @@ struct MaterialLook
     bool cutout = false;
     float specularPower = 0.0f; // zero when the class has no highlight or the record states none
     float specularStrength = 0.0f;
+    /// The programs of the class carry no light (Fill and the unlit Default):
+    /// what the record names goes to the screen as it is.
+    bool unlit = false;
+    /// The class has no colour map at all and paints `color` over the whole
+    /// surface (Fill); every other class leaves this false and `color` white.
+    bool flatColor = false;
+    glm::vec3 color{1.0f, 1.0f, 1.0f};
     std::string normalMapChunk;
     std::shared_ptr<const image::Image> normalMap;
     std::string specularMapChunk;

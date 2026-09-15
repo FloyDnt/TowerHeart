@@ -1,8 +1,8 @@
-// Frames of four models of the game drawn twice: with the material look the
-// shader class gives them (blend byte, mask alpha, normal map, highlight) and
-// with that look stripped back to the colour map alone. Hidden from a plain
-// run: the frames are for the eyes of the owner, written where TH_SHOTS_DIR
-// points or into the render dump folder.
+// Frames of seven models of the game drawn twice: with the material look the
+// shader class gives them (blend byte, mask alpha, normal map, highlight, the
+// two classes without light) and with that look stripped back to the colour
+// map alone. Hidden from a plain run: the frames are for the eyes of the
+// owner, written where TH_SHOTS_DIR points or into the render dump folder.
 #include "gl_fixture.hpp"
 
 #include <th/core/content_root.hpp>
@@ -54,14 +54,16 @@ void stripLook(render::Scene& scene, const render::ModelScene& built)
         material.specularPower = 0.0f;
         material.specularStrength = 0.0f;
         material.blend = false;
-        material.color.a = 1.0f;
+        material.unlit = false;
+        material.flatColor = false;
+        material.color = glm::vec4(1.0f);
         material.alphaTest = part.diffuse && part.diffuse->cutoutAlpha;
     }
 }
 
 } // namespace
 
-TEST_CASE("frames of four models before and after the material look", "[.shots][render][gl][game]")
+TEST_CASE("frames of seven models before and after the material look", "[.shots][render][gl][game]")
 {
     GlFixture& gl = GlFixture::instance();
     if (!gl.ready()) {
@@ -88,12 +90,17 @@ TEST_CASE("frames of four models before and after the material look", "[.shots][
         const char* file;
     };
     // a metal creature with its fur cut by the mask, a tree with its wind
-    // swayed trunk, a reflective per pixel barrel and the beetle as control
+    // swayed trunk, a reflective per pixel barrel, the beetle as control, a
+    // village lantern and a miner helmet of the unlit class, and a plane that
+    // is nothing but the flat colour of a Fill record
     const Wanted wanted[] = {
         {"Character Skull Tribe.prp", "[SKULL_TRIBE]OBJ\\0", "boar"},
         {"Env Dwarf - Quarry.prp", "[DWARF_VEGETATION]OBJ\\1", "pine"},
         {"Env Dwarf - Gold Mine.prp", "[DWARF_HH_PROPS]OBJ\\16", "barrel"},
         {"Character Beetle.prp", "[FIRE_BEETLE]OBJ\\10", "beetle"},
+        {"Structures Dwarf Surface.prp", "[DWARF_VILLAGE]OBJ\\124", "lantern"},
+        {"Character Dwarf.prp", "[DWARF]OBJ\\7", "helmet"},
+        {"Structures_Dwarf_HH.prp", "[DWARF_HOMEYHALLS]OBJ\\85", "fill"},
     };
 
     constexpr u32 kSize = 512;
@@ -108,7 +115,9 @@ TEST_CASE("frames of four models before and after the material look", "[.shots][
 
         notes << want.chunk << "  " << built->model.name << "\n";
         for (const render::ModelPart& part : built->parts) {
-            notes << "  " << part.name << ": material " << part.materialChunk << ", blend "
+            notes << "  " << part.name << ": material " << part.materialChunk << ", unlit "
+                  << (part.look.unlit ? "yes" : "no") << ", flat colour " << (part.look.flatColor ? "yes" : "no")
+                  << " (" << part.look.color.r << " " << part.look.color.g << " " << part.look.color.b << "), blend "
                   << geometry::blendModeName(part.look.blendMode) << ", cutout " << (part.look.cutout ? "yes" : "no")
                   << ", alpha from mask " << (part.look.alphaFromMask ? "yes" : "no") << ", normal map "
                   << (part.look.normalMap ? part.look.normalMapChunk : std::string("-")) << ", specular power "

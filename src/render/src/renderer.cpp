@@ -579,6 +579,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
                 shader.set("uSpecularStrength", item.material.specularStrength);
                 shader.set("uColor", item.material.color);
                 shader.set("uUnlit", item.material.unlit ? 1 : 0);
+                shader.set("uFlatColor", item.material.flatColor ? 1 : 0);
                 shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
                 shader.set("uSelected", item.selected ? 1 : 0);
             }

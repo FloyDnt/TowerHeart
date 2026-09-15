@@ -341,8 +341,8 @@ TEST_CASE("materials carry the maps and say how their alpha reads", "[model][exp
     picture->levels.push_back(image::MipLevel{2, 2, Bytes(16, 200)});
 
     GltfScene scene = makeScene(makeSquare(), "painted");
-    scene.textures.push_back(GltfTexture{"[NS]TX\\1", "colour", picture});
-    scene.textures.push_back(GltfTexture{"[NS]TX\\2", "bumps", picture});
+    scene.textures.push_back(GltfTexture{.chunk = "[NS]TX\\1", .name = "colour", .image = picture});
+    scene.textures.push_back(GltfTexture{.chunk = "[NS]TX\\2", .name = "bumps", .image = picture});
     GltfMaterial material;
     material.name = "paint";
     material.baseColorTexture = 0;
