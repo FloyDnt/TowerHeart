@@ -10,12 +10,23 @@ layout(location = 3) in uvec3 aBones;  // bone bytes, indices into the palette
 layout(location = 4) in vec2 aWeights; // weight bytes, normalised to byte / 255
 layout(location = 5) in mat4 aInstance; // takes locations 5..8, one per instance
 layout(location = 9) in uint aInstanceId; // pick id of the copy, zero without one
+layout(location = 10) in vec3 aAnchor; // sprite sheets: the point the quad of the vertex expands around
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform int uInfluences; // bones blended per vertex: 0 (static), 2 or 3
 uniform int uInstanced;  // the draw carries aInstance, uModel is its local part
 uniform vec2 uOutline; // clip space silhouette growth, zero on a plain draw
+// The draw is a sprite sheet: the anchor goes through the model matrix and
+// the position is a corner offset in the plane of the sprite, x to the right
+// and z upwards, laid along the axes of the camera so the quad faces the
+// viewer. The game does the same with a rotation matrix it hands its Tree
+// shader; the sheet keeps y for depth, which only moves the quad along the
+// line of sight.
+uniform int uSprite;
+uniform vec3 uCameraRight;
+uniform vec3 uCameraUp;
+uniform vec3 uCameraBack;
 
 // One entry per palette slot, inverseBind * world of the named bone. The
 // row-vector matrices went up with their bytes kept, so mat4 * vec4 here IS
@@ -54,6 +65,12 @@ void main()
     mat4 model = uInstanced != 0 ? aInstance * uModel : uModel;
     vec4 world = model * pos;
     vNormal = mat3(model) * nrm;
+    if (uSprite != 0) {
+        vec4 anchor = model * vec4(aAnchor, 1.0);
+        world = vec4(anchor.xyz + uCameraRight * aPosition.x + uCameraUp * aPosition.z + uCameraBack * aPosition.y,
+                     1.0);
+        vNormal = uCameraBack;
+    }
     vUv = aUv;
     vWorld = world.xyz;
     vInstanceId = aInstanceId;

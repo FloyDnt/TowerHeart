@@ -176,6 +176,9 @@ private:
     RenderSettings m_settings;
     RenderStats m_stats;
     glm::vec3 m_eye{0.0f}; // camera position of the frame, for the fog fade
+    /// Right, up and back of the camera of the frame in world space, the
+    /// axes a sprite sheet lays its quads along.
+    glm::mat3 m_cameraAxes{1.0f};
     std::string m_gpuName;
     std::string m_glVersion;
 #ifndef NDEBUG

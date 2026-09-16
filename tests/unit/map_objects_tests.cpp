@@ -563,3 +563,83 @@ TEST_CASE("the foliage of the Mellow Hills is cut out where its maps are clear",
     INFO("foliage alone covers " << leafPixels << " pixels cut out and " << quadPixels << " as whole quads");
     CHECK(leafPixels < quadPixels);
 }
+
+TEST_CASE("the oaks of the Mellow Hills wear their crowns on the map", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+
+    const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"));
+    REQUIRE(loaded);
+    render::MapScene built = render::buildMapScene(*loaded);
+    CachePacks opener(installation->packs);
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+
+    // the sprite sheets among the placed models: the leaves of the oaks and
+    // the other trees of the set
+    size_t sheetModels = 0;
+    size_t sheetCopies = 0;
+    for (const render::MapModel& model : built.objects.models) {
+        const bool sheet = std::any_of(model.parts.begin(), model.parts.end(), [](const render::MapModelPart& part) {
+            return part.mesh && part.mesh->isSpriteSheet();
+        });
+        sheetModels += sheet ? 1 : 0;
+        sheetCopies += sheet ? model.transforms.size() : 0;
+    }
+    INFO("models with a sprite sheet " << sheetModels << ", copies " << sheetCopies);
+    CHECK(sheetModels >= 5);
+    CHECK(sheetCopies > 100);
+
+    const render::MapModel* oak = modelNamed(built.objects, "D0_Oak_A_Yellow");
+    REQUIRE(oak != nullptr);
+    REQUIRE_FALSE(oak->transforms.empty());
+    const render::MapModelPart* leaves = nullptr;
+    for (const render::MapModelPart& part : oak->parts) {
+        if (part.mesh && part.mesh->isSpriteSheet()) {
+            leaves = &part;
+        }
+    }
+    REQUIRE(leaves != nullptr);
+    CHECK(leaves->mesh->spriteAnchors.size() == 804);
+
+    REQUIRE(gl.context().makeCurrent());
+    render::Scene scene;
+    scene.showGrid = false;
+    scene.background = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(render::uploadMapScene(built, scene));
+    REQUIRE(render::uploadMapObjects(built.objects, scene));
+    REQUIRE(leaves->item >= 0);
+    render::DrawItem& crown = scene.items[static_cast<size_t>(leaves->item)];
+    CHECK(crown.spriteSheet);
+    REQUIRE(crown.instances);
+    CHECK(crown.instances->count() == oak->transforms.size());
+
+    // the first oak of the map, framed on its own: the crown against the
+    // landscape, then the flat sheet the record stores
+    render::Camera camera;
+    camera.frame(oak->instanceMin[0], oak->instanceMax[0]);
+    constexpr u32 kSize = 512;
+    const Result<Bytes> withCrown = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(withCrown);
+    CHECK(writeTga(renderDumpDir() / "mellowhills_oak_crown.tga", kSize, kSize, *withCrown));
+    crown.spriteSheet = false;
+    const Result<Bytes> asStored = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
+    REQUIRE(asStored);
+    CHECK(writeTga(renderDumpDir() / "mellowhills_oak_sheet.tga", kSize, kSize, *asStored));
+    const size_t changed = differingPixels(*withCrown, *asStored);
+    INFO("pixels the crown changes: " << changed << " of " << kSize * kSize);
+    // the crown of the framed oak fills a good part of the frame
+    CHECK(changed > static_cast<size_t>(kSize) * kSize / 15);
+}

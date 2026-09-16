@@ -40,6 +40,7 @@ int runScript(const Args& args);  // script <file> [<name|chunk|index>] [--json]
 int runText(const Args& args);    // text <gameRoot> [--table tag] [--key k] [--search t] [--lang l] [--json]
 int runQuests(const Args& args);  // quests <gameRoot> [--lang language] [--json]
 int runShader(const Args& args);  // shader <gameRoot|System.psp> [<name|chunk>] [--source] [--json]
+int runEffect(const Args& args);  // effect <pack|gameRoot> [<name|chunk>] [--root <gameRoot>] [--json]
 int runLab(const Args& args);     // lab tree|hex|stats|diff|find - the format research bench
 int runHelp(const Args& args);
 

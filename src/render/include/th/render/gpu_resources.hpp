@@ -33,6 +33,10 @@ inline constexpr unsigned kInstanceColumns = 4;
 /// per instance. A batch that carries these is picked copy by copy instead of
 /// answering with the single id of the item.
 inline constexpr unsigned kInstanceId = 9;
+/// Anchor of a sprite sheet vertex (AttributeUsage::SpriteAnchor): the point
+/// the quad of the vertex expands around, read by the sprite path of the
+/// vertex stage.
+inline constexpr unsigned kAnchor = 10;
 } // namespace attribute
 
 /// Bone palette entries a draw can carry, the size of the uBones array of the

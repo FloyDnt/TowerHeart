@@ -79,6 +79,11 @@ Bytes vertexBufferOf(const geometry::Mesh& mesh)
             switch (element.usage) {
             case geometry::AttributeUsage::Position: std::memcpy(target, &v.position, sizeof(Vec3)); break;
             case geometry::AttributeUsage::Normal: std::memcpy(target, &v.normal, sizeof(Vec3)); break;
+            case geometry::AttributeUsage::SpriteAnchor:
+                if (i < mesh.spriteAnchors.size()) {
+                    std::memcpy(target, &mesh.spriteAnchors[i], sizeof(Vec3));
+                }
+                break;
             case geometry::AttributeUsage::TexCoord:
                 if (element.usageIndex == 0) {
                     std::memcpy(target, &v.uv, sizeof(Vec2));
@@ -95,7 +100,7 @@ Bytes vertexBufferOf(const geometry::Mesh& mesh)
                     *target = static_cast<u8>(v.boneWeight[element.usageIndex] * 255.0f + 0.5f);
                 }
                 break;
-            default: break; // colour and the unknown usage 13 are not decoded
+            default: break; // the colour is not decoded
             }
         }
     }
@@ -120,6 +125,10 @@ void bindAttributes(const geometry::VertexLayout& layout, u32 influences)
         case geometry::AttributeUsage::Normal:
             glEnableVertexAttribArray(attribute::kNormal);
             glVertexAttribPointer(attribute::kNormal, 3, GL_FLOAT, GL_FALSE, stride, offset);
+            break;
+        case geometry::AttributeUsage::SpriteAnchor:
+            glEnableVertexAttribArray(attribute::kAnchor);
+            glVertexAttribPointer(attribute::kAnchor, 3, GL_FLOAT, GL_FALSE, stride, offset);
             break;
         case geometry::AttributeUsage::TexCoord:
             if (element.usageIndex == 0) {

@@ -16,10 +16,23 @@ namespace {
 constexpr const char* kLog = "model";
 
 /// Grows a box over the positions of a mesh in game space, deformed by the
-/// pose when the mesh carries a palette.
+/// pose when the mesh carries a palette. A sprite sheet is bounded by its
+/// anchors grown by the longest corner offset, since a quad may face any way.
 void growBounds(const geometry::Mesh& mesh, const geometry::Skeleton* skeleton, const std::vector<Mat4>& worlds,
                 const glm::mat4& transform, glm::vec3& min, glm::vec3& max)
 {
+    if (mesh.isSpriteSheet()) {
+        float reach = 0.0f;
+        for (const geometry::Vertex& vertex : mesh.vertices) {
+            reach = std::max(reach, glm::length(glm::vec3(vertex.position.x, vertex.position.y, vertex.position.z)));
+        }
+        for (const Vec3& anchor : mesh.spriteAnchors) {
+            const glm::vec3 v(transform * glm::vec4(anchor.x, anchor.y, anchor.z, 1.0f));
+            min = glm::min(min, v - glm::vec3(reach));
+            max = glm::max(max, v + glm::vec3(reach));
+        }
+        return;
+    }
     if (skeleton != nullptr && !mesh.skinIds.empty()) {
         for (const Vec3& p : geometry::skinVertices(mesh, *skeleton, worlds)) {
             const glm::vec3 v(p.x, p.y, p.z);
@@ -282,6 +295,7 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
         part.vertexCount = static_cast<u32>(mesh.vertices.size());
         part.triangleCount = static_cast<u32>(mesh.indices.size() / 3);
         part.skinned = skeleton != nullptr && !mesh.skinIds.empty();
+        part.spriteSheet = mesh.isSpriteSheet();
         if (mesh.vertices.empty() || mesh.indices.empty()) {
             part.note = "no geometry";
             built.parts.push_back(std::move(part));
@@ -339,6 +353,7 @@ Status uploadModelScene(ModelScene& built, Scene& scene)
         item.skinMatrices = part.skinMatrices;
         item.pickId = static_cast<u32>(i + 1);
         item.visible = part.visible;
+        item.spriteSheet = part.spriteSheet;
         // faces are not culled: a part wound the other way round is worth more
         // on screen than an empty place, and a closed mesh looks the same
         item.material.doubleSided = true;

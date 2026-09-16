@@ -370,6 +370,8 @@ Status uploadMapObjects(MapObjects& built, Scene& scene)
             item.mesh = std::move(gpu);
             item.instances = instances;
             item.transform = part.transform;
+            // the leaves of the trees: quads around anchors, facing the camera
+            item.spriteSheet = part.mesh->isSpriteSheet();
             // as in the model viewer: a part wound the other way round is
             // worth more on screen than an empty place
             item.material.doubleSided = true;
