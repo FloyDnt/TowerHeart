@@ -1,0 +1,328 @@
+#include <th/container/pack.hpp>
+#include <th/core/content_root.hpp>
+#include <th/geometry/loader.hpp>
+#include <th/geometry/material_class.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <set>
+#include <string>
+
+using namespace th;
+using Catch::Approx;
+
+namespace {
+
+std::filesystem::path gameRoot()
+{
+    const char* env = std::getenv("TH_GAME_ROOT");
+    return env ? std::filesystem::path(env) : std::filesystem::path();
+}
+
+geometry::Material materialOf(u8 shaderClass, std::optional<u8> flags, std::vector<u32> slots,
+                              std::vector<std::pair<u32, f32>> numbers)
+{
+    geometry::Material material;
+    material.shaderClass = shaderClass;
+    material.flags = flags;
+    for (const u32 field : slots) {
+        geometry::TextureSlot slot;
+        slot.field = field;
+        slot.chunk = "[TEST]TX\\" + std::to_string(field);
+        slot.resolved = true;
+        material.textures.push_back(slot);
+    }
+    for (const auto& [field, value] : numbers) {
+        material.scalars.push_back({field, value});
+    }
+    return material;
+}
+
+} // namespace
+
+TEST_CASE("the class table names every shader class of the game but one", "[geometry][material]")
+{
+    const std::set<u8> known{8, 10, 15, 18, 22, 27, 32, 36, 38, 40, 42, 48, 50, 54};
+    CHECK(geometry::materialClasses().size() == known.size());
+    for (const geometry::MaterialClass& type : geometry::materialClasses()) {
+        INFO(type.name);
+        CHECK(known.count(type.id) == 1);
+        CHECK(geometry::materialClass(type.id) == &type);
+        CHECK(type.model != geometry::ShadingModel::Unknown);
+        CHECK_FALSE(type.name.empty());
+        CHECK_FALSE(type.vertexShader.empty());
+        // a highlight without an exponent field is no highlight
+        CHECK((type.specularPowerField != 0) == type.hasSpecular());
+        CHECK((type.normalMapField != 0) == type.hasNormalMap());
+        // the alpha rides the mask on the classes that carry one
+        CHECK(type.alphaFromMask == (type.maskField != 0));
+    }
+    // the one record of class 55 is not in the table
+    CHECK(geometry::materialClass(55) == nullptr);
+    CHECK(geometry::materialClass(0) == nullptr);
+    CHECK(std::string(geometry::shadingModelName(geometry::materialClass(36)->model)) == "metal");
+}
+
+TEST_CASE("the blend byte reads as one of four modes and the blend value scales the alpha", "[geometry][material]")
+{
+    CHECK(geometry::blendModeOf(materialOf(36, std::nullopt, {}, {})) == geometry::BlendMode::Opaque);
+    CHECK(geometry::blendModeOf(materialOf(8, 0x00, {}, {})) == geometry::BlendMode::Opaque);
+    CHECK(geometry::blendModeOf(materialOf(8, 0x01, {}, {})) == geometry::BlendMode::Blend);
+    CHECK(geometry::blendModeOf(materialOf(8, 0x06, {}, {})) == geometry::BlendMode::Effect);
+    CHECK(geometry::blendModeOf(materialOf(40, 0x7f, {}, {})) == geometry::BlendMode::AlphaTest);
+    CHECK(geometry::blendModeOf(materialOf(8, 0x02, {}, {})) ==
+          geometry::BlendMode::Opaque); // no such byte in the files
+    CHECK(geometry::blendValueOf(materialOf(50, 0x01, {}, {{41, 0.9f}})) == Approx(0.9f));
+    CHECK(geometry::blendValueOf(materialOf(50, 0x01, {}, {})) == Approx(1.0f));
+    CHECK(std::string(geometry::blendModeName(geometry::BlendMode::AlphaTest)) == "alphaTest");
+}
+
+TEST_CASE("the slots of a material are found by role through its class", "[geometry][material]")
+{
+    // Metal: normal map in 42, reflection in 43, mask in 44, specular colour in 49
+    const geometry::Material metal =
+        materialOf(36, 0x7f, {30, 42, 43, 44, 49}, {{45, 0.5f}, {46, 2.0f}, {47, 16.0f}, {52, 3.0f}});
+    REQUIRE(geometry::normalMapOf(metal));
+    CHECK(geometry::normalMapOf(metal)->field == 42);
+    CHECK(geometry::reflectionMapOf(metal)->field == 43);
+    CHECK(geometry::maskOf(metal)->field == 44);
+    CHECK(geometry::specularColorMapOf(metal)->field == 49);
+    const geometry::SpecularSettings highlight = geometry::specularOf(metal);
+    CHECK(highlight.set);
+    CHECK(highlight.power == Approx(16.0f));
+    CHECK(highlight.strength == Approx(2.0f));
+
+    // a per pixel default: the normal map sits in 50 and nothing else is named
+    const geometry::Material perPixel = materialOf(10, std::nullopt, {30, 50}, {});
+    REQUIRE(geometry::normalMapOf(perPixel));
+    CHECK(geometry::normalMapOf(perPixel)->field == 50);
+    CHECK(geometry::reflectionMapOf(perPixel) == nullptr);
+    CHECK(geometry::maskOf(perPixel) == nullptr);
+    CHECK_FALSE(geometry::specularOf(perPixel).set);
+
+    // the vertex lit reflective: the cube map in 42, which is a normal map on Metal
+    const geometry::Material reflective = materialOf(15, std::nullopt, {30, 42, 43}, {});
+    CHECK(geometry::normalMapOf(reflective) == nullptr);
+    CHECK(geometry::reflectionMapOf(reflective)->field == 42);
+
+    // Relief states a power and no strength: the highlight then rides at one
+    const geometry::Material relief = materialOf(38, 0x00, {30, 42, 44, 49}, {{45, 1.0f}, {47, 8.0f}});
+    CHECK(geometry::specularOf(relief).set);
+    CHECK(geometry::specularOf(relief).power == Approx(8.0f));
+    CHECK(geometry::specularOf(relief).strength == Approx(1.0f));
+    // and a metal that leaves the power to its default states no highlight
+    CHECK_FALSE(geometry::specularOf(materialOf(36, std::nullopt, {30}, {{46, 1.0f}})).set);
+    CHECK_FALSE(geometry::scalarOf(relief, 46));
+    CHECK(geometry::scalarOf(relief, 47) == 8.0f);
+    // a class the table does not know has no roles
+    const geometry::Material odd = materialOf(55, 0x00, {30}, {{50, 1.0f}});
+    CHECK(geometry::normalMapOf(odd) == nullptr);
+    CHECK_FALSE(geometry::specularOf(odd).set);
+}
+
+TEST_CASE("the two classes without light say so, and Fill carries a flat colour", "[geometry][material]")
+{
+    CHECK_FALSE(geometry::materialClass(22)->lit);
+    CHECK_FALSE(geometry::materialClass(32)->lit);
+    CHECK(geometry::materialClass(8)->lit);
+    CHECK(geometry::materialClass(36)->lit);
+
+    // fields 42, 43 and 44 are FillColorR, G and B; a field the record leaves
+    // out is one, so a black fill states three zeroes and a white one nothing
+    const geometry::FillColor black =
+        geometry::fillColorOf(materialOf(22, 0x00, {}, {{42, 0.0f}, {43, 0.0f}, {44, 0.0f}}));
+    CHECK(black.set);
+    CHECK(black.r == Approx(0.0f));
+    CHECK(black.g == Approx(0.0f));
+    CHECK(black.b == Approx(0.0f));
+    const geometry::FillColor white = geometry::fillColorOf(materialOf(22, 0x00, {}, {}));
+    CHECK(white.set);
+    CHECK(white.r == Approx(1.0f));
+    CHECK(white.g == Approx(1.0f));
+    CHECK(white.b == Approx(1.0f));
+    const geometry::FillColor half = geometry::fillColorOf(materialOf(22, 0x00, {}, {{43, 0.5f}}));
+    CHECK(half.r == Approx(1.0f));
+    CHECK(half.g == Approx(0.5f));
+    CHECK(half.b == Approx(1.0f));
+    // no other class carries one: 42 is the normal map of Metal
+    CHECK_FALSE(geometry::fillColorOf(materialOf(36, 0x00, {30, 42}, {})).set);
+    CHECK_FALSE(geometry::fillColorOf(materialOf(32, 0x00, {30}, {})).set);
+    CHECK_FALSE(geometry::fillColorOf(materialOf(55, 0x00, {30}, {})).set);
+}
+
+TEST_CASE("every material of the installation fits its class: records, slots, numbers and blend bytes",
+          "[geometry][material][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    ContentRoot content(root);
+    REQUIRE(content.valid());
+
+    struct ClassCount
+    {
+        size_t records = 0;
+        std::set<u32> slots;
+        std::set<u32> numbers;
+        std::map<u8, size_t> blendBytes;
+        size_t withoutBlendByte = 0;
+        std::set<u32> cubeSlots; // slots that point at the reflection maps namespace
+    };
+    std::map<u8, ClassCount> classes;
+    size_t total = 0;
+    // The colour map of a cut out Metal, Relief or Overlord record and the
+    // mask its alpha comes out of: the picture the exporter builds is that
+    // pair, and the census below says whether the colour map alone would name
+    // it without meeting two different pictures under one file name.
+    std::map<std::string, std::set<std::string>> masksOfColour;
+    size_t cutoutPairs = 0;
+    for (const ContentFile& f : content.scan()) {
+        if (f.kind != ContentKind::ResourcePack) {
+            continue;
+        }
+        Result<container::Pack> pack = container::Pack::open(f.path);
+        REQUIRE(pack);
+        const geometry::GeometryLoader loader(*pack);
+        for (const container::AssetRecord* record : loader.materials()) {
+            Result<geometry::Material> material = loader.loadMaterial(record->chunk);
+            REQUIRE(material);
+            ClassCount& count = classes[material->shaderClass];
+            ++count.records;
+            ++total;
+            for (const geometry::TextureSlot& slot : material->textures) {
+                count.slots.insert(slot.field);
+                if (slot.chunk.rfind("[REFLECTIONMAPS]", 0) == 0) {
+                    count.cubeSlots.insert(slot.field);
+                }
+            }
+            for (const geometry::MaterialScalar& scalar : material->scalars) {
+                count.numbers.insert(scalar.field);
+            }
+            if (material->flags) {
+                ++count.blendBytes[*material->flags];
+            } else {
+                ++count.withoutBlendByte;
+            }
+            // the roles resolve to slots the record carries, never to a number
+            const geometry::MaterialClass* type = geometry::materialClass(material->shaderClass);
+            if (type == nullptr) {
+                continue;
+            }
+            for (const u32 field : {type->normalMapField, type->reflectionMapField, type->reflectionMaskField,
+                                    type->maskField, type->specularColorMapField}) {
+                if (field != 0) {
+                    CHECK_FALSE(geometry::scalarOf(*material, field));
+                }
+            }
+            for (const u32 field : {type->specularPowerField, type->specularStrengthField, type->fresnelMinField,
+                                    type->fresnelMaxField}) {
+                if (field != 0) {
+                    CHECK(material->slot(field) == nullptr);
+                }
+            }
+            if (type->hasSpecular()) {
+                const geometry::SpecularSettings highlight = geometry::specularOf(*material);
+                // a power is stated on every record of the three classes, 0.1 to 100
+                CHECK(highlight.set);
+                CHECK(highlight.power > 0.0f);
+                CHECK(highlight.power <= 100.0f);
+            }
+            if (type->alphaFromMask && geometry::blendModeOf(*material) != geometry::BlendMode::Opaque) {
+                const geometry::TextureSlot* colour = material->diffuse();
+                const geometry::TextureSlot* mask = geometry::maskOf(*material);
+                if (colour != nullptr && mask != nullptr && !colour->chunk.empty() && !mask->chunk.empty()) {
+                    masksOfColour[colour->chunk].insert(mask->chunk);
+                    ++cutoutPairs;
+                }
+            }
+        }
+    }
+    CHECK(total == 2969);
+    REQUIRE(classes.size() == 15);
+
+    // the records per class, as the notes count them
+    const std::map<u8, size_t> expected{{8, 721}, {10, 464}, {15, 122}, {18, 48},  {22, 35},
+                                        {27, 56}, {32, 28},  {36, 904}, {38, 421}, {40, 57},
+                                        {42, 45}, {48, 23},  {50, 20},  {54, 24},  {55, 1}};
+    for (const auto& [id, records] : expected) {
+        INFO("class " << static_cast<int>(id));
+        REQUIRE(classes.count(id) == 1);
+        CHECK(classes[id].records == records);
+    }
+
+    // the slot set of every class is exactly what the table names plus the
+    // colour map, and the numbers are the rest
+    const auto slotsOf = [](const geometry::MaterialClass& type) {
+        std::set<u32> out{geometry::materialField::kDiffuseMap};
+        for (const u32 field : {type.normalMapField, type.reflectionMapField, type.reflectionMaskField, type.maskField,
+                                type.specularColorMapField}) {
+            if (field != 0) {
+                out.insert(field);
+            }
+        }
+        return out;
+    };
+    for (const geometry::MaterialClass& type : geometry::materialClasses()) {
+        INFO(type.name);
+        REQUIRE(classes.count(type.id) == 1);
+        const ClassCount& count = classes[type.id];
+        CHECK(count.slots == slotsOf(type));
+        for (const u32 field : count.slots) {
+            CHECK(count.numbers.count(field) == 0);
+        }
+        // the cube maps sit in the reflection slot and nowhere else
+        if (type.reflectionMapField != 0) {
+            CHECK(count.cubeSlots.count(type.reflectionMapField) == 1);
+        }
+        CHECK(count.cubeSlots.count(type.normalMapField) == 0);
+        CHECK(count.cubeSlots.count(type.maskField) == 0);
+    }
+    CHECK(classes[36].numbers == std::set<u32>{41, 45, 46, 47, 50, 51, 52});
+    CHECK(classes[38].numbers == std::set<u32>{45, 47, 50, 51});
+    CHECK(classes[18].numbers == std::set<u32>{51, 52});
+    CHECK(classes[22].numbers == std::set<u32>{31, 41, 42, 43, 44});
+    CHECK(classes[40].numbers == std::set<u32>{52, 53});
+    CHECK(classes[42].numbers == std::set<u32>{42, 51});
+    CHECK(classes[48].numbers == std::set<u32>{31, 41, 52, 53, 54});
+    CHECK(classes[50].numbers == std::set<u32>{31, 41, 50});
+    CHECK(classes[54].numbers == std::set<u32>{45, 46, 47, 48, 52});
+
+    // the blend byte: four values over the whole game, alpha test on every
+    // leaf card, a byte on no reflective or Overlord record
+    std::map<u8, size_t> bytes;
+    size_t without = 0;
+    for (const auto& [id, count] : classes) {
+        for (const auto& [value, n] : count.blendBytes) {
+            bytes[value] += n;
+        }
+        without += count.withoutBlendByte;
+    }
+    CHECK(bytes == std::map<u8, size_t>{{0x00, 1263}, {0x01, 203}, {0x06, 60}, {0x7f, 591}});
+    CHECK(without == 852);
+    CHECK(classes[40].blendBytes[0x7f] == 57);
+    CHECK(classes[18].withoutBlendByte == 48);
+    CHECK(classes[54].withoutBlendByte == 24);
+    CHECK(classes[50].blendBytes[0x01] == 16);
+    CHECK(classes[22].blendBytes[0x00] == 30);
+
+    // The pictures the exporter builds out of a colour map and a mask: 253
+    // records name such a pair, 156 colour maps among them, and one of those
+    // is read through two different masks. That one record is why the file
+    // written beside a document is named after both chunks and not after the
+    // colour map alone.
+    CHECK(cutoutPairs == 253);
+    CHECK(masksOfColour.size() == 156);
+    std::map<std::string, std::set<std::string>> shared;
+    for (const auto& [colour, masks] : masksOfColour) {
+        if (masks.size() > 1) {
+            shared.emplace(colour, masks);
+        }
+    }
+    REQUIRE(shared.size() == 1);
+    CHECK(shared.begin()->first == "[MINION_BLACK]TX\\5");
+    CHECK(shared.begin()->second == std::set<std::string>{"[MINION]TX\\28", "[MINION_BLACK]TX\\6"});
+}

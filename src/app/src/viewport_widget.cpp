@@ -39,6 +39,9 @@ constexpr double kFrameGapMs = 500.0;
 const glm::vec4 kBoneColor(1.0f, 0.45f, 0.15f, 1.0f);
 const glm::vec4 kJointColor(1.0f, 0.78f, 0.35f, 1.0f);
 const glm::vec4 kBoundsColor(0.25f, 0.9f, 0.45f, 1.0f);
+// the leaves of the triangle hierarchy, and the volumes of field 50
+const glm::vec4 kBvhColor(0.35f, 0.7f, 1.0f, 1.0f);
+const glm::vec4 kVolumeColor(1.0f, 0.45f, 0.25f, 1.0f);
 
 /// Frame around the entity selected on a map. The same warm yellow the
 /// renderer borders a selected item with, so one selection reads the same
@@ -276,6 +279,26 @@ void ViewportWidget::setBoundsOverlay(bool on)
     update();
 }
 
+void ViewportWidget::setBvhOverlay(bool on)
+{
+    if (m_bvhOverlay == on) {
+        return;
+    }
+    m_bvhOverlay = on;
+    rebuildOverlays();
+    update();
+}
+
+void ViewportWidget::setBoxesOverlay(bool on)
+{
+    if (m_boxesOverlay == on) {
+        return;
+    }
+    m_boxesOverlay = on;
+    rebuildOverlays();
+    update();
+}
+
 void ViewportWidget::setGridVisible(bool on)
 {
     m_gridWanted = on;
@@ -321,6 +344,49 @@ void ViewportWidget::rebuildOverlays()
     if (m_boundsOverlay) {
         // the box of the record never moves with the pose, so it is built once
         m_scene.lines.push_back(render::makeObb(m_model->model.bounds, kBoundsColor));
+    }
+    if (m_bvhOverlay || m_boxesOverlay) {
+        for (const render::ModelPart& part : m_model->parts) {
+            if (!part.mesh || !part.drawable) {
+                continue;
+            }
+            if (m_bvhOverlay && !part.mesh->bvh.empty()) {
+                // the leaves sit in the space of the vertices, so they ride
+                // what places the part: its one bone matrix on a part hung on
+                // a bone, the change out of skin space on a skinned part (its
+                // rest pose is exactly that change, and the one tree of the
+                // file is the tree of the rest pose), the draw transform else
+                render::LineBatch leaves;
+                for (const geometry::BvhNode& node : part.mesh->bvh.nodes) {
+                    if (!node.leaf()) {
+                        continue;
+                    }
+                    const render::LineBatch box = render::makeObb(node.box, kBvhColor);
+                    leaves.points.insert(leaves.points.end(), box.points.begin(), box.points.end());
+                    leaves.colors.insert(leaves.colors.end(), box.colors.begin(), box.colors.end());
+                }
+                if (part.skinMatrices.size() == 1 && part.mesh->inverseBind.empty()) {
+                    leaves.transform = part.skinMatrices.front();
+                } else if (!part.mesh->inverseBind.empty()) {
+                    leaves.transform = render::spaceToGame(part.mesh->space);
+                } else {
+                    leaves.transform = part.transform;
+                }
+                m_scene.lines.push_back(std::move(leaves));
+            }
+            if (m_boxesOverlay && !part.mesh->boxes.empty()) {
+                // the volumes of field 50 are not bounds of the geometry, so
+                // they are drawn as the record stores them, in the space of
+                // the model
+                render::LineBatch volumes;
+                for (const geometry::Obb& box : part.mesh->boxes) {
+                    const render::LineBatch lines = render::makeObb(box, kVolumeColor);
+                    volumes.points.insert(volumes.points.end(), lines.points.begin(), lines.points.end());
+                    volumes.colors.insert(volumes.colors.end(), lines.colors.begin(), lines.colors.end());
+                }
+                m_scene.lines.push_back(std::move(volumes));
+            }
+        }
     }
 }
 

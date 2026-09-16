@@ -708,14 +708,12 @@ void LabDocument::open(const AssetRef& ref)
     }
     if (m_record) {
         m_schema = lab::classSchema(m_record->flag, m_scope);
-    } else if (kind == container::FileKind::MapFile) {
-        // the main list of a map and the top list of a pack are lists of their
-        // own, and the schema names those two by name: no class bytes stand in
-        // front of them. Every other file - a loose picture, a video - carries
-        // no named fields at all, and a name borrowed from a pack would lie
-        m_schema = lab::classSchema("map");
-    } else if (kind == container::FileKind::ResourcePack) {
-        m_schema = lab::classSchema("pack");
+    } else {
+        // the main list of a map, the top list of a pack and the bare field
+        // list of a .env preset are lists of their own with no class bytes in
+        // front, so the schema names them by what the file is. Every other
+        // file - a loose picture, a video - carries no named fields at all
+        m_schema = lab::fileSchema(kind, file::extension(path));
     }
     showTarget();
 }

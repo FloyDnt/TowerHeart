@@ -86,6 +86,8 @@ thcli export <game root> --out <dir>     export assets of the catalog and write 
 thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
 thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
 thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
+thcli shader <game root|System.psp> [<name|chunk>] [--source] [--json]   the vertex and pixel programs of the
+                                         system pack: profile, inputs, samplers, constant table, console build
 thcli lab tree <root> <file>|<chunk>     structure tree of one record
 thcli lab hex <root> <file>|<chunk>      hex dump with the field starts of the record marked
 thcli lab hex <file> [--offset N] [--end N] [--width N]

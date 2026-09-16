@@ -184,6 +184,12 @@ void parseTerrain(ByteSpan d, const Entry& entry, Map& map)
         t.coverMask.assign(d.begin() + static_cast<std::ptrdiff_t>(second->offset()),
                            d.begin() + static_cast<std::ptrdiff_t>(std::min<u64>(second->data.end, d.size())));
     }
+    // item 39 reads as nested lists to a structure walk, because its bytes
+    // are mostly 01; it is a raw grid of one byte per 32 x 32 cells
+    if (const Entry* grid = list->find(39); grid && grid->size() == 256) {
+        t.sectors.assign(d.begin() + static_cast<std::ptrdiff_t>(grid->offset()),
+                         d.begin() + static_cast<std::ptrdiff_t>(grid->offset() + 256));
+    }
 }
 
 Entity parseEntity(ByteSpan d, const Record& record, Span span)

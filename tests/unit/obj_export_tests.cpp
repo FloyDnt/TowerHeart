@@ -249,7 +249,7 @@ TEST_CASE("the v flip lands the same corner of a texture on the same texel as gl
     mesh.vertices[3].uv = Vec2{0.25f, 0.75f}; // bottom left: blue
 
     GltfScene scene = makeScene(mesh, "textured");
-    scene.textures.push_back(GltfTexture{"[NS]TX\\1", "colour", picture});
+    scene.textures.push_back(GltfTexture{.chunk = "[NS]TX\\1", .name = "colour", .image = picture});
     GltfMaterial material;
     material.name = "paint";
     material.baseColorTexture = 0;
@@ -331,8 +331,8 @@ TEST_CASE("the model exporter writes OBJ and MTL beside the pack pictures", "[mo
     bumps->levels.push_back(image::MipLevel{2, 2, Bytes(16, 128)});
 
     GltfScene scene = makeScene(makeSquare(), "painted");
-    scene.textures.push_back(GltfTexture{"[NS]TX\\1", "colour", picture});
-    scene.textures.push_back(GltfTexture{"[NS]TX\\2", "bumps", bumps});
+    scene.textures.push_back(GltfTexture{.chunk = "[NS]TX\\1", .name = "colour", .image = picture});
+    scene.textures.push_back(GltfTexture{.chunk = "[NS]TX\\2", .name = "bumps", .image = bumps});
     GltfMaterial material;
     material.name = "paint job"; // a space, which an OBJ token cannot carry
     material.baseColorTexture = 0;

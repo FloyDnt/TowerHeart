@@ -3,10 +3,13 @@
 // cases also pin how many fields of the busiest classes are still unnamed -
 // that count is the research backlog of the class, read off the data.
 
+#include <th/container/file_kind.hpp>
+#include <th/container/list.hpp>
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
+#include <th/lab/address.hpp>
 #include <th/lab/report.hpp>
 #include <th/lab/schema.hpp>
 #include <th/lab/stats.hpp>
@@ -151,12 +154,18 @@ TEST_CASE("every class of the schema is well formed", "[lab]")
 
 TEST_CASE("a family of class flags stands for every class that shares its layout", "[lab]")
 {
-    // materials are (x,6,65,0): the shader class is the first byte
-    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    // materials are (x,6,65,0): the shader class is the first byte, and the
+    // fourteen classes with a table of their own beat the family; the one
+    // record of class 55 falls back to it
+    const lab::ClassSchema* metal = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    REQUIRE(metal != nullptr);
+    CHECK(metal->name == "materialMetal");
+    REQUIRE(lab::classSchema(std::array<u8, 4>{8, 6, 65, 0}) != nullptr);
+    CHECK(lab::classSchema(std::array<u8, 4>{8, 6, 65, 0})->name == "materialDefaultVL");
+    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{55, 6, 65, 0});
     REQUIRE(material != nullptr);
     CHECK(material->name == "material");
-    CHECK(lab::classSchema(std::array<u8, 4>{8, 6, 65, 0}) == material);
-    CHECK(lab::classSchema(std::array<u8, 4>{55, 6, 65, 0}) == material);
+    CHECK(lab::classSchema("material") == material);
 
     // an exact class beats the family that covers its bytes
     const lab::ClassSchema* quest = lab::classSchema(std::array<u8, 4>{92, 0, 70, 0});
@@ -173,7 +182,7 @@ TEST_CASE("a family of class flags stands for every class that shares its layout
 
     CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "1/16") == "boundingBox");
     CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "16").empty());
-    CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "50").empty());
+    CHECK(lab::fieldName(std::array<u8, 4>{53, 0, 65, 0}, "50") == "volumes");
     CHECK(lab::fieldName(std::array<u8, 4>{0, 0, 161, 0}, "100") == "sourceFile");
 
     CHECK(lab::pathMatches("30/1/*", "30/1/7"));
@@ -227,27 +236,92 @@ TEST_CASE("thcli lab schema --class refuses a name neither the schema nor the fl
     CHECK_FALSE(lab::parseClassFlag("notAClass").has_value());
 }
 
-TEST_CASE("the material family covers the fifteen shader classes of the installation", "[lab][game]")
+TEST_CASE("a whole file gets the schema of its structure, a bare .env that of the environment preset", "[lab]")
+{
+    CHECK(lab::fileSchema(container::FileKind::MapFile, "omp") == lab::classSchema("map"));
+    CHECK(lab::fileSchema(container::FileKind::ResourcePack, "prp") == lab::classSchema("pack"));
+    CHECK(lab::fileSchema(container::FileKind::ResourcePack, "psp") == lab::classSchema("pack"));
+    // the two bare lists of the game are told apart by their extension alone
+    CHECK(lab::fileSchema(container::FileKind::BareList, "env") == lab::classSchema("environmentPreset"));
+    CHECK(lab::fileSchema(container::FileKind::BareList, "ENV") == lab::classSchema("environmentPreset"));
+    CHECK(lab::fileSchema(container::FileKind::BareList, "spf") == lab::classSchema("questFile"));
+    CHECK(lab::fileSchema(container::FileKind::BareList, "dat") == nullptr);
+    // a file whose bytes carry no named fields gets no schema, whatever its name
+    CHECK(lab::fileSchema(container::FileKind::DdsTexture, "dds") == nullptr);
+    CHECK(lab::fileSchema(container::FileKind::Text, "env") == nullptr);
+    CHECK(lab::fileSchema(container::FileKind::Unknown, "omp") == nullptr);
+}
+
+TEST_CASE("the bare preset beside the Blue Cave map opens with the names of the environment preset", "[lab][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    // the way the bench opens it: the key names the file and no chunk
+    const Result<lab::Target> target = lab::openKey(root, "Maps/domain_03/Sub 01 - Blue Cave/Env_Bluecave.env");
+    REQUIRE(target);
+    const container::FileKind kind = container::detectFileKind(target->bytes(), target->data.size());
+    CHECK(kind == container::FileKind::BareList);
+    const lab::ClassSchema* schema = lab::fileSchema(kind, file::extension(target->address.file));
+    REQUIRE(schema != nullptr);
+    CHECK(schema->name == "environmentPreset");
+
+    // the file is the field list of the record "Blue cave_07" without the
+    // record around it: 33 fields, the ones the schema names get their names
+    const std::optional<container::List> fields = container::parseList(target->bytes(), target->span);
+    REQUIRE(fields);
+    CHECK(fields->entries.size() == 33);
+    size_t named = 0;
+    std::set<std::string_view> names;
+    for (const container::Entry& field : fields->entries) {
+        if (const lab::FieldEntry* entry = lab::fieldEntry(*schema, std::to_string(field.id))) {
+            ++named;
+            names.insert(entry->name);
+        }
+    }
+    CHECK(names.contains("fogColor"));
+    CHECK(names.contains("fogStart"));
+    CHECK(names.contains("light0Color"));
+    CHECK(names.contains("waterAlpha"));
+    // the head of a record (chunk, name, global id) is not in the file; of the
+    // 33 fields the schema names 19 - the range, the fog, the two lights, the
+    // avatar light, the horizon ring, the water alpha, the glint and the
+    // specular power - and the 14 others are the open questions of the preset
+    CHECK_FALSE(names.contains("chunk"));
+    CHECK(named == 19);
+}
+
+TEST_CASE("every shader class of the installation resolves to a material table", "[lab][game]")
 {
     const project::Catalog* catalog = gameCatalog();
     if (!catalog) {
         SKIP("TH_GAME_ROOT is not set");
     }
-    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
-    REQUIRE(material != nullptr);
 
-    std::set<std::array<u8, 4>> classes;
+    std::map<std::array<u8, 4>, std::string_view> classes;
     size_t records = 0;
     for (const project::AssetEntry& asset : catalog->assets()) {
         if (asset.chunk.empty() || asset.kind != AssetKind::Material) {
             continue;
         }
-        CHECK(lab::classSchema(asset.flag) == material);
-        classes.insert(asset.flag);
+        const lab::ClassSchema* schema = lab::classSchema(asset.flag);
+        REQUIRE(schema != nullptr);
+        CHECK(schema->flag.matches(asset.flag));
+        CHECK(schema->name.rfind("material", 0) == 0);
+        classes[asset.flag] = schema->name;
         ++records;
     }
     CHECK(classes.size() == 15);
     CHECK(records == 2969);
+    // fourteen tables of their own, the family for the one record of class 55
+    size_t exact = 0;
+    for (const auto& [flag, name] : classes) {
+        exact += name != "material" ? 1 : 0;
+    }
+    CHECK(exact == 14);
+    CHECK(classes[std::array<u8, 4>{55, 6, 65, 0}] == "material");
+    CHECK(classes[std::array<u8, 4>{36, 6, 65, 0}] == "materialMetal");
 }
 
 TEST_CASE("every field the schema names is there in the files of the game", "[lab][game]")
@@ -321,13 +395,14 @@ TEST_CASE("the fields the schema leaves unnamed are the backlog of their class",
     }
     const double share = lab::kUnknownShare;
 
-    // the mesh record itself: only the array of boxes of field 50
+    // the mesh record itself: nothing left, the array of boxes of field 50
+    // got its name in 11.8
     const std::array<u8, 4> meshClass{53, 0, 65, 0};
     const lab::ClassSchema* mesh = lab::classSchema(meshClass);
     Result<lab::ClassStats> record = surveyOf(*catalog, meshClass, {});
     REQUIRE(record);
     CHECK(record->records == 26666);
-    CHECK(unnamedOf(*record, mesh, share) == std::set<u32>{50});
+    CHECK(unnamedOf(*record, mesh, share).empty());
 
     // its geometry: only the byte of field 17
     Result<lab::ClassStats> geometry = surveyOf(*catalog, meshClass, {1});
@@ -341,20 +416,20 @@ TEST_CASE("the fields the schema leaves unnamed are the backlog of their class",
     CHECK(model->records == 7741);
     CHECK(unnamedOf(*model, lab::classSchema(modelClass), share).empty());
 
-    // the material leaves the byte of field 40 and the numbers unnamed, over
-    // all fifteen shader classes
-    const lab::ClassSchema* material = lab::classSchema(std::array<u8, 4>{36, 6, 65, 0});
+    // the materials, each class against its own table: what is left unnamed
+    // is the zero of field 48 on Overlord and the five odd fields of the one
+    // record of class 55
     std::set<u32> materialUnnamed;
     size_t materials = 0;
     for (const std::array<u8, 4>& flag : lab::classesOfKind(*catalog, AssetKind::Material)) {
         Result<lab::ClassStats> stats = surveyOf(*catalog, flag, {});
         REQUIRE(stats);
         materials += stats->records;
-        const std::set<u32> unnamed = unnamedOf(*stats, material, share);
+        const std::set<u32> unnamed = unnamedOf(*stats, lab::classSchema(flag), share);
         materialUnnamed.insert(unnamed.begin(), unnamed.end());
     }
     CHECK(materials == 2969);
-    CHECK(materialUnnamed == std::set<u32>{31, 40, 41, 45, 46, 47, 48, 51, 52, 53, 54, 59, 62, 63});
+    CHECK(materialUnnamed == std::set<u32>{48, 50, 51, 59, 62, 63});
 
     // the entities of a map: the nested records that belong to one class of
     // entity and nothing else

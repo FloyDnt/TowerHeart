@@ -1,26 +1,43 @@
 #include "material_view.hpp"
 
+#include <th/geometry/material_class.hpp>
+#include <th/lab/schema.hpp>
+
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <iomanip>
 #include <sstream>
 
 namespace th::app {
 namespace {
 
-/// Shader classes on which field 42 holds a normal map; on the others it is a
-/// number and the normal map, if any, sits in field 50.
-constexpr std::array<u8, 5> kNormalMapIn42{15, 18, 36, 38, 54};
-/// The same for field 50.
-constexpr std::array<u8, 3> kNormalMapIn50{10, 18, 42};
-
-template <size_t N>
-bool holds(const std::array<u8, N>& classes, u8 shaderClass)
+/// "specularColorMap" -> "specular color map": the schema names are camel
+/// case identifiers, the section speaks in words.
+std::string words(std::string_view name)
 {
-    return std::find(classes.begin(), classes.end(), shaderClass) != classes.end();
+    std::string out;
+    for (const char c : name) {
+        if (std::isupper(static_cast<unsigned char>(c)) != 0) {
+            if (!out.empty()) {
+                out.push_back(' ');
+            }
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
 }
 
-std::string fieldKey(u32 field, std::string_view label)
+/// The schema entry of a field of the class, null when the schema does not
+/// name it.
+const lab::FieldEntry* entryOf(u32 field, u8 shaderClass)
+{
+    return lab::fieldEntry(std::array<u8, 4>{shaderClass, 6, 65, 0}, std::to_string(field), lab::Scope::Pack);
+}
+
+std::string fieldKey(u32 field, const std::string& label)
 {
     std::string key = std::to_string(field);
     if (!label.empty()) {
@@ -30,19 +47,33 @@ std::string fieldKey(u32 field, std::string_view label)
     return key;
 }
 
+std::string hexByte(u8 value)
+{
+    std::ostringstream out;
+    out << "0x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<u32>(value);
+    return out.str();
+}
+
 } // namespace
 
-std::string_view materialSlotLabel(u32 field, u8 shaderClass)
+std::string materialSlotLabel(u32 field, u8 shaderClass)
 {
-    switch (field) {
-    case geometry::materialSlot::kDiffuse: return "diffuse";
-    case geometry::materialSlot::kNormalMap: return holds(kNormalMapIn42, shaderClass) ? "normal map" : "";
-    case geometry::materialSlot::kReflectionMap: return "reflection map";
-    case geometry::materialSlot::kSpecularMask: return "specular mask";
-    case geometry::materialSlot::kSpecularColor: return "specular colour";
-    case geometry::materialSlot::kSecondMap: return holds(kNormalMapIn50, shaderClass) ? "normal map" : "";
-    default: return "";
+    // a slot is named only where the schema of the class holds a reference
+    // there: the same id is a number on another class
+    const lab::FieldEntry* entry = entryOf(field, shaderClass);
+    if (entry == nullptr || (entry->type != lab::FieldType::Ref && entry->type != lab::FieldType::Empty)) {
+        return {};
     }
+    return words(entry->name);
+}
+
+std::string materialNumberLabel(u32 field, u8 shaderClass)
+{
+    const lab::FieldEntry* entry = entryOf(field, shaderClass);
+    if (entry == nullptr || (entry->type != lab::FieldType::Float32 && entry->type != lab::FieldType::Int32)) {
+        return {};
+    }
+    return words(entry->name);
 }
 
 std::string materialNumber(f32 value)
@@ -57,18 +88,27 @@ std::vector<MaterialRow> materialRows(const geometry::Material& material)
     std::vector<MaterialRow> rows;
     rows.reserve(material.textures.size() + material.scalars.size() + 2);
 
-    rows.push_back({MaterialRowKind::Property, "Shader class", std::to_string(material.shaderClass), {}, -1});
-
-    std::string flags = "-"; // 852 records of the game carry no field 40 at all
-    if (material.flags) {
-        std::ostringstream out;
-        out << "0x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<u32>(*material.flags);
-        flags = out.str();
+    std::string shaderClass = std::to_string(material.shaderClass);
+    if (const geometry::MaterialClass* type = geometry::materialClass(material.shaderClass); type != nullptr) {
+        shaderClass += ' ';
+        shaderClass += type->name;
     }
-    rows.push_back({MaterialRowKind::Property, "Flags", std::move(flags), {}, -1});
+    rows.push_back({MaterialRowKind::Property, "Shader class", std::move(shaderClass), {}, -1});
+
+    std::string blend = "-"; // 852 records of the game carry no field 40 at all
+    if (material.flags) {
+        blend = hexByte(*material.flags);
+        blend += ' ';
+        blend += words(geometry::blendModeName(geometry::blendModeOf(material)));
+    }
+    rows.push_back({MaterialRowKind::Property, "Blend mode", std::move(blend), {}, -1});
 
     for (const geometry::MaterialScalar& scalar : material.scalars) {
-        rows.push_back({MaterialRowKind::Scalar, std::to_string(scalar.field), materialNumber(scalar.value), {}, -1});
+        rows.push_back({MaterialRowKind::Scalar,
+                        fieldKey(scalar.field, materialNumberLabel(scalar.field, material.shaderClass)),
+                        materialNumber(scalar.value),
+                        {},
+                        -1});
     }
 
     for (size_t i = 0; i < material.textures.size(); ++i) {

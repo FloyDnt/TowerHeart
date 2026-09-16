@@ -20,8 +20,10 @@ add_executable(th_tests
     unit/lab_tests.cpp
     unit/schema_tests.cpp
     unit/catalog_cache_tests.cpp
+    unit/catalog_kinds_tests.cpp
     unit/game_files_tests.cpp
     unit/mesh_tests.cpp
+    unit/bvh_tests.cpp
     unit/model_tests.cpp
     unit/cross_pack_tests.cpp
     unit/material_tests.cpp
@@ -33,9 +35,13 @@ add_executable(th_tests
     unit/video_tests.cpp
     unit/template_index_tests.cpp
     unit/map_layers_tests.cpp
+    unit/map_cells_tests.cpp
     unit/map_water_tests.cpp
     unit/map_report_tests.cpp
     unit/lua50_tests.cpp
+    unit/shader_tests.cpp
+    unit/shader_disasm_tests.cpp
+    unit/material_class_tests.cpp
     unit/lua_decompile_tests.cpp
     unit/script_mentions_tests.cpp
     unit/xml_format_tests.cpp
@@ -58,7 +64,9 @@ add_executable(th_tests
     unit/audio_export_tests.cpp
     unit/video_export_tests.cpp
     unit/model_export_tests.cpp
+    unit/material_export_tests.cpp
     unit/obj_export_tests.cpp
+    unit/pack_scripts_tests.cpp
     unit/script_export_tests.cpp
     unit/text_export_tests.cpp
     unit/gltf_reader.cpp
@@ -81,7 +89,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_block.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_format.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::text th_lua_oracle Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::text th_lua_oracle Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the
@@ -89,7 +97,7 @@ target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 # context at all. glad comes along so a test can read pipeline state back; it is
 # one static copy in the executable, loaded by the renderer.
 if(TH_HAVE_RENDER)
-    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_pick_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/material_shots_tests.cpp unit/mesh_volumes_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_pick_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
     target_link_libraries(th_tests PRIVATE th::render glad::glad)
 endif()
 # The reader the written pictures are checked with; the writer under test is a

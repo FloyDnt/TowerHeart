@@ -98,6 +98,101 @@ TEST_CASE("GeometryLoader reads every field of a synthetic mesh", "[geometry]")
 
     // the bone palette lives in the model record, so loading a mesh leaves it empty
     CHECK(mesh.skinIds.empty());
+    // and the record carries no hierarchy, boxes, sphere or local nodes
+    CHECK(mesh.bvh.empty());
+    CHECK(mesh.boxes.empty());
+    CHECK(mesh.boundingSphere.empty());
+    CHECK(mesh.localNodes.empty());
+    CHECK(mesh.localNodeOfMesh == -1);
+    CHECK(mesh.localAttachNode == -1);
+}
+
+TEST_CASE("GeometryLoader reads the triangle hierarchy, the boxes, the sphere and the local nodes", "[geometry][bvh]")
+{
+    MeshOptions options;
+    options.indices = {0, 1, 2, 2, 1, 0, 0, 2, 1, 1, 0, 2};
+    options.bvhNodes = 3;
+    options.bvhShuffled = true;
+    options.boxCenters = {5.0f, -5.0f};
+    options.sphere[0] = 1.0f;
+    options.sphere[1] = 2.0f;
+    options.sphere[2] = 3.0f;
+    options.sphere[3] = 4.0f;
+    options.matrices = 2;
+    options.localNodes = 3;
+    Result<container::Pack> pack = container::Pack::fromMemory(packWith(test::meshRecord(options)));
+    REQUIRE(pack);
+    const geometry::GeometryLoader loader(*pack);
+    Result<geometry::Mesh> result = loader.loadMesh("[TEST]MESH\\1");
+    REQUIRE(result);
+    const geometry::Mesh& mesh = *result;
+
+    // a root with two leaves over four triangles, the order reversed
+    REQUIRE(mesh.bvh.nodes.size() == 3);
+    CHECK(mesh.bvh.leafCount() == 2);
+    CHECK(mesh.bvh.depth() == 1);
+    CHECK_FALSE(mesh.bvh.nodes[0].leaf());
+    CHECK(mesh.bvh.nodes[0].left() == 1);
+    CHECK(mesh.bvh.nodes[0].right() == 2);
+    CHECK(mesh.bvh.nodes[1].leaf());
+    CHECK(mesh.bvh.nodes[1].start() == 0);
+    CHECK(mesh.bvh.nodes[1].count() == 2);
+    CHECK(mesh.bvh.nodes[2].start() == 2);
+    CHECK(mesh.bvh.nodes[2].count() == 2);
+    CHECK(mesh.bvh.nodes[1].box.center.x == Approx(-1.0f));
+    CHECK(mesh.bvh.order == std::vector<u16>{3, 2, 1, 0});
+
+    REQUIRE(mesh.boxes.size() == 2);
+    CHECK(mesh.boxes[0].center.x == Approx(5.0f));
+    CHECK(mesh.boxes[1].center.x == Approx(-5.0f));
+    CHECK(mesh.boxes[1].halfSize.z == Approx(4.0f));
+    CHECK(mesh.boundingSphere.center.y == Approx(2.0f));
+    CHECK(mesh.boundingSphere.radius == Approx(4.0f));
+
+    // three nodes in one chain, the first two carrying a matrix and a box each
+    REQUIRE(mesh.localNodes.size() == 3);
+    CHECK(mesh.localNodes[0].name == "node0");
+    CHECK(mesh.localNodes[2].name == "node2");
+    CHECK(mesh.localNodes[1].translation.x == Approx(1.0f));
+    CHECK(mesh.localNodes[1].rotation.w == Approx(1.0f));
+    CHECK(mesh.localNodes[0].parent() == -1);
+    CHECK(mesh.localNodes[1].parent() == 0);
+    CHECK(mesh.localNodes[0].firstChild() == 1);
+    CHECK(mesh.localNodes[2].firstChild() == -1);
+    CHECK(mesh.localNodes[0].nextSibling() == -1);
+    CHECK(mesh.localNodes[1].bindMatrix() == 1);
+    CHECK(mesh.localNodes[2].bindMatrix() == -1);
+    CHECK(mesh.localNodes[1].boneBox() == 1);
+    CHECK(mesh.localNodes[2].flag() == 1);
+    CHECK(mesh.localNodeOfMesh == 0);
+    CHECK(mesh.localAttachNode == 2);
+    REQUIRE(mesh.boneBoxes.size() == 2);
+    CHECK(mesh.boneBoxes[1].center.x == Approx(1.0f));
+    CHECK(mesh.inverseBind.size() == 2);
+}
+
+TEST_CASE("GeometryLoader refuses a triangle hierarchy that points outside the mesh", "[geometry][bvh]")
+{
+    // a lone leaf over four triangles on a mesh of one: the order names
+    // triangles the mesh does not have. The builder writes the order for the
+    // indices it is given, so the mismatch is made by hand here.
+    ListBuilder geometry;
+    geometry.addList(10, test::indexBlock(1, {0, 1, 2}));
+    geometry.addList(
+        11, test::vertexBlock(test::kVertexCount, test::kVertexCount, static_cast<i32>(test::kSkinnedStride), true));
+    geometry.add(14, test::obbBytes(0, 0, 0));
+    geometry.addList(15, test::bvhBlock(1, 4, false));
+    geometry.add(16, test::obbBytes(0, 0, 0));
+    ListBuilder broken;
+    broken.add(20, std::string("[TEST]MESH\\1"));
+    broken.add(21, std::string("Broken"));
+    broken.add(19, test::i32Bytes(-1));
+    broken.addList(1, geometry);
+    Result<container::Pack> pack = container::Pack::fromMemory(packWith(test::recordBytes({53, 0, 65, 0}, broken)));
+    REQUIRE(pack);
+    const geometry::GeometryLoader loader(*pack);
+    const Result<geometry::Mesh> result = loader.loadMesh("[TEST]MESH\\1");
+    CHECK_FALSE(result);
 }
 
 TEST_CASE("GeometryLoader rejects broken meshes without crashing", "[geometry]")

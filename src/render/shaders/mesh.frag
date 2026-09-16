@@ -25,7 +25,23 @@ uniform vec3 uFogColor;
 uniform vec2 uFogRange; // start, end; end > start guaranteed by the caller
 uniform vec3 uCameraPos;
 uniform int uUnlit;
+// the material paints one colour and samples no map at all
+uniform int uFlatColor;
 uniform int uAlphaTest;
+// the other maps of the material record, each with a switch saying it is
+// bound: the normal map keeps x in alpha and y in green, the mask the alpha
+// in red and the scale of the highlight in green
+uniform sampler2D uNormalMap;
+uniform int uHasNormalMap;
+uniform sampler2D uSpecularMap;
+uniform int uHasSpecularMap;
+uniform sampler2D uMask;
+uniform int uHasMask;
+// the alpha that is tested and written is the red of the mask
+uniform int uAlphaFromMask;
+// exponent and multiplier of the highlight; a zero exponent draws none
+uniform float uSpecularPower;
+uniform float uSpecularStrength;
 uniform int uSelected;
 uniform vec3 uSelectTint;
 // 0 = lit, 1 = unlit (overrides the material switch below), 2 = normals debug
@@ -122,6 +138,28 @@ vec3 terrainColour()
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
+// The normal of the map in the tangent frame of the surface. The frame comes
+// from the screen space derivatives of position and uv, so it needs no
+// tangent attribute and follows the uv orientation of the mesh by itself.
+vec3 perturbedNormal(vec3 normal, vec3 mapped)
+{
+    vec3 dp1 = dFdx(vWorld);
+    vec3 dp2 = dFdy(vWorld);
+    vec2 duv1 = dFdx(vUv);
+    vec2 duv2 = dFdy(vUv);
+    vec3 dp2perp = cross(dp2, normal);
+    vec3 dp1perp = cross(normal, dp1);
+    vec3 tangent = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 bitangent = dp2perp * duv1.y + dp1perp * duv2.y;
+    float longest = max(dot(tangent, tangent), dot(bitangent, bitangent));
+    if (longest <= 0.0) {
+        return normal;
+    }
+    float invMax = inversesqrt(longest);
+    mat3 frame = mat3(tangent * invMax, bitangent * invMax, normal);
+    return normalize(frame * mapped);
+}
+
 vec3 encodeSrgb(vec3 linear)
 {
     vec3 low = linear * 12.92;
@@ -143,8 +181,16 @@ void main()
     }
     // the alpha of the atlas is a specular mask, not coverage, so the terrain
     // path answers opaque
-    vec4 base = uColor * (uTerrain != 0 ? vec4(terrainColour(), 1.0) : texture(uDiffuse, vUv));
-    if (uAlphaTest != 0 && base.a < 0.5) {
+    vec4 base = uColor;
+    if (uFlatColor == 0) {
+        base *= (uTerrain != 0 ? vec4(terrainColour(), 1.0) : texture(uDiffuse, vUv));
+    }
+    vec4 maskTexel = uHasMask != 0 ? texture(uMask, vUv) : vec4(1.0);
+    // the alpha the game tests and blends with: the colour map, or the red of
+    // the mask on the classes that keep it there; the blend value of the
+    // record rides in uColor.a either way
+    float alpha = uAlphaFromMask != 0 ? maskTexel.r * uColor.a : base.a;
+    if (uAlphaTest != 0 && alpha < 0.5) {
         discard;
     }
     vec3 color = base.rgb;
@@ -153,9 +199,24 @@ void main()
         if (!gl_FrontFacing) {
             n = -n;
         }
+        if (uHasNormalMap != 0) {
+            // two channels stored, the third rebuilt: x in alpha, y in green
+            vec2 xy = texture(uNormalMap, vUv).ag * 2.0 - 1.0;
+            n = perturbedNormal(n, vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0))));
+        }
         float lambert = max(dot(n, normalize(-uLightDir)), 0.0);
         float fill = max(dot(n, normalize(-uLight2Dir)), 0.0);
         color = base.rgb * (uAmbient + uLightColor * lambert + uLight2Color * fill);
+        if (uSpecularPower > 0.0) {
+            // the highlight of the game: the light reflected about the normal
+            // against the view, raised to the power, in the colour of the
+            // specular map and scaled by the green of the mask
+            vec3 view = normalize(uCameraPos - vWorld);
+            vec3 light = normalize(-uLightDir);
+            float highlight = pow(max(dot(reflect(-light, n), view), 0.0), uSpecularPower) * uSpecularStrength;
+            vec3 tint = uHasSpecularMap != 0 ? texture(uSpecularMap, vUv).rgb : vec3(1.0);
+            color += highlight * tint * maskTexel.g * uLightColor;
+        }
         if (uFogEnabled != 0) {
             float f = clamp((distance(vWorld, uCameraPos) - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
             color = mix(color, uFogColor, f);
@@ -166,5 +227,5 @@ void main()
         // border around the silhouette is what says which item is selected
         color = mix(color, uSelectTint, 0.22);
     }
-    fragColor = vec4(encodeSrgb(color), base.a);
+    fragColor = vec4(encodeSrgb(color), alpha);
 }

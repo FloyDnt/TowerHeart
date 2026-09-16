@@ -77,13 +77,88 @@ struct Obb
     Vec3 center;
 };
 
+/// Centre and radius, 16 bytes in the files; zeros on a record that carries
+/// none.
+struct Sphere
+{
+    Vec3 center;
+    f32 radius = 0.0f;
+
+    [[nodiscard]] bool empty() const { return radius <= 0.0f; }
+};
+
+/// One node of the triangle hierarchy of a mesh (element 15): an oriented box
+/// and a pair of u16. A node whose second word has its high bit set is a leaf
+/// and the pair is a range of the triangle order; otherwise the pair names
+/// its two children, which always follow it in the list.
+struct BvhNode
+{
+    Obb box;
+    u16 first = 0;
+    u16 second = 0;
+
+    [[nodiscard]] bool leaf() const { return (second & 0x8000u) != 0; }
+    /// Leaf: start of its range in TriangleBvh::order.
+    [[nodiscard]] u32 start() const { return first; }
+    /// Leaf: number of triangles in the range.
+    [[nodiscard]] u32 count() const { return second & 0x7FFFu; }
+    /// Inner node: the two children.
+    [[nodiscard]] u32 left() const { return first; }
+    [[nodiscard]] u32 right() const { return second; }
+};
+
+/// The bounding volume hierarchy over the triangles of a mesh: a full binary
+/// tree of oriented boxes rooted at node 0, its leaves addressing disjoint
+/// ranges of a permutation of the triangle indices. Every mesh of the game
+/// but one carries it; its box axes are oriented, not those of the vertex
+/// space, and the root box is the box of element 14.
+struct TriangleBvh
+{
+    std::vector<BvhNode> nodes;
+    std::vector<u16> order; // permutation of the triangle indices the leaves address
+
+    [[nodiscard]] bool empty() const { return nodes.empty(); }
+    [[nodiscard]] size_t leafCount() const;
+    /// Number of edges on the longest path from the root; zero for a lone leaf.
+    [[nodiscard]] u32 depth() const;
+};
+
+/// One of the local nodes of element 13 (160 bytes): the transform hierarchy
+/// the mesh was authored in, named after the nodes of the modelling tool.
+struct LocalNode
+{
+    std::string name; // char[32]
+    Mat4 matrix;      // row-major, translation in the last row
+    Vec3 scale;
+    Vec3 translation;
+    Quat rotation;
+    /// Six numbers, -1 for none: the index of the bind matrix of the node in
+    /// element 13.24 (the values of a mesh are exactly 0 .. M-1), the index of
+    /// its box in 13.25 (0 .. K-1), then parent, next sibling and first child
+    /// as indices into the node list, and a flag of 0 or 1 whose meaning the
+    /// data leaves open. Proven over all 2 124 meshes that carry nodes.
+    i32 links[6] = {-1, -1, -1, -1, -1, -1};
+
+    [[nodiscard]] i32 bindMatrix() const { return links[0]; }
+    [[nodiscard]] i32 boneBox() const { return links[1]; }
+    [[nodiscard]] i32 parent() const { return links[2]; }
+    [[nodiscard]] i32 nextSibling() const { return links[3]; }
+    [[nodiscard]] i32 firstChild() const { return links[4]; }
+    [[nodiscard]] i32 flag() const { return links[5]; }
+};
+
 /// Triangle mesh of one material. Triangles are stored clockwise when seen
 /// from the outside; flip the winding for counter clockwise renderers.
 struct Mesh
 {
     std::string chunk; // "[PROPS_SEWERS]MESH\75"
     std::string name;
-    std::string materialChunk; // MAT chunk used by this mesh
+    /// MAT chunk used by this mesh: the one the record stores, or the record of
+    /// the same display name in the own pack when the stored chunk is in no
+    /// pack of the installation (`storedMaterialChunk` then keeps the original).
+    std::string materialChunk;
+    std::string materialName;        // display name the material reference carries
+    std::string storedMaterialChunk; // empty unless the loader substituted the chunk by name
     Space space = Space::Game;
     bool skinned = false;
     VertexLayout layout;
@@ -101,6 +176,25 @@ struct Mesh
     std::vector<Mat4> inverseBind; // one matrix per palette entry, empty for rigid meshes
     Obb bounds;                    // in the space the vertices are stored in
     Obb gameBounds;                // the same box in game space
+    /// Element 15: the hierarchy of boxes over the triangles, in the space
+    /// the vertices are stored in. Empty on one mesh of the game.
+    TriangleBvh bvh;
+    /// Field 50: oriented boxes a mesh carries beside its geometry; 3 832
+    /// meshes do, one mesh of a model as a rule. They bound neither the mesh
+    /// nor its model (see the format note), so they are kept as read.
+    std::vector<Obb> boxes;
+    /// Field 51: a sphere, zeros on most records; the sphere of the first box
+    /// of field 50 on about half of the records that carry both.
+    Sphere boundingSphere;
+    /// Element 13.22: the local node hierarchy of the modelling tool, on 2 124
+    /// meshes. 13.20 and 13.23 are indices into it, -1 when the record carries
+    /// none.
+    std::vector<LocalNode> localNodes;
+    i32 localNodeOfMesh = -1; // 13.20
+    i32 localAttachNode = -1; // 13.23
+    /// Element 13.25: one box per palette entry on a skinned mesh, in the
+    /// space of the vertices; fewer than the palette on 382 meshes.
+    std::vector<Obb> boneBoxes;
 };
 
 /// 144 byte bone record. The matrix is the local rest transform: its upper
@@ -139,9 +233,10 @@ struct Skeleton
 struct TextureSlot
 {
     u32 field = 0;
-    std::string chunk;     // "[FIRE_BEETLE]TX\9", a leading "[]" already substituted
-    std::string name;      // "Green_Beetle_Color copy.DDS"; one slot of the game carries only this
-    bool resolved = false; // a record of that chunk was found (own pack, or another one)
+    std::string chunk;       // "[FIRE_BEETLE]TX\9", a leading "[]" already substituted
+    std::string name;        // "Green_Beetle_Color copy.DDS"; one slot of the game carries only this
+    std::string storedChunk; // the chunk as stored when the loader took a record of the same name instead
+    bool resolved = false;   // a record of that chunk was found (own pack, or another one)
 };
 
 /// Numeric material parameter under its field id. The numbers reach the
@@ -247,6 +342,10 @@ struct ModelMesh
 {
     std::string chunk; // "[]MESH\1" already carries the namespace of the model
     std::string name;
+    /// The chunk as stored when the loader took the mesh of the same display
+    /// name in the own pack instead: the game ships references whose record
+    /// no pack holds. Empty when `chunk` is the stored one.
+    std::string storedChunk;
     std::string materialChunk; // overrides the material named by the mesh itself
     /// Bone palette: a vertex bone index selects an entry here, the entry is a
     /// skeleton skin id. Empty on models without a skeleton, a single entry on

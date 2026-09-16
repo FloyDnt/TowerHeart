@@ -7,6 +7,7 @@ th_add_library(th_project
         include/th/project/chunk_index.hpp
         include/th/project/installation_packs.hpp
         include/th/project/pack_cache.hpp
+        include/th/project/pack_scripts.hpp
     SOURCES
         src/project.cpp
         src/animation_index.cpp
@@ -14,5 +15,6 @@ th_add_library(th_project
         src/chunk_index.cpp
         src/installation_packs.cpp
         src/pack_cache.cpp
-    PUBLIC_DEPS th::container th::geometry
+        src/pack_scripts.cpp
+    PUBLIC_DEPS th::container th::geometry th::script
 )

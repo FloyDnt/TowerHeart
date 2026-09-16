@@ -36,11 +36,14 @@ namespace th::exporter {
     return image::encodePng(level->width, level->height, ByteSpan(*rgba));
 }
 
-/// The file name a texture entry writes to: the chunk it came from, shared by
-/// every model naming it, or `stem` plus the slot name for a texture that
-/// carries none.
+/// The file name a texture entry writes to: the name it asks for, otherwise
+/// the chunk it came from, shared by every model naming it, or `stem` plus the
+/// slot name for a texture that carries neither.
 [[nodiscard]] inline std::string textureFileName(const GltfTexture& texture, const std::string& stem)
 {
+    if (!texture.file.empty()) {
+        return file::safeFileName(texture.file) + ".png";
+    }
     return file::safeFileName(texture.chunk.empty() ? stem + "_" + texture.name : texture.chunk) + ".png";
 }
 

@@ -98,6 +98,13 @@ public:
     /// The oriented box the model record carries.
     void setBoundsOverlay(bool on);
     [[nodiscard]] bool boundsOverlay() const { return m_boundsOverlay; }
+    /// The leaves of the triangle hierarchy of every part, where the part is
+    /// drawn.
+    void setBvhOverlay(bool on);
+    [[nodiscard]] bool bvhOverlay() const { return m_bvhOverlay; }
+    /// The volumes of field 50 of the mesh records, as the records store them.
+    void setBoxesOverlay(bool on);
+    [[nodiscard]] bool boxesOverlay() const { return m_boxesOverlay; }
 
     /// Reference grid switch of the View menu. A map hides the grid whatever
     /// this says; the wish is remembered and applies again to the next model.
@@ -246,6 +253,8 @@ private:
     bool m_cullDirty = true;
     SkeletonOverlay m_skeletonOverlay = SkeletonOverlay::Off;
     bool m_boundsOverlay = false;
+    bool m_bvhOverlay = false;
+    bool m_boxesOverlay = false;
     bool m_gridWanted = true;
     glm::vec4 m_backgroundWanted{render::Scene{}.background};
     /// Place of the skeleton batch in Scene::lines, -1 while there is none;

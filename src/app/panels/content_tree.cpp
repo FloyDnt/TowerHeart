@@ -128,6 +128,7 @@ void ContentTree::rebuild()
     addFileGroup(root, QStringLiteral("Videos"), project::AssetKind::Video, false);
     addFileGroup(root, QStringLiteral("Fonts"), project::AssetKind::Font, false);
     addFileGroup(root, QStringLiteral("Text"), project::AssetKind::Text, false);
+    addFileGroup(root, QStringLiteral("Peripheral lighting"), project::AssetKind::Peripheral, false);
 
     auto* expansion = new QTreeWidgetItem(root, {QStringLiteral("Expansion"), QString()});
     expansion->setData(0, kRoleAnyKind, true);
@@ -137,6 +138,7 @@ void ContentTree::rebuild()
     addFileGroup(expansion, QStringLiteral("Videos"), project::AssetKind::Video, true);
     addFileGroup(expansion, QStringLiteral("Fonts"), project::AssetKind::Font, true);
     addFileGroup(expansion, QStringLiteral("Text"), project::AssetKind::Text, true);
+    addFileGroup(expansion, QStringLiteral("Peripheral lighting"), project::AssetKind::Peripheral, true);
 
     all->setExpanded(true);
     kinds->setExpanded(true);

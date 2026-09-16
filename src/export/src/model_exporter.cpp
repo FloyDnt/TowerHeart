@@ -5,6 +5,7 @@
 #include <th/export/model_exporter.hpp>
 #include <th/export/obj_writer.hpp>
 #include <th/geometry/loader.hpp>
+#include <th/geometry/material_class.hpp>
 #include <th/image/loader.hpp>
 #include <th/project/installation_packs.hpp>
 
@@ -148,14 +149,6 @@ std::string effectiveMaterial(const geometry::ModelMesh& slot)
     return slot.mesh ? slot.mesh->materialChunk : std::string();
 }
 
-/// Fields a material may keep its normal map in: 42 on some shader classes,
-/// 50 on others, a plain number on the rest, and a number never reaches the
-/// slot list, so asking for both in turn needs no table of classes. Field 42
-/// also holds a reflection cube map on part of the game, which is why the
-/// caller takes the first of these that turns into a flat picture rather than
-/// the first that exists.
-constexpr u32 kNormalFields[] = {geometry::materialSlot::kNormalMap, geometry::materialSlot::kSecondMap};
-
 /// Name a written picture takes: the stored file name without its extension,
 /// or the chunk when the slot carries none.
 std::string pictureName(const geometry::TextureSlot& slot)
@@ -166,6 +159,131 @@ std::string pictureName(const geometry::TextureSlot& slot)
         name.resize(dot);
     }
     return name.empty() ? slot.chunk : name;
+}
+
+/// A picture whose stored format carries an alpha channel of its own.
+bool carriesAlpha(const image::Image& picture)
+{
+    switch (picture.format) {
+    case image::PixelFormat::Bc2:
+    case image::PixelFormat::Bc3:
+    case image::PixelFormat::Rgba8:
+    case image::PixelFormat::Bgra8: return true;
+    default: return false;
+    }
+}
+
+/// An RGBA8 picture of the top level of `source` with `texels` as its pixels.
+image::Image rgbaPicture(const image::Image& source, Bytes texels)
+{
+    image::Image out;
+    out.name = source.name;
+    out.format = image::PixelFormat::Rgba8;
+    out.source = image::SourceFormat::Unknown;
+    out.width = source.levels.front().width;
+    out.height = source.levels.front().height;
+    image::MipLevel level;
+    level.width = out.width;
+    level.height = out.height;
+    level.data = std::move(texels);
+    out.levels.push_back(std::move(level));
+    return out;
+}
+
+/// The normal maps of the game keep x in alpha and y in green, the programs
+/// rebuilding z; glTF reads x, y and z off red, green and blue.
+Result<image::Image> normalMapAsRgb(const image::Image& map)
+{
+    Result<Bytes> texels = image::toRgba8(map, 0);
+    if (!texels) {
+        return texels.error();
+    }
+    Bytes out(texels->size());
+    for (size_t i = 0; i + 3 < texels->size(); i += 4) {
+        const u8 x = (*texels)[i + 3];
+        const u8 y = (*texels)[i + 1];
+        const float fx = static_cast<float>(x) / 127.5f - 1.0f;
+        const float fy = static_cast<float>(y) / 127.5f - 1.0f;
+        const float fz = std::sqrt(std::max(0.0f, 1.0f - fx * fx - fy * fy));
+        out[i] = x;
+        out[i + 1] = y;
+        out[i + 2] = static_cast<u8>(std::lround((fz * 0.5f + 0.5f) * 255.0f));
+        out[i + 3] = 255;
+    }
+    return rgbaPicture(map, std::move(out));
+}
+
+/// The colour map with the red channel of the mask as its alpha; a mask of
+/// another size is sampled nearest.
+Result<image::Image> withMaskAlpha(const image::Image& colour, const image::Image& mask)
+{
+    Result<Bytes> texels = image::toRgba8(colour, 0);
+    if (!texels) {
+        return texels.error();
+    }
+    Result<Bytes> red = image::toRgba8(mask, 0);
+    if (!red) {
+        return red.error();
+    }
+    const u32 width = colour.levels.front().width;
+    const u32 height = colour.levels.front().height;
+    const u32 maskWidth = mask.levels.front().width;
+    const u32 maskHeight = mask.levels.front().height;
+    if (width == 0 || height == 0 || maskWidth == 0 || maskHeight == 0) {
+        return Error("a picture without pixels");
+    }
+    Bytes out = *texels;
+    for (u32 y = 0; y < height; ++y) {
+        const u32 my = static_cast<u32>(static_cast<u64>(y) * maskHeight / height);
+        for (u32 x = 0; x < width; ++x) {
+            const u32 mx = static_cast<u32>(static_cast<u64>(x) * maskWidth / width);
+            out[(static_cast<size_t>(y) * width + x) * 4 + 3] = (*red)[(static_cast<size_t>(my) * maskWidth + mx) * 4];
+        }
+    }
+    return rgbaPicture(colour, std::move(out));
+}
+
+/// What the record says beyond glTF, for the extras of the material.
+json::Value materialExtras(const geometry::Material& record, const geometry::MaterialClass* type)
+{
+    json::Value extras = json::Value::object();
+    extras.set("shaderClass", static_cast<int>(record.shaderClass));
+    if (type != nullptr) {
+        extras.set("materialType", std::string(type->name));
+        extras.set("shadingModel", geometry::shadingModelName(type->model));
+        extras.set("vertexShader", std::string(type->vertexShader));
+        extras.set("pixelShader", std::string(type->pixelShader));
+    }
+    extras.set("blendMode", geometry::blendModeName(geometry::blendModeOf(record)));
+    if (record.flags) {
+        extras.set("blendByte", static_cast<int>(*record.flags));
+    }
+    if (const std::optional<f32> value = geometry::scalarOf(record, geometry::materialField::kBlendValue)) {
+        extras.set("blendValue", static_cast<double>(*value));
+    }
+    const geometry::SpecularSettings highlight = geometry::specularOf(record);
+    if (highlight.set) {
+        extras.set("specularPower", static_cast<double>(highlight.power));
+        extras.set("specularStrength", static_cast<double>(highlight.strength));
+    }
+    if (type != nullptr) {
+        if (const std::optional<f32> value = geometry::scalarOf(record, type->fresnelMinField);
+            type->fresnelMinField != 0 && value) {
+            extras.set("fresnelMin", static_cast<double>(*value));
+        }
+        if (const std::optional<f32> value = geometry::scalarOf(record, type->fresnelMaxField);
+            type->fresnelMaxField != 0 && value) {
+            extras.set("fresnelMax", static_cast<double>(*value));
+        }
+    }
+    json::Value numbers = json::Value::object();
+    for (const geometry::MaterialScalar& scalar : record.scalars) {
+        numbers.set(std::to_string(scalar.field), static_cast<double>(scalar.value));
+    }
+    if (numbers.size() > 0) {
+        extras.set("numbers", std::move(numbers));
+    }
+    return extras;
 }
 
 /// Reads pictures once per chunk and hands out the index of the entry in the
@@ -191,6 +309,59 @@ public:
         return index;
     }
 
+    /// The normal map as the RGB picture glTF reads, built out of the two
+    /// channels of the record; a map stored without alpha already holds three
+    /// channels and goes out as it is.
+    int addNormalMap(const geometry::TextureSlot& slot)
+    {
+        const std::string key = slot.chunk + "#normal";
+        if (const auto known = m_known.find(key); known != m_known.end()) {
+            return known->second;
+        }
+        int index = -1;
+        if (const std::shared_ptr<const image::Image> map = picture(slot); map) {
+            if (!carriesAlpha(*map)) {
+                index = add(slot);
+            } else if (Result<image::Image> rgb = normalMapAsRgb(*map); rgb) {
+                index = derived(key, pictureName(slot) + "_normal", slot.chunk + "_normal", std::move(*rgb));
+            } else {
+                m_warnings.push_back(slot.chunk + ": " + rgb.error().message);
+            }
+        }
+        m_known.emplace(key, index);
+        return index;
+    }
+
+    /// The colour map with the red channel of the mask as its alpha, the
+    /// channel the programs of Metal, Relief and Overlord write.
+    int addWithMaskAlpha(const geometry::TextureSlot& colour, const geometry::TextureSlot& mask)
+    {
+        const std::string key = colour.chunk + "#alpha:" + mask.chunk;
+        if (const auto known = m_known.find(key); known != m_known.end()) {
+            return known->second;
+        }
+        int index = -1;
+        const std::shared_ptr<const image::Image> colourMap = picture(colour);
+        const std::shared_ptr<const image::Image> maskMap = colourMap ? picture(mask) : nullptr;
+        if (colourMap && maskMap) {
+            if (Result<image::Image> cut = withMaskAlpha(*colourMap, *maskMap); cut) {
+                // the mask is part of the name: one colour map of the game is
+                // read through two different masks, so the pair is what a
+                // picture of this kind is, and two documents of one folder
+                // agree on the file only when both records name it
+                index = derived(key, pictureName(colour) + "_cutout_" + pictureName(mask),
+                                colour.chunk + "_cutout_" + mask.chunk, std::move(*cut));
+            } else {
+                m_warnings.push_back(colour.chunk + ": " + cut.error().message);
+            }
+        } else if (colourMap) {
+            // the mask is out of reach: the colour map goes out on its own
+            index = add(colour);
+        }
+        m_known.emplace(key, index);
+        return index;
+    }
+
     /// The picture behind an index, for the reader that decides how the alpha
     /// of a material is meant to be read.
     [[nodiscard]] const image::Image* pictureAt(int index) const
@@ -202,6 +373,48 @@ public:
     }
 
 private:
+    /// The plane picture a slot names, or null with a warning.
+    std::shared_ptr<const image::Image> picture(const geometry::TextureSlot& slot)
+    {
+        if (slot.chunk.empty()) {
+            return nullptr;
+        }
+        const container::Pack* home = m_pack.findRecord(slot.chunk) != nullptr ? &m_pack : nullptr;
+        if (home == nullptr && m_source != nullptr) {
+            home = m_source->packFor(slot.chunk);
+        }
+        if (home == nullptr) {
+            m_warnings.push_back("no pack of the installation holds the picture " + slot.chunk);
+            return nullptr;
+        }
+        Result<image::Image> loaded = image::TextureLoader(*home).load(slot.chunk);
+        if (!loaded) {
+            m_warnings.push_back(loaded.error().message);
+            return nullptr;
+        }
+        if (loaded->cubeMap || loaded->empty()) {
+            m_warnings.push_back("field " + std::to_string(slot.field) + " names the cube map " + slot.chunk +
+                                 ", which a glTF material cannot hold");
+            return nullptr;
+        }
+        return std::make_shared<const image::Image>(std::move(*loaded));
+    }
+
+    /// A picture built for this document rather than read from a record:
+    /// `key` tells it apart from every other entry, `file` names the file it
+    /// writes to, and both are built out of the chunks it came from.
+    int derived(const std::string& key, std::string name, std::string file, image::Image picture)
+    {
+        GltfTexture texture;
+        texture.chunk = key;
+        texture.name = std::move(name);
+        texture.file = std::move(file);
+        texture.image = std::make_shared<const image::Image>(std::move(picture));
+        texture.derived = true;
+        m_scene.textures.push_back(std::move(texture));
+        return static_cast<int>(m_scene.textures.size()) - 1;
+    }
+
     int load(const geometry::TextureSlot& slot)
     {
         const container::Pack* home = m_pack.findRecord(slot.chunk) != nullptr ? &m_pack : nullptr;
@@ -415,33 +628,72 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
                 if (!material) {
                     warnings.push_back(material.error().message);
                 } else {
+                    const geometry::Material& record = **material;
                     GltfMaterial entry;
-                    entry.name = (*material)->name.empty() ? materialChunk : (*material)->name;
-                    if (const geometry::TextureSlot* diffuse = (*material)->diffuse(); diffuse != nullptr) {
-                        entry.baseColorTexture = textures.add(*diffuse);
-                    }
-                    for (const u32 field : kNormalFields) {
-                        const geometry::TextureSlot* normal = (*material)->slot(field);
-                        if (normal == nullptr) {
-                            continue;
-                        }
-                        entry.normalTexture = textures.add(*normal);
-                        if (entry.normalTexture >= 0) {
-                            break;
-                        }
-                    }
-                    // the records name no transparency: the one reading that
-                    // holds is the coverage mask the renderer alpha tests by,
-                    // and it lives in the alpha of the colour map
-                    if (const image::Image* picture = textures.pictureAt(entry.baseColorTexture); picture != nullptr) {
-                        if (picture->cutoutAlpha) {
-                            entry.alphaMode = GltfAlphaMode::Mask;
-                            entry.alphaCutoff = 0.5f; // the threshold the renderer discards at
-                        } else if (image::alphaShapeOf(*picture).solidShare() < 0.999) {
+                    entry.name = record.name.empty() ? materialChunk : record.name;
+                    const geometry::MaterialClass* type = geometry::materialClass(record.shaderClass);
+                    const geometry::BlendMode blend = geometry::blendModeOf(record);
+                    const geometry::TextureSlot* mask = geometry::maskOf(record);
+                    if (const geometry::TextureSlot* diffuse = record.diffuse(); diffuse != nullptr) {
+                        // Metal, Relief and Overlord keep the alpha in the red of
+                        // the mask, so a cut out or blended one goes out with
+                        // that channel as the alpha of its colour map
+                        const bool maskAlpha =
+                            type != nullptr && type->alphaFromMask && blend != geometry::BlendMode::Opaque;
+                        entry.baseColorTexture = maskAlpha && mask != nullptr
+                                                     ? textures.addWithMaskAlpha(*diffuse, *mask)
+                                                     : textures.add(*diffuse);
+                        if (maskAlpha && mask == nullptr) {
                             warnings.push_back("the material " + materialChunk +
-                                               " carries alpha the record does not explain, so the document says "
-                                               "OPAQUE");
+                                               " blends by a mask it does not name, so its alpha stays that of "
+                                               "the colour map");
                         }
+                    }
+                    if (const geometry::TextureSlot* normal = geometry::normalMapOf(record); normal != nullptr) {
+                        entry.normalTexture = textures.addNormalMap(*normal);
+                    }
+                    if (const geometry::TextureSlot* specular = geometry::specularColorMapOf(record);
+                        specular != nullptr) {
+                        entry.specularColorTexture = textures.add(*specular);
+                    }
+                    switch (blend) {
+                    case geometry::BlendMode::AlphaTest:
+                        entry.alphaMode = GltfAlphaMode::Mask;
+                        entry.alphaCutoff = 0.5f; // the threshold the renderer discards at
+                        break;
+                    case geometry::BlendMode::Blend:
+                    case geometry::BlendMode::Effect: entry.alphaMode = GltfAlphaMode::Blend; break;
+                    case geometry::BlendMode::Opaque: break;
+                    }
+                    // 25 records say opaque over a colour map whose alpha is a
+                    // coverage mask; they go out cut out the way the renderer
+                    // draws them, and the extras say which rule decided
+                    const image::Image* picture = textures.pictureAt(entry.baseColorTexture);
+                    const bool cutByMap = blend == geometry::BlendMode::Opaque &&
+                                          (type == nullptr || !type->alphaFromMask) && picture != nullptr &&
+                                          picture->cutoutAlpha;
+                    if (cutByMap) {
+                        entry.alphaMode = GltfAlphaMode::Mask;
+                        entry.alphaCutoff = 0.5f;
+                    }
+                    // the classes whose programs carry no light say so, and
+                    // the flat colour of a Fill record is the whole of its
+                    // surface: it has no colour map to carry it
+                    entry.unlit = type != nullptr && !type->lit;
+                    if (const geometry::FillColor fill = geometry::fillColorOf(record); fill.set) {
+                        const bool blended =
+                            blend == geometry::BlendMode::Blend || blend == geometry::BlendMode::Effect;
+                        entry.baseColorFactor = {fill.r, fill.g, fill.b,
+                                                 blended ? geometry::blendValueOf(record) : 1.0f};
+                    }
+                    if (type == nullptr) {
+                        warnings.push_back("the material " + materialChunk + " is of the shader class " +
+                                           std::to_string(record.shaderClass) +
+                                           " the table does not know, so only its colour map goes out");
+                    }
+                    entry.extras = materialExtras(record, type);
+                    if (cutByMap) {
+                        entry.extras.set("cutoutByColourMap", true);
                     }
                     scene.materials.push_back(std::move(entry));
                     index = static_cast<int>(scene.materials.size()) - 1;

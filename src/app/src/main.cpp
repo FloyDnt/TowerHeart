@@ -52,7 +52,8 @@ int main(int argc, char** argv)
     // TowerHeart.exe <project.thproj> skips the launcher; --open "<file>|<chunk>"
     // opens the document that fits that asset as soon as the catalog can resolve
     // the key, and a chunk spelled "script:<name>" opens one Lua chunk of that
-    // file instead (a record name on a map, a record chunk or name in a pack, or
+    // file instead (a record name on a map, a record chunk or name in a pack,
+    // the field path of a campaign record of the system pack, or
     // the number of the chunk in the file; an .omp file also raises the map,
     // so Mentions and the Map panel have it to show against), a chunk spelled "xml" (or
     // "xml:<item>" for one of System.psp's extra text items) opens the editor

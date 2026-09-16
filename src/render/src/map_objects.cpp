@@ -99,6 +99,7 @@ MapModel modelOf(const ModelScene& scene)
         MapModelPart out;
         out.diffuse = part.diffuse;
         out.textureChunk = part.textureChunk;
+        out.look = part.look;
         out.transform = part.transform;
         if (!part.skinMatrices.empty()) {
             if (part.mesh->skinned) {
@@ -338,7 +339,7 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
 
 Status uploadMapObjects(MapObjects& built, Scene& scene)
 {
-    std::unordered_map<std::string, std::shared_ptr<GpuTexture>> textures;
+    MaterialUploader uploader;
     for (MapModel& model : built.models) {
         for (MapModelPart& part : model.parts) {
             part.item = -1;
@@ -365,30 +366,14 @@ Status uploadMapObjects(MapObjects& built, Scene& scene)
                 log::warning(kLog, "{}: {}", model.chunk, status.error().message);
                 continue;
             }
-            std::shared_ptr<GpuTexture> texture;
-            if (part.diffuse) {
-                const auto shared = textures.find(part.textureChunk);
-                if (!part.textureChunk.empty() && shared != textures.end()) {
-                    texture = shared->second;
-                } else {
-                    texture = std::make_shared<GpuTexture>();
-                    if (Status status = texture->upload(*part.diffuse, true); !status) { // a colour map, so sRGB
-                        texture.reset();
-                    } else if (!part.textureChunk.empty()) {
-                        textures.emplace(part.textureChunk, texture);
-                    }
-                }
-            }
-
             DrawItem item;
             item.mesh = std::move(gpu);
             item.instances = instances;
             item.transform = part.transform;
-            item.material.diffuse = std::move(texture);
             // as in the model viewer: a part wound the other way round is
             // worth more on screen than an empty place
             item.material.doubleSided = true;
-            item.material.alphaTest = item.material.diffuse != nullptr && part.diffuse->cutoutAlpha;
+            uploader.apply(item.material, part.textureChunk, part.diffuse, part.look);
             item.hasBounds = true;
             item.boundsMin = glm::vec3(std::numeric_limits<float>::max());
             item.boundsMax = glm::vec3(std::numeric_limits<float>::lowest());

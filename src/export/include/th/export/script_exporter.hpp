@@ -12,9 +12,11 @@ namespace th::exporter {
 /// Chunks are not records of the catalog - they are fields of the assets that
 /// carry them - so this exporter takes the assets they live in: a map (the
 /// scripts of its objects, of the map itself and the bodies of its cutscenes),
-/// an entity template of a pack, a loose byte code file, and the quest file,
-/// whose records keep a script apiece. An asset holding one chunk lands on the
-/// name the plan gave it; one holding several fills a folder of that name.
+/// an entity template of a pack, a campaign record of the system pack (kind
+/// `script`, keyed by the field path that reaches it), a loose byte code file,
+/// and the quest file, whose records keep a script apiece. An asset holding one
+/// chunk lands on the name the plan gave it; one holding several fills a folder
+/// of that name, where a chunk is named after the field it sits in.
 ///
 /// Two chunks of the installation are refused by the decompiler (byte code
 /// edited by hand in one, a broken string in the other). Those go out as a

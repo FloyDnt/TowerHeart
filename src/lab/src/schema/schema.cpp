@@ -1,5 +1,6 @@
 #include "tables.hpp"
 
+#include <th/core/strings.hpp>
 #include <th/lab/schema.hpp>
 
 #include <algorithm>
@@ -121,6 +122,25 @@ const ClassSchema* classSchema(std::string_view name)
         }
     }
     return nullptr;
+}
+
+const ClassSchema* fileSchema(container::FileKind kind, std::string_view extension)
+{
+    switch (kind) {
+    case container::FileKind::MapFile: return classSchema("map");
+    case container::FileKind::ResourcePack: return classSchema("pack");
+    case container::FileKind::BareList:
+        // the bytes of both bare lists of the game are just a list; only the
+        // extension tells the preset beside a map from the quest file
+        if (str::iequals(extension, "env")) {
+            return classSchema("environmentPreset");
+        }
+        if (str::iequals(extension, "spf")) {
+            return classSchema("questFile");
+        }
+        return nullptr;
+    default: return nullptr;
+    }
 }
 
 bool pathMatches(std::string_view schemaPath, std::string_view path)

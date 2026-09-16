@@ -1,0 +1,170 @@
+#include <th/geometry/material_class.hpp>
+
+#include <array>
+
+namespace th::geometry {
+
+namespace {
+
+// The table below is what the texture names of every slot, the sampler
+// names of the pixel programs and the value ranges of the numbers say about
+// each class; the type names are those of the editor of the game.
+constexpr std::array<MaterialClass, 14> kClasses{{
+    {8, ShadingModel::DefaultVertexLit, "Default Vertex Lighting", "DefaultVL", "DefaultVL"},
+    {10, ShadingModel::DefaultPerPixel, "Default Per Pixel Lighting", "DefaultPPL", "DefaultPPL", 50},
+    {15, ShadingModel::ReflectiveVertexLit, "Reflective Vertex Lighting", "ReflectiveVL", "ReflectiveVL", 0, 42, 43},
+    {18, ShadingModel::ReflectivePerPixel, "Reflective Per Pixel Lighting", "ReflectivePPL", "ReflectivePPL", 50, 42,
+     43, 0, 0, 0, 0, 51, 52},
+    {22, ShadingModel::Fill, "Fill", "Default", "Fill", 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, false, false},
+    {27, ShadingModel::WindVertexLit, "Wind Vertex Lighting", "WindVL", "DefaultVL"},
+    {32, ShadingModel::Unlit, "Default", "Default", "Default", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false},
+    {36, ShadingModel::Metal, "Metal", "Metal", "Metal", 42, 43, 0, 44, 49, 47, 46, 45, 52, 0, true},
+    {38, ShadingModel::Relief, "Relief", "Relief", "Relief", 42, 0, 0, 44, 49, 47, 0, 0, 0, 0, true},
+    {40, ShadingModel::Tree, "Tree", "Tree", "Tree"},
+    {42, ShadingModel::WindPerPixel, "Wind Per Pixel Lighting", "WindPPL", "DefaultPPL", 50},
+    {48, ShadingModel::Lava, "Lava", "Lava", "Lava"},
+    {50, ShadingModel::Waterfall, "Waterfall", "Waterfall", "Waterfall"},
+    {54, ShadingModel::Overlord, "Overlord", "Overlord", "Overlord", 42, 43, 0, 44, 0, 47, 46, 45, 52, 0, true},
+}};
+
+const TextureSlot* slotOfRole(const Material& material, u32 MaterialClass::* field)
+{
+    const MaterialClass* type = materialClass(material.shaderClass);
+    if (type == nullptr || type->*field == 0) {
+        return nullptr;
+    }
+    return material.slot(type->*field);
+}
+
+} // namespace
+
+const char* shadingModelName(ShadingModel model)
+{
+    switch (model) {
+    case ShadingModel::Unknown: return "unknown";
+    case ShadingModel::DefaultVertexLit: return "defaultVertexLit";
+    case ShadingModel::DefaultPerPixel: return "defaultPerPixel";
+    case ShadingModel::ReflectiveVertexLit: return "reflectiveVertexLit";
+    case ShadingModel::ReflectivePerPixel: return "reflectivePerPixel";
+    case ShadingModel::Fill: return "fill";
+    case ShadingModel::WindVertexLit: return "windVertexLit";
+    case ShadingModel::Unlit: return "unlit";
+    case ShadingModel::Metal: return "metal";
+    case ShadingModel::Relief: return "relief";
+    case ShadingModel::Tree: return "tree";
+    case ShadingModel::WindPerPixel: return "windPerPixel";
+    case ShadingModel::Lava: return "lava";
+    case ShadingModel::Waterfall: return "waterfall";
+    case ShadingModel::Overlord: return "overlord";
+    }
+    return "?";
+}
+
+const char* blendModeName(BlendMode mode)
+{
+    switch (mode) {
+    case BlendMode::Opaque: return "opaque";
+    case BlendMode::Blend: return "blend";
+    case BlendMode::Effect: return "effect";
+    case BlendMode::AlphaTest: return "alphaTest";
+    }
+    return "?";
+}
+
+const MaterialClass* materialClass(u8 shaderClass)
+{
+    for (const MaterialClass& type : kClasses) {
+        if (type.id == shaderClass) {
+            return &type;
+        }
+    }
+    return nullptr;
+}
+
+std::span<const MaterialClass> materialClasses()
+{
+    return kClasses;
+}
+
+BlendMode blendModeOf(const Material& material)
+{
+    if (!material.flags) {
+        return BlendMode::Opaque;
+    }
+    switch (*material.flags) {
+    case static_cast<u8>(BlendMode::Blend): return BlendMode::Blend;
+    case static_cast<u8>(BlendMode::Effect): return BlendMode::Effect;
+    case static_cast<u8>(BlendMode::AlphaTest): return BlendMode::AlphaTest;
+    default: return BlendMode::Opaque;
+    }
+}
+
+std::optional<f32> scalarOf(const Material& material, u32 field)
+{
+    for (const MaterialScalar& scalar : material.scalars) {
+        if (scalar.field == field) {
+            return scalar.value;
+        }
+    }
+    return std::nullopt;
+}
+
+f32 blendValueOf(const Material& material)
+{
+    return scalarOf(material, materialField::kBlendValue).value_or(1.0f);
+}
+
+const TextureSlot* normalMapOf(const Material& material)
+{
+    return slotOfRole(material, &MaterialClass::normalMapField);
+}
+
+const TextureSlot* reflectionMapOf(const Material& material)
+{
+    return slotOfRole(material, &MaterialClass::reflectionMapField);
+}
+
+const TextureSlot* maskOf(const Material& material)
+{
+    return slotOfRole(material, &MaterialClass::maskField);
+}
+
+const TextureSlot* specularColorMapOf(const Material& material)
+{
+    return slotOfRole(material, &MaterialClass::specularColorMapField);
+}
+
+SpecularSettings specularOf(const Material& material)
+{
+    SpecularSettings out;
+    const MaterialClass* type = materialClass(material.shaderClass);
+    if (type == nullptr || !type->hasSpecular()) {
+        return out;
+    }
+    const std::optional<f32> power = scalarOf(material, type->specularPowerField);
+    if (!power) {
+        return out;
+    }
+    out.power = *power;
+    // Relief states no strength of its own; the highlight then rides at one
+    out.strength = type->specularStrengthField ? scalarOf(material, type->specularStrengthField).value_or(1.0f) : 1.0f;
+    out.set = true;
+    return out;
+}
+
+FillColor fillColorOf(const Material& material)
+{
+    FillColor out;
+    const MaterialClass* type = materialClass(material.shaderClass);
+    if (type == nullptr || type->fillColorField == 0) {
+        return out;
+    }
+    const u32 first = type->fillColorField;
+    out.r = scalarOf(material, first).value_or(1.0f);
+    out.g = scalarOf(material, first + 1).value_or(1.0f);
+    out.b = scalarOf(material, first + 2).value_or(1.0f);
+    out.set = true;
+    return out;
+}
+
+} // namespace th::geometry

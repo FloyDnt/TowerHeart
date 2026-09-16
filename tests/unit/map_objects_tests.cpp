@@ -467,7 +467,7 @@ TEST_CASE("the foliage of the Mellow Hills is cut out where its maps are clear",
         size_t here = 0;
         for (const render::MapModelPart& part : model.parts) {
             ++parts;
-            if (part.diffuse && part.diffuse->cutoutAlpha) {
+            if (part.look.cutout) {
                 ++here;
             }
         }
@@ -499,7 +499,7 @@ TEST_CASE("the foliage of the Mellow Hills is cut out where its maps are clear",
     REQUIRE(!bush->transforms.empty());
     u32 leafTriangles = 0;
     for (const render::MapModelPart& part : bush->parts) {
-        if (part.diffuse && part.diffuse->cutoutAlpha && part.boundsMax.y - part.boundsMin.y > 1.0f) {
+        if (part.look.cutout && part.boundsMax.y - part.boundsMin.y > 1.0f) {
             leafTriangles += part.triangleCount;
         }
     }

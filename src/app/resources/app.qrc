@@ -25,6 +25,7 @@
     <file>icons/kinds/speech.svg</file>
     <file>icons/kinds/font.svg</file>
     <file>icons/kinds/text.svg</file>
+    <file>icons/kinds/peripheral.svg</file>
     <file>icons/kinds/unknown.svg</file>
     <file>icons/actions/frame_scene.svg</file>
     <file>icons/actions/show_grid.svg</file>

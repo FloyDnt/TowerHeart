@@ -23,6 +23,7 @@ bool RawExporter::accepts(AssetKind kind) const
     case AssetKind::Effect:
     case AssetKind::Action:
     case AssetKind::Editor:
+    case AssetKind::Peripheral:
     case AssetKind::Unknown: return true;
     default: return false;
     }

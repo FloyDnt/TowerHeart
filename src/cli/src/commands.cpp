@@ -23,7 +23,9 @@
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
 #include <th/project/pack_cache.hpp>
+#include <th/project/pack_scripts.hpp>
 #include <th/script/lua50.hpp>
+#include <th/shader/shader.hpp>
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
 #include <th/video/video.hpp>
@@ -78,7 +80,7 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 constexpr const char* kBoolOptions[] = {
     "verbose",   "quiet",           "json",    "help",           "list",        "flip",         "entities",
     "unknown",   "expansion",       "source",  "embed-textures", "dry-run",     "no-overwrite", "script-listing",
-    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown"};
+    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown",     "disasm"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",          "offset",     "end",          "depth",        "children",
@@ -231,7 +233,8 @@ Args parseArgs(int argc, char** argv)
         "key", "text: the row named by TAG@SCENE ID@TEXT ID",
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
-        "out", "export: output folder", cxxopts::value<std::string>())(
+        "disasm", "shader: print the byte code instruction by instruction")("out", "export: output folder",
+                                                                            cxxopts::value<std::string>())(
         "preset", "export: named preset applied before the flags below, Blender | Unity | Godot | Archive | Custom",
         cxxopts::value<std::string>())("layout", "export: mirror the installation or flatten it, mirror | flat",
                                        cxxopts::value<std::string>())(
@@ -352,12 +355,18 @@ int runHelp(const Args&)
     line("               [--source]                       file keeps one; --source prints the source decompiled");
     line("                                                from the byte code instead. <name> is a script name or");
     line("                                                its number on a map, a record chunk or name in a pack,");
-    line("                                                and may be left out for a file that is one chunk");
+    line("                                                the field path of a campaign record of the system pack");
+    line("                                                (70/92/1/0), and may be left out for a one chunk file");
     line("  thcli text <game root> [--table <tag>]       string tables of the installation and their rows");
     line("             [--key <key>] [--search <text>]    --key looks TAG@SCENE ID@TEXT ID up in every language,");
     line("             [--lang <language>] [--json]       --search matches the text of the chosen language");
     line("  thcli quests <game root> [--lang <language>] the 82 quest records with their strings resolved");
     line("               [--json]");
+    line("  thcli shader <game root|System.psp>          the vertex and pixel programs of the system pack and");
+    line("               [<name|chunk>] [--source]        their include texts: one line each, or for one name the");
+    line("               [--disasm] [--json]              profile, the inputs, the samplers, the constant table");
+    line("                                                and the console build; --source prints an include text,");
+    line("                                                --disasm the byte code instruction by instruction");
     line("");
     line("  format research bench - a record is addressed by <file>|<chunk> under a game root:");
     line("  thcli lab tree <root> <file>|<chunk>         structure tree of one record");
@@ -1258,9 +1267,20 @@ int runModel(const Args& args)
         }
         const std::string material = effectiveMaterial(slot);
         const bool materialResolved = !material.empty() && bool(loader.material(material));
-        line("  {}  {}  {} vertices, {} triangles, {}  material {} ({})", slot.chunk, slot.name,
+        std::string beside;
+        if (!slot.mesh->bvh.empty()) {
+            beside += "  bvh " + std::to_string(slot.mesh->bvh.nodes.size()) + " nodes, depth " +
+                      std::to_string(slot.mesh->bvh.depth());
+        }
+        if (!slot.mesh->boxes.empty()) {
+            beside += "  volumes " + std::to_string(slot.mesh->boxes.size());
+        }
+        if (!slot.mesh->localNodes.empty()) {
+            beside += "  local nodes " + std::to_string(slot.mesh->localNodes.size());
+        }
+        line("  {}  {}  {} vertices, {} triangles, {}  material {} ({}){}", slot.chunk, slot.name,
              slot.mesh->vertices.size(), slot.mesh->indices.size() / 3, slot.mesh->skinned ? "skinned" : "rigid",
-             material.empty() ? "none" : material, materialResolved ? "resolved" : "unresolved");
+             material.empty() ? "none" : material, materialResolved ? "resolved" : "unresolved", beside);
     }
 
     line("animations : {}", model->animations.size());
@@ -1600,6 +1620,20 @@ int runScript(const Args& args)
                 if (matches(record.chunk, wanted) || matches(record.name, wanted)) {
                     addRecordChunks(pack->recordBytes(record), record.chunk, record.name, targets);
                 }
+            }
+        }
+        // a campaign record of the system pack carries no chunk of its own: it
+        // is named by the field path that reaches it, or by its own name
+        if (const std::optional<project::PackScriptRecord> at = project::findPackScriptRecord(*pack, wanted)) {
+            const ByteSpan record =
+                pack->bytes().subspan(static_cast<size_t>(at->span.offset), static_cast<size_t>(at->span.size()));
+            for (const project::RecordChunk& held : project::recordChunks(record)) {
+                ScriptTarget target;
+                target.name = at->name.empty() ? at->path : at->name;
+                target.source = held.stored;
+                target.bytecode =
+                    record.subspan(static_cast<size_t>(held.span.offset), static_cast<size_t>(held.span.size()));
+                targets.push_back(target);
             }
         }
     } else {
@@ -2104,6 +2138,453 @@ void startAtStructure(lab::Target& target)
 
 /// `lab` addresses bytes either by a key under a game root (two arguments) or
 /// by a plain file (one argument).
+/// Column helpers for the shader listing; the format helper knows no widths.
+std::string padRight(std::string text, size_t width)
+{
+    if (text.size() < width) {
+        text.append(width - text.size(), ' ');
+    }
+    return text;
+}
+
+std::string padLeft(std::string text, size_t width)
+{
+    if (text.size() < width) {
+        text.insert(0, width - text.size(), ' ');
+    }
+    return text;
+}
+
+std::string hexWord(u32 value)
+{
+    char buffer[16];
+    std::snprintf(buffer, sizeof(buffer), "%08x", value);
+    return buffer;
+}
+
+/// The pack `thcli shader` reads: a pack file as given, or the system pack
+/// under a game root, which is the one pack of the installation that holds
+/// shader records.
+std::filesystem::path shaderPackPath(const std::filesystem::path& given)
+{
+    std::error_code ec;
+    if (std::filesystem::is_directory(given, ec)) {
+        return given / "Resources" / "System.psp";
+    }
+    return given;
+}
+
+json::Value constantTypeJson(const shader::ConstantType& type)
+{
+    json::Value out = json::Value::object();
+    out.set("class", shader::parameterClassName(type.parameterClass));
+    out.set("type", shader::parameterTypeName(type.type));
+    out.set("rows", static_cast<int>(type.rows));
+    out.set("columns", static_cast<int>(type.columns));
+    out.set("elements", static_cast<int>(type.elements));
+    out.set("text", type.text());
+    if (!type.members.empty()) {
+        json::Value members = json::Value::array();
+        for (const shader::StructMember& member : type.members) {
+            json::Value entry = json::Value::object();
+            entry.set("name", member.name);
+            entry.set("type", constantTypeJson(member.type));
+            members.push(std::move(entry));
+        }
+        out.set("members", std::move(members));
+    }
+    return out;
+}
+
+json::Value programJson(const shader::Program& program)
+{
+    json::Value out = json::Value::object();
+    out.set("chunk", program.chunk);
+    out.set("name", program.name);
+    out.set("stage", shader::stageName(program.stage));
+    out.set("profile", program.code.profile());
+    out.set("sourcePath", program.sourcePath);
+    out.set("secondSourcePath", program.secondSourcePath);
+    out.set("byteCodeBytes", static_cast<unsigned long long>(program.byteCode.size()));
+    out.set("instructionCount", program.code.instructions);
+    out.set("textureLoads", program.code.textureLoads);
+    json::Value inputs = json::Value::array();
+    for (const shader::InputDeclaration& input : program.code.inputs) {
+        json::Value entry = json::Value::object();
+        entry.set("register", "v" + std::to_string(input.registerIndex));
+        entry.set("usage", shader::inputUsageName(input.usage));
+        entry.set("usageIndex", static_cast<int>(input.usageIndex));
+        inputs.push(std::move(entry));
+    }
+    out.set("inputs", std::move(inputs));
+    json::Value samplers = json::Value::array();
+    for (const shader::SamplerDeclaration& sampler : program.code.samplers) {
+        json::Value entry = json::Value::object();
+        entry.set("register", "s" + std::to_string(sampler.registerIndex));
+        entry.set("kind", shader::samplerKindName(sampler.kind));
+        samplers.push(std::move(entry));
+    }
+    out.set("samplers", std::move(samplers));
+    if (program.code.constantTable) {
+        const shader::ConstantTable& table = *program.code.constantTable;
+        json::Value ctab = json::Value::object();
+        ctab.set("target", table.target);
+        ctab.set("creator", table.creator);
+        ctab.set("flags", table.flags);
+        json::Value constants = json::Value::array();
+        for (const shader::Constant& constant : table.constants) {
+            json::Value entry = json::Value::object();
+            entry.set("name", constant.name);
+            entry.set("registerSet", shader::registerSetName(constant.registerSet));
+            entry.set("register", constant.registerName());
+            entry.set("registerCount", static_cast<int>(constant.registerCount));
+            entry.set("type", constantTypeJson(constant.type));
+            if (!constant.defaultValue.empty()) {
+                json::Value defaults = json::Value::array();
+                for (const f32 value : constant.defaultValue) {
+                    defaults.push(static_cast<double>(value));
+                }
+                entry.set("defaultValue", std::move(defaults));
+            }
+            constants.push(std::move(entry));
+        }
+        ctab.set("constants", std::move(constants));
+        out.set("constantTable", std::move(ctab));
+    }
+    json::Value console = json::Value::object();
+    console.set("bytes", static_cast<unsigned long long>(program.consoleBuild.size()));
+    console.set("magic", hexWord(program.console.magic));
+    console.set("firstPart", program.console.firstPart);
+    console.set("secondPart", program.console.secondPart);
+    console.set("consistent", program.console.consistent(program.stage, program.consoleBuild.size()));
+    out.set("consoleBuild", std::move(console));
+    return out;
+}
+
+/// One operand of a disassembled instruction: the text it is written as and
+/// the register it names.
+json::Value operandJson(const shader::Operand& operand)
+{
+    json::Value out = json::Value::object();
+    out.set("text", operand.text());
+    out.set("file", shader::registerTypeName(operand.type));
+    out.set("index", static_cast<int>(operand.index));
+    if (operand.destination) {
+        std::string mask;
+        for (int i = 0; i < 4; ++i) {
+            if ((operand.writeMask & (1u << i)) != 0) {
+                mask += "xyzw"[i];
+            }
+        }
+        out.set("writeMask", mask);
+    } else {
+        std::string swizzle;
+        for (const u8 component : operand.swizzle) {
+            swizzle += "xyzw"[component & 3u];
+        }
+        out.set("swizzle", swizzle);
+        if (operand.modifier != shader::SourceModifier::None) {
+            out.set("modifier", shader::sourceModifierName(operand.modifier));
+        }
+    }
+    if (operand.relative) {
+        out.set("relative", true);
+    }
+    return out;
+}
+
+json::Value instructionJson(const shader::Instruction& instruction)
+{
+    json::Value out = json::Value::object();
+    out.set("name", instruction.name);
+    out.set("opcode", shader::opcodeName(instruction.opcode));
+    out.set("text", instruction.text());
+    json::Value operands = json::Value::array();
+    for (const shader::Operand& operand : instruction.operands) {
+        operands.push(operandJson(operand));
+    }
+    out.set("operands", std::move(operands));
+    if (!instruction.constants.empty()) {
+        json::Value values = json::Value::array();
+        for (const f32 value : instruction.constants) {
+            values.push(static_cast<double>(value));
+        }
+        out.set("constants", std::move(values));
+    }
+    if (instruction.input) {
+        out.set("usage", shader::inputUsageName(instruction.input->usage));
+        out.set("usageIndex", static_cast<int>(instruction.input->usageIndex));
+    }
+    if (instruction.sampler) {
+        out.set("sampler", shader::samplerKindName(*instruction.sampler));
+    }
+    return out;
+}
+
+json::Value includeJson(const shader::Include& include)
+{
+    json::Value out = json::Value::object();
+    out.set("chunk", include.chunk);
+    out.set("name", include.name);
+    out.set("text", include.text);
+    json::Value declarations = json::Value::array();
+    for (const shader::Declaration& declaration : shader::parseIncludeText(include.text)) {
+        json::Value entry = json::Value::object();
+        entry.set("kind", shader::declarationKindName(declaration.kind));
+        entry.set("name", declaration.name);
+        if (!declaration.type.empty()) {
+            entry.set("type", declaration.type);
+        }
+        if (!declaration.value.empty()) {
+            entry.set("value", declaration.value);
+        }
+        if (!declaration.members.empty()) {
+            json::Value members = json::Value::array();
+            for (const auto& [type, name] : declaration.members) {
+                json::Value member = json::Value::object();
+                member.set("type", type);
+                member.set("name", name);
+                members.push(std::move(member));
+            }
+            entry.set("members", std::move(members));
+        }
+        declarations.push(std::move(entry));
+    }
+    out.set("declarations", std::move(declarations));
+    return out;
+}
+
+/// The listing of a program, or the reason there is none.
+void printDisassembly(const shader::Program& program)
+{
+    const Result<shader::Disassembly> listing = shader::disassemble(ByteSpan(program.byteCode));
+    if (!listing) {
+        line("disassembly: {}", listing.error().message);
+        return;
+    }
+    line("");
+    for (const shader::Instruction& instruction : listing->instructions) {
+        line("  {}", instruction.text());
+    }
+}
+
+void printProgram(const shader::Program& program)
+{
+    line("shader     : {}  {}  ({} program, {})", program.chunk, program.name, shader::stageName(program.stage),
+         program.code.profile());
+    line("source     : {}{}", program.sourcePath,
+         program.secondSourcePath == program.sourcePath ? "" : "  (field 67: " + program.secondSourcePath + ")");
+    line("byte code  : {} bytes, {} instructions, {} texture loads", program.byteCode.size(), program.code.instructions,
+         program.code.textureLoads);
+    line("console    : {} bytes, magic {}, parts {} + {}{}", program.consoleBuild.size(),
+         hexWord(program.console.magic), program.console.firstPart, program.console.secondPart,
+         program.console.consistent(program.stage, program.consoleBuild.size()) ? "" : "  (header does not add up)");
+    if (!program.code.inputs.empty()) {
+        std::string inputs;
+        for (const shader::InputDeclaration& input : program.code.inputs) {
+            if (!inputs.empty()) {
+                inputs += ", ";
+            }
+            inputs += "v" + std::to_string(input.registerIndex) + " " + shader::inputUsageName(input.usage);
+            if (input.usageIndex != 0) {
+                inputs += std::to_string(input.usageIndex);
+            }
+        }
+        line("inputs     : {}", inputs);
+    }
+    if (!program.code.samplers.empty()) {
+        std::string samplers;
+        for (const shader::SamplerDeclaration& sampler : program.code.samplers) {
+            if (!samplers.empty()) {
+                samplers += ", ";
+            }
+            samplers += "s" + std::to_string(sampler.registerIndex) + " " + shader::samplerKindName(sampler.kind);
+        }
+        line("samplers   : {}", samplers);
+    }
+    if (!program.code.constantTable) {
+        line("constants  : no constant table");
+        return;
+    }
+    const shader::ConstantTable& table = *program.code.constantTable;
+    line("constants  : {} ({}, flags {}, {})", table.constants.size(), table.target, hexWord(table.flags),
+         table.creator);
+    for (const shader::Constant& constant : table.constants) {
+        std::string defaults;
+        if (!constant.defaultValue.empty()) {
+            defaults = "  default";
+            for (const f32 value : constant.defaultValue) {
+                defaults += " " + str::format("{}", value);
+            }
+        }
+        line("  {} {} {} x{} {}{}", padRight(constant.name, 28),
+             padRight(shader::registerSetName(constant.registerSet), 8), padRight(constant.registerName(), 5),
+             padRight(std::to_string(constant.registerCount), 3), constant.type.text(), defaults);
+    }
+}
+
+void printInclude(const shader::Include& include, bool withText)
+{
+    line("include    : {}  {}  ({} characters)", include.chunk, include.name, include.text.size());
+    for (const shader::Declaration& declaration : shader::parseIncludeText(include.text)) {
+        std::string members;
+        for (const auto& [type, name] : declaration.members) {
+            if (!members.empty()) {
+                members += ", ";
+            }
+            members += type.empty() ? name : type + " " + name;
+        }
+        switch (declaration.kind) {
+        case shader::Declaration::Kind::Struct: line("  struct   {} { {} }", declaration.name, members); break;
+        case shader::Declaration::Kind::Function:
+            line("  function {} {}({})", declaration.type, declaration.name, members);
+            break;
+        case shader::Declaration::Kind::Define: line("  define   {} = {}", declaration.name, declaration.value); break;
+        }
+    }
+    if (withText) {
+        line("");
+        print(include.text);
+        if (include.text.empty() || include.text.back() != '\n') {
+            line("");
+        }
+    }
+}
+
+} // namespace
+
+int runShader(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli shader <game root|System.psp> [<name|chunk>] [--source] [--disasm] [--json]");
+    }
+    const std::filesystem::path path = shaderPackPath(file::fromUtf8(args.positional[0]));
+    Result<container::Pack> opened = container::Pack::open(path);
+    if (!opened) {
+        return fail(opened.error().message);
+    }
+    const shader::ShaderLoader loader(*opened);
+    const std::string wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
+    const bool asJson = args.has("json");
+    const bool withListing = args.has("disasm");
+
+    if (wanted.empty()) {
+        // the whole list: one line per record
+        json::Value programs = json::Value::array();
+        json::Value includes = json::Value::array();
+        size_t vertex = 0;
+        size_t pixel = 0;
+        for (const container::AssetRecord* record : loader.programs()) {
+            Result<shader::Program> program = loader.loadProgram(*record);
+            if (!program) {
+                return fail(program.error().message);
+            }
+            (program->stage == shader::Stage::Vertex ? vertex : pixel) += 1;
+            if (asJson) {
+                programs.push(programJson(*program));
+                continue;
+            }
+            line(
+                "{} {} {} {} bytes  {} instructions  {} constants  {} samplers  {}", padRight(program->chunk, 26),
+                padRight(program->name, 24), padRight(program->code.profile(), 6),
+                padLeft(std::to_string(program->byteCode.size()), 5),
+                padLeft(std::to_string(program->code.instructions), 3),
+                padLeft(std::to_string(program->code.constantTable ? program->code.constantTable->constants.size() : 0),
+                        2),
+                padLeft(std::to_string(program->code.samplers.size()), 2), program->sourcePath);
+        }
+        for (const container::AssetRecord* record : loader.includes()) {
+            Result<shader::Include> include = loader.loadInclude(*record);
+            if (!include) {
+                return fail(include.error().message);
+            }
+            if (asJson) {
+                includes.push(includeJson(*include));
+                continue;
+            }
+            line("{} {} include {} characters  {} declarations", padRight(include->chunk, 26),
+                 padRight(include->name, 24), padLeft(std::to_string(include->text.size()), 5),
+                 shader::parseIncludeText(include->text).size());
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("programs", std::move(programs));
+            out.set("includes", std::move(includes));
+            printJson(out);
+        } else {
+            line("");
+            line("{} vertex programs, {} pixel programs, {} include texts in {}", vertex, pixel,
+                 loader.includes().size(), file::toUtf8(path));
+        }
+        return 0;
+    }
+
+    const std::vector<const container::AssetRecord*> found = loader.find(wanted);
+    if (found.empty()) {
+        return fail("no shader record is named " + wanted);
+    }
+    json::Value all = json::Value::array();
+    bool first = true;
+    for (const container::AssetRecord* record : found) {
+        if (shader::recordClass::isInclude(record->record.flag)) {
+            Result<shader::Include> include = loader.loadInclude(*record);
+            if (!include) {
+                return fail(include.error().message);
+            }
+            if (asJson) {
+                all.push(includeJson(*include));
+                continue;
+            }
+            if (!first) {
+                line("");
+            }
+            first = false;
+            line("file       : {}", file::toUtf8(path));
+            printInclude(*include, args.has("source"));
+            continue;
+        }
+        Result<shader::Program> program = loader.loadProgram(*record);
+        if (!program) {
+            return fail(program.error().message);
+        }
+        if (asJson) {
+            json::Value entry = programJson(*program);
+            if (withListing) {
+                const Result<shader::Disassembly> listing = shader::disassemble(ByteSpan(program->byteCode));
+                if (!listing) {
+                    return fail(listing.error().message);
+                }
+                json::Value instructions = json::Value::array();
+                for (const shader::Instruction& instruction : listing->instructions) {
+                    instructions.push(instructionJson(instruction));
+                }
+                entry.set("instructions", std::move(instructions));
+            }
+            all.push(std::move(entry));
+            continue;
+        }
+        if (!first) {
+            line("");
+        }
+        first = false;
+        line("file       : {}", file::toUtf8(path));
+        printProgram(*program);
+        if (withListing) {
+            printDisassembly(*program);
+        }
+    }
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("shaders", std::move(all));
+        printJson(out);
+    }
+    return 0;
+}
+
+namespace {
+
 Result<lab::Target> labTarget(const Args& args, size_t first, bool windowed)
 {
     if (args.positional.size() <= first) {
@@ -2137,7 +2618,12 @@ lab::Scope scopeOf(const lab::Target& target)
 
 const lab::ClassSchema* schemaOf(const lab::Target& target)
 {
-    return target.record ? lab::classSchema(target.record->flag, scopeOf(target)) : nullptr;
+    if (target.record) {
+        return lab::classSchema(target.record->flag, scopeOf(target));
+    }
+    // a whole file: the lists of a map or a pack, or the bare preset of a .env
+    return lab::fileSchema(container::detectFileKind(target.data, target.data.size()),
+                           file::extension(target.address.file));
 }
 
 /// `--class` takes the four bytes, the name of a class of the schema, or the
@@ -2150,11 +2636,14 @@ Result<std::vector<std::array<u8, 4>>> classesOf(const project::Catalog& catalog
     }
     if (const lab::ClassSchema* schema = lab::classSchema(text)) {
         std::vector<std::array<u8, 4>> classes;
+        // a family stands for every class its bytes cover, the ones with a
+        // table of their own included; an exact class stands for itself
+        const bool family = schema->flag.fixedBytes() < 4;
         for (const project::AssetEntry& asset : catalog.assets()) {
             if (asset.chunk.empty() || !schema->flagged || !schema->flag.matches(asset.flag)) {
                 continue;
             }
-            if (lab::classSchema(asset.flag, schema->scope) != schema) {
+            if (!family && lab::classSchema(asset.flag, schema->scope) != schema) {
                 continue;
             }
             if (std::find(classes.begin(), classes.end(), asset.flag) == classes.end()) {

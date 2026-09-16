@@ -80,6 +80,11 @@ struct Terrain
     /// row major, eight samples per byte starting at the low bit. Semantics
     /// are a hypothesis (vegetation cover); the layout is proven.
     Bytes coverMask;
+    /// Item 39: one byte per 32 x 32 cells, a 16 x 16 grid row major, on 36
+    /// of the 37 maps. The value is 1 over the played area and 0 over the
+    /// unused border sectors of the maps that have one; 2 and 3 occur on 66
+    /// sectors of six maps. What the game does with it is not known.
+    Bytes sectors;
 
     [[nodiscard]] const TerrainCell& at(u32 x, u32 z) const { return cells[static_cast<size_t>(z) * width + x]; }
 

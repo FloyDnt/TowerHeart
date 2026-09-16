@@ -14,6 +14,7 @@
 #include <th/image/loader.hpp>
 #include <th/map/map.hpp>
 #include <th/project/installation_packs.hpp>
+#include <th/project/pack_scripts.hpp>
 #include <th/render/map_objects.hpp>
 
 #include <QMetaObject>
@@ -147,6 +148,21 @@ Result<FoundScript> findScript(const std::filesystem::path& path, const std::str
         Result<container::Pack> opened = container::Pack::open(path);
         if (!opened) {
             return opened.error();
+        }
+        // a campaign record of the system pack is addressed by the field path
+        // that reaches it, since it carries no chunk of its own
+        if (const std::optional<project::PackScriptRecord> at = project::findPackScriptRecord(*opened, selector)) {
+            const ByteSpan record =
+                opened->bytes().subspan(static_cast<size_t>(at->span.offset), static_cast<size_t>(at->span.size()));
+            for (const project::RecordChunk& held : project::recordChunks(record)) {
+                FoundScript one;
+                one.name = selector;
+                one.title = at->name;
+                one.storedSource = held.stored;
+                const auto begin = record.begin() + static_cast<ptrdiff_t>(held.span.offset);
+                one.bytecode.assign(begin, begin + static_cast<ptrdiff_t>(held.span.size()));
+                found.push_back(std::move(one));
+            }
         }
         for (const container::Entry& item : opened->topList().entries) {
             for (const container::AssetRecord& record : opened->recordsOf(item.id)) {

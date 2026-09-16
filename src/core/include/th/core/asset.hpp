@@ -29,6 +29,7 @@ enum class AssetKind
     Speech,
     Font,
     Text,
+    Peripheral, // scripts and presets of the peripheral lighting system, loose files only
     Unknown
 };
 

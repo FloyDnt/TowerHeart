@@ -228,11 +228,13 @@ const char* plannedExporterTask(AssetKind kind)
 /// display name here and there (117 pairs over the installation), which is
 /// what the collision pass of the plan is for. The text of an installation
 /// goes the same way: `text:82` names an item, the name names the file the
-/// block records itself under.
+/// block records itself under. A script record of a pack goes the same way:
+/// its key is the field path that reaches it, and the record itself carries
+/// the name.
 std::string recordBaseName(const AssetRef& asset)
 {
-    const bool named =
-        asset.kind == AssetKind::Sound || asset.kind == AssetKind::Voice || asset.kind == AssetKind::Text;
+    const bool named = asset.kind == AssetKind::Sound || asset.kind == AssetKind::Voice ||
+                       asset.kind == AssetKind::Text || asset.kind == AssetKind::Script;
     return named && !asset.name.empty() ? asset.name : asset.chunk;
 }
 

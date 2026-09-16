@@ -1,3 +1,5 @@
+#include "texture_file.hpp"
+
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/core/version.hpp>
@@ -931,8 +933,7 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
         }
         // named after the record, the way every other file of a run is, so
         // that the models of one pack share one copy of a picture they all use
-        const std::string fileName =
-            file::safeFileName(texture.chunk.empty() ? stem + "_" + texture.name : texture.chunk) + ".png";
+        const std::string fileName = textureFileName(texture, stem);
         const std::filesystem::path file = directory / file::fromUtf8(fileName);
         json::Value entry = json::Value::object();
         // a picture file already there is left alone: what it holds follows
@@ -977,13 +978,25 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
         return value;
     };
     json::Value materials = json::Value::array();
+    bool specularUsed = false;
+    bool unlitUsed = false;
     for (const GltfMaterial& material : scene.materials) {
         json::Value pbr = json::Value::object();
         if (known(material.baseColorTexture)) {
             pbr.set("baseColorTexture", reference(material.baseColorTexture));
         }
-        // the shading numbers of the records mean nothing established, so the
-        // document asks for a plain diffuse surface: no metal, no gloss
+        // white is the default of the document, so only a material that
+        // carries a colour of its own writes the factor
+        if (material.baseColorFactor != std::array<f32, 4>{1.0f, 1.0f, 1.0f, 1.0f}) {
+            json::Value factor = json::Value::array();
+            for (const f32 component : material.baseColorFactor) {
+                factor.push(json::Value(static_cast<double>(component)));
+            }
+            pbr.set("baseColorFactor", std::move(factor));
+        }
+        // the highlight of the game is a Phong exponent and a multiplier,
+        // which no roughness stands for honestly, so the document asks for a
+        // plain diffuse surface and carries the numbers as extras
         pbr.set("metallicFactor", 0);
         pbr.set("roughnessFactor", 1);
         json::Value entry = json::Value::object();
@@ -999,6 +1012,23 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
             entry.set("alphaCutoff", material.alphaCutoff);
         }
         entry.set("doubleSided", material.doubleSided);
+        json::Value extensions = json::Value::object();
+        if (known(material.specularColorTexture)) {
+            json::Value specular = json::Value::object();
+            specular.set("specularColorTexture", reference(material.specularColorTexture));
+            extensions.set("KHR_materials_specular", std::move(specular));
+            specularUsed = true;
+        }
+        if (material.unlit) {
+            extensions.set("KHR_materials_unlit", json::Value::object());
+            unlitUsed = true;
+        }
+        if (extensions.size() > 0) {
+            entry.set("extensions", std::move(extensions));
+        }
+        if (material.extras.isObject() && material.extras.size() > 0) {
+            entry.set("extras", material.extras);
+        }
         materials.push(std::move(entry));
     }
 
@@ -1009,6 +1039,16 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
 
     json::Value document = json::Value::object();
     document.set("asset", std::move(asset));
+    json::Value extensionsUsed = json::Value::array();
+    if (specularUsed) {
+        extensionsUsed.push(json::Value("KHR_materials_specular"));
+    }
+    if (unlitUsed) {
+        extensionsUsed.push(json::Value("KHR_materials_unlit"));
+    }
+    if (extensionsUsed.size() > 0) {
+        document.set("extensionsUsed", std::move(extensionsUsed));
+    }
     document.set("scene", 0);
     json::Value sceneEntry = json::Value::object();
     sceneEntry.set("name", scene.name);

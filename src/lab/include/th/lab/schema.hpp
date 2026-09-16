@@ -1,5 +1,6 @@
 #pragma once
 
+#include <th/container/file_kind.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 
@@ -151,6 +152,13 @@ struct ClassSchema
 /// record (92,0,70,0) is not an object template even though (x,y,70,0) is.
 [[nodiscard]] const ClassSchema* classSchema(const std::array<u8, 4>& flag, Scope scope = Scope::Pack);
 [[nodiscard]] const ClassSchema* classSchema(std::string_view name);
+
+/// The schema of a file opened whole: the main list of a map, the top list of
+/// a pack, and for a file that is nothing but a list the class its extension
+/// names - a .env is the field list of an environment preset without the
+/// record around it, a .spf the quest file. Null for a file whose bytes carry
+/// no named fields.
+[[nodiscard]] const ClassSchema* fileSchema(container::FileKind kind, std::string_view extension);
 
 [[nodiscard]] const FieldEntry* fieldEntry(const ClassSchema& schema, std::string_view path);
 [[nodiscard]] const FieldEntry* fieldEntry(const std::array<u8, 4>& flag, std::string_view path,
