@@ -4,7 +4,8 @@
 // into; its pose functions evaluate a document the way a viewer does, which is
 // how a written skin is held against the skinning of the game. The [game]
 // cases run over the installation and are skipped unless TH_GAME_ROOT is set;
-// the [.sweep] one writes every model there is and is left out of a plain run.
+// the [.sweep] ones write three hundred models and then every model there is,
+// and are left out of a plain run.
 
 #include "gltf_reader.hpp"
 
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -622,7 +624,175 @@ TEST_CASE("the statue and the beetle come out as documents a reader takes", "[mo
     std::filesystem::remove_all(out);
 }
 
-TEST_CASE("three hundred models out of every corner of the installation", "[model][export][game]")
+/// The family of a pack: the first word of its file name in lower case
+/// (Character, Env, Props, Structures, CS, Exp, System and the rest). The
+/// families are the corners of the installation a sample has to reach.
+std::string packFamily(const std::filesystem::path& file)
+{
+    std::string family;
+    for (const char c : file::toUtf8(file.stem())) {
+        if (c == ' ' || c == '_' || c == '-' || c == '[') {
+            break;
+        }
+        family += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return family;
+}
+
+/// A sample spread over the families of packs rather than taken off the front
+/// of the list: round by round one model out of every family, the packs of a
+/// family taking turns, until `wanted` are picked. The two named records are
+/// in whatever the spread picks. `families` reports how many the list holds.
+std::vector<AssetRef> familySample(const std::vector<AssetRef>& all, size_t wanted, size_t& families)
+{
+    std::vector<AssetRef> assets;
+    std::map<std::string, std::vector<AssetRef>> byPack;
+    for (const AssetRef& asset : all) {
+        if (asset.chunk == kStatue || asset.chunk == kBeetle) {
+            assets.push_back(asset);
+        } else {
+            byPack[file::toUtf8(asset.file)].push_back(asset);
+        }
+    }
+    std::map<std::string, std::vector<const std::vector<AssetRef>*>> packsOf;
+    for (const auto& [pack, entries] : byPack) {
+        packsOf[packFamily(file::fromUtf8(pack))].push_back(&entries);
+    }
+    // the models of a family in the order the sample takes them: the first
+    // of every pack, then the second of every pack, and so on
+    std::map<std::string, std::vector<AssetRef>> byFamily;
+    for (const auto& [family, packs] : packsOf) {
+        std::vector<AssetRef>& order = byFamily[family];
+        for (size_t round = 0;; ++round) {
+            bool any = false;
+            for (const std::vector<AssetRef>* entries : packs) {
+                if (round < entries->size()) {
+                    order.push_back((*entries)[round]);
+                    any = true;
+                }
+            }
+            if (!any) {
+                break;
+            }
+        }
+    }
+    families = byFamily.size();
+    for (size_t round = 0; assets.size() < wanted; ++round) {
+        bool any = false;
+        for (const auto& [family, order] : byFamily) {
+            if (round < order.size() && assets.size() < wanted) {
+                assets.push_back(order[round]);
+                any = true;
+            }
+        }
+        if (!any) {
+            break;
+        }
+    }
+    return assets;
+}
+
+TEST_CASE("sixty models out of every family of packs of the installation", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+    const std::vector<AssetRef> all = modelsOf(*catalog);
+    REQUIRE(all.size() == 7741);
+
+    constexpr size_t kSample = 60;
+    size_t families = 0;
+    const std::vector<AssetRef> assets = familySample(all, kSample, families);
+    REQUIRE(assets.size() == kSample);
+    // characters, cutscenes, environments, props, structures, the expansion,
+    // the system pack and the smaller families beside them
+    CHECK(families >= 12);
+    std::set<std::string> packs;
+    for (const AssetRef& asset : assets) {
+        packs.insert(file::toUtf8(asset.file));
+    }
+    CHECK(packs.size() >= 30);
+
+    const std::filesystem::path out = makeOutputDir("th_model_export_families");
+    project::PackCache packCache;
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &packCache;
+    context.catalog = &*catalog;
+    const ExporterRegistry registry = modelOnly();
+    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "gltf"), registry, context);
+    REQUIRE(report);
+    CHECK(report->totals.assets == kSample);
+    CHECK(report->totals.ok == kSample);
+    CHECK(report->totals.failed == 0);
+    CHECK(report->totals.skipped == 0);
+
+    const project::ChunkIndex index = project::ChunkIndex::build(*catalog);
+    size_t skinned = 0;
+    size_t clips = 0;
+    size_t withPictures = 0;
+    size_t checked = 0;
+    size_t mostInfluences = 0;
+    for (const ExportEntry& entry : report->entries) {
+        INFO(entry.asset.toString());
+        REQUIRE(entry.status == ExportStatus::Ok);
+        std::filesystem::path document;
+        for (const std::string& name : entry.files) {
+            if (file::extension(file::fromUtf8(name)) == "gltf") {
+                document = out / file::fromUtf8(name);
+            }
+        }
+        REQUIRE_FALSE(document.empty());
+        const thtest::GltfDocument doc = thtest::readGltf(document);
+        INFO(doc.report());
+        REQUIRE(doc.valid());
+        CHECK(doc.triangleCount() == trianglesOf(entry.asset, root, packCache, index));
+        for (const thtest::GltfImage& picture : doc.images) {
+            int width = 0;
+            int height = 0;
+            INFO(picture.uri);
+            REQUIRE(readablePng(picture.bytes, width, height));
+            CHECK(width > 0);
+        }
+        withPictures += doc.images.empty() ? 0 : 1;
+        skinned += doc.skins.empty() ? 0 : 1;
+        clips += doc.animations.size();
+        // neighbouring rotation keys on one hemisphere, in every clip
+        for (const thtest::GltfAnimation& animation : doc.animations) {
+            for (const thtest::GltfSampler& sampler : animation.samplers) {
+                CHECK(thtest::shortArcs(sampler));
+            }
+        }
+        for (const thtest::GltfMesh& mesh : doc.meshes) {
+            for (const thtest::GltfPrimitive& primitive : mesh.primitives) {
+                for (const std::array<f32, 4>& weights : primitive.weights) {
+                    size_t influences = 0;
+                    for (const f32 weight : weights) {
+                        influences += weight > 0 ? 1 : 0;
+                    }
+                    mostInfluences = std::max(mostInfluences, influences);
+                }
+            }
+        }
+        ++checked;
+    }
+    CHECK(checked == kSample);
+    // the spread reaches both kinds of record, and most records carry a map
+    CHECK(skinned > 0);
+    CHECK(skinned < kSample);
+    CHECK(clips > 0);
+    CHECK(withPictures * 3 > kSample * 2);
+    // a vertex of the records names three bones at most (three index columns,
+    // two stored weights and the third made up to one), so one JOINTS_0 holds
+    // every influence and a second set is never needed
+    CHECK(mostInfluences == 3);
+    std::filesystem::remove_all(out);
+}
+
+TEST_CASE("three hundred models out of every corner of the installation", "[.sweep][model][export][game]")
 {
     const std::filesystem::path root = gameRoot();
     if (root.empty()) {
