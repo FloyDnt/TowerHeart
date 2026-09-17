@@ -128,7 +128,7 @@ struct Event
     /// The sound the event plays, from the link of field 70.
     std::string soundName;
 
-    [[nodiscard]] const Field* field(u32 id) const;
+    [[nodiscard]] const Field* field(u32 fieldId) const;
 };
 
 struct Emitter
@@ -139,7 +139,7 @@ struct Emitter
     i32 nextEventId = 0;
     std::vector<Event> events;
 
-    [[nodiscard]] const Field* field(u32 id) const;
+    [[nodiscard]] const Field* field(u32 fieldId) const;
     /// Cells of the particle map, when the record names one (-1 means none).
     [[nodiscard]] std::optional<i32> imageMin() const;
     [[nodiscard]] std::optional<i32> imageMax() const;

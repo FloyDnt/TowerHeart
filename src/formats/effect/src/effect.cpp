@@ -219,14 +219,14 @@ Rgb unpackRgb(i32 packed)
     return Rgb{static_cast<u8>(bits & 0xFF), static_cast<u8>((bits >> 8) & 0xFF), static_cast<u8>((bits >> 16) & 0xFF)};
 }
 
-const Field* Event::field(u32 id) const
+const Field* Event::field(u32 fieldId) const
 {
-    return findField(fields, id);
+    return findField(fields, fieldId);
 }
 
-const Field* Emitter::field(u32 id) const
+const Field* Emitter::field(u32 fieldId) const
 {
-    return findField(fields, id);
+    return findField(fields, fieldId);
 }
 
 std::optional<i32> Emitter::imageMin() const
