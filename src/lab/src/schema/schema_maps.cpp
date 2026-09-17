@@ -23,7 +23,9 @@ constexpr FieldEntry kMap[] = {
      true},
     {"20/34", "indoorSet", FieldType::String, "Name of the indoor texture set.", Confidence::Fact},
     {"20/35", "outdoorSet", FieldType::String, "Name of the outdoor texture set.", Confidence::Fact},
-    {"20/36", "waterLevel", FieldType::Float32, "Height of the water plane; 15 of the 37 maps leave it out.",
+    {"20/36", "waterLevel", FieldType::Float32,
+     "Height of the water plane; 17 of the 37 maps leave it out, and no other file of the installation names their "
+     "level.",
      Confidence::Fact},
     {"20/37", "coverMask", FieldType::Bytes, "One bit per quarter cell, a grid of twice the width and height.",
      Confidence::Fact},
