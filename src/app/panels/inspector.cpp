@@ -310,10 +310,30 @@ void Inspector::showEntity()
         scale = QString::number(render::instanceScale(*tpl, *entity), 'f', 3);
     }
     row(QStringLiteral("Scale"), scale);
+    // the entity an id of this map names, written the way the map knows it:
+    // a logic entity by its display name, a placed one by its script name,
+    // and the bare id when it carries neither
+    const auto namedEntity = [&file](u32 id) {
+        for (const map::EntityGroup& group : file->groups) {
+            for (const map::Entity& other : group.entities) {
+                if (other.id != id) {
+                    continue;
+                }
+                const std::string& name = !other.displayName.empty() ? other.displayName : other.scriptName;
+                if (name.empty()) {
+                    return QStringLiteral("%1").arg(id);
+                }
+                return QStringLiteral("%1 (%2)").arg(QString::fromStdString(name)).arg(id);
+            }
+        }
+        return QStringLiteral("%1 (not in the map)").arg(id);
+    };
     if (entity->targetId != 0) {
         // spawners alone carry field 42 as an id, and it always names another
-        // entity of the same map
-        row(QStringLiteral("Target"), QString::number(entity->targetId));
+        // entity of the same map: the side, squad or script agent the spawner
+        // belongs to, which stands nowhere, so the line of the links layer
+        // cannot reach it and the name stands here instead
+        row(QStringLiteral("Target"), namedEntity(entity->targetId));
     }
     if (entity->linkId != 0) {
         const map::SpawnGroup* spawn = nullptr;
@@ -323,8 +343,13 @@ void Inspector::showEntity()
                 break;
             }
         }
-        row(spawn != nullptr ? QStringLiteral("Spawn group") : QStringLiteral("Link"),
-            spawn != nullptr ? QString::fromStdString(spawn->name) : QString::number(entity->linkId));
+        if (spawn != nullptr) {
+            row(QStringLiteral("Spawn group"),
+                QStringLiteral("%1, %2 points").arg(QString::fromStdString(spawn->name)).arg(spawn->points.size()));
+        } else {
+            // a waypoint marker names the next point of its path this way
+            row(QStringLiteral("Next"), namedEntity(entity->linkId));
+        }
     }
     row(QStringLiteral("Script"),
         entity->scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity->scriptName));

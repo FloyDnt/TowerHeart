@@ -58,8 +58,9 @@ constexpr FieldEntry kMap[] = {
     {"100", "spawnGroups", FieldType::Records, "The spawn groups of the map.", Confidence::Fact},
     {"102", "cutsceneCameras", FieldType::Records, "The cameras the cutscenes and the rails use.", Confidence::Fact},
     {"103", "cutscenes", FieldType::Records, "Cutscenes and camera rails.", Confidence::Fact},
-    {"120", "cutsceneBodies", FieldType::Records, "Bodies of the cutscenes: dialogue and actor tracks.",
-     Confidence::Hypothesis},
+    {"120", "cutsceneBodies", FieldType::Records,
+     "Bodies of the cutscenes: the timeline of camera cuts, dialogue, animations, scripts and fades.",
+     Confidence::Fact},
     {"127", "scripts127", FieldType::List, "Further script chunks of the map, in the same shape as items 33 and 36.",
      Confidence::Fact},
 };
@@ -82,10 +83,11 @@ constexpr FieldEntry kEntity[] = {
     {"21", "rotation", FieldType::Quaternion, "Turn of the entity; a multiple of 90 degrees on a structure.",
      Confidence::Fact},
     {"22", "navCellX", FieldType::Int32,
-     "Navigation cell, the position doubled and rounded; which of the pair is x and which z is not settled.",
-     Confidence::Hypothesis},
-    {"23", "navCellZ", FieldType::Int32, "The other half of the navigation cell, the position doubled and rounded.",
-     Confidence::Hypothesis},
+     "Navigation cell: twice the x of the position, rounded down; 55 009 of the 55 146 placed entities that carry "
+     "the pair agree, the rest were moved after the pair was written.",
+     Confidence::Fact},
+    {"23", "navCellZ", FieldType::Int32, "Navigation cell: twice the z of the position, rounded down.",
+     Confidence::Fact},
     {"24", "cullGroup", FieldType::Int32, "Priority and culling group; 127 almost everywhere.", Confidence::Fact},
     {"41", "seed", FieldType::Byte, "Random seed of the entity; the scale of its template is picked from it.",
      Confidence::Hypothesis},
@@ -94,7 +96,8 @@ constexpr FieldEntry kEntity[] = {
      Confidence::Fact},
     {"60", "displayName", FieldType::String, "Display name of a logical entity, or a vector.", Confidence::Fact},
     {"70", "reference", FieldType::List,
-     "A block {10 -> id}: the spawn group of a class 60 entity, another entity for the classes 56 and 134.",
+     "A block {10 -> id}: the spawn group of a character spawner (class 60), the next point of the path on a "
+     "waypoint marker (class 56, 1 309 chains), an id no record of the map carries on an item spawner (class 134).",
      Confidence::Fact},
 };
 
@@ -108,7 +111,22 @@ constexpr FieldEntry kSpawnGroup[] = {
 
 constexpr FieldEntry kSpawnUnit[] = {
     {"20", "name", FieldType::String, "Name of the unit, Halfling Sword.", Confidence::Fact, true},
-    {"22", "templateId", FieldType::Int32, "Template id of the unit.", Confidence::Hypothesis},
+    {"21", "count", FieldType::Int32, "1 to 24 on 201 of the 1 081 units; how many copies the unit stands for.",
+     Confidence::Hypothesis},
+    {"22", "templateId", FieldType::Id,
+     "Global id of the character template of the unit; 1 078 of 1 081 carry it and all of them resolve.",
+     Confidence::Fact},
+    {"23", "level23", FieldType::List, "A block {20 -> int32}, 0 to 9, or an empty byte; a rank or level of the unit.",
+     Confidence::Hypothesis},
+    {"24", "level24", FieldType::List, "A block {20 -> int32}, 2 to 8, or an empty byte.", Confidence::Hypothesis},
+    {"25", "level25", FieldType::List, "A block {20 -> int32}, 0 to 9, or an empty byte.", Confidence::Hypothesis},
+    {"26", "scriptHooks", FieldType::List,
+     "Five slots 30 to 34 of script hooks, each {10 -> {1 -> records (156,0,0,4)}}; 170 hooks over the game, all "
+     "of them scripts of item 25. The property table of the executable lists OnSpawned and OnKilled beside the "
+     "spawner properties.",
+     Confidence::Fact},
+    {"27", "scriptHooks27", FieldType::List, "One more slot, 30, of the same shape; filled on two units of the game.",
+     Confidence::Fact},
 };
 
 constexpr FieldEntry kCutsceneCamera[] = {
@@ -125,12 +143,26 @@ constexpr FieldEntry kCutscene[] = {
     {"11", "templateId", FieldType::Id, "Always 0xFFFFFFFF: a cutscene has no template.", Confidence::Fact, true},
     {"12", "name", FieldType::String, "Name of the cutscene.", Confidence::Fact},
     {"20", "steps", FieldType::Records, "The steps of the cutscene, one camera move each.", Confidence::Fact},
+    {"21", "camera", FieldType::List,
+     "A byte on 137 of the 146 cutscenes; on the other nine a block {10 -> id} of a camera of item 102, on five of "
+     "them the camera the last step ends on.",
+     Confidence::Hypothesis},
+    {"31", "scriptHooks", FieldType::List,
+     "Two slots, 30 and 31, of script hooks, each {10 -> {1 -> records (156,0,0,4)}}; 34 hooks over the game, all "
+     "of them scripts of item 25.",
+     Confidence::Fact},
 };
 
 constexpr FieldEntry kCutsceneStep[] = {
     {"50", "from", FieldType::List, "A block {10 -> id}: the camera the step starts at.", Confidence::Fact},
     {"51", "to", FieldType::List, "A block {10 -> id}: the camera the step ends at.", Confidence::Fact},
     {"52", "duration", FieldType::Float32, "Length of the step in seconds.", Confidence::Fact},
+    {"53", "blendIn", FieldType::Float32, "0.1 on 380 of the 419 steps that carry it, up to 1.0; a blend time.",
+     Confidence::Hypothesis},
+    {"54", "blendOut", FieldType::Float32, "0.1 on 369 of the 419 steps that carry it, up to 2.0; a blend time.",
+     Confidence::Hypothesis},
+    {"55", "flag55", FieldType::Bool8, "A byte, 1 on the 53 steps that carry it.", Confidence::Hypothesis},
+    {"56", "flag56", FieldType::Bool8, "A byte, 1 on the 62 steps that carry it.", Confidence::Hypothesis},
 };
 
 constexpr FieldEntry kCameraRail[] = {
@@ -146,11 +178,194 @@ constexpr FieldEntry kCameraRailPoint[] = {
 };
 
 constexpr FieldEntry kCutsceneBody[] = {
-    {"10", "id", FieldType::Id, "Id of the body inside its map.", Confidence::Fact, true},
+    {"10", "id", FieldType::Id, "Id of the body; an id space of its own, shared with nothing else in the map.",
+     Confidence::Fact, true},
     {"11", "templateId", FieldType::Id, "Always 0xFFFFFFFF: a cutscene body has no template.", Confidence::Fact, true},
-    {"12", "name", FieldType::String, "Name of the body, CS1_START.", Confidence::Fact},
-    {"20", "tracks", FieldType::Record, "The tracks themselves; their layout is not read.", Confidence::Hypothesis},
+    {"12", "name", FieldType::String, "Name of the body, CS1_START.", Confidence::Fact, true},
+    {"20", "tracks", FieldType::Records,
+     "The tracks of the scene, (84,6,70,0) records: one on 225 bodies, up to 91 on the biggest body of the tower, "
+     "none on two; 386 over the game, one end point each.",
+     Confidence::Fact, true},
+    {"40", "scriptHooks", FieldType::List,
+     "Eighteen slots 30 to 47 of script hooks, each {10 -> {1 -> records (156,0,0,4)}}; the game fills 30 to 33 "
+     "only (203, 15, 83 and 350 hooks) and every hook names a script of item 25. The names of the scripts sort "
+     "the slots: 30 is skip or button A, 31 stop, 32 and 33 the end of the scene.",
+     Confidence::Fact, true},
+    {"47", "camera", FieldType::List,
+     "A byte on 201 bodies; on 47 a block {10 -> id} of a camera of item 102, 46 of which the map carries.",
+     Confidence::Hypothesis},
+    {"48", "centerEntity", FieldType::String,
+     "Script name of an entity of the map, SPAWNING_CENTER or THRONE, on 33 bodies; the scene is centred on it the "
+     "way a Center event names one.",
+     Confidence::Hypothesis},
 };
+
+constexpr FieldEntry kCutsceneTrack[] = {
+    {"20", "title", FieldType::String,
+     "A title of the track on 228 of the 386 tracks of the game: EVENT0, EVENT1 on the bodies of several tracks, "
+     "BINK_04 on the tracks that play a video.",
+     Confidence::Fact},
+    {"21", "description", FieldType::String, "A sentence about the track, on 15 tracks.", Confidence::Fact},
+    {"31", "scriptHooks", FieldType::List,
+     "The same eighteen slots of script hooks as field 40 of the body; 34 hooks over the game in the slots 30 to "
+     "32, all of them scripts of item 25.",
+     Confidence::Fact, true},
+    {"34", "events", FieldType::List,
+     "A block {30 -> {1 -> event records}}: the events of the track in the order of the editor, the last of them "
+     "the end point.",
+     Confidence::Fact, true},
+    {"34/30", "eventList", FieldType::Records, "The wrapped list of event records.", Confidence::Fact, true},
+};
+
+constexpr FieldEntry kScriptHook[] = {
+    {"10", "scriptId", FieldType::Id, "Field 10 of a script record of item 25 of the same map.", Confidence::Fact,
+     true},
+};
+
+// Common head of the events of a track: 20 time in seconds (the opening
+// event of most scenes carries none), 21 name, 22 order, 24 a byte; the
+// fields of the class follow it in the tables below.
+#define TH_CUTSCENE_EVENT_HEAD                                                                                         \
+    {"20", "time", FieldType::Float32,                                                                                 \
+     "Seconds from the start of the scene; the first event of a scene usually "                                        \
+     "carries none.",                                                                                                  \
+     Confidence::Fact},                                                                                                \
+        {"21", "name", FieldType::String, "Label the editor shows for the event.", Confidence::Fact, true},            \
+    {                                                                                                                  \
+        "22", "order", FieldType::Int32,                                                                               \
+            "Twice the place of the event among its siblings in the order the editor listed them; 0xFFFFFF on the "    \
+            "end "                                                                                                     \
+            "point.",                                                                                                  \
+            Confidence::Fact                                                                                           \
+    }
+
+constexpr FieldEntry kCutsceneAnimation[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"30", "animation", FieldType::List, "The animation record and how it is played.", Confidence::Fact, true},
+    {"30/20", "animationRef", FieldType::Ref, "Chunk and name of the animation record, [MINION]ANIM\\11 Idle_Cheer.",
+     Confidence::Fact},
+    {"30/21", "speed", FieldType::Float32, "0.1 to 2.0 on twelve events; a playback speed.", Confidence::Hypothesis},
+    {"30/22", "blendIn", FieldType::Float32, "0 to 1.0 on 73 events; a blend time.", Confidence::Hypothesis},
+    {"30/23", "blendOut", FieldType::Float32, "0 to 2.0 on 46 events; a blend time.", Confidence::Hypothesis},
+    {"33", "actor", FieldType::String, "Script name of the entity that plays the animation, C_TROLL.",
+     Confidence::Fact},
+    {"34", "target", FieldType::String, "Script name of a marker entity, ANIMPOINT, on 23 events.",
+     Confidence::Hypothesis},
+    {"35", "mode", FieldType::Int32, "0, 1 or 2 on every event; how the animation loops or blends.",
+     Confidence::Hypothesis},
+};
+
+constexpr FieldEntry kCutsceneFace[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"30", "expression", FieldType::List, "The face and the clip it plays.", Confidence::Fact, true},
+    {"30/30", "face", FieldType::Ref, "A block {19 global id, 20 name} of the face, minionmaster or wizard.",
+     Confidence::Fact},
+    {"30/31", "textKey", FieldType::String,
+     "Key of the string tables the FaceFX clip is named after, tower_heart_cs@100@10.", Confidence::Fact},
+    {"32", "actor", FieldType::String, "Script name of the entity whose face it is, MINION_MASTER.", Confidence::Fact},
+    {"33", "blendIn", FieldType::Float32, "0, 0.1 or 0.2 on 32 events.", Confidence::Hypothesis},
+    {"34", "blendOut", FieldType::Float32, "0, 0.1 or 0.2 on eight events.", Confidence::Hypothesis},
+};
+
+constexpr FieldEntry kCutsceneShake[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"50", "shake", FieldType::List, "The numbers of the shake.", Confidence::Fact, true},
+    {"50/20", "shakeType", FieldType::Int32, "1 to 5, 2 on 65 of 81; the kind of shake.", Confidence::Hypothesis},
+    {"50/21", "shake21", FieldType::Float32, "40 on 69 of 81, 10 to 160.", Confidence::Hypothesis},
+    {"50/22", "shake22", FieldType::Float32, "60 on 69 of 81, 20 to 240.", Confidence::Hypothesis},
+    {"50/23", "shake23", FieldType::Float32, "0.15 on 62 of 81, 0.01 to 0.25; an amplitude.", Confidence::Hypothesis},
+    {"50/24", "shake24", FieldType::Float32, "0.3 on 62 of 81, 0.05 to 0.45; an amplitude.", Confidence::Hypothesis},
+    {"50/25", "shake25", FieldType::Float32, "0.5 on 75 of 81.", Confidence::Hypothesis},
+    {"50/27", "duration", FieldType::Float32, "0.5 to 5 seconds on 37 of 81 events.", Confidence::Hypothesis},
+};
+
+constexpr FieldEntry kCutsceneFade[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"30", "color", FieldType::Color,
+     "The colour faded from or to, on 29 fade ins and 28 fade outs: 0xFFFFFF or -1 for white, a few tints; absent "
+     "means black.",
+     Confidence::Hypothesis},
+    {"31", "duration", FieldType::Float32, "0.1 to 1.5 seconds, 0.5 on most.", Confidence::Fact},
+};
+
+constexpr FieldEntry kCutsceneCameraEvent[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"30", "camera", FieldType::List,
+     "A block {10 -> id} of a camera of item 102, 1 883 of 1 916 events; the other 33 carry an empty byte.",
+     Confidence::Fact, true},
+    {"31", "camera31", FieldType::Float32, "-0.1 to 0.3 on 59 events.", Confidence::Hypothesis},
+    {"32", "camera32", FieldType::Float32,
+     "1000 or 10000 on 552 of the 568 events that carry it, 1 to 100 on the rest; a speed of the move or a far "
+     "plane.",
+     Confidence::Hypothesis},
+    {"33", "fieldOfView", FieldType::Float32,
+     "15 to 80 on 218 events, 20 on 105 of them; Field of View (degr) in the camera table of the executable.",
+     Confidence::Hypothesis},
+};
+
+constexpr FieldEntry kCutsceneScript[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"30", "chunk", FieldType::List,
+     "The Lua chunk of the event, the same {21 source, 22 size, 23 byte code} block a script record of item 25 "
+     "stores; an empty byte on 56 of 1 266 events.",
+     Confidence::Fact, true},
+    {"30/21", "source", FieldType::Strings, "The Lua source, a line count and one length prefixed line each.",
+     Confidence::Fact},
+    {"30/22", "size", FieldType::Int32, "Size of the byte code that follows.", Confidence::Fact},
+    {"30/23", "bytecode", FieldType::Bytes, "Compiled Lua 5.0 byte code.", Confidence::Fact},
+    {"32", "scriptHooks", FieldType::List, "One slot, 30, of script hooks; empty on every event of the game.",
+     Confidence::Hypothesis, true},
+};
+
+constexpr FieldEntry kCutsceneDialogue[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"40", "line", FieldType::List, "The spoken line.", Confidence::Fact, true},
+    {"40/20", "textKey", FieldType::String,
+     "Key of the string tables, D1_MAIN@603@10; 451 of the 455 keys of the game resolve and name a dialogue file, "
+     "the other four name dictionaries no table carries.",
+     Confidence::Fact},
+    {"43", "actor", FieldType::String, "Script name of the speaking entity, GNARL, on 52 events.",
+     Confidence::Hypothesis},
+};
+
+constexpr FieldEntry kCutsceneSound[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"30", "sound", FieldType::Ref, "Chunk and name of the sound record, [MINION]SFX\\192 Jump01.", Confidence::Fact,
+     true},
+    {"32", "actor", FieldType::String, "Script name of the entity the sound plays at, on 116 events.",
+     Confidence::Hypothesis},
+};
+
+constexpr FieldEntry kCutsceneEnd[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+};
+
+constexpr FieldEntry kCutsceneSpawnMinion[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"30", "spawnPoint", FieldType::String, "Script name of the entity the minions appear at, CSM_4.",
+     Confidence::Fact},
+    {"31", "side", FieldType::String, "PLAYER1 on every event: the side the minions join.", Confidence::Fact, true},
+    {"33", "count", FieldType::Byte, "1 to 128 on 109 events; how many minions.", Confidence::Hypothesis},
+    {"34", "minionTypes", FieldType::List,
+     "A block of bytes 20 to 24 set to 1, or an int32 packing the same; which colours of minion spawn.",
+     Confidence::Hypothesis, true},
+    {"35", "mode", FieldType::Int32, "0 on 135 events, 1 on 15.", Confidence::Hypothesis, true},
+    {"36", "target", FieldType::String, "Script name of an entity the minions go to, MINIOSPAWN1 or OL.",
+     Confidence::Hypothesis},
+};
+
+constexpr FieldEntry kCutsceneCenter[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"50", "entity", FieldType::String, "Script name of the entity the scene centres on, CSGATE2.", Confidence::Fact,
+     true},
+};
+
+constexpr FieldEntry kCutsceneVideo[] = {
+    TH_CUTSCENE_EVENT_HEAD,
+    {"31", "file", FieldType::String, "Name of the video file, Ending_C40.bik.", Confidence::Fact, true},
+};
+
+#undef TH_CUTSCENE_EVENT_HEAD
 
 constexpr FieldEntry kMapState[] = {
     {"20", "name", FieldType::String, "Name of the state, Default or SubConquered.", Confidence::Fact, true},
@@ -241,13 +456,41 @@ constexpr FieldEntry kPaletteEntry[] = {
      Confidence::Fact},
     {"21", "cover", FieldType::Records, "Ground cover of the row; an empty wrapper when the row defines none.",
      Confidence::Fact, true},
+    {"22", "coverPerSquareMeter", FieldType::Byte,
+     "On the rows of the cover blocks: 7, 13 or 4 in the first block, 2 or 3 in the second; SoilCover per Square "
+     "Meter (0-255) in the property table of the executable.",
+     Confidence::Hypothesis},
+    {"23", "coverProbability", FieldType::Byte,
+     "On the rows of the cover blocks: 50, 60 or 70; SoilCover Probability (%) in the property table.",
+     Confidence::Hypothesis},
     {"24", "coverCopy", FieldType::Records, "A second copy of item 21, the same bytes.", Confidence::Fact, true},
     {"25", "tileIndex", FieldType::Int32, "Index of the atlas tile the row paints; absent means zero.",
      Confidence::Fact},
+    {"26", "footstepType", FieldType::Int32,
+     "On the tile rows: 1 to 10, grass 1, paths 2, steps 3, forest 4, river bank 7, slime 10; Surface type used for "
+     "footsteps in the property table.",
+     Confidence::Hypothesis},
 };
 
-constexpr FieldEntry kCoverSprite[] = {
-    {"30", "sprite", FieldType::Ref, "Chunk and file of the ground cover sprite.", Confidence::Fact, true},
+constexpr FieldEntry kSoilCover[] = {
+    {"30", "mesh", FieldType::Ref,
+     "Chunk and name of a mesh record, [TERRAINTEXTURES_HALFLING_MAIN]MESH\\4 grass_small_Soilcover; the namespace "
+     "lives in an environment pack of the same family, not always in the pack of the set.",
+     Confidence::Fact, true},
+    {"31", "label", FieldType::String, "Name of the piece in the editor, grass_small or Flower Purple.",
+     Confidence::Fact, true},
+    {"32", "weight", FieldType::Float32, "0.04 to 1.5; Weight (>=0.0) in the soil cover table of the executable.",
+     Confidence::Hypothesis, true},
+    {"33", "fadeStart", FieldType::Float32, "12 on all 329 records; Fade Start (0.0-24.0) in the table.",
+     Confidence::Hypothesis, true},
+    {"35", "colorVariation", FieldType::Color, "A packed colour, or -1 on 89 records; Color Variation in the table.",
+     Confidence::Hypothesis, true},
+    {"36", "fadeEnd", FieldType::Float32, "24 on all 329 records; Fade End (0.0-24.0) in the table.",
+     Confidence::Hypothesis, true},
+    {"37", "sizeMin", FieldType::Float32, "0.3 to 1.2, never above field 38; Size Min (0.0-10.0) in the table.",
+     Confidence::Hypothesis, true},
+    {"38", "sizeMax", FieldType::Float32, "0.6 to 1.6; Size Max (0.0-10.0) in the table.", Confidence::Hypothesis,
+     true},
 };
 
 constexpr FieldEntry kEnvironmentPreset[] = {
@@ -317,7 +560,41 @@ constexpr ClassSchema kClasses[] = {
     {"cameraRailPoint", ClassFlag(60, 7, 70, 0), true, Scope::Map, "One point of a camera rail.", kCameraRailPoint,
      "cameraRail", "20/1/*"},
     {"cutsceneBody", ClassFlag(83, 6, 70, 0), true, Scope::Map,
-     "The body of a cutscene: dialogue and actor tracks, not read.", kCutsceneBody, "map", "120/1/*"},
+     "The body of a cutscene: its script hooks and the tracks of its events.", kCutsceneBody, "map", "120/1/*"},
+    {"cutsceneTrack", ClassFlag(84, 6, 70, 0), true, Scope::Map,
+     "One track of a cutscene: camera cuts, dialogue, animations, scripts and fades in order, closed by an end "
+     "point.",
+     kCutsceneTrack, "cutsceneBody", "20/1/*"},
+    {"scriptHook", ClassFlag(156, 0, 0, 4), true, Scope::Map,
+     "One script of the map hooked to a slot of a cutscene body, a cutscene or a spawn unit.", kScriptHook,
+     "cutsceneBody", "40/*/10/1/*"},
+    {"cutsceneAnimation", ClassFlag(92, 6, 70, 0), true, Scope::Map, "An actor plays an animation record.",
+     kCutsceneAnimation, "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneFace", ClassFlag(93, 6, 70, 0), true, Scope::Map, "A face plays a FaceFX clip named by a text key.",
+     kCutsceneFace, "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneShake", ClassFlag(94, 6, 70, 0), true, Scope::Map, "The camera shakes.", kCutsceneShake, "cutsceneTrack",
+     "34/30/1/*"},
+    {"cutsceneFadeIn", ClassFlag(95, 6, 70, 0), true, Scope::Map, "The picture fades in from a colour.", kCutsceneFade,
+     "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneCameraCut", ClassFlag(96, 6, 70, 0), true, Scope::Map,
+     "The camera cuts or moves to a camera of item 102.", kCutsceneCameraEvent, "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneScript", ClassFlag(97, 6, 70, 0), true, Scope::Map, "A Lua chunk of its own runs.", kCutsceneScript,
+     "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneDialogue", ClassFlag(99, 6, 70, 0), true, Scope::Map, "A line of the string tables is spoken.",
+     kCutsceneDialogue, "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneSound", ClassFlag(100, 6, 70, 0), true, Scope::Map, "A sound record plays.", kCutsceneSound,
+     "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneFadeOut", ClassFlag(104, 6, 70, 0), true, Scope::Map, "The picture fades out to a colour.", kCutsceneFade,
+     "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneEnd", ClassFlag(106, 6, 70, 0), true, Scope::Map,
+     "The end point of the scene: one per timeline, its time is the length of the scene.", kCutsceneEnd,
+     "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneSpawnMinion", ClassFlag(110, 6, 70, 0), true, Scope::Map, "Minions appear at a named entity.",
+     kCutsceneSpawnMinion, "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneCenter", ClassFlag(113, 6, 70, 0), true, Scope::Map, "The scene centres on a named entity.",
+     kCutsceneCenter, "cutsceneTrack", "34/30/1/*"},
+    {"cutsceneVideo", ClassFlag(116, 6, 70, 0), true, Scope::Map, "A video file plays.", kCutsceneVideo,
+     "cutsceneTrack", "34/30/1/*"},
     {"mapState", ClassFlag(186, 0, 0, 4), true, Scope::Map, "One state of a map: which layers it switches on.",
      kMapState, "map", "35/1/*"},
     {"mapScript", ClassFlag(149, 0, 0, 4), true, Scope::Map, "One compiled Lua chunk of a map.", kMapScript, "map",
@@ -328,8 +605,10 @@ constexpr ClassSchema kClasses[] = {
     {"paletteEntry", ClassFlag(128, 0, 0, 4), true, Scope::Pack,
      "One row of the terrain palette: a tile of the atlas, with or without ground cover.", kPaletteEntry,
      "terrainTextureSet", "54/1/*"},
-    {"coverSprite", ClassFlag(121, 0, 0, 4), true, Scope::Pack, "The sprite a palette row scatters over its tile.",
-     kCoverSprite, "paletteEntry", "21/1/*"},
+    {"soilCover", ClassFlag(121, 0, 0, 4), true, Scope::Pack,
+     "One piece of ground cover a palette row scatters over its tile: a small mesh and how it is placed. The "
+     "names of the numbers are the labels of the soil cover table of the executable, matched by their ranges.",
+     kSoilCover, "paletteEntry", "21/1/*"},
     {"environmentPreset", ClassFlag(131, 0, 0, 4), true, Scope::Pack,
      "Fog, lights, sun and water of a map; a field that is not stored is the default zero. The names come from the "
      "property table of the executable.",

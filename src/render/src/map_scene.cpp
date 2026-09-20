@@ -211,6 +211,7 @@ MapScene buildMapScene(const map::Map& source)
     built.height = terrain.height;
     built.waterLevel = terrain.waterLevel;
     built.palette = terrainPalette();
+    built.links = buildMapLinks(source);
     if (terrain.width < 2 || terrain.height < 2 ||
         terrain.cells.size() < static_cast<size_t>(terrain.width) * terrain.height) {
         log::warning(kLog, "map {} carries no usable height grid", source.mapId);

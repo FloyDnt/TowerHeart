@@ -194,7 +194,10 @@ TEST_CASE("a spawn group takes its places from the entities that name it", "[map
     const map::SpawnGroup* backup = spawnGroupNamed(*m, "A_SPWN_BACKUP");
     REQUIRE(backup != nullptr);
     CHECK(backup->id == 4001);
-    CHECK(backup->units == std::vector<std::string>{"Halfling Sword", "Halfling Regular"});
+    REQUIRE(backup->units.size() == 2);
+    CHECK(backup->units[0].name == "Halfling Sword");
+    CHECK(backup->units[1].name == "Halfling Regular");
+    CHECK(backup->units[0].templateId == 0xFFFFFFFFu); // the synthetic unit names no template
     REQUIRE(backup->points.size() == 3);
     CHECK(backup->points[0].entityId == 11);
     CHECK(backup->points[0].position.x == Approx(10.0f));
@@ -307,6 +310,8 @@ TEST_CASE("every map of the installation carries the same layer counts", "[game]
     size_t resolvedRefs = 0;
     size_t baseGroups = 0;
     size_t baseFirst = 0;
+    size_t navPairs = 0;
+    size_t navFloored = 0;
     for (const ContentFile& f : ContentRoot(root).scan()) {
         if (f.kind != ContentKind::Map) {
             continue;
@@ -315,6 +320,20 @@ TEST_CASE("every map of the installation carries the same layer counts", "[game]
         INFO(f.relative.generic_string());
         REQUIRE(m);
         ++maps;
+        for (const map::EntityGroup& group : m->groups) {
+            for (const map::Entity& entity : group.entities) {
+                // the navigation cell of a placed entity is its position
+                // doubled and rounded down, x then z
+                if (!entity.hasTransform || (entity.navX == 0 && entity.navZ == 0)) {
+                    continue;
+                }
+                ++navPairs;
+                navFloored += entity.navX == static_cast<i32>(entity.position.x * 2.0f) &&
+                                      entity.navZ == static_cast<i32>(entity.position.z * 2.0f)
+                                  ? 1
+                                  : 0;
+            }
+        }
         std::unordered_set<u32> cameraIds;
         for (const map::MapCamera& camera : m->cameras) {
             cameraIds.insert(camera.id);
@@ -361,6 +380,12 @@ TEST_CASE("every map of the installation carries the same layer counts", "[game]
     CHECK(cameras == 1692);
     CHECK(placedCameras == 1675);
     CHECK(namedCameras == 1690);
+
+    // fields 22 and 23: twice the position rounded down on all but the few
+    // entities that were moved after the pair was written; 52 of the pairs
+    // are half pairs, entities carrying one of the two fields
+    CHECK(navPairs == 55198);
+    CHECK(navFloored == 55009);
 
     // cutscenes of item 103: 146 cut lists and 69 camera rails
     CHECK(cutscenes == 215);

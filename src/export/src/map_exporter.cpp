@@ -996,8 +996,8 @@ json::Value mapSceneToJson(const map::Map& map, const map::TemplateIndex& templa
         item.set("id", group.id);
         item.set("name", group.name);
         json::Value units = json::Value::array();
-        for (const std::string& unit : group.units) {
-            units.push(unit);
+        for (const map::SpawnUnit& unit : group.units) {
+            units.push(unit.name);
         }
         item.set("units", std::move(units));
         json::Value points = json::Value::array();

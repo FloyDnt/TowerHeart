@@ -660,6 +660,9 @@ void MainWindow::showMapStatus(const render::MapFilterCounts& counts)
         line += QStringLiteral("; %1 spawn and %2 camera markers")
                     .arg(grouped(counts.spawnPoints), grouped(counts.cameras));
     }
+    if (counts.links != 0) {
+        line += QStringLiteral("; %1").arg(plural(counts.links, QStringLiteral("link"), QStringLiteral("links")));
+    }
     m_status->setText(line);
 }
 

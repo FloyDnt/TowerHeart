@@ -215,6 +215,9 @@ private:
     /// so the selection is a box beside the map rather than a tint or an
     /// outline on the copy itself.
     void refreshSelection();
+    /// The lines of the links layer of a map, built again whenever the filter
+    /// moves: a hidden group takes its links down with it.
+    void refreshLinks();
     /// The pose the overlay draws and the bone names are read off.
     [[nodiscard]] const std::vector<Mat4>& overlayWorlds() const;
     /// Names the joint under the cursor, or takes the tip down.
@@ -263,6 +266,9 @@ private:
     /// Place of the selection frame of a map in Scene::lines, -1 while there
     /// is none; a new selection rewrites that one entry.
     int m_selectionLine = -1;
+    /// Place of the links layer of a map in Scene::lines, -1 while there is
+    /// none; a filter change rewrites that one entry.
+    int m_linksLine = -1;
     /// Bone the tool tip is showing, -1 when none is.
     int m_hoverBone = -1;
 };

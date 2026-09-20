@@ -149,6 +149,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
     MapFilterCounts counts;
     counts.entities = built.markers.stats.entities;
     counts.skipped = built.markers.stats.placeless;
+    counts.links = shownLinks(built.links, filter);
 
     std::vector<glm::mat4> kept;
     std::vector<u32> keptIds;

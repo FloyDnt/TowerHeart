@@ -702,6 +702,55 @@ int runMap(const Args& args)
             item.set("bytecodeBytes", s.bytecode.size());
             scripts.push(std::move(item));
         }
+        json::Value bodies = json::Value::array();
+        for (const map::CutsceneBody& body : m.cutsceneBodies) {
+            json::Value item = json::Value::object();
+            item.set("id", body.id);
+            item.set("name", body.name);
+            item.set("hooks", body.hooks.size());
+            item.set("camera", body.cameraId);
+            item.set("center", body.centerEntity);
+            json::Value tracks = json::Value::array();
+            for (const map::CutsceneTrack& track : body.tracks) {
+                json::Value trackJson = json::Value::object();
+                trackJson.set("title", track.title);
+                trackJson.set("description", track.description);
+                trackJson.set("hooks", track.hooks.size());
+                json::Value events = json::Value::array();
+                for (const map::CutsceneEvent& ev : track.events) {
+                    json::Value event = json::Value::object();
+                    event.set("class", static_cast<unsigned>(ev.recordClass));
+                    if (ev.hasTime) {
+                        event.set("time", static_cast<double>(ev.time));
+                    }
+                    event.set("name", ev.name);
+                    if (ev.cameraId != 0) {
+                        event.set("camera", ev.cameraId);
+                    }
+                    if (!ev.actor.empty()) {
+                        event.set("actor", ev.actor);
+                    }
+                    if (!ev.subject.empty()) {
+                        event.set("subject", ev.subject);
+                    }
+                    if (!ev.chunk.empty()) {
+                        event.set("chunk", ev.chunk);
+                    }
+                    if (ev.duration != 0.0f) {
+                        event.set("duration", static_cast<double>(ev.duration));
+                    }
+                    if (ev.recordClass == map::cutsceneEvent::kScript) {
+                        event.set("sourceLength", ev.script.source.size());
+                        event.set("bytecodeBytes", ev.script.bytecode.size());
+                    }
+                    events.push(std::move(event));
+                }
+                trackJson.set("events", std::move(events));
+                tracks.push(std::move(trackJson));
+            }
+            item.set("tracks", std::move(tracks));
+            bodies.push(std::move(item));
+        }
         json::Value groups = json::Value::array();
         for (const map::EntityGroup& g : m.groups) {
             json::Value group = json::Value::object();
@@ -778,6 +827,7 @@ int runMap(const Args& args)
         out.set("environment", std::move(environment));
         out.set("resources", std::move(resources));
         out.set("scripts", std::move(scripts));
+        out.set("cutsceneBodies", std::move(bodies));
         out.set("groups", std::move(groups));
         out.set("families", std::move(familiesJson));
         out.set("warnings", std::move(warnings));
@@ -803,6 +853,18 @@ int runMap(const Args& args)
     line("scripts    : {}", m.scripts.size());
     for (const map::ScriptEntry& s : m.scripts) {
         line("  {}  source {} chars, bytecode {} bytes", s.name, s.source.size(), s.bytecode.size());
+    }
+    size_t tracks = 0;
+    size_t events = 0;
+    for (const map::CutsceneBody& body : m.cutsceneBodies) {
+        tracks += body.tracks.size();
+        events += body.eventCount();
+    }
+    line("cutscenes  : {} bodies, {} tracks, {} events; {} scenes and rails, {} cameras, {} spawn groups",
+         m.cutsceneBodies.size(), tracks, events, m.cutscenes.size(), m.cameras.size(), m.spawnGroups.size());
+    for (const map::CutsceneBody& body : m.cutsceneBodies) {
+        line("  {}  {} tracks, {} events, {} hooks{}", body.name, body.tracks.size(), body.eventCount(),
+             body.hooks.size(), body.centerEntity.empty() ? "" : ", centre " + body.centerEntity);
     }
     line("groups     : {}  entities {}", m.groups.size(), m.entityCount());
     for (const map::EntityGroup& g : m.groups) {

@@ -35,6 +35,7 @@ add_executable(th_tests
     unit/video_tests.cpp
     unit/template_index_tests.cpp
     unit/map_layers_tests.cpp
+    unit/map_cutscene_tests.cpp
     unit/map_cells_tests.cpp
     unit/map_water_tests.cpp
     unit/map_report_tests.cpp
@@ -99,7 +100,7 @@ target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 # context at all. glad comes along so a test can read pipeline state back; it is
 # one static copy in the executable, loaded by the renderer.
 if(TH_HAVE_RENDER)
-    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/sprite_render_tests.cpp unit/material_shots_tests.cpp unit/mesh_volumes_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_pick_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/sprite_render_tests.cpp unit/material_shots_tests.cpp unit/mesh_volumes_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_links_tests.cpp unit/map_pick_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
     target_link_libraries(th_tests PRIVATE th::render glad::glad)
 endif()
 # The reader the written pictures are checked with; the writer under test is a

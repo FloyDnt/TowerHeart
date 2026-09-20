@@ -71,6 +71,7 @@ private:
     QCheckBox* m_helpers = nullptr;
     QCheckBox* m_spawns = nullptr;
     QCheckBox* m_cameras = nullptr;
+    QCheckBox* m_links = nullptr;
     QComboBox* m_environment = nullptr;
     QListWidget* m_groups = nullptr;
     QLabel* m_counts = nullptr;

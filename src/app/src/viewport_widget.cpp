@@ -173,6 +173,7 @@ void ViewportWidget::applyMapFilter()
     // the filter refilled the buffers with everything it shows; the next
     // paint cuts them down to its own frame again
     m_cullDirty = true;
+    refreshLinks();
     emit mapCountsChanged(*counts);
 }
 
@@ -324,11 +325,13 @@ void ViewportWidget::rebuildOverlays()
     m_scene.lines.clear();
     m_skeletonLine = -1;
     m_selectionLine = -1;
+    m_linksLine = -1;
     // the landscape is the floor of a map, and a reference grid the size of a
     // model would sit inside it saying nothing
     m_scene.showGrid = !m_map && m_gridWanted;
     if (!m_model) {
         m_scene.gridSize = render::kGridCellsPerSide * render::gridStep(0.0f);
+        refreshLinks();
         refreshSelection();
         return;
     }
@@ -415,6 +418,15 @@ void ViewportWidget::refreshSelection()
         // a frame around a hut standing among other huts has to be readable
         // through them, the way the skeleton overlay is read through its mesh
         batch.depthTest = false;
+        // and what the entity is linked with: its target or next waypoint,
+        // whatever names it, and the other points of its spawn group
+        if (const map::Entity* entity = m_context.mapEntity(); entity != nullptr) {
+            if (const std::shared_ptr<const map::Map>& file = m_context.mapFile(); file) {
+                const render::LineBatch linked = render::selectionLinks(*file, m_map->links, *entity, kSelectionColor);
+                batch.points.insert(batch.points.end(), linked.points.begin(), linked.points.end());
+                batch.colors.insert(batch.colors.end(), linked.colors.begin(), linked.colors.end());
+            }
+        }
     }
     if (m_selectionLine < 0) {
         m_selectionLine = static_cast<int>(m_scene.lines.size());
@@ -422,6 +434,18 @@ void ViewportWidget::refreshSelection()
     }
     // an empty batch draws nothing, which is what no selection looks like
     m_scene.lines[static_cast<size_t>(m_selectionLine)] = std::move(batch);
+}
+
+void ViewportWidget::refreshLinks()
+{
+    if (!m_map) {
+        return;
+    }
+    if (m_linksLine < 0) {
+        m_linksLine = static_cast<int>(m_scene.lines.size());
+        m_scene.lines.emplace_back();
+    }
+    m_scene.lines[static_cast<size_t>(m_linksLine)] = render::linkLines(m_map->links, m_mapFilter);
 }
 
 const std::vector<Mat4>& ViewportWidget::overlayWorlds() const
