@@ -9,6 +9,7 @@
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
+#include <th/effect/effect.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/export_preset.hpp>
 #include <th/export/map_report.hpp>
@@ -31,6 +32,7 @@
 #include <th/video/video.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cxxopts.hpp>
 #include <iostream>
@@ -367,6 +369,12 @@ int runHelp(const Args&)
     line("               [--disasm] [--json]              profile, the inputs, the samplers, the constant table");
     line("                                                and the console build; --source prints an include text,");
     line("                                                --disasm the byte code instruction by instruction");
+    line("  thcli effect <pack|game root>                the particle effects of the namespaces of a pack (a game");
+    line("               [<name|chunk>] [--json]         root names System.psp): one line each, or for one name");
+    line("               [--root <game root>]            its particle types with their fields, the events that");
+    line("                                                spawn other types or play a sound, and the cells of the");
+    line("                                                particle map the sprites are cut from; --root reaches");
+    line("                                                the map table of the system pack from another pack");
     line("");
     line("  format research bench - a record is addressed by <file>|<chunk> under a game root:");
     line("  thcli lab tree <root> <file>|<chunk>         structure tree of one record");
@@ -694,6 +702,55 @@ int runMap(const Args& args)
             item.set("bytecodeBytes", s.bytecode.size());
             scripts.push(std::move(item));
         }
+        json::Value bodies = json::Value::array();
+        for (const map::CutsceneBody& body : m.cutsceneBodies) {
+            json::Value item = json::Value::object();
+            item.set("id", body.id);
+            item.set("name", body.name);
+            item.set("hooks", body.hooks.size());
+            item.set("camera", body.cameraId);
+            item.set("center", body.centerEntity);
+            json::Value tracks = json::Value::array();
+            for (const map::CutsceneTrack& track : body.tracks) {
+                json::Value trackJson = json::Value::object();
+                trackJson.set("title", track.title);
+                trackJson.set("description", track.description);
+                trackJson.set("hooks", track.hooks.size());
+                json::Value events = json::Value::array();
+                for (const map::CutsceneEvent& ev : track.events) {
+                    json::Value event = json::Value::object();
+                    event.set("class", static_cast<unsigned>(ev.recordClass));
+                    if (ev.hasTime) {
+                        event.set("time", static_cast<double>(ev.time));
+                    }
+                    event.set("name", ev.name);
+                    if (ev.cameraId != 0) {
+                        event.set("camera", ev.cameraId);
+                    }
+                    if (!ev.actor.empty()) {
+                        event.set("actor", ev.actor);
+                    }
+                    if (!ev.subject.empty()) {
+                        event.set("subject", ev.subject);
+                    }
+                    if (!ev.chunk.empty()) {
+                        event.set("chunk", ev.chunk);
+                    }
+                    if (ev.duration != 0.0f) {
+                        event.set("duration", static_cast<double>(ev.duration));
+                    }
+                    if (ev.recordClass == map::cutsceneEvent::kScript) {
+                        event.set("sourceLength", ev.script.source.size());
+                        event.set("bytecodeBytes", ev.script.bytecode.size());
+                    }
+                    events.push(std::move(event));
+                }
+                trackJson.set("events", std::move(events));
+                tracks.push(std::move(trackJson));
+            }
+            item.set("tracks", std::move(tracks));
+            bodies.push(std::move(item));
+        }
         json::Value groups = json::Value::array();
         for (const map::EntityGroup& g : m.groups) {
             json::Value group = json::Value::object();
@@ -770,6 +827,7 @@ int runMap(const Args& args)
         out.set("environment", std::move(environment));
         out.set("resources", std::move(resources));
         out.set("scripts", std::move(scripts));
+        out.set("cutsceneBodies", std::move(bodies));
         out.set("groups", std::move(groups));
         out.set("families", std::move(familiesJson));
         out.set("warnings", std::move(warnings));
@@ -795,6 +853,18 @@ int runMap(const Args& args)
     line("scripts    : {}", m.scripts.size());
     for (const map::ScriptEntry& s : m.scripts) {
         line("  {}  source {} chars, bytecode {} bytes", s.name, s.source.size(), s.bytecode.size());
+    }
+    size_t tracks = 0;
+    size_t events = 0;
+    for (const map::CutsceneBody& body : m.cutsceneBodies) {
+        tracks += body.tracks.size();
+        events += body.eventCount();
+    }
+    line("cutscenes  : {} bodies, {} tracks, {} events; {} scenes and rails, {} cameras, {} spawn groups",
+         m.cutsceneBodies.size(), tracks, events, m.cutscenes.size(), m.cameras.size(), m.spawnGroups.size());
+    for (const map::CutsceneBody& body : m.cutsceneBodies) {
+        line("  {}  {} tracks, {} events, {} hooks{}", body.name, body.tracks.size(), body.eventCount(),
+             body.hooks.size(), body.centerEntity.empty() ? "" : ", centre " + body.centerEntity);
     }
     line("groups     : {}  entities {}", m.groups.size(), m.entityCount());
     for (const map::EntityGroup& g : m.groups) {
@@ -1277,6 +1347,9 @@ int runModel(const Args& args)
         }
         if (!slot.mesh->localNodes.empty()) {
             beside += "  local nodes " + std::to_string(slot.mesh->localNodes.size());
+        }
+        if (slot.mesh->isSpriteSheet()) {
+            beside += "  sprite sheet " + std::to_string(slot.mesh->indices.size() / 6) + " quads";
         }
         line("  {}  {}  {} vertices, {} triangles, {}  material {} ({}){}", slot.chunk, slot.name,
              slot.mesh->vertices.size(), slot.mesh->indices.size() / 3, slot.mesh->skinned ? "skinned" : "rigid",
@@ -2996,6 +3069,365 @@ int labSchema(const Args& args)
 }
 
 } // namespace
+
+/// The pack `thcli effect` reads: a pack file as given, or the system pack
+/// under a game root, which holds the 596 effects of the game itself.
+std::filesystem::path effectPackPath(const std::filesystem::path& given)
+{
+    std::error_code ec;
+    if (std::filesystem::is_directory(given, ec)) {
+        return given / "Resources" / "System.psp";
+    }
+    return given;
+}
+
+std::string rgbText(const effect::Rgb& colour)
+{
+    char buffer[16];
+    std::snprintf(buffer, sizeof(buffer), "#%02x%02x%02x", colour.r, colour.g, colour.b);
+    return buffer;
+}
+
+/// A four byte field printed the way it reads best: a float when its bits are
+/// no small integer, the integer otherwise, both when either could be meant.
+std::string numberText(const effect::Field& field)
+{
+    const bool smallInt = field.asInt > -100000 && field.asInt < 100000;
+    const bool plausibleFloat = std::isfinite(field.asFloat) && std::fabs(field.asFloat) < 1e6f &&
+                                (field.asFloat == 0.0f || std::fabs(field.asFloat) > 1e-5f);
+    if (smallInt && field.asInt != 0 && !plausibleFloat) {
+        return std::to_string(field.asInt);
+    }
+    if (!smallInt && plausibleFloat) {
+        return str::format("{}", field.asFloat);
+    }
+    if (field.asInt == 0) {
+        return "0";
+    }
+    return str::format("{} (i32 {})", field.asFloat, field.asInt);
+}
+
+/// A field printed by what the schema says it is where the schema says
+/// something, by its size otherwise.
+std::string fieldValueText(const std::array<u8, 4>& flag, const effect::Field& field)
+{
+    const lab::FieldEntry* entry = lab::fieldEntry(flag, std::to_string(field.id), lab::Scope::Pack);
+    if (entry != nullptr && field.kind == effect::Field::Kind::Number) {
+        switch (entry->type) {
+        case lab::FieldType::Color: return rgbText(effect::unpackRgb(field.asInt));
+        case lab::FieldType::Int32:
+        case lab::FieldType::Id: return std::to_string(field.asInt);
+        case lab::FieldType::Float32: return str::format("{}", field.asFloat);
+        default: break;
+        }
+    }
+    switch (field.kind) {
+    case effect::Field::Kind::Number: return numberText(field);
+    case effect::Field::Kind::Vec3: return str::format("({} {} {})", field.vec3.x, field.vec3.y, field.vec3.z);
+    case effect::Field::Kind::Text: return "\"" + field.text + "\"";
+    case effect::Field::Kind::Byte: return std::to_string(field.byte);
+    case effect::Field::Kind::List: return str::format("list, {} bytes", field.size);
+    case effect::Field::Kind::Raw: return str::format("{} bytes", field.size);
+    }
+    return {};
+}
+
+/// The schema name of a field of an emitter or an event, a question mark on
+/// a hypothesis, empty for a field no note has named.
+std::string effectFieldName(const std::array<u8, 4>& flag, u32 id)
+{
+    const lab::FieldEntry* entry = lab::fieldEntry(flag, std::to_string(id), lab::Scope::Pack);
+    if (entry == nullptr) {
+        return {};
+    }
+    std::string name(entry->name);
+    if (entry->confidence == lab::Confidence::Hypothesis) {
+        name += '?';
+    }
+    return name;
+}
+
+json::Value effectFieldJson(const std::array<u8, 4>& flag, const effect::Field& field)
+{
+    json::Value out = json::Value::object();
+    out.set("id", field.id);
+    if (const lab::FieldEntry* entry = lab::fieldEntry(flag, std::to_string(field.id), lab::Scope::Pack)) {
+        out.set("name", entry->name);
+        out.set("confidence", lab::confidenceName(entry->confidence));
+    }
+    out.set("kind", effect::fieldKindName(field.kind));
+    switch (field.kind) {
+    case effect::Field::Kind::Number: {
+        json::Value number = json::Value::object();
+        number.set("int", field.asInt);
+        if (std::isfinite(field.asFloat)) {
+            number.set("float", static_cast<double>(field.asFloat));
+        }
+        out.set("value", std::move(number));
+        break;
+    }
+    case effect::Field::Kind::Vec3: out.set("value", vec3(field.vec3)); break;
+    case effect::Field::Kind::Text: out.set("value", field.text); break;
+    case effect::Field::Kind::Byte: out.set("value", static_cast<int>(field.byte)); break;
+    case effect::Field::Kind::List:
+    case effect::Field::Kind::Raw: out.set("bytes", static_cast<unsigned long long>(field.size)); break;
+    }
+    return out;
+}
+
+json::Value atlasCellJson(const effect::AtlasCell& cell)
+{
+    return vec4(cell.left, cell.bottom, cell.right, cell.top);
+}
+
+/// The cell of the particle map an image index names, or null when the table
+/// is not there or the index is outside it.
+const effect::AtlasCell* atlasCellOf(const effect::ParticleMap* map, std::optional<i32> index)
+{
+    if (map == nullptr || !index || *index < 0 || static_cast<size_t>(*index) >= map->cells.size()) {
+        return nullptr;
+    }
+    return &map->cells[static_cast<size_t>(*index)];
+}
+
+std::string cellText(const effect::AtlasCell& cell)
+{
+    return str::format("u {}..{} v {}..{}", cell.left, cell.right, cell.top, cell.bottom);
+}
+
+json::Value effectJson(const effect::Effect& parsed, const effect::ParticleMap* map)
+{
+    json::Value out = json::Value::object();
+    out.set("chunk", parsed.chunk);
+    out.set("name", parsed.name);
+    out.set("globalId", parsed.globalId);
+    out.set("flag", static_cast<int>(parsed.flag));
+    out.set("nextEmitterId", parsed.nextEmitterId);
+    json::Value emitters = json::Value::array();
+    for (const effect::Emitter& emitter : parsed.emitters) {
+        json::Value entry = json::Value::object();
+        entry.set("id", emitter.id);
+        entry.set("name", emitter.name);
+        if (const std::optional<i32> image = emitter.imageMin()) {
+            entry.set("imageMin", *image);
+            if (const effect::AtlasCell* cell = atlasCellOf(map, image)) {
+                entry.set("imageMinCell", atlasCellJson(*cell));
+            }
+        }
+        if (const std::optional<i32> image = emitter.imageMax()) {
+            entry.set("imageMax", *image);
+            if (const effect::AtlasCell* cell = atlasCellOf(map, image)) {
+                entry.set("imageMaxCell", atlasCellJson(*cell));
+            }
+        }
+        if (const std::optional<effect::Rgb> colour = emitter.colorMin()) {
+            entry.set("colorMin", rgbText(*colour));
+        }
+        if (const std::optional<effect::Rgb> colour = emitter.colorMax()) {
+            entry.set("colorMax", rgbText(*colour));
+        }
+        entry.set("nextEventId", emitter.nextEventId);
+        json::Value fields = json::Value::array();
+        for (const effect::Field& field : emitter.fields) {
+            fields.push(effectFieldJson(effect::recordClass::kEmitter, field));
+        }
+        entry.set("fields", std::move(fields));
+        json::Value events = json::Value::array();
+        for (const effect::Event& event : emitter.events) {
+            json::Value item = json::Value::object();
+            item.set("id", event.id);
+            item.set("name", event.name);
+            if (event.targetEmitter) {
+                item.set("targetEmitter", *event.targetEmitter);
+                if (const effect::Emitter* target = parsed.emitter(*event.targetEmitter)) {
+                    item.set("targetName", target->name);
+                }
+            }
+            if (!event.soundName.empty()) {
+                item.set("soundName", event.soundName);
+            }
+            json::Value eventFields = json::Value::array();
+            for (const effect::Field& field : event.fields) {
+                eventFields.push(effectFieldJson(effect::recordClass::kEvent, field));
+            }
+            item.set("fields", std::move(eventFields));
+            events.push(std::move(item));
+        }
+        entry.set("events", std::move(events));
+        emitters.push(std::move(entry));
+    }
+    out.set("emitters", std::move(emitters));
+    return out;
+}
+
+void printEffectFields(const std::array<u8, 4>& flag, const std::vector<effect::Field>& fields,
+                       const std::vector<u32>& skip, const char* indent)
+{
+    for (const effect::Field& field : fields) {
+        if (std::find(skip.begin(), skip.end(), field.id) != skip.end()) {
+            continue;
+        }
+        line("{}{} {} {}", indent, padLeft(std::to_string(field.id), 3), padRight(effectFieldName(flag, field.id), 28),
+             fieldValueText(flag, field));
+    }
+}
+
+void printEffect(const effect::Effect& parsed, const effect::ParticleMap* map)
+{
+    line("effect     : {}  {}  (global id {}, flag {})", parsed.chunk, parsed.name, parsed.globalId,
+         static_cast<int>(parsed.flag));
+    line("types      : {}, next id {}; events {}", parsed.emitters.size(), parsed.nextEmitterId, parsed.eventCount());
+    for (const effect::Emitter& emitter : parsed.emitters) {
+        std::string image = "-";
+        if (const std::optional<i32> low = emitter.imageMin()) {
+            image = std::to_string(*low);
+            if (const std::optional<i32> high = emitter.imageMax(); high && *high != *low) {
+                image += ".." + std::to_string(*high);
+            }
+            if (const effect::AtlasCell* cell = atlasCellOf(map, low)) {
+                image += " (" + cellText(*cell) + ")";
+            }
+        }
+        std::string colour = "-";
+        if (const std::optional<effect::Rgb> low = emitter.colorMin()) {
+            colour = rgbText(*low);
+            if (const std::optional<effect::Rgb> high = emitter.colorMax()) {
+                const std::string text = rgbText(*high);
+                if (text != colour) {
+                    colour += ".." + text;
+                }
+            }
+        }
+        line("");
+        line("  type {}  {}  image {}  colour {}  events {}",
+             emitter.id < 0 ? std::string("-") : std::to_string(emitter.id), emitter.name, image, colour,
+             emitter.events.size());
+        printEffectFields(effect::recordClass::kEmitter, emitter.fields,
+                          {effect::emitterField::kId, effect::emitterField::kName, effect::emitterField::kEvents},
+                          "      ");
+        for (const effect::Event& event : emitter.events) {
+            std::string target = "-";
+            if (event.targetEmitter) {
+                target = "type " + std::to_string(*event.targetEmitter);
+                const effect::Emitter* named = parsed.emitter(*event.targetEmitter);
+                target += named ? " (" + named->name + ")" : " (no such type)";
+            }
+            line("      event {}  {}  -> {}{}", event.id < 0 ? std::string("-") : std::to_string(event.id), event.name,
+                 target, event.soundName.empty() ? std::string() : "  sound " + event.soundName);
+            printEffectFields(effect::recordClass::kEvent, event.fields,
+                              {effect::eventField::kId, effect::eventField::kName, effect::eventField::kTargetEmitter,
+                               effect::eventField::kSoundLink},
+                              "          ");
+        }
+    }
+}
+
+int runEffect(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli effect <pack|game root> [<name|chunk>] [--root <game root>] [--json]");
+    }
+    const std::filesystem::path given = file::fromUtf8(args.positional[0]);
+    const std::filesystem::path path = effectPackPath(given);
+    Result<container::Pack> opened = container::Pack::open(path);
+    if (!opened) {
+        return fail(opened.error().message);
+    }
+    const effect::EffectLoader loader(*opened);
+    const std::string wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
+    const bool asJson = args.has("json");
+
+    // the particle map lives in the system pack: the one opened, or the one
+    // under the root given beside another pack
+    std::optional<effect::ParticleMap> map;
+    std::filesystem::path systemPack = path;
+    if (!args.get("root").empty()) {
+        systemPack = effectPackPath(file::fromUtf8(args.get("root")));
+    }
+    if (systemPack == path) {
+        if (Result<effect::ParticleMap> table = effect::loadParticleMap(*opened)) {
+            map = std::move(*table);
+        }
+    } else if (Result<container::Pack> system = container::Pack::open(systemPack)) {
+        if (Result<effect::ParticleMap> table = effect::loadParticleMap(*system)) {
+            map = std::move(*table);
+        }
+    }
+    const effect::ParticleMap* cells = map ? &*map : nullptr;
+
+    if (wanted.empty()) {
+        json::Value all = json::Value::array();
+        size_t emitters = 0;
+        size_t events = 0;
+        for (const container::AssetRecord& record : loader.effects()) {
+            Result<effect::Effect> parsed = loader.load(record);
+            if (!parsed) {
+                return fail(parsed.error().message);
+            }
+            emitters += parsed->emitters.size();
+            events += parsed->eventCount();
+            if (asJson) {
+                json::Value entry = json::Value::object();
+                entry.set("chunk", parsed->chunk);
+                entry.set("name", parsed->name);
+                entry.set("globalId", parsed->globalId);
+                entry.set("emitters", static_cast<unsigned long long>(parsed->emitters.size()));
+                entry.set("events", static_cast<unsigned long long>(parsed->eventCount()));
+                all.push(std::move(entry));
+                continue;
+            }
+            line("{} {} {} {} types {} events", padRight(parsed->chunk, 18), padRight(parsed->name, 40),
+                 padLeft(std::to_string(parsed->globalId), 10), padLeft(std::to_string(parsed->emitters.size()), 3),
+                 padLeft(std::to_string(parsed->eventCount()), 3));
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("effects", std::move(all));
+            if (cells) {
+                out.set("particleMapCells", static_cast<unsigned long long>(cells->cells.size()));
+            }
+            printJson(out);
+        } else {
+            line("");
+            line("{} effects, {} particle types, {} events in {}{}", loader.effects().size(), emitters, events,
+                 file::toUtf8(path),
+                 cells ? str::format("; particle map {} of {} cells", cells->magic, cells->cells.size())
+                       : std::string());
+        }
+        return 0;
+    }
+
+    const std::vector<const container::AssetRecord*> found = loader.find(wanted);
+    if (found.empty()) {
+        return fail("no effect record is named " + wanted);
+    }
+    json::Value all = json::Value::array();
+    bool first = true;
+    for (const container::AssetRecord* record : found) {
+        Result<effect::Effect> parsed = loader.load(*record);
+        if (!parsed) {
+            return fail(parsed.error().message);
+        }
+        if (asJson) {
+            all.push(effectJson(*parsed, cells));
+            continue;
+        }
+        if (!first) {
+            line("");
+        }
+        first = false;
+        line("file       : {}", file::toUtf8(path));
+        printEffect(*parsed, cells);
+    }
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("effects", std::move(all));
+        printJson(out);
+    }
+    return 0;
+}
 
 int runLab(const Args& args)
 {

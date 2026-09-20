@@ -128,6 +128,11 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
         QStringLiteral("Cameras the cutscenes of the map cut between. The needle of a marker points the way that "
                        "camera looks."));
     switches->addWidget(m_cameras);
+    m_links = new QCheckBox;
+    m_links->setChecked(true);
+    m_links->setIcon(swatch(render::referenceLinkColor()));
+    // the label and the tooltip of this one carry counts, so refresh() writes them
+    switches->addWidget(m_links);
 
     auto* environmentLabel = new QLabel(QStringLiteral("Environment"));
     environmentLabel->setObjectName(QStringLiteral("hint"));
@@ -183,6 +188,7 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     connect(m_helpers, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_spawns, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_cameras, &QCheckBox::toggled, this, [this](bool) { publish(); });
+    connect(m_links, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_loading && index >= 0) {
             emit environmentSelected(index);
@@ -243,10 +249,24 @@ void MapPanel::refresh()
     m_spawns->setEnabled(spawnPoints != 0);
     m_cameras->setEnabled(cameras != 0);
 
+    const std::shared_ptr<render::MapScene>& scene = m_context.mapScene();
+    size_t links = 0;
+    size_t placelessTargets = 0;
+    if (open && scene != nullptr) {
+        links = scene->links.links.size();
+        placelessTargets = scene->links.placelessTargets;
+    }
+    m_links->setText(QStringLiteral("Links (%1)").arg(counted(links)));
+    m_links->setToolTip(QStringLiteral("Lines from a spawner to the entity it belongs to and from a waypoint marker "
+                                       "to the next point of its path: %1 links with both ends placed. %2 more "
+                                       "spawners belong to a side, a squad or a script agent that stands nowhere; "
+                                       "the inspector names those.")
+                            .arg(counted(links), counted(placelessTargets)));
+    m_links->setEnabled(links != 0);
+
     // the lighting variants of the map, the active (start) one first; a map
     // of a single preset shows it greyed rather than an empty box
     m_environment->clear();
-    const std::shared_ptr<render::MapScene>& scene = m_context.mapScene();
     if (open && scene != nullptr) {
         for (const render::MapEnvironmentChoice& choice : scene->environments) {
             m_environment->addItem(environmentLabel(choice));
@@ -284,6 +304,7 @@ void MapPanel::readSwitches()
     m_filter.editorHelpers = m_helpers->isChecked();
     m_filter.spawnGroups = m_spawns->isChecked();
     m_filter.cameras = m_cameras->isChecked();
+    m_filter.links = m_links->isChecked();
     m_filter.groups.assign(static_cast<size_t>(m_groups->count()), true);
     for (int row = 0; row < m_groups->count(); ++row) {
         m_filter.groups[static_cast<size_t>(row)] = m_groups->item(row)->checkState() == Qt::Checked;
@@ -324,6 +345,10 @@ void MapPanel::setCounts(const render::MapFilterCounts& counts)
     if (counts.spawnPoints != 0 || counts.cameras != 0) {
         text += QStringLiteral(", %1 spawn, %2 camera").arg(counted(counts.spawnPoints), counted(counts.cameras));
     }
+    if (counts.links != 0) {
+        text += QStringLiteral(", %1 %2").arg(counted(counts.links),
+                                              counts.links == 1 ? QStringLiteral("link") : QStringLiteral("links"));
+    }
     m_counts->setText(text);
 }
 
@@ -342,6 +367,10 @@ void MapPanel::applyShow(const QString& names)
         }
         if (name == QLatin1String("spawns")) {
             m_spawns->setChecked(on);
+            continue;
+        }
+        if (name == QLatin1String("links")) {
+            m_links->setChecked(on);
             continue;
         }
         if (name == QLatin1String("cameras")) {

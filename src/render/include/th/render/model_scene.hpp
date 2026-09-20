@@ -96,6 +96,10 @@ struct ModelPart
     u32 vertexCount = 0;
     u32 triangleCount = 0;
     bool skinned = false;
+    /// The mesh is a sheet of sprite quads around per vertex anchors (the
+    /// leaves of a tree): drawn facing the camera, its quads expanded around
+    /// the anchors instead of laid flat where the record stores them.
+    bool spriteSheet = false;
     /// The part has geometry to draw. One that has none carries `note`.
     bool drawable = false;
     /// Why the part is not drawn: "missing" when no pack holds its mesh.

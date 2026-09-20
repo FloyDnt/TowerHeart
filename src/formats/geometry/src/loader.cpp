@@ -142,7 +142,8 @@ u8 expectedType(AttributeUsage usage)
 {
     switch (usage) {
     case AttributeUsage::Position:
-    case AttributeUsage::Normal: return 2;
+    case AttributeUsage::Normal:
+    case AttributeUsage::SpriteAnchor: return 2;
     case AttributeUsage::TexCoord: return 1;
     case AttributeUsage::Color: return 15;
     case AttributeUsage::Tangent: return 3;
@@ -359,13 +360,17 @@ Status parseVertices(ByteSpan file, const Entry& entry, Mesh& mesh)
 
     ByteReader r = container::readerFor(file, *data);
     // the block as stored, for the renderer: the decoded vertices below drop
-    // the elements no tool reads (colour, the twelve byte usage 13)
+    // the colour, which no tool reads
     const u64 end = std::min<u64>(data->data.end, file.size());
     if (end > data->offset()) {
         mesh.rawVertices.assign(file.begin() + static_cast<std::ptrdiff_t>(data->offset()),
                                 file.begin() + static_cast<std::ptrdiff_t>(end));
     }
+    const bool spriteSheet =
+        std::any_of(mesh.layout.attributes.begin(), mesh.layout.attributes.end(),
+                    [](const VertexAttribute& a) { return a.usage == AttributeUsage::SpriteAnchor; });
     mesh.vertices.assign(static_cast<size_t>(vertexCount), Vertex{});
+    mesh.spriteAnchors.assign(spriteSheet ? static_cast<size_t>(vertexCount) : 0, Vec3{});
     for (i32 i = 0; i < vertexCount; ++i) {
         Vertex& v = mesh.vertices[static_cast<size_t>(i)];
         const u64 base = static_cast<u64>(i) * mesh.layout.stride;
@@ -375,6 +380,11 @@ Status parseVertices(ByteSpan file, const Entry& entry, Mesh& mesh)
             case AttributeUsage::Position:
                 if (a.usageIndex == 0) {
                     v.position = r.vec3();
+                }
+                break;
+            case AttributeUsage::SpriteAnchor:
+                if (a.usageIndex == 0) {
+                    mesh.spriteAnchors[static_cast<size_t>(i)] = r.vec3();
                 }
                 break;
             case AttributeUsage::Normal:
@@ -402,7 +412,7 @@ Status parseVertices(ByteSpan file, const Entry& entry, Mesh& mesh)
                     v.boneWeight[a.usageIndex] = static_cast<f32>(r.u8v()) / 255.0f;
                 }
                 break;
-            default: break; // colour and the twelve byte usage 13 stay in the layout only
+            default: break; // the colour stays in the layout and the raw block only
             }
         }
         // the weight of the last bone is not stored: the stored ones never add up to more than one

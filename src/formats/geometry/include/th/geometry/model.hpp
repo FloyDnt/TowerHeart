@@ -23,9 +23,13 @@ enum class Space
     Skin
 };
 
-/// Usage byte of a declaration element. Other values occur as well (6 is a
-/// four byte colour, 13 a twelve byte block of unknown meaning), so the byte
-/// is kept as read instead of being folded into an "unknown" value.
+/// Usage byte of a declaration element. Other values may occur as well, so
+/// the byte is kept as read instead of being folded into an "unknown" value.
+/// SpriteAnchor is the twelve byte element in front of the position on the
+/// 151 sprite sheets of the game (the *_PARTICLE slots of the trees): the Tree
+/// vertex shader declares it as position1 and places every vertex at
+/// world(anchor) + RotationMatrix * position, so the anchor is the point a
+/// sprite quad expands around and the position its corner offset.
 enum class AttributeUsage : u8
 {
     Position = 1,
@@ -34,7 +38,8 @@ enum class AttributeUsage : u8
     Color = 6,
     Tangent = 9,
     BoneWeights = 10,
-    BoneIndices = 11
+    BoneIndices = 11,
+    SpriteAnchor = 13
 };
 
 /// One element of the vertex declaration, the four bytes as stored plus the
@@ -195,6 +200,14 @@ struct Mesh
     /// Element 13.25: one box per palette entry on a skinned mesh, in the
     /// space of the vertices; fewer than the palette on 382 meshes.
     std::vector<Obb> boneBoxes;
+    /// The anchor of every vertex when the declaration carries one
+    /// (AttributeUsage::SpriteAnchor), empty otherwise. Four vertices share an
+    /// anchor and their positions are the corner offsets of one sprite quad
+    /// around it; the box of element 14 bounds the anchors.
+    std::vector<Vec3> spriteAnchors;
+
+    /// The mesh is a sheet of sprite quads rather than a surface.
+    [[nodiscard]] bool isSpriteSheet() const { return !spriteAnchors.empty(); }
 };
 
 /// 144 byte bone record. The matrix is the local rest transform: its upper

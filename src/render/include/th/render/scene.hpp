@@ -86,6 +86,11 @@ struct DrawItem
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
     bool hasBounds = false;
+    /// The mesh is a sheet of sprite quads (geometry::Mesh::isSpriteSheet):
+    /// the anchor attribute is placed by the transform and the position is a
+    /// corner offset laid out in the plane of the camera, so every quad faces
+    /// the viewer the way the leaves of a tree do in the game.
+    bool spriteSheet = false;
     u32 pickId = 0; // 0 = not pickable
     bool visible = true;
     bool selected = false;

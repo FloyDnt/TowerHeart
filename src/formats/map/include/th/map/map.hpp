@@ -31,8 +31,8 @@ inline constexpr u32 kMapId = 34;
 inline constexpr u32 kSpawnGroups = 100;
 inline constexpr u32 kCameras = 102;
 inline constexpr u32 kCutscenes = 103;
-/// Item 120 holds the bodies of the cutscenes (dialogue, actor tracks); its
-/// records are read as far as their names and left there.
+/// Item 120 holds the bodies of the cutscenes: the timeline of camera cuts,
+/// dialogue lines, animations, scripts and fades, see CutsceneBody.
 inline constexpr u32 kCutsceneBodies = 120;
 } // namespace mapItem
 
@@ -199,15 +199,38 @@ struct SpawnPoint
     Vec3 position;
 };
 
+/// A script of the map (item 25) hooked to a numbered slot of a cutscene, a
+/// cutscene body or a spawn unit. A slot list is `list { slot -> list { 10 ->
+/// list { 1 -> records (156,0,0,4) { 10 -> script id } } } }`; the id is the
+/// one the script record carries in its field 10, and every hook of every map
+/// of the game resolves.
+struct ScriptHook
+{
+    u32 slot = 0;     // field id of the slot inside the slot list, 30 upwards
+    u32 scriptId = 0; // field 10 of a script record of item 25
+};
+
+/// One unit of a spawn group, record (98,0,70,0) of field 21.
+struct SpawnUnit
+{
+    std::string name; // field 20, "Halfling Sword"
+    /// Field 22: the global id of the character template the unit is a copy
+    /// of; 0xFFFFFFFF when the record leaves it out (three units of the game).
+    u32 templateId = 0xFFFFFFFFu;
+    /// Fields 26 and 27: slots of script hooks, the scripts run when the unit
+    /// spawns or dies.
+    std::vector<ScriptHook> hooks;
+};
+
 /// A spawn group of main list item 100: a named list of units plus the points
 /// the map spawns them at.
 struct SpawnGroup
 {
     u32 id = 0;       // field 10, an id of its own, not an entity id
     std::string name; // field 12, "HALFLING_THROWER", "A_SPWN_BACKUP"
-    /// Field 21: the units of the group, one name per record ("Halfling
-    /// Sword"). A group repeats a unit once per copy it spawns.
-    std::vector<std::string> units;
+    /// Field 21: the units of the group, one record per unit. A group repeats
+    /// a unit once per copy it spawns.
+    std::vector<SpawnUnit> units;
     std::vector<SpawnPoint> points;
 };
 
@@ -234,8 +257,8 @@ struct CutsceneShot
 };
 
 /// A cutscene or a camera rail of main list item 103. Both are lists of
-/// camera references; the bodies of the scenes (dialogue, actor tracks) live
-/// in item 120 and are not read.
+/// camera references; the bodies of the scenes (the timeline of camera cuts,
+/// dialogue, animations and scripts) live in item 120, see CutsceneBody.
 struct Cutscene
 {
     u32 id = 0;
@@ -243,6 +266,12 @@ struct Cutscene
     bool rail = false;   // record class 59 rather than 49
     f32 duration = 0.0f; // rails only: field 50
     std::vector<CutsceneShot> shots;
+    /// Field 21, a block {10 -> camera id}, on nine of the 146 cutscenes of
+    /// the game; on five of them it is the camera the last step ends on. Zero
+    /// when the record carries a byte instead.
+    u32 cameraId = 0;
+    /// Field 31: two slots (30 and 31) of script hooks.
+    std::vector<ScriptHook> hooks;
 };
 
 struct ResourceRef
@@ -254,12 +283,111 @@ struct ResourceRef
 
 struct ScriptEntry
 {
+    /// Field 10 of the script record: the id the hooks of the cutscenes and
+    /// spawn units name it by. Zero on a script that is not a record of item
+    /// 25 (the chunk of a cutscene event carries none).
+    u32 id = 0;
     std::string name;
     /// The Lua source the editor kept beside the byte code: field 21 stores it
     /// as a line count and one length prefixed line each, joined here with
     /// newlines. Empty when the record carries none.
     std::string source;
     Bytes bytecode; // Lua 5.0 byte code
+};
+
+/// Record classes of the events on the timeline of a cutscene body, the first
+/// flag byte of an event record (the other three are 6, 70, 0).
+namespace cutsceneEvent {
+inline constexpr u8 kAnimation = 92;    // an actor plays an animation record
+inline constexpr u8 kFace = 93;         // a face expression, a FaceFX clip named by a text key
+inline constexpr u8 kShake = 94;        // camera shake
+inline constexpr u8 kFadeIn = 95;       // fade from a colour
+inline constexpr u8 kCamera = 96;       // cut or move to a camera of item 102
+inline constexpr u8 kScript = 97;       // a Lua chunk of its own, source and byte code
+inline constexpr u8 kDialogue = 99;     // a spoken line, a key of the string tables
+inline constexpr u8 kSound = 100;       // a sound record plays
+inline constexpr u8 kFadeOut = 104;     // fade to a colour
+inline constexpr u8 kEnd = 106;         // the end point: its time is the length of the scene
+inline constexpr u8 kSpawnMinion = 110; // minions spawn at a named entity
+inline constexpr u8 kCenter = 113;      // the scene centres on a named entity
+inline constexpr u8 kVideo = 116;       // a video file plays
+} // namespace cutsceneEvent
+
+/// One event on the timeline of a cutscene body. Every event carries the
+/// common head (class, time, name, order); the rest is filled by the class
+/// and left empty by the others.
+struct CutsceneEvent
+{
+    u8 recordClass = 0;   // first flag byte, one of cutsceneEvent::k*
+    bool hasTime = false; // field 20 is present; the first event of a scene usually carries none
+    f32 time = 0.0f;      // field 20: seconds from the start of the scene
+    std::string name;     // field 21: the label the editor shows, "Cam_1", "Script - Preview"
+    /// Field 22: twice the place of the event among its siblings in the order
+    /// the editor listed them; 0xFFFFFF on the end point. -1 when absent.
+    i32 order = -1;
+    /// Camera event: field 30 {10 -> id} of a camera of item 102; zero on the
+    /// 33 camera events of the game that name none.
+    u32 cameraId = 0;
+    /// Who the event happens to, by the script name of an entity: the actor
+    /// of an animation (field 33) or a face (32), the speaker of a line (43),
+    /// the entity a sound plays at (32), the entity minions spawn at (36).
+    std::string actor;
+    /// What the event plays or names: the animation record (field 30/20/21),
+    /// the text key of a face clip (30/31) or a line (40/20), the sound
+    /// record (30/21), the spawn point (30), the centre entity (50), the video
+    /// file (31).
+    std::string subject;
+    /// Chunk of the record `subject` names: an animation (30/20/20) or a
+    /// sound (30/20). Empty for the other classes.
+    std::string chunk;
+    /// Fades: field 31, seconds. Shakes: field 50/27, seconds. Zero elsewhere.
+    f32 duration = 0.0f;
+    /// Fades: field 30, the colour faded from or to, 0xFFFFFF or 0xFFFFFFFF
+    /// for white, zero when the record leaves it out.
+    u32 color = 0;
+    /// Script event: the chunk of field 30, the same {21 source, 22 size, 23
+    /// byte code} block the scripts of item 25 store. The name is the event's.
+    ScriptEntry script;
+};
+
+/// One track of a cutscene body: a record (84,6,70,0) of the body's field 20
+/// with its own events, ending on an end point. Most bodies hold one track;
+/// the ones that hold more title them "EVENT0", "EVENT1", and one body of the
+/// tower holds 91.
+struct CutsceneTrack
+{
+    /// Fields 20 and 21: a title ("EVENT0", "START") and a sentence of
+    /// description; most tracks carry neither.
+    std::string title;
+    std::string description;
+    /// Field 31: eighteen slots 30..47 of script hooks, the same shape as the
+    /// hooks of the body; filled on a few tracks of the game.
+    std::vector<ScriptHook> hooks;
+    /// Field 34, in file order, which is the order of the editor and of field
+    /// 22 of the events.
+    std::vector<CutsceneEvent> events;
+};
+
+/// A cutscene body of main list item 120: record (83,6,70,0) wrapping the
+/// tracks of the scene. 248 bodies on 29 maps of the game, 386 tracks and
+/// 5 919 events between them.
+struct CutsceneBody
+{
+    u32 id = 0;       // field 10, an id space of its own
+    std::string name; // field 12, "CS1_START", "FATTY"
+    /// Field 40: eighteen slots 30..47 of script hooks, of which the game
+    /// fills only 30 to 33 (skip or button A, stop, end).
+    std::vector<ScriptHook> hooks;
+    /// Field 47, a block {10 -> id} of a camera of item 102 on 47 bodies of
+    /// the game (46 resolve); zero when the record carries a byte instead.
+    u32 cameraId = 0;
+    /// Field 48: the script name of the entity the scene is centred on, on 33
+    /// bodies of the game ("SPAWNING_CENTER", "THRONE").
+    std::string centerEntity;
+    /// Field 20: the tracks, in file order. Two bodies of the game wrap none.
+    std::vector<CutsceneTrack> tracks;
+
+    [[nodiscard]] size_t eventCount() const;
 };
 
 struct Map
@@ -287,10 +415,13 @@ struct Map
     std::vector<SpawnGroup> spawnGroups;
     std::vector<MapCamera> cameras;
     std::vector<Cutscene> cutscenes;
+    std::vector<CutsceneBody> cutsceneBodies;
     std::vector<ScriptEntry> scripts;
     std::vector<std::string> warnings;
 
     [[nodiscard]] size_t entityCount() const;
+    /// The script of item 25 with that id, or null.
+    [[nodiscard]] const ScriptEntry* scriptById(u32 id) const;
     [[nodiscard]] u32 environmentPackId() const { return environmentId >> 22; }
 };
 

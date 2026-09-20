@@ -18,6 +18,14 @@ namespace {
 
 constexpr const char* kLog = "render";
 
+/// Right, up and back of a camera in world space: the rows of the rotation
+/// part of its view matrix, which is the transpose of the camera basis.
+glm::mat3 cameraAxesOf(const glm::mat4& view)
+{
+    return glm::mat3(glm::vec3(view[0][0], view[1][0], view[2][0]), glm::vec3(view[0][1], view[1][1], view[2][1]),
+                     glm::vec3(view[0][2], view[1][2], view[2][2]));
+}
+
 struct LineVertex
 {
     glm::vec3 position;
@@ -312,6 +320,7 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
     m_eye = camera.position(); // the fog of the main pass fades by eye distance
+    m_cameraAxes = cameraAxesOf(camera.view());
 
 #ifndef NDEBUG
     // exact GPU time per pass, at the price of a wait for the whole frame at
@@ -400,6 +409,11 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         pass == Pass::Pick ? m_pickShader : (pass == Pass::Outline ? m_outlineShader : m_meshShader);
     shader.use();
     shader.set("uViewProj", viewProj);
+    // the sprite sheets lay their quads along the camera, in every pass alike,
+    // so that a leaf is picked and outlined where it is drawn
+    shader.set("uCameraRight", m_cameraAxes[0]);
+    shader.set("uCameraUp", m_cameraAxes[1]);
+    shader.set("uCameraBack", m_cameraAxes[2]);
     if (pass == Pass::Pick) {
         // the cut out items sample their colour map here too, for their alpha,
         // or the mask that carries it
@@ -512,6 +526,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
             shader.set("uModel", model);
             shader.set("uInfluences", skinned ? static_cast<int>(item.mesh->influences()) : 0);
             shader.set("uInstanced", instances > 0 ? 1 : 0);
+            shader.set("uSprite", item.spriteSheet ? 1 : 0);
             if (skinned) {
                 glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
                                 palette.data());
@@ -701,6 +716,7 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
 
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 viewProj = camera.projection(aspect) * camera.view();
+    m_cameraAxes = cameraAxesOf(camera.view());
     // the same vertex stage as the shaded pass, fed the same bone palette: a
     // posed item is picked in its pose, not in its rest shape
     drawItems(scene, viewProj, Pass::Pick, glm::vec2(0.0f));

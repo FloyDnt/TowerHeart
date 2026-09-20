@@ -296,6 +296,36 @@ void parseGroups(ByteSpan d, const Entry& entry, Map& map)
     }
 }
 
+/// The record a script hook is: one field, 10, the id of a script of item 25.
+constexpr std::array<u8, 4> kScriptHookFlag = {156, 0, 0, 4};
+
+/// A slot list of script hooks: `list { slot -> list { 10 -> list { 1 ->
+/// records (156,0,0,4) } } }`. An empty slot is the four bytes of a wrapped
+/// empty list and adds nothing.
+void parseScriptHooks(ByteSpan d, const Entry& entry, std::vector<ScriptHook>& out)
+{
+    std::optional<List> slots = container::parseList(d, entry);
+    if (!slots) {
+        return;
+    }
+    for (const Entry& slot : slots->entries) {
+        std::optional<List> inner = container::parseList(d, slot);
+        if (!inner) {
+            continue;
+        }
+        for (const Entry* ten : inner->findAll(10)) {
+            forEachWrappedRecord(d, *ten, [&](const Record& record, const Entry&) {
+                if (record.flag != kScriptHookFlag) {
+                    return;
+                }
+                if (const Entry* id = record.list.find(10); id && id->size() >= 4) {
+                    out.push_back(ScriptHook{slot.id, container::readU32(d, *id)});
+                }
+            });
+        }
+    }
+}
+
 void parseSpawnGroups(ByteSpan d, const Entry& entry, Map& map)
 {
     forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
@@ -306,7 +336,17 @@ void parseSpawnGroups(ByteSpan d, const Entry& entry, Map& map)
         group.name = stringField(d, record.list, 12);
         if (const Entry* units = record.list.find(21)) {
             forEachWrappedRecord(d, *units, [&](const Record& unit, const Entry&) {
-                group.units.push_back(stringField(d, unit.list, 20));
+                SpawnUnit out;
+                out.name = stringField(d, unit.list, 20);
+                if (const Entry* e = unit.list.find(22); e && e->size() >= 4) {
+                    out.templateId = container::readU32(d, *e);
+                }
+                for (const u32 id : {26u, 27u}) {
+                    if (const Entry* e = unit.list.find(id)) {
+                        parseScriptHooks(d, *e, out.hooks);
+                    }
+                }
+                group.units.push_back(std::move(out));
             });
         }
         map.spawnGroups.push_back(std::move(group));
@@ -345,6 +385,13 @@ void parseCutscenes(ByteSpan d, const Entry& entry, Map& map)
         if (const Entry* e = record.list.find(50); scene.rail && e && e->size() >= 4) {
             scene.duration = readF32At(d, *e);
         }
+        // field 21 is a byte on most cutscenes and a camera reference on a few
+        if (const Entry* e = record.list.find(21); e && e->size() > 1) {
+            scene.cameraId = refField(d, *e);
+        }
+        if (const Entry* e = record.list.find(31)) {
+            parseScriptHooks(d, *e, scene.hooks);
+        }
         if (const Entry* steps = record.list.find(20)) {
             forEachWrappedRecord(d, *steps, [&](const Record& step, const Entry&) {
                 CutsceneShot shot;
@@ -361,6 +408,166 @@ void parseCutscenes(ByteSpan d, const Entry& entry, Map& map)
             });
         }
         map.cutscenes.push_back(std::move(scene));
+    });
+}
+
+/// A {21 source, 22 size, 23 byte code} chunk block, the shape of field 30 of
+/// a script record of item 25 and of a script event of a cutscene body.
+void readChunkBlock(ByteSpan d, const List& fields, ScriptEntry& script)
+{
+    script.source = scriptSource(d, fields, 21);
+    if (const Entry* code = fields.find(23)) {
+        script.bytecode.assign(d.begin() + static_cast<std::ptrdiff_t>(code->offset()),
+                               d.begin() + static_cast<std::ptrdiff_t>(std::min<u64>(code->data.end, d.size())));
+    }
+}
+
+/// The {20 chunk, 21 name} pair a record reference is stored as.
+void readRecordPair(ByteSpan d, const Entry& entry, std::string& chunk, std::string& name)
+{
+    if (std::optional<List> pair = container::parseList(d, entry)) {
+        chunk = stringField(d, *pair, 20);
+        name = stringField(d, *pair, 21);
+    }
+}
+
+CutsceneEvent parseCutsceneEvent(ByteSpan d, const Record& record)
+{
+    CutsceneEvent ev;
+    ev.recordClass = record.flag[0];
+    const List& f = record.list;
+    if (const Entry* e = f.find(20); e && e->size() >= 4) {
+        ev.time = readF32At(d, *e);
+        ev.hasTime = true;
+    }
+    ev.name = stringField(d, f, 21);
+    if (const Entry* e = f.find(22); e && e->size() >= 4) {
+        ev.order = container::readI32(d, *e);
+    }
+    const Entry* payload = f.find(30);
+    switch (ev.recordClass) {
+    case cutsceneEvent::kAnimation:
+        // 30 -> {20 -> {20 chunk, 21 name} of the animation record, ...}
+        if (payload) {
+            if (std::optional<List> list = container::parseList(d, *payload)) {
+                if (const Entry* ref = list->find(20)) {
+                    readRecordPair(d, *ref, ev.chunk, ev.subject);
+                }
+            }
+        }
+        ev.actor = stringField(d, f, 33);
+        break;
+    case cutsceneEvent::kFace:
+        // 30 -> {30 -> {19 global id, 20 name} of the face, 31 text key}
+        if (payload) {
+            if (std::optional<List> list = container::parseList(d, *payload)) {
+                ev.subject = stringField(d, *list, 31);
+            }
+        }
+        ev.actor = stringField(d, f, 32);
+        break;
+    case cutsceneEvent::kShake:
+        if (const Entry* e = f.find(50)) {
+            if (std::optional<List> list = container::parseList(d, *e)) {
+                if (const Entry* seconds = list->find(27); seconds && seconds->size() >= 4) {
+                    ev.duration = readF32At(d, *seconds);
+                }
+            }
+        }
+        break;
+    case cutsceneEvent::kFadeIn:
+    case cutsceneEvent::kFadeOut:
+        if (payload && payload->size() >= 4) {
+            ev.color = container::readU32(d, *payload);
+        }
+        if (const Entry* e = f.find(31); e && e->size() >= 4) {
+            ev.duration = readF32At(d, *e);
+        }
+        break;
+    case cutsceneEvent::kCamera:
+        if (payload && payload->size() > 1) {
+            ev.cameraId = refField(d, *payload);
+        }
+        break;
+    case cutsceneEvent::kScript:
+        ev.script.name = ev.name;
+        if (payload && payload->size() > 1) {
+            if (std::optional<List> fields = container::parseList(d, *payload)) {
+                readChunkBlock(d, *fields, ev.script);
+            }
+        }
+        break;
+    case cutsceneEvent::kDialogue:
+        if (const Entry* e = f.find(40)) {
+            if (std::optional<List> list = container::parseList(d, *e)) {
+                ev.subject = stringField(d, *list, 20);
+            }
+        }
+        ev.actor = stringField(d, f, 43);
+        break;
+    case cutsceneEvent::kSound:
+        if (payload && payload->size() > 1) {
+            readRecordPair(d, *payload, ev.chunk, ev.subject);
+        }
+        ev.actor = stringField(d, f, 32);
+        break;
+    case cutsceneEvent::kSpawnMinion:
+        ev.subject = stringField(d, f, 30);
+        ev.actor = stringField(d, f, 36);
+        break;
+    case cutsceneEvent::kCenter: ev.subject = stringField(d, f, 50); break;
+    case cutsceneEvent::kVideo: ev.subject = stringField(d, f, 31); break;
+    default: break;
+    }
+    return ev;
+}
+
+void parseCutsceneBodies(ByteSpan d, const Entry& entry, Map& map)
+{
+    constexpr std::array<u8, 4> kBodyFlag = {83, 6, 70, 0};
+    constexpr std::array<u8, 4> kTimelineFlag = {84, 6, 70, 0};
+    forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
+        if (record.flag != kBodyFlag) {
+            return;
+        }
+        CutsceneBody body;
+        if (const Entry* e = record.list.find(10); e && e->size() >= 4) {
+            body.id = container::readU32(d, *e);
+        }
+        body.name = stringField(d, record.list, 12);
+        if (const Entry* e = record.list.find(40)) {
+            parseScriptHooks(d, *e, body.hooks);
+        }
+        // field 47 is a byte on most bodies and a camera reference on a few
+        if (const Entry* e = record.list.find(47); e && e->size() > 1) {
+            body.cameraId = refField(d, *e);
+        }
+        body.centerEntity = stringField(d, record.list, 48);
+        if (const Entry* inner = record.list.find(20)) {
+            forEachWrappedRecord(d, *inner, [&](const Record& record84, const Entry&) {
+                if (record84.flag != kTimelineFlag) {
+                    return;
+                }
+                CutsceneTrack track;
+                track.title = stringField(d, record84.list, 20);
+                track.description = stringField(d, record84.list, 21);
+                if (const Entry* e = record84.list.find(31)) {
+                    parseScriptHooks(d, *e, track.hooks);
+                }
+                // 34 -> {30 -> {1 -> event records}}
+                if (const Entry* events = record84.list.find(34)) {
+                    if (std::optional<List> thirty = container::parseList(d, *events)) {
+                        for (const Entry& e : thirty->entries) {
+                            forEachWrappedRecord(d, e, [&](const Record& event, const Entry&) {
+                                track.events.push_back(parseCutsceneEvent(d, event));
+                            });
+                        }
+                    }
+                }
+                body.tracks.push_back(std::move(track));
+            });
+        }
+        map.cutsceneBodies.push_back(std::move(body));
     });
 }
 
@@ -434,12 +641,11 @@ void parseScripts(ByteSpan d, const Entry& entry, Map& map)
             return;
         }
         ScriptEntry script;
-        script.name = stringField(d, *fields, 20);
-        script.source = scriptSource(d, *fields, 21);
-        if (const Entry* code = fields->find(23)) {
-            script.bytecode.assign(d.begin() + static_cast<std::ptrdiff_t>(code->offset()),
-                                   d.begin() + static_cast<std::ptrdiff_t>(std::min<u64>(code->data.end, d.size())));
+        if (const Entry* id = record.list.find(10); id && id->size() >= 4) {
+            script.id = container::readU32(d, *id);
         }
+        script.name = stringField(d, *fields, 20);
+        readChunkBlock(d, *fields, script);
         map.scripts.push_back(std::move(script));
     });
 }
@@ -616,6 +822,28 @@ size_t Map::entityCount() const
     return n;
 }
 
+size_t CutsceneBody::eventCount() const
+{
+    size_t n = 0;
+    for (const CutsceneTrack& track : tracks) {
+        n += track.events.size();
+    }
+    return n;
+}
+
+const ScriptEntry* Map::scriptById(u32 id) const
+{
+    if (id == 0) {
+        return nullptr;
+    }
+    for (const ScriptEntry& script : scripts) {
+        if (script.id == id) {
+            return &script;
+        }
+    }
+    return nullptr;
+}
+
 Result<u64> mainListOffset(ByteSpan d)
 {
     if (d.size() < 64 || std::memcmp(d.data(), "OMP ", 4) != 0) {
@@ -695,6 +923,7 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
             case mapItem::kSpawnGroups: parseSpawnGroups(d, e, map); break;
             case mapItem::kCameras: parseCameras(d, e, map); break;
             case mapItem::kCutscenes: parseCutscenes(d, e, map); break;
+            case mapItem::kCutsceneBodies: parseCutsceneBodies(d, e, map); break;
             case mapItem::kMapId:
                 if (e.size() >= 5) {
                     map.mapId = container::readLengthString(d, e);

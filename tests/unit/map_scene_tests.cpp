@@ -17,6 +17,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -634,6 +637,40 @@ TEST_CASE("the terrain texture set of an environment pack parses", "[map][game]"
     CHECK(set->entries[23].tile == 7);
     CHECK(set->entries[36].name == "noname");
 
+    // the cover of the grass row: two grasses and a blue flower, small meshes
+    // of the halfling terrain namespace, faded between 12 and 24 units
+    REQUIRE(set->entries[16].cover.size() == 3);
+    const map::TerrainCoverItem& grass = set->entries[16].cover[0];
+    CHECK(grass.mesh.chunk == "[TERRAINTEXTURES_HALFLING_MAIN]MESH\\3");
+    CHECK(grass.mesh.name == "grass_big_Soilcover");
+    CHECK(grass.label == "grass_big");
+    CHECK(grass.weight == Approx(1.0f));
+    CHECK(grass.fadeStart == Approx(12.0f));
+    CHECK(grass.fadeEnd == Approx(24.0f));
+    CHECK(grass.sizeMin == Approx(1.0f));
+    CHECK(grass.sizeMax == Approx(1.2f));
+    CHECK(grass.colorVariation == 13889022u);
+    const map::TerrainCoverItem& flower = set->entries[16].cover[2];
+    CHECK(flower.label == "blueflower");
+    CHECK(flower.weight == Approx(0.3f));
+    CHECK(flower.colorVariation == 0xFFFFFFFFu);
+    CHECK(set->entries[16].coverPerSquareMeter == 7);
+    CHECK(set->entries[16].coverProbability == 60);
+    CHECK(set->entries[22].coverPerSquareMeter == 4);
+    CHECK(set->entries[22].coverProbability == 50);
+    CHECK(set->entries[0].cover.empty());
+    // the Work Camp set stores no footstep types; the Halfling set does
+    CHECK(set->entries[0].footstepType == 0);
+    const Result<container::Pack> halfling = container::Pack::open(root / "Resources" / "Env Halfling.prp");
+    REQUIRE(halfling);
+    const Result<map::TerrainTextureSet> halflingSet = map::parseTerrainTextureSet(*halfling);
+    REQUIRE(halflingSet);
+    CHECK(halflingSet->entries[0].footstepType == 1); // Grass
+    CHECK(halflingSet->entries[6].footstepType == 7); // Forest A
+    CHECK(halflingSet->entries[16].name == "Grass_boterbloem");
+    CHECK(halflingSet->entries[16].coverPerSquareMeter == 13);
+    CHECK(halflingSet->entries[16].coverProbability == 70);
+
     // no record of this pack is named Cliff3, so the reference stays a name
     CHECK(map::resolveTextureChunk(*pack, set->sideColour[2]).empty());
 
@@ -942,4 +979,105 @@ TEST_CASE("the inferred pond of the Mellow Hills draws over its bed", "[render][
     CHECK(changed > 4000);
     CHECK(changed < kSize * kSize / 2);
     CHECK(blueGain > 8.0);
+}
+
+TEST_CASE("the ground cover of every texture set and the cells that ask for it", "[map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+
+    // every set record of every pack: the pieces of cover and their numbers
+    size_t sets = 0;
+    size_t coverRows = 0;
+    size_t items = 0;
+    size_t fadesKept = 0; // fade start 12 and fade end 24
+    size_t sizesOrdered = 0;
+    size_t meshesFound = 0;
+    std::set<std::string> meshChunks;
+    std::map<u32, map::TerrainTextureSet> setsById;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::ResourcePack) {
+            continue;
+        }
+        Result<std::shared_ptr<const container::Pack>> pack = installation->packs.open(f.path);
+        REQUIRE(pack);
+        Result<map::TerrainTextureSet> set = map::parseTerrainTextureSet(**pack);
+        if (!set) {
+            continue; // a pack without a terrain texture set
+        }
+        ++sets;
+        const u32 packId = (*pack)->header().packId;
+        for (const map::TerrainPaletteEntry& row : set->entries) {
+            CHECK(row.hasCover == !row.cover.empty());
+            coverRows += row.cover.empty() ? 0 : 1;
+            for (const map::TerrainCoverItem& item : row.cover) {
+                ++items;
+                CHECK_FALSE(item.mesh.chunk.empty());
+                CHECK_FALSE(item.label.empty());
+                fadesKept += item.fadeStart == 12.0f && item.fadeEnd == 24.0f ? 1 : 0;
+                sizesOrdered += item.sizeMin <= item.sizeMax ? 1 : 0;
+                meshChunks.insert(item.mesh.chunk);
+                meshesFound += installation->chunks->file(item.mesh.chunk) != nullptr ? 1 : 0;
+            }
+        }
+        setsById.emplace(packId, std::move(*set));
+    }
+    CHECK(sets == 27);
+    CHECK(coverRows == 145);
+    CHECK(items == 406);
+    CHECK(fadesKept == 406);
+    CHECK(sizesOrdered == 406);
+    // the meshes live in the terrain namespace of an environment pack of the
+    // same family, which is not always the pack of the set: the set of the
+    // gold mine names [TERRAINTEXTURES]MESH pieces its own pack does not hold
+    CHECK(meshChunks.size() == 55);
+    // the rest name a namespace no pack of the installation carries, the way
+    // the dangling references of the models do
+    CHECK(meshesFound == 312);
+
+    // the cells: coverVariant 1 asks for the cover of row 16 + palette index
+    // of the set of the map, coverVariant 2 for the block after it, which no
+    // set of the game fills
+    size_t variantOne = 0;
+    size_t variantOneCovered = 0;
+    size_t variantTwo = 0;
+    size_t variantTwoCovered = 0;
+    size_t odd = 0;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::Map) {
+            continue;
+        }
+        const Result<map::Map> m = map::loadMap(f.path);
+        REQUIRE(m);
+        const auto set = setsById.find(m->textureSetId >> 22);
+        REQUIRE(set != setsById.end());
+        const std::vector<map::TerrainPaletteEntry>& rows = set->second.entries;
+        for (const map::TerrainCell& cell : m->terrain.cells) {
+            if (cell.coverVariant == 0) {
+                continue;
+            }
+            const size_t row = static_cast<size_t>(16) * cell.coverVariant + cell.paletteIndex;
+            const bool covered = row < rows.size() && !rows[row].cover.empty();
+            if (cell.coverVariant == 1) {
+                ++variantOne;
+                variantOneCovered += covered ? 1 : 0;
+            } else if (cell.coverVariant == 2) {
+                ++variantTwo;
+                variantTwoCovered += covered ? 1 : 0;
+            } else {
+                ++odd;
+            }
+        }
+    }
+    CHECK(variantOne == 332957);
+    // eight cells fewer than the census by set id: two pack ids of the
+    // installation collide and the lookup by pack id picks the other copy
+    CHECK(variantOneCovered == 314378);
+    CHECK(variantTwo == 2008);
+    CHECK(variantTwoCovered == 0);
+    CHECK(odd == 2); // two cells of the Homey Halls carry a nibble of 8
 }

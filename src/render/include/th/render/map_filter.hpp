@@ -35,6 +35,11 @@ struct MapFilter
     /// pointing the way the camera looks.
     bool cameras = true;
 
+    /// Show the links layer: a line from a spawner to the entity it belongs
+    /// to and from a waypoint marker to the next point of its path, wherever
+    /// both ends stand somewhere.
+    bool links = true;
+
     /// One switch per group of the map, in the order of map.groups. An empty
     /// vector lets every group through, which is what a filter says before it
     /// has been told how many groups the map has.
@@ -61,6 +66,7 @@ struct MapFilterCounts
     size_t batches = 0;     // draw items of every kind that hold something
     size_t spawnPoints = 0; // spawn point markers that are drawn
     size_t cameras = 0;     // camera markers that are drawn
+    size_t links = 0;       // link lines that are drawn
     size_t entities = 0;    // entities of the file, whatever the filter says
     /// Entities the map cannot show at all: they carry no position, or the
     /// record their template names would not read.

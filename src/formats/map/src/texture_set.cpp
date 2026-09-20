@@ -29,9 +29,26 @@ constexpr u32 kMinimap = 62;
 namespace rowField {
 constexpr u32 kName = 20;
 constexpr u32 kCoverA = 21; // two copies of the cover definition list
+constexpr u32 kPerSquareMeter = 22;
+constexpr u32 kProbability = 23;
 constexpr u32 kCoverB = 24;
 constexpr u32 kTile = 25;
+constexpr u32 kFootstep = 26;
 } // namespace rowField
+
+/// Fields of a cover piece (121,0,0,4).
+namespace coverField {
+constexpr u32 kMesh = 30;
+constexpr u32 kLabel = 31;
+constexpr u32 kWeight = 32;
+constexpr u32 kFadeStart = 33;
+constexpr u32 kColorVariation = 35;
+constexpr u32 kFadeEnd = 36;
+constexpr u32 kSizeMin = 37;
+constexpr u32 kSizeMax = 38;
+} // namespace coverField
+
+constexpr std::array<u8, 4> kCoverFlag = {121, 0, 0, 4};
 
 /// A wrapped empty list is the four bytes 01 01 00 00; anything longer holds
 /// records.
@@ -66,6 +83,44 @@ TextureRef refOf(ByteSpan d, const List& fields, u32 id)
     return ref;
 }
 
+f32 floatOf(ByteSpan d, const List& list, u32 id)
+{
+    const Entry* e = list.find(id);
+    return e && e->size() >= 4 ? container::readF32(d, *e) : 0.0f;
+}
+
+/// Field 21 of a cover row: `list { [1] -> list of (121,0,0,4) records }`.
+void parseCover(ByteSpan d, const Entry& entry, std::vector<TerrainCoverItem>& out)
+{
+    std::optional<List> outer = container::parseList(d, entry);
+    if (!outer || outer->empty()) {
+        return;
+    }
+    std::optional<List> records = container::parseList(d, outer->entries.front());
+    if (!records) {
+        return;
+    }
+    for (const Entry& e : records->entries) {
+        std::optional<Record> record = container::parseRecord(d, e);
+        if (!record || record->flag != kCoverFlag) {
+            continue;
+        }
+        const List& f = record->list;
+        TerrainCoverItem item;
+        item.mesh = refOf(d, f, coverField::kMesh);
+        item.label = stringOf(d, f, coverField::kLabel);
+        item.weight = floatOf(d, f, coverField::kWeight);
+        item.fadeStart = floatOf(d, f, coverField::kFadeStart);
+        if (const Entry* colour = f.find(coverField::kColorVariation); colour && colour->size() >= 4) {
+            item.colorVariation = container::readU32(d, *colour);
+        }
+        item.fadeEnd = floatOf(d, f, coverField::kFadeEnd);
+        item.sizeMin = floatOf(d, f, coverField::kSizeMin);
+        item.sizeMax = floatOf(d, f, coverField::kSizeMax);
+        out.push_back(std::move(item));
+    }
+}
+
 void parsePalette(ByteSpan d, const Entry& entry, TerrainTextureSet& set)
 {
     // list { [1] -> list of rows }
@@ -92,6 +147,18 @@ void parsePalette(ByteSpan d, const Entry& entry, TerrainTextureSet& set)
             if (const Entry* cover = row->list.find(id); cover && cover->size() > kWrappedEmptySize) {
                 out.hasCover = true;
             }
+        }
+        if (const Entry* cover = row->list.find(rowField::kCoverA); cover && cover->size() > kWrappedEmptySize) {
+            parseCover(d, *cover, out.cover);
+        }
+        if (const Entry* field = row->list.find(rowField::kPerSquareMeter); field && field->size() >= 1) {
+            out.coverPerSquareMeter = d[static_cast<size_t>(field->offset())];
+        }
+        if (const Entry* field = row->list.find(rowField::kProbability); field && field->size() >= 1) {
+            out.coverProbability = d[static_cast<size_t>(field->offset())];
+        }
+        if (const Entry* field = row->list.find(rowField::kFootstep); field && field->size() >= 4) {
+            out.footstepType = container::readI32(d, *field);
         }
         set.entries.push_back(std::move(out));
     }

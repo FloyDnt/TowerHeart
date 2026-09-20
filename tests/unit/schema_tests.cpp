@@ -66,13 +66,15 @@ bool isIdentifier(std::string_view name)
 
 /// The maps the [game] cases walk. Between them they carry every layer a map
 /// can hold: SlaveCamp the plain one, HalflingMain the states and the water,
-/// Tower the cutscenes, their bodies and the camera rails.
+/// Tower the cutscenes, their bodies and the camera rails, the spawn pit the
+/// one event class of the cutscene bodies (a video) the other three lack.
 std::vector<std::filesystem::path> sampleMaps()
 {
     const std::filesystem::path root = gameRoot();
     std::vector<std::filesystem::path> maps;
-    for (const char* name : {"Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp",
-                             "Maps/domain_01/Main Domain/HalflingMain.omp", "Maps/Tower/Tower.omp"}) {
+    for (const char* name :
+         {"Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp", "Maps/domain_01/Main Domain/HalflingMain.omp",
+          "Maps/Tower/Tower.omp", "Maps/Tower/Tower_Spawnpit.omp"}) {
         std::filesystem::path path = root / name;
         if (std::filesystem::exists(path)) {
             maps.push_back(std::move(path));

@@ -8,6 +8,7 @@
 #include <th/map/map.hpp>
 #include <th/map/template_index.hpp>
 #include <th/map/texture_set.hpp>
+#include <th/render/map_links.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_objects.hpp>
 #include <th/render/scene.hpp>
@@ -158,6 +159,9 @@ struct MapScene
     /// The entities that draw a marker rather than a model. Empty until
     /// buildMapMarkers() has seen the objects above.
     MapMarkers markers;
+    /// The links between the entities of the file, read by buildMapScene();
+    /// the viewport draws them as lines beside the batches.
+    MapLinks links;
     /// The entity behind every pick id of the map, filled by numberMapPicks().
     /// A pick id is the place here plus one, because zero is what the pick
     /// pass answers where it hit nothing.

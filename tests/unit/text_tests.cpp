@@ -8,6 +8,7 @@
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
+#include <th/map/map.hpp>
 #include <th/script/lua50.hpp>
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
@@ -647,4 +648,57 @@ TEST_CASE("every dialogue file is named by a key the module resolves", "[text][g
     CHECK(folders == 39);
     CHECK(recorded.size() == 1964);
     CHECK(spoken == recorded);
+}
+
+TEST_CASE("the lines and faces of the cutscene bodies name keys the tables answer", "[text][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const text::LocalizationIndex& tables = index();
+    size_t lines = 0;
+    size_t linesResolved = 0;
+    size_t linesRecorded = 0;
+    std::set<std::string> deadTags;
+    size_t faces = 0;
+    size_t facesResolved = 0;
+    for (const std::filesystem::path& path : filesUnder(root, {"omp"})) {
+        const Result<map::Map> m = map::loadMap(path);
+        REQUIRE(m);
+        for (const map::CutsceneBody& body : m->cutsceneBodies) {
+            for (const map::CutsceneTrack& track : body.tracks) {
+                for (const map::CutsceneEvent& ev : track.events) {
+                    if (ev.recordClass == map::cutsceneEvent::kDialogue && !ev.subject.empty()) {
+                        ++lines;
+                        if (tables.find(ev.subject) != nullptr) {
+                            ++linesResolved;
+                            // the voice of a line is the file named by its key
+                            const std::string tag = ev.subject.substr(0, ev.subject.find('@'));
+                            linesRecorded +=
+                                std::filesystem::exists(root / "Language" / "ENGLISH" / tag / (ev.subject + ".mp3"))
+                                    ? 1
+                                    : 0;
+                        } else {
+                            deadTags.insert(ev.subject.substr(0, ev.subject.find('@')));
+                        }
+                    }
+                    if (ev.recordClass == map::cutsceneEvent::kFace && !ev.subject.empty()) {
+                        ++faces;
+                        facesResolved += tables.find(ev.subject) != nullptr ? 1 : 0;
+                    }
+                }
+            }
+        }
+    }
+    // 455 spoken lines; the four that do not resolve name two dictionaries no
+    // table of the installation carries, the same two the placed speech lines
+    // of the maps point at
+    CHECK(lines == 455);
+    CHECK(linesResolved == 451);
+    CHECK(linesRecorded == 451);
+    CHECK(deadTags == std::set<std::string>{"D0_TUT_MM", "ELF_TEMP"});
+    // a face clip is named by the key of the line it mouths
+    CHECK(faces == 226);
+    CHECK(facesResolved == 193);
 }
