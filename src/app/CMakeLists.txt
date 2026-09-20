@@ -122,6 +122,8 @@ th_add_executable(th_app
         panels/jobs_panel.cpp
         panels/map_panel.hpp
         panels/map_panel.cpp
+        panels/cutscene_panel.hpp
+        panels/cutscene_panel.cpp
         panels/timeline_panel.hpp
         panels/timeline_panel.cpp
         panels/dialogue_browser.hpp

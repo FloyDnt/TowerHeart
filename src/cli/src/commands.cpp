@@ -10,6 +10,7 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/effect/effect.hpp>
+#include <th/export/cutscene_view.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/export_preset.hpp>
 #include <th/export/map_report.hpp>
@@ -321,6 +322,10 @@ int runHelp(const Args&)
     line("                     [--depth N] [--children N]");
     line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
     line("           [--root <gameRoot>] [--csv <out>]    --root resolves template names, --csv writes entities");
+    line("  thcli cutscene <file.omp> [<body>]           cutscene bodies of a map, or the timeline of one:");
+    line("               [--root <gameRoot>] [--lang L]    every event with its camera, its line as text, the");
+    line("               [--source] [--json]               record it plays and the Lua it runs; --source prints");
+    line("                                                 a script event whole, --root is found above the map");
     line("  thcli catalog <game root> [--unknown]        asset catalog of the whole installation");
     line("                            [--kind name] [--search text] [--cache dir] [--json]");
     line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
@@ -2172,6 +2177,331 @@ int runQuests(const Args& args)
         printJson(out);
     } else {
         line("{} quests, strings in {}", quests->size(), text::languageName(language));
+    }
+    return 0;
+}
+
+namespace {
+
+/// The installation a map file sits in: the first folder above it that holds
+/// Resources/ and Maps/. Empty when there is none, and the lines of the
+/// timeline then stay keys.
+std::filesystem::path installationOf(const std::filesystem::path& mapFile)
+{
+    for (std::filesystem::path dir = mapFile.parent_path(); !dir.empty(); dir = dir.parent_path()) {
+        if (ContentRoot(dir).valid()) {
+            return dir;
+        }
+        if (!dir.has_relative_path()) {
+            break;
+        }
+    }
+    return {};
+}
+
+/// Seconds right aligned in a column of its own.
+std::string timeColumn(const map::CutsceneEvent& event, size_t width)
+{
+    std::string text = exporter::cutsceneEventTime(event);
+    if (text.size() < width) {
+        text.insert(text.begin(), static_cast<std::string::difference_type>(width - text.size()), ' ');
+    }
+    return text;
+}
+
+/// "slot 30 CS_Skip (id 501)", or the id alone when the map carries no such
+/// script.
+std::string hookText(const map::Map& m, const map::ScriptHook& hook)
+{
+    const map::ScriptEntry* script = m.scriptById(hook.scriptId);
+    return "slot " + std::to_string(hook.slot) + " " +
+           (script ? script->name + " (id " + std::to_string(hook.scriptId) + ")"
+                   : std::to_string(hook.scriptId) + " - no script of the map carries that id");
+}
+
+json::Value cutsceneEventJson(const exporter::CutsceneEventView& view)
+{
+    const map::CutsceneEvent& event = *view.event;
+    json::Value item = json::Value::object();
+    item.set("class", static_cast<unsigned>(event.recordClass));
+    item.set("kind", view.kind);
+    if (event.hasTime) {
+        item.set("time", static_cast<double>(event.time));
+    }
+    item.set("label", event.name);
+    item.set("detail", view.detail);
+    if (view.camera) {
+        json::Value camera = json::Value::object();
+        camera.set("id", view.camera->id);
+        camera.set("name", view.camera->name);
+        camera.set("position", vec3(view.camera->position));
+        camera.set("forward", vec3(view.camera->forward));
+        camera.set("up", vec3(view.camera->up));
+        item.set("camera", std::move(camera));
+    } else if (event.cameraId != 0) {
+        item.set("cameraId", event.cameraId);
+    }
+    if (!view.actor.empty()) {
+        item.set("actor", view.actor);
+    }
+    if (!view.textKey.empty()) {
+        item.set("textKey", view.textKey);
+    }
+    if (!view.text.empty()) {
+        item.set("text", view.text);
+    }
+    if (!view.voice.empty()) {
+        item.set("voice", view.voice);
+    }
+    if (!event.subject.empty()) {
+        item.set("subject", event.subject);
+    }
+    if (!event.chunk.empty()) {
+        item.set("chunk", event.chunk);
+    }
+    if (event.duration != 0.0f) {
+        item.set("duration", static_cast<double>(event.duration));
+    }
+    if (event.count != 0) {
+        item.set("count", event.count);
+    }
+    if (event.recordClass == map::cutsceneEvent::kScript) {
+        item.set("source", event.script.source);
+        item.set("bytecodeBytes", event.script.bytecode.size());
+    }
+    if (!view.unresolved.empty()) {
+        item.set("unresolved", view.unresolved);
+    }
+    return item;
+}
+
+/// The tables of the installation, read once and only when a timeline needs
+/// them: a body without a line or a face has nothing to look up.
+bool bodyNeedsText(const map::CutsceneBody& body)
+{
+    for (const map::CutsceneTrack& track : body.tracks) {
+        for (const map::CutsceneEvent& event : track.events) {
+            if (event.recordClass == map::cutsceneEvent::kDialogue || event.recordClass == map::cutsceneEvent::kFace) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+int runCutscene(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli cutscene <file.omp> [<body>] [--root <game root>] [--lang <language>]"
+                    " [--source] [--json]");
+    }
+    bool badLanguage = false;
+    const std::optional<text::Language> wanted = languageOption(args, badLanguage);
+    if (badLanguage) {
+        return fail("unknown language: " + args.get("lang") + " (ENGLISH, FRENCH, GERMAN, SPANISH, ITALIAN)");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    Result<map::Map> loaded = map::loadMap(path);
+    if (!loaded) {
+        return fail(loaded.error().message);
+    }
+    const map::Map& m = *loaded;
+    const bool asJson = args.has("json");
+
+    exporter::CutsceneContext context;
+    context.map = &m;
+    context.gameRoot = args.has("root") ? file::fromUtf8(args.get("root")) : installationOf(path);
+    if (args.has("root") && !ContentRoot(context.gameRoot).valid()) {
+        return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));
+    }
+
+    const std::string wantedBody = args.positional.size() > 1 ? args.positional[1] : std::string();
+    if (wantedBody.empty()) {
+        // the table of bodies: what the map holds, before picking one apart
+        json::Value bodies = json::Value::array();
+        size_t tracks = 0;
+        size_t events = 0;
+        if (!asJson) {
+            line("map        : {}  ({})", m.displayName.empty() ? file::toUtf8(path.stem()) : m.displayName, m.mapId);
+            line("  {} {} {} {} {} {}", pad("name", 24), pad("tracks", 7), pad("events", 7), pad("length", 10),
+                 pad("hooks", 6), "centre");
+        }
+        for (const map::CutsceneBody& body : m.cutsceneBodies) {
+            const exporter::CutsceneBodyView view = exporter::viewCutsceneBody(context, body);
+            tracks += view.tracks;
+            events += view.events;
+            if (asJson) {
+                json::Value item = json::Value::object();
+                item.set("id", body.id);
+                item.set("name", body.name);
+                item.set("tracks", view.tracks);
+                item.set("events", view.events);
+                item.set("length", static_cast<double>(view.length));
+                item.set("hooks", view.hooks);
+                item.set("centre", view.centre);
+                if (view.camera) {
+                    item.set("camera", view.camera->name);
+                }
+                if (!view.unresolved.empty()) {
+                    item.set("unresolved", view.unresolved);
+                }
+                bodies.push(std::move(item));
+                continue;
+            }
+            line("  {} {} {} {} {} {}", pad(body.name, 24), pad(std::to_string(view.tracks), 7),
+                 pad(std::to_string(view.events), 7),
+                 pad(str::format("{} s", exporter::cutsceneSeconds(view.length)), 10),
+                 pad(std::to_string(view.hooks), 6), view.centre.empty() ? "-" : view.centre);
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("displayName", m.displayName);
+            out.set("mapId", m.mapId);
+            out.set("cameras", m.cameras.size());
+            out.set("bodies", std::move(bodies));
+            printJson(out);
+            return 0;
+        }
+        line("cutscenes  : {} bodies, {} tracks, {} events; {} cameras of item 102", m.cutsceneBodies.size(), tracks,
+             events, m.cameras.size());
+        return 0;
+    }
+
+    const map::CutsceneBody* body = exporter::findCutsceneBody(m, wantedBody);
+    if (!body) {
+        return fail("no cutscene body of this map is named " + wantedBody);
+    }
+
+    // the string tables are three gigabytes of packs away, so they are read
+    // only for a body that names a line or a face
+    std::unique_ptr<text::LocalizationIndex> strings;
+    std::string textNote;
+    if (bodyNeedsText(*body)) {
+        if (context.gameRoot.empty()) {
+            textNote = "no installation found above the map, the keys stay as they are (--root <game root>)";
+        } else {
+            Result<text::LocalizationIndex> index = text::LocalizationIndex::build(context.gameRoot, wanted);
+            if (!index) {
+                textNote = index.error().message;
+            } else {
+                strings = std::make_unique<text::LocalizationIndex>(std::move(*index));
+                context.strings = strings.get();
+                context.language = strings->language();
+            }
+        }
+    }
+
+    const exporter::CutsceneBodyView head = exporter::viewCutsceneBody(context, *body);
+    if (asJson) {
+        json::Value tracks = json::Value::array();
+        for (const map::CutsceneTrack& track : body->tracks) {
+            json::Value item = json::Value::object();
+            item.set("title", track.title);
+            item.set("description", track.description);
+            item.set("length", static_cast<double>(exporter::cutsceneTrackLength(track)));
+            json::Value hooks = json::Value::array();
+            for (const map::ScriptHook& hook : track.hooks) {
+                hooks.push(hookText(m, hook));
+            }
+            item.set("hooks", std::move(hooks));
+            json::Value events = json::Value::array();
+            for (const map::CutsceneEvent& event : track.events) {
+                events.push(cutsceneEventJson(exporter::viewCutsceneEvent(context, event)));
+            }
+            item.set("events", std::move(events));
+            tracks.push(std::move(item));
+        }
+        json::Value hooks = json::Value::array();
+        for (const map::ScriptHook& hook : body->hooks) {
+            hooks.push(hookText(m, hook));
+        }
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("mapId", m.mapId);
+        out.set("body", body->name);
+        out.set("id", body->id);
+        out.set("length", static_cast<double>(head.length));
+        out.set("events", head.events);
+        out.set("centre", head.centre);
+        if (head.camera) {
+            out.set("camera", head.camera->name);
+        }
+        if (!head.unresolved.empty()) {
+            out.set("unresolved", head.unresolved);
+        }
+        out.set("language", strings ? std::string(text::languageName(context.language)) : std::string());
+        if (!textNote.empty()) {
+            out.set("textNote", textNote);
+        }
+        out.set("hooks", std::move(hooks));
+        out.set("tracks", std::move(tracks));
+        printJson(out);
+        return 0;
+    }
+
+    line("map        : {}  ({})", m.displayName.empty() ? file::toUtf8(path.stem()) : m.displayName, m.mapId);
+    line("body       : {} (id {})  {}, {} events, {} s", body->name, body->id,
+         head.tracks == 1 ? std::string("1 track") : std::to_string(head.tracks) + " tracks", head.events,
+         exporter::cutsceneSeconds(head.length));
+    if (!body->hooks.empty()) {
+        std::string hooks;
+        for (const map::ScriptHook& hook : body->hooks) {
+            hooks += (hooks.empty() ? "" : ", ") + hookText(m, hook);
+        }
+        line("hooks      : {}", hooks);
+    }
+    if (head.camera) {
+        line("camera     : {}", head.camera->name);
+    } else if (!head.unresolved.empty()) {
+        line("camera     : {}", head.unresolved);
+    }
+    if (!head.centre.empty()) {
+        line("centre     : {}", head.centre);
+    }
+    if (strings) {
+        line("text       : {}", text::languageName(context.language));
+    } else if (!textNote.empty()) {
+        line("text       : {}", textNote);
+    }
+
+    for (size_t i = 0; i < body->tracks.size(); ++i) {
+        const map::CutsceneTrack& track = body->tracks[i];
+        line("");
+        std::string title = track.title.empty() ? std::string() : " " + track.title;
+        if (!track.description.empty()) {
+            title += " - " + track.description;
+        }
+        line("track {}{}: {} events, {} s", i + 1, title, track.events.size(),
+             exporter::cutsceneSeconds(exporter::cutsceneTrackLength(track)));
+        for (const map::ScriptHook& hook : track.hooks) {
+            line("    hook {}", hookText(m, hook));
+        }
+        line("  {}  {} {} {}", "    time", pad("class", 10), pad("label", 22), "what");
+        for (const map::CutsceneEvent& event : track.events) {
+            const exporter::CutsceneEventView view = exporter::viewCutsceneEvent(context, event);
+            const bool whole =
+                args.has("source") && event.recordClass == map::cutsceneEvent::kScript && !event.script.source.empty();
+            const std::vector<std::string> source = str::split(event.script.source, '\n');
+            // --source prints the chunk whole under the row, so the row says
+            // how long it is instead of repeating its first line
+            const std::string what =
+                whole ? std::to_string(source.size()) + (source.size() == 1 ? " line of Lua" : " lines of Lua")
+                      : view.detail;
+            line("  {}  {} {} {}", timeColumn(event, 8), pad(view.kind, 10), pad(event.name, 22), what);
+            if (!view.textKey.empty()) {
+                std::string second = "key " + view.textKey;
+                second += view.voice.empty() ? ", no voice file" : ", voice " + view.voice;
+                line("  {}  {} {} {}", pad("", 8), pad("", 10), pad("", 22), second);
+            }
+            if (whole) {
+                for (const std::string& sourceLine : source) {
+                    line("  {}  {} {} {}", pad("", 8), pad("", 10), pad("", 22), sourceLine);
+                }
+            }
+        }
     }
     return 0;
 }

@@ -40,6 +40,12 @@ struct MapFilter
     /// both ends stand somewhere.
     bool links = true;
 
+    /// One camera of item 102 whose marker is left out: the one the viewport
+    /// is standing in, whose own octahedron sits around the eye and would
+    /// fill the frame. Its place in map.cameras, the number MapMarker::layer
+    /// carries; -1 draws every camera the switch above lets through.
+    int hiddenCamera = -1;
+
     /// One switch per group of the map, in the order of map.groups. An empty
     /// vector lets every group through, which is what a filter says before it
     /// has been told how many groups the map has.

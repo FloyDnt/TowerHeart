@@ -9,6 +9,7 @@
 #include "panels/asset_browser.hpp"
 #include "panels/console_panel.hpp"
 #include "panels/content_tree.hpp"
+#include "panels/cutscene_panel.hpp"
 #include "panels/dialogue_browser.hpp"
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
@@ -31,6 +32,7 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
+#include <th/export/cutscene_view.hpp>
 #include <th/lab/request.hpp>
 #include <th/map/map.hpp>
 
@@ -492,7 +494,12 @@ void MainWindow::showDocument(const QString& name)
     const qsizetype colon = name.indexOf(QLatin1Char(':'));
     const QString wanted = (colon < 0 ? name : name.left(colon)).trimmed().toLower();
     const QString search = colon < 0 ? QString() : name.mid(colon + 1);
-    if (wanted == QLatin1String("localization")) {
+    if (wanted == QLatin1String("cutscene")) {
+        // the map part names the file --open is opening anyway, so it is
+        // checked rather than acted on; the pick waits for that map
+        m_pendingCutscene = search;
+        applyPendingCutscene();
+    } else if (wanted == QLatin1String("localization")) {
         m_centre->setCurrentWidget(m_localization);
         m_localization->open();
         m_localization->setSearch(search);
@@ -569,6 +576,7 @@ void MainWindow::applyPendingMapShow()
         m_pendingMapSelect.clear();
         selectMapEntityNamed(name);
     }
+    applyPendingCutscene();
     if (!m_pendingScript.isEmpty()) {
         // the selector stands first; the rest is applied when the chunk arrives
         const std::optional<AssetRef>& map = m_context.mapRef();
@@ -618,6 +626,69 @@ void MainWindow::applyPendingScript()
             log::warning("app", "unknown script setting: {}", part.toStdString());
         }
     }
+}
+
+void MainWindow::applyPendingCutscene()
+{
+    if (m_pendingCutscene.isEmpty()) {
+        return;
+    }
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (!file) {
+        return; // the map is still opening; the next call picks this up
+    }
+    const QString settings = m_pendingCutscene;
+    m_pendingCutscene.clear();
+    const QString mapPart = settings.section(QLatin1Char('|'), 0, 0).trimmed();
+    const std::optional<AssetRef>& ref = m_context.mapRef();
+    const QString stem = ref ? QString::fromStdString(file::toUtf8(ref->file.stem())) : QString();
+    if (!mapPart.isEmpty() && mapPart.compare(stem, Qt::CaseInsensitive) != 0 &&
+        mapPart.compare(QString::fromStdString(file->displayName), Qt::CaseInsensitive) != 0 &&
+        mapPart.compare(QString::fromStdString(file->mapId), Qt::CaseInsensitive) != 0) {
+        log::warning("app", "the open map is {}, not {}", stem.toStdString(), mapPart.toStdString());
+        return;
+    }
+    const QString rest = settings.section(QLatin1Char('|'), 1);
+    if (rest.trimmed().isEmpty()) {
+        log::warning("app", "no cutscene body named in: {}", settings.toStdString());
+        return;
+    }
+    m_docks.at(static_cast<size_t>(Dock::Cutscenes))->show();
+    m_docks.at(static_cast<size_t>(Dock::Cutscenes))->raise();
+    m_cutscenes->applySelection(rest);
+}
+
+void MainWindow::showCutsceneSelection()
+{
+    m_viewport->showCutsceneCameras(m_context.cutsceneBodyCameras());
+    const map::CutsceneEvent* event = m_context.cutsceneEvent();
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (event == nullptr || !file) {
+        return;
+    }
+    if (event->cameraId != 0) {
+        const map::MapCamera* camera = exporter::findMapCamera(*file, event->cameraId);
+        if (camera != nullptr && camera->hasTransform) {
+            m_centre->setCurrentWidget(m_viewport);
+            m_viewport->standInCamera(camera->id, camera->position, camera->forward);
+            statusBar()->showMessage(QStringLiteral("Standing in %1").arg(QString::fromStdString(camera->name)), 5000);
+        } else {
+            statusBar()->showMessage(QStringLiteral("This event names a camera the map does not carry"), 5000);
+        }
+    }
+    if (event->actor.empty()) {
+        return;
+    }
+    // the actor is the script name of an entity; most of them stand on the
+    // map, the cloned ones do not, and saying so beats a silent no-op
+    const QString actor = QString::fromStdString(event->actor);
+    const std::shared_ptr<const MapScriptIndex>& index = m_context.mapScripts();
+    const std::vector<u32>* ids = index ? index->entities(event->actor) : nullptr;
+    if (ids == nullptr || ids->empty()) {
+        statusBar()->showMessage(QStringLiteral("%1 stands nowhere on this map").arg(actor), 5000);
+        return;
+    }
+    m_context.selectMapEntityById(ids->front());
 }
 
 void MainWindow::applyPendingXml()
@@ -1012,6 +1083,7 @@ void MainWindow::buildDocks()
     m_map = new MapPanel(m_context);
     m_timeline = new TimelinePanel(m_context);
     m_dialogue = new DialogueBrowser(m_context);
+    m_cutscenes = new CutscenePanel(m_context);
 
     QDockWidget* content = makeDock(Dock::Content, m_contentTree);
     QDockWidget* assets = makeDock(Dock::Assets, m_assetBrowser);
@@ -1021,7 +1093,8 @@ void MainWindow::buildDocks()
     QDockWidget* jobs = makeDock(Dock::Jobs, m_jobs);
     QDockWidget* timeline = makeDock(Dock::Timeline, m_timeline);
     QDockWidget* mapDock = makeDock(Dock::Map, m_map);
-    m_docks = {content, assets, dialogue, console, inspector, jobs, timeline, mapDock};
+    QDockWidget* cutscenes = makeDock(Dock::Cutscenes, m_cutscenes);
+    m_docks = {content, assets, dialogue, console, inspector, jobs, timeline, mapDock, cutscenes};
 
     // splits before tabify: QMainWindow::splitDockWidget moves its second dock
     // to the new area through addChildWidget, which pulls that dock out of
@@ -1065,6 +1138,7 @@ void MainWindow::buildDocks()
     connect(m_contentTree, &ContentTree::openInLabRequested, this, &MainWindow::openInLab);
     connect(m_assetBrowser, &AssetBrowser::openInLabRequested, this, &MainWindow::openInLab);
     connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
+    connect(&m_context, &AppContext::cutsceneSelected, this, &MainWindow::showCutsceneSelection);
 }
 
 void MainWindow::buildStatusBar()

@@ -345,6 +345,10 @@ struct CutsceneEvent
     /// Fades: field 30, the colour faded from or to, 0xFFFFFF or 0xFFFFFFFF
     /// for white, zero when the record leaves it out.
     u32 color = 0;
+    /// Spawn minion: field 33, one byte between 1 and 128 on 109 events of the
+    /// game, read as how many minions appear - a guess off its range, nothing
+    /// in the file says so. Zero when the record leaves it out.
+    u32 count = 0;
     /// Script event: the chunk of field 30, the same {21 source, 22 size, 23
     /// byte code} block the scripts of item 25 store. The name is the event's.
     ScriptEntry script;

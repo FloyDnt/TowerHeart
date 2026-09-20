@@ -514,6 +514,9 @@ CutsceneEvent parseCutsceneEvent(ByteSpan d, const Record& record)
     case cutsceneEvent::kSpawnMinion:
         ev.subject = stringField(d, f, 30);
         ev.actor = stringField(d, f, 36);
+        if (const Entry* e = f.find(33); e && e->size() >= 1) {
+            ev.count = d[static_cast<size_t>(e->offset())];
+        }
         break;
     case cutsceneEvent::kCenter: ev.subject = stringField(d, f, 50); break;
     case cutsceneEvent::kVideo: ev.subject = stringField(d, f, 31); break;

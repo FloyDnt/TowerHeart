@@ -167,4 +167,13 @@ struct MapMarkers
 /// drawn.
 [[nodiscard]] Status uploadMapMarkers(MapMarkers& built, Scene& scene);
 
+/// Frames around the cameras `cameraIds` names, each with a needle along the
+/// way that camera looks: what the viewport draws over the camera markers
+/// while a cutscene body is picked. Ids the map carries no camera for and
+/// cameras without vectors are left out, and the batch comes back without
+/// depth test so a frame inside a hut still reads. An empty batch draws
+/// nothing, which is what no body picked looks like.
+[[nodiscard]] LineBatch cutsceneCameraLines(const map::Map& map, const std::vector<u32>& cameraIds,
+                                            const glm::vec4& color);
+
 } // namespace th::render

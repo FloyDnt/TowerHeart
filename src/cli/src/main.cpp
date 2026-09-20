@@ -96,6 +96,9 @@ int main(int argc, char** argv)
     if (args.command == "map") {
         return runMap(args);
     }
+    if (args.command == "cutscene") {
+        return runCutscene(args);
+    }
     if (args.command == "catalog") {
         return runCatalog(args);
     }

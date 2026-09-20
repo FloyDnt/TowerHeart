@@ -77,7 +77,9 @@ int main(int argc, char** argv)
     // ends on the document of --open), --document localization|quests opens a
     // document of the text of the
     // game the way its View menu entry does and searches it for the text
-    // behind a colon, --sound "play,loop=off,volume=40,seek=1.5" moves the
+    // behind a colon, --document "cutscene:<map>|<body>|<event>" raises the
+    // Cutscenes panel of the open map and picks that scene (and, behind a
+    // second bar, one event of it by label or as "#N"), --sound "play,loop=off,volume=40,seek=1.5" moves the
     // transport of the sound document and --video "play,seek=20,volume=40,
     // step=2" that of the video document, --layout-preset
     // "default|models|map|text" applies a Window > Layout preset over the

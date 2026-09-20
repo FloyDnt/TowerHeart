@@ -375,4 +375,33 @@ Status uploadMapMarkers(MapMarkers& built, Scene& scene)
     return Status::success();
 }
 
+LineBatch cutsceneCameraLines(const map::Map& map, const std::vector<u32>& cameraIds, const glm::vec4& color)
+{
+    LineBatch batch;
+    batch.depthTest = false;
+    for (const u32 id : cameraIds) {
+        for (const map::MapCamera& camera : map.cameras) {
+            if (camera.id != id || !camera.hasTransform) {
+                continue;
+            }
+            const glm::vec3 position(camera.position.x, camera.position.y, camera.position.z);
+            // a frame a little wider than the marker, so the marker stays
+            // readable inside it
+            const float half = kMarkerRadius * 1.5f;
+            const LineBatch box = makeBox(position - glm::vec3(half), position + glm::vec3(half), color);
+            batch.points.insert(batch.points.end(), box.points.begin(), box.points.end());
+            batch.colors.insert(batch.colors.end(), box.colors.begin(), box.colors.end());
+            const glm::vec3 forward(camera.forward.x, camera.forward.y, camera.forward.z);
+            if (glm::length(forward) > 1e-4f) {
+                batch.points.push_back(position);
+                batch.points.push_back(position + glm::normalize(forward) * (kMarkerRadius * kCameraNeedle));
+                batch.colors.push_back(color);
+                batch.colors.push_back(color);
+            }
+            break;
+        }
+    }
+    return batch;
+}
+
 } // namespace th::render

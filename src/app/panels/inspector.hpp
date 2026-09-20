@@ -14,11 +14,11 @@ namespace th::app {
 class AppContext;
 
 /// Right side "Inspector": properties of the selected asset, the entity picked
-/// on the open map, the list of the parts of the open model with a visibility
-/// switch on every one, and the material of whatever is selected - a material
-/// asset, or the part that is highlighted. A slot of that material opens its
-/// picture on a click, and so does the template row of an entity that draws a
-/// model.
+/// on the open map, the event picked in the Cutscenes panel, the list of the
+/// parts of the open model with a visibility switch on every one, and the
+/// material of whatever is selected - a material asset, or the part that is
+/// highlighted. A slot of that material opens its picture on a click, and so
+/// does the template row of an entity that draws a model.
 class Inspector : public QWidget
 {
     Q_OBJECT
@@ -34,6 +34,9 @@ private:
     void showEntity();
     /// The scripts of the open map that name the selected entity.
     void showEntityScripts();
+    /// What the event picked in the Cutscenes panel points at: the line as
+    /// text with its actor and voice file, the camera, the record, the Lua.
+    void showCutsceneEvent();
     void showParts();
     void highlightPart(int index);
     void showMaterial();
@@ -47,6 +50,8 @@ private:
     QTreeWidget* m_entity = nullptr;
     QLabel* m_scriptsTitle = nullptr;
     QListWidget* m_scripts = nullptr;
+    QLabel* m_cutsceneTitle = nullptr;
+    QTreeWidget* m_cutscene = nullptr;
     QLabel* m_partsTitle = nullptr;
     QTreeWidget* m_parts = nullptr;
     QLabel* m_materialTitle = nullptr;

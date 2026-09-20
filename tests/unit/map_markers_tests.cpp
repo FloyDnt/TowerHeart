@@ -388,6 +388,54 @@ TEST_CASE("the spawn points and the cameras of a map become layer batches", "[re
     CHECK(built.batches[2].markers[0].entityId == 0); // a camera is no entity
 }
 
+TEST_CASE("the cameras of a cutscene body are framed and the one stood in is left out", "[render][map]")
+{
+    map::Map file;
+    file.groups.resize(1);
+    file.groups[0].name = "BASE";
+    for (u32 i = 0; i < 3; ++i) {
+        map::MapCamera camera;
+        camera.id = 20 + i;
+        camera.name = "C_CAM_" + std::to_string(i);
+        camera.position = Vec3{static_cast<f32>(10 * i), 5.0f, 0.0f};
+        camera.forward = Vec3{0.0f, 0.0f, 1.0f};
+        camera.up = Vec3{0.0f, 1.0f, 0.0f};
+        camera.hasTransform = true;
+        file.cameras.push_back(camera);
+    }
+    map::MapCamera placeless;
+    placeless.id = 99;
+    file.cameras.push_back(placeless); // no vectors: nothing to frame
+
+    // twelve edges of a box plus the needle along the way it looks
+    const render::LineBatch one = render::cutsceneCameraLines(file, {21}, glm::vec4(1.0f));
+    CHECK(one.points.size() == 24 + 2);
+    CHECK_FALSE(one.depthTest);
+    CHECK(one.points.back().x == Approx(10.0f));
+    CHECK(one.points.back().z == Approx(render::kMarkerRadius * render::kCameraNeedle));
+
+    // an id the map does not carry, and a camera standing nowhere, are left
+    // out rather than framed at the origin
+    CHECK(render::cutsceneCameraLines(file, {12345}, glm::vec4(1.0f)).points.empty());
+    CHECK(render::cutsceneCameraLines(file, {99}, glm::vec4(1.0f)).points.empty());
+    CHECK(render::cutsceneCameraLines(file, {20, 21, 22}, glm::vec4(1.0f)).points.size() == 3 * 26);
+
+    // the marker of the camera the viewport stands in is filtered out by its
+    // place in the cameras of the file, which is what MapMarker::layer holds
+    render::MapMarkers built = render::buildMapMarkers(file, render::MapObjects());
+    REQUIRE(built.batches.size() == 1);
+    CHECK(built.batches[0].kind == render::MarkerKind::CutsceneCamera);
+    CHECK(built.batches[0].markers.size() == 3);
+    render::MapFilter filter;
+    CHECK(filter.hiddenCamera == -1);
+    size_t shown = 0;
+    filter.hiddenCamera = 1;
+    for (const render::MapMarker& marker : built.batches[0].markers) {
+        shown += marker.layer == static_cast<u32>(filter.hiddenCamera) ? 0 : 1;
+    }
+    CHECK(shown == 2);
+}
+
 TEST_CASE("a camera marker points the way its camera looks", "[render][map]")
 {
     const glm::mat4 straight =

@@ -18,7 +18,7 @@ using namespace th::app;
 TEST_CASE("every dock of the window carries a unique name", "[app][layout]")
 {
     const std::span<const DockPanel> panels = dockPanels();
-    REQUIRE(panels.size() == 8);
+    REQUIRE(panels.size() == 9);
 
     std::set<std::string> names;
     for (const DockPanel& panel : panels) {
@@ -28,12 +28,13 @@ TEST_CASE("every dock of the window carries a unique name", "[app][layout]")
         CHECK_FALSE(std::string(panel.objectName).empty());
         CHECK(names.insert(panel.objectName).second);
     }
-    CHECK(names == std::set<std::string>{"dockAssets", "dockConsole", "dockContent", "dockDialogue", "dockInspector",
-                                         "dockJobs", "dockMap", "dockTimeline"});
+    CHECK(names == std::set<std::string>{"dockAssets", "dockConsole", "dockContent", "dockCutscenes", "dockDialogue",
+                                         "dockInspector", "dockJobs", "dockMap", "dockTimeline"});
 
     // the enum and the table name the same panels
     CHECK(std::string(dockPanel(Dock::Content).objectName) == "dockContent");
     CHECK(std::string(dockPanel(Dock::Map).objectName) == "dockMap");
+    CHECK(std::string(dockPanel(Dock::Cutscenes).objectName) == "dockCutscenes");
     CHECK(dockPanel(Dock::Content).side == DockSide::Left);
     CHECK(dockPanel(Dock::Assets).side == DockSide::Bottom);
     CHECK(dockPanel(Dock::Inspector).side == DockSide::Right);
@@ -180,6 +181,10 @@ TEST_CASE("Models and Map show opposite panels of the model/map pair", "[app][la
     const std::span<const DockVisibility> map = presetDocks(LayoutPreset::Map);
     CHECK(map[static_cast<size_t>(Dock::Map)] == DockVisibility::Raised);
     CHECK(map[static_cast<size_t>(Dock::Timeline)] == DockVisibility::Hidden);
+    // the cutscenes of the open map are a tab beside its filters, not instead
+    // of them
+    CHECK(map[static_cast<size_t>(Dock::Cutscenes)] == DockVisibility::Visible);
+    CHECK(models[static_cast<size_t>(Dock::Cutscenes)] == DockVisibility::Hidden);
 
     const std::span<const DockVisibility> text = presetDocks(LayoutPreset::Text);
     CHECK(text[static_cast<size_t>(Dock::Dialogue)] == DockVisibility::Raised);

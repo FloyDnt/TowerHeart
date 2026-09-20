@@ -136,7 +136,9 @@ void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
 
 void ViewportWidget::setMapFilter(const render::MapFilter& filter)
 {
+    const int hidden = m_mapFilter.hiddenCamera;
     m_mapFilter = filter;
+    m_mapFilter.hiddenCamera = hidden;
     if (!m_map || !m_renderer.ready()) {
         return;
     }
@@ -326,12 +328,14 @@ void ViewportWidget::rebuildOverlays()
     m_skeletonLine = -1;
     m_selectionLine = -1;
     m_linksLine = -1;
+    m_cutsceneLine = -1;
     // the landscape is the floor of a map, and a reference grid the size of a
     // model would sit inside it saying nothing
     m_scene.showGrid = !m_map && m_gridWanted;
     if (!m_model) {
         m_scene.gridSize = render::kGridCellsPerSide * render::gridStep(0.0f);
         refreshLinks();
+        refreshCutsceneCameras();
         refreshSelection();
         return;
     }
@@ -434,6 +438,78 @@ void ViewportWidget::refreshSelection()
     }
     // an empty batch draws nothing, which is what no selection looks like
     m_scene.lines[static_cast<size_t>(m_selectionLine)] = std::move(batch);
+}
+
+void ViewportWidget::standInCamera(u32 cameraId, const Vec3& position, const Vec3& forward)
+{
+    setCameraMode(render::Camera::Mode::Fly);
+    m_camera.setPosition(glm::vec3(position.x, position.y, position.z));
+    const glm::vec3 direction(forward.x, forward.y, forward.z);
+    if (glm::length(direction) > 1e-4f) {
+        m_camera.setLookDirection(direction);
+    }
+    hideCameraMarker(cameraId);
+    m_cullDirty = true;
+    update();
+}
+
+void ViewportWidget::showCutsceneCameras(const std::vector<u32>& cameraIds)
+{
+    m_cutsceneCameras = cameraIds;
+    // a pick that is not a camera event puts the marker of the camera the
+    // viewport stood in back; standInCamera() hides the new one right after
+    hideCameraMarker(0);
+    refreshCutsceneCameras();
+    update();
+}
+
+void ViewportWidget::hideCameraMarker(u32 cameraId)
+{
+    if (m_standingCamera == cameraId) {
+        return;
+    }
+    m_standingCamera = cameraId;
+    // the filter knows a marker by its place in the cameras of the file, the
+    // number MapMarker::layer carries
+    m_mapFilter.hiddenCamera = -1;
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (file && cameraId != 0) {
+        for (size_t i = 0; i < file->cameras.size(); ++i) {
+            if (file->cameras[i].id == cameraId) {
+                m_mapFilter.hiddenCamera = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    refreshCutsceneCameras();
+    if (!m_map || !m_renderer.ready()) {
+        return;
+    }
+    makeCurrent();
+    applyMapFilter();
+    doneCurrent();
+}
+
+void ViewportWidget::refreshCutsceneCameras()
+{
+    if (!m_map) {
+        return;
+    }
+    if (m_cutsceneLine < 0) {
+        m_cutsceneLine = static_cast<int>(m_scene.lines.size());
+        m_scene.lines.emplace_back();
+    }
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    // the frame of the camera the viewport stands in would sit around the eye
+    std::vector<u32> shown;
+    shown.reserve(m_cutsceneCameras.size());
+    for (const u32 id : m_cutsceneCameras) {
+        if (id != m_standingCamera) {
+            shown.push_back(id);
+        }
+    }
+    m_scene.lines[static_cast<size_t>(m_cutsceneLine)] =
+        file ? render::cutsceneCameraLines(*file, shown, kSelectionColor) : render::LineBatch{};
 }
 
 void ViewportWidget::refreshLinks()

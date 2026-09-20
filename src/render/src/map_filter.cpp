@@ -208,6 +208,12 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
             if (family && marker.fromHelper && filter.editorHelpers) {
                 continue;
             }
+            // the camera the viewport stands in draws no marker: the eye is
+            // inside it
+            if (batch.kind == MarkerKind::CutsceneCamera && filter.hiddenCamera >= 0 &&
+                marker.layer == static_cast<u32>(filter.hiddenCamera)) {
+                continue;
+            }
             keep(batch.transforms[i], batch.pickBase, i);
         }
         switch (batch.kind) {

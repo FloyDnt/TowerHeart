@@ -19,10 +19,11 @@ constexpr std::array<DockPanel, kDockCount> kPanels = {{
     {"Jobs", "dockJobs", DockSide::Left},
     {"Timeline", "dockTimeline", DockSide::Right},
     {"Map", "dockMap", DockSide::Right},
+    {"Cutscenes", "dockCutscenes", DockSide::Right},
 }};
 
 constexpr std::array<Dock, 3> kAssetsGroup = {Dock::Assets, Dock::Dialogue, Dock::Console};
-constexpr std::array<Dock, 2> kTimelineGroup = {Dock::Timeline, Dock::Map};
+constexpr std::array<Dock, 3> kTimelineGroup = {Dock::Timeline, Dock::Map, Dock::Cutscenes};
 
 constexpr std::array<TabGroup, 2> kTabGroups = {{
     {kAssetsGroup},
@@ -37,22 +38,22 @@ constexpr std::array<LayoutPreset, 4> kPresets = {
 };
 
 using V = DockVisibility;
-// indexed like Dock: Content, Assets, Dialogue, Console, Inspector, Jobs, Timeline, Map.
+// indexed like Dock: Content, Assets, Dialogue, Console, Inspector, Jobs, Timeline, Map, Cutscenes.
 // A row short of kDockCount entries leaves its tail at V::Hidden (see the
 // honest warning on presetDocks() in the header) rather than failing to build.
 constexpr std::array<std::array<DockVisibility, kDockCount>, 4> kPresetDocks = {{
     // Default: every panel visible, Assets and Timeline raised - the layout
     // the window opens with
-    {V::Visible, V::Raised, V::Visible, V::Visible, V::Visible, V::Visible, V::Raised, V::Visible},
+    {V::Visible, V::Raised, V::Visible, V::Visible, V::Visible, V::Visible, V::Raised, V::Visible, V::Visible},
     // Models: the model workflow - content, its assets, the inspector, the
     // timeline that plays its animations
-    {V::Visible, V::Raised, V::Hidden, V::Hidden, V::Visible, V::Hidden, V::Raised, V::Hidden},
+    {V::Visible, V::Raised, V::Hidden, V::Hidden, V::Visible, V::Hidden, V::Raised, V::Hidden, V::Hidden},
     // Map: content, its assets, the console for script output, the
-    // inspector, the map panel with its filters
-    {V::Visible, V::Raised, V::Hidden, V::Visible, V::Visible, V::Hidden, V::Hidden, V::Raised},
+    // inspector, the map panel with its filters and the cutscenes beside it
+    {V::Visible, V::Raised, V::Hidden, V::Visible, V::Visible, V::Hidden, V::Hidden, V::Raised, V::Visible},
     // Text: content, the dialogue browser raised over assets, the console,
     // the inspector - no model or map to time or place
-    {V::Visible, V::Visible, V::Raised, V::Visible, V::Visible, V::Hidden, V::Hidden, V::Hidden},
+    {V::Visible, V::Visible, V::Raised, V::Visible, V::Visible, V::Hidden, V::Hidden, V::Hidden, V::Hidden},
 }};
 
 } // namespace

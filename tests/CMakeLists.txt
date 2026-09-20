@@ -36,6 +36,7 @@ add_executable(th_tests
     unit/template_index_tests.cpp
     unit/map_layers_tests.cpp
     unit/map_cutscene_tests.cpp
+    unit/cutscene_view_tests.cpp
     unit/map_cells_tests.cpp
     unit/map_water_tests.cpp
     unit/map_report_tests.cpp

@@ -6,6 +6,7 @@
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/strings.hpp>
+#include <th/export/cutscene_view.hpp>
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
 #include <th/render/map_markers.hpp>
@@ -147,6 +148,21 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
                                          "a double click opens one"));
     m_scripts->setVisible(false);
 
+    m_cutsceneTitle = new QLabel;
+    m_cutsceneTitle->setWordWrap(true);
+    m_cutsceneTitle->setStyleSheet(QStringLiteral("font-weight: bold; padding: 4px;"));
+    m_cutsceneTitle->setVisible(false);
+
+    m_cutscene = new QTreeWidget;
+    m_cutscene->setHeaderLabels({QStringLiteral("Field"), QStringLiteral("Value")});
+    m_cutscene->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_cutscene->header()->setStretchLastSection(true);
+    m_cutscene->setRootIsDecorated(false);
+    m_cutscene->setAlternatingRowColors(true);
+    m_cutscene->setToolTip(QStringLiteral("The event picked in the Cutscenes panel: what it plays, who it happens "
+                                          "to, and the line it speaks"));
+    m_cutscene->setVisible(false);
+
     m_partsTitle = new QLabel;
     m_partsTitle->setWordWrap(true);
     m_partsTitle->setStyleSheet(QStringLiteral("font-weight: bold; padding: 4px;"));
@@ -190,6 +206,8 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     layout->addWidget(m_entity, 2);
     layout->addWidget(m_scriptsTitle);
     layout->addWidget(m_scripts, 1);
+    layout->addWidget(m_cutsceneTitle);
+    layout->addWidget(m_cutscene, 2);
     layout->addWidget(m_partsTitle);
     layout->addWidget(m_parts, 1);
     layout->addWidget(m_materialTitle);
@@ -225,9 +243,72 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
             m_context.openScript(AppContext::scriptRef(map->file, item->text().toStdString()));
         }
     });
+    connect(&m_context, &AppContext::cutsceneSelected, this, &Inspector::showCutsceneEvent);
+    connect(&m_context, &AppContext::mapClosed, this, &Inspector::showCutsceneEvent);
+    // the keys of the lines become the lines themselves once the tables land
+    connect(&m_context, &AppContext::textOpened, this, &Inspector::showCutsceneEvent);
     connect(&m_context, &AppContext::materialChanged, this, &Inspector::showMaterial);
     connect(&m_context, &AppContext::materialThumbnailsChanged, this, &Inspector::showMaterialThumbnails);
     connect(m_material, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) { openSlot(item); });
+}
+
+void Inspector::showCutsceneEvent()
+{
+    m_cutscene->clear();
+    const map::CutsceneEvent* event = m_context.cutsceneEvent();
+    const map::CutsceneBody* body = m_context.cutsceneBody();
+    const bool shown = event != nullptr && body != nullptr;
+    m_cutsceneTitle->setVisible(shown);
+    m_cutscene->setVisible(shown);
+    if (!shown) {
+        return;
+    }
+    const exporter::CutsceneEventView view = exporter::viewCutsceneEvent(m_context.cutsceneContext(), *event);
+    const auto row = [this](const QString& key, const QString& value) {
+        auto* item = new QTreeWidgetItem(m_cutscene, {key, value});
+        item->setToolTip(1, value);
+        return item;
+    };
+    m_cutsceneTitle->setText(QStringLiteral("%1 - %2").arg(QString::fromStdString(body->name),
+                                                           event->name.empty() ? QString::fromStdString(view.kind)
+                                                                               : QString::fromStdString(event->name)));
+    row(QStringLiteral("Class"), QStringLiteral("%1 (%2)")
+                                     .arg(QString::fromStdString(view.kind))
+                                     .arg(static_cast<unsigned>(event->recordClass)));
+    row(QStringLiteral("Time"),
+        event->hasTime ? QStringLiteral("%1 s").arg(QString::fromStdString(exporter::cutsceneSeconds(event->time)))
+                       : QStringLiteral("none"));
+    row(QStringLiteral("What"), QString::fromStdString(view.detail));
+    if (!view.actor.empty()) {
+        row(QStringLiteral("Actor"), QString::fromStdString(view.actor));
+    }
+    if (!view.textKey.empty()) {
+        row(QStringLiteral("Key"), QString::fromStdString(view.textKey));
+        if (!view.text.empty()) {
+            row(QStringLiteral("Text"), QString::fromStdString(view.text));
+        } else if (m_context.textData() == nullptr) {
+            row(QStringLiteral("Text"), QStringLiteral("the string tables are not read yet"));
+        }
+        row(QStringLiteral("Voice"),
+            view.voice.empty() ? QStringLiteral("no file") : QString::fromStdString(view.voice));
+    }
+    if (view.camera != nullptr) {
+        row(QStringLiteral("Camera"), QString::fromStdString(view.camera->name));
+        row(QStringLiteral("Position"), vectorText(view.camera->position));
+        row(QStringLiteral("Forward"), vectorText(view.camera->forward));
+        row(QStringLiteral("Up"), vectorText(view.camera->up));
+    }
+    if (!event->chunk.empty()) {
+        row(QStringLiteral("Record"),
+            QStringLiteral("%1 %2").arg(QString::fromStdString(event->chunk), QString::fromStdString(event->subject)));
+    }
+    if (event->recordClass == map::cutsceneEvent::kScript && !event->script.source.empty()) {
+        QTreeWidgetItem* source = row(QStringLiteral("Lua"), QString::fromStdString(view.detail));
+        source->setToolTip(1, QString::fromStdString(event->script.source));
+    }
+    if (!view.unresolved.empty()) {
+        row(QStringLiteral("Unresolved"), QString::fromStdString(view.unresolved));
+    }
 }
 
 void Inspector::showEntity()
