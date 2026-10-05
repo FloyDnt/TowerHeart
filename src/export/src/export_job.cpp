@@ -234,7 +234,8 @@ const char* plannedExporterTask(AssetKind kind)
 std::string recordBaseName(const AssetRef& asset)
 {
     const bool named = asset.kind == AssetKind::Sound || asset.kind == AssetKind::Voice ||
-                       asset.kind == AssetKind::Text || asset.kind == AssetKind::Script;
+                       asset.kind == AssetKind::Text || asset.kind == AssetKind::Script ||
+                       asset.kind == AssetKind::Layout;
     return named && !asset.name.empty() ? asset.name : asset.chunk;
 }
 

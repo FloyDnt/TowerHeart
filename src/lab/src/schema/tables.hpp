@@ -15,5 +15,6 @@ namespace th::lab::tables {
 [[nodiscard]] std::span<const ClassSchema> text();
 [[nodiscard]] std::span<const ClassSchema> templates();
 [[nodiscard]] std::span<const ClassSchema> packs();
+[[nodiscard]] std::span<const ClassSchema> interfaceLayouts();
 
 } // namespace th::lab::tables

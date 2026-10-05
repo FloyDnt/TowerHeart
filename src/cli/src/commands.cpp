@@ -13,11 +13,13 @@
 #include <th/export/cutscene_view.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/export_preset.hpp>
+#include <th/export/layout_exporter.hpp>
 #include <th/export/map_report.hpp>
 #include <th/export/text_exporter.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
+#include <th/interface/layout.hpp>
 #include <th/lab/report.hpp>
 #include <th/map/map.hpp>
 #include <th/map/template_index.hpp>
@@ -380,6 +382,12 @@ int runHelp(const Args&)
     line("                                                spawn other types or play a sound, and the cells of the");
     line("                                                particle map the sprites are cut from; --root reaches");
     line("                                                the map table of the system pack from another pack");
+    line("  thcli layout <pack|game root> [<window>]     the window layouts of an interface pack (a game root");
+    line("               [--root <game root>] [--json]    names Interface.prp): one line per window, or for one");
+    line("                                                window its tree of controls with their place in the");
+    line("                                                1920 x 1080 design space, their pictures, fonts and");
+    line("                                                text; a key of the string tables is read when the");
+    line("                                                installation is found above the pack or by --root");
     line("");
     line("  format research bench - a record is addressed by <file>|<chunk> under a game root:");
     line("  thcli lab tree <root> <file>|<chunk>         structure tree of one record");
@@ -3754,6 +3762,218 @@ int runEffect(const Args& args)
         json::Value out = json::Value::object();
         out.set("file", file::toUtf8(path));
         out.set("effects", std::move(all));
+        printJson(out);
+    }
+    return 0;
+}
+
+/// The pack `thcli layout` reads: a pack file as given, or the base interface
+/// pack under a game root.
+std::filesystem::path layoutPackPath(const std::filesystem::path& given)
+{
+    if (std::filesystem::is_directory(given)) {
+        return given / "Resources" / "Interface.prp";
+    }
+    return given;
+}
+
+/// The references of a control in one column: what each one is and where it
+/// leads, the text of a key when the string tables are at hand.
+std::string referenceColumn(const ui::Control& control, const exporter::LayoutResolver& resolver)
+{
+    std::vector<std::string> parts;
+    std::vector<std::string> seen;
+    for (const ui::Field& field : control.fields) {
+        if (field.kind != ui::Field::Kind::Reference) {
+            continue;
+        }
+        const exporter::ResolvedReference resolved =
+            exporter::resolveReference(control, field.id, field.reference, resolver);
+        const ui::Reference& ref = field.reference;
+        if (resolved.kind == ui::ReferenceKind::Text) {
+            if (!resolved.isKey) {
+                parts.push_back(str::format("text \"{}\"", ref.chunk));
+            } else if (resolved.resolved) {
+                parts.push_back(str::format("text \"{}\" ({})", resolved.text, ref.chunk));
+            } else {
+                parts.push_back(str::format("key {}", ref.chunk));
+            }
+            continue;
+        }
+        const std::string& shown = ref.hasName ? ref.name : ref.chunk;
+        const std::string label = std::string(ui::referenceKindName(resolved.kind)) + " " + shown;
+        if (std::find(seen.begin(), seen.end(), label) != seen.end()) {
+            continue; // the same picture named once by name and once by chunk
+        }
+        seen.push_back(label);
+        parts.push_back(resolved.resolved ? label : label + " (unresolved)");
+    }
+    std::string out;
+    for (const std::string& part : parts) {
+        if (!out.empty()) {
+            out += "  ";
+        }
+        out += part;
+    }
+    return out;
+}
+
+void printControl(const ui::Control& control, size_t depth, const exporter::LayoutResolver& resolver)
+{
+    std::string place = str::format("{},{} {}x{}", control.left, control.top, control.width, control.height);
+    std::string name = control.name;
+    if (control.parentField == ui::controlField::kTabPages) {
+        name += " (page)";
+    } else if (control.parentField == ui::controlField::kScrollBar) {
+        name += " (scroll bar)";
+    }
+    line("{}{} {} {}{}{}", std::string(depth * 2, ' '), pad(ui::controlKindName(control.kind), 11),
+         pad(name, std::max<size_t>(1, 30 - std::min<size_t>(28, depth * 2))), pad(place, 20),
+         control.visible ? "" : "hidden  ", referenceColumn(control, resolver));
+    for (const ui::Control& child : control.children) {
+        printControl(child, depth + 1, resolver);
+    }
+}
+
+int runLayout(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli layout <pack|game root> [<window>] [--root <game root>] [--json]");
+    }
+    const std::filesystem::path given = file::fromUtf8(args.positional[0]);
+    const std::filesystem::path path = layoutPackPath(given);
+    Result<container::Pack> opened = container::Pack::open(path);
+    if (!opened) {
+        return fail(opened.error().message);
+    }
+    const ui::LayoutLoader loader(*opened);
+    const std::string wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
+    const bool asJson = args.has("json");
+    const std::filesystem::path gameRoot = args.has("root") ? file::fromUtf8(args.get("root")) : installationOf(path);
+    if (args.has("root") && !ContentRoot(gameRoot).valid()) {
+        return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));
+    }
+
+    if (wanted.empty()) {
+        json::Value all = json::Value::array();
+        size_t controls = 0;
+        if (!asJson) {
+            line("{} {} {} {} {} {}", pad("chunk", 14), pad("window", 28), pad("global id", 10), pad("controls", 8),
+                 pad("depth", 5), "roots");
+        }
+        for (const container::AssetRecord& record : loader.layouts()) {
+            Result<ui::Layout> parsed = loader.load(record);
+            if (!parsed) {
+                return fail(parsed.error().message);
+            }
+            controls += parsed->controlCount();
+            if (asJson) {
+                json::Value entry = json::Value::object();
+                entry.set("chunk", parsed->chunk);
+                entry.set("name", parsed->name);
+                entry.set("globalId", static_cast<unsigned>(parsed->globalId));
+                entry.set("controls", static_cast<unsigned long long>(parsed->controlCount()));
+                entry.set("depth", static_cast<unsigned long long>(parsed->depth()));
+                entry.set("roots", static_cast<unsigned long long>(parsed->roots.size()));
+                all.push(std::move(entry));
+                continue;
+            }
+            line("{} {} {} {} {} {}", pad(parsed->chunk, 14), pad(parsed->name, 28),
+                 pad(std::to_string(parsed->globalId), 10), pad(std::to_string(parsed->controlCount()), 8),
+                 pad(std::to_string(parsed->depth()), 5), parsed->roots.size());
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("layouts", std::move(all));
+            printJson(out);
+        } else {
+            line("");
+            line("{} windows, {} controls in {}; design space {} x {}", loader.layouts().size(), controls,
+                 file::toUtf8(path), ui::kDesignWidth, ui::kDesignHeight);
+        }
+        return 0;
+    }
+
+    const std::vector<const container::AssetRecord*> found = loader.find(wanted);
+    if (found.empty()) {
+        return fail("no window of " + file::toUtf8(path.filename()) + " is named " + wanted);
+    }
+
+    // the pictures of the pack, and of the base pack when this is the patch,
+    // whose controls name records of the base by chunk
+    ui::PictureIndex pictures(*opened);
+    std::optional<container::Pack> base;
+    if (str::iequals(file::toUtf8(path.filename()), "Interface Patch.prp")) {
+        if (Result<container::Pack> basePack = container::Pack::open(path.parent_path() / "Interface.prp")) {
+            base = std::move(*basePack);
+            pictures.add(*base);
+        }
+    }
+    exporter::LayoutResolver resolver;
+    resolver.pictures = &pictures;
+    resolver.gameRoot = gameRoot;
+
+    std::vector<ui::Layout> layouts;
+    bool needsText = false;
+    for (const container::AssetRecord* record : found) {
+        Result<ui::Layout> parsed = loader.load(*record);
+        if (!parsed) {
+            return fail(parsed.error().message);
+        }
+        ui::forEachControl(*parsed, [&needsText](const ui::Control& control, size_t) {
+            const ui::Reference* text = control.text();
+            if (text != nullptr && text->hasChunk && ui::isTextKey(text->chunk)) {
+                needsText = true;
+            }
+        });
+        layouts.push_back(std::move(*parsed));
+    }
+
+    // the string tables are read only for a window that keys into them
+    std::unique_ptr<text::LocalizationIndex> strings;
+    std::string textNote;
+    if (needsText) {
+        if (gameRoot.empty()) {
+            textNote = "no installation found above the pack, the keys stay as they are (--root <game root>)";
+        } else if (Result<text::LocalizationIndex> index = text::LocalizationIndex::build(gameRoot)) {
+            strings = std::make_unique<text::LocalizationIndex>(std::move(*index));
+            resolver.strings = strings.get();
+        } else {
+            textNote = index.error().message;
+        }
+    }
+
+    json::Value all = json::Value::array();
+    bool first = true;
+    for (const ui::Layout& layout : layouts) {
+        if (asJson) {
+            all.push(exporter::layoutJson(layout, resolver));
+            continue;
+        }
+        if (!first) {
+            line("");
+        }
+        first = false;
+        line("file       : {}", file::toUtf8(path));
+        line("window     : {}  ({}, global id {})", layout.name, layout.chunk, layout.globalId);
+        line("controls   : {} in {} levels, {} at the root; design space {} x {}", layout.controlCount(),
+             layout.depth(), layout.roots.size(), ui::kDesignWidth, ui::kDesignHeight);
+        if (!textNote.empty()) {
+            line("text       : {}", textNote);
+        }
+        line("");
+        for (const ui::Control& root : layout.roots) {
+            printControl(root, 0, resolver);
+        }
+    }
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        if (!textNote.empty()) {
+            out.set("textNote", textNote);
+        }
+        out.set("layouts", std::move(all));
         printJson(out);
     }
     return 0;

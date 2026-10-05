@@ -624,6 +624,9 @@ std::string renderSchemaClass(const ClassSchema& schema)
     if (!schema.outer.empty()) {
         out << "  nested in " << schema.outer << " at " << schema.outerPath << "\n";
     }
+    if (!schema.childPaths.empty()) {
+        out << "  nests records of the schema at " << schema.childPaths << "\n";
+    }
     for (const FieldEntry& field : schema.fields) {
         out << "  " << pad(std::string(field.path), 10) << pad(std::string(field.name), 20)
             << pad(typeName(field.type), 12) << pad(confidenceName(field.confidence), 12)
@@ -654,6 +657,9 @@ json::Value schemaClassJson(const ClassSchema& schema)
     if (!schema.outer.empty()) {
         out.set("outer", std::string(schema.outer));
         out.set("outerPath", std::string(schema.outerPath));
+    }
+    if (!schema.childPaths.empty()) {
+        out.set("childPaths", std::string(schema.childPaths));
     }
     out.set("fields", std::move(fields));
     return out;

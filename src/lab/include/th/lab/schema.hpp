@@ -144,6 +144,10 @@ struct ClassSchema
     /// the walk starts from and `outerPath` the path inside it.
     std::string_view outer;
     std::string_view outerPath;
+    /// Paths inside a record of this class where records of other classes
+    /// of the schema nest, separated by spaces: the controls inside a panel
+    /// of a window. The class of each nested record is read off its flag.
+    std::string_view childPaths;
 };
 
 [[nodiscard]] std::span<const ClassSchema> allClasses();

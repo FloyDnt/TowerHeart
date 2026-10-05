@@ -24,6 +24,8 @@ bool RawExporter::accepts(AssetKind kind) const
     case AssetKind::Action:
     case AssetKind::Editor:
     case AssetKind::Peripheral:
+    // a font is a TrueType file of the installation: copied as it lies
+    case AssetKind::Font:
     case AssetKind::Unknown: return true;
     default: return false;
     }

@@ -178,8 +178,12 @@ TEST_CASE("the registry looks exporters up by asset kind", "[export]")
     CHECK(shipped.exportersFor(AssetKind::Model).size() == 1);
     // two exporters take a map: its scene, and the byte code of its scripts
     CHECK(shipped.exportersFor(AssetKind::Map).size() == 2);
-    // a font is the one kind of the installation nothing writes at all
-    CHECK(shipped.exportersFor(AssetKind::Font).empty());
+    // a font is a TrueType file: the raw exporter copies it as it lies
+    REQUIRE(shipped.exportersFor(AssetKind::Font).size() == 1);
+    CHECK(shipped.exportersFor(AssetKind::Font)[0]->name() == "raw");
+    // a window layout goes out as a JSON tree of its controls
+    REQUIRE(shipped.exportersFor(AssetKind::Layout).size() == 1);
+    CHECK(shipped.exportersFor(AssetKind::Layout)[0]->name() == "layout");
     // two exporters take a template - the record as it lies, and the byte
     // code of the fields that carry any - and each says which assets of the
     // kind are its own
@@ -630,11 +634,13 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
 
     // a hundred assets spread over as many kinds as the installation offers,
     // taken round robin so no single pack carries them all; pictures, models,
-    // sounds and byte code are left out, they have exporters of their own now
+    // sounds, byte code and window layouts are left out, they have exporters
+    // of their own now
     std::map<AssetKind, std::vector<const project::AssetEntry*>> byKind;
     for (const project::AssetEntry& asset : catalog->assets()) {
         if (asset.kind == AssetKind::Texture || asset.kind == AssetKind::Model || asset.kind == AssetKind::Sound ||
-            asset.kind == AssetKind::Voice || asset.kind == AssetKind::Script || asset.chunk.empty()) {
+            asset.kind == AssetKind::Voice || asset.kind == AssetKind::Script || asset.kind == AssetKind::Layout ||
+            asset.chunk.empty()) {
             continue;
         }
         if (byKind[asset.kind].size() < 20) {
@@ -723,11 +729,11 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
-    // the fonts, which no exporter of the plan takes, and the file that names
-    // the language of an installation - a `text` asset the exporters of the
-    // text leave alone, since it carries neither a table nor byte code
+    // the file that names the language of an installation - a `text` asset
+    // the exporters of the text leave alone, since it carries neither a
+    // table nor byte code
     std::vector<AssetRef> assets;
-    for (const AssetKind kind : {AssetKind::Font, AssetKind::Text}) {
+    for (const AssetKind kind : {AssetKind::Text}) {
         size_t taken = 0;
         for (const project::AssetEntry& asset : catalog->assets()) {
             const AssetRef ref = catalog->refOf(asset);
@@ -739,7 +745,7 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
         INFO(assetKindName(kind));
         CHECK(taken > 0);
     }
-    REQUIRE(assets.size() == 6);
+    REQUIRE(assets.size() == 3);
 
     const std::filesystem::path out = makeOutputDir("th_export_game_skipped");
     project::PackCache packs;
@@ -831,12 +837,15 @@ TEST_CASE("planning every asset of the installation names no invalid path and re
     mirrorRequest.options.outputDir = out;
     mirrorRequest.layout = ExportLayout::Mirror;
     // the 117 sound records that share the display name of another record of
-    // their own pack, and nothing else
-    CHECK(planExport(mirrorRequest, context).collisions == 117);
+    // their own pack, and the window layout the patch pack holds twice under
+    // one name (P2MultiPlayerScore)
+    CHECK(planExport(mirrorRequest, context).collisions == 118);
 
     ExportRequest flatRequest;
     flatRequest.assets = assets;
     flatRequest.options.outputDir = out;
     flatRequest.layout = ExportLayout::Flat;
-    CHECK(planExport(flatRequest, context).collisions == 19862);
+    // 72 of them are window layouts: the 69 windows the patch redefines under
+    // the names of the base pack, the doubled one, and two names met elsewhere
+    CHECK(planExport(flatRequest, context).collisions == 19934);
 }

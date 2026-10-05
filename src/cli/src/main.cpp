@@ -135,6 +135,9 @@ int main(int argc, char** argv)
     if (args.command == "effect") {
         return runEffect(args);
     }
+    if (args.command == "layout") {
+        return runLayout(args);
+    }
     if (args.command == "lab") {
         return runLab(args);
     }

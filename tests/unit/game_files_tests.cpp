@@ -180,17 +180,20 @@ TEST_CASE("the catalog lists the namespace records of the installation", "[game]
 
     // the namespace items of all 192 packs hold 10 930 records; the editor
     // objects count one more, the bare .env preset beside the Blue Cave map,
-    // which is the field list of such a record without the record around it
+    // which is the field list of such a record without the record around it;
+    // the 160 window layouts of the two interface packs are a kind of their own
     CHECK(histogram.at(project::AssetKind::Template) == 5973);
     CHECK(histogram.at(project::AssetKind::Effect) == 2576);
     CHECK(histogram.at(project::AssetKind::Action) == 1984);
-    CHECK(histogram.at(project::AssetKind::Editor) == 397 + 1);
+    CHECK(histogram.at(project::AssetKind::Editor) == 237 + 1);
+    CHECK(histogram.at(project::AssetKind::Layout) == 69 + 91);
 
     // a namespace record is a record: the loose file of a namespace kind has
     // no chunk and no global id
     const auto namespaceRecord = [](const project::AssetEntry& a) {
         return !a.chunk.empty() && (a.kind == project::AssetKind::Template || a.kind == project::AssetKind::Effect ||
-                                    a.kind == project::AssetKind::Action || a.kind == project::AssetKind::Editor);
+                                    a.kind == project::AssetKind::Action || a.kind == project::AssetKind::Editor ||
+                                    a.kind == project::AssetKind::Layout);
     };
     size_t mainList = 0;
     size_t withGlobalId = 0;

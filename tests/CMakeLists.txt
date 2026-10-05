@@ -44,6 +44,7 @@ add_executable(th_tests
     unit/shader_tests.cpp
     unit/shader_disasm_tests.cpp
     unit/effect_tests.cpp
+    unit/layout_tests.cpp
     unit/sprite_sheet_tests.cpp
     unit/material_class_tests.cpp
     unit/lua_decompile_tests.cpp
@@ -93,7 +94,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_block.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_format.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th_lua_oracle Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_lua_oracle Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the
