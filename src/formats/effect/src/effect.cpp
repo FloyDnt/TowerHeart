@@ -162,12 +162,58 @@ Result<Event> parseEvent(ByteSpan file, const Record& record)
     }
     if (const Entry* link = record.list.find(eventField::kSoundLink); link != nullptr && link->size() > 1) {
         if (const std::optional<List> list = container::parseList(file, *link)) {
+            if (const Entry* chunk = list->find(eventField::kSoundLinkChunk)) {
+                readText(file, *chunk, event.soundChunk);
+            }
             if (const Entry* name = list->find(eventField::kSoundLinkName)) {
                 readText(file, *name, event.soundName);
             }
         }
     }
     return event;
+}
+
+/// A four byte float field of a list, when it is there and four bytes long.
+std::optional<f32> floatOf(ByteSpan file, const List& list, u32 id)
+{
+    const Entry* entry = list.find(id);
+    if (entry == nullptr || entry->size() != 4) {
+        return std::nullopt;
+    }
+    f32 value = 0.0f;
+    std::memcpy(&value, file.data() + entry->offset(), 4);
+    return value;
+}
+
+std::optional<i32> intOf(ByteSpan file, const List& list, u32 id)
+{
+    const Entry* entry = list.find(id);
+    if (entry == nullptr || entry->size() != 4) {
+        return std::nullopt;
+    }
+    return container::readI32(file, *entry);
+}
+
+Result<TargetPrioritySet> parseTargetPrioritySet(ByteSpan file, const Record& record)
+{
+    if (record.flag != recordClass::kTargetPrioritySet) {
+        return Error("a target priority set has the class " + record.flagText());
+    }
+    TargetPrioritySet set;
+    for (const Entry& entry : record.list.entries) {
+        set.fields.push_back(readField(file, entry));
+    }
+    set.id = numberOf(set.fields, priorityField::kId).value_or(-1);
+    if (const Field* name = findField(set.fields, priorityField::kName); name && name->kind == Field::Kind::Text) {
+        set.name = name->text;
+    }
+    set.brown = numberOf(set.fields, priorityField::kBrown);
+    set.red = numberOf(set.fields, priorityField::kRed);
+    set.green = numberOf(set.fields, priorityField::kGreen);
+    set.blue = numberOf(set.fields, priorityField::kBlue);
+    set.others = numberOf(set.fields, priorityField::kOthers);
+    set.overlord = numberOf(set.fields, priorityField::kOverlord);
+    return set;
 }
 
 Result<Emitter> parseEmitter(ByteSpan file, const Record& record)
@@ -435,19 +481,248 @@ std::vector<EffectLink> effectLinksOf(ByteSpan file, const container::AssetRecor
     return links;
 }
 
-EffectLoader::EffectLoader(const container::Pack& pack) : m_pack(pack)
+const Event* Action::event(i32 id) const
 {
+    for (const Event& item : events) {
+        if (item.id == id) {
+            return &item;
+        }
+    }
+    return nullptr;
+}
+
+Result<Action> parseAction(ByteSpan file, const container::AssetRecord& record)
+{
+    if (!recordClass::isAction(record.record.flag)) {
+        return Error(record.chunk + " is not a sound action record");
+    }
+    try {
+        Action action;
+        action.chunk = record.chunk;
+        action.name = record.name;
+        const List& fields = record.record.list;
+        if (const Entry* id = fields.find(actionField::kGlobalId); id != nullptr && id->size() == 4) {
+            action.globalId = container::readU32(file, *id);
+        }
+        if (const Entry* flag = fields.find(actionField::kFlag); flag != nullptr && flag->size() == 1) {
+            action.flag = file[static_cast<size_t>(flag->offset())];
+        }
+        const Entry* events = fields.find(actionField::kEvents);
+        if (events == nullptr) {
+            return Error(record.chunk + ": no event list in field 40");
+        }
+        const std::optional<List> holder = container::parseList(file, *events);
+        if (!holder) {
+            return Error(record.chunk + ": field 40 is not a list");
+        }
+        action.maxSimultaneous = intOf(file, *holder, actionField::kMaxSimultaneous);
+        action.nextDelay = floatOf(file, *holder, actionField::kNextDelay);
+        action.nextDelaySpread = floatOf(file, *holder, actionField::kNextDelaySpread);
+        // the event list lives at the level of field 40 itself: {10 next id, 1 -> records}
+        List wrapper;
+        wrapper.entries.push_back(*events);
+        Result<WrappedRecords> parsed = wrappedRecordsOf(file, wrapper, actionField::kEvents, "event");
+        if (!parsed) {
+            return Error(record.chunk + ": " + parsed.error().message);
+        }
+        action.nextEventId = parsed->nextId;
+        for (const Record& eventRecord : parsed->records) {
+            Result<Event> event = parseEvent(file, eventRecord);
+            if (!event) {
+                return Error(record.chunk + ": " + event.error().message);
+            }
+            action.events.push_back(std::move(*event));
+        }
+        return action;
+    } catch (const ReadError& error) {
+        return Error(record.chunk + ": " + error.what());
+    }
+}
+
+const Field* TargetPrioritySet::field(u32 fieldId) const
+{
+    return findField(fields, fieldId);
+}
+
+const TargetPrioritySet* TargetPriorities::set(i32 id) const
+{
+    for (const TargetPrioritySet& item : sets) {
+        if (item.id == id) {
+            return &item;
+        }
+    }
+    return nullptr;
+}
+
+Result<TargetPriorities> loadTargetPriorities(const container::Pack& systemPack)
+{
+    const ByteSpan file = systemPack.bytes();
+    const Entry* item = systemPack.topList().find(kTargetPrioritiesItem);
+    if (item == nullptr) {
+        return Error("the pack has no top level item " + std::to_string(kTargetPrioritiesItem));
+    }
+    const std::optional<List> list = container::parseList(file, *item);
+    if (!list) {
+        return Error("item " + std::to_string(kTargetPrioritiesItem) + " is not a list");
+    }
+    try {
+        TargetPriorities out;
+        out.range = floatOf(file, *list, 40).value_or(0.0f);
+        out.rangeTwo = floatOf(file, *list, 46).value_or(0.0f);
+        if (const Entry* flag = list->find(43); flag != nullptr && flag->size() == 1) {
+            out.flag = file[static_cast<size_t>(flag->offset())];
+        }
+        const Entry* sets = list->find(45);
+        if (sets == nullptr) {
+            return Error("item " + std::to_string(kTargetPrioritiesItem) + " holds no set list in field 45");
+        }
+        List wrapper;
+        wrapper.entries.push_back(*sets);
+        Result<WrappedRecords> parsed = wrappedRecordsOf(file, wrapper, 45, "target priority set");
+        if (!parsed) {
+            return parsed.error();
+        }
+        out.nextSetId = parsed->nextId;
+        for (const Record& record : parsed->records) {
+            Result<TargetPrioritySet> set = parseTargetPrioritySet(file, record);
+            if (!set) {
+                return set.error();
+            }
+            out.sets.push_back(std::move(*set));
+        }
+        return out;
+    } catch (const ReadError& error) {
+        return Error(error.what());
+    }
+}
+
+Result<ActionSlots> loadActionSlots(const container::Pack& systemPack)
+{
+    const ByteSpan file = systemPack.bytes();
+    const Entry* item = systemPack.topList().find(kActionSlotsItem);
+    if (item == nullptr) {
+        return Error("the pack has no top level item " + std::to_string(kActionSlotsItem));
+    }
+    const std::optional<List> list = container::parseList(file, *item);
+    if (!list) {
+        return Error("item " + std::to_string(kActionSlotsItem) + " is not a list");
+    }
+    try {
+        ActionSlots out;
+        for (const Entry& entry : list->entries) {
+            // a slot is list {20 -> {19 global id, 20 name}}; a number or a byte is a parameter
+            if (entry.size() <= 4) {
+                out.parameters.push_back(readField(file, entry));
+                if (entry.id == 40 && entry.size() == 4) {
+                    out.version = container::readI32(file, entry);
+                }
+                continue;
+            }
+            const std::optional<List> slot = container::parseList(file, entry);
+            if (!slot) {
+                return Error("slot " + std::to_string(entry.id) + " of item " + std::to_string(kActionSlotsItem) +
+                             " is not a list");
+            }
+            const Entry* ref = slot->find(linkField::kTargetRef);
+            if (ref == nullptr) {
+                return Error("slot " + std::to_string(entry.id) + " holds no entry 20");
+            }
+            const std::optional<List> pair = container::parseList(file, *ref);
+            if (!pair) {
+                return Error("slot " + std::to_string(entry.id) + ": entry 20 is not a list");
+            }
+            ActionSlot bound;
+            bound.slot = entry.id;
+            if (const Entry* id = pair->find(linkField::kTargetId); id != nullptr && id->size() == 4) {
+                bound.targetId = container::readU32(file, *id);
+            }
+            if (const Entry* name = pair->find(linkField::kTargetName)) {
+                readText(file, *name, bound.name);
+            }
+            out.entries.push_back(std::move(bound));
+        }
+        return out;
+    } catch (const ReadError& error) {
+        return Error(error.what());
+    }
+}
+
+std::vector<PriorityLink> priorityLinksOf(ByteSpan file, const container::AssetRecord& templateRecord)
+{
+    std::vector<PriorityLink> links;
+    const Entry* behaviours = templateRecord.record.list.find(behaviourField::kBehaviours);
+    if (behaviours == nullptr) {
+        return links;
+    }
+    const std::optional<List> outer = container::parseList(file, *behaviours);
+    if (!outer) {
+        return links;
+    }
+    const Entry* listEntry = outer->find(behaviourField::kBehaviourList);
+    if (listEntry == nullptr) {
+        return links;
+    }
+    const std::optional<List> wrapped = container::parseList(file, *listEntry);
+    if (!wrapped || wrapped->size() != 1 || wrapped->entries.front().id != 1 || wrapped->entries.front().size() <= 1) {
+        return links;
+    }
+    const std::optional<List> records = container::parseList(file, wrapped->entries.front());
+    if (!records) {
+        return links;
+    }
+    for (const Entry& e : records->entries) {
+        const std::optional<Record> record = container::parseRecord(file, e);
+        if (!record) {
+            break;
+        }
+        const Entry* set = record->list.find(behaviourField::kPrioritySet);
+        if (set == nullptr) {
+            continue;
+        }
+        const std::optional<List> inner = container::parseList(file, *set);
+        if (!inner) {
+            continue;
+        }
+        const Entry* id = inner->find(behaviourField::kPrioritySetId);
+        if (id == nullptr || id->size() != 4) {
+            continue;
+        }
+        PriorityLink link;
+        link.behaviourClass = record->flag;
+        link.setId = container::readI32(file, *id);
+        if (const Entry* name = record->list.find(behaviourField::kName)) {
+            readText(file, *name, link.behaviourName);
+        }
+        links.push_back(std::move(link));
+    }
+    return links;
+}
+
+namespace {
+
+/// The namespace records of a pack whose class `accept` takes, in file order.
+template <typename Accept>
+std::vector<container::AssetRecord> namespaceRecords(const container::Pack& pack, Accept accept)
+{
+    std::vector<container::AssetRecord> out;
     for (const Entry& item : pack.topList().entries) {
         if (std::find(std::begin(kNamespaceSkip), std::end(kNamespaceSkip), item.id) != std::end(kNamespaceSkip)) {
             continue;
         }
         for (container::AssetRecord& record : pack.recordsOf(item.id)) {
-            if (recordClass::isEffect(record.record.flag)) {
-                m_records.push_back(std::move(record));
+            if (accept(record.record.flag)) {
+                out.push_back(std::move(record));
             }
         }
     }
+    return out;
 }
+
+} // namespace
+
+EffectLoader::EffectLoader(const container::Pack& pack)
+    : m_pack(pack), m_records(namespaceRecords(pack, recordClass::isEffect))
+{}
 
 Result<Effect> EffectLoader::load(const container::AssetRecord& record) const
 {
@@ -463,6 +738,46 @@ std::vector<const container::AssetRecord*> EffectLoader::find(std::string_view c
         }
     }
     return out;
+}
+
+ActionLoader::ActionLoader(const container::Pack& pack)
+    : m_pack(pack), m_records(namespaceRecords(pack, recordClass::isAction))
+{
+    m_globalIds.reserve(m_records.size());
+    for (const container::AssetRecord& record : m_records) {
+        u32 id = 0;
+        if (const Entry* entry = record.record.list.find(actionField::kGlobalId);
+            entry != nullptr && entry->size() == 4) {
+            std::memcpy(&id, pack.bytes().data() + entry->offset(), 4);
+        }
+        m_globalIds.push_back(id);
+    }
+}
+
+Result<Action> ActionLoader::load(const container::AssetRecord& record) const
+{
+    return parseAction(m_pack.bytes(), record);
+}
+
+std::vector<const container::AssetRecord*> ActionLoader::find(std::string_view chunkOrName) const
+{
+    std::vector<const container::AssetRecord*> out;
+    for (const container::AssetRecord& record : m_records) {
+        if (str::iequals(record.chunk, chunkOrName) || str::iequals(record.name, chunkOrName)) {
+            out.push_back(&record);
+        }
+    }
+    return out;
+}
+
+const container::AssetRecord* ActionLoader::byGlobalId(u32 globalId) const
+{
+    for (size_t i = 0; i < m_records.size(); ++i) {
+        if (m_globalIds[i] == globalId) {
+            return &m_records[i];
+        }
+    }
+    return nullptr;
 }
 
 } // namespace th::effect

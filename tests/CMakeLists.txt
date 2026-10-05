@@ -44,6 +44,7 @@ add_executable(th_tests
     unit/shader_tests.cpp
     unit/shader_disasm_tests.cpp
     unit/effect_tests.cpp
+    unit/action_tests.cpp
     unit/layout_tests.cpp
     unit/sprite_sheet_tests.cpp
     unit/material_class_tests.cpp

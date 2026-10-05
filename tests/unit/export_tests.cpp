@@ -634,13 +634,13 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
 
     // a hundred assets spread over as many kinds as the installation offers,
     // taken round robin so no single pack carries them all; pictures, models,
-    // sounds, byte code and window layouts are left out, they have exporters
-    // of their own now
+    // sounds, byte code, window layouts and sound actions are left out, they
+    // have exporters of their own now
     std::map<AssetKind, std::vector<const project::AssetEntry*>> byKind;
     for (const project::AssetEntry& asset : catalog->assets()) {
         if (asset.kind == AssetKind::Texture || asset.kind == AssetKind::Model || asset.kind == AssetKind::Sound ||
             asset.kind == AssetKind::Voice || asset.kind == AssetKind::Script || asset.kind == AssetKind::Layout ||
-            asset.chunk.empty()) {
+            asset.kind == AssetKind::Action || asset.chunk.empty()) {
             continue;
         }
         if (byKind[asset.kind].size() < 20) {

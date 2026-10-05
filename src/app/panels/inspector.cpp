@@ -6,6 +6,7 @@
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/strings.hpp>
+#include <th/effect/effect.hpp>
 #include <th/export/cutscene_view.hpp>
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
@@ -30,7 +31,9 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/trigonometric.hpp>
 
+#include <cmath>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace th::app {
@@ -250,6 +253,13 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     connect(&m_context, &AppContext::materialChanged, this, &Inspector::showMaterial);
     connect(&m_context, &AppContext::materialThumbnailsChanged, this, &Inspector::showMaterialThumbnails);
     connect(m_material, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) { openSlot(item); });
+    connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
+        // only the rows of the Links and Sounds sections carry a key
+        const QString key = item != nullptr ? item->data(0, Qt::UserRole).toString() : QString();
+        if (!key.isEmpty()) {
+            m_context.openAsset(AssetRef::fromString(key.toStdString()));
+        }
+    });
 }
 
 void Inspector::showCutsceneEvent()
@@ -650,6 +660,206 @@ void Inspector::show(const project::AssetEntry* asset)
         addRow(QStringLiteral("Offset"), QString::number(asset->offset), general);
 
         showStructure(*asset);
+        if (asset->kind == AssetKind::Template) {
+            showTemplateLinks(*asset);
+        } else if (asset->kind == AssetKind::Action) {
+            showActionSounds(*asset);
+        }
+    }
+}
+
+namespace {
+
+/// The record of a catalog entry, parsed from its bytes the way the pack
+/// hands it out.
+std::optional<container::AssetRecord> recordOf(const container::Pack& pack, const project::AssetEntry& asset)
+{
+    const std::optional<container::Record> record =
+        container::parseRecord(pack.bytes(), Span{asset.offset, asset.offset + asset.size});
+    if (!record) {
+        return std::nullopt;
+    }
+    container::AssetRecord out;
+    out.record = *record;
+    out.span = Span{asset.offset, asset.offset + asset.size};
+    out.chunk = asset.chunk;
+    out.name = asset.name;
+    return out;
+}
+
+QString numberText(const effect::Field* field)
+{
+    if (field == nullptr || field->kind != effect::Field::Kind::Number) {
+        return {};
+    }
+    const bool smallInt = field->asInt > -100000 && field->asInt < 100000;
+    const bool plausibleFloat = std::isfinite(field->asFloat) && std::fabs(field->asFloat) < 1e6f &&
+                                (field->asFloat == 0.0f || std::fabs(field->asFloat) > 1e-5f);
+    if (!smallInt && plausibleFloat) {
+        return QString::number(static_cast<double>(field->asFloat), 'g', 4);
+    }
+    return QString::number(field->asInt);
+}
+
+} // namespace
+
+const project::AssetEntry* Inspector::namespaceEntry(u32 globalId, const std::filesystem::path& file)
+{
+    const project::Catalog* catalog = m_context.catalog();
+    if (catalog == nullptr) {
+        return nullptr;
+    }
+    if (m_namespaceIndexOf != catalog) {
+        m_namespaceIndex.clear();
+        for (const project::AssetEntry& entry : catalog->assets()) {
+            if (entry.kind == AssetKind::Effect || entry.kind == AssetKind::Action) {
+                m_namespaceIndex[entry.globalId].push_back(&entry);
+            }
+        }
+        m_namespaceIndexOf = catalog;
+    }
+    const auto found = m_namespaceIndex.find(globalId);
+    if (found == m_namespaceIndex.end()) {
+        return nullptr;
+    }
+    for (const project::AssetEntry* entry : found->second) {
+        if (entry->file == file) {
+            return entry;
+        }
+    }
+    return found->second.front();
+}
+
+void Inspector::showTemplateLinks(const project::AssetEntry& asset)
+{
+    Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(asset.file);
+    if (!pack) {
+        return;
+    }
+    const std::optional<container::AssetRecord> record = recordOf(**pack, asset);
+    if (!record) {
+        return;
+    }
+    const project::Catalog* catalog = m_context.catalog();
+    const QString links = QStringLiteral("Links");
+    for (const effect::EffectLink& link : effect::effectLinksOf((*pack)->bytes(), *record)) {
+        QString key = QStringLiteral("field %1").arg(link.hostField);
+        if (!link.bone.empty()) {
+            key += QStringLiteral(" at %1").arg(QString::fromStdString(link.bone));
+        }
+        QString value = QStringLiteral("%1 %2").arg(link.sound ? QStringLiteral("action") : QStringLiteral("effect"),
+                                                    QString::fromStdString(link.name));
+        const project::AssetEntry* target = namespaceEntry(link.globalId, asset.file);
+        if (target == nullptr) {
+            value += QStringLiteral("  (id %1, not in the installation)").arg(link.globalId);
+        } else {
+            value += QStringLiteral("  (%1)").arg(QString::fromStdWString(target->file.filename().wstring()));
+            if (target->name != link.name) {
+                value += QStringLiteral(" now named %1").arg(QString::fromStdString(target->name));
+            }
+        }
+        QTreeWidgetItem* row = addRow(key, value, links);
+        if (target != nullptr && catalog != nullptr && row != nullptr) {
+            row->setData(0, Qt::UserRole, QString::fromStdString(catalog->refOf(*target).toString()));
+            row->setToolTip(0, QStringLiteral("Click to open the record"));
+        }
+    }
+
+    // the chase and guard behaviours of a character name a target priority
+    // set of the system pack by id
+    const std::vector<effect::PriorityLink> priorities = effect::priorityLinksOf((*pack)->bytes(), *record);
+    if (priorities.empty() || !m_context.project()) {
+        return;
+    }
+    std::optional<effect::TargetPriorities> sets;
+    if (Result<std::shared_ptr<const container::Pack>> system =
+            m_context.packs().open(m_context.project()->gameRoot / "Resources" / "System.psp")) {
+        if (Result<effect::TargetPriorities> loaded = effect::loadTargetPriorities(**system)) {
+            sets = std::move(*loaded);
+        }
+    }
+    const QString group = QStringLiteral("Target priorities");
+    for (const effect::PriorityLink& link : priorities) {
+        const effect::TargetPrioritySet* set = sets ? sets->set(link.setId) : nullptr;
+        QString value = set != nullptr ? QString::fromStdString(set->name)
+                                       : QStringLiteral("set %1 (not in System.psp item 71)").arg(link.setId);
+        if (set != nullptr) {
+            const auto weight = [](const std::optional<i32>& w) {
+                return w ? QString::number(*w) : QStringLiteral("-");
+            };
+            value += QStringLiteral("  brown %1, red %2, green %3, blue %4, others %5, overlord %6")
+                         .arg(weight(set->brown), weight(set->red), weight(set->green), weight(set->blue),
+                              weight(set->others), weight(set->overlord));
+        }
+        addRow(QString::fromStdString(link.behaviourName), value, group);
+    }
+}
+
+void Inspector::showActionSounds(const project::AssetEntry& asset)
+{
+    Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(asset.file);
+    if (!pack) {
+        return;
+    }
+    const std::optional<container::AssetRecord> record = recordOf(**pack, asset);
+    if (!record) {
+        return;
+    }
+    const Result<effect::Action> action = effect::parseAction((*pack)->bytes(), *record);
+    if (!action) {
+        return;
+    }
+    const project::Catalog* catalog = m_context.catalog();
+    const QString sounds = QStringLiteral("Sounds");
+    QString summary = QStringLiteral("%1 events, next id %2").arg(action->events.size()).arg(action->nextEventId);
+    if (action->maxSimultaneous) {
+        summary += QStringLiteral(", max simultaneous %1").arg(*action->maxSimultaneous);
+    }
+    if (action->nextDelay) {
+        summary += QStringLiteral(", next delay %1 s").arg(static_cast<double>(*action->nextDelay));
+        if (action->nextDelaySpread) {
+            summary += QStringLiteral(" +- %1").arg(static_cast<double>(*action->nextDelaySpread));
+        }
+    }
+    addRow(QStringLiteral("Action"), summary, sounds);
+    AssetRef packRef = catalog != nullptr ? catalog->refOf(asset) : AssetRef{};
+    for (const effect::Event& event : action->events) {
+        QString value = QString::fromStdString(event.soundName);
+        if (!event.soundChunk.empty()) {
+            value += QStringLiteral("  %1").arg(QString::fromStdString(event.soundChunk));
+        }
+        QStringList numbers;
+        if (const QString volume = numberText(event.field(63)); !volume.isEmpty()) {
+            numbers << QStringLiteral("volume %1").arg(volume);
+        }
+        if (const QString frequency = numberText(event.field(61)); !frequency.isEmpty() && frequency != "-1") {
+            QString text = QStringLiteral("frequency %1").arg(frequency);
+            if (const QString spread = numberText(event.field(62)); !spread.isEmpty()) {
+                text += QStringLiteral(" +- %1").arg(spread);
+            }
+            numbers << text;
+        }
+        const QString near = numberText(event.field(65));
+        const QString far = numberText(event.field(66));
+        if (!near.isEmpty() && !far.isEmpty()) {
+            numbers << QStringLiteral("distance %1..%2").arg(near, far);
+        }
+        if (!numbers.isEmpty()) {
+            value += QStringLiteral("  (%1)").arg(numbers.join(QStringLiteral(", ")));
+        }
+        QTreeWidgetItem* row =
+            addRow(QStringLiteral("event %1 %2").arg(event.id).arg(QString::fromStdString(event.name)), value, sounds);
+        // the sound record lies in the main list of the same pack on most actions
+        if (catalog != nullptr && row != nullptr && !event.soundChunk.empty()) {
+            AssetRef soundRef = packRef;
+            soundRef.kind = AssetKind::Sound;
+            soundRef.chunk = event.soundChunk;
+            soundRef.name = event.soundName;
+            if (catalog->find(soundRef) != nullptr) {
+                row->setData(0, Qt::UserRole, QString::fromStdString(soundRef.toString()));
+                row->setToolTip(0, QStringLiteral("Click to open the sound"));
+            }
+        }
     }
 }
 

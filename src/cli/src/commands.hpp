@@ -42,8 +42,10 @@ int runText(const Args& args);     // text <gameRoot> [--table tag] [--key k] [-
 int runQuests(const Args& args);   // quests <gameRoot> [--lang language] [--json]
 int runShader(const Args& args);   // shader <gameRoot|System.psp> [<name|chunk>] [--source] [--json]
 int runEffect(const Args& args);   // effect <pack|gameRoot> [<name|chunk>] [--root <gameRoot>] [--json]
-int runLayout(const Args& args);   // layout <pack|gameRoot> [<window>] [--root <gameRoot>] [--json]
-int runLab(const Args& args);      // lab tree|hex|stats|diff|find - the format research bench
+int runAction(
+    const Args& args); // action <pack|gameRoot> [<name|chunk>] [--root <gameRoot>] [--slots] [--priorities] [--json]
+int runLayout(const Args& args); // layout <pack|gameRoot> [<window>] [--root <gameRoot>] [--json]
+int runLab(const Args& args);    // lab tree|hex|stats|diff|find - the format research bench
 int runHelp(const Args& args);
 
 } // namespace th::cli

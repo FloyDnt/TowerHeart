@@ -1,5 +1,6 @@
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
+#include <th/export/action_exporter.hpp>
 #include <th/export/exporter.hpp>
 #include <th/export/image_exporter.hpp>
 #include <th/export/layout_exporter.hpp>
@@ -196,6 +197,7 @@ ExporterRegistry defaultExporters()
     registry.add(std::make_unique<ScriptExporter>());
     registry.add(std::make_unique<TextExporter>());
     registry.add(std::make_unique<LayoutExporter>());
+    registry.add(std::make_unique<ActionExporter>());
     return registry;
 }
 

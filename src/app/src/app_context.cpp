@@ -503,6 +503,9 @@ void AppContext::openAsset(const AssetRef& ref)
     case AssetKind::Video: openVideo(ref); return;
     default: break;
     }
+    // a kind no document reads is still shown: the inspector describes the
+    // record, which is what a link row of a template or an action leads to
+    select(entry);
     emit statusMessage(QStringLiteral("%1 is a %2; no document reads that kind yet")
                            .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))),
                        8000);

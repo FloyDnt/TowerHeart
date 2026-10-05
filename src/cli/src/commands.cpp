@@ -10,6 +10,7 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/effect/effect.hpp>
+#include <th/export/action_exporter.hpp>
 #include <th/export/cutscene_view.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/export_preset.hpp>
@@ -85,7 +86,8 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
 constexpr const char* kBoolOptions[] = {
     "verbose",   "quiet",           "json",    "help",           "list",        "flip",         "entities",
     "unknown",   "expansion",       "source",  "embed-textures", "dry-run",     "no-overwrite", "script-listing",
-    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown",     "disasm"};
+    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown",     "disasm",
+    "slots",     "priorities"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",          "offset",     "end",          "depth",        "children",
@@ -238,8 +240,10 @@ Args parseArgs(int argc, char** argv)
         "key", "text: the row named by TAG@SCENE ID@TEXT ID",
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
-        "disasm", "shader: print the byte code instruction by instruction")("out", "export: output folder",
-                                                                            cxxopts::value<std::string>())(
+        "disasm", "shader: print the byte code instruction by instruction")(
+        "slots", "action: the slots of item 78 of the system pack")(
+        "priorities", "action: the target priority sets of item 71 of the system pack")("out", "export: output folder",
+                                                                                        cxxopts::value<std::string>())(
         "preset", "export: named preset applied before the flags below, Blender | Unity | Godot | Archive | Custom",
         cxxopts::value<std::string>())("layout", "export: mirror the installation or flatten it, mirror | flat",
                                        cxxopts::value<std::string>())(
@@ -382,6 +386,14 @@ int runHelp(const Args&)
     line("                                                spawn other types or play a sound, and the cells of the");
     line("                                                particle map the sprites are cut from; --root reaches");
     line("                                                the map table of the system pack from another pack");
+    line("  thcli action <pack|game root>                the sound actions of the namespaces of a pack (a game");
+    line("               [<name|chunk>] [--json]         root names System.psp): one line each, or for one name");
+    line("               [--root <game root>]            its events with the sound record each one plays, the");
+    line("               [--slots] [--priorities]        pack that holds it when the installation is found above");
+    line("                                                the pack or by --root, and the fields the schema names;");
+    line("                                                --slots lists item 78 of the system pack, the engine");
+    line("                                                events bound to an action, --priorities item 71, the");
+    line("                                                target priority sets of the minion colours");
     line("  thcli layout <pack|game root> [<window>]     the window layouts of an interface pack (a game root");
     line("               [--root <game root>] [--json]    names Interface.prp): one line per window, or for one");
     line("                                                window its tree of controls with their place in the");
@@ -3762,6 +3774,304 @@ int runEffect(const Args& args)
         json::Value out = json::Value::object();
         out.set("file", file::toUtf8(path));
         out.set("effects", std::move(all));
+        printJson(out);
+    }
+    return 0;
+}
+
+/// Whether the pack is the system pack by name.
+bool isSystemPack(const std::filesystem::path& path)
+{
+    return str::iequals(file::toUtf8(path.filename()), "System.psp");
+}
+
+/// The fields of an event of a sound action worth a line: the ones the
+/// schema names, and any other that is not a zero vector or the -1 of the
+/// particle type an action never spawns.
+void printActionEventFields(const effect::Event& event)
+{
+    for (const effect::Field& field : event.fields) {
+        if (field.id == effect::eventField::kId || field.id == effect::eventField::kName ||
+            field.id == effect::eventField::kSoundLink || field.id == effect::eventField::kTargetEmitter) {
+            continue;
+        }
+        if (field.kind == effect::Field::Kind::Vec3 && field.vec3.x == 0.0f && field.vec3.y == 0.0f &&
+            field.vec3.z == 0.0f) {
+            continue;
+        }
+        line("{}{} {} {}", "          ", padLeft(std::to_string(field.id), 3),
+             padRight(effectFieldName(effect::recordClass::kEvent, field.id), 28),
+             fieldValueText(effect::recordClass::kEvent, field));
+    }
+}
+
+std::string soundColumn(const effect::Event& event, const exporter::ActionResolver& resolver)
+{
+    if (event.soundChunk.empty() && event.soundName.empty()) {
+        return "-";
+    }
+    std::string text = event.soundChunk.empty() ? std::string("?") : event.soundChunk;
+    if (!event.soundName.empty()) {
+        text += "  " + event.soundName;
+    }
+    const exporter::ResolvedSound resolved = exporter::resolveSound(event.soundChunk, resolver);
+    if (resolved.resolved) {
+        text += "  (" + resolved.file;
+        if (!resolved.name.empty() && resolved.name != event.soundName) {
+            text += ", record " + resolved.name;
+        }
+        text += ")";
+    } else {
+        text += "  (unresolved)";
+    }
+    return text;
+}
+
+void printAction(const effect::Action& action, const exporter::ActionResolver& resolver)
+{
+    line("action     : {}  {}  (global id {}, flag {})", action.chunk, action.name, action.globalId,
+         static_cast<int>(action.flag));
+    std::string limits;
+    if (action.maxSimultaneous) {
+        limits += str::format("; max simultaneous {}", *action.maxSimultaneous);
+    }
+    if (action.nextDelay) {
+        limits += str::format("; next delay {} s", *action.nextDelay);
+        if (action.nextDelaySpread) {
+            limits += str::format(" +- {}", *action.nextDelaySpread);
+        }
+    }
+    line("events     : {}, next id {}{}", action.events.size(), action.nextEventId, limits);
+    for (const effect::Event& event : action.events) {
+        line("");
+        line("  event {}  {}  sound {}", event.id < 0 ? std::string("-") : std::to_string(event.id), event.name,
+             soundColumn(event, resolver));
+        printActionEventFields(event);
+    }
+}
+
+std::string weightText(const std::optional<i32>& weight)
+{
+    return weight ? std::to_string(*weight) : std::string("-");
+}
+
+int printTargetPriorities(const container::Pack& systemPack, bool asJson)
+{
+    Result<effect::TargetPriorities> priorities = effect::loadTargetPriorities(systemPack);
+    if (!priorities) {
+        return fail(priorities.error().message);
+    }
+    if (asJson) {
+        json::Value out = exporter::targetPrioritiesJson(*priorities);
+        out.set("file", file::toUtf8(systemPack.path()));
+        printJson(out);
+        return 0;
+    }
+    line("file       : {}", file::toUtf8(systemPack.path()));
+    line("item 71    : {} target priority sets, next id {}; fields 40 {} 43 {} 46 {}", priorities->sets.size(),
+         priorities->nextSetId, priorities->range, static_cast<int>(priorities->flag), priorities->rangeTwo);
+    line("");
+    line("{} {} {} {} {} {} {} {}", pad("id", 3), pad("name", 40), padLeft("brown", 6), padLeft("red", 6),
+         padLeft("green", 6), padLeft("blue", 6), padLeft("others", 6), padLeft("overlord", 8));
+    for (const effect::TargetPrioritySet& set : priorities->sets) {
+        line("{} {} {} {} {} {} {} {}", pad(std::to_string(set.id), 3), pad(set.name, 40),
+             padLeft(weightText(set.brown), 6), padLeft(weightText(set.red), 6), padLeft(weightText(set.green), 6),
+             padLeft(weightText(set.blue), 6), padLeft(weightText(set.others), 6),
+             padLeft(weightText(set.overlord), 8));
+    }
+    return 0;
+}
+
+int printActionSlots(const container::Pack& systemPack, bool asJson)
+{
+    Result<effect::ActionSlots> slots = effect::loadActionSlots(systemPack);
+    if (!slots) {
+        return fail(slots.error().message);
+    }
+    const effect::ActionLoader actions(systemPack);
+    const effect::EffectLoader effects(systemPack);
+    const json::Value document = exporter::actionSlotsJson(*slots, &actions, &effects);
+    if (asJson) {
+        json::Value out = document;
+        out.set("file", file::toUtf8(systemPack.path()));
+        printJson(out);
+        return 0;
+    }
+    line("file       : {}", file::toUtf8(systemPack.path()));
+    std::string numbers;
+    for (const effect::Field& field : slots->parameters) {
+        if (field.id != 40) {
+            numbers += str::format(" {}={}", field.id, fieldValueText({}, field));
+        }
+    }
+    line("item 78    : {} bound slots, version {}; other numbers{}", slots->entries.size(), slots->version, numbers);
+    line("");
+    line("{} {} {} {} {}", pad("slot", 4), padLeft("global id", 10), pad("kind", 7), pad("chunk", 12), "name");
+    size_t index = 0;
+    for (const json::Value& entry : document.get("slots").asArray()) {
+        const effect::ActionSlot& slot = slots->entries[index++];
+        const bool resolved = entry.get("resolved").asBool();
+        line("{} {} {} {} {}", pad(std::to_string(slot.slot), 4), padLeft(std::to_string(slot.targetId), 10),
+             pad(resolved ? entry.get("kind").asString() : std::string("?"), 7),
+             pad(resolved ? entry.get("chunk").asString() : std::string("-"), 12), slot.name);
+    }
+    return 0;
+}
+
+int runAction(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli action <pack|game root> [<name|chunk>] [--root <game root>] [--slots] "
+                    "[--priorities] [--json]");
+    }
+    const std::filesystem::path given = file::fromUtf8(args.positional[0]);
+    const std::filesystem::path path = effectPackPath(given);
+    Result<container::Pack> opened = container::Pack::open(path);
+    if (!opened) {
+        return fail(opened.error().message);
+    }
+    const std::string wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
+    const bool asJson = args.has("json");
+    const std::filesystem::path gameRoot = args.has("root") ? file::fromUtf8(args.get("root")) : installationOf(path);
+    if (args.has("root") && !ContentRoot(gameRoot).valid()) {
+        return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));
+    }
+
+    if (args.has("slots") || args.has("priorities")) {
+        // both tables live in the system pack: the one opened, or the one of the installation
+        std::optional<container::Pack> system;
+        const container::Pack* systemPack = &*opened;
+        if (!isSystemPack(path)) {
+            if (gameRoot.empty()) {
+                return fail("--slots and --priorities read System.psp: name it, or a game root, or pass --root");
+            }
+            Result<container::Pack> loaded = container::Pack::open(effectPackPath(gameRoot));
+            if (!loaded) {
+                return fail(loaded.error().message);
+            }
+            system = std::move(*loaded);
+            systemPack = &*system;
+        }
+        if (args.has("priorities")) {
+            if (const int code = printTargetPriorities(*systemPack, asJson); code != 0) {
+                return code;
+            }
+            if (args.has("slots") && !asJson) {
+                line("");
+            }
+        }
+        if (args.has("slots")) {
+            return printActionSlots(*systemPack, asJson);
+        }
+        return 0;
+    }
+
+    const effect::ActionLoader loader(*opened);
+    if (wanted.empty()) {
+        json::Value all = json::Value::array();
+        size_t events = 0;
+        if (!asJson) {
+            line("{} {} {} {} {} {}", pad("chunk", 16), pad("name", 40), padLeft("global id", 10), padLeft("events", 6),
+                 padLeft("max", 4), "next delay");
+        }
+        for (const container::AssetRecord& record : loader.actions()) {
+            Result<effect::Action> parsed = loader.load(record);
+            if (!parsed) {
+                return fail(parsed.error().message);
+            }
+            events += parsed->events.size();
+            if (asJson) {
+                json::Value entry = json::Value::object();
+                entry.set("chunk", parsed->chunk);
+                entry.set("name", parsed->name);
+                entry.set("globalId", static_cast<unsigned>(parsed->globalId));
+                entry.set("events", static_cast<unsigned long long>(parsed->events.size()));
+                if (parsed->maxSimultaneous) {
+                    entry.set("maxSimultaneous", *parsed->maxSimultaneous);
+                }
+                if (parsed->nextDelay) {
+                    entry.set("nextDelay", static_cast<double>(*parsed->nextDelay));
+                }
+                all.push(std::move(entry));
+                continue;
+            }
+            std::string delay = "-";
+            if (parsed->nextDelay) {
+                delay = str::format("{}", *parsed->nextDelay);
+                if (parsed->nextDelaySpread) {
+                    delay += str::format(" +- {}", *parsed->nextDelaySpread);
+                }
+            }
+            line("{} {} {} {} {} {}", pad(parsed->chunk, 16), pad(parsed->name, 40),
+                 padLeft(std::to_string(parsed->globalId), 10), padLeft(std::to_string(parsed->events.size()), 6),
+                 padLeft(parsed->maxSimultaneous ? std::to_string(*parsed->maxSimultaneous) : std::string("-"), 4),
+                 delay);
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("actions", std::move(all));
+            printJson(out);
+        } else {
+            line("");
+            line("{} sound actions, {} events in {}", loader.actions().size(), events, file::toUtf8(path));
+        }
+        return 0;
+    }
+
+    const std::vector<const container::AssetRecord*> found = loader.find(wanted);
+    if (found.empty()) {
+        return fail("no sound action is named " + wanted);
+    }
+    std::vector<effect::Action> actions;
+    for (const container::AssetRecord* record : found) {
+        Result<effect::Action> parsed = loader.load(*record);
+        if (!parsed) {
+            return fail(parsed.error().message);
+        }
+        actions.push_back(std::move(*parsed));
+    }
+
+    // the sounds: the pack itself first; the chunk index of the installation
+    // is built only when a sound lies elsewhere and a root is known
+    exporter::ActionResolver resolver;
+    resolver.pack = &*opened;
+    resolver.gameRoot = gameRoot;
+    bool elsewhere = false;
+    for (const effect::Action& action : actions) {
+        for (const effect::Event& event : action.events) {
+            elsewhere = elsewhere || (!event.soundChunk.empty() && opened->findRecord(event.soundChunk) == nullptr);
+        }
+    }
+    std::unique_ptr<project::Catalog> catalog;
+    std::unique_ptr<project::ChunkIndex> index;
+    if (elsewhere && !gameRoot.empty()) {
+        Result<project::Catalog> built = project::Catalog::build(ContentRoot{gameRoot});
+        if (built) {
+            catalog = std::make_unique<project::Catalog>(std::move(*built));
+            index = std::make_unique<project::ChunkIndex>(project::ChunkIndex::build(*catalog));
+            resolver.chunks = index.get();
+        }
+    }
+
+    json::Value all = json::Value::array();
+    bool first = true;
+    for (const effect::Action& action : actions) {
+        if (asJson) {
+            all.push(exporter::actionJson(action, resolver));
+            continue;
+        }
+        if (!first) {
+            line("");
+        }
+        first = false;
+        line("file       : {}", file::toUtf8(path));
+        printAction(action, resolver);
+    }
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("actions", std::move(all));
         printJson(out);
     }
     return 0;

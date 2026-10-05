@@ -146,17 +146,111 @@ constexpr FieldEntry kEffectEvent[] = {
      Confidence::Fact},
     {"54", "particles", FieldType::Int32, "Particles of the editor, how many to spawn: 1 on 6 425, up to 100.",
      Confidence::Hypothesis},
-    {"61", "soundFrequency", FieldType::Int32, "SFX Frequency of the editor, -1 on 9 756 and 44100 on 28.",
+    {"61", "soundFrequency", FieldType::Int32,
+     "SFX Frequency of the editor in Hz: -1 on 9 756 effect events and 44100 on 28; on the events of the sound "
+     "actions 45000 on 1 434 and 24000 to 47000 on the rest, -1 on 4 484.",
      Confidence::Hypothesis},
-    {"63", "soundVolume", FieldType::Float32, "SFX Volume (0-1) of the editor, 1 on 9 742 of 9 832.",
+    {"62", "soundFrequencySpread", FieldType::Int32,
+     "SFX Frequency (+-) of the editor: 500 to 8000 on 3 667 events of the sound actions, 3000 on 1 623.",
      Confidence::Hypothesis},
-    {"65", "soundMinDistance", FieldType::Float32, "SFX Min Distance of the editor, 5 on 9 630 of 9 828.",
+    {"63", "soundVolume", FieldType::Float32,
+     "SFX Volume (0-1) of the editor, 1 on 9 742 of 9 832 effect events; 0.2 to 1.3 on the sound actions, 0.9 on 1 "
+     "550.",
      Confidence::Hypothesis},
-    {"66", "soundMaxDistance", FieldType::Float32, "SFX Max Distance of the editor, 80 on 9 622 of 9 828.",
+    {"64", "soundVolumeSpread", FieldType::Float32,
+     "SFX Volume (+-) of the editor: 0.01 to 0.5 on 8 003 events of the sound actions, 0.1 on 2 733.",
      Confidence::Hypothesis},
-    {"70", "soundLink", FieldType::List, "One zero byte on all but four events; {21 name} names the sound.",
+    {"65", "soundMinDistance", FieldType::Float32,
+     "SFX Min Distance of the editor, 5 on 9 630 of 9 828 effect events; 1 to 50 on the sound actions, 3 on 2 054.",
+     Confidence::Hypothesis},
+    {"66", "soundMaxDistance", FieldType::Float32,
+     "SFX Max Distance of the editor, 80 on 9 622 of 9 828 effect events; 15 to 800 on the sound actions, 80 on 3 550.",
+     Confidence::Hypothesis},
+    {"69", "soundPriority", FieldType::Int32,
+     "SFX Priority of the editor by the order of its property table: -30000 to 30000 in steps of 10000 on 4 615 "
+     "events of the sound actions, -10000 on 2 194.",
+     Confidence::Hypothesis},
+    {"70", "soundLink", FieldType::List,
+     "The sound the event plays: {20 chunk of a sound record, 21 its name} on every event of a sound action; one "
+     "zero byte on all but four effect events.",
      Confidence::Fact, true},
-    {"70/21", "soundName", FieldType::String, "Name of the sound the event plays, SoulAbsorb.", Confidence::Fact},
+    {"70/20", "soundChunk", FieldType::String,
+     "Chunk of the sound record, [OVERLORD]SFX\\304; the record lies in the main list of a pack.", Confidence::Fact},
+    {"70/21", "soundName", FieldType::String, "Name of the sound record, BodyImpact07 or SoulAbsorb.",
+     Confidence::Fact},
+    {"72", "soundFadeTime", FieldType::Float32,
+     "SFX FadeInOut Time (s) of the editor: 0.1 to 1.5 on 92 events of the sound actions.", Confidence::Hypothesis},
+    {"74", "soundLinearFalloff", FieldType::Bool8,
+     "SFX LinearFalloff of the editor: the byte 1 on 140 events of the sound actions.", Confidence::Hypothesis},
+    {"76", "soundLowPassMinDistance", FieldType::Float32,
+     "SFX Low Pass Filter Min Distance of the editor: 4 to 80 on 167 events of the sound actions, 70 on 76.",
+     Confidence::Hypothesis},
+    {"77", "soundLowPassMaxDistance", FieldType::Float32,
+     "SFX Low Pass Filter Max Distance of the editor: 60 to 200 on the same 167 events, 200 on 80.",
+     Confidence::Hypothesis},
+};
+
+// The sound actions of the namespace items (11.12): the records the catalog
+// lists as the kind "action", TGCSFXSettings in the executable. An action is a
+// list of the event records of the effects, each naming one sound record; the
+// game plays them as the variants of one noise. The templates name an action
+// through the sound links (88,7,70,0), the scripts through PlaySound2D(global
+// id), the system pack binds 67 of them to interface events in item 78.
+constexpr FieldEntry kAction[] = {
+    {"1", "payload", FieldType::Byte, "One zero byte on every record of the game; the events sit in field 40.",
+     Confidence::Fact, true},
+    {"19", "endMarker", FieldType::Int32, "Always -1; the marker every record of the game carries.",
+     Confidence::Hypothesis, true},
+    {"20", "chunk", FieldType::String, "Chunk of the record, [namespace]<editor group id>\\index.", Confidence::Fact,
+     true},
+    {"21", "name", FieldType::String, "Display name of the action, Send Minion Voice, Beetle Walk or Death.",
+     Confidence::Fact, true},
+    {"22", "globalId", FieldType::Id,
+     "Global id, the one every namespace record carries; a sound link of a template, a slot of item 78 and "
+     "PlaySound2D of the scripts name it.",
+     Confidence::Fact, true},
+    {"23", "flag", FieldType::Byte, "The byte 1 on every record of the game.", Confidence::Fact, true},
+    {"40", "events", FieldType::List, "List {10 next id, 1 -> the event records, 20, 21, 22}.", Confidence::Fact, true},
+    {"40/10", "nextEventId", FieldType::Int32, "Above every event id of the action, 1 to 83.", Confidence::Fact, true},
+    {"40/1", "eventList", FieldType::Records,
+     "The event records (8,0,115,0), 1 to 42 of them; 8 561 over the 1 984 actions; one zero byte on one action.",
+     Confidence::Fact, true},
+    {"40/20", "maxSimultaneous", FieldType::Int32,
+     "MaxSimultaneous of the editor, how many sounds of the action may play at once: 1 to 16 on 572 actions.",
+     Confidence::Hypothesis},
+    {"40/21", "nextDelay", FieldType::Float32,
+     "NextDelay (s) of the editor, the pause before another sound of the action: 0.01 to 9 on 533 actions.",
+     Confidence::Hypothesis},
+    {"40/22", "nextDelaySpread", FieldType::Float32, "NextDelay (+-) of the editor: 0.01 to 3 on 528 actions.",
+     Confidence::Hypothesis},
+};
+
+// The target priority sets of item 71 of System.psp (11.12). The weights are
+// named after the property table of the editor, Brown, Red, Green, Blue and
+// Overlord Priority: the set "Wisp - Minions (BRG) Only" carries 20, 21 and 22
+// and no 23 or 26, the set of id 10 for the Overlord alone carries 26 alone.
+constexpr FieldEntry kTargetPrioritySet[] = {
+    {"1", "id", FieldType::Int32,
+     "Id of the set, 4 to 10; the chase and guard behaviours of the characters name it in their field 32.",
+     Confidence::Fact, true},
+    {"2", "name", FieldType::String, "Name of the set, Default Target or Wisp - Minions (BRG) Only.", Confidence::Fact,
+     true},
+    {"20", "brownPriority", FieldType::Int32, "Weight of the brown minions as a target; 1000 in the default set.",
+     Confidence::Fact},
+    {"21", "redPriority", FieldType::Int32, "Weight of the red minions; 900 in the default set.", Confidence::Fact},
+    {"22", "greenPriority", FieldType::Int32, "Weight of the green minions; 800 in the default set.", Confidence::Fact},
+    {"23", "bluePriority", FieldType::Int32,
+     "Weight of the blue minions; 600 in the default set, absent from the set for browns, reds and greens.",
+     Confidence::Fact},
+    {"25", "othersPriority", FieldType::Int32,
+     "Weight of the characters that are neither minions nor the Overlord: 1 on the set for a cutscene beast "
+     "that hunts NPCs only, 0 on the other six.",
+     Confidence::Hypothesis, true},
+    {"26", "overlordPriority", FieldType::Int32,
+     "Weight of the Overlord; 700 in the default set, 100 where the name says Overlord first, absent where "
+     "it says minions only.",
+     Confidence::Fact},
+    {"32", "flag", FieldType::Byte, "One zero byte, on the cutscene set alone.", Confidence::Hypothesis},
 };
 
 // The link records a template keeps in wrapped lists: kind 64 characters in
@@ -179,10 +273,17 @@ constexpr FieldEntry kSoundLink[] = {
     {"22", "bone", FieldType::String, "Name of the bone the sound plays at, on 1 381 links.", Confidence::Fact},
     {"25", "mode", FieldType::Int32, "0, 1 or 2 on every link; what it selects is not settled.", Confidence::Hypothesis,
      true},
-    {"40", "target", FieldType::List, "List {20 -> the sound reference}.", Confidence::Fact, true},
-    {"40/20", "targetRef", FieldType::List, "List {19 id, 20 name} of the sound.", Confidence::Fact, true},
-    {"40/20/19", "targetId", FieldType::Id, "Id of the sound record.", Confidence::Fact, true},
-    {"40/20/20", "targetName", FieldType::String, "Name of the sound record, flesh or fire.", Confidence::Fact, true},
+    {"40", "target", FieldType::List, "List {20 -> the sound action reference}.", Confidence::Fact, true},
+    {"40/20", "targetRef", FieldType::List, "List {19 global id, 20 name} of the sound action.", Confidence::Fact,
+     true},
+    {"40/20/19", "targetId", FieldType::Id,
+     "Global id of a sound action record (176,0,0,4), its field 22: 3 066 of the 3 074 links of the game find "
+     "one in the installation.",
+     Confidence::Fact, true},
+    {"40/20/20", "targetName", FieldType::String,
+     "Name of the sound action beside its id, Flesh Impact or Fire Bowl Loop; equal to the name of the record on "
+     "2 892 of the 3 066 resolved links, the rest were renamed after the link was made.",
+     Confidence::Fact, true},
 };
 
 constexpr ClassSchema kClasses[] = {
@@ -202,8 +303,22 @@ constexpr ClassSchema kClasses[] = {
      "characters and in fields 41, 66, 139, 202 and 203 of the other kinds.",
      kEffectLink, "objectTemplate", "117/1/*"},
     {"soundLink", ClassFlag(88, 7, 70, 0), true, Scope::Pack,
-     "A sound a template names, by id and name, beside the effect links of the same fields.", kSoundLink,
+     "A sound action a template names, by global id and name, beside the effect links of the same fields.", kSoundLink,
      "objectTemplate", "117/1/*"},
+    {"action",
+     ClassFlag(176, 0, 0, 4),
+     true,
+     Scope::Pack,
+     "A sound action of a namespace item: the sound events it is made of, each naming one sound record, and the "
+     "limits on how often they play.",
+     kAction,
+     {},
+     {},
+     "40/1/*"},
+    {"targetPrioritySet", ClassFlag(59, 0, 70, 0), true, Scope::Pack,
+     "One of the seven target priority sets of item 71 of the system pack: the weights of the minion colours, "
+     "the Overlord and the rest when a character picks a target.",
+     kTargetPrioritySet, "systemTables", "71/45/1/*"},
 };
 
 } // namespace

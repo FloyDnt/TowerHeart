@@ -129,7 +129,7 @@ th_add_executable(th_app
         panels/dialogue_browser.hpp
         panels/dialogue_browser.cpp
         resources/app.qrc
-    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text th::effect Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 if(Qt6Multimedia_FOUND)
