@@ -195,7 +195,8 @@ constexpr FieldEntry kEffectEvent[] = {
 // list of the event records of the effects, each naming one sound record; the
 // game plays them as the variants of one noise. The templates name an action
 // through the sound links (88,7,70,0), the scripts through PlaySound2D(global
-// id), the system pack binds 67 of them to interface events in item 78.
+// id), and item 78 of the system pack binds 54 of them (46 distinct) to its 57
+// interface slots.
 constexpr FieldEntry kAction[] = {
     {"1", "payload", FieldType::Byte, "One zero byte on every record of the game; the events sit in field 40.",
      Confidence::Fact, true},
