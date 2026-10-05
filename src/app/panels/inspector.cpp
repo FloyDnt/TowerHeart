@@ -442,6 +442,25 @@ void Inspector::showEntity()
             row(QStringLiteral("Next"), namedEntity(entity->linkId));
         }
     }
+    if (entity->hasLight) {
+        // the light block of field 3080: colour bytes as stored, the radius,
+        // the falloff the flag picks and the effect the type number names
+        const map::PointLight& light = entity->light;
+        const char* effect = light.effect == map::LightEffect::Flicker ? "flicker"
+                             : light.effect == map::LightEffect::Fade  ? "fade"
+                                                                       : "none";
+        row(QStringLiteral("Light"), QStringLiteral("colour %1 %2 %3, radius %4, %5 falloff, %6 above")
+                                         .arg(light.color & 0xFF)
+                                         .arg((light.color >> 8) & 0xFF)
+                                         .arg((light.color >> 16) & 0xFF)
+                                         .arg(QString::number(light.radius, 'f', 1))
+                                         .arg(light.quadratic ? QStringLiteral("quadratic") : QStringLiteral("linear"))
+                                         .arg(QString::number(light.offset.y, 'f', 1)));
+        row(QStringLiteral("Light effect"), QStringLiteral("%1, speed %2, value %3")
+                                                .arg(QLatin1String(effect))
+                                                .arg(QString::number(light.effectSpeed, 'g', 4))
+                                                .arg(QString::number(light.effectValue, 'g', 4)));
+    }
     row(QStringLiteral("Script"),
         entity->scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity->scriptName));
     showEntityScripts();

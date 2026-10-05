@@ -212,6 +212,21 @@ MapScene buildMapScene(const map::Map& source)
     built.waterLevel = terrain.waterLevel;
     built.palette = terrainPalette();
     built.links = buildMapLinks(source);
+    for (size_t g = 0; g < source.groups.size(); ++g) {
+        const map::EntityGroup& group = source.groups[g];
+        for (size_t e = 0; e < group.entities.size(); ++e) {
+            const map::Entity& entity = group.entities[e];
+            if (!entity.hasLight || !entity.hasTransform) {
+                continue;
+            }
+            MapPointLight light;
+            light.light = pointLightLook(entity);
+            light.entityId = entity.id;
+            light.group = static_cast<u32>(g);
+            light.entity = static_cast<u32>(e);
+            built.lights.push_back(light);
+        }
+    }
     if (terrain.width < 2 || terrain.height < 2 ||
         terrain.cells.size() < static_cast<size_t>(terrain.width) * terrain.height) {
         log::warning(kLog, "map {} carries no usable height grid", source.mapId);
@@ -337,6 +352,16 @@ MapScene buildMapScene(const map::Map& source)
         }
     }
     return built;
+}
+
+ScenePointLight pointLightLook(const map::Entity& entity)
+{
+    ScenePointLight look;
+    const Vec3 at = entity.lightPosition();
+    look.position = {at.x, at.y, at.z};
+    look.color = lightColour(Vec3{entity.light.red(), entity.light.green(), entity.light.blue()});
+    look.attenuation = attenuationOf(entity.light.radius, entity.light.quadratic);
+    return look;
 }
 
 MapEnvironment environmentLook(const map::EnvironmentPreset& preset)
@@ -517,6 +542,11 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         scene.light = built.environment.light;
         scene.fog = built.environment.fog;
         scene.background = built.environment.background;
+    }
+    // every light until applyMapFilter() narrows them to the shown groups
+    scene.pointLights.clear();
+    for (const MapPointLight& light : built.lights) {
+        scene.pointLights.push_back(light.light);
     }
     for (TerrainTile& tile : built.tiles) {
         tile.item = -1;

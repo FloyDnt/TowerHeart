@@ -71,35 +71,65 @@ constexpr FieldEntry kObjectGroup[] = {
     {"32", "entities", FieldType::Records, "The entities the group places.", Confidence::Fact, true},
 };
 
-constexpr FieldEntry kEntity[] = {
-    {"10", "id", FieldType::Id, "Id of the entity inside its map.", Confidence::Fact, true},
-    {"11", "templateId", FieldType::Id,
-     "Global id of the template it draws, 0xFFFFFFFF when it has none; one entity of a map in three leaves the "
-     "field out altogether.",
-     Confidence::Fact},
-    {"12", "scriptName", FieldType::String, "Name the scripts of the map address the entity by.", Confidence::Fact},
-    {"20", "position", FieldType::Vec3, "Where the entity stands; a logical entity has no position at all.",
-     Confidence::Fact},
-    {"21", "rotation", FieldType::Quaternion, "Turn of the entity; a multiple of 90 degrees on a structure.",
-     Confidence::Fact},
-    {"22", "navCellX", FieldType::Int32,
-     "Navigation cell: twice the x of the position, rounded down; 55 009 of the 55 146 placed entities that carry "
-     "the pair agree, the rest were moved after the pair was written.",
-     Confidence::Fact},
-    {"23", "navCellZ", FieldType::Int32, "Navigation cell: twice the z of the position, rounded down.",
-     Confidence::Fact},
-    {"24", "cullGroup", FieldType::Int32, "Priority and culling group; 127 almost everywhere.", Confidence::Fact},
-    {"41", "seed", FieldType::Byte, "Random seed of the entity; the scale of its template is picked from it.",
-     Confidence::Hypothesis},
-    {"42", "targetId", FieldType::Id,
-     "On a spawner, the id of another entity of the map; on everything else a single byte that is always 1.",
-     Confidence::Fact},
-    {"60", "displayName", FieldType::String, "Display name of a logical entity, or a vector.", Confidence::Fact},
-    {"70", "reference", FieldType::List,
-     "A block {10 -> id}: the spawn group of a character spawner (class 60), the next point of the path on a "
-     "waypoint marker (class 56, 1 309 chains), an id no record of the map carries on an item spawner (class 134).",
-     Confidence::Fact},
-};
+// The fields of an entity, one constant each so that the point light class
+// below lists the ones its records carry.
+constexpr FieldEntry fEntityId{"10", "id", FieldType::Id, "Id of the entity inside its map.", Confidence::Fact, true};
+constexpr FieldEntry fEntityTemplateId{
+    "11", "templateId", FieldType::Id,
+    "Global id of the template it draws, 0xFFFFFFFF when it has none; one entity of a map in three leaves the "
+    "field out altogether.",
+    Confidence::Fact};
+constexpr FieldEntry fEntityScriptName{"12", "scriptName", FieldType::String,
+                                       "Name the scripts of the map address the entity by.", Confidence::Fact};
+constexpr FieldEntry fEntityPosition{"20", "position", FieldType::Vec3,
+                                     "Where the entity stands; a logical entity has no position at all.",
+                                     Confidence::Fact};
+constexpr FieldEntry fEntityRotation{"21", "rotation", FieldType::Quaternion,
+                                     "Turn of the entity; a multiple of 90 degrees on a structure.", Confidence::Fact};
+constexpr FieldEntry fEntityNavCellX{
+    "22", "navCellX", FieldType::Int32,
+    "Navigation cell: twice the x of the position, rounded down; 55 009 of the 55 146 placed entities that carry "
+    "the pair agree, the rest were moved after the pair was written.",
+    Confidence::Fact};
+constexpr FieldEntry fEntityNavCellZ{"23", "navCellZ", FieldType::Int32,
+                                     "Navigation cell: twice the z of the position, rounded down.", Confidence::Fact};
+constexpr FieldEntry fEntityCullGroup{"24", "cullGroup", FieldType::Int32,
+                                      "Priority and culling group; 127 almost everywhere.", Confidence::Fact};
+constexpr FieldEntry fEntitySeed{"41", "seed", FieldType::Byte,
+                                 "Random seed of the entity; the scale of its template is picked from it.",
+                                 Confidence::Hypothesis};
+constexpr FieldEntry fEntityTargetId{
+    "42", "targetId", FieldType::Id,
+    "On a spawner, the id of another entity of the map; on everything else a single byte that is always 1.",
+    Confidence::Fact};
+constexpr FieldEntry fEntityDisplayName{"60", "displayName", FieldType::String,
+                                        "Display name of a logical entity, or a vector.", Confidence::Fact};
+constexpr FieldEntry fEntityReference{
+    "70", "reference", FieldType::List,
+    "A block {10 -> id}: the spawn group of a character spawner (class 60), the next point of the path on a "
+    "waypoint marker (class 56, 1 309 chains), an id no record of the map carries on an item spawner (class 134).",
+    Confidence::Fact};
+
+constexpr FieldEntry kEntity[] = {fEntityId,       fEntityTemplateId, fEntityScriptName,  fEntityPosition,
+                                  fEntityRotation, fEntityNavCellX,   fEntityNavCellZ,    fEntityCullGroup,
+                                  fEntitySeed,     fEntityTargetId,   fEntityDisplayName, fEntityReference};
+
+// The point lights of a map (11.9): the entities of class (4,33,70,0), 3 704
+// on the 37 maps, every one with the light block of field 3080. The game
+// lights its terrain with the five nearest in a pass of its own and the PL4
+// materials with up to four; no baked light is stored anywhere. A light
+// carries no display name and no reference field.
+constexpr FieldEntry kPointLight[] = {fEntityId,
+                                      fEntityTemplateId,
+                                      fEntityScriptName,
+                                      fEntityPosition,
+                                      fEntityRotation,
+                                      fEntityNavCellX,
+                                      fEntityNavCellZ,
+                                      fEntityCullGroup,
+                                      fEntitySeed,
+                                      fEntityTargetId,
+                                      TH_POINT_LIGHT_BLOCK("3080")};
 
 constexpr FieldEntry kSpawnGroup[] = {
     {"10", "id", FieldType::Id, "Id of the group; its own id space, not the one of the entities.", Confidence::Fact,
@@ -545,6 +575,10 @@ constexpr ClassSchema kClasses[] = {
     {"entity", ClassFlag(ClassFlag::kAny, ClassFlag::kAny, 70, 0), true, Scope::Map,
      "One placed object of a map; the second flag byte is the kind it shares with its template.", kEntity,
      "objectGroup", "32/1/*"},
+    {"pointLight", ClassFlag(4, 33, 70, 0), true, Scope::Map,
+     "A point light of a map: an entity of the lights family carrying the light block in field 3080, the copy "
+     "of the block its template keeps in field 70; 3 704 on the 37 maps, 62 on SlaveCamp.",
+     kPointLight, "objectGroup", "32/1/*"},
     {"spawnGroup", ClassFlag(100, 0, 70, 0), true, Scope::Map, "A group of units a spawn point of the map brings in.",
      kSpawnGroup, "map", "100/1/*"},
     {"spawnUnit", ClassFlag(98, 0, 70, 0), true, Scope::Map, "One unit of a spawn group.", kSpawnUnit, "spawnGroup",

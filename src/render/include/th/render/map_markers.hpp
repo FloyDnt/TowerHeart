@@ -42,9 +42,10 @@ inline constexpr size_t kFamilyCount = kEntityFamilies.size();
 /// no entity behind it at all.
 enum class MarkerKind : u8
 {
-    Family,        // entities of one family that draw no model
-    SpawnPoint,    // places a spawn group of item 100 puts its units at
-    CutsceneCamera // cameras of item 102
+    Family,         // entities of one family that draw no model
+    SpawnPoint,     // places a spawn group of item 100 puts its units at
+    CutsceneCamera, // cameras of item 102
+    PointLight      // entities carrying a light block, at the point the light shines from
 };
 
 /// Colour of the spawn point markers.
@@ -52,6 +53,9 @@ enum class MarkerKind : u8
 
 /// Colour of the cutscene camera markers.
 [[nodiscard]] glm::vec4 cameraColor();
+
+/// Colour of the point light markers.
+[[nodiscard]] glm::vec4 pointLightColor();
 
 /// Half the width of a marker in game units, which is also half a diagonal of
 /// the diamond. One cell of a height grid is one unit, so a marker is two
@@ -129,10 +133,12 @@ struct MapMarkerStats
     /// Entities with no place in the world at all: the logic records of a map
     /// carry no position, so nothing can be drawn for them.
     size_t placeless = 0;
-    /// Markers of the two layers, which are not entity counts: spawn points
-    /// are entities counted above as well, and a camera is no entity at all.
+    /// Markers of the layers, which are not entity counts: spawn points and
+    /// lights are entities counted above as well, and a camera is no entity
+    /// at all.
     size_t spawnPoints = 0;
     size_t cameras = 0;
+    size_t lights = 0;
 };
 
 /// Every entity of a map that is worth a marker rather than a model, sorted
@@ -146,11 +152,12 @@ struct MapMarkers
 };
 
 /// Sorts the entities of `map` that buildMapObjects() did not place, plus the
-/// ones it placed as editor stand-ins, into marker batches, and adds the two
-/// layer batches after them: one marker per spawn point of item 100 and one
-/// per camera of item 102. `objects` is the result of buildMapObjects() over
-/// the same map: the entities it turned into instances are the ones left out
-/// of the family batches.
+/// ones it placed as editor stand-ins, into marker batches, and adds the
+/// layer batches after them: one marker per spawn point of item 100, one per
+/// camera of item 102 and one per point light, at the point the light shines
+/// from. `objects` is the result of buildMapObjects() over the same map: the
+/// entities it turned into instances are the ones left out of the family
+/// batches.
 ///
 /// A spawn point is an entity as well and may draw a model of its own; its
 /// layer marker is drawn over that model rather than instead of it, because

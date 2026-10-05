@@ -78,6 +78,38 @@ bool readVec3(ByteSpan d, const List& list, u32 id, Vec3& out)
     return true;
 }
 
+/// The light block of an entity or a template: fields 3020 to 3027 of a
+/// nested list. A field that is not there keeps the default of the struct,
+/// the way the game treats a property its editor left out.
+bool parsePointLight(ByteSpan d, const Entry& entry, PointLight& out)
+{
+    std::optional<List> list = container::parseList(d, entry);
+    if (!list) {
+        return false;
+    }
+    if (const Entry* e = list->find(3020); e && e->size() >= 4) {
+        const i32 effect = container::readI32(d, *e);
+        out.effect = effect >= 0 && effect <= 2 ? static_cast<LightEffect>(effect) : LightEffect::None;
+    }
+    if (const Entry* e = list->find(3021); e && e->size() >= 4) {
+        out.effectSpeed = readF32At(d, *e);
+    }
+    if (const Entry* e = list->find(3022); e && e->size() >= 4) {
+        out.effectValue = readF32At(d, *e);
+    }
+    if (const Entry* e = list->find(3023); e && e->size() >= 4) {
+        out.quadratic = container::readI32(d, *e) != 0;
+    }
+    if (const Entry* e = list->find(3024); e && e->size() >= 4) {
+        out.color = container::readU32(d, *e) & 0xFFFFFFu;
+    }
+    readVec3(d, *list, 3025, out.offset);
+    if (const Entry* e = list->find(3027); e && e->size() >= 4) {
+        out.radius = readF32At(d, *e);
+    }
+    return true;
+}
+
 /// A reference field: `list { 10 -> u32 }`. Zero when the entry is not one.
 u32 refField(ByteSpan d, const Entry& entry)
 {
@@ -233,6 +265,9 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
         }
         if (const Entry* e = f.find(70)) {
             en.linkId = refField(d, *e);
+        }
+        if (const Entry* e = f.find(3080)) {
+            en.hasLight = parsePointLight(d, *e, en.light);
         }
         if (const Entry* e = f.find(60); e && e->size() >= 5) {
             // a string for logic entities, a vector for others
@@ -821,6 +856,17 @@ size_t Map::entityCount() const
     size_t n = 0;
     for (const EntityGroup& g : groups) {
         n += g.entities.size();
+    }
+    return n;
+}
+
+size_t Map::lightCount() const
+{
+    size_t n = 0;
+    for (const EntityGroup& g : groups) {
+        for (const Entity& e : g.entities) {
+            n += e.hasLight ? 1 : 0;
+        }
     }
     return n;
 }

@@ -734,6 +734,9 @@ void MainWindow::showMapStatus(const render::MapFilterCounts& counts)
     if (counts.links != 0) {
         line += QStringLiteral("; %1").arg(plural(counts.links, QStringLiteral("link"), QStringLiteral("links")));
     }
+    if (counts.lights != 0) {
+        line += QStringLiteral("; %1").arg(plural(counts.lights, QStringLiteral("light"), QStringLiteral("lights")));
+    }
     m_status->setText(line);
 }
 

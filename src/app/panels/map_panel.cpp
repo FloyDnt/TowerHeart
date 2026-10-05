@@ -133,6 +133,13 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     m_links->setIcon(swatch(render::referenceLinkColor()));
     // the label and the tooltip of this one carry counts, so refresh() writes them
     switches->addWidget(m_links);
+    m_lights = new QCheckBox;
+    m_lights->setChecked(true);
+    m_lights->setIcon(swatch(render::pointLightColor()));
+    m_lights->setToolTip(QStringLiteral("Point lights of the map: a marker where each one shines from, and the "
+                                        "five nearest to the view in the shading of the terrain, the way the "
+                                        "game lights its landscape."));
+    switches->addWidget(m_lights);
 
     auto* environmentLabel = new QLabel(QStringLiteral("Environment"));
     environmentLabel->setObjectName(QStringLiteral("hint"));
@@ -189,6 +196,7 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     connect(m_spawns, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_cameras, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_links, &QCheckBox::toggled, this, [this](bool) { publish(); });
+    connect(m_lights, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_loading && index >= 0) {
             emit environmentSelected(index);
@@ -264,6 +272,10 @@ void MapPanel::refresh()
                             .arg(counted(links), counted(placelessTargets)));
     m_links->setEnabled(links != 0);
 
+    const size_t lights = open ? file->lightCount() : 0;
+    m_lights->setText(QStringLiteral("Point lights (%1)").arg(counted(lights)));
+    m_lights->setEnabled(lights != 0);
+
     // the lighting variants of the map, the active (start) one first; a map
     // of a single preset shows it greyed rather than an empty box
     m_environment->clear();
@@ -305,6 +317,7 @@ void MapPanel::readSwitches()
     m_filter.spawnGroups = m_spawns->isChecked();
     m_filter.cameras = m_cameras->isChecked();
     m_filter.links = m_links->isChecked();
+    m_filter.lights = m_lights->isChecked();
     m_filter.groups.assign(static_cast<size_t>(m_groups->count()), true);
     for (int row = 0; row < m_groups->count(); ++row) {
         m_filter.groups[static_cast<size_t>(row)] = m_groups->item(row)->checkState() == Qt::Checked;
@@ -349,6 +362,10 @@ void MapPanel::setCounts(const render::MapFilterCounts& counts)
         text += QStringLiteral(", %1 %2").arg(counted(counts.links),
                                               counts.links == 1 ? QStringLiteral("link") : QStringLiteral("links"));
     }
+    if (counts.lights != 0) {
+        text += QStringLiteral(", %1 %2").arg(counted(counts.lights),
+                                              counts.lights == 1 ? QStringLiteral("light") : QStringLiteral("lights"));
+    }
     m_counts->setText(text);
 }
 
@@ -375,6 +392,10 @@ void MapPanel::applyShow(const QString& names)
         }
         if (name == QLatin1String("cameras")) {
             m_cameras->setChecked(on);
+            continue;
+        }
+        if (name == QLatin1String("lights")) {
+            m_lights->setChecked(on);
             continue;
         }
         bool found = false;

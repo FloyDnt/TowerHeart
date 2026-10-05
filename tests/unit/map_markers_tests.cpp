@@ -388,6 +388,59 @@ TEST_CASE("the spawn points and the cameras of a map become layer batches", "[re
     CHECK(built.batches[2].markers[0].entityId == 0); // a camera is no entity
 }
 
+TEST_CASE("the point lights of a map become a layer batch where they shine from", "[render][map]")
+{
+    map::Map file;
+    file.groups.resize(2);
+    file.groups[0].name = "BASE";
+    file.groups[1].name = "NIGHT";
+    map::Entity lantern = entityOf(map::EntityFamily::LightOrZone, 20, true);
+    lantern.id = 41;
+    lantern.flag[0] = map::kPointLightClass;
+    lantern.position = Vec3{10.0f, 5.0f, 20.0f};
+    lantern.hasLight = true;
+    lantern.light.offset = Vec3{0.0f, 2.0f, 0.0f};
+    lantern.light.color = 0x0080FF;
+    lantern.light.radius = 7.0f;
+    file.groups[0].entities.push_back(lantern);
+    file.groups[0].entities.push_back(entityOf(map::EntityFamily::Object, 10, true));
+    map::Entity nowhere = lantern; // a light without a place draws nothing
+    nowhere.id = 42;
+    nowhere.hasTransform = false;
+    file.groups[1].entities.push_back(nowhere);
+    map::Entity second = lantern;
+    second.id = 43;
+    file.groups[1].entities.push_back(second);
+
+    const render::MapMarkers built = render::buildMapMarkers(file, render::MapObjects());
+    CHECK(built.stats.lights == 2);
+    REQUIRE_FALSE(built.batches.empty());
+    const render::MapMarkerBatch& lights = built.batches.back();
+    CHECK(lights.kind == render::MarkerKind::PointLight);
+    CHECK(lights.color == render::pointLightColor());
+    REQUIRE(lights.markers.size() == 2);
+    CHECK(lights.markers[0].entityId == 41);
+    CHECK(lights.markers[0].group == 0);
+    CHECK(lights.markers[1].entityId == 43);
+    CHECK(lights.markers[1].group == 1);
+    // the marker floats where the light shines from, the offset included
+    CHECK(lights.transforms[0][3][1] == Approx(7.0f));
+    CHECK(lights.transforms[0][3][0] == Approx(10.0f));
+
+    // the scene side: one light per placed entity, in the colour of the block
+    const render::MapScene scene = render::buildMapScene(file);
+    REQUIRE(scene.lights.size() == 2);
+    CHECK(scene.lights[1].group == 1);
+    CHECK(scene.lights[0].light.position.y == Approx(7.0f));
+    CHECK(scene.lights[0].light.color.r == Approx(1.0f));
+
+    render::MapFilter filter;
+    CHECK(filter.showsKind(render::MarkerKind::PointLight));
+    filter.lights = false;
+    CHECK_FALSE(filter.showsKind(render::MarkerKind::PointLight));
+    CHECK(filter.showsKind(render::MarkerKind::CutsceneCamera));
+}
+
 TEST_CASE("the cameras of a cutscene body are framed and the one stood in is left out", "[render][map]")
 {
     map::Map file;
@@ -509,13 +562,17 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
     CHECK(stats.fromHelper == 207);
     CHECK(helperMarkersOf(built.markers, map::EntityFamily::LightOrZone) == 62);
     CHECK(helperMarkersOf(built.markers, map::EntityFamily::Object) == 145);
-    // three family batches plus the two layers of the file: the spawn points
-    // of its four spawn groups and its nineteen cutscene cameras
-    CHECK(built.markers.batches.size() == 5);
+    // three family batches plus the three layers of the file: the spawn
+    // points of its four spawn groups, its nineteen cutscene cameras and its
+    // sixty two point lights
+    CHECK(built.markers.batches.size() == 6);
     CHECK(layerMarkersOf(built.markers, render::MarkerKind::SpawnPoint) == 3);
     CHECK(layerMarkersOf(built.markers, render::MarkerKind::CutsceneCamera) == 19);
+    CHECK(layerMarkersOf(built.markers, render::MarkerKind::PointLight) == 62);
     CHECK(built.markers.stats.spawnPoints == 3);
     CHECK(built.markers.stats.cameras == 19);
+    CHECK(built.markers.stats.lights == 62);
+    CHECK(built.lights.size() == 62);
 
     REQUIRE(gl.context().makeCurrent());
     render::Scene scene;
@@ -537,9 +594,11 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
     CHECK(shown->skipped == 39);
     CHECK(shown->spawnPoints == 3);
     CHECK(shown->cameras == 19);
+    CHECK(shown->lights == 62);
+    CHECK(scene.pointLights.size() == 62);
     // the 269 batches of the objects, the one marker batch that holds
-    // something while the stand-ins are drawn, and the two layers
-    CHECK(shown->batches == 272);
+    // something while the stand-ins are drawn, and the three layers
+    CHECK(shown->batches == 273);
 
     constexpr u32 kSize = 512;
     render::Camera camera;
@@ -560,8 +619,8 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         CHECK(counts->models == 1465 - 207);
         CHECK(counts->markers == 208);
         // the thirteen batches of the stand-in models go quiet, all three
-        // family marker batches light up, and the two layers stay as they were
-        CHECK(counts->batches == 269 - 13 + 3 + 2);
+        // family marker batches light up, and the three layers stay as they were
+        CHECK(counts->batches == 269 - 13 + 3 + 3);
 
         const Result<Bytes> marked = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
         REQUIRE(marked);
@@ -620,11 +679,23 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         const Result<render::MapFilterCounts> bare = render::applyMapFilter(built, scene, noLayers);
         REQUIRE(bare);
         CHECK(bare->cameras == 0);
-        // the two layer batches release their buffers and go quiet
-        CHECK(bare->batches == 269 - 13 + 3);
+        CHECK(bare->lights == 62);
+        // the two layer batches release their buffers and go quiet, the
+        // light layer stays
+        CHECK(bare->batches == 269 - 13 + 3 + 1);
         const Result<Bytes> plain = gl.renderer().renderToImage(scene, above, kSize, kSize, 4);
         REQUIRE(plain);
         CHECK(pixelsColored(*plain, render::cameraColor()) == 0);
+
+        // the light switch takes its markers off and its lights out of the
+        // shading of the terrain
+        render::MapFilter noLights = noLayers;
+        noLights.lights = false;
+        const Result<render::MapFilterCounts> dark = render::applyMapFilter(built, scene, noLights);
+        REQUIRE(dark);
+        CHECK(dark->lights == 0);
+        CHECK(dark->batches == 269 - 13 + 3);
+        CHECK(scene.pointLights.empty());
 
         REQUIRE(render::applyMapFilter(built, scene, everything));
     }
@@ -640,7 +711,8 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         // the layers answer to their own switches, not to the family ones
         CHECK(counts->spawnPoints == 3);
         CHECK(counts->cameras == 19);
-        CHECK(counts->batches == 91 + 2);
+        CHECK(counts->lights == 62);
+        CHECK(counts->batches == 91 + 3);
 
         const Result<Bytes> structures = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
         REQUIRE(structures);
@@ -650,10 +722,10 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         // the terrain tiles keep their own draw calls short of the ones the
         // frustum rejects, and every part of a model draws every copy of it,
         // so 91 batches of 117 structures cost 398 instance draws, and the
-        // two layers add their 22 markers
+        // three layers add their 22 markers and 62 lights
         CHECK(drawn.drawCalls == terrainItems + counts->batches - drawn.culled);
         CHECK(drawn.drawCalls < whole.drawCalls);
-        CHECK(drawn.instances == 398 + 22);
+        CHECK(drawn.instances == 398 + 22 + 62);
         CHECK(drawn.instances < whole.instances);
         // a twentieth of the frame until the foliage was cut out: the leaves of
         // the hidden families now let the ground behind them through, and that

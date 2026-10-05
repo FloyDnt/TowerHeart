@@ -39,6 +39,7 @@ struct MapTemplateCounts
     size_t groups = 0;      // map.groups.size()
     size_t spawnGroups = 0; // map.spawnGroups.size()
     size_t cameras = 0;     // map.cameras.size()
+    size_t lights = 0;      // entities carrying a point light block
 };
 
 [[nodiscard]] MapTemplateCounts computeMapTemplateCounts(const map::Map& map, const map::TemplateIndex& templates);

@@ -40,6 +40,10 @@ struct MapFilter
     /// both ends stand somewhere.
     bool links = true;
 
+    /// Show the point light layer: a marker where every light of the map
+    /// shines from, and the lights themselves in the shading of the terrain.
+    bool lights = true;
+
     /// One camera of item 102 whose marker is left out: the one the viewport
     /// is standing in, whose own octahedron sits around the eye and would
     /// fill the frame. Its place in map.cameras, the number MapMarker::layer
@@ -73,6 +77,7 @@ struct MapFilterCounts
     size_t spawnPoints = 0; // spawn point markers that are drawn
     size_t cameras = 0;     // camera markers that are drawn
     size_t links = 0;       // link lines that are drawn
+    size_t lights = 0;      // point light markers that are drawn
     size_t entities = 0;    // entities of the file, whatever the filter says
     /// Entities the map cannot show at all: they carry no position, or the
     /// record their template names would not read.

@@ -82,6 +82,39 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
     return json::Value(json::Value::Array{x, y, z, w});
 }
 
+const char* lightEffectName(map::LightEffect effect)
+{
+    switch (effect) {
+    case map::LightEffect::Flicker: return "flicker";
+    case map::LightEffect::Fade: return "fade";
+    case map::LightEffect::None: break;
+    }
+    return "none";
+}
+
+/// The light block of an entity: colour bytes as stored, radius, falloff,
+/// offset and the effect.
+json::Value pointLightJson(const map::PointLight& light)
+{
+    json::Value out = json::Value::object();
+    out.set("color",
+            json::Value(json::Value::Array{light.color & 0xFF, (light.color >> 8) & 0xFF, (light.color >> 16) & 0xFF}));
+    out.set("radius", static_cast<double>(light.radius));
+    out.set("falloff", light.quadratic ? "quadratic" : "linear");
+    out.set("offset", vec3(light.offset));
+    out.set("effect", lightEffectName(light.effect));
+    out.set("effectSpeed", static_cast<double>(light.effectSpeed));
+    out.set("effectValue", static_cast<double>(light.effectValue));
+    return out;
+}
+
+std::string pointLightText(const map::PointLight& light)
+{
+    return str::format("light rgb({}, {}, {}) radius {} {} +{} {}", light.color & 0xFF, (light.color >> 8) & 0xFF,
+                       (light.color >> 16) & 0xFF, light.radius, light.quadratic ? "quadratic" : "linear",
+                       light.offset.y, lightEffectName(light.effect));
+}
+
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
 constexpr const char* kBoolOptions[] = {
     "verbose",   "quiet",           "json",    "help",           "list",        "flip",         "entities",
@@ -795,6 +828,9 @@ int runMap(const Args& args)
                     entity.set("target", e.targetId);
                     entity.set("link", e.linkId);
                     entity.set("script", e.scriptName);
+                    if (e.hasLight) {
+                        entity.set("light", pointLightJson(e.light));
+                    }
                     if (templates) {
                         exporter::addResolvedEntityFields(entity, e, m, *templates);
                     }
@@ -822,6 +858,7 @@ int runMap(const Args& args)
             counts.set("groups", c.groups);
             counts.set("spawnGroups", c.spawnGroups);
             counts.set("cameras", c.cameras);
+            counts.set("lights", c.lights);
         }
         json::Value terrain = json::Value::object();
         terrain.set("width", m.terrain.width);
@@ -896,9 +933,33 @@ int runMap(const Args& args)
         line("  {}  ({})", g.name, g.entities.size());
         for (const map::Entity& e : g.entities) {
             if (args.has("entities")) {
-                line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}", e.id, e.templateId, e.flag[0], e.flag[1],
-                     e.displayName, e.position.x, e.position.y, e.position.z, e.scriptName);
+                line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}{}", e.id, e.templateId,
+                     static_cast<unsigned>(e.flag[0]), static_cast<unsigned>(e.flag[1]), e.displayName, e.position.x,
+                     e.position.y, e.position.z, e.scriptName,
+                     e.hasLight ? " " + pointLightText(e.light) : std::string());
             }
+        }
+    }
+    {
+        // the point lights of the map, every group: the block every entity
+        // of class (4,33,70,0) carries
+        size_t lights = 0;
+        f32 radiusMin = 0.0f;
+        f32 radiusMax = 0.0f;
+        for (const map::EntityGroup& g : m.groups) {
+            for (const map::Entity& e : g.entities) {
+                if (!e.hasLight) {
+                    continue;
+                }
+                radiusMin = lights == 0 ? e.light.radius : std::min(radiusMin, e.light.radius);
+                radiusMax = lights == 0 ? e.light.radius : std::max(radiusMax, e.light.radius);
+                ++lights;
+            }
+        }
+        if (lights == 0) {
+            line("lights     : none");
+        } else {
+            line("lights     : {} point lights, radius {}..{}", lights, radiusMin, radiusMax);
         }
     }
     line("families   :");

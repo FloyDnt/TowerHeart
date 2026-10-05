@@ -145,6 +145,44 @@ enum class EntityFamily : u8
     Structure = 80
 };
 
+/// How a point light changes over time: field 3020 of its block. The three
+/// test templates of the game named "No Effect", "Flicker" and "Fade" store
+/// 0, 1 and 2, which is what settles the numbers.
+enum class LightEffect : u8
+{
+    None = 0,
+    Flicker = 1,
+    Fade = 2
+};
+
+/// A point light of a map: the block in field 3080 of an entity of class
+/// (4,33,70,0), the same block a template of class (7,33,70,0) keeps in its
+/// field 70 as the default. Every one of the 3 704 lights of the game carries
+/// all of its fields. The light sits `offset` above the entity, two units up
+/// on most; the game lights the terrain with the five of them nearest the
+/// view through its TerrainLightMap pass and adds them to the materials of
+/// the PL4 shader variants.
+struct PointLight
+{
+    LightEffect effect = LightEffect::None; // 3020
+    f32 effectSpeed = 1.0f;                 // 3021; 1 on 2 965 of 3 704 lights
+    f32 effectValue = 0.5f;                 // 3022; 0.5 or 1 on most
+    /// Field 3023: whether the falloff is quadratic (1) or linear (0). The
+    /// templates "White (LIN)" and "Red (LIN)" store 0, "FireLight (Q)" 1;
+    /// 3 202 lights of the game fall off quadratically.
+    bool quadratic = true;
+    u32 color = 0xFFFFFF; // 3024, packed 0x00BBGGRR like every colour of the game
+    Vec3 offset;          // 3025, added to the position of the entity
+    f32 radius = 10.0f;   // 3027, 1 to 31 world units
+
+    [[nodiscard]] f32 red() const { return static_cast<f32>(color & 0xFF) / 255.0f; }
+    [[nodiscard]] f32 green() const { return static_cast<f32>((color >> 8) & 0xFF) / 255.0f; }
+    [[nodiscard]] f32 blue() const { return static_cast<f32>((color >> 16) & 0xFF) / 255.0f; }
+};
+
+/// Record class of the entities that carry a point light.
+inline constexpr u8 kPointLightClass = 4;
+
 struct Entity
 {
     u32 id = 0;
@@ -169,7 +207,18 @@ struct Entity
     /// id names a spawn group of item 100; other classes point it at another
     /// entity. Zero when the entity carries no field 70.
     u32 linkId = 0;
+    /// Field 3080, present on every entity of class (4,33,70,0) and on no
+    /// other; hasLight says whether the block was there.
+    PointLight light;
+    bool hasLight = false;
     Span span; // record bytes inside the file
+
+    /// Where the light of the entity shines from: its position plus the
+    /// offset of the block.
+    [[nodiscard]] Vec3 lightPosition() const
+    {
+        return Vec3{position.x + light.offset.x, position.y + light.offset.y, position.z + light.offset.z};
+    }
 
     [[nodiscard]] EntityFamily family() const { return static_cast<EntityFamily>(flag[1]); }
     [[nodiscard]] u8 entityClass() const { return flag[0]; }
@@ -424,6 +473,8 @@ struct Map
     std::vector<std::string> warnings;
 
     [[nodiscard]] size_t entityCount() const;
+    /// Entities carrying a point light block, every group.
+    [[nodiscard]] size_t lightCount() const;
     /// The script of item 25 with that id, or null.
     [[nodiscard]] const ScriptEntry* scriptById(u32 id) const;
     [[nodiscard]] u32 environmentPackId() const { return environmentId >> 22; }

@@ -54,6 +54,7 @@ MapTemplateCounts computeMapTemplateCounts(const map::Map& map, const map::Templ
     for (const map::EntityGroup& group : map.groups) {
         for (const map::Entity& entity : group.entities) {
             ++counts.entities;
+            counts.lights += entity.hasLight ? 1 : 0;
             families.insert(entity.flag[1]);
             if (entity.templateId != map::kNoTemplateId && templates.find(entity.templateId) != nullptr) {
                 ++counts.resolved;

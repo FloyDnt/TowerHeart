@@ -30,10 +30,11 @@ constexpr glm::vec3 kFamilyColors[kFamilyCount] = {
 /// A family byte no map of the game carries; loud enough to be reported.
 constexpr glm::vec3 kUnknownColor{0.85f, 0.05f, 0.55f};
 
-/// The two layers take hues the families leave free: a spawn point is teal,
-/// a cutscene camera pale yellow.
+/// The layers take hues the families leave free: a spawn point is teal, a
+/// cutscene camera pale yellow, a point light warm white.
 constexpr glm::vec3 kSpawnColor{0.04f, 0.68f, 0.66f};
 constexpr glm::vec3 kCameraColor{0.95f, 0.88f, 0.20f};
+constexpr glm::vec3 kLightColor{1.0f, 0.93f, 0.72f};
 
 constexpr const char* kFamilyLabels[kFamilyCount] = {
     "Objects", "Structures", "Props", "Items", "Spawners", "Lights and zones", "Logic",
@@ -96,6 +97,11 @@ glm::vec4 spawnPointColor()
 glm::vec4 cameraColor()
 {
     return glm::vec4(kCameraColor, 1.0f);
+}
+
+glm::vec4 pointLightColor()
+{
+    return glm::vec4(kLightColor, 1.0f);
 }
 
 geometry::Mesh markerMesh(f32 radius)
@@ -324,6 +330,35 @@ MapMarkers buildMapMarkers(const map::Map& map, const MapObjects& objects)
     built.stats.cameras = cameras.markers.size();
     if (!cameras.markers.empty()) {
         built.batches.push_back(std::move(cameras));
+    }
+
+    // a light is an entity, usually one that draws the stand-in model of the
+    // editor; its marker floats where the light shines from, offset and all
+    MapMarkerBatch lights;
+    lights.kind = MarkerKind::PointLight;
+    lights.color = pointLightColor();
+    lights.localMin = diamondMin;
+    lights.localMax = diamondMax;
+    for (size_t g = 0; g < map.groups.size(); ++g) {
+        const map::EntityGroup& group = map.groups[g];
+        for (size_t e = 0; e < group.entities.size(); ++e) {
+            const map::Entity& entity = group.entities[e];
+            if (!entity.hasLight || !entity.hasTransform) {
+                continue;
+            }
+            MapMarker marker;
+            marker.entityId = entity.id;
+            marker.templateId = entity.templateId;
+            marker.group = static_cast<u32>(g);
+            marker.entity = static_cast<u32>(e);
+            const Vec3 at = entity.lightPosition();
+            lights.transforms.push_back(glm::translate(glm::mat4(1.0f), glm::vec3(at.x, at.y, at.z)));
+            lights.markers.push_back(marker);
+        }
+    }
+    built.stats.lights = lights.markers.size();
+    if (!lights.markers.empty()) {
+        built.batches.push_back(std::move(lights));
     }
     return built;
 }

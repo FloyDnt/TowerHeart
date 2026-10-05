@@ -131,6 +131,27 @@ Bytes entityRecord(u8 kind, u32 id, const Vec3& position, u32 linkId)
     return record(60, kind, fields);
 }
 
+/// A point light entity of class (4,33,70,0): the light block of field 3080
+/// the way the maps store it, one field of the eight left out so that the
+/// default of the struct shows.
+Bytes lightRecord(u32 id, const Vec3& position, u32 color, f32 radius, bool quadratic, i32 effect)
+{
+    ListBuilder block;
+    block.add(3020, u32Bytes(static_cast<u32>(effect)));
+    block.add(3021, f32Bytes(0.5f));
+    block.add(3023, u32Bytes(quadratic ? 1u : 0u));
+    block.add(3024, u32Bytes(color));
+    block.add(3025, vec3Bytes(0.0f, 2.5f, 0.0f));
+    block.add(3026, Bytes{32});
+    block.add(3027, f32Bytes(radius));
+    ListBuilder fields;
+    fields.add(10, u32Bytes(id));
+    fields.add(11, u32Bytes(0xFFFFFFFFu));
+    fields.add(20, vec3Bytes(position.x, position.y, position.z));
+    fields.add(3080, block.build());
+    return record(4, 33, fields);
+}
+
 Bytes groupsBlock(const std::vector<std::pair<std::string, std::vector<Bytes>>>& groups)
 {
     std::vector<Bytes> records;
@@ -491,4 +512,95 @@ TEST_CASE("the layers of SlaveCamp and Heaven's Peak read as the files hold them
         }
     }
     CHECK(seen == 2);
+}
+
+TEST_CASE("a point light entity carries its block and the others carry none", "[map]")
+{
+    ListBuilder main;
+    main.add(20, terrainBlock());
+    main.add(21, groupsBlock({{"BASE",
+                               {lightRecord(31, Vec3{10.0f, 1.0f, 20.0f}, 0x0080FF, 7.0f, true, 1),
+                                lightRecord(32, Vec3{30.0f, 2.0f, 40.0f}, 0xFFFFFF, 12.0f, false, 2),
+                                entityRecord(70, 33, Vec3{50.0f, 3.0f, 60.0f}, 0)}}}));
+    addStartCamera(main);
+    const Bytes file = mapFileOf(main);
+
+    const Result<map::Map> m = map::parseMap(file);
+    REQUIRE(m);
+    REQUIRE(m->groups.size() == 1);
+    REQUIRE(m->groups[0].entities.size() == 3);
+    CHECK(m->lightCount() == 2);
+
+    const map::Entity& lantern = m->groups[0].entities[0];
+    REQUIRE(lantern.hasLight);
+    CHECK(lantern.entityClass() == map::kPointLightClass);
+    CHECK(lantern.family() == map::EntityFamily::LightOrZone);
+    CHECK(lantern.light.effect == map::LightEffect::Flicker);
+    CHECK(lantern.light.effectSpeed == Approx(0.5f));
+    CHECK(lantern.light.effectValue == Approx(0.5f)); // the field left out keeps the default
+    CHECK(lantern.light.quadratic);
+    CHECK(lantern.light.color == 0x0080FFu);
+    CHECK(lantern.light.red() == Approx(1.0f));
+    CHECK(lantern.light.green() == Approx(128.0f / 255.0f));
+    CHECK(lantern.light.blue() == Approx(0.0f));
+    CHECK(lantern.light.offset.y == Approx(2.5f));
+    CHECK(lantern.light.radius == Approx(7.0f));
+    CHECK(lantern.lightPosition().y == Approx(3.5f));
+    CHECK(lantern.lightPosition().x == Approx(10.0f));
+
+    const map::Entity& white = m->groups[0].entities[1];
+    REQUIRE(white.hasLight);
+    CHECK(white.light.effect == map::LightEffect::Fade);
+    CHECK_FALSE(white.light.quadratic);
+    CHECK(white.light.radius == Approx(12.0f));
+
+    CHECK_FALSE(m->groups[0].entities[2].hasLight);
+}
+
+TEST_CASE("the point lights of SlaveCamp read as the file holds them", "[game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<map::Map> m = map::loadMap(root / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp");
+    REQUIRE(m);
+    // every light of the map is an entity of class (4,33,70,0), and every
+    // entity of that class carries the block; the lanterns are orange
+    // (ff8000) and the environment lights grey, radius 4 to 20, one to six
+    // units above their entity
+    size_t lights = 0;
+    size_t quadratic = 0;
+    size_t lanterns = 0;
+    size_t flicker = 0;
+    f32 radiusMin = 1000.0f;
+    f32 radiusMax = 0.0f;
+    for (const map::EntityGroup& group : m->groups) {
+        for (const map::Entity& entity : group.entities) {
+            const bool lightClass =
+                entity.entityClass() == map::kPointLightClass && entity.family() == map::EntityFamily::LightOrZone;
+            CHECK(entity.hasLight == lightClass);
+            if (!entity.hasLight) {
+                continue;
+            }
+            ++lights;
+            CHECK(entity.hasTransform);
+            CHECK(entity.light.offset.x == Approx(0.0f));
+            CHECK(entity.light.offset.y >= 1.0f);
+            CHECK(entity.light.offset.y <= 6.0f);
+            CHECK(entity.light.offset.z == Approx(0.0f));
+            quadratic += entity.light.quadratic ? 1 : 0;
+            lanterns += entity.light.color == 0x0080FFu ? 1 : 0;
+            flicker += entity.light.effect == map::LightEffect::Flicker ? 1 : 0;
+            radiusMin = std::min(radiusMin, entity.light.radius);
+            radiusMax = std::max(radiusMax, entity.light.radius);
+        }
+    }
+    CHECK(lights == 62);
+    CHECK(m->lightCount() == 62);
+    CHECK(quadratic == 44);
+    CHECK(lanterns == 23);
+    CHECK(flicker == 24);
+    CHECK(radiusMin == Approx(4.0f));
+    CHECK(radiusMax == Approx(20.0f));
 }

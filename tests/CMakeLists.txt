@@ -35,6 +35,8 @@ add_executable(th_tests
     unit/video_tests.cpp
     unit/template_index_tests.cpp
     unit/map_layers_tests.cpp
+    unit/point_lights_tests.cpp
+    unit/raw_leaf_tests.cpp
     unit/map_cutscene_tests.cpp
     unit/cutscene_view_tests.cpp
     unit/map_cells_tests.cpp

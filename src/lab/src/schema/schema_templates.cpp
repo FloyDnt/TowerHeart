@@ -7,34 +7,71 @@
 namespace th::lab::tables {
 namespace {
 
+// The fields of a template, one constant each so that the point light
+// template below lists the ones its records carry.
+constexpr FieldEntry fTemplatePayload{"1",
+                                      "payload",
+                                      FieldType::List,
+                                      "Payload of the record; empty on 8 194 of the namespace records.",
+                                      Confidence::Fact,
+                                      true};
+constexpr FieldEntry fTemplateEndMarker{"19",
+                                        "endMarker",
+                                        FieldType::Int32,
+                                        "Always -1; the marker every record of the game carries.",
+                                        Confidence::Hypothesis,
+                                        true};
+constexpr FieldEntry fTemplateChunk{
+    "20",
+    "chunk",
+    FieldType::String,
+    "Chunk of the record, [namespace]<editor group id>\\index; the middle part is the folder of branch 30.",
+    Confidence::Fact,
+    true};
+constexpr FieldEntry fTemplateName{"21", "name", FieldType::String, "Display name of the template.", Confidence::Fact,
+                                   true};
+constexpr FieldEntry fTemplateGlobalId{
+    "22",
+    "globalId",
+    FieldType::Id,
+    "Global id, the pack id that created the template shifted left by 22 plus its index; a map entity names it.",
+    Confidence::Fact,
+    true};
+constexpr FieldEntry fTemplateItemModel{"30", "itemModel", FieldType::Ref, "Model of an item template, kind 32.",
+                                        Confidence::Fact};
+constexpr FieldEntry fTemplateModel{"31", "model", FieldType::Ref,
+                                    "Model of a light or zone, destructible prop or object template, kinds 33, 48 "
+                                    "and 70.",
+                                    Confidence::Fact};
+constexpr FieldEntry fTemplateViewDistance{
+    "33", "viewDistance", FieldType::Float32,
+    "Distance the object stays visible over, 20 to 1000; a number only on the kinds 70 and 48.", Confidence::Fact};
+constexpr FieldEntry fTemplateFadeDistance{
+    "34", "fadeDistance", FieldType::Float32,
+    "Distance the object fades over, 5 to 60, on the kinds 70 and 48; a walkable mesh chunk on a structure.",
+    Confidence::Fact};
+constexpr FieldEntry fTemplateMinScale{"36", "minScale", FieldType::Float32,
+                                       "Lower end of the random scale, on the kinds 70 and 48.", Confidence::Fact};
+constexpr FieldEntry fTemplateMaxScale{"37", "maxScale", FieldType::Float32,
+                                       "Upper end of the random scale, on the kinds 70 and 48.", Confidence::Fact};
+constexpr FieldEntry fTemplateStructureModel{"50", "structureModel", FieldType::Ref,
+                                             "Model of a structure template, kind 80.", Confidence::Fact};
+constexpr FieldEntry fTemplateSpawnerModel{
+    "67", "spawnerModel", FieldType::Ref,
+    "Model of a spawner or character template, kind 64; an animation chunk on five objects.", Confidence::Fact};
+
 constexpr FieldEntry kTemplate[] = {
-    {"1", "payload", FieldType::List, "Payload of the record; empty on 8 194 of the namespace records.",
-     Confidence::Fact, true},
-    {"19", "endMarker", FieldType::Int32, "Always -1; the marker every record of the game carries.",
-     Confidence::Hypothesis, true},
-    {"20", "chunk", FieldType::String,
-     "Chunk of the record, [namespace]<editor group id>\\index; the middle part is the folder of branch 30.",
-     Confidence::Fact, true},
-    {"21", "name", FieldType::String, "Display name of the template.", Confidence::Fact, true},
-    {"22", "globalId", FieldType::Id,
-     "Global id, the pack id that created the template shifted left by 22 plus its index; a map entity names it.",
-     Confidence::Fact, true},
-    {"30", "itemModel", FieldType::Ref, "Model of an item template, kind 32.", Confidence::Fact},
-    {"31", "model", FieldType::Ref,
-     "Model of a light or zone, destructible prop or object template, kinds 33, 48 "
-     "and 70.",
-     Confidence::Fact},
-    {"33", "viewDistance", FieldType::Float32,
-     "Distance the object stays visible over, 20 to 1000; a number only on the kinds 70 and 48.", Confidence::Fact},
-    {"34", "fadeDistance", FieldType::Float32,
-     "Distance the object fades over, 5 to 60, on the kinds 70 and 48; a walkable mesh chunk on a structure.",
-     Confidence::Fact},
-    {"36", "minScale", FieldType::Float32, "Lower end of the random scale, on the kinds 70 and 48.", Confidence::Fact},
-    {"37", "maxScale", FieldType::Float32, "Upper end of the random scale, on the kinds 70 and 48.", Confidence::Fact},
-    {"50", "structureModel", FieldType::Ref, "Model of a structure template, kind 80.", Confidence::Fact},
-    {"67", "spawnerModel", FieldType::Ref,
-     "Model of a spawner or character template, kind 64; an animation chunk on five objects.", Confidence::Fact},
-};
+    fTemplatePayload,   fTemplateEndMarker,      fTemplateChunk,        fTemplateName,         fTemplateGlobalId,
+    fTemplateItemModel, fTemplateModel,          fTemplateViewDistance, fTemplateFadeDistance, fTemplateMinScale,
+    fTemplateMaxScale,  fTemplateStructureModel, fTemplateSpawnerModel};
+
+// The templates of the point lights (11.9): class (7,33,70,0), 51 in 17
+// packs, the light block in field 70 and the model in field 31. The Global
+// Light templates of the same family are environment influencers of class
+// (3,33,70,0), not lights.
+constexpr FieldEntry kPointLightTemplate[] = {
+    fTemplatePayload, fTemplateEndMarker,        fTemplateChunk, fTemplateName, fTemplateGlobalId,
+    fTemplateModel,   TH_POINT_LIGHT_BLOCK("70")};
 
 // The particle effects of the namespace items (11.6). An effect holds particle
 // types, the editor's "particles"; every type holds the events that spawn other
@@ -290,6 +327,10 @@ constexpr FieldEntry kSoundLink[] = {
 constexpr ClassSchema kClasses[] = {
     {"objectTemplate", ClassFlag(ClassFlag::kAny, ClassFlag::kAny, 70, 0), true, Scope::Pack,
      "A prefab of the editor: the model a map entity of the same kind draws, and its ranges.", kTemplate},
+    {"pointLightTemplate", ClassFlag(7, 33, 70, 0), true, Scope::Pack,
+     "The template of a point light: the light block in field 70 that the entities of class (4,33,70,0) copy "
+     "into their field 3080; 51 templates in 17 packs.",
+     kPointLightTemplate},
     {"effect", ClassFlag(52, 0, 115, 0), true, Scope::Pack,
      "A particle effect of a namespace item: the particle types it is made of, each with its events.", kEffect},
     {"effectEmitter", ClassFlag(4, 0, 115, 0), true, Scope::Pack,
