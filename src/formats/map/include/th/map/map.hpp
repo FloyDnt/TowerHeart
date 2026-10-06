@@ -157,8 +157,9 @@ enum class LightEffect : u8
 
 /// A point light of a map: the block in field 3080 of an entity of class
 /// (4,33,70,0), the same block a template of class (7,33,70,0) keeps in its
-/// field 70 as the default. Every one of the 3 704 lights of the game carries
-/// all of its fields. The light sits `offset` above the entity, two units up
+/// field 70 as the default. All 3 704 lights of the game carry the block; one
+/// of them leaves out field 3021 and nineteen leave out 3025, which then keep
+/// the defaults below. The light sits `offset` above the entity, two units up
 /// on most; the game lights the terrain with the five of them nearest the
 /// view through its TerrainLightMap pass and adds them to the materials of
 /// the PL4 shader variants.
