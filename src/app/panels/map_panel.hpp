@@ -62,6 +62,9 @@ private:
     /// Collects the switches into m_filter without emitting anything.
     void readSwitches();
     void setAllGroups(bool on);
+    /// Moves the group switches the way map state `index` of the open map
+    /// does; a negative index moves nothing.
+    void applyState(int index);
 
     AppContext& m_context;
     render::MapFilter m_filter;
@@ -74,7 +77,11 @@ private:
     QCheckBox* m_links = nullptr;
     QCheckBox* m_calls = nullptr;
     QCheckBox* m_lights = nullptr;
+    QCheckBox* m_zones = nullptr;
     QComboBox* m_environment = nullptr;
+    /// The map states of item 35; picking one moves the group switches the
+    /// way the state does (1 on, 0 off, -1 as they are).
+    QComboBox* m_states = nullptr;
     QListWidget* m_groups = nullptr;
     QLabel* m_counts = nullptr;
     /// refresh() moves every switch, and each move would publish a filter the

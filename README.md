@@ -70,9 +70,11 @@ whole file: the top list of a pack, the main list of a map.
 thcli scan <game root>                  content files of the installation
 thcli info <file> [--json]              header and record summary of a pack / map / media file
 thcli dump <file> [--depth N]           structure tree of any list based file
-thcli map <file.omp> [--entities] [--json]   terrain, groups, entities, camera, references, scripts
+thcli map <file.omp> [--entities] [--json]   terrain, groups, entities, camera, references, scripts,
+                                            map states and the start state
     [--calls]                               the calls of its scripts and the arrows the spatial ones draw
-    [--root <gameRoot>] [--csv <out.csv>]   --root resolves template names/models, --csv writes entities
+    [--root <gameRoot>] [--csv <out.csv>]   --root resolves template names/models and the environment
+                                            zones with their presets and radii, --csv writes entities
 thcli catalog <game root> [--unknown] [--json]   asset catalog of the whole installation
 thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
 thcli extract <pack> --all <outDir>      raw bytes of every main list record

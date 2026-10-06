@@ -1,5 +1,6 @@
 #include <th/render/map_calls.hpp>
 #include <th/render/map_filter.hpp>
+#include <th/render/map_zones.hpp>
 
 #include <glm/glm.hpp>
 
@@ -153,6 +154,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
     counts.skipped = built.markers.stats.placeless;
     counts.links = shownLinks(built.links, filter);
     counts.calls = shownCalls(built.calls, filter);
+    counts.zones = shownZones(built.zones, filter);
 
     // the terrain is lit by the lights of the shown groups, and by none while
     // the layer is off

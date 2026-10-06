@@ -58,6 +58,9 @@ struct RenderSettings
     /// the look: an overview camera stands past the fog end of every map
     /// preset and would see nothing but fog, so the app offers to hold it back.
     bool fog = true;
+    /// Global switch over Scene::sky: the sky grid of a map preset drawn
+    /// behind the map, held back the same way the fog can be.
+    bool sky = true;
     /// 0 disables the internal MSAA target: render() then draws straight into
     /// whatever framebuffer is bound, the cheapest path and the one offscreen
     /// callers (thumbnails, picking) always take. A positive count is only
@@ -160,10 +163,14 @@ private:
     /// outline pass alone; the other passes pass zero and draw unchanged.
     void drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline);
     void drawLines(const Scene& scene, const glm::mat4& viewProj);
+    /// The sky grid of the scene over the cleared frame, before the main
+    /// pass: one triangle over the frame, no depth.
+    void drawSky(const Scene& scene, const glm::mat4& viewProj);
 
     bool m_ready = false;
     ShaderProgram m_meshShader;
     ShaderProgram m_lineShader;
+    ShaderProgram m_skyShader;
     ShaderProgram m_pickShader;
     ShaderProgram m_outlineShader;
     GpuTexture m_neutralTexture;

@@ -146,10 +146,15 @@ geometry::Mesh waterQuad(std::string name, f32 y, f32 x0, f32 z0, f32 x1, f32 z1
 }
 
 /// The look of water: seen through, and seen from below as well, because the
-/// camera dives under the surface as soon as it is pushed into a valley.
-void makeWater(DrawItem& item)
+/// camera dives under the surface as soon as it is pushed into a valley. The
+/// colour, the opacity and the highlight come from the preset when it has
+/// water, the stand-in of WaterLook otherwise.
+void makeWater(DrawItem& item, const WaterLook& look)
 {
-    item.material.color = glm::vec4(0.16f, 0.34f, 0.45f, 0.55f);
+    item.material.color = look.color;
+    item.material.specularColor = look.specularColor;
+    item.material.specularPower = look.specularPower;
+    item.material.specularStrength = look.specularPower > 0.0f ? 1.0f : 0.0f;
     item.material.blend = true;
     item.material.doubleSided = true;
     item.hasBounds = true;
@@ -388,7 +393,45 @@ MapEnvironment environmentLook(const map::EnvironmentPreset& preset)
     // the clear colour goes to the frame raw (no encode happens on it), so
     // the background takes the stored gamma bytes as they are
     look.background = {preset.fogColour.x, preset.fogColour.y, preset.fogColour.z, 1.0f};
+    // the sky grid the same way; a preset without one (a bare synthetic
+    // record) is all black, which is no sky at all
+    bool anySky = false;
+    for (size_t cell = 0; cell < map::kSkyCells; ++cell) {
+        const Vec3& c = preset.sky[cell];
+        look.sky.colors[cell] = glm::vec3(c.x, c.y, c.z);
+        anySky = anySky || c.x > 0.0f || c.y > 0.0f || c.z > 0.0f;
+    }
+    look.sky.enabled = anySky;
+    // the water: Water Color decoded like the lights, Water Alpha as the
+    // opacity, the highlight of the sun in SpecColor raised to Specular Power
+    if (preset.hasWater) {
+        look.water.ready = true;
+        const glm::vec3 colour = lightColour(preset.waterColour);
+        look.water.color = glm::vec4(colour, std::clamp(preset.waterAlpha, 0.0f, 1.0f));
+        look.water.specularColor = lightColour(preset.waterSpecularColour);
+        look.water.specularPower = preset.waterSpecularPower;
+    }
     return look;
+}
+
+void applyEnvironmentLook(const MapEnvironment& look, const MapScene& built, Scene& scene)
+{
+    if (!look.ready) {
+        return;
+    }
+    scene.light = look.light;
+    scene.fog = look.fog;
+    scene.background = look.background;
+    scene.sky = look.sky;
+    const auto paint = [&scene, &look](int item) {
+        if (item >= 0 && static_cast<size_t>(item) < scene.items.size()) {
+            makeWater(scene.items[static_cast<size_t>(item)], look.water);
+        }
+    };
+    paint(built.waterItem);
+    for (const WaterBasinQuad& quad : built.basins) {
+        paint(quad.item);
+    }
 }
 
 Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs, MapScene& built)
@@ -442,27 +485,12 @@ Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templa
     };
     want(startId, EnvironmentSource::Start);
     want(map.environmentId, EnvironmentSource::Editor);
-    std::map<u32, u32> influencers; // template id -> preset id
-    for (const std::filesystem::path& file : map::packsOfResourceTable(map, templates)) {
-        Result<std::shared_ptr<const container::Pack>> pack = packs.open(file);
-        if (!pack) {
-            continue;
-        }
-        for (const map::EnvironmentInfluencer& influencer : map::environmentInfluencers(**pack)) {
-            if (influencer.environmentId != 0) {
-                influencers.emplace(influencer.templateId, influencer.environmentId);
-            }
-        }
-    }
-    for (const map::EntityGroup& group : map.groups) {
-        for (const map::Entity& entity : group.entities) {
-            if (entity.family() != map::EntityFamily::LightOrZone) {
-                continue;
-            }
-            if (const auto zone = influencers.find(entity.templateId); zone != influencers.end()) {
-                want(zone->second, EnvironmentSource::Zone);
-            }
-        }
+    // the zones of the map with their presets, through the same cache of
+    // packs; every preset a zone switches to is a variant of the map
+    built.zones = map::resolveEnvironmentZones(
+        map, templates, [&packs](const std::filesystem::path& file) { return packs.open(file); });
+    for (const MapZone& entry : built.zones) {
+        want(entry.zone.environmentId, EnvironmentSource::Zone);
     }
 
     for (const auto& [id, source] : wanted) {
@@ -542,6 +570,9 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         scene.light = built.environment.light;
         scene.fog = built.environment.fog;
         scene.background = built.environment.background;
+        scene.sky = built.environment.sky;
+    } else {
+        scene.sky = Sky{};
     }
     // every light until applyMapFilter() narrows them to the shown groups
     scene.pointLights.clear();
@@ -616,7 +647,7 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         }
         DrawItem item;
         item.mesh = std::move(gpu);
-        makeWater(item);
+        makeWater(item, built.environment.water);
         item.boundsMin = glm::vec3(0.0f, built.waterLevel, 0.0f);
         item.boundsMax =
             glm::vec3(static_cast<f32>(built.width - 1), built.waterLevel, static_cast<f32>(built.height - 1));
@@ -631,7 +662,7 @@ Status uploadMapScene(MapScene& built, Scene& scene)
         }
         DrawItem item;
         item.mesh = std::move(gpu);
-        makeWater(item);
+        makeWater(item, built.environment.water);
         const f32 y = quad.basin.level + kWaterBasinLift;
         item.boundsMin = glm::vec3(static_cast<f32>(quad.basin.minX), y, static_cast<f32>(quad.basin.minZ));
         item.boundsMax = glm::vec3(static_cast<f32>(quad.basin.maxX), y, static_cast<f32>(quad.basin.maxZ));

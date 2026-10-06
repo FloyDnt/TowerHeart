@@ -740,6 +740,9 @@ void MainWindow::showMapStatus(const render::MapFilterCounts& counts)
     if (counts.lights != 0) {
         line += QStringLiteral("; %1").arg(plural(counts.lights, QStringLiteral("light"), QStringLiteral("lights")));
     }
+    if (counts.zones != 0) {
+        line += QStringLiteral("; %1").arg(plural(counts.zones, QStringLiteral("zone"), QStringLiteral("zones")));
+    }
     m_status->setText(line);
 }
 
@@ -926,6 +929,16 @@ void MainWindow::buildMenus()
                                    " stands past the fog end and sees nothing but fog with it on"));
     connect(fog, &QAction::toggled, this, [this](bool on) {
         m_viewport->renderer().settings().fog = on;
+        m_viewport->update();
+    });
+
+    QAction* sky = view->addAction(QStringLiteral("Environment s&ky"));
+    sky->setCheckable(true);
+    sky->setChecked(true);
+    sky->setToolTip(QStringLiteral("The sky grid of the map's environment preset drawn behind the map: five "
+                                   "bands from the horizon to the zenith by eight sectors of azimuth"));
+    connect(sky, &QAction::toggled, this, [this](bool on) {
+        m_viewport->renderer().settings().sky = on;
         m_viewport->update();
     });
 

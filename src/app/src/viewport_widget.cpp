@@ -6,6 +6,7 @@
 #include <th/core/log.hpp>
 #include <th/map/map.hpp>
 #include <th/render/map_calls.hpp>
+#include <th/render/map_zones.hpp>
 
 #include <QFocusEvent>
 #include <QKeyEvent>
@@ -156,9 +157,9 @@ void ViewportWidget::setMapEnvironment(size_t index)
     }
     m_map->environment = m_map->environments[index].look;
     if (m_map->environment.ready) {
-        m_scene.light = m_map->environment.light;
-        m_scene.fog = m_map->environment.fog;
-        m_scene.background = m_map->environment.background;
+        // lights, fog, background, sky and the material of the water quads;
+        // nothing of it touches the GPU buffers
+        render::applyEnvironmentLook(m_map->environment, *m_map, m_scene);
         update();
     }
 }
@@ -178,6 +179,7 @@ void ViewportWidget::applyMapFilter()
     m_cullDirty = true;
     refreshLinks();
     refreshCalls();
+    refreshZones();
     emit mapCountsChanged(*counts);
 }
 
@@ -331,6 +333,7 @@ void ViewportWidget::rebuildOverlays()
     m_selectionLine = -1;
     m_linksLine = -1;
     m_callsLine = -1;
+    m_zonesLine = -1;
     m_cutsceneLine = -1;
     // the landscape is the floor of a map, and a reference grid the size of a
     // model would sit inside it saying nothing
@@ -339,6 +342,7 @@ void ViewportWidget::rebuildOverlays()
         m_scene.gridSize = render::kGridCellsPerSide * render::gridStep(0.0f);
         refreshLinks();
         refreshCalls();
+        refreshZones();
         refreshCutsceneCameras();
         refreshSelection();
         return;
@@ -437,6 +441,10 @@ void ViewportWidget::refreshSelection()
                 const render::LineBatch called = render::selectionCalls(m_map->calls, *entity, kSelectionColor);
                 batch.points.insert(batch.points.end(), called.points.begin(), called.points.end());
                 batch.colors.insert(batch.colors.end(), called.colors.begin(), called.colors.end());
+                // and the rings of its environment zone, when it is one
+                const render::LineBatch zoned = render::selectionZone(m_map->zones, entity->id, kSelectionColor);
+                batch.points.insert(batch.points.end(), zoned.points.begin(), zoned.points.end());
+                batch.colors.insert(batch.colors.end(), zoned.colors.begin(), zoned.colors.end());
             }
         }
     }
@@ -542,6 +550,18 @@ void ViewportWidget::refreshCalls()
         m_scene.lines.emplace_back();
     }
     m_scene.lines[static_cast<size_t>(m_callsLine)] = render::callLines(m_map->calls, m_mapFilter);
+}
+
+void ViewportWidget::refreshZones()
+{
+    if (!m_map) {
+        return;
+    }
+    if (m_zonesLine < 0) {
+        m_zonesLine = static_cast<int>(m_scene.lines.size());
+        m_scene.lines.emplace_back();
+    }
+    m_scene.lines[static_cast<size_t>(m_zonesLine)] = render::zoneLines(m_map->zones, m_mapFilter);
 }
 
 const std::vector<Mat4>& ViewportWidget::overlayWorlds() const

@@ -22,6 +22,7 @@
 #include <th/image/loader.hpp>
 #include <th/interface/layout.hpp>
 #include <th/lab/report.hpp>
+#include <th/map/environment.hpp>
 #include <th/map/map.hpp>
 #include <th/map/script_calls.hpp>
 #include <th/map/script_index.hpp>
@@ -46,6 +47,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string_view>
 
 namespace th::cli {
@@ -743,6 +745,24 @@ int runMap(const Args& args)
         templates = std::make_unique<map::TemplateIndex>(std::move(*built));
     }
 
+    // the environment zones with their presets: the influencer templates come
+    // from the packs of the resource table and the radii of the zones that
+    // store none from the presets, both of which need --root
+    std::vector<map::ResolvedZone> zones;
+    std::map<u32, std::string> zoneTails; // entity id -> the tail of its line
+    if (templates) {
+        project::PackCache packCache;
+        zones = map::resolveEnvironmentZones(
+            m, *templates, [&packCache](const std::filesystem::path& file) { return packCache.open(file); });
+        for (const map::ResolvedZone& z : zones) {
+            zoneTails.emplace(
+                z.zone.entityId,
+                str::format("zone {} range {}..{}{}",
+                            z.presetFound ? z.presetName : "preset " + std::to_string(z.zone.environmentId),
+                            z.zone.rangeStart, z.zone.rangeEnd, z.zone.ownRange ? "" : " (preset)"));
+        }
+    }
+
     if (args.has("csv")) {
         const std::filesystem::path out = file::fromUtf8(args.get("csv"));
         if (const Status status = file::writeText(out, exporter::buildEntityCsv(m, *templates)); !status) {
@@ -842,6 +862,10 @@ int runMap(const Args& args)
                     if (e.hasLight) {
                         entity.set("light", pointLightJson(e.light));
                     }
+                    if (e.hasZoneRange) {
+                        entity.set("zoneRange", json::Value(json::Value::Array{static_cast<double>(e.zoneStart),
+                                                                               static_cast<double>(e.zoneEnd)}));
+                    }
                     if (templates) {
                         exporter::addResolvedEntityFields(entity, e, m, *templates);
                     }
@@ -870,7 +894,46 @@ int runMap(const Args& args)
             counts.set("spawnGroups", c.spawnGroups);
             counts.set("cameras", c.cameras);
             counts.set("lights", c.lights);
+            counts.set("zones", c.zones);
         }
+        // the zones of the map (with --root), the map states of item 35 and
+        // the start state of item 31
+        json::Value zonesJson = json::Value::array();
+        for (const map::ResolvedZone& z : zones) {
+            json::Value item = json::Value::object();
+            item.set("entity", z.zone.entityId);
+            item.set("group", m.groups[z.zone.group].name);
+            item.set("template", z.zone.templateId);
+            item.set("templateName", z.zone.templateName);
+            item.set("script", z.zone.scriptName);
+            item.set("preset", z.zone.environmentId);
+            item.set("presetName", z.presetName);
+            item.set("position", vec3(z.zone.position));
+            item.set("rangeStart", static_cast<double>(z.zone.rangeStart));
+            item.set("rangeEnd", static_cast<double>(z.zone.rangeEnd));
+            item.set("ownRange", z.zone.ownRange);
+            zonesJson.push(std::move(item));
+        }
+        json::Value statesJson = json::Value::array();
+        for (const map::MapState& state : m.states) {
+            json::Value item = json::Value::object();
+            item.set("name", state.name);
+            json::Value layers = json::Value::array();
+            for (const map::MapStateLayer& layer : state.layers) {
+                json::Value row = json::Value::object();
+                row.set("group", layer.group);
+                row.set("value", layer.value);
+                row.set("order", layer.order);
+                layers.push(std::move(row));
+            }
+            item.set("layers", std::move(layers));
+            statesJson.push(std::move(item));
+        }
+        json::Value startState = json::Value::object();
+        startState.set("present", m.startState.present);
+        startState.set("name", m.startState.name);
+        startState.set("music", m.startState.music);
+        startState.set("hooks", m.startState.hooks.size());
         json::Value terrain = json::Value::object();
         terrain.set("width", m.terrain.width);
         terrain.set("height", m.terrain.height);
@@ -903,9 +966,12 @@ int runMap(const Args& args)
         out.set("cutsceneBodies", std::move(bodies));
         out.set("groups", std::move(groups));
         out.set("families", std::move(familiesJson));
+        out.set("states", std::move(statesJson));
+        out.set("startState", std::move(startState));
         out.set("warnings", std::move(warnings));
         if (templates) {
             out.set("counts", std::move(counts));
+            out.set("zones", std::move(zonesJson));
         }
         if (calls) {
             out.set("calls", exporter::scriptCallsJson(m, *calls));
@@ -947,10 +1013,12 @@ int runMap(const Args& args)
         line("  {}  ({})", g.name, g.entities.size());
         for (const map::Entity& e : g.entities) {
             if (args.has("entities")) {
-                line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}{}", e.id, e.templateId,
+                const auto zone = zoneTails.find(e.id);
+                line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}{}{}", e.id, e.templateId,
                      static_cast<unsigned>(e.flag[0]), static_cast<unsigned>(e.flag[1]), e.displayName, e.position.x,
                      e.position.y, e.position.z, e.scriptName,
-                     e.hasLight ? " " + pointLightText(e.light) : std::string());
+                     e.hasLight ? " " + pointLightText(e.light) : std::string(),
+                     zone != zoneTails.end() ? " " + zone->second : std::string());
             }
         }
     }
@@ -974,6 +1042,63 @@ int runMap(const Args& args)
             line("lights     : none");
         } else {
             line("lights     : {} point lights, radius {}..{}", lights, radiusMin, radiusMax);
+        }
+    }
+    {
+        // the environment zones: entities of class (0,33,70,0); their presets
+        // and the radii of the ones that store none need --root
+        const size_t zoneEntities = m.zoneEntityCount();
+        if (zoneEntities == 0) {
+            line("zones      : none");
+        } else if (!templates) {
+            line("zones      : {} environment zones (--root names their presets and radii)", zoneEntities);
+        } else {
+            size_t own = 0;
+            size_t found = 0;
+            std::set<u32> presets;
+            f32 radiusMin = 0.0f;
+            f32 radiusMax = 0.0f;
+            for (const map::ResolvedZone& z : zones) {
+                own += z.zone.ownRange ? 1 : 0;
+                found += z.presetFound ? 1 : 0;
+                presets.insert(z.zone.environmentId);
+                radiusMin = &z == &zones.front() ? z.zone.rangeEnd : std::min(radiusMin, z.zone.rangeEnd);
+                radiusMax = &z == &zones.front() ? z.zone.rangeEnd : std::max(radiusMax, z.zone.rangeEnd);
+            }
+            line("zones      : {} environment zones ({} of {} entities with a template of the resource table), {} "
+                 "presets ({} found); {} with radii of their own, {} take the Range Start/End of their preset; outer "
+                 "radius {}..{}",
+                 zones.size(), zones.size(), zoneEntities, presets.size(), found, own, zones.size() - own, radiusMin,
+                 radiusMax);
+            for (const map::ResolvedZone& z : zones) {
+                line("  {}  {}  {}  {} -> {}  range {}..{}{}", z.zone.entityId, m.groups[z.zone.group].name,
+                     z.zone.scriptName.empty() ? "-" : z.zone.scriptName, z.zone.templateName,
+                     z.presetFound ? z.presetName : "preset " + std::to_string(z.zone.environmentId) + " (not found)",
+                     z.zone.rangeStart, z.zone.rangeEnd, z.zone.ownRange ? "" : " (preset)");
+            }
+        }
+    }
+    {
+        // the map states of item 35 and the start state of item 31
+        if (m.states.empty()) {
+            line("states     : none{}", m.startState.present ? ", start " + m.startState.name : std::string());
+        } else {
+            line("states     : {} map states, start {}{}", m.states.size(),
+                 m.startState.present ? m.startState.name : std::string("(none)"),
+                 m.startState.music.empty() ? std::string() : ", music " + m.startState.music);
+            for (const map::MapState& state : m.states) {
+                size_t on = 0;
+                size_t off = 0;
+                size_t other = 0;
+                for (const map::MapStateLayer& layer : state.layers) {
+                    on += layer.value == 1 ? 1 : 0;
+                    off += layer.value == 0 ? 1 : 0;
+                    other += layer.value != 1 && layer.value != 0 && layer.value != -1 ? 1 : 0;
+                }
+                line("  {}  {} layers: {} on, {} off, {} as they are{}", state.name, state.layers.size(), on, off,
+                     state.layers.size() - on - off - other,
+                     other != 0 ? str::format(", {} in a state of their own", other) : std::string());
+            }
         }
     }
     if (calls) {

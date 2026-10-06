@@ -6,6 +6,8 @@ set(TH_RENDER_SHADER_FILES
     ${TH_RENDER_SHADER_DIR}/outline.frag
     ${TH_RENDER_SHADER_DIR}/line.vert
     ${TH_RENDER_SHADER_DIR}/line.frag
+    ${TH_RENDER_SHADER_DIR}/sky.vert
+    ${TH_RENDER_SHADER_DIR}/sky.frag
 )
 set(TH_RENDER_SHADER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/shaders_embedded.hpp)
 
@@ -34,6 +36,7 @@ th_add_library(th_render
         include/th/render/map_markers.hpp
         include/th/render/map_objects.hpp
         include/th/render/map_scene.hpp
+        include/th/render/map_zones.hpp
         include/th/render/model_scene.hpp
         include/th/render/offscreen.hpp
         include/th/render/playback.hpp
@@ -50,6 +53,7 @@ th_add_library(th_render
         src/map_markers.cpp
         src/map_objects.cpp
         src/map_scene.cpp
+        src/map_zones.cpp
         src/model_scene.cpp
         src/offscreen.cpp
         src/playback.cpp

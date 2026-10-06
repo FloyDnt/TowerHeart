@@ -290,11 +290,14 @@ TEST_CASE("the bare preset beside the Blue Cave map opens with the names of the 
     CHECK(names.contains("light0Color"));
     CHECK(names.contains("waterAlpha"));
     // the head of a record (chunk, name, global id) is not in the file; of the
-    // 33 fields the schema names 19 - the range, the fog, the two lights, the
-    // avatar light, the horizon ring, the water alpha, the glint and the
-    // specular power - and the 14 others are the open questions of the preset
+    // 33 fields the schema names 21 - the range, the fog, the two lights, the
+    // avatar light, the sky grid, the water alpha, the two wave scales, the
+    // specular colour and power - and the 12 others are the open questions of
+    // the preset
     CHECK_FALSE(names.contains("chunk"));
-    CHECK(named == 19);
+    CHECK(names.contains("skyColors"));
+    CHECK(names.contains("waveScaleB"));
+    CHECK(named == 21);
 }
 
 TEST_CASE("every shader class of the installation resolves to a material table", "[lab][game]")

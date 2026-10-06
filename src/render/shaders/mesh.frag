@@ -49,6 +49,7 @@ uniform int uAlphaFromMask;
 // exponent and multiplier of the highlight; a zero exponent draws none
 uniform float uSpecularPower;
 uniform float uSpecularStrength;
+uniform vec3 uSpecularColor;
 uniform int uSelected;
 uniform vec3 uSelectTint;
 // 0 = lit, 1 = unlit (overrides the material switch below), 2 = normals debug
@@ -231,7 +232,7 @@ void main()
             vec3 view = normalize(uCameraPos - vWorld);
             vec3 light = normalize(-uLightDir);
             float highlight = pow(max(dot(reflect(-light, n), view), 0.0), uSpecularPower) * uSpecularStrength;
-            vec3 tint = uHasSpecularMap != 0 ? texture(uSpecularMap, vUv).rgb : vec3(1.0);
+            vec3 tint = uHasSpecularMap != 0 ? texture(uSpecularMap, vUv).rgb : uSpecularColor;
             color += highlight * tint * maskTexel.g * uLightColor;
         }
         if (uFogEnabled != 0) {

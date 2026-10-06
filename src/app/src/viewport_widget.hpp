@@ -234,6 +234,8 @@ private:
     void refreshLinks();
     /// The arrows of the script calls layer, rebuilt with the links.
     void refreshCalls();
+    /// The rings of the environment zones, rebuilt with the links.
+    void refreshZones();
     /// The frames around the cameras of the picked cutscene body.
     void refreshCutsceneCameras();
     /// Leaves the marker of that camera out of the map filter (zero: none),
@@ -292,6 +294,8 @@ private:
     int m_linksLine = -1;
     /// The same for the arrows of the script calls layer.
     int m_callsLine = -1;
+    /// The same for the rings of the environment zones.
+    int m_zonesLine = -1;
     /// Place of the frames around the cameras of a picked cutscene body, -1
     /// while there is none; another pick rewrites that one entry.
     int m_cutsceneLine = -1;
