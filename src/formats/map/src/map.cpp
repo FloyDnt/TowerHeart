@@ -195,21 +195,25 @@ void parseTerrain(ByteSpan d, const Entry& entry, Map& map)
         t.waterLevel = readF32At(d, *water);
         t.hasWaterLevel = true;
     }
-    if (const Entry* grid = list->find(33)) {
-        const u64 cells = static_cast<u64>(t.width) * t.height;
-        if (grid->size() >= cells * 4) {
-            t.cells.resize(static_cast<size_t>(cells));
-            const u8* p = d.data() + grid->offset();
-            for (u64 i = 0; i < cells; ++i, p += 4) {
-                TerrainCell& c = t.cells[static_cast<size_t>(i)];
-                c.rawHeight = static_cast<u16>(p[0] | ((p[1] & 0x0F) << 8));
-                c.flags = static_cast<u8>(p[1] >> 4);
-                c.paletteIndex = static_cast<u8>(p[2] & 0x0F);
-                c.coverVariant = static_cast<u8>(p[2] >> 4);
-                c.sideWeights = p[3];
-            }
-        } else {
+    const u64 cells = static_cast<u64>(t.width) * t.height;
+    if (const Entry* grid = list->find(33); grid == nullptr || grid->size() / 4 < cells) {
+        // the viewport and the exporters size their pictures by width and
+        // height, so a grid that cannot hold the cells takes the size with it
+        if (cells != 0) {
             map.warnings.push_back("terrain grid is smaller than width * height * 4");
+        }
+        t.width = 0;
+        t.height = 0;
+    } else {
+        t.cells.resize(static_cast<size_t>(cells));
+        const u8* p = d.data() + grid->offset();
+        for (u64 i = 0; i < cells; ++i, p += 4) {
+            TerrainCell& c = t.cells[static_cast<size_t>(i)];
+            c.rawHeight = static_cast<u16>(p[0] | ((p[1] & 0x0F) << 8));
+            c.flags = static_cast<u8>(p[1] >> 4);
+            c.paletteIndex = static_cast<u8>(p[2] & 0x0F);
+            c.coverVariant = static_cast<u8>(p[2] >> 4);
+            c.sideWeights = p[3];
         }
     }
     if (const Entry* second = list->find(37)) {

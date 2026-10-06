@@ -79,6 +79,8 @@ add_executable(th_tests
     unit/pack_scripts_tests.cpp
     unit/script_export_tests.cpp
     unit/text_export_tests.cpp
+    unit/fuzz.cpp
+    unit/fuzz_tests.cpp
     unit/gltf_reader.cpp
     unit/obj_reader.cpp
     unit/stb_image_impl.cpp

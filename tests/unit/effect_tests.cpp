@@ -4,6 +4,7 @@
 // build records by hand; the [game] case reads every effect of the
 // installation and pins what the survey of 11.6 found.
 
+#include "effect_builders.hpp"
 #include "geometry_builders.hpp"
 
 #include <th/container/pack.hpp>
@@ -22,6 +23,7 @@
 
 using namespace th;
 using namespace th::test;
+using namespace th::test::fx;
 using Catch::Approx;
 
 namespace {
@@ -30,129 +32,6 @@ std::filesystem::path gameRoot()
 {
     const char* env = std::getenv("TH_GAME_ROOT");
     return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-Bytes f32Bytes(f32 value)
-{
-    ByteWriter w;
-    w.f32v(value);
-    return w.take();
-}
-
-Bytes vec3Bytes(f32 x, f32 y, f32 z)
-{
-    ByteWriter w;
-    w.f32v(x);
-    w.f32v(y);
-    w.f32v(z);
-    return w.take();
-}
-
-/// The wrapped list of the effect system: {10 next id, 1 -> records}, or the
-/// empty form 01 01 00 00 when there are no records and no counter.
-Bytes wrappedWithCounter(i32 nextId, const std::vector<Bytes>& records)
-{
-    ListBuilder outer;
-    outer.add(10, i32Bytes(nextId));
-    if (records.empty()) {
-        outer.add(1, u8Bytes(0));
-    } else {
-        ListBuilder inner;
-        for (size_t i = 0; i < records.size(); ++i) {
-            inner.add(static_cast<u32>(i), ByteSpan(records[i]));
-        }
-        outer.addList(1, inner);
-    }
-    return outer.build();
-}
-
-Bytes eventRecord(i32 id, std::string_view name, i32 target, f32 start, std::string_view sound)
-{
-    ListBuilder fields;
-    fields.add(1, i32Bytes(id));
-    fields.add(2, name);
-    fields.add(23, f32Bytes(start));
-    fields.add(50, i32Bytes(target));
-    fields.add(54, i32Bytes(3));
-    if (sound.empty()) {
-        fields.add(70, u8Bytes(0));
-    } else {
-        ListBuilder link;
-        link.add(21, sound);
-        fields.addList(70, link);
-    }
-    return recordBytes(effect::recordClass::kEvent, fields);
-}
-
-Bytes emitterRecord(i32 id, std::string_view name, i32 imageMin, i32 imageMax, i32 colourMin, i32 colourMax,
-                    const std::vector<Bytes>& events, i32 nextEventId)
-{
-    ListBuilder fields;
-    fields.add(1, i32Bytes(id));
-    fields.add(2, name);
-    fields.add(21, vec3Bytes(0.0f, 2.0f, 0.0f));
-    fields.add(23, f32Bytes(-1.0f));
-    fields.add(29, f32Bytes(0.5f));
-    fields.add(30, f32Bytes(1.5f));
-    fields.add(32, i32Bytes(5));
-    if (events.empty() && nextEventId == 0) {
-        fields.add(50, Bytes{1, 1, 0, 0});
-    } else {
-        fields.add(50, ByteSpan(wrappedWithCounter(nextEventId, events)));
-    }
-    fields.add(52, i32Bytes(imageMin));
-    fields.add(55, i32Bytes(14));
-    fields.add(58, i32Bytes(colourMin));
-    fields.add(59, i32Bytes(imageMax));
-    fields.add(69, i32Bytes(colourMax));
-    fields.add(70, f32Bytes(100.0f));
-    return recordBytes(effect::recordClass::kEmitter, fields);
-}
-
-Bytes effectRecord(std::string_view chunk, std::string_view name, u32 globalId, const std::vector<Bytes>& emitters,
-                   i32 nextEmitterId)
-{
-    ListBuilder payload;
-    payload.add(30, ByteSpan(wrappedWithCounter(nextEmitterId, emitters)));
-    ListBuilder fields;
-    fields.add(20, chunk);
-    fields.add(21, name);
-    fields.add(22, i32Bytes(static_cast<i32>(globalId)));
-    fields.add(23, u8Bytes(1));
-    fields.add(19, i32Bytes(-1));
-    fields.addList(1, payload);
-    return recordBytes(effect::recordClass::kEffect, fields);
-}
-
-/// An AssetRecord over bytes that hold one record, the way the pack hands
-/// them out.
-container::AssetRecord assetRecordOf(const Bytes& bytes)
-{
-    const std::optional<container::Record> record = container::parseRecord(ByteSpan(bytes), Span{0, bytes.size()});
-    REQUIRE(record);
-    container::AssetRecord out;
-    out.record = *record;
-    out.span = Span{0, bytes.size()};
-    if (const container::Entry* chunk = record->list.find(20)) {
-        out.chunk = container::readLengthString(ByteSpan(bytes), *chunk);
-    }
-    if (const container::Entry* name = record->list.find(21)) {
-        out.name = container::readLengthString(ByteSpan(bytes), *name);
-    }
-    return out;
-}
-
-Bytes particleMapBytes(std::string_view magic, const std::vector<std::array<f32, 4>>& cells)
-{
-    ByteWriter w;
-    w.bytes(magic.data(), magic.size());
-    w.u8v(0);
-    for (const std::array<f32, 4>& cell : cells) {
-        for (const f32 value : cell) {
-            w.f32v(value);
-        }
-    }
-    return w.take();
 }
 
 } // namespace

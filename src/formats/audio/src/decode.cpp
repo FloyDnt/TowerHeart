@@ -1,19 +1,64 @@
 #include "codecs.hpp"
 
+#include <th/core/byte_reader.hpp>
+
 #include <dr_wav.h>
 #include <minimp3/minimp3_ex.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace th::audio {
 
+namespace {
+
+/// The first loop of the "smpl" chunk: seven u32 of sampler settings, the
+/// loop count, the size of the sampler specific data, then six u32 per loop
+/// (cue point, type, first sample, last sample, fraction, play count). Read
+/// here rather than by the metadata parser of the wave reader, which reads
+/// past the buffer on some broken chunks; no file of the game has more than
+/// one loop.
+std::optional<AudioLoop> samplerLoop(ByteSpan data)
+{
+    try {
+        ByteReader r(data, 12);
+        while (r.remaining() >= 8) {
+            const std::string chunk = r.fixedString(4);
+            const u32 size = r.u32v();
+            if (size > r.remaining()) {
+                return std::nullopt;
+            }
+            if (chunk == "smpl") {
+                ByteReader body = r.subReader(Span{r.tell(), r.tell() + size});
+                body.skip(7 * 4);
+                const u32 loops = body.u32v();
+                body.skip(4);
+                if (loops == 0) {
+                    return std::nullopt;
+                }
+                body.skip(2 * 4);
+                const u32 first = body.u32v();
+                const u32 last = body.u32v();
+                return AudioLoop{first, last};
+            }
+            r.seek(std::min<u64>(r.size(), r.tell() + size + (size & 1)));
+        }
+    } catch (const ReadError&) {
+        // a chunk cut short holds no loop
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 Result<AudioClip> decodeWav(ByteSpan data, const std::string& name)
 {
     drwav wav;
-    if (drwav_init_memory_with_metadata(&wav, data.data(), data.size(), 0, nullptr) == DRWAV_FALSE) {
+    if (drwav_init_memory(&wav, data.data(), data.size(), nullptr) == DRWAV_FALSE) {
         return Error("not a readable wave file: " + named(name));
     }
     const std::unique_ptr<drwav, void (*)(drwav*)> closing(&wav, [](drwav* handle) { drwav_uninit(handle); });
@@ -31,24 +76,17 @@ Result<AudioClip> decodeWav(ByteSpan data, const std::string& name)
         return Error("wave file without channels or sample rate: " + named(name));
     }
 
-    clip.samples.resize(static_cast<size_t>(wav.totalPCMFrameCount) * clip.channels);
-    const drwav_uint64 frames = drwav_read_pcm_frames_s16(&wav, wav.totalPCMFrameCount, clip.samples.data());
+    // The frame count comes from the header; a sample takes at least four
+    // bits, so more frames than that cannot be in the bytes there are.
+    const drwav_uint64 wanted = std::min<drwav_uint64>(wav.totalPCMFrameCount, data.size() * 2 / clip.channels);
+    clip.samples.resize(static_cast<size_t>(wanted) * clip.channels);
+    const drwav_uint64 frames = drwav_read_pcm_frames_s16(&wav, wanted, clip.samples.data());
     if (frames == 0) {
         return Error("wave file decoded to no samples: " + named(name));
     }
     clip.samples.resize(static_cast<size_t>(frames) * clip.channels);
 
-    // The loop points sit in the standard sampler chunk; no file of the game
-    // carries more than one loop.
-    for (drwav_uint32 i = 0; i < wav.metadataCount; ++i) {
-        const drwav_metadata& item = wav.pMetadata[i];
-        if (item.type != drwav_metadata_type_smpl || item.data.smpl.sampleLoopCount == 0 ||
-            item.data.smpl.pLoops == nullptr) {
-            continue;
-        }
-        clip.loop = AudioLoop{item.data.smpl.pLoops[0].firstSampleOffset, item.data.smpl.pLoops[0].lastSampleOffset};
-        break;
-    }
+    clip.loop = samplerLoop(data);
     return clip;
 }
 

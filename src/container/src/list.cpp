@@ -61,6 +61,10 @@ std::optional<List> parseList(ByteSpan file, Span span)
             }
             const unsigned small = list.type - 128u;
             smallCount = small;
+            // two bytes per small entry and eight per big one must still be there
+            if (u64{small} * 2 + static_cast<u64>(count) * 8 > r.remaining()) {
+                return std::nullopt;
+            }
             raw.reserve(small + static_cast<size_t>(count));
             for (unsigned i = 0; i < small; ++i) {
                 const u8 id = r.u8v();
