@@ -4,8 +4,8 @@
 // into; its pose functions evaluate a document the way a viewer does, which is
 // how a written skin is held against the skinning of the game. The [game]
 // cases run over the installation and are skipped unless TH_GAME_ROOT is set;
-// the [.sweep] ones write three hundred models and then every model there is,
-// and are left out of a plain run.
+// the [.sweep] ones write the wider family sample, three hundred models and
+// every model there is, and are left out of a plain run.
 
 #include "geometry_builders.hpp"
 #include "gltf_reader.hpp"
@@ -895,21 +895,22 @@ TEST_CASE("the pedestal and the oak carry their vertex colours and say what the 
     std::filesystem::remove_all(out);
 }
 
-TEST_CASE("sixty models out of every family of packs of the installation", "[model][export][game]")
+namespace {
+
+/// Writes `sample` models taken in turns from every family of packs as glTF
+/// and reads each document back: its triangles are those of the records, its
+/// pictures open, its clips keep their rotations on one hemisphere and no
+/// vertex names more than three bones.
+void checkFamilySample(const std::filesystem::path& root, size_t sample, size_t leastPacks, const std::string& outName)
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> all = modelsOf(*catalog);
     REQUIRE(all.size() == 7741);
 
-    constexpr size_t kSample = 60;
     size_t families = 0;
-    const std::vector<AssetRef> assets = familySample(all, kSample, families);
-    REQUIRE(assets.size() == kSample);
+    const std::vector<AssetRef> assets = familySample(all, sample, families);
+    REQUIRE(assets.size() == sample);
     // characters, cutscenes, environments, props, structures, the expansion,
     // the system pack and the smaller families beside them
     CHECK(families >= 12);
@@ -917,9 +918,9 @@ TEST_CASE("sixty models out of every family of packs of the installation", "[mod
     for (const AssetRef& asset : assets) {
         packs.insert(file::toUtf8(asset.file));
     }
-    CHECK(packs.size() >= 30);
+    CHECK(packs.size() >= leastPacks);
 
-    const std::filesystem::path out = makeOutputDir("th_model_export_families");
+    const std::filesystem::path out = makeOutputDir(outName);
     project::PackCache packCache;
     ExportContext context;
     context.gameRoot = root;
@@ -928,8 +929,8 @@ TEST_CASE("sixty models out of every family of packs of the installation", "[mod
     const ExporterRegistry registry = modelOnly();
     const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "gltf"), registry, context);
     REQUIRE(report);
-    CHECK(report->totals.assets == kSample);
-    CHECK(report->totals.ok == kSample);
+    CHECK(report->totals.assets == sample);
+    CHECK(report->totals.ok == sample);
     CHECK(report->totals.failed == 0);
     CHECK(report->totals.skipped == 0);
 
@@ -982,17 +983,37 @@ TEST_CASE("sixty models out of every family of packs of the installation", "[mod
         }
         ++checked;
     }
-    CHECK(checked == kSample);
+    CHECK(checked == sample);
     // the spread reaches both kinds of record, and most records carry a map
     CHECK(skinned > 0);
-    CHECK(skinned < kSample);
+    CHECK(skinned < sample);
     CHECK(clips > 0);
-    CHECK(withPictures * 3 > kSample * 2);
+    CHECK(withPictures * 3 > sample * 2);
     // a vertex of the records names three bones at most (three index columns,
     // two stored weights and the third made up to one), so one JOINTS_0 holds
     // every influence and a second set is never needed
     CHECK(mostInfluences == 3);
     std::filesystem::remove_all(out);
+}
+
+} // namespace
+
+TEST_CASE("twenty four models out of every family of packs of the installation", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    checkFamilySample(root, 24, 20, "th_model_export_families");
+}
+
+TEST_CASE("sixty models out of every family of packs of the installation", "[.sweep][model][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    checkFamilySample(root, 60, 30, "th_model_export_families_60");
 }
 
 TEST_CASE("three hundred models out of every corner of the installation", "[.sweep][model][export][game]")

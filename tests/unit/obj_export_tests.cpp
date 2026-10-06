@@ -1,7 +1,9 @@
 // The Wavefront OBJ writer and the model exporter over it. Written documents
 // are read back by obj_reader, which knows nothing of the writer and checks
-// every face index against the vertex arrays it points into. The [game] case
-// runs over the installation and is skipped unless TH_GAME_ROOT is set.
+// every face index against the vertex arrays it points into. The [game] cases
+// run over the installation and are skipped unless TH_GAME_ROOT is set; the
+// [.sweep] one holds the wider sample against glTF and is left out of a plain
+// run.
 
 #include "gltf_reader.hpp"
 #include "obj_reader.hpp"
@@ -465,23 +467,19 @@ TEST_CASE("the statue and the beetle come out as OBJ documents a reader takes", 
     std::filesystem::remove_all(out);
 }
 
-TEST_CASE("thirty models out of the installation match their glTF export", "[model][export][game]")
+namespace {
+
+/// Writes `sampleSize` models spread over the packs both as OBJ and as glTF
+/// and holds the two documents of each against one another. The statue (a
+/// name with a space in it) and the beetle (a skeleton OBJ cannot skin) are in
+/// every sample.
+void checkObjAgainstGltf(const std::filesystem::path& root, size_t sampleSize, const std::string& outName)
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> all = modelsOf(*catalog);
     REQUIRE(all.size() == 7741);
 
-    // 30 rather than the 100 of 10.5: the full hundred, doubled by writing
-    // both OBJ and glTF for each, cost close to a hundred seconds of the plain
-    // run on their own (10.10, journal); a third of them still spreads over as
-    // many packs and still catches a name with a space in it (the statue) and
-    // a skeleton OBJ cannot skin (the beetle)
-    constexpr size_t kSampleSize = 30;
     std::map<std::string, std::vector<AssetRef>> byPack;
     for (const AssetRef& asset : all) {
         byPack[file::toUtf8(asset.file)].push_back(asset);
@@ -493,10 +491,10 @@ TEST_CASE("thirty models out of the installation match their glTF export", "[mod
         }
     }
     REQUIRE(assets.size() == 2);
-    for (size_t round = 0; assets.size() < kSampleSize; ++round) {
+    for (size_t round = 0; assets.size() < sampleSize; ++round) {
         bool any = false;
         for (const auto& [pack, entries] : byPack) {
-            if (round >= entries.size() || assets.size() >= kSampleSize) {
+            if (round >= entries.size() || assets.size() >= sampleSize) {
                 continue;
             }
             any = true;
@@ -508,10 +506,10 @@ TEST_CASE("thirty models out of the installation match their glTF export", "[mod
             break;
         }
     }
-    REQUIRE(assets.size() == kSampleSize);
+    REQUIRE(assets.size() == sampleSize);
 
-    const std::filesystem::path outObj = makeOutputDir("th_obj_export_sample");
-    const std::filesystem::path outGltf = makeOutputDir("th_obj_export_sample_gltf");
+    const std::filesystem::path outObj = makeOutputDir(outName);
+    const std::filesystem::path outGltf = makeOutputDir(outName + "_gltf");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -520,10 +518,10 @@ TEST_CASE("thirty models out of the installation match their glTF export", "[mod
     const ExporterRegistry registry = modelOnly();
     const Result<ExportReport> objReport = exportAssets(makeRequest(assets, outObj, "obj"), registry, context);
     REQUIRE(objReport);
-    CHECK(objReport->totals.ok == kSampleSize);
+    CHECK(objReport->totals.ok == sampleSize);
     const Result<ExportReport> gltfReport = exportAssets(makeRequest(assets, outGltf, "gltf"), registry, context);
     REQUIRE(gltfReport);
-    CHECK(gltfReport->totals.ok == kSampleSize);
+    CHECK(gltfReport->totals.ok == sampleSize);
 
     std::map<std::string, const ExportEntry*> gltfByAsset;
     for (const ExportEntry& entry : gltfReport->entries) {
@@ -565,7 +563,29 @@ TEST_CASE("thirty models out of the installation match their glTF export", "[mod
         CHECK(objDoc.triangleCount() == gltfDoc.triangleCount());
         ++checked;
     }
-    CHECK(checked == kSampleSize);
+    CHECK(checked == sampleSize);
     std::filesystem::remove_all(outObj);
     std::filesystem::remove_all(outGltf);
+}
+
+} // namespace
+
+TEST_CASE("ten models out of the installation match their glTF export", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    // ten rather than the thirty of the sweep: writing both OBJ and glTF for
+    // each model costs the plain run more than half a second a model
+    checkObjAgainstGltf(root, 10, "th_obj_export_sample");
+}
+
+TEST_CASE("thirty models out of the installation match their glTF export", "[.sweep][model][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    checkObjAgainstGltf(root, 30, "th_obj_export_sample_30");
 }
