@@ -14,7 +14,7 @@ constexpr std::array<MaterialClass, 14> kClasses{{
     {10, ShadingModel::DefaultPerPixel, "Default Per Pixel Lighting", "DefaultPPL", "DefaultPPL", 50},
     {15, ShadingModel::ReflectiveVertexLit, "Reflective Vertex Lighting", "ReflectiveVL", "ReflectiveVL", 0, 42, 43},
     {18, ShadingModel::ReflectivePerPixel, "Reflective Per Pixel Lighting", "ReflectivePPL", "ReflectivePPL", 50, 42,
-     43, 0, 0, 0, 0, 51, 52},
+     43, 0, 0, 0, 0, 51, 52, 0, false, true, VertexColorUse::Tint, true},
     {22, ShadingModel::Fill, "Fill", "Default", "Fill", 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, false, false,
      VertexColorUse::Ignored},
     {27, ShadingModel::WindVertexLit, "Wind Vertex Lighting", "WindVL", "DefaultVL", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -28,7 +28,8 @@ constexpr std::array<MaterialClass, 14> kClasses{{
     {42, ShadingModel::WindPerPixel, "Wind Per Pixel Lighting", "WindPPL", "DefaultPPL", 50, 0, 0, 0, 0, 0, 0, 0, 0, 0,
      false, true, VertexColorUse::LightOnly},
     {48, ShadingModel::Lava, "Lava", "Lava", "Lava"},
-    {50, ShadingModel::Waterfall, "Waterfall", "Waterfall", "Waterfall"},
+    {50, ShadingModel::Waterfall, "Waterfall", "Waterfall", "Waterfall", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, true,
+     VertexColorUse::Tint, true},
     {54, ShadingModel::Overlord, "Overlord", "Overlord", "Overlord", 42, 43, 0, 44, 0, 47, 46, 45, 52, 0, true},
 }};
 

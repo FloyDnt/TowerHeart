@@ -247,9 +247,13 @@ json::Value materialExtras(const geometry::Material& record, const geometry::Mat
         extras.set("shadingModel", geometry::shadingModelName(type->model));
         extras.set("vertexShader", std::string(type->vertexShader));
         extras.set("pixelShader", std::string(type->pixelShader));
-        // COLOR_0 goes out as stored; on the wind and tree classes only its
-        // red lights the surface and green and blue are sway weights
+        // the colour of COLOR_0 goes out as stored; on the wind and tree
+        // classes only its red lights the surface and green and blue are
+        // sway weights
         extras.set("vertexColorUse", geometry::vertexColorUseName(type->vertexColor));
+        // whose alpha the game draws with: COLOR_0 carries the vertex alpha
+        // only where it is the one that reaches the pixel
+        extras.set("vertexAlpha", type->vertexAlpha ? "vertex" : "material");
     }
     extras.set("blendMode", geometry::blendModeName(geometry::blendModeOf(record)));
     if (record.flags) {
@@ -677,6 +681,7 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
                     // the flat colour of a Fill record is the whole of its
                     // surface: it has no colour map to carry it
                     entry.unlit = type != nullptr && !type->lit;
+                    entry.vertexAlpha = type != nullptr && type->vertexAlpha;
                     if (const geometry::FillColor fill = geometry::fillColorOf(record); fill.set) {
                         const bool blended =
                             blend == geometry::BlendMode::Blend || blend == geometry::BlendMode::Effect;

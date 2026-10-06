@@ -116,13 +116,16 @@ std::string base64(ByteSpan data)
 class Buffer
 {
 public:
-    [[nodiscard]] int addView(ByteSpan data, u32 target)
+    [[nodiscard]] int addView(ByteSpan data, u32 target, size_t byteStride = 0)
     {
         pad();
         json::Value view = json::Value::object();
         view.set("buffer", 0);
         view.set("byteOffset", m_data.size());
         view.set("byteLength", data.size());
+        if (byteStride != 0) {
+            view.set("byteStride", byteStride);
+        }
         if (target != 0) {
             view.set("target", target);
         }
@@ -783,11 +786,32 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
                 attributes.set("TEXCOORD_0", buffer.addFloats(primitive.uvs, "VEC2", vertexCount, kArrayBuffer));
             }
             if (primitive.hasColors) {
-                // as stored, whatever the class makes of it: the extras of
-                // the material say whether it is a colour at all
-                const int view =
-                    buffer.addView(ByteSpan(primitive.colors.data(), primitive.colors.size()), kArrayBuffer);
-                attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC4", vertexCount, true));
+                // the bytes as stored, whatever the class makes of them: the
+                // extras of the material say whether they are a colour at all
+                const ByteSpan rgba(primitive.colors.data(), primitive.colors.size());
+                const bool vertexAlpha = part.material >= 0 &&
+                                         static_cast<size_t>(part.material) < scene.materials.size() &&
+                                         scene.materials[static_cast<size_t>(part.material)].vertexAlpha;
+                if (vertexAlpha) {
+                    const int view = buffer.addView(rgba, kArrayBuffer);
+                    attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC4", vertexCount, true));
+                } else {
+                    // a vertex attribute element starts on four bytes, so the
+                    // three colour bytes are read through a stride over all four
+                    const int view = buffer.addView(rgba, kArrayBuffer, 4);
+                    attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC3", vertexCount, true));
+                    std::vector<u8> alpha(vertexCount * 4, 0);
+                    bool opaque = true;
+                    for (size_t i = 0; i < vertexCount; ++i) {
+                        alpha[i * 4] = primitive.colors[i * 4 + 3];
+                        opaque = opaque && alpha[i * 4] == 255;
+                    }
+                    if (!opaque) {
+                        const int alphaView = buffer.addView(ByteSpan(alpha.data(), alpha.size()), kArrayBuffer, 4);
+                        attributes.set("_VERTEX_ALPHA",
+                                       buffer.addAccessor(alphaView, kUnsignedByte, "SCALAR", vertexCount, true));
+                    }
+                }
             }
 
             if (skinned) {

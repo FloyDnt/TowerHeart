@@ -103,6 +103,13 @@ struct MaterialClass
     bool lit = true;
     /// How the vertex program reads the colour element of a vertex.
     VertexColorUse vertexColor = VertexColorUse::Tint;
+    /// The alpha of the colour element reaches the alpha of the pixel. Only
+    /// the Reflective Per Pixel and Waterfall programs multiply the whole
+    /// colour by the material colour (the four point light variants of the
+    /// first still write the material alpha); every other class writes the
+    /// alpha of the material, and the wind programs read the vertex alpha as
+    /// a pulse weight (vertex lit) or as the sign of the bitangent (per pixel).
+    bool vertexAlpha = false;
 
     [[nodiscard]] bool hasNormalMap() const { return normalMapField != 0; }
     [[nodiscard]] bool hasSpecular() const { return specularPowerField != 0; }

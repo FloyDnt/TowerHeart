@@ -143,6 +143,7 @@ struct Window
     size_t count = 0;
     size_t component = 0;
     size_t components = 0;
+    size_t stride = 0; // bytes from one element to the next: the byteStride of the view, or the element itself
     long long componentType = 0;
     bool hasBounds = false; // min and max declared with as many numbers as components
     bool ok = false;
@@ -214,7 +215,18 @@ public:
             fail(where + ": accessor " + std::to_string(accessorIndex) +
                  " does not start on a multiple of its component size in the buffer");
         }
-        const size_t needed = out.count * out.component * out.components;
+        const size_t element = out.component * out.components;
+        const auto byteStride = static_cast<size_t>(view.get("byteStride").asInt(0));
+        // a vertex attribute element starts on four bytes, so a stride is a
+        // multiple of four between 4 and 252 and holds the element
+        if (view.has("byteStride") &&
+            (byteStride % 4 != 0 || byteStride < 4 || byteStride > 252 || byteStride < element)) {
+            fail(where + ": buffer view " + std::to_string(viewIndex) + " strides " + std::to_string(byteStride) +
+                 " bytes over elements of " + std::to_string(element));
+            return out;
+        }
+        out.stride = byteStride != 0 ? byteStride : element;
+        const size_t needed = (out.count - 1) * out.stride + element;
         if (accessorOffset + needed > viewLength) {
             fail(where + ": accessor " + std::to_string(accessorIndex) + " wants " + std::to_string(needed) +
                  " bytes but its view holds " + std::to_string(viewLength - std::min(viewLength, accessorOffset)));
@@ -253,7 +265,7 @@ public:
     /// Element `element` of a float accessor, component `k`.
     [[nodiscard]] f32 readF32(const Window& w, size_t element, size_t k) const
     {
-        return readF32(w.offset + (element * w.components + k) * 4);
+        return readF32(w.offset + element * w.stride + k * 4);
     }
 
     /// An unsigned integer of one, two or four bytes.
@@ -273,7 +285,7 @@ public:
     [[nodiscard]] u32 readIndex(const Window& w, size_t element, size_t k) const
     {
         Window part = w;
-        part.offset = w.offset + element * w.components * w.component;
+        part.offset = w.offset + element * w.stride;
         return readIndex(part, k);
     }
 
@@ -1083,22 +1095,52 @@ GltfDocument readGltf(const std::filesystem::path& path)
                 if (colors.ok) {
                     out.hasColors = true;
                     // the specification takes floats or normalised integers;
-                    // the writer only ever writes the byte form
+                    // the writer only ever writes the byte form, with or
+                    // without the alpha
                     const json::Value& colorAccessor =
                         doc.json.get("accessors").asArray()[static_cast<size_t>(colorIndex)];
-                    if (colors.componentType != 5121 || colors.components != 4 ||
+                    if (colors.componentType != 5121 || (colors.components != 3 && colors.components != 4) ||
                         !colorAccessor.get("normalized").asBool(false)) {
-                        reader.fail(where + ": COLOR_0 is not a normalised unsigned byte VEC4");
+                        reader.fail(where + ": COLOR_0 is not a normalised unsigned byte VEC3 or VEC4");
+                    } else if (colors.stride % 4 != 0) {
+                        reader.fail(where + ": COLOR_0 elements lie " + std::to_string(colors.stride) +
+                                    " bytes apart, not on four byte boundaries");
                     } else if (colors.count != positions.count) {
                         reader.fail(where + ": COLOR_0 counts " + std::to_string(colors.count) + " against " +
                                     std::to_string(positions.count) + " positions");
                     } else {
+                        out.colorComponents = colors.components;
                         for (size_t i = 0; i < colors.count; ++i) {
-                            std::array<u8, 4> rgba{};
-                            for (size_t k = 0; k < 4; ++k) {
+                            std::array<u8, 4> rgba{0, 0, 0, 255};
+                            for (size_t k = 0; k < colors.components; ++k) {
                                 rgba[k] = static_cast<u8>(reader.readIndex(colors, i, k));
                             }
                             out.colors.push_back(rgba);
+                        }
+                    }
+                }
+            }
+            if (attributes.has("_VERTEX_ALPHA")) {
+                const long long alphaIndex = attributes.get("_VERTEX_ALPHA").asInt(-1);
+                const Window alpha = reader.window(alphaIndex, where + " _VERTEX_ALPHA");
+                if (alpha.ok) {
+                    out.hasVertexAlpha = true;
+                    const json::Value& alphaAccessor =
+                        doc.json.get("accessors").asArray()[static_cast<size_t>(alphaIndex)];
+                    if (alpha.componentType != 5121 || alpha.components != 1 ||
+                        !alphaAccessor.get("normalized").asBool(false)) {
+                        reader.fail(where + ": _VERTEX_ALPHA is not a normalised unsigned byte SCALAR");
+                    } else if (alpha.stride % 4 != 0) {
+                        reader.fail(where + ": _VERTEX_ALPHA elements lie " + std::to_string(alpha.stride) +
+                                    " bytes apart, not on four byte boundaries");
+                    } else if (alpha.count != positions.count) {
+                        reader.fail(where + ": _VERTEX_ALPHA counts " + std::to_string(alpha.count) + " against " +
+                                    std::to_string(positions.count) + " positions");
+                    } else if (out.colorComponents != 3) {
+                        reader.fail(where + ": _VERTEX_ALPHA stands beside a COLOR_0 that is not VEC3");
+                    } else {
+                        for (size_t i = 0; i < alpha.count; ++i) {
+                            out.vertexAlpha.push_back(static_cast<u8>(reader.readIndex(alpha, i, 0)));
                         }
                     }
                 }

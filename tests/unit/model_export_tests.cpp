@@ -370,7 +370,7 @@ TEST_CASE("a mesh too big for a short index gets the wide form", "[model][export
     std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("a declared colour element goes out as COLOR_0 in red, green, blue, alpha order", "[model][export]")
+TEST_CASE("a declared colour element goes out as COLOR_0 in red, green, blue order", "[model][export]")
 {
     const std::filesystem::path dir = makeOutputDir("th_gltf_colours");
     const geometry::Mesh coloured = loadSyntheticMesh(true);
@@ -395,10 +395,17 @@ TEST_CASE("a declared colour element goes out as COLOR_0 in red, green, blue, al
         CHECK(primitive.colors[i][3] == 255);
     }
     CHECK(primitive.colors[1] == std::array<u8, 4>{32, 22, 12, 255});
+    // a slot without a material keeps the alpha out, and an alpha of 255
+    // throughout needs no attribute of its own
     const json::Value& accessor = attributeAccessor(doc, 0, "COLOR_0");
     CHECK(accessor.get("componentType").asInt(0) == 5121);
-    CHECK(accessor.get("type").asString() == "VEC4");
+    CHECK(accessor.get("type").asString() == "VEC3");
     CHECK(accessor.get("normalized").asBool(false));
+    const json::Value& view =
+        doc.json.get("bufferViews").asArray()[static_cast<size_t>(accessor.get("bufferView").asInt(-1))];
+    CHECK(view.get("byteStride").asInt(0) == 4);
+    CHECK(primitive.colorComponents == 3);
+    CHECK_FALSE(primitive.hasVertexAlpha);
 
     // a declaration without the element, and a mesh built in memory with no
     // declaration at all: both read white and write no attribute
@@ -415,6 +422,69 @@ TEST_CASE("a declared colour element goes out as COLOR_0 in red, green, blue, al
         CHECK_FALSE(other.meshes[0].primitives[0].hasColors);
         CHECK_FALSE(
             other.json.get("meshes").asArray()[0].get("primitives").asArray()[0].get("attributes").has("COLOR_0"));
+    }
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("the alpha of the vertex colour rides COLOR_0 only where the class draws with it", "[model][export]")
+{
+    const std::filesystem::path dir = makeOutputDir("th_gltf_vertex_alpha");
+    geometry::Mesh coloured = loadSyntheticMesh(true);
+    REQUIRE(coloured.vertices.size() == 3);
+    const std::array<u8, 3> alphas{255, 100, 0};
+    for (size_t i = 0; i < 3; ++i) {
+        coloured.vertices[i].color = (coloured.vertices[i].color & 0x00FFFFFFu) | (u32(alphas[i]) << 24);
+    }
+
+    for (const bool vertexAlpha : {false, true}) {
+        INFO(vertexAlpha);
+        GltfScene scene = makeScene(coloured, "alpha");
+        GltfMaterial material;
+        material.name = "cut";
+        material.alphaMode = GltfAlphaMode::Mask;
+        material.vertexAlpha = vertexAlpha;
+        scene.materials.push_back(material);
+        scene.parts[0].material = 0;
+        const std::filesystem::path path = dir / (vertexAlpha ? "vertex.gltf" : "material.gltf");
+        REQUIRE(writeGltf(scene, path));
+
+        const thtest::GltfDocument doc = thtest::readGltf(path);
+        INFO(doc.report());
+        REQUIRE(doc.valid());
+        const thtest::GltfPrimitive& primitive = doc.meshes[0].primitives[0];
+        REQUIRE(primitive.colors.size() == 3);
+        const json::Value& attributes =
+            doc.json.get("meshes").asArray()[0].get("primitives").asArray()[0].get("attributes");
+        for (size_t i = 0; i < 3; ++i) {
+            INFO(i);
+            const auto vertex = static_cast<i32>(i);
+            CHECK(primitive.colors[i][0] == test::vertexColorByte(vertex, 2));
+            CHECK(primitive.colors[i][1] == test::vertexColorByte(vertex, 1));
+            CHECK(primitive.colors[i][2] == test::vertexColorByte(vertex, 0));
+        }
+        if (vertexAlpha) {
+            // the class lets the alpha through: COLOR_0 holds it, nothing else does
+            CHECK(attributeAccessor(doc, 0, "COLOR_0").get("type").asString() == "VEC4");
+            CHECK(primitive.colorComponents == 4);
+            for (size_t i = 0; i < 3; ++i) {
+                CHECK(primitive.colors[i][3] == alphas[i]);
+            }
+            CHECK_FALSE(attributes.has("_VERTEX_ALPHA"));
+        } else {
+            // the material alpha is what the game draws with, so a viewer
+            // multiplies none of the stored alpha in, which travels apart
+            CHECK(attributeAccessor(doc, 0, "COLOR_0").get("type").asString() == "VEC3");
+            CHECK(primitive.colorComponents == 3);
+            for (size_t i = 0; i < 3; ++i) {
+                CHECK(primitive.colors[i][3] == 255);
+            }
+            REQUIRE(primitive.hasVertexAlpha);
+            CHECK(primitive.vertexAlpha == std::vector<u8>(alphas.begin(), alphas.end()));
+            const json::Value& accessor = attributeAccessor(doc, 0, "_VERTEX_ALPHA");
+            CHECK(accessor.get("componentType").asInt(0) == 5121);
+            CHECK(accessor.get("type").asString() == "SCALAR");
+            CHECK(accessor.get("normalized").asBool(false));
+        }
     }
     std::filesystem::remove_all(dir);
 }
@@ -848,12 +918,19 @@ TEST_CASE("the pedestal and the oak carry their vertex colours and say what the 
             }
             ++coloured;
             REQUIRE(primitive->colors.size() == slot.mesh->vertices.size());
+            // no class of these models lets the vertex alpha through, so the
+            // alpha stays out of COLOR_0 and one other than 255 travels apart
+            CHECK(primitive->colorComponents == 3);
+            const bool translucent = std::any_of(slot.mesh->vertices.begin(), slot.mesh->vertices.end(),
+                                                 [](const geometry::Vertex& v) { return (v.color >> 24) != 255; });
+            REQUIRE(primitive->hasVertexAlpha == translucent);
             size_t mismatched = 0;
             for (size_t i = 0; i < primitive->colors.size(); ++i) {
                 const u32 word = slot.mesh->vertices[i].color;
-                const std::array<u8, 4> rgba{static_cast<u8>(word >> 16), static_cast<u8>(word >> 8),
-                                             static_cast<u8>(word), static_cast<u8>(word >> 24)};
-                mismatched += primitive->colors[i] == rgba ? 0 : 1;
+                const std::array<u8, 4> rgb{static_cast<u8>(word >> 16), static_cast<u8>(word >> 8),
+                                            static_cast<u8>(word), 255};
+                const u8 alpha = translucent ? primitive->vertexAlpha[i] : u8{255};
+                mismatched += primitive->colors[i] == rgb && alpha == static_cast<u8>(word >> 24) ? 0 : 1;
             }
             CHECK(mismatched == 0);
         }
@@ -878,6 +955,9 @@ TEST_CASE("the pedestal and the oak carry their vertex colours and say what the 
             const json::Value extras = extrasOf("Pedestal03_lambert6");
             CHECK(extras.get("materialType").asString() == "Default Per Pixel Lighting");
             CHECK(extras.get("vertexColorUse").asString() == "tint");
+            CHECK(extras.get("vertexAlpha").asString() == "material");
+            CHECK_FALSE(stone->hasVertexAlpha);
+            CHECK_FALSE(primitiveNamed(doc, "Pedestal01_lambert1")->hasVertexAlpha);
         } else {
             // every part of the oak is coloured, and none of them by colour:
             // red lights the surface, green and blue are sway weights
@@ -889,7 +969,22 @@ TEST_CASE("the pedestal and the oak carry their vertex colours and say what the 
             CHECK(branches.get("materialType").asString() == "Wind Vertex Lighting");
             CHECK(branches.get("vertexColorUse").asString() == "lightOnly");
             CHECK(extrasOf("D0_Oak_Trunk").get("vertexColorUse").asString() == "lightOnly");
-            CHECK(primitiveNamed(doc, "D0_Oak_Branch")->colors[0] == std::array<u8, 4>{255, 51, 255, 51});
+            // the alpha is low on every branch and trunk vertex and on most
+            // leaves; COLOR_0 leaves it out, so a viewer cuts none of them
+            const auto lowAlpha = [&](const std::string& mesh) {
+                const thtest::GltfPrimitive* primitive = primitiveNamed(doc, mesh);
+                REQUIRE(primitive != nullptr);
+                CHECK(std::none_of(primitive->colors.begin(), primitive->colors.end(),
+                                   [](const std::array<u8, 4>& c) { return c[3] < 128; }));
+                CHECK(extrasOf(mesh).get("vertexAlpha").asString() == "material");
+                return std::count_if(primitive->vertexAlpha.begin(), primitive->vertexAlpha.end(),
+                                     [](u8 a) { return a < 128; });
+            };
+            CHECK(lowAlpha("D0_Oak_Branch") == 44);
+            CHECK(lowAlpha("D0_Oak_Trunk") == 537);
+            CHECK(lowAlpha("D0_Oak_Trunk_PARTICLE") == 680);
+            CHECK(primitiveNamed(doc, "D0_Oak_Branch")->colors[0] == std::array<u8, 4>{255, 51, 255, 255});
+            CHECK(primitiveNamed(doc, "D0_Oak_Branch")->vertexAlpha[0] == 51);
         }
     }
     std::filesystem::remove_all(out);
