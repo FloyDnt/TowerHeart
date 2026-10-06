@@ -88,7 +88,8 @@
       },
       "binaryDir": "${sourceDir}/build/ci",
       "cacheVariables": {
-        "TH_BUILD_APP": "OFF"
+        "TH_BUILD_APP": "OFF",
+        "TH_WARNINGS_AS_ERRORS": "ON"
       }
     },
     {

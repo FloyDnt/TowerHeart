@@ -1,6 +1,7 @@
 # build trees
 /build/
 /out/
+/dist/
 /cmake-build-*/
 CMakeUserPresets.json
 compile_commands.json
