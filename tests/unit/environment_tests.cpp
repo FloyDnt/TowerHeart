@@ -111,6 +111,9 @@ EnvironmentFrames renderThree(GlFixture& gl, const std::filesystem::path& file, 
         scene.showGrid = false;
         built.environment = pass == 0 ? environment : (pass == 1 ? lightOnly : render::MapEnvironment{});
         REQUIRE(render::uploadMapScene(built, scene));
+        // the preset alone is measured: the point lights of a map are a layer
+        // of their own, and a cave carries hundreds of them
+        scene.pointLights.clear();
         const Result<Bytes> frame = gl.renderer().renderToImage(scene, camera, size, size, 0);
         REQUIRE(frame);
         (pass == 0 ? out.preset : pass == 1 ? out.lightOnly : out.fallback) = *frame;

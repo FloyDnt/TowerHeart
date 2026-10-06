@@ -65,8 +65,8 @@ int main(int argc, char** argv)
     // picture is to be shown, --view front|side|top points the camera at a
     // preset once the model of --open finishes loading, --map-show
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
-    // once a map is open, families by their labels plus helpers, spawns and
-    // cameras, --map-env "<name part>" picks the environment variant of the
+    // once a map is open, families by their labels plus helpers, spawns,
+    // cameras, links, calls and lights, --map-env "<name part>" picks the environment variant of the
     // map by preset name, --map-select "<name|id>" selects one entity of it,
     // --script "<record>[,view=source|listing|stored][,find=<text>]
     // [,mention=<name>]" opens one script of the open map and says how to show
@@ -77,7 +77,9 @@ int main(int argc, char** argv)
     // ends on the document of --open), --document localization|quests opens a
     // document of the text of the
     // game the way its View menu entry does and searches it for the text
-    // behind a colon, --sound "play,loop=off,volume=40,seek=1.5" moves the
+    // behind a colon, --document "cutscene:<map>|<body>|<event>" raises the
+    // Cutscenes panel of the open map and picks that scene (and, behind a
+    // second bar, one event of it by label or as "#N"), --sound "play,loop=off,volume=40,seek=1.5" moves the
     // transport of the sound document and --video "play,seek=20,volume=40,
     // step=2" that of the video document, --layout-preset
     // "default|models|map|text" applies a Window > Layout preset over the

@@ -195,4 +195,10 @@ struct Instruction
 [[nodiscard]] Result<std::string> decompile(const LuaChunk& chunk);
 [[nodiscard]] Result<std::string> decompile(const LuaFunction& function);
 
+/// A number constant as source text: an integer as it is, anything else with
+/// the fewest digits that read back as the same value (a value that came from
+/// a float only has to read back as that float). This is what the decompiler
+/// writes and what a call listing shows.
+[[nodiscard]] std::string sourceNumberText(f64 value);
+
 } // namespace th::script

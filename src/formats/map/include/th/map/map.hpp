@@ -145,6 +145,61 @@ enum class EntityFamily : u8
     Structure = 80
 };
 
+/// How a point light changes over time: field 3020 of its block. The three
+/// test templates of the game named "No Effect", "Flicker" and "Fade" store
+/// 0, 1 and 2, which is what settles the numbers.
+enum class LightEffect : u8
+{
+    None = 0,
+    Flicker = 1,
+    Fade = 2
+};
+
+/// A point light of a map: the block in field 3080 of an entity of class
+/// (4,33,70,0), the same block a template of class (7,33,70,0) keeps in its
+/// field 70 as the default. All 3 704 lights of the game carry the block; one
+/// of them leaves out field 3021 and nineteen leave out 3025, which then keep
+/// the defaults below. The light sits `offset` above the entity, two units up
+/// on most; the game lights the terrain with the five of them nearest the
+/// view through its TerrainLightMap pass and adds them to the materials of
+/// the PL4 shader variants.
+struct PointLight
+{
+    LightEffect effect = LightEffect::None; // 3020
+    f32 effectSpeed = 1.0f;                 // 3021; 1 on 2 965 of 3 704 lights
+    f32 effectValue = 0.5f;                 // 3022; 0.5 or 1 on most
+    /// Field 3023: whether the falloff is quadratic (1) or linear (0). The
+    /// templates "White (LIN)" and "Red (LIN)" store 0, "FireLight (Q)" 1;
+    /// 3 202 lights of the game fall off quadratically.
+    bool quadratic = true;
+    u32 color = 0xFFFFFF; // 3024, packed 0x00BBGGRR like every colour of the game
+    Vec3 offset;          // 3025, added to the position of the entity
+    f32 radius = 10.0f;   // 3027, 1 to 31 world units
+
+    [[nodiscard]] f32 red() const { return static_cast<f32>(color & 0xFF) / 255.0f; }
+    [[nodiscard]] f32 green() const { return static_cast<f32>((color >> 8) & 0xFF) / 255.0f; }
+    [[nodiscard]] f32 blue() const { return static_cast<f32>((color >> 16) & 0xFF) / 255.0f; }
+};
+
+/// Record class of the entities that carry a point light.
+inline constexpr u8 kPointLightClass = 4;
+
+/// A script of the map (item 25) hooked to a numbered slot of a cutscene, a
+/// cutscene body, a spawn unit or an entity. A slot list is `list { slot ->
+/// list { 10 -> list { 1 -> records (156,0,0,4) { 10 -> script id } } } }`;
+/// the id is the one the script record carries in its field 10, and every
+/// hook of every map of the game resolves.
+struct ScriptHook
+{
+    u32 slot = 0;     // field id of the slot inside the slot list, 30 upwards
+    u32 scriptId = 0; // field 10 of a script record of item 25
+    /// Field of the record the slot list sits in, for the records that keep
+    /// hooks in more than one: the spawn unit (26, 27) and the entity, whose
+    /// class picks the field (71 on triggers, 75 on spawners, 48, 61...). Zero
+    /// on a cutscene, a body or a track, which keep theirs in one field.
+    u32 field = 0;
+};
+
 struct Entity
 {
     u32 id = 0;
@@ -169,7 +224,26 @@ struct Entity
     /// id names a spawn group of item 100; other classes point it at another
     /// entity. Zero when the entity carries no field 70.
     u32 linkId = 0;
+    /// Field 3080, present on every entity of class (4,33,70,0) and on no
+    /// other; hasLight says whether the block was there.
+    PointLight light;
+    bool hasLight = false;
+    /// Script hooks of the record, wherever its class keeps them: a slot list
+    /// of the shape of ScriptHook directly in a field (71 on the triggers of
+    /// class 38, 75 on the character spawners of class 60) or one list down
+    /// (48/60 on the spawners of family 64, 61/60 on the destructible props
+    /// of class 21). 4 563 hooks on 3 358 entities of the game, every one of
+    /// them a script of item 25 of the same map. The slot is kept as read;
+    /// which event a slot stands for is not known.
+    std::vector<ScriptHook> hooks;
     Span span; // record bytes inside the file
+
+    /// Where the light of the entity shines from: its position plus the
+    /// offset of the block.
+    [[nodiscard]] Vec3 lightPosition() const
+    {
+        return Vec3{position.x + light.offset.x, position.y + light.offset.y, position.z + light.offset.z};
+    }
 
     [[nodiscard]] EntityFamily family() const { return static_cast<EntityFamily>(flag[1]); }
     [[nodiscard]] u8 entityClass() const { return flag[0]; }
@@ -197,17 +271,6 @@ struct SpawnPoint
     u32 group = 0;  // index into Map::groups
     u32 entity = 0; // index into the entities of that group
     Vec3 position;
-};
-
-/// A script of the map (item 25) hooked to a numbered slot of a cutscene, a
-/// cutscene body or a spawn unit. A slot list is `list { slot -> list { 10 ->
-/// list { 1 -> records (156,0,0,4) { 10 -> script id } } } }`; the id is the
-/// one the script record carries in its field 10, and every hook of every map
-/// of the game resolves.
-struct ScriptHook
-{
-    u32 slot = 0;     // field id of the slot inside the slot list, 30 upwards
-    u32 scriptId = 0; // field 10 of a script record of item 25
 };
 
 /// One unit of a spawn group, record (98,0,70,0) of field 21.
@@ -345,6 +408,10 @@ struct CutsceneEvent
     /// Fades: field 30, the colour faded from or to, 0xFFFFFF or 0xFFFFFFFF
     /// for white, zero when the record leaves it out.
     u32 color = 0;
+    /// Spawn minion: field 33, one byte between 1 and 128 on 109 events of the
+    /// game, read as how many minions appear - a guess off its range, nothing
+    /// in the file says so. Zero when the record leaves it out.
+    u32 count = 0;
     /// Script event: the chunk of field 30, the same {21 source, 22 size, 23
     /// byte code} block the scripts of item 25 store. The name is the event's.
     ScriptEntry script;
@@ -420,6 +487,8 @@ struct Map
     std::vector<std::string> warnings;
 
     [[nodiscard]] size_t entityCount() const;
+    /// Entities carrying a point light block, every group.
+    [[nodiscard]] size_t lightCount() const;
     /// The script of item 25 with that id, or null.
     [[nodiscard]] const ScriptEntry* scriptById(u32 id) const;
     [[nodiscard]] u32 environmentPackId() const { return environmentId >> 22; }

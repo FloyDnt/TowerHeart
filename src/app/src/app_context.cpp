@@ -503,6 +503,9 @@ void AppContext::openAsset(const AssetRef& ref)
     case AssetKind::Video: openVideo(ref); return;
     default: break;
     }
+    // a kind no document reads is still shown: the inspector describes the
+    // record, which is what a link row of a template or an action leads to
+    select(entry);
     emit statusMessage(QStringLiteral("%1 is a %2; no document reads that kind yet")
                            .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))),
                        8000);
@@ -978,7 +981,8 @@ void AppContext::openMap(const AssetRef& ref)
             render::numberMapPicks(*scene);
 
             progress(0.98f, "reading the scripts of the map");
-            slot->scripts = std::make_shared<const MapScriptIndex>(MapScriptIndex::build(*parsed));
+            slot->scripts = std::make_shared<const map::MapScriptIndex>(map::MapScriptIndex::build(*parsed));
+            scene->calls = map::buildScriptCalls(*parsed, *slot->scripts);
             slot->scene = std::move(scene);
             slot->map = std::make_shared<const map::Map>(std::move(*parsed));
             progress(1.0f, "done");
@@ -1000,6 +1004,7 @@ void AppContext::closeMap()
     m_mapScripts.reset();
     m_mapRef.reset();
     selectMapEntity(0);
+    selectCutscene({});
     emit mapClosed();
 }
 
@@ -1070,6 +1075,91 @@ void AppContext::selectMapEntityById(u32 entityId)
         }
     }
     emit statusMessage(QStringLiteral("entity %1 stands nowhere on this map").arg(entityId), 5000);
+}
+
+void AppContext::selectCutscene(const CutsceneSelection& selection)
+{
+    CutsceneSelection wanted = selection;
+    const size_t bodies = m_map ? m_map->cutsceneBodies.size() : 0;
+    if (wanted.body < 0 || static_cast<size_t>(wanted.body) >= bodies) {
+        wanted = {};
+    } else {
+        const map::CutsceneBody& body = m_map->cutsceneBodies[static_cast<size_t>(wanted.body)];
+        if (wanted.track < 0 || static_cast<size_t>(wanted.track) >= body.tracks.size()) {
+            wanted.track = -1;
+            wanted.event = -1;
+        } else {
+            const map::CutsceneTrack& track = body.tracks[static_cast<size_t>(wanted.track)];
+            if (wanted.event < 0 || static_cast<size_t>(wanted.event) >= track.events.size()) {
+                wanted.event = -1;
+            }
+        }
+    }
+    if (wanted == m_cutscene) {
+        return;
+    }
+    m_cutscene = wanted;
+    emit cutsceneSelected();
+}
+
+const map::CutsceneBody* AppContext::cutsceneBody() const
+{
+    if (!m_map || m_cutscene.body < 0 || static_cast<size_t>(m_cutscene.body) >= m_map->cutsceneBodies.size()) {
+        return nullptr;
+    }
+    return &m_map->cutsceneBodies[static_cast<size_t>(m_cutscene.body)];
+}
+
+const map::CutsceneTrack* AppContext::cutsceneTrack() const
+{
+    const map::CutsceneBody* body = cutsceneBody();
+    if (body == nullptr || m_cutscene.track < 0 || static_cast<size_t>(m_cutscene.track) >= body->tracks.size()) {
+        return nullptr;
+    }
+    return &body->tracks[static_cast<size_t>(m_cutscene.track)];
+}
+
+const map::CutsceneEvent* AppContext::cutsceneEvent() const
+{
+    const map::CutsceneTrack* track = cutsceneTrack();
+    if (track == nullptr || m_cutscene.event < 0 || static_cast<size_t>(m_cutscene.event) >= track->events.size()) {
+        return nullptr;
+    }
+    return &track->events[static_cast<size_t>(m_cutscene.event)];
+}
+
+std::vector<u32> AppContext::cutsceneBodyCameras() const
+{
+    std::vector<u32> ids;
+    const map::CutsceneBody* body = cutsceneBody();
+    if (body == nullptr) {
+        return ids;
+    }
+    if (body->cameraId != 0) {
+        ids.push_back(body->cameraId);
+    }
+    for (const map::CutsceneTrack& track : body->tracks) {
+        for (const map::CutsceneEvent& event : track.events) {
+            if (event.cameraId != 0 && std::find(ids.begin(), ids.end(), event.cameraId) == ids.end()) {
+                ids.push_back(event.cameraId);
+            }
+        }
+    }
+    return ids;
+}
+
+exporter::CutsceneContext AppContext::cutsceneContext() const
+{
+    exporter::CutsceneContext context;
+    context.map = m_map.get();
+    if (m_text) {
+        context.strings = &m_text->strings;
+        context.language = m_text->strings.language();
+    }
+    if (m_project) {
+        context.gameRoot = m_project->gameRoot;
+    }
+    return context;
 }
 
 bool AppContext::isScriptRef(const AssetRef& ref)

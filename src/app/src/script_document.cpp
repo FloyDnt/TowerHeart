@@ -233,7 +233,7 @@ void ScriptDocument::showScript()
     m_loading = false;
 
     QSet<QString> globals;
-    for (const std::string& name : chunkNames(open->chunk).globals) {
+    for (const std::string& name : map::chunkNames(open->chunk).globals) {
         globals.insert(asQt(name));
     }
     m_highlighter->setGlobals(globals);
@@ -282,7 +282,7 @@ void ScriptDocument::showMentions()
 {
     m_mentions->clear();
     const std::shared_ptr<const AppContext::OpenScript>& open = m_context.script();
-    const std::shared_ptr<const MapScriptIndex>& index = m_context.mapScripts();
+    const std::shared_ptr<const map::MapScriptIndex>& index = m_context.mapScripts();
     if (!open) {
         return;
     }
@@ -297,7 +297,7 @@ void ScriptDocument::showMentions()
         return;
     }
     int named = 0;
-    for (const std::string& value : chunkNames(open->chunk).strings) {
+    for (const std::string& value : map::chunkNames(open->chunk).strings) {
         const std::vector<u32>* ids = index->entities(value);
         if (ids == nullptr || ids->empty()) {
             continue;

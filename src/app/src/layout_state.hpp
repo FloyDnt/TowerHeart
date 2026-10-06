@@ -27,16 +27,17 @@ enum class Dock
     Inspector,
     Jobs,
     Timeline,
-    Map
+    Map,
+    Cutscenes
 };
 
 /// Count of Dock values, so the panel table, the preset table and the
 /// window's dock array are all sized from one place instead of the same
-/// literal typed three times. The static_assert ties it to Dock::Map, the
-/// last value, so a Dock appended without updating this line fails to build
-/// here rather than quietly under-sizing every table below.
-inline constexpr std::size_t kDockCount = 8;
-static_assert(kDockCount == static_cast<std::size_t>(Dock::Map) + 1,
+/// literal typed three times. The static_assert ties it to Dock::Cutscenes,
+/// the last value, so a Dock appended without updating this line fails to
+/// build here rather than quietly under-sizing every table below.
+inline constexpr std::size_t kDockCount = 9;
+static_assert(kDockCount == static_cast<std::size_t>(Dock::Cutscenes) + 1,
               "kDockCount must count every Dock value - update it with the enum");
 
 /// One dockable panel: the title of its bar, the objectName the saved layout
@@ -85,7 +86,7 @@ struct TabGroup
 };
 
 /// The two groups of tabbed panels: Assets/Dialogue/Console at the bottom,
-/// Timeline/Map on the right. buildDocks() tabifies from this table so it
+/// Timeline/Map/Cutscenes on the right. buildDocks() tabifies from this table so it
 /// is named once, and a preset's raised dock is checked against it.
 [[nodiscard]] std::span<const TabGroup> tabGroups();
 

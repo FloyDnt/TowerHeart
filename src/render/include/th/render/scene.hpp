@@ -2,6 +2,7 @@
 
 #include <th/core/types.hpp>
 #include <th/render/gpu_resources.hpp>
+#include <th/render/point_lights.hpp>
 
 #include <glm/glm.hpp>
 
@@ -136,6 +137,9 @@ struct Scene
     std::vector<DrawItem> items;
     std::vector<LineBatch> lines;
     Light light;
+    /// Point lights of a map; the terrain items take the kTerrainPointLights
+    /// nearest to the eye each frame, the way the game lights its landscape.
+    std::vector<ScenePointLight> pointLights;
     Fog fog;
     glm::vec4 background{0.12f, 0.13f, 0.16f, 1.0f};
     /// Display colour of the selection: the border around a selected item and,

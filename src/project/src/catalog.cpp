@@ -130,7 +130,7 @@ FileScan scanContentFile(const ContentFile& cf)
     return out;
 }
 
-constexpr u8 kCacheMagic[4] = {'T', 'H', 'C', 'C'};
+constexpr u8 kCacheMagic[4] = {'T', 'H', 'C', 'D'};
 
 struct CachedFile
 {
@@ -406,6 +406,10 @@ AssetKind classifyNamespaceRecord(const std::array<u8, 4>& flag)
     }
     if (flag[0] == 176 && flag[1] == 0 && flag[2] == 0 && flag[3] == 4) {
         return AssetKind::Action;
+    }
+    // the window layouts of the interface packs, item 39
+    if (flag[0] == 35 && flag[1] == 0 && flag[2] == 113 && flag[3] == 0) {
+        return AssetKind::Layout;
     }
     // environment presets, editor defaults and the rest of the editor objects
     return AssetKind::Editor;

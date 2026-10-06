@@ -38,11 +38,12 @@ std::string readFile(const std::filesystem::path& path)
 // Every AssetKind the catalog, the UI and the exporters share; asset.hpp is
 // the one place that can add or remove a member, so a new one shows up here
 // as a missing file rather than a silent gap in the tree or the browser.
-constexpr std::array<AssetKind, 20> kKinds = {
-    AssetKind::Model,  AssetKind::Mesh,   AssetKind::Animation, AssetKind::Texture,    AssetKind::Material,
-    AssetKind::Shader, AssetKind::Sound,  AssetKind::Voice,     AssetKind::Script,     AssetKind::Template,
-    AssetKind::Effect, AssetKind::Action, AssetKind::Editor,    AssetKind::Map,        AssetKind::Video,
-    AssetKind::Speech, AssetKind::Font,   AssetKind::Text,      AssetKind::Peripheral, AssetKind::Unknown,
+constexpr std::array<AssetKind, 21> kKinds = {
+    AssetKind::Model,   AssetKind::Mesh,   AssetKind::Animation, AssetKind::Texture,    AssetKind::Material,
+    AssetKind::Shader,  AssetKind::Sound,  AssetKind::Voice,     AssetKind::Script,     AssetKind::Template,
+    AssetKind::Effect,  AssetKind::Action, AssetKind::Editor,    AssetKind::Map,        AssetKind::Video,
+    AssetKind::Speech,  AssetKind::Font,   AssetKind::Text,      AssetKind::Peripheral, AssetKind::Layout,
+    AssetKind::Unknown,
 };
 
 // The menu, toolbar and transport actions of main_window/timeline_panel/

@@ -18,7 +18,7 @@ const std::vector<ClassSchema>& registry()
         std::vector<ClassSchema> out;
         for (std::span<const ClassSchema> table :
              {tables::models(), tables::materials(), tables::audio(), tables::maps(), tables::text(),
-              tables::templates(), tables::packs()}) {
+              tables::templates(), tables::packs(), tables::interfaceLayouts()}) {
             out.insert(out.end(), table.begin(), table.end());
         }
         return out;

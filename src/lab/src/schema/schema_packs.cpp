@@ -65,17 +65,30 @@ constexpr FieldEntry kSystemTables[] = {
      "A copy of System_Quests.spf byte for byte: its size and the list of the 82 quest records, 28 of which keep a "
      "Lua chunk.",
      Confidence::Fact},
-    {"71", "targetPriorities", FieldType::List, "Seven weighted target sets the minions choose by.", Confidence::Fact},
+    {"71", "targetPriorities", FieldType::List,
+     "The target priority sets: {40 f32 10, 43 byte, 45 -> {10 next id 11, 1 -> seven records (59,0,70,0)}, 46 f32 "
+     "10}; the chase and guard behaviours of the characters name a set by id.",
+     Confidence::Fact},
+    {"71/45/10", "nextSetId", FieldType::Int32, "Above every set id, 11 in the game.", Confidence::Fact},
+    {"71/45/1", "sets", FieldType::Records, "The seven target priority sets, ids 4 to 10.", Confidence::Fact},
     {"74", "playerColors", FieldType::Ints, "Eight packed colours.", Confidence::Hypothesis},
-    {"78", "actionBindings", FieldType::List,
-     "69 slots binding an interface or controller event to an action of namespace 37.", Confidence::Fact},
+    {"78", "actionSlots", FieldType::List,
+     "{40 i32 5121}, 57 bound slots among the field ids 41 to 115, each list {20 -> {19 global id, 20 name}}: an "
+     "event of the engine bound to a record of the system pack, a sound action on 54 slots (Recall Minion, Set "
+     "Rally Flag, the spell selections) and a particle effect on three (Cursor twice, Fire_Small_Outside); twelve "
+     "more fields are numbers (82 i32 128, 83 f32 0.7, 101 and 104-108 i32 5121 again).",
+     Confidence::Fact},
+    {"78/40", "version", FieldType::Int32, "5121 in the game.", Confidence::Hypothesis},
     {"82", "questsTable", FieldType::List, "System_Quests.xml: the string table of the quests.", Confidence::Fact},
     {"83", "generalMessages", FieldType::List, "Tower_GeneralMessages.xml.", Confidence::Fact},
     {"84", "tutorialMouse", FieldType::List, "TutorialMessages_Mouse.xml.", Confidence::Fact},
     {"85", "tutorialGamepad", FieldType::List, "TutorialMessages_Gamepad.xml.", Confidence::Fact},
-    {"86", "curveCpt", FieldType::List,
-     "A table of points behind the magic CPT_: pairs of floats with a rising first component.", Confidence::Fact},
-    {"87", "curveCptx", FieldType::List, "The same table shape behind the magic CPTX.", Confidence::Fact},
+    {"86", "particleMap", FieldType::List,
+     "{10 size, 11 table}: the magic CPT_, one byte, then the 95 cells of the particle atlas as sixteen bytes "
+     "each.",
+     Confidence::Fact},
+    {"87", "particleMapConsole", FieldType::List, "The same table behind the magic CPTX with 88 cells.",
+     Confidence::Fact},
     {"88", "multiplayerMaps", FieldType::List, "The six paths of the multiplayer maps.", Confidence::Fact},
     {"90", "credits", FieldType::List, "FE_Credits.xml.", Confidence::Fact},
 };

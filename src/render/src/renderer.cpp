@@ -426,6 +426,16 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         shader.set("uAmbient", scene.light.ambient);
         shader.set("uLight2Dir", glm::normalize(scene.light.direction2));
         shader.set("uLight2Color", scene.light.color2);
+        // the terrain takes the lights nearest to the eye, as many as the
+        // pass of the game takes
+        const std::vector<ScenePointLight> nearest = nearestPointLights(scene.pointLights, m_eye, kTerrainPointLights);
+        shader.set("uPointCount", static_cast<int>(nearest.size()));
+        for (size_t i = 0; i < nearest.size(); ++i) {
+            const std::string index = "[" + std::to_string(i) + "]";
+            shader.set(("uPointPos" + index).c_str(), nearest[i].position);
+            shader.set(("uPointColor" + index).c_str(), nearest[i].color);
+            shader.set(("uPointAtt" + index).c_str(), nearest[i].attenuation);
+        }
         const bool fog = m_settings.fog && scene.fog.enabled && scene.fog.end > scene.fog.start;
         shader.set("uFogEnabled", fog ? 1 : 0);
         if (fog) {

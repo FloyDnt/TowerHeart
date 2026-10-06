@@ -40,6 +40,21 @@ struct MapFilter
     /// both ends stand somewhere.
     bool links = true;
 
+    /// Show the script calls layer: an arrow from the entity a spatial call
+    /// of a script moves, teleports or spawns to the entity it names, or from
+    /// the entity the script hangs on when the call names no placed source.
+    bool calls = true;
+
+    /// Show the point light layer: a marker where every light of the map
+    /// shines from, and the lights themselves in the shading of the terrain.
+    bool lights = true;
+
+    /// One camera of item 102 whose marker is left out: the one the viewport
+    /// is standing in, whose own octahedron sits around the eye and would
+    /// fill the frame. Its place in map.cameras, the number MapMarker::layer
+    /// carries; -1 draws every camera the switch above lets through.
+    int hiddenCamera = -1;
+
     /// One switch per group of the map, in the order of map.groups. An empty
     /// vector lets every group through, which is what a filter says before it
     /// has been told how many groups the map has.
@@ -67,6 +82,8 @@ struct MapFilterCounts
     size_t spawnPoints = 0; // spawn point markers that are drawn
     size_t cameras = 0;     // camera markers that are drawn
     size_t links = 0;       // link lines that are drawn
+    size_t calls = 0;       // call arrows that are drawn
+    size_t lights = 0;      // point light markers that are drawn
     size_t entities = 0;    // entities of the file, whatever the filter says
     /// Entities the map cannot show at all: they carry no position, or the
     /// record their template names would not read.

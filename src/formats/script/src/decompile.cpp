@@ -149,25 +149,6 @@ bool isIdentifier(const std::string& text)
 /// integral values print as integers, fractions with the fewest digits that
 /// survive the float rounding of that compiler (or a plain double when the
 /// value is not a float, which six chunks of another tool contain).
-std::string numberText(f64 value)
-{
-    char buffer[64];
-    if (std::floor(value) == value && std::fabs(value) < 1e15) {
-        std::snprintf(buffer, sizeof(buffer), "%.0f", value);
-        return buffer;
-    }
-    const bool isFloat = static_cast<f64>(static_cast<f32>(value)) == value;
-    for (int digits = 1; digits <= 17; ++digits) {
-        std::snprintf(buffer, sizeof(buffer), "%.*g", digits, value);
-        const f64 back = std::strtod(buffer, nullptr);
-        if (isFloat ? static_cast<f64>(static_cast<f32>(back)) == value : back == value) {
-            return buffer;
-        }
-    }
-    std::snprintf(buffer, sizeof(buffer), "%.17g", value);
-    return buffer;
-}
-
 std::string stringLiteral(const std::string& text)
 {
     std::string out = "\"";
@@ -1848,7 +1829,7 @@ private:
         case ExprKind::Nil: tok("nil", last); break;
         case ExprKind::True: tok("true", last); break;
         case ExprKind::False: tok("false", last); break;
-        case ExprKind::Number: tok(numberText(e.number), last); break;
+        case ExprKind::Number: tok(sourceNumberText(e.number), last); break;
         case ExprKind::String: tok(stringLiteral(e.text), last); break;
         case ExprKind::Global:
         case ExprKind::Local: tok(e.text, last); break;

@@ -78,6 +78,38 @@ bool readVec3(ByteSpan d, const List& list, u32 id, Vec3& out)
     return true;
 }
 
+/// The light block of an entity or a template: fields 3020 to 3027 of a
+/// nested list. A field that is not there keeps the default of the struct,
+/// the way the game treats a property its editor left out.
+bool parsePointLight(ByteSpan d, const Entry& entry, PointLight& out)
+{
+    std::optional<List> list = container::parseList(d, entry);
+    if (!list) {
+        return false;
+    }
+    if (const Entry* e = list->find(3020); e && e->size() >= 4) {
+        const i32 effect = container::readI32(d, *e);
+        out.effect = effect >= 0 && effect <= 2 ? static_cast<LightEffect>(effect) : LightEffect::None;
+    }
+    if (const Entry* e = list->find(3021); e && e->size() >= 4) {
+        out.effectSpeed = readF32At(d, *e);
+    }
+    if (const Entry* e = list->find(3022); e && e->size() >= 4) {
+        out.effectValue = readF32At(d, *e);
+    }
+    if (const Entry* e = list->find(3023); e && e->size() >= 4) {
+        out.quadratic = container::readI32(d, *e) != 0;
+    }
+    if (const Entry* e = list->find(3024); e && e->size() >= 4) {
+        out.color = container::readU32(d, *e) & 0xFFFFFFu;
+    }
+    readVec3(d, *list, 3025, out.offset);
+    if (const Entry* e = list->find(3027); e && e->size() >= 4) {
+        out.radius = readF32At(d, *e);
+    }
+    return true;
+}
+
 /// A reference field: `list { 10 -> u32 }`. Zero when the entry is not one.
 u32 refField(ByteSpan d, const Entry& entry)
 {
@@ -192,6 +224,62 @@ void parseTerrain(ByteSpan d, const Entry& entry, Map& map)
     }
 }
 
+/// The record a script hook is: one field, 10, the id of a script of item 25.
+constexpr std::array<u8, 4> kScriptHookFlag = {156, 0, 0, 4};
+
+/// A slot list of script hooks: `list { slot -> list { 10 -> list { 1 ->
+/// records (156,0,0,4) } } }`. An empty slot is the four bytes of a wrapped
+/// empty list and adds nothing.
+void parseScriptHooks(ByteSpan d, const Entry& entry, std::vector<ScriptHook>& out)
+{
+    std::optional<List> slots = container::parseList(d, entry);
+    if (!slots) {
+        return;
+    }
+    for (const Entry& slot : slots->entries) {
+        std::optional<List> inner = container::parseList(d, slot);
+        if (!inner) {
+            continue;
+        }
+        for (const Entry* ten : inner->findAll(10)) {
+            forEachWrappedRecord(d, *ten, [&](const Record& record, const Entry&) {
+                if (record.flag != kScriptHookFlag) {
+                    return;
+                }
+                if (const Entry* id = record.list.find(10); id && id->size() >= 4) {
+                    out.push_back(ScriptHook{slot.id, container::readU32(d, *id)});
+                }
+            });
+        }
+    }
+}
+
+/// The hooks of an entity record: `entry` read as a slot list, and when it is
+/// none, each of its own entries read as one. The hook records carry their
+/// class bytes, which is what keeps a vector or a float from passing for a
+/// slot list. Two levels down is as deep as any class of the game keeps them.
+void collectEntityHooks(ByteSpan d, const Entry& entry, u32 field, std::vector<ScriptHook>& out, int depth)
+{
+    if (depth > 2 || entry.size() < 8) {
+        return;
+    }
+    const size_t before = out.size();
+    parseScriptHooks(d, entry, out);
+    if (out.size() > before) {
+        for (size_t i = before; i < out.size(); ++i) {
+            out[i].field = field;
+        }
+        return;
+    }
+    std::optional<List> list = container::parseList(d, entry);
+    if (!list) {
+        return;
+    }
+    for (const Entry& inner : list->entries) {
+        collectEntityHooks(d, inner, field, out, depth + 1);
+    }
+}
+
 Entity parseEntity(ByteSpan d, const Record& record, Span span)
 {
     Entity en;
@@ -234,11 +322,21 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
         if (const Entry* e = f.find(70)) {
             en.linkId = refField(d, *e);
         }
+        if (const Entry* e = f.find(3080)) {
+            en.hasLight = parsePointLight(d, *e, en.light);
+        }
         if (const Entry* e = f.find(60); e && e->size() >= 5) {
             // a string for logic entities, a vector for others
             const i32 len = container::readI32(d, *e);
             if (len > 0 && static_cast<u64>(len) + 4 == e->size()) {
                 en.displayName = container::readLengthString(d, *e);
+            }
+        }
+        // the hooks sit in a field the class picks, so every list valued
+        // field is tried; the scalar ones above cannot hold a slot list
+        for (const Entry& e : f.entries) {
+            if (e.id != 12 && e.id != 20 && e.id != 21 && e.id != 3080) {
+                collectEntityHooks(d, e, e.id, en.hooks, 0);
             }
         }
     } catch (const ReadError&) {
@@ -296,36 +394,6 @@ void parseGroups(ByteSpan d, const Entry& entry, Map& map)
     }
 }
 
-/// The record a script hook is: one field, 10, the id of a script of item 25.
-constexpr std::array<u8, 4> kScriptHookFlag = {156, 0, 0, 4};
-
-/// A slot list of script hooks: `list { slot -> list { 10 -> list { 1 ->
-/// records (156,0,0,4) } } }`. An empty slot is the four bytes of a wrapped
-/// empty list and adds nothing.
-void parseScriptHooks(ByteSpan d, const Entry& entry, std::vector<ScriptHook>& out)
-{
-    std::optional<List> slots = container::parseList(d, entry);
-    if (!slots) {
-        return;
-    }
-    for (const Entry& slot : slots->entries) {
-        std::optional<List> inner = container::parseList(d, slot);
-        if (!inner) {
-            continue;
-        }
-        for (const Entry* ten : inner->findAll(10)) {
-            forEachWrappedRecord(d, *ten, [&](const Record& record, const Entry&) {
-                if (record.flag != kScriptHookFlag) {
-                    return;
-                }
-                if (const Entry* id = record.list.find(10); id && id->size() >= 4) {
-                    out.push_back(ScriptHook{slot.id, container::readU32(d, *id)});
-                }
-            });
-        }
-    }
-}
-
 void parseSpawnGroups(ByteSpan d, const Entry& entry, Map& map)
 {
     forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
@@ -343,7 +411,11 @@ void parseSpawnGroups(ByteSpan d, const Entry& entry, Map& map)
                 }
                 for (const u32 id : {26u, 27u}) {
                     if (const Entry* e = unit.list.find(id)) {
+                        const size_t before = out.hooks.size();
                         parseScriptHooks(d, *e, out.hooks);
+                        for (size_t i = before; i < out.hooks.size(); ++i) {
+                            out.hooks[i].field = id;
+                        }
                     }
                 }
                 group.units.push_back(std::move(out));
@@ -514,6 +586,9 @@ CutsceneEvent parseCutsceneEvent(ByteSpan d, const Record& record)
     case cutsceneEvent::kSpawnMinion:
         ev.subject = stringField(d, f, 30);
         ev.actor = stringField(d, f, 36);
+        if (const Entry* e = f.find(33); e && e->size() >= 1) {
+            ev.count = d[static_cast<size_t>(e->offset())];
+        }
         break;
     case cutsceneEvent::kCenter: ev.subject = stringField(d, f, 50); break;
     case cutsceneEvent::kVideo: ev.subject = stringField(d, f, 31); break;
@@ -818,6 +893,17 @@ size_t Map::entityCount() const
     size_t n = 0;
     for (const EntityGroup& g : groups) {
         n += g.entities.size();
+    }
+    return n;
+}
+
+size_t Map::lightCount() const
+{
+    size_t n = 0;
+    for (const EntityGroup& g : groups) {
+        for (const Entity& e : g.entities) {
+            n += e.hasLight ? 1 : 0;
+        }
     }
     return n;
 }

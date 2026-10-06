@@ -10,8 +10,8 @@ bool RawExporter::accepts(AssetKind kind) const
     switch (kind) {
     // every class a resource pack record can carry that no format exporter
     // takes yet, plus whatever the catalog could not classify; pictures,
-    // models, sounds and video belong to the exporters that write them as
-    // files instead of dumps. A mesh and a material stay here: on its own a
+    // models, sounds, video, window layouts and sound actions belong to the
+    // exporters that write them as files instead of dumps. A mesh and a material stay here: on its own a
     // mesh has neither the bone palette nor the material that only a model
     // record names, and a material is nothing a scene format can hold without
     // geometry, so the record itself is the honest answer for both
@@ -21,9 +21,10 @@ bool RawExporter::accepts(AssetKind kind) const
     case AssetKind::Shader:
     case AssetKind::Template:
     case AssetKind::Effect:
-    case AssetKind::Action:
     case AssetKind::Editor:
     case AssetKind::Peripheral:
+    // a font is a TrueType file of the installation: copied as it lies
+    case AssetKind::Font:
     case AssetKind::Unknown: return true;
     default: return false;
     }

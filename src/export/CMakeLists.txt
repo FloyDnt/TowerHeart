@@ -5,9 +5,12 @@ th_add_library(th_export
         include/th/export/export_job.hpp
         include/th/export/export_preset.hpp
         include/th/export/raw_exporter.hpp
+        include/th/export/action_exporter.hpp
         include/th/export/image_exporter.hpp
+        include/th/export/layout_exporter.hpp
         include/th/export/map_exporter.hpp
         include/th/export/map_report.hpp
+        include/th/export/cutscene_view.hpp
         include/th/export/model_exporter.hpp
         include/th/export/script_exporter.hpp
         include/th/export/sound_exporter.hpp
@@ -21,9 +24,12 @@ th_add_library(th_export
         src/export_job.cpp
         src/export_preset.cpp
         src/raw_exporter.cpp
+        src/action_exporter.cpp
         src/image_exporter.cpp
+        src/layout_exporter.cpp
         src/map_exporter.cpp
         src/map_report.cpp
+        src/cutscene_view.cpp
         src/model_exporter.cpp
         src/script_exporter.cpp
         src/sound_exporter.cpp
@@ -31,5 +37,5 @@ th_add_library(th_export
         src/video_exporter.cpp
         src/gltf_writer.cpp
         src/obj_writer.cpp
-    PUBLIC_DEPS th::project th::geometry th::image th::map th::audio th::video th::script th::text
+    PUBLIC_DEPS th::project th::geometry th::image th::map th::audio th::video th::script th::text th::interface th::effect th::lab
 )

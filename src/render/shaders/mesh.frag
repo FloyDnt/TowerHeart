@@ -18,6 +18,13 @@ uniform vec3 uAmbient;
 // second directional light of an environment preset; black when unused
 uniform vec3 uLight2Dir;
 uniform vec3 uLight2Color;
+// the point lights of a map nearest to the eye, for the terrain path only:
+// the game lights its landscape with five of them in a pass of its own and
+// the attenuation is 1 / (x + y * d + z * d * d) over the distance d
+uniform int uPointCount;
+uniform vec3 uPointPos[5];
+uniform vec3 uPointColor[5];
+uniform vec3 uPointAtt[5];
 // linear fog over the eye distance; skipped for unlit (UI) materials and in
 // the debug view modes
 uniform int uFogEnabled;
@@ -207,6 +214,16 @@ void main()
         float lambert = max(dot(n, normalize(-uLightDir)), 0.0);
         float fill = max(dot(n, normalize(-uLight2Dir)), 0.0);
         color = base.rgb * (uAmbient + uLightColor * lambert + uLight2Color * fill);
+        if (uTerrain != 0) {
+            vec3 pointSum = vec3(0.0);
+            for (int i = 0; i < uPointCount; ++i) {
+                vec3 toLight = uPointPos[i] - vWorld;
+                float d = length(toLight);
+                float facing = max(dot(n, toLight / max(d, 1e-4)), 0.0);
+                pointSum += uPointColor[i] * facing / (uPointAtt[i].x + uPointAtt[i].y * d + uPointAtt[i].z * d * d);
+            }
+            color += base.rgb * pointSum;
+        }
         if (uSpecularPower > 0.0) {
             // the highlight of the game: the light reflected about the normal
             // against the view, raised to the power, in the colour of the
