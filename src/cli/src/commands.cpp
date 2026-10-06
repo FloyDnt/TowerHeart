@@ -23,6 +23,8 @@
 #include <th/interface/layout.hpp>
 #include <th/lab/report.hpp>
 #include <th/map/map.hpp>
+#include <th/map/script_calls.hpp>
+#include <th/map/script_index.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
@@ -120,7 +122,7 @@ constexpr const char* kBoolOptions[] = {
     "verbose",   "quiet",           "json",    "help",           "list",        "flip",         "entities",
     "unknown",   "expansion",       "source",  "embed-textures", "dry-run",     "no-overwrite", "script-listing",
     "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown",     "disasm",
-    "slots",     "priorities"};
+    "slots",     "priorities",      "calls"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",          "offset",     "end",          "depth",        "children",
@@ -259,6 +261,7 @@ Args parseArgs(int argc, char** argv)
         "end", "dump: end offset", cxxopts::value<std::string>())("depth", "dump: max tree depth",
                                                                   cxxopts::value<std::string>())(
         "children", "dump: max children per node", cxxopts::value<std::string>())("entities", "map: list entities")(
+        "calls", "map: the calls of the scripts of item 25 and the arrows of the spatial ones")(
         "unknown", "catalog: list unknown record classes")("expansion", "catalog: filter by expansion")(
         "kind", "catalog: filter by asset kind", cxxopts::value<std::string>())("search", "catalog: filter by text",
                                                                                 cxxopts::value<std::string>())(
@@ -360,6 +363,7 @@ int runHelp(const Args&)
     line("  thcli dump <file> [--offset N] [--end N]     structure tree of any list based file");
     line("                     [--depth N] [--children N]");
     line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
+    line("               [--calls]                       the calls of its scripts and the arrows they draw");
     line("           [--root <gameRoot>] [--csv <out>]    --root resolves template names, --csv writes entities");
     line("  thcli cutscene <file.omp> [<body>]           cutscene bodies of a map, or the timeline of one:");
     line("               [--root <gameRoot>] [--lang L]    every event with its camera, its line as text, the");
@@ -689,7 +693,8 @@ int runDump(const Args& args)
 int runMap(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli map <file.omp> [--entities] [--json] [--root <gameRoot>] [--csv <out.csv>]");
+        return fail(
+            "usage: thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>] [--csv <out.csv>]");
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<map::Map> loaded = map::loadMap(path);
@@ -697,6 +702,12 @@ int runMap(const Args& args)
         return fail(loaded.error().message);
     }
     const map::Map& m = *loaded;
+    // --calls reads the byte code of the scripts of item 25 for the calls
+    // they make and the arrows the spatial ones draw
+    std::optional<map::MapScriptCalls> calls;
+    if (args.has("calls")) {
+        calls = map::buildScriptCalls(m, map::MapScriptIndex::build(m));
+    }
     std::map<u8, size_t> families;
     for (const map::EntityGroup& g : m.groups) {
         for (const map::Entity& e : g.entities) {
@@ -896,6 +907,9 @@ int runMap(const Args& args)
         if (templates) {
             out.set("counts", std::move(counts));
         }
+        if (calls) {
+            out.set("calls", exporter::scriptCallsJson(m, *calls));
+        }
         printJson(out);
         return 0;
     }
@@ -960,6 +974,54 @@ int runMap(const Args& args)
             line("lights     : none");
         } else {
             line("lights     : {} point lights, radius {}..{}", lights, radiusMin, radiusMax);
+        }
+    }
+    if (calls) {
+        const std::vector<map::CallCensusRow> census = map::callCensus(*calls);
+        line("calls      : {} call sites in {} scripts, {} functions, {} through a field or a local; {} arrows "
+             "({} teleport, {} move, {} spawn, {} waypoint); ends without position {}, dynamic {}, dead names {}, "
+             "calls hanging on nothing placed {}, self arrows {}",
+             calls->calls.size(), calls->scriptsWithCalls, census.size() - (calls->notGlobal != 0 ? 1 : 0),
+             calls->notGlobal, calls->arrows.size(), calls->arrowsOf(map::CallFamily::Teleport),
+             calls->arrowsOf(map::CallFamily::Move), calls->arrowsOf(map::CallFamily::Spawn),
+             calls->arrowsOf(map::CallFamily::Waypoint), calls->placelessEnds, calls->dynamicEnds, calls->deadNames,
+             calls->unanchored, calls->selfArrows);
+        line("hooks      : {} script hooks on {} entities; {} of {} scripts hang on a placed entity",
+             calls->entityHooks, calls->hookedEntities, calls->anchoredScripts, m.scripts.size());
+        for (const map::CallCensusRow& row : census) {
+            std::string arity;
+            for (const auto& [count, n] : row.arity) {
+                arity += str::format("{}{}:{}", arity.empty() ? "" : " ", count, n);
+            }
+            if (row.openEnded != 0) {
+                arity += str::format(" open {}", row.openEnded);
+            }
+            std::string positions;
+            for (size_t i = 0; i < row.positions.size(); ++i) {
+                positions += str::format("{}{}: ", i == 0 ? "" : " | ", i + 1);
+                bool first = true;
+                for (const auto& [kind, n] : row.positions[i]) {
+                    positions += str::format("{}{} {}", first ? "" : ", ", map::callEndKindName(kind), n);
+                    first = false;
+                }
+            }
+            line("  {} {}  args {}  {}", pad(row.function.empty() ? "<not a global>" : row.function, 28),
+                 pad(std::to_string(row.calls), 5), arity, positions);
+        }
+        // the entity an arrow end names, the way the scripts know it
+        const auto entityLabel = [&m](u32 id) {
+            const map::Entity* e = exporter::findMapEntity(m, id);
+            const std::string name = e == nullptr             ? std::string()
+                                     : !e->scriptName.empty() ? e->scriptName
+                                                              : e->displayName;
+            return name.empty() ? std::to_string(id) : str::format("{} ({})", name, id);
+        };
+        line("arrows     : {}", calls->arrows.size());
+        for (const map::ScriptArrow& arrow : calls->arrows) {
+            const map::ScriptCall& call = calls->calls[arrow.call];
+            line("  {} {}: {}  {}{} -> {}", pad(std::string(map::callFamilyName(arrow.family)), 8),
+                 m.scripts[call.script].name, script::callText(call.site), entityLabel(arrow.fromId),
+                 arrow.fromAnchor ? " (hangs here)" : "", entityLabel(arrow.toId));
         }
     }
     line("families   :");

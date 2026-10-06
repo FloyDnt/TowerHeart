@@ -3,7 +3,6 @@
 #include "app_settings.hpp"
 #include "job_registry.hpp"
 #include "material_view.hpp"
-#include "script_mentions.hpp"
 #include "xml_block.hpp"
 
 #include <th/audio/audio.hpp>
@@ -12,6 +11,8 @@
 #include <th/export/cutscene_view.hpp>
 #include <th/export/export_job.hpp>
 #include <th/image/image.hpp>
+#include <th/map/script_calls.hpp>
+#include <th/map/script_index.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
@@ -159,7 +160,7 @@ public:
 
     /// Which entities of the open map its own scripts name, both ways. Null
     /// until a map is open; rebuilt with every map.
-    [[nodiscard]] const std::shared_ptr<const MapScriptIndex>& mapScripts() const { return m_mapScripts; }
+    [[nodiscard]] const std::shared_ptr<const map::MapScriptIndex>& mapScripts() const { return m_mapScripts; }
 
     /// Selects the entity of the open map carrying that record id, the way a
     /// click in the viewport selects the one it hit. An id the map does not
@@ -545,7 +546,7 @@ private:
     {
         std::shared_ptr<const map::Map> map;
         std::shared_ptr<render::MapScene> scene;
-        std::shared_ptr<const MapScriptIndex> scripts;
+        std::shared_ptr<const map::MapScriptIndex> scripts;
         AssetRef ref;
     };
 
@@ -702,7 +703,7 @@ private:
     u32 m_mapPick = 0;
     /// What the Cutscenes panel has picked of the open map.
     CutsceneSelection m_cutscene;
-    std::shared_ptr<const MapScriptIndex> m_mapScripts;
+    std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
     std::shared_ptr<const OpenScript> m_script;
     std::shared_ptr<ScriptSlot> m_scriptSlot;
     u64 m_scriptJob = 0;

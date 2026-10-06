@@ -4,11 +4,10 @@
 // what it finds on a map of the installation, plus the chunk numbering the
 // Quests document addresses a quest script by.
 
-#include "script_mentions.hpp"
-
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/map/map.hpp>
+#include <th/map/script_index.hpp>
 #include <th/script/lua50.hpp>
 #include <th/text/quests.hpp>
 
@@ -20,7 +19,7 @@
 #include <vector>
 
 using namespace th;
-using namespace th::app;
+using namespace th::map;
 
 namespace {
 

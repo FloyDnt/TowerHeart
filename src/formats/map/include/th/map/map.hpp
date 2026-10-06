@@ -184,6 +184,22 @@ struct PointLight
 /// Record class of the entities that carry a point light.
 inline constexpr u8 kPointLightClass = 4;
 
+/// A script of the map (item 25) hooked to a numbered slot of a cutscene, a
+/// cutscene body, a spawn unit or an entity. A slot list is `list { slot ->
+/// list { 10 -> list { 1 -> records (156,0,0,4) { 10 -> script id } } } }`;
+/// the id is the one the script record carries in its field 10, and every
+/// hook of every map of the game resolves.
+struct ScriptHook
+{
+    u32 slot = 0;     // field id of the slot inside the slot list, 30 upwards
+    u32 scriptId = 0; // field 10 of a script record of item 25
+    /// Field of the record the slot list sits in, for the records that keep
+    /// hooks in more than one: the spawn unit (26, 27) and the entity, whose
+    /// class picks the field (71 on triggers, 75 on spawners, 48, 61...). Zero
+    /// on a cutscene, a body or a track, which keep theirs in one field.
+    u32 field = 0;
+};
+
 struct Entity
 {
     u32 id = 0;
@@ -212,6 +228,14 @@ struct Entity
     /// other; hasLight says whether the block was there.
     PointLight light;
     bool hasLight = false;
+    /// Script hooks of the record, wherever its class keeps them: a slot list
+    /// of the shape of ScriptHook directly in a field (71 on the triggers of
+    /// class 38, 75 on the character spawners of class 60) or one list down
+    /// (48/60 on the spawners of family 64, 61/60 on the destructible props
+    /// of class 21). 4 563 hooks on 3 358 entities of the game, every one of
+    /// them a script of item 25 of the same map. The slot is kept as read;
+    /// which event a slot stands for is not known.
+    std::vector<ScriptHook> hooks;
     Span span; // record bytes inside the file
 
     /// Where the light of the entity shines from: its position plus the
@@ -247,17 +271,6 @@ struct SpawnPoint
     u32 group = 0;  // index into Map::groups
     u32 entity = 0; // index into the entities of that group
     Vec3 position;
-};
-
-/// A script of the map (item 25) hooked to a numbered slot of a cutscene, a
-/// cutscene body or a spawn unit. A slot list is `list { slot -> list { 10 ->
-/// list { 1 -> records (156,0,0,4) { 10 -> script id } } } }`; the id is the
-/// one the script record carries in its field 10, and every hook of every map
-/// of the game resolves.
-struct ScriptHook
-{
-    u32 slot = 0;     // field id of the slot inside the slot list, 30 upwards
-    u32 scriptId = 0; // field 10 of a script record of item 25
 };
 
 /// One unit of a spawn group, record (98,0,70,0) of field 21.

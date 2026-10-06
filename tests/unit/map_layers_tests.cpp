@@ -604,3 +604,70 @@ TEST_CASE("the point lights of SlaveCamp read as the file holds them", "[game]")
     CHECK(radiusMin == Approx(4.0f));
     CHECK(radiusMax == Approx(20.0f));
 }
+
+TEST_CASE("an entity keeps the script hooks of the field its class puts them in", "[map]")
+{
+    // a hook record: the class bytes (156,0,0,4) and one field, 10, the id
+    // of a script of item 25
+    const auto hook = [](u32 scriptId) {
+        ByteWriter w;
+        w.u8v(156);
+        w.u8v(0);
+        w.u8v(0);
+        w.u8v(4);
+        w.bytes(ListBuilder().add(10, u32Bytes(scriptId)).build());
+        return w.take();
+    };
+    // a slot list: slot -> {10 -> {1 -> hook records}}
+    const auto slots = [&hook](const std::vector<std::pair<u32, std::vector<u32>>>& filled) {
+        ListBuilder list;
+        for (const auto& [slot, ids] : filled) {
+            std::vector<Bytes> records;
+            for (const u32 id : ids) {
+                records.push_back(hook(id));
+            }
+            list.add(slot, ListBuilder().add(10, wrapped(records)).build());
+        }
+        return list.build();
+    };
+    // a trigger keeps its slots right in field 71, a spawner of family 64
+    // one list down in 48/60; a vector in a field is no slot list
+    ListBuilder trigger;
+    trigger.add(10, u32Bytes(21));
+    trigger.add(11, u32Bytes(0xFFFFFFFFu));
+    trigger.add(20, vec3Bytes(1.0f, 2.0f, 3.0f));
+    trigger.add(71, slots({{30, {500}}, {31, {501, 502}}}));
+    ListBuilder spawner;
+    spawner.add(10, u32Bytes(22));
+    spawner.add(11, u32Bytes(0xFFFFFFFFu));
+    spawner.add(20, vec3Bytes(4.0f, 5.0f, 6.0f));
+    spawner.add(48, ListBuilder().add(60, slots({{30, {503}}})).build());
+    ListBuilder plain;
+    plain.add(10, u32Bytes(23));
+    plain.add(20, vec3Bytes(7.0f, 8.0f, 9.0f));
+    plain.add(30, vec3Bytes(1.0f, 0.0f, 0.0f));
+
+    ListBuilder main;
+    main.add(20, terrainBlock());
+    main.add(21, groupsBlock({{"BASE", {record(38, 70, trigger), record(22, 64, spawner), record(60, 70, plain)}}}));
+    addStartCamera(main);
+    const Result<map::Map> m = map::parseMap(mapFileOf(main));
+    REQUIRE(m.ok());
+    REQUIRE(m->groups.size() == 1);
+    REQUIRE(m->groups[0].entities.size() == 3);
+    const map::Entity& t = m->groups[0].entities[0];
+    REQUIRE(t.hooks.size() == 3);
+    CHECK(t.hooks[0].slot == 30);
+    CHECK(t.hooks[0].scriptId == 500);
+    CHECK(t.hooks[0].field == 71);
+    CHECK(t.hooks[1].slot == 31);
+    CHECK(t.hooks[1].scriptId == 501);
+    CHECK(t.hooks[2].scriptId == 502);
+    CHECK(t.hooks[2].field == 71);
+    const map::Entity& s = m->groups[0].entities[1];
+    REQUIRE(s.hooks.size() == 1);
+    CHECK(s.hooks[0].field == 48);
+    CHECK(s.hooks[0].slot == 30);
+    CHECK(s.hooks[0].scriptId == 503);
+    CHECK(m->groups[0].entities[2].hooks.empty());
+}

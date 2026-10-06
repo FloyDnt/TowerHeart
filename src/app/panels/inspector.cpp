@@ -10,6 +10,7 @@
 #include <th/export/cutscene_view.hpp>
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
+#include <th/map/script_calls.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_scene.hpp>
 
@@ -151,6 +152,18 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
                                          "a double click opens one"));
     m_scripts->setVisible(false);
 
+    m_callsTitle = new QLabel;
+    m_callsTitle->setWordWrap(true);
+    m_callsTitle->setStyleSheet(QStringLiteral("font-weight: bold; padding: 4px;"));
+    m_callsTitle->setVisible(false);
+
+    m_calls = new QListWidget;
+    m_calls->setAlternatingRowColors(true);
+    m_calls->setToolTip(QStringLiteral("Calls of the scripts of this map that name the entity in an argument, or "
+                                       "that start an arrow from it because the script hangs on it; a double "
+                                       "click opens the script"));
+    m_calls->setVisible(false);
+
     m_cutsceneTitle = new QLabel;
     m_cutsceneTitle->setWordWrap(true);
     m_cutsceneTitle->setStyleSheet(QStringLiteral("font-weight: bold; padding: 4px;"));
@@ -209,6 +222,8 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     layout->addWidget(m_entity, 2);
     layout->addWidget(m_scriptsTitle);
     layout->addWidget(m_scripts, 1);
+    layout->addWidget(m_callsTitle);
+    layout->addWidget(m_calls, 1);
     layout->addWidget(m_cutsceneTitle);
     layout->addWidget(m_cutscene, 2);
     layout->addWidget(m_partsTitle);
@@ -244,6 +259,13 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
         const std::optional<AssetRef>& map = m_context.mapRef();
         if (item != nullptr && map) {
             m_context.openScript(AppContext::scriptRef(map->file, item->text().toStdString()));
+        }
+    });
+    connect(m_calls, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        // the row carries the name of its script; the text is the call
+        const std::optional<AssetRef>& map = m_context.mapRef();
+        if (item != nullptr && map) {
+            m_context.openScript(AppContext::scriptRef(map->file, item->data(Qt::UserRole).toString().toStdString()));
         }
     });
     connect(&m_context, &AppContext::cutsceneSelected, this, &Inspector::showCutsceneEvent);
@@ -469,12 +491,16 @@ void Inspector::showEntity()
 void Inspector::showEntityScripts()
 {
     m_scripts->clear();
+    m_calls->clear();
     const map::Entity* entity = m_context.mapEntity();
-    const std::shared_ptr<const MapScriptIndex>& index = m_context.mapScripts();
+    const std::shared_ptr<const map::MapScriptIndex>& index = m_context.mapScripts();
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const std::shared_ptr<render::MapScene>& scene = m_context.mapScene();
     const bool shown = entity != nullptr && index && file;
     m_scriptsTitle->setVisible(shown);
     m_scripts->setVisible(shown);
+    m_callsTitle->setVisible(shown && scene != nullptr);
+    m_calls->setVisible(shown && scene != nullptr);
     if (!shown) {
         return;
     }
@@ -488,6 +514,22 @@ void Inspector::showEntityScripts()
     }
     m_scriptsTitle->setText(
         QStringLiteral("Scripts naming it (%1 of %2)").arg(scripts.size()).arg(index->scriptCount()));
+    if (scene == nullptr) {
+        return;
+    }
+    // the calls that name the entity in an argument, and the ones whose
+    // arrow starts here because the script hangs on this entity
+    const std::vector<size_t> named = map::callsOf(scene->calls, entity->id);
+    for (const size_t call : named) {
+        const map::ScriptCall& site = scene->calls.calls[call];
+        const QString script =
+            site.script < file->scripts.size() ? QString::fromStdString(file->scripts[site.script].name) : QString();
+        auto* item = new QListWidgetItem(
+            QStringLiteral("%1: %2").arg(script, QString::fromStdString(script::callText(site.site))));
+        item->setData(Qt::UserRole, script);
+        m_calls->addItem(item);
+    }
+    m_callsTitle->setText(QStringLiteral("Script calls (%1 of %2)").arg(named.size()).arg(scene->calls.calls.size()));
 }
 
 void Inspector::showParts()

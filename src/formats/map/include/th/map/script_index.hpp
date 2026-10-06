@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace th::app {
+namespace th::map {
 
 /// The names a Lua chunk carries, split the way the byte code itself splits
 /// them: a constant an instruction reaches through GETGLOBAL or SETGLOBAL is
@@ -26,12 +26,12 @@ struct ChunkNames
 [[nodiscard]] ChunkNames chunkNames(const script::LuaFunction& function);
 [[nodiscard]] ChunkNames chunkNames(const script::LuaChunk& chunk);
 
-/// Cross reference between the scripts of one map and the entities placed on
-/// it, both ways: which entities a script names, and which scripts name an
-/// entity. An entity carries two names - the one scripts address it by
-/// (Entity::scriptName) and the label the editor shows (Entity::displayName) -
-/// and either counts; names are compared without case, the way the game reads
-/// its own keys.
+/// Cross reference between the scripts of one map (item 25) and the entities
+/// placed on it, both ways: which entities a script names, and which scripts
+/// name an entity. An entity carries two names - the one scripts address it
+/// by (Entity::scriptName) and the label the editor shows
+/// (Entity::displayName) - and either counts; names are compared without
+/// case, the way the game reads its own keys.
 class MapScriptIndex
 {
 public:
@@ -78,4 +78,4 @@ private:
     size_t m_namedEntities = 0;
 };
 
-} // namespace th::app
+} // namespace th::map

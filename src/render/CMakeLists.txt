@@ -28,6 +28,7 @@ th_add_library(th_render
     HEADERS
         include/th/render/camera.hpp
         include/th/render/gpu_resources.hpp
+        include/th/render/map_calls.hpp
         include/th/render/map_filter.hpp
         include/th/render/map_links.hpp
         include/th/render/map_markers.hpp
@@ -43,6 +44,7 @@ th_add_library(th_render
     SOURCES
         src/camera.cpp
         src/gpu_resources.cpp
+        src/map_calls.cpp
         src/map_filter.cpp
         src/map_links.cpp
         src/map_markers.cpp

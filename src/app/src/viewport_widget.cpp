@@ -5,6 +5,7 @@
 
 #include <th/core/log.hpp>
 #include <th/map/map.hpp>
+#include <th/render/map_calls.hpp>
 
 #include <QFocusEvent>
 #include <QKeyEvent>
@@ -176,6 +177,7 @@ void ViewportWidget::applyMapFilter()
     // paint cuts them down to its own frame again
     m_cullDirty = true;
     refreshLinks();
+    refreshCalls();
     emit mapCountsChanged(*counts);
 }
 
@@ -328,6 +330,7 @@ void ViewportWidget::rebuildOverlays()
     m_skeletonLine = -1;
     m_selectionLine = -1;
     m_linksLine = -1;
+    m_callsLine = -1;
     m_cutsceneLine = -1;
     // the landscape is the floor of a map, and a reference grid the size of a
     // model would sit inside it saying nothing
@@ -335,6 +338,7 @@ void ViewportWidget::rebuildOverlays()
     if (!m_model) {
         m_scene.gridSize = render::kGridCellsPerSide * render::gridStep(0.0f);
         refreshLinks();
+        refreshCalls();
         refreshCutsceneCameras();
         refreshSelection();
         return;
@@ -429,6 +433,10 @@ void ViewportWidget::refreshSelection()
                 const render::LineBatch linked = render::selectionLinks(*file, m_map->links, *entity, kSelectionColor);
                 batch.points.insert(batch.points.end(), linked.points.begin(), linked.points.end());
                 batch.colors.insert(batch.colors.end(), linked.colors.begin(), linked.colors.end());
+                // and the arrows of the script calls that start or end on it
+                const render::LineBatch called = render::selectionCalls(m_map->calls, *entity, kSelectionColor);
+                batch.points.insert(batch.points.end(), called.points.begin(), called.points.end());
+                batch.colors.insert(batch.colors.end(), called.colors.begin(), called.colors.end());
             }
         }
     }
@@ -522,6 +530,18 @@ void ViewportWidget::refreshLinks()
         m_scene.lines.emplace_back();
     }
     m_scene.lines[static_cast<size_t>(m_linksLine)] = render::linkLines(m_map->links, m_mapFilter);
+}
+
+void ViewportWidget::refreshCalls()
+{
+    if (!m_map) {
+        return;
+    }
+    if (m_callsLine < 0) {
+        m_callsLine = static_cast<int>(m_scene.lines.size());
+        m_scene.lines.emplace_back();
+    }
+    m_scene.lines[static_cast<size_t>(m_callsLine)] = render::callLines(m_map->calls, m_mapFilter);
 }
 
 const std::vector<Mat4>& ViewportWidget::overlayWorlds() const

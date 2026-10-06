@@ -6,6 +6,7 @@
 #include <th/image/image.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
+#include <th/map/script_calls.hpp>
 #include <th/map/template_index.hpp>
 #include <th/map/texture_set.hpp>
 #include <th/render/map_links.hpp>
@@ -178,6 +179,11 @@ struct MapScene
     /// The links between the entities of the file, read by buildMapScene();
     /// the viewport draws them as lines beside the batches.
     MapLinks links;
+    /// The calls of the scripts of the file and their arrows. buildMapScene()
+    /// leaves them empty: they are read from the byte code by th_map
+    /// (map::buildScriptCalls) and handed in by whoever opens the map, so the
+    /// renderer takes pairs of points and never a chunk of Lua.
+    map::MapScriptCalls calls;
     /// The point lights of the file, read by buildMapScene() in the order of
     /// the entities. applyMapFilter() hands the ones of the shown groups to
     /// the Scene, where the terrain takes the nearest of them.

@@ -65,8 +65,8 @@ int main(int argc, char** argv)
     // picture is to be shown, --view front|side|top points the camera at a
     // preset once the model of --open finishes loading, --map-show
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
-    // once a map is open, families by their labels plus helpers, spawns and
-    // cameras, --map-env "<name part>" picks the environment variant of the
+    // once a map is open, families by their labels plus helpers, spawns,
+    // cameras, links, calls and lights, --map-env "<name part>" picks the environment variant of the
     // map by preset name, --map-select "<name|id>" selects one entity of it,
     // --script "<record>[,view=source|listing|stored][,find=<text>]
     // [,mention=<name>]" opens one script of the open map and says how to show

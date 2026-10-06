@@ -68,6 +68,8 @@ private:
     QTreeWidget* m_entity = nullptr;
     QLabel* m_scriptsTitle = nullptr;
     QListWidget* m_scripts = nullptr;
+    QLabel* m_callsTitle = nullptr;
+    QListWidget* m_calls = nullptr;
     QLabel* m_cutsceneTitle = nullptr;
     QTreeWidget* m_cutscene = nullptr;
     QLabel* m_partsTitle = nullptr;

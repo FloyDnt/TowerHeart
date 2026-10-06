@@ -163,4 +163,80 @@ std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templa
     return out;
 }
 
+json::Value scriptCallsJson(const map::Map& map, const map::MapScriptCalls& calls)
+{
+    const auto vec3 = [](const Vec3& v) {
+        json::Value out = json::Value::array();
+        out.push(static_cast<double>(v.x));
+        out.push(static_cast<double>(v.y));
+        out.push(static_cast<double>(v.z));
+        return out;
+    };
+    json::Value counts = json::Value::object();
+    counts.set("arrows", calls.arrows.size());
+    for (const map::CallFamily family :
+         {map::CallFamily::Teleport, map::CallFamily::Move, map::CallFamily::Spawn, map::CallFamily::Waypoint}) {
+        counts.set(std::string(map::callFamilyName(family)), calls.arrowsOf(family));
+    }
+    counts.set("placelessEnds", calls.placelessEnds);
+    counts.set("dynamicEnds", calls.dynamicEnds);
+    counts.set("deadNames", calls.deadNames);
+    counts.set("unanchored", calls.unanchored);
+    counts.set("selfArrows", calls.selfArrows);
+
+    json::Value census = json::Value::array();
+    for (const map::CallCensusRow& row : map::callCensus(calls)) {
+        json::Value item = json::Value::object();
+        item.set("function", row.function);
+        item.set("family", std::string(map::callFamilyName(row.shape.family)));
+        item.set("who", row.shape.who);
+        item.set("where", row.shape.where);
+        item.set("calls", row.calls);
+        item.set("openEnded", row.openEnded);
+        json::Value arity = json::Value::object();
+        for (const auto& [count, n] : row.arity) {
+            arity.set(std::to_string(count), n);
+        }
+        item.set("arity", std::move(arity));
+        json::Value positions = json::Value::array();
+        for (const std::map<map::CallEndKind, size_t>& position : row.positions) {
+            json::Value kinds = json::Value::object();
+            for (const auto& [kind, n] : position) {
+                kinds.set(std::string(map::callEndKindName(kind)), n);
+            }
+            positions.push(std::move(kinds));
+        }
+        item.set("positions", std::move(positions));
+        census.push(std::move(item));
+    }
+
+    json::Value arrows = json::Value::array();
+    for (const map::ScriptArrow& arrow : calls.arrows) {
+        const map::ScriptCall& call = calls.calls[arrow.call];
+        json::Value item = json::Value::object();
+        item.set("family", std::string(map::callFamilyName(arrow.family)));
+        item.set("script", call.script < map.scripts.size() ? map.scripts[call.script].name : std::string());
+        item.set("function", call.site.function);
+        item.set("call", script::callText(call.site));
+        item.set("fromId", arrow.fromId);
+        item.set("toId", arrow.toId);
+        item.set("fromAnchor", arrow.fromAnchor);
+        item.set("from", vec3(arrow.from));
+        item.set("to", vec3(arrow.to));
+        arrows.push(std::move(item));
+    }
+
+    json::Value out = json::Value::object();
+    out.set("sites", calls.calls.size());
+    out.set("scripts", calls.scriptsWithCalls);
+    out.set("notGlobal", calls.notGlobal);
+    out.set("entityHooks", calls.entityHooks);
+    out.set("hookedEntities", calls.hookedEntities);
+    out.set("anchoredScripts", calls.anchoredScripts);
+    out.set("counts", std::move(counts));
+    out.set("census", std::move(census));
+    out.set("arrows", std::move(arrows));
+    return out;
+}
+
 } // namespace th::exporter

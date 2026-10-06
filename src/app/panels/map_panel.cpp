@@ -5,6 +5,7 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/map/map.hpp>
+#include <th/render/map_calls.hpp>
 #include <th/render/map_scene.hpp>
 
 #include <QCheckBox>
@@ -133,6 +134,11 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     m_links->setIcon(swatch(render::referenceLinkColor()));
     // the label and the tooltip of this one carry counts, so refresh() writes them
     switches->addWidget(m_links);
+    m_calls = new QCheckBox;
+    m_calls->setChecked(true);
+    m_calls->setIcon(swatch(render::callColor(map::CallFamily::Move)));
+    // the label and the tooltip of this one carry counts, so refresh() writes them
+    switches->addWidget(m_calls);
     m_lights = new QCheckBox;
     m_lights->setChecked(true);
     m_lights->setIcon(swatch(render::pointLightColor()));
@@ -196,6 +202,7 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     connect(m_spawns, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_cameras, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_links, &QCheckBox::toggled, this, [this](bool) { publish(); });
+    connect(m_calls, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_lights, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_loading && index >= 0) {
@@ -272,6 +279,26 @@ void MapPanel::refresh()
                             .arg(counted(links), counted(placelessTargets)));
     m_links->setEnabled(links != 0);
 
+    size_t calls = 0;
+    size_t placelessEnds = 0;
+    size_t deadNames = 0;
+    size_t unanchored = 0;
+    if (open && scene != nullptr) {
+        calls = scene->calls.arrows.size();
+        placelessEnds = scene->calls.placelessEnds;
+        deadNames = scene->calls.deadNames;
+        unanchored = scene->calls.unanchored;
+    }
+    m_calls->setText(QStringLiteral("Script calls (%1)").arg(counted(calls)));
+    m_calls->setToolTip(QStringLiteral("Arrows of the spatial calls of the scripts of the map: who a teleport "
+                                       "(violet), a move (green), a spawn (pink) or a waypoint call (lime) sends "
+                                       "where, from the entity the call names or from the one the script hangs "
+                                       "on. %1 arrows with both ends placed; %2 ends name a side, a squad or a "
+                                       "spawn group that stands nowhere, %3 name nothing the map carries, and %4 "
+                                       "calls hang on nothing placed.")
+                            .arg(counted(calls), counted(placelessEnds), counted(deadNames), counted(unanchored)));
+    m_calls->setEnabled(calls != 0);
+
     const size_t lights = open ? file->lightCount() : 0;
     m_lights->setText(QStringLiteral("Point lights (%1)").arg(counted(lights)));
     m_lights->setEnabled(lights != 0);
@@ -317,6 +344,7 @@ void MapPanel::readSwitches()
     m_filter.spawnGroups = m_spawns->isChecked();
     m_filter.cameras = m_cameras->isChecked();
     m_filter.links = m_links->isChecked();
+    m_filter.calls = m_calls->isChecked();
     m_filter.lights = m_lights->isChecked();
     m_filter.groups.assign(static_cast<size_t>(m_groups->count()), true);
     for (int row = 0; row < m_groups->count(); ++row) {
@@ -362,6 +390,10 @@ void MapPanel::setCounts(const render::MapFilterCounts& counts)
         text += QStringLiteral(", %1 %2").arg(counted(counts.links),
                                               counts.links == 1 ? QStringLiteral("link") : QStringLiteral("links"));
     }
+    if (counts.calls != 0) {
+        text += QStringLiteral(", %1 %2").arg(counted(counts.calls),
+                                              counts.calls == 1 ? QStringLiteral("call") : QStringLiteral("calls"));
+    }
     if (counts.lights != 0) {
         text += QStringLiteral(", %1 %2").arg(counted(counts.lights),
                                               counts.lights == 1 ? QStringLiteral("light") : QStringLiteral("lights"));
@@ -388,6 +420,10 @@ void MapPanel::applyShow(const QString& names)
         }
         if (name == QLatin1String("links")) {
             m_links->setChecked(on);
+            continue;
+        }
+        if (name == QLatin1String("calls")) {
+            m_calls->setChecked(on);
             continue;
         }
         if (name == QLatin1String("cameras")) {

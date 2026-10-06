@@ -40,6 +40,11 @@ struct MapFilter
     /// both ends stand somewhere.
     bool links = true;
 
+    /// Show the script calls layer: an arrow from the entity a spatial call
+    /// of a script moves, teleports or spawns to the entity it names, or from
+    /// the entity the script hangs on when the call names no placed source.
+    bool calls = true;
+
     /// Show the point light layer: a marker where every light of the map
     /// shines from, and the lights themselves in the shading of the terrain.
     bool lights = true;
@@ -77,6 +82,7 @@ struct MapFilterCounts
     size_t spawnPoints = 0; // spawn point markers that are drawn
     size_t cameras = 0;     // camera markers that are drawn
     size_t links = 0;       // link lines that are drawn
+    size_t calls = 0;       // call arrows that are drawn
     size_t lights = 0;      // point light markers that are drawn
     size_t entities = 0;    // entities of the file, whatever the filter says
     /// Entities the map cannot show at all: they carry no position, or the

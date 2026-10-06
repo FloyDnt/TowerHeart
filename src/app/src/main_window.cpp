@@ -594,7 +594,7 @@ void MainWindow::selectMapEntityNamed(const QString& name)
         m_context.selectMapEntityById(id);
         return;
     }
-    const std::shared_ptr<const MapScriptIndex>& index = m_context.mapScripts();
+    const std::shared_ptr<const map::MapScriptIndex>& index = m_context.mapScripts();
     const std::vector<u32>* ids = index ? index->entities(name.toStdString()) : nullptr;
     if (ids == nullptr || ids->empty()) {
         log::warning("app", "no entity named {} on the open map", name.toStdString());
@@ -682,7 +682,7 @@ void MainWindow::showCutsceneSelection()
     // the actor is the script name of an entity; most of them stand on the
     // map, the cloned ones do not, and saying so beats a silent no-op
     const QString actor = QString::fromStdString(event->actor);
-    const std::shared_ptr<const MapScriptIndex>& index = m_context.mapScripts();
+    const std::shared_ptr<const map::MapScriptIndex>& index = m_context.mapScripts();
     const std::vector<u32>* ids = index ? index->entities(event->actor) : nullptr;
     if (ids == nullptr || ids->empty()) {
         statusBar()->showMessage(QStringLiteral("%1 stands nowhere on this map").arg(actor), 5000);
@@ -733,6 +733,9 @@ void MainWindow::showMapStatus(const render::MapFilterCounts& counts)
     }
     if (counts.links != 0) {
         line += QStringLiteral("; %1").arg(plural(counts.links, QStringLiteral("link"), QStringLiteral("links")));
+    }
+    if (counts.calls != 0) {
+        line += QStringLiteral("; %1").arg(plural(counts.calls, QStringLiteral("call"), QStringLiteral("calls")));
     }
     if (counts.lights != 0) {
         line += QStringLiteral("; %1").arg(plural(counts.lights, QStringLiteral("light"), QStringLiteral("lights")));

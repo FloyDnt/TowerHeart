@@ -981,7 +981,8 @@ void AppContext::openMap(const AssetRef& ref)
             render::numberMapPicks(*scene);
 
             progress(0.98f, "reading the scripts of the map");
-            slot->scripts = std::make_shared<const MapScriptIndex>(MapScriptIndex::build(*parsed));
+            slot->scripts = std::make_shared<const map::MapScriptIndex>(map::MapScriptIndex::build(*parsed));
+            scene->calls = map::buildScriptCalls(*parsed, *slot->scripts);
             slot->scene = std::move(scene);
             slot->map = std::make_shared<const map::Map>(std::move(*parsed));
             progress(1.0f, "done");
