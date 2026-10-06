@@ -26,11 +26,13 @@ struct GltfPrimitive
     std::vector<th::u32> indices;
     std::vector<std::array<th::u16, 4>> joints;  // JOINTS_0, one entry per vertex
     std::vector<std::array<th::f32, 4>> weights; // WEIGHTS_0
+    std::vector<std::array<th::u8, 4>> colors;   // COLOR_0 as normalised bytes, red first
     th::Vec3 min;
     th::Vec3 max;
     bool hasBounds = false;
     bool hasNormals = false;
     bool hasUvs = false;
+    bool hasColors = false;
     bool hasSkin = false;      // JOINTS_0 and WEIGHTS_0 present
     bool shortIndices = false; // the u16 form rather than u32
     int material = -1;

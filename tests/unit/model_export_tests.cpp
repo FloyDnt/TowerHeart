@@ -7,6 +7,7 @@
 // the [.sweep] ones write three hundred models and then every model there is,
 // and are left out of a plain run.
 
+#include "geometry_builders.hpp"
 #include "gltf_reader.hpp"
 
 #include <th/core/file.hpp>
@@ -42,6 +43,8 @@ namespace {
 
 constexpr const char* kStatue = "[PROPS_ANCIENT_RUINS]OBJ\\25";
 constexpr const char* kBeetle = "[FIRE_BEETLE]OBJ\\10";
+constexpr const char* kPedestal = "[SPAWNINGPIT_ROCKS]OBJ\\22";
+constexpr const char* kOak = "[HALFLING_VEGETATION]OBJ\\0";
 
 std::filesystem::path gameRoot()
 {
@@ -118,6 +121,45 @@ geometry::Mesh makeWideMesh(u32 vertices)
         mesh.indices.push_back(i + 2);
     }
     return mesh;
+}
+
+/// One rigid mesh record of three vertices read back by the loader, with or
+/// without the colour element in its declaration.
+geometry::Mesh loadSyntheticMesh(bool color)
+{
+    test::MeshOptions options;
+    options.skinned = false;
+    options.matrices = 0;
+    options.color = color;
+    options.stride = static_cast<i32>(color ? test::kColoredRigidStride : test::kRigidStride);
+    ListBuilder holder;
+    holder.add(20, "[TEST]OBJ\\0");
+    holder.add(21, "Holder");
+    Result<container::Pack> pack = container::Pack::fromMemory(
+        test::packOf({test::meshRecord(options), test::recordBytes({75, 0, 65, 0}, holder)}, "Colour Test"));
+    REQUIRE(pack);
+    Result<geometry::Mesh> mesh = geometry::GeometryLoader(*pack).loadMesh("[TEST]MESH\\1");
+    REQUIRE(mesh);
+    return std::move(*mesh);
+}
+
+/// The first primitive of the mesh named `name`, or null.
+const thtest::GltfPrimitive* primitiveNamed(const thtest::GltfDocument& doc, const std::string& name)
+{
+    for (const thtest::GltfMesh& mesh : doc.meshes) {
+        if (mesh.name == name && !mesh.primitives.empty()) {
+            return &mesh.primitives[0];
+        }
+    }
+    return nullptr;
+}
+
+/// The accessor behind an attribute of the first primitive of mesh `mesh`.
+const json::Value& attributeAccessor(const thtest::GltfDocument& doc, size_t mesh, const char* attribute)
+{
+    const json::Value& primitive = doc.json.get("meshes").asArray()[mesh].get("primitives").asArray()[0];
+    const long long index = primitive.get("attributes").get(attribute).asInt(-1);
+    return doc.json.get("accessors").asArray()[static_cast<size_t>(index)];
 }
 
 GltfScene makeScene(geometry::Mesh mesh, std::string name = "one square")
@@ -325,6 +367,55 @@ TEST_CASE("a mesh too big for a short index gets the wide form", "[model][export
     INFO(small.report());
     REQUIRE(small.valid());
     CHECK(small.meshes[0].primitives[0].shortIndices);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a declared colour element goes out as COLOR_0 in red, green, blue, alpha order", "[model][export]")
+{
+    const std::filesystem::path dir = makeOutputDir("th_gltf_colours");
+    const geometry::Mesh coloured = loadSyntheticMesh(true);
+    REQUIRE(coloured.hasVertexColors());
+    REQUIRE(coloured.vertices.size() == 3);
+    REQUIRE(writeGltf(makeScene(coloured, "coloured"), dir / "coloured.gltf"));
+
+    const thtest::GltfDocument doc = thtest::readGltf(dir / "coloured.gltf");
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+    REQUIRE(doc.meshes.size() == 1);
+    const thtest::GltfPrimitive& primitive = doc.meshes[0].primitives[0];
+    REQUIRE(primitive.hasColors);
+    REQUIRE(primitive.colors.size() == 3);
+    // the file lays blue, green, red, alpha; glTF wants red first
+    for (size_t i = 0; i < 3; ++i) {
+        INFO(i);
+        const auto vertex = static_cast<i32>(i);
+        CHECK(primitive.colors[i][0] == test::vertexColorByte(vertex, 2));
+        CHECK(primitive.colors[i][1] == test::vertexColorByte(vertex, 1));
+        CHECK(primitive.colors[i][2] == test::vertexColorByte(vertex, 0));
+        CHECK(primitive.colors[i][3] == 255);
+    }
+    CHECK(primitive.colors[1] == std::array<u8, 4>{32, 22, 12, 255});
+    const json::Value& accessor = attributeAccessor(doc, 0, "COLOR_0");
+    CHECK(accessor.get("componentType").asInt(0) == 5121);
+    CHECK(accessor.get("type").asString() == "VEC4");
+    CHECK(accessor.get("normalized").asBool(false));
+
+    // a declaration without the element, and a mesh built in memory with no
+    // declaration at all: both read white and write no attribute
+    const geometry::Mesh plain = loadSyntheticMesh(false);
+    REQUIRE_FALSE(plain.hasVertexColors());
+    REQUIRE(writeGltf(makeScene(plain, "plain"), dir / "plain.gltf"));
+    REQUIRE(writeGltf(makeScene(makeSquare()), dir / "square.gltf"));
+    for (const char* name : {"plain.gltf", "square.gltf"}) {
+        INFO(name);
+        const thtest::GltfDocument other = thtest::readGltf(dir / name);
+        INFO(other.report());
+        REQUIRE(other.valid());
+        REQUIRE(other.meshes.size() == 1);
+        CHECK_FALSE(other.meshes[0].primitives[0].hasColors);
+        CHECK_FALSE(
+            other.json.get("meshes").asArray()[0].get("primitives").asArray()[0].get("attributes").has("COLOR_0"));
+    }
     std::filesystem::remove_all(dir);
 }
 
@@ -690,6 +781,118 @@ std::vector<AssetRef> familySample(const std::vector<AssetRef>& all, size_t want
         }
     }
     return assets;
+}
+
+TEST_CASE("the pedestal and the oak carry their vertex colours and say what the colours mean", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+    // the pedestal stands in three packs; the cave one is enough
+    std::vector<AssetRef> assets;
+    for (const project::AssetEntry& asset : catalog->assets()) {
+        if (asset.kind != AssetKind::Model) {
+            continue;
+        }
+        const AssetRef ref = catalog->refOf(asset);
+        const std::string pack = file::toUtf8(ref.file.filename());
+        if ((asset.chunk == kPedestal && pack == "Env Elf - Green Minion Cave.prp") ||
+            (asset.chunk == kOak && pack == "Env Halfling.prp")) {
+            assets.push_back(ref);
+        }
+    }
+    REQUIRE(assets.size() == 2);
+
+    const std::filesystem::path out = makeOutputDir("th_model_export_colours");
+    project::PackCache packs;
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &packs;
+    context.catalog = &*catalog;
+    const ExporterRegistry registry = modelOnly();
+    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "gltf"), registry, context);
+    REQUIRE(report);
+    REQUIRE(report->totals.ok == 2);
+
+    for (const ExportEntry& entry : report->entries) {
+        INFO(entry.asset.toString());
+        REQUIRE(entry.status == ExportStatus::Ok);
+        std::filesystem::path document;
+        for (const std::string& name : entry.files) {
+            if (file::extension(file::fromUtf8(name)) == "gltf") {
+                document = out / file::fromUtf8(name);
+            }
+        }
+        REQUIRE_FALSE(document.empty());
+        const thtest::GltfDocument doc = thtest::readGltf(document);
+        INFO(doc.report());
+        REQUIRE(doc.valid());
+
+        // the colours of the document against the records, read without the writer
+        Result<container::Pack> pack = container::Pack::open(root / entry.asset.file);
+        REQUIRE(pack);
+        const Result<geometry::Model> model = geometry::GeometryLoader(*pack).loadModel(entry.asset.chunk);
+        REQUIRE(model);
+        size_t coloured = 0;
+        for (const geometry::ModelMesh& slot : model->meshes) {
+            REQUIRE(slot.mesh);
+            INFO(slot.mesh->name);
+            const thtest::GltfPrimitive* primitive = primitiveNamed(doc, slot.mesh->name);
+            REQUIRE(primitive != nullptr);
+            REQUIRE(primitive->hasColors == slot.mesh->hasVertexColors());
+            if (!primitive->hasColors) {
+                continue;
+            }
+            ++coloured;
+            REQUIRE(primitive->colors.size() == slot.mesh->vertices.size());
+            size_t mismatched = 0;
+            for (size_t i = 0; i < primitive->colors.size(); ++i) {
+                const u32 word = slot.mesh->vertices[i].color;
+                const std::array<u8, 4> rgba{static_cast<u8>(word >> 16), static_cast<u8>(word >> 8),
+                                             static_cast<u8>(word), static_cast<u8>(word >> 24)};
+                mismatched += primitive->colors[i] == rgba ? 0 : 1;
+            }
+            CHECK(mismatched == 0);
+        }
+
+        const json::Value::Array& materials = doc.json.get("materials").asArray();
+        const auto extrasOf = [&](const std::string& mesh) {
+            const thtest::GltfPrimitive* primitive = primitiveNamed(doc, mesh);
+            REQUIRE(primitive != nullptr);
+            REQUIRE(primitive->material >= 0);
+            return materials[static_cast<size_t>(primitive->material)].get("extras");
+        };
+        if (entry.asset.chunk == kPedestal) {
+            // the rocks ride the palette and declare no colour; the stone
+            // pedestal is shaded by its colours, a quarter of them black, and
+            // the collision slot is black throughout
+            CHECK(coloured == 2);
+            const thtest::GltfPrimitive* stone = primitiveNamed(doc, "Pedestal03_lambert6");
+            REQUIRE(stone->colors.size() == 6760);
+            CHECK(std::count(stone->colors.begin(), stone->colors.end(), std::array<u8, 4>{0, 0, 0, 255}) == 1705);
+            CHECK(stone->colors[0] == std::array<u8, 4>{198, 198, 198, 255});
+            CHECK_FALSE(primitiveNamed(doc, "TopRocks_Mesh1")->hasColors);
+            const json::Value extras = extrasOf("Pedestal03_lambert6");
+            CHECK(extras.get("materialType").asString() == "Default Per Pixel Lighting");
+            CHECK(extras.get("vertexColorUse").asString() == "tint");
+        } else {
+            // every part of the oak is coloured, and none of them by colour:
+            // red lights the surface, green and blue are sway weights
+            CHECK(coloured == 3);
+            const json::Value leaves = extrasOf("D0_Oak_Trunk_PARTICLE");
+            CHECK(leaves.get("materialType").asString() == "Tree");
+            CHECK(leaves.get("vertexColorUse").asString() == "lightOnly");
+            const json::Value branches = extrasOf("D0_Oak_Branch");
+            CHECK(branches.get("materialType").asString() == "Wind Vertex Lighting");
+            CHECK(branches.get("vertexColorUse").asString() == "lightOnly");
+            CHECK(extrasOf("D0_Oak_Trunk").get("vertexColorUse").asString() == "lightOnly");
+            CHECK(primitiveNamed(doc, "D0_Oak_Branch")->colors[0] == std::array<u8, 4>{255, 51, 255, 51});
+        }
+    }
+    std::filesystem::remove_all(out);
 }
 
 TEST_CASE("sixty models out of every family of packs of the installation", "[model][export][game]")

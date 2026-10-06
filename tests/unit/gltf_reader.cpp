@@ -1077,6 +1077,32 @@ GltfDocument readGltf(const std::filesystem::path& path)
                     }
                 }
             }
+            if (attributes.has("COLOR_0")) {
+                const long long colorIndex = attributes.get("COLOR_0").asInt(-1);
+                const Window colors = reader.window(colorIndex, where + " COLOR_0");
+                if (colors.ok) {
+                    out.hasColors = true;
+                    // the specification takes floats or normalised integers;
+                    // the writer only ever writes the byte form
+                    const json::Value& colorAccessor =
+                        doc.json.get("accessors").asArray()[static_cast<size_t>(colorIndex)];
+                    if (colors.componentType != 5121 || colors.components != 4 ||
+                        !colorAccessor.get("normalized").asBool(false)) {
+                        reader.fail(where + ": COLOR_0 is not a normalised unsigned byte VEC4");
+                    } else if (colors.count != positions.count) {
+                        reader.fail(where + ": COLOR_0 counts " + std::to_string(colors.count) + " against " +
+                                    std::to_string(positions.count) + " positions");
+                    } else {
+                        for (size_t i = 0; i < colors.count; ++i) {
+                            std::array<u8, 4> rgba{};
+                            for (size_t k = 0; k < 4; ++k) {
+                                rgba[k] = static_cast<u8>(reader.readIndex(colors, i, k));
+                            }
+                            out.colors.push_back(rgba);
+                        }
+                    }
+                }
+            }
             readPrimitiveSkin(reader, attributes, positions, where, out);
 
             if (!primitive.has("indices")) {

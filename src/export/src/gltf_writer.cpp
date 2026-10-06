@@ -131,11 +131,14 @@ public:
         return static_cast<int>(m_views.size()) - 1;
     }
 
-    [[nodiscard]] int addAccessor(int view, u32 componentType, const char* type, size_t count)
+    [[nodiscard]] int addAccessor(int view, u32 componentType, const char* type, size_t count, bool normalized = false)
     {
         json::Value accessor = json::Value::object();
         accessor.set("bufferView", view);
         accessor.set("componentType", componentType);
+        if (normalized) {
+            accessor.set("normalized", true);
+        }
         accessor.set("count", count);
         accessor.set("type", type);
         m_accessors.push(std::move(accessor));
@@ -208,11 +211,13 @@ struct Primitive
     std::vector<f32> positions;
     std::vector<f32> normals;
     std::vector<f32> uvs;
+    std::vector<u8> colors; // red, green, blue, alpha per vertex
     std::vector<u32> indices;
     Vec3 min;
     Vec3 max;
     bool hasNormals = false;
     bool hasUvs = false;
+    bool hasColors = false;
     size_t flatNormals = 0; // normals of no length, which cannot be turned into a direction
 };
 
@@ -222,9 +227,13 @@ Primitive convert(const geometry::Mesh& mesh)
     const size_t count = mesh.vertices.size();
     out.hasNormals = carries(mesh, geometry::AttributeUsage::Normal);
     out.hasUvs = carries(mesh, geometry::AttributeUsage::TexCoord);
+    // only a declared colour element: a mesh built in memory reads white and
+    // has nothing to say
+    out.hasColors = mesh.hasVertexColors();
     out.positions.reserve(count * 3);
     out.normals.reserve(out.hasNormals ? count * 3 : 0);
     out.uvs.reserve(out.hasUvs ? count * 2 : 0);
+    out.colors.reserve(out.hasColors ? count * 4 : 0);
     out.min = Vec3{std::numeric_limits<f32>::max(), std::numeric_limits<f32>::max(), std::numeric_limits<f32>::max()};
     out.max = Vec3{std::numeric_limits<f32>::lowest(), std::numeric_limits<f32>::lowest(),
                    std::numeric_limits<f32>::lowest()};
@@ -261,6 +270,13 @@ Primitive convert(const geometry::Mesh& mesh)
         if (out.hasUvs) {
             out.uvs.push_back(vertex.uv.x);
             out.uvs.push_back(vertex.uv.y);
+        }
+        if (out.hasColors) {
+            // the word holds the file bytes blue, green, red, alpha
+            out.colors.push_back(static_cast<u8>((vertex.color >> 16) & 0xFFu));
+            out.colors.push_back(static_cast<u8>((vertex.color >> 8) & 0xFFu));
+            out.colors.push_back(static_cast<u8>(vertex.color & 0xFFu));
+            out.colors.push_back(static_cast<u8>((vertex.color >> 24) & 0xFFu));
         }
     }
 
@@ -765,6 +781,13 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
             }
             if (primitive.hasUvs) {
                 attributes.set("TEXCOORD_0", buffer.addFloats(primitive.uvs, "VEC2", vertexCount, kArrayBuffer));
+            }
+            if (primitive.hasColors) {
+                // as stored, whatever the class makes of it: the extras of
+                // the material say whether it is a colour at all
+                const int view =
+                    buffer.addView(ByteSpan(primitive.colors.data(), primitive.colors.size()), kArrayBuffer);
+                attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC4", vertexCount, true));
             }
 
             if (skinned) {

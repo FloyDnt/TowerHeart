@@ -247,6 +247,9 @@ json::Value materialExtras(const geometry::Material& record, const geometry::Mat
         extras.set("shadingModel", geometry::shadingModelName(type->model));
         extras.set("vertexShader", std::string(type->vertexShader));
         extras.set("pixelShader", std::string(type->pixelShader));
+        // COLOR_0 goes out as stored; on the wind and tree classes only its
+        // red lights the surface and green and blue are sway weights
+        extras.set("vertexColorUse", geometry::vertexColorUseName(type->vertexColor));
     }
     extras.set("blendMode", geometry::blendModeName(geometry::blendModeOf(record)));
     if (record.flags) {
