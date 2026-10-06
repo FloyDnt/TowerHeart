@@ -51,6 +51,21 @@ enum class BlendMode : u8
 
 [[nodiscard]] const char* blendModeName(BlendMode mode);
 
+/// What the vertex program of a class does with the colour element of a
+/// vertex (AttributeUsage::Color). Read off the byte code of every program
+/// that declares a colour input: the lit colour is multiplied by the whole
+/// colour on most classes, by its red alone on the wind and tree classes
+/// (their green and blue are deform weights), and the Fill and unlit Default
+/// programs declare no colour input at all.
+enum class VertexColorUse : u8
+{
+    Ignored,
+    Tint,      // lit colour * rgb
+    LightOnly, // lit colour * red; green and blue sway the vertex in the wind
+};
+
+[[nodiscard]] const char* vertexColorUseName(VertexColorUse use);
+
 /// Field ids shared by every class: the colour map, the blend byte and the
 /// blend value. Every other id changes meaning with the class.
 namespace materialField {
@@ -86,6 +101,8 @@ struct MaterialClass
     bool alphaFromMask = false;
     /// The program lights the surface; false on Fill and Unlit.
     bool lit = true;
+    /// How the vertex program reads the colour element of a vertex.
+    VertexColorUse vertexColor = VertexColorUse::Tint;
 
     [[nodiscard]] bool hasNormalMap() const { return normalMapField != 0; }
     [[nodiscard]] bool hasSpecular() const { return specularPowerField != 0; }

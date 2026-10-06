@@ -942,6 +942,16 @@ void MainWindow::buildMenus()
         m_viewport->update();
     });
 
+    QAction* vertexColors = view->addAction(QStringLiteral("Vertex colo&urs"));
+    vertexColors->setCheckable(true);
+    vertexColors->setChecked(true);
+    vertexColors->setToolTip(QStringLiteral("The colour element of the vertices multiplied into the lit colour, the "
+                                            "baked shading of the artists; off, every vertex reads white"));
+    connect(vertexColors, &QAction::toggled, this, [this](bool on) {
+        m_viewport->renderer().settings().vertexColors = on;
+        m_viewport->update();
+    });
+
     // exclusive: Unlit stays a global override even though DrawMaterial also
     // carries its own per-item switch (used by thumbnails, not this menu)
     auto* shadingGroup = new QActionGroup(this);

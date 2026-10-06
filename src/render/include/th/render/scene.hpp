@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/core/types.hpp>
+#include <th/geometry/material_class.hpp>
 #include <th/render/gpu_resources.hpp>
 #include <th/render/point_lights.hpp>
 
@@ -59,6 +60,11 @@ struct DrawMaterial
     bool alphaTest = false;
     bool doubleSided = true;
     bool unlit = false;
+    /// What the lit colour is multiplied by when the mesh of the item carries
+    /// the colour element: the whole vertex colour, its red alone, or nothing,
+    /// the way the vertex program of the class of the record reads it. A mesh
+    /// without the element is drawn as if white.
+    geometry::VertexColorUse vertexColor = geometry::VertexColorUse::Tint;
     /// The material has no colour map by its class (the flat fill of the
     /// game, the markers of a map): `color` is the whole of the surface and no
     /// stand-in picture is multiplied into it.

@@ -463,10 +463,11 @@ TEST_CASE("the fields the schema leaves unnamed are the backlog of their class",
     CHECK(record->records == 26666);
     CHECK(unnamedOf(*record, mesh, share).empty());
 
-    // its geometry: only the byte of field 17
+    // its geometry: nothing left either, the byte of element 17 and the
+    // declaration byte got their names in 11.18
     Result<lab::ClassStats> geometry = surveyOf(*catalog, meshClass, {1});
     REQUIRE(geometry);
-    CHECK(unnamedOf(*geometry, mesh, share) == std::set<u32>{17});
+    CHECK(unnamedOf(*geometry, mesh, share).empty());
 
     // the model has nothing left unnamed
     const std::array<u8, 4> modelClass{75, 0, 65, 0};

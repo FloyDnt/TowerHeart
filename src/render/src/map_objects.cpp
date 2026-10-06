@@ -56,6 +56,7 @@ geometry::Mesh bakeRestPose(const geometry::Mesh& mesh, const std::vector<glm::m
         }
     }
     baked.space = geometry::Space::Game;
+    baked.placement = Mat4{};
     baked.skinned = false;
     baked.skinIds.clear();
     baked.inverseBind.clear();

@@ -237,6 +237,9 @@ Status Renderer::initialize(const ProcLoader& loader)
     if (Status s = m_neutralTexture.uploadSolid(128, 128, 128); !s) {
         return s;
     }
+    // a mesh without the colour element leaves the attribute disabled and the
+    // shader reads this instead: white, the neutral multiplier
+    glVertexAttrib4f(attribute::kColor, 1.0f, 1.0f, 1.0f, 1.0f);
 
 #ifndef NDEBUG
     m_reloadEntries.clear();
@@ -303,6 +306,21 @@ void Renderer::shutdown()
     }
     m_lineVao = m_lineVbo = m_boneUbo = 0;
     m_ready = false;
+}
+
+/// The uVertexColor switch of the shaded stage: 0 leaves the vertex colour
+/// alone, 1 multiplies the lit colour by it, 2 by its red alone.
+int vertexColorModeOf(const DrawItem& item, bool enabled)
+{
+    if (!enabled || !item.mesh || !item.mesh->hasColor()) {
+        return 0;
+    }
+    switch (item.material.vertexColor) {
+    case geometry::VertexColorUse::Tint: return 1;
+    case geometry::VertexColorUse::LightOnly: return 2;
+    case geometry::VertexColorUse::Ignored: break;
+    }
+    return 0;
 }
 
 void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 height)
@@ -613,6 +631,7 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
                 shader.set("uColor", item.material.color);
                 shader.set("uUnlit", item.material.unlit ? 1 : 0);
                 shader.set("uFlatColor", item.material.flatColor ? 1 : 0);
+                shader.set("uVertexColor", vertexColorModeOf(item, m_settings.vertexColors));
                 shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
                 shader.set("uSelected", item.selected ? 1 : 0);
             }

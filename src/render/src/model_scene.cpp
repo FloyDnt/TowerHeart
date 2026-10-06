@@ -141,6 +141,7 @@ MaterialLook materialLookOf(const geometry::Material& material, const container:
         look.specularStrength = highlight.strength;
     }
     look.unlit = type != nullptr && !type->lit;
+    look.vertexColor = type != nullptr ? type->vertexColor : geometry::VertexColorUse::Tint;
     if (const geometry::FillColor fill = geometry::fillColorOf(material); fill.set) {
         look.flatColor = true;
         look.color = glm::vec3(fill.r, fill.g, fill.b);
@@ -193,6 +194,7 @@ void MaterialUploader::apply(DrawMaterial& material, const std::string& diffuseC
     material.alphaTest = look.cutout && (look.alphaFromMask ? material.alphaFromMask : material.diffuse != nullptr);
     material.blend = look.blendMode == geometry::BlendMode::Blend || look.blendMode == geometry::BlendMode::Effect;
     material.unlit = look.unlit;
+    material.vertexColor = look.vertexColor;
     material.flatColor = look.flatColor;
     material.color = glm::vec4(look.color, look.blendValue);
     material.specularPower = look.specularPower;
@@ -310,7 +312,7 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
                 continue;
             }
         } else {
-            part.transform = spaceToGame(mesh.space);
+            part.transform = placementOf(mesh);
         }
         const MaterialMaps& map = mapsOf(maps, loader, pack, source, part.materialChunk);
         part.textureChunk = map.diffuse.chunk;

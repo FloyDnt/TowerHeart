@@ -43,6 +43,10 @@ struct MaterialLook
     /// surface (Fill); every other class leaves this false and `color` white.
     bool flatColor = false;
     glm::vec3 color{1.0f, 1.0f, 1.0f};
+    /// How the vertex program of the class reads the colour element of a
+    /// vertex: the whole colour on most classes, its red on the wind and
+    /// tree classes, nothing on Fill and the unlit Default.
+    geometry::VertexColorUse vertexColor = geometry::VertexColorUse::Tint;
     std::string normalMapChunk;
     std::shared_ptr<const image::Image> normalMap;
     std::string specularMapChunk;
@@ -90,8 +94,9 @@ struct ModelPart
     MaterialLook look;
     /// Rest pose palette; empty on a part the skeleton does not deform.
     std::vector<glm::mat4> skinMatrices;
-    /// Draw transform of a part without a palette: the rotation out of the
-    /// storage space of its mesh. A palette already lands in game space.
+    /// Draw transform of a part without a palette: the placement of its mesh,
+    /// the world matrix of the local node the record hangs it on. A palette
+    /// already lands in game space.
     glm::mat4 transform{1.0f};
     u32 vertexCount = 0;
     u32 triangleCount = 0;

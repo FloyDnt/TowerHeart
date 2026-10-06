@@ -61,6 +61,11 @@ struct RenderSettings
     /// Global switch over Scene::sky: the sky grid of a map preset drawn
     /// behind the map, held back the same way the fog can be.
     bool sky = true;
+    /// Global switch over the colour element of the vertices: the baked
+    /// shading the artists painted into the vertices, multiplied into the lit
+    /// colour the way the programs of the game do it; off, every vertex reads
+    /// white.
+    bool vertexColors = true;
     /// 0 disables the internal MSAA target: render() then draws straight into
     /// whatever framebuffer is bound, the cheapest path and the one offscreen
     /// callers (thumbnails, picking) always take. A positive count is only

@@ -107,6 +107,92 @@ TEST_CASE("GeometryLoader reads every field of a synthetic mesh", "[geometry]")
     CHECK(mesh.localAttachNode == -1);
 }
 
+TEST_CASE("GeometryLoader reads the colour element and the declaration byte", "[geometry]")
+{
+    MeshOptions options;
+    options.skinned = false;
+    options.matrices = 0;
+    options.stride = static_cast<i32>(test::kColoredRigidStride);
+    options.color = true;
+    options.declarationKind = 2;
+    Result<container::Pack> pack = container::Pack::fromMemory(packWith(test::meshRecord(options)));
+    REQUIRE(pack);
+    Result<geometry::Mesh> result = geometry::GeometryLoader(*pack).loadMesh("[TEST]MESH\\1");
+    REQUIRE(result);
+    const geometry::Mesh& mesh = *result;
+
+    CHECK(mesh.layout.kind == 2);
+    CHECK(mesh.hasVertexColors());
+    REQUIRE(mesh.layout.attributes.size() == 5);
+    CHECK(mesh.layout.attributes[3].usage == geometry::AttributeUsage::Color);
+    CHECK(mesh.layout.attributes[3].offset == 32);
+    CHECK(mesh.layout.attributes[3].size == 4);
+    CHECK(mesh.layout.attributes[4].usage == geometry::AttributeUsage::Tangent);
+    CHECK(mesh.layout.attributes[4].offset == 36);
+
+    // the bytes of the second vertex lie blue 12, green 22, red 32, alpha
+    // 255 and are kept as one little endian word
+    REQUIRE(mesh.vertices.size() == 3);
+    const geometry::Vertex& second = mesh.vertices[1];
+    CHECK(second.color == 0xFF20160Cu);
+    CHECK(second.blue() == Approx(12.0f / 255.0f));
+    CHECK(second.green() == Approx(22.0f / 255.0f));
+    CHECK(second.red() == Approx(32.0f / 255.0f));
+    CHECK(second.alpha() == Approx(1.0f));
+    CHECK(mesh.vertices[2].position.x == Approx(2.0f)); // the elements around it keep their places
+    CHECK(mesh.vertices[2].tangent.w == Approx(-1.0f));
+
+    // a mesh whose declaration carries no colour reads white
+    Result<container::Pack> plain = container::Pack::fromMemory(packWith(test::meshRecord(MeshOptions{})));
+    REQUIRE(plain);
+    Result<geometry::Mesh> white = geometry::GeometryLoader(*plain).loadMesh("[TEST]MESH\\1");
+    REQUIRE(white);
+    CHECK_FALSE(white->hasVertexColors());
+    CHECK(white->layout.kind == 1);
+    CHECK(white->vertices[1].color == 0xFFFFFFFFu);
+}
+
+TEST_CASE("GeometryLoader places a mesh by the world matrix of its local node", "[geometry]")
+{
+    // a rigid mesh hung on a node whose parent carries the quarter turn of
+    // skin space: the product of the chain is the turn
+    MeshOptions turned;
+    turned.skinned = false;
+    turned.matrices = 0;
+    turned.stride = static_cast<i32>(test::kRigidStride);
+    turned.localNodes = 2;
+    turned.nodeTurn = true;
+    Result<container::Pack> pack = container::Pack::fromMemory(packWith(test::meshRecord(turned)));
+    REQUIRE(pack);
+    Result<geometry::Mesh> mesh = geometry::GeometryLoader(*pack).loadMesh("[TEST]MESH\\1");
+    REQUIRE(mesh);
+    CHECK(mesh->localAttachNode == 1);
+    CHECK(mesh->localNodes[1].parent() == 0);
+    CHECK(mesh->space == geometry::Space::Skin);
+    CHECK(mesh->placement.at(1, 1) == Approx(0.0f));
+    CHECK(mesh->placement.at(1, 2) == Approx(1.0f));
+    CHECK(mesh->placement.at(2, 1) == Approx(-1.0f));
+    CHECK(mesh->placement.at(3, 3) == Approx(1.0f));
+
+    // the same chain with identity nodes leaves the mesh in game space
+    turned.nodeTurn = false;
+    Result<container::Pack> upright = container::Pack::fromMemory(packWith(test::meshRecord(turned)));
+    REQUIRE(upright);
+    Result<geometry::Mesh> plain = geometry::GeometryLoader(*upright).loadMesh("[TEST]MESH\\1");
+    REQUIRE(plain);
+    CHECK(plain->space == geometry::Space::Game);
+    CHECK(plain->placement.at(1, 1) == Approx(1.0f));
+
+    // a skinned mesh without nodes keeps the skin space of its kind
+    Result<container::Pack> skinned = container::Pack::fromMemory(packWith(test::meshRecord(MeshOptions{})));
+    REQUIRE(skinned);
+    Result<geometry::Mesh> body = geometry::GeometryLoader(*skinned).loadMesh("[TEST]MESH\\1");
+    REQUIRE(body);
+    CHECK(body->localNodes.empty());
+    CHECK(body->space == geometry::Space::Skin);
+    CHECK(body->placement.at(2, 1) == Approx(-1.0f));
+}
+
 TEST_CASE("GeometryLoader reads the triangle hierarchy, the boxes, the sphere and the local nodes", "[geometry][bvh]")
 {
     MeshOptions options;
@@ -306,6 +392,37 @@ bool holds(const geometry::Obb& box, const std::vector<geometry::Vertex>& vertic
     return true;
 }
 
+/// The position of a vertex after Mesh::placement, row vectors.
+Vec3 placed(const Vec3& p, const Mat4& m)
+{
+    Vec3 out;
+    out.x = p.x * m.at(0, 0) + p.y * m.at(1, 0) + p.z * m.at(2, 0) + m.at(3, 0);
+    out.y = p.x * m.at(0, 1) + p.y * m.at(1, 1) + p.z * m.at(2, 1) + m.at(3, 1);
+    out.z = p.x * m.at(0, 2) + p.y * m.at(1, 2) + p.z * m.at(2, 2) + m.at(3, 2);
+    return out;
+}
+
+/// Does the box hold the vertices once the placement of the mesh has moved
+/// them (the anchors of a sprite sheet, which the box describes)?
+bool holdsPlaced(const geometry::Obb& box, const geometry::Mesh& mesh)
+{
+    const f32 half[3] = {box.halfSize.x, box.halfSize.y, box.halfSize.z};
+    const size_t count = mesh.isSpriteSheet() ? mesh.spriteAnchors.size() : mesh.vertices.size();
+    for (size_t i = 0; i < count; ++i) {
+        const Vec3 p = placed(mesh.isSpriteSheet() ? mesh.spriteAnchors[i] : mesh.vertices[i].position, mesh.placement);
+        const f32 dx = p.x - box.center.x;
+        const f32 dy = p.y - box.center.y;
+        const f32 dz = p.z - box.center.z;
+        for (int a = 0; a < 3; ++a) {
+            const f32 distance = dx * box.axes[a].x + dy * box.axes[a].y + dz * box.axes[a].z;
+            if (std::abs(distance) > half[a] * 1.01f + 0.01f) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 TEST_CASE("every mesh of the installation parses", "[geometry][game]")
@@ -323,6 +440,15 @@ TEST_CASE("every mesh of the installation parses", "[geometry][game]")
     size_t triangles = 0;
     size_t boundVertices = 0; // meshes whose vertices all sit inside the box of element 14
     std::map<std::pair<u32, u32>, size_t> boneColumns;
+    size_t declarationTwo = 0;    // declaration byte 2
+    size_t colored = 0;           // meshes carrying the colour element
+    size_t allWhite = 0;          // of those, every vertex white
+    size_t withNodes = 0;         // meshes carrying local nodes
+    size_t rigid = 0;             // meshes without bone columns
+    size_t rigidStoredInside = 0; // of those, the box of element 16 holds the vertices as stored
+    size_t rigidPlacedInside = 0; // and once the placement of the record has moved them
+    size_t skinnedPlacedInside = 0;
+    std::map<geometry::Space, size_t> spaces;
 
     const ContentRoot content(root);
     REQUIRE(content.valid());
@@ -356,6 +482,26 @@ TEST_CASE("every mesh of the installation parses", "[geometry][game]")
             withMatrices += mesh.inverseBind.empty() ? 0 : 1;
             withMaterial += mesh.materialChunk.empty() ? 0 : 1;
             boundVertices += holds(mesh.bounds, mesh.vertices) ? 1 : 0;
+            declarationTwo += mesh.layout.kind == 2 ? 1 : 0;
+            if (mesh.hasVertexColors()) {
+                ++colored;
+                allWhite += std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
+                                        [](const geometry::Vertex& v) { return v.color == 0xFFFFFFFFu; })
+                                ? 1
+                                : 0;
+            }
+            withNodes += mesh.localNodes.empty() ? 0 : 1;
+            ++spaces[mesh.space];
+            if (mesh.skinned) {
+                skinnedPlacedInside += holdsPlaced(mesh.gameBounds, mesh) ? 1 : 0;
+            } else {
+                ++rigid;
+                const geometry::Mesh* stored = &mesh;
+                geometry::Mesh asStored = mesh;
+                asStored.placement = Mat4{};
+                rigidStoredInside += holdsPlaced(asStored.gameBounds, asStored) ? 1 : 0;
+                rigidPlacedInside += holdsPlaced(stored->gameBounds, *stored) ? 1 : 0;
+            }
             u32 idx = 0;
             u32 wgt = 0;
             for (const geometry::VertexAttribute& a : mesh.layout.attributes) {
@@ -380,4 +526,26 @@ TEST_CASE("every mesh of the installation parses", "[geometry][game]")
     CHECK(boneColumns.size() == 2);
     CHECK(boneColumns[{3, 2}] == 1332);
     CHECK(boneColumns[{2, 1}] == 62);
+
+    // the declaration byte and the colour element
+    CHECK(declarationTwo == 119);
+    CHECK(colored == 22887);
+    CHECK(allWhite == 11902);
+
+    // the placement of a mesh: the world matrix of the local node it hangs
+    // on drops the vertices into the game space box of element 16. As stored,
+    // the box misses 645 rigid meshes; placed, it misses 55: the 23 whose box
+    // of element 14 misses them too and 32 slivers of three to nine vertices
+    // with a zero half size, whose two boxes agree in centre and size.
+    CHECK(withNodes == 2124);
+    CHECK(rigid == 25272);
+    CHECK(rigidStoredInside == 24627);
+    CHECK(rigidPlacedInside == 25217);
+    // the bind pose of a skinned mesh lands in the box the same way on all
+    // but 21 of them, the six without a node to hang on among the ones that
+    // do (their pose sits in the box as stored)
+    CHECK(skinnedPlacedInside == 1373);
+    CHECK(spaces[geometry::Space::Game] == 24680);
+    CHECK(spaces[geometry::Space::Skin] == 1571);
+    CHECK(spaces[geometry::Space::Local] == 415);
 }

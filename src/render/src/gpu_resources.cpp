@@ -100,7 +100,12 @@ Bytes vertexBufferOf(const geometry::Mesh& mesh)
                     *target = static_cast<u8>(v.boneWeight[element.usageIndex] * 255.0f + 0.5f);
                 }
                 break;
-            default: break; // the colour is not decoded
+            case geometry::AttributeUsage::Color:
+                if (element.usageIndex == 0) {
+                    std::memcpy(target, &v.color, sizeof(u32));
+                }
+                break;
+            default: break;
             }
         }
     }
@@ -150,6 +155,13 @@ void bindAttributes(const geometry::VertexLayout& layout, u32 influences)
                 glEnableVertexAttribArray(attribute::kBoneWeights);
                 glVertexAttribPointer(attribute::kBoneWeights, static_cast<GLint>(influences - 1), GL_UNSIGNED_BYTE,
                                       GL_TRUE, stride, offset);
+            }
+            break;
+        case geometry::AttributeUsage::Color:
+            // the bytes lie blue, green, red, alpha; GL_BGRA swaps them into rgba
+            if (element.usageIndex == 0) {
+                glEnableVertexAttribArray(attribute::kColor);
+                glVertexAttribPointer(attribute::kColor, GL_BGRA, GL_UNSIGNED_BYTE, GL_TRUE, stride, offset);
             }
             break;
         default: break;
@@ -208,6 +220,7 @@ GpuMesh& GpuMesh::operator=(GpuMesh&& other) noexcept
         m_indexCount = std::exchange(other.m_indexCount, 0u);
         m_vertexCount = std::exchange(other.m_vertexCount, 0u);
         m_influences = std::exchange(other.m_influences, 0u);
+        m_hasColor = std::exchange(other.m_hasColor, false);
     }
     return *this;
 }
@@ -277,6 +290,7 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
     m_indexCount = static_cast<u32>(mesh.indices.size());
     m_vertexCount = static_cast<u32>(mesh.vertices.size());
     m_influences = influences;
+    m_hasColor = mesh.layout.hasColor();
     return Status::success();
 }
 
@@ -294,6 +308,7 @@ void GpuMesh::destroy()
     m_vao = m_vbo = m_ibo = 0;
     m_indexCount = m_vertexCount = 0;
     m_influences = 0;
+    m_hasColor = false;
 }
 
 // ----------------------------------------------------------- GpuInstances
@@ -728,6 +743,19 @@ glm::mat4 spaceToGame(geometry::Space space)
     rotation[1] = glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
     rotation[2] = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
     return rotation;
+}
+
+glm::mat4 placementOf(const geometry::Mesh& mesh)
+{
+    // a row-vector matrix is the transpose of the column one glm applies, and
+    // glm stores columns first: column c of the result is row c of the record
+    glm::mat4 out(1.0f);
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            out[col][row] = mesh.placement.at(col, row);
+        }
+    }
+    return out;
 }
 
 void obbBounds(const geometry::Obb& box, glm::vec3& outMin, glm::vec3& outMax)

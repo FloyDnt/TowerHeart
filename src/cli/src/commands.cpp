@@ -1546,6 +1546,10 @@ int runModel(const Args& args)
             item.set("vertices", slot.mesh ? slot.mesh->vertices.size() : 0);
             item.set("triangles", slot.mesh ? slot.mesh->indices.size() / 3 : 0);
             item.set("skinned", slot.mesh ? slot.mesh->skinned : false);
+            if (slot.mesh) {
+                item.set("space", geometry::spaceName(slot.mesh->space));
+                item.set("vertexColors", slot.mesh->hasVertexColors());
+            }
             item.set("materialChunk", material);
             item.set("materialResolved", !material.empty() && bool(loader.material(material)));
             meshes.push(std::move(item));
@@ -1583,6 +1587,14 @@ int runModel(const Args& args)
         out.set("name", model->name);
         out.set("skinned", model->skinned);
         out.set("hasSkeleton", model->hasSkeleton());
+        if (!model->volumeSphere.empty()) {
+            json::Value sphere = json::Value::object();
+            sphere.set("x", model->volumeSphere.center.x);
+            sphere.set("y", model->volumeSphere.center.y);
+            sphere.set("z", model->volumeSphere.center.z);
+            sphere.set("radius", model->volumeSphere.radius);
+            out.set("volumeSphere", std::move(sphere));
+        }
         out.set("skeleton", std::move(skeleton));
         out.set("meshes", std::move(meshes));
         out.set("animations", std::move(animations));
@@ -1602,6 +1614,11 @@ int runModel(const Args& args)
         line("skeleton   : none");
     }
 
+    if (!model->volumeSphere.empty()) {
+        line("volumes    : sphere of radius {} at ({}, {}, {}), the one of the mesh that carries them",
+             model->volumeSphere.radius, model->volumeSphere.center.x, model->volumeSphere.center.y,
+             model->volumeSphere.center.z);
+    }
     line("meshes     : {}", model->meshes.size());
     for (const geometry::ModelMesh& slot : model->meshes) {
         if (!slot.mesh) {
@@ -1624,9 +1641,13 @@ int runModel(const Args& args)
         if (slot.mesh->isSpriteSheet()) {
             beside += "  sprite sheet " + std::to_string(slot.mesh->indices.size() / 6) + " quads";
         }
-        line("  {}  {}  {} vertices, {} triangles, {}  material {} ({}){}", slot.chunk, slot.name,
+        if (slot.mesh->hasVertexColors()) {
+            beside += "  vertex colours";
+        }
+        line("  {}  {}  {} vertices, {} triangles, {} in {} space  material {} ({}){}", slot.chunk, slot.name,
              slot.mesh->vertices.size(), slot.mesh->indices.size() / 3, slot.mesh->skinned ? "skinned" : "rigid",
-             material.empty() ? "none" : material, materialResolved ? "resolved" : "unresolved", beside);
+             geometry::spaceName(slot.mesh->space), material.empty() ? "none" : material,
+             materialResolved ? "resolved" : "unresolved", beside);
     }
 
     line("animations : {}", model->animations.size());
