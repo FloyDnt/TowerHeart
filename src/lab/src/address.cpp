@@ -1,4 +1,5 @@
 #include <th/container/pack.hpp>
+#include <th/container/packed_pack.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 #include <th/lab/address.hpp>
@@ -86,6 +87,13 @@ Result<Target> openKey(const std::filesystem::path& root, std::string_view key)
     if (!data) {
         return data.error();
     }
+    if (container::isPackedPack(*data)) {
+        Result<Bytes> unpacked = container::unpackPack(*data);
+        if (!unpacked) {
+            return unpacked.error();
+        }
+        data = std::move(*unpacked);
+    }
     // the pack takes the buffer over, so the target keeps its own copy of it;
     // one copy costs less than reading the file a second time
     Bytes own = *data;
@@ -114,6 +122,15 @@ Result<Target> openFile(const std::filesystem::path& path, std::optional<u64> of
     Result<Bytes> data = file::readAll(path);
     if (!data) {
         return data.error();
+    }
+    // a pack through the console compressor is read as the pack inside it;
+    // offsets and the end then count in those bytes
+    if (container::isPackedPack(*data)) {
+        Result<Bytes> unpacked = container::unpackPack(*data);
+        if (!unpacked) {
+            return unpacked.error();
+        }
+        data = std::move(*unpacked);
     }
     Target target;
     target.address.file = path;

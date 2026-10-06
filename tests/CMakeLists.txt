@@ -8,6 +8,7 @@ add_executable(th_tests
     unit/list_builder_tests.cpp
     unit/pack_tests.cpp
     unit/pack_cache_tests.cpp
+    unit/packed_pack_tests.cpp
     unit/job_system_tests.cpp
     unit/job_registry_tests.cpp
     unit/key_layout_tests.cpp
@@ -47,6 +48,7 @@ add_executable(th_tests
     unit/shader_disasm_tests.cpp
     unit/effect_tests.cpp
     unit/action_tests.cpp
+    unit/system_pack_tests.cpp
     unit/layout_tests.cpp
     unit/sprite_sheet_tests.cpp
     unit/material_class_tests.cpp

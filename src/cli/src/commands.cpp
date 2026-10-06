@@ -3,6 +3,7 @@
 #include <th/audio/audio.hpp>
 #include <th/container/file_kind.hpp>
 #include <th/container/pack.hpp>
+#include <th/container/packed_pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -528,10 +529,23 @@ int runInfo(const Args& args)
     }
 
     switch (kind) {
+    case container::FileKind::PackedPack:
     case container::FileKind::ResourcePack: {
         Result<container::Pack> pack = container::Pack::open(path);
         if (!pack) {
             return fail(pack.error().message);
+        }
+        std::optional<container::PackedPackHeader> packed;
+        if (kind == container::FileKind::PackedPack) {
+            Result<Bytes> whole = file::readAll(path);
+            if (!whole) {
+                return fail(whole.error().message);
+            }
+            Result<container::PackedPackHeader> header = container::readPackedPackHeader(*whole);
+            if (!header) {
+                return fail(header.error().message);
+            }
+            packed = *header;
         }
         const container::PackHeader& h = pack->header();
         const std::vector<container::AssetRecord> records = pack->assetRecords();
@@ -580,12 +594,28 @@ int runInfo(const Args& args)
             out.set("version", h.version);
             out.set("tag", h.tag);
             out.set("payloadSize", h.payloadSize);
+            if (packed) {
+                json::Value console = json::Value::object();
+                console.set("unpackedSize", packed->unpackedSize);
+                console.set("packedSize", packed->packedSize);
+                console.set("blockSize", packed->blockSize);
+                console.set("windowSize", packed->windowSize);
+                out.set("packed", std::move(console));
+            }
             out.set("topItems", std::move(topItems));
             out.set("recordCount", records.size());
             out.set("classes", std::move(classes));
             out.set("namespaces", std::move(namespaces));
             printJson(out);
             return 0;
+        }
+        if (packed) {
+            line("  packed     : {} bytes of LZX in blocks of {}, {} bytes unpacked",
+                 str::groupDigits(packed->packedSize), str::groupDigits(packed->blockSize),
+                 str::groupDigits(packed->unpackedSize));
+        }
+        if (pack->topList().has(container::kConsoleMarkerItem)) {
+            line("  console    : item {} - the values inside the lists are big endian", container::kConsoleMarkerItem);
         }
         line("  title      : {}", h.title);
         line("  pack id    : {}", h.packId);
@@ -672,6 +702,15 @@ int runDump(const Args& args)
     Result<Bytes> data = file::readAll(path);
     if (!data) {
         return fail(data.error().message);
+    }
+    // a pack through the console compressor is shown as the pack inside it,
+    // and --offset counts in those bytes
+    if (container::isPackedPack(*data)) {
+        Result<Bytes> unpacked = container::unpackPack(*data);
+        if (!unpacked) {
+            return fail(unpacked.error().message);
+        }
+        data = std::move(*unpacked);
     }
     u64 offset = static_cast<u64>(args.getInt("offset", 0));
     if (!args.has("offset")) {

@@ -300,13 +300,14 @@ constexpr FieldEntry kCutsceneFace[] = {
 constexpr FieldEntry kCutsceneShake[] = {
     TH_CUTSCENE_EVENT_HEAD,
     {"50", "shake", FieldType::List, "The numbers of the shake.", Confidence::Fact, true},
-    {"50/20", "shakeType", FieldType::Int32, "1 to 5, 2 on 65 of 81; the kind of shake.", Confidence::Hypothesis},
-    {"50/21", "shake21", FieldType::Float32, "40 on 69 of 81, 10 to 160.", Confidence::Hypothesis},
-    {"50/22", "shake22", FieldType::Float32, "60 on 69 of 81, 20 to 240.", Confidence::Hypothesis},
-    {"50/23", "shake23", FieldType::Float32, "0.15 on 62 of 81, 0.01 to 0.25; an amplitude.", Confidence::Hypothesis},
-    {"50/24", "shake24", FieldType::Float32, "0.3 on 62 of 81, 0.05 to 0.45; an amplitude.", Confidence::Hypothesis},
-    {"50/25", "shake25", FieldType::Float32, "0.5 on 75 of 81.", Confidence::Hypothesis},
-    {"50/27", "duration", FieldType::Float32, "0.5 to 5 seconds on 37 of 81 events.", Confidence::Hypothesis},
+    {"50/20", "iterations", FieldType::Int32,
+     "Iterations (1-5) of the camera shake properties of the executable: 1 to 5, 2 on 65 of 81.", Confidence::Fact},
+    {"50/21", "minFrequency", FieldType::Float32, "Min Frequency: 40 on 69 of 81, 10 to 160.", Confidence::Fact},
+    {"50/22", "maxFrequency", FieldType::Float32, "Max Frequency: 60 on 69 of 81, 20 to 240.", Confidence::Fact},
+    {"50/23", "minAmplitude", FieldType::Float32, "Min Amplitude: 0.15 on 62 of 81, 0.01 to 0.25.", Confidence::Fact},
+    {"50/24", "maxAmplitude", FieldType::Float32, "Max Amplitude: 0.3 on 62 of 81, 0.05 to 0.45.", Confidence::Fact},
+    {"50/25", "relaxation", FieldType::Float32, "Relaxation (0.1-10.0): 0.5 on 75 of 81.", Confidence::Fact},
+    {"50/27", "duration", FieldType::Float32, "Duration (sec): 0.5 to 5 seconds on 37 of 81 events.", Confidence::Fact},
 };
 
 constexpr FieldEntry kCutsceneFade[] = {

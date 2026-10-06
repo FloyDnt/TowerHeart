@@ -7,10 +7,15 @@
 namespace th::quest {
 namespace {
 
-/// Property names the executable gives the fields of a quest. The three keys
-/// are named by their own contents; Domain and CounterMax follow the order of
-/// that property table and match the values in the file. The ids left out
-/// carry a single byte in every record and no name is claimed for them.
+/// Property names the executable gives the fields of a quest, each held by
+/// the data as well: the three keys by their contents; Domain and Subdomain by
+/// the D<n>S<m> of the quest names and the sub maps of the domains in item 70
+/// of the system pack; CounterMax by the counts the quest texts name; the
+/// three script fields by being written in every record in the shape of an
+/// empty script, OnCompleted with byte code on 28; ShowCorruption by the 20
+/// quests whose script activates a corruption title and Redemption by the six
+/// whose script has a redeeming branch. Field 51, an i32 1 on eleven quests,
+/// stays unnamed: Priority and Type of quest are both left over for it.
 struct FieldName
 {
     u32 id;
@@ -18,8 +23,17 @@ struct FieldName
 };
 
 constexpr FieldName kFieldNames[]{
-    {43, "Description"},        {44, "DescriptionDone"}, {45, "Domain"},
-    {48, "Script OnCompleted"}, {50, "CounterMax"},      {52, "DescriptionDoneEvil"},
+    {43, "Description"},
+    {44, "DescriptionDone"},
+    {45, "Domain"},
+    {46, "Subdomain"},
+    {47, "Script OnEnabled"},
+    {48, "Script OnCompleted"},
+    {49, "Script OnCounterChanged"},
+    {50, "CounterMax"},
+    {52, "DescriptionDoneEvil"},
+    {54, "ShowCorruption"},
+    {55, "Redemption"},
 };
 
 std::string nameOf(u32 id)
