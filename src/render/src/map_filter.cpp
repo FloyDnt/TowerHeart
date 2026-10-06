@@ -1,3 +1,4 @@
+#include <th/render/map_calls.hpp>
 #include <th/render/map_filter.hpp>
 
 #include <glm/glm.hpp>
@@ -65,6 +66,7 @@ bool MapFilter::showsKind(MarkerKind kind) const
     switch (kind) {
     case MarkerKind::SpawnPoint: return spawnGroups;
     case MarkerKind::CutsceneCamera: return cameras;
+    case MarkerKind::PointLight: return lights;
     case MarkerKind::Family: break;
     }
     return true;
@@ -150,6 +152,16 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
     counts.entities = built.markers.stats.entities;
     counts.skipped = built.markers.stats.placeless;
     counts.links = shownLinks(built.links, filter);
+    counts.calls = shownCalls(built.calls, filter);
+
+    // the terrain is lit by the lights of the shown groups, and by none while
+    // the layer is off
+    scene.pointLights.clear();
+    for (const MapPointLight& light : built.lights) {
+        if (filter.lights && filter.showsGroup(light.group)) {
+            scene.pointLights.push_back(light.light);
+        }
+    }
 
     std::vector<glm::mat4> kept;
     std::vector<u32> keptIds;
@@ -208,12 +220,19 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
             if (family && marker.fromHelper && filter.editorHelpers) {
                 continue;
             }
+            // the camera the viewport stands in draws no marker: the eye is
+            // inside it
+            if (batch.kind == MarkerKind::CutsceneCamera && filter.hiddenCamera >= 0 &&
+                marker.layer == static_cast<u32>(filter.hiddenCamera)) {
+                continue;
+            }
             keep(batch.transforms[i], batch.pickBase, i);
         }
         switch (batch.kind) {
         case MarkerKind::Family: counts.markers += kept.size(); break;
         case MarkerKind::SpawnPoint: counts.spawnPoints += kept.size(); break;
         case MarkerKind::CutsceneCamera: counts.cameras += kept.size(); break;
+        case MarkerKind::PointLight: counts.lights += kept.size(); break;
         }
         if (batch.item < 0 || batch.item >= static_cast<int>(scene.items.size())) {
             continue;

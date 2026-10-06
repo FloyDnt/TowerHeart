@@ -25,6 +25,7 @@ const char* assetKindName(AssetKind kind)
     case AssetKind::Font: return "font";
     case AssetKind::Text: return "text";
     case AssetKind::Peripheral: return "peripheral";
+    case AssetKind::Layout: return "layout";
     case AssetKind::Unknown: return "unknown";
     }
     return "?";

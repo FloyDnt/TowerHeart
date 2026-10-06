@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -219,6 +221,25 @@ u64 LuaFunction::depth() const
         deepest = std::max(deepest, child.depth() + 1);
     }
     return deepest;
+}
+
+std::string sourceNumberText(f64 value)
+{
+    char buffer[64];
+    if (std::floor(value) == value && std::fabs(value) < 1e15) {
+        std::snprintf(buffer, sizeof(buffer), "%.0f", value);
+        return buffer;
+    }
+    const bool isFloat = static_cast<f64>(static_cast<f32>(value)) == value;
+    for (int digits = 1; digits <= 17; ++digits) {
+        std::snprintf(buffer, sizeof(buffer), "%.*g", digits, value);
+        const f64 back = std::strtod(buffer, nullptr);
+        if (isFloat ? static_cast<f64>(static_cast<f32>(back)) == value : back == value) {
+            return buffer;
+        }
+    }
+    std::snprintf(buffer, sizeof(buffer), "%.17g", value);
+    return buffer;
 }
 
 std::vector<Span> findChunks(ByteSpan data)

@@ -30,10 +30,11 @@ constexpr glm::vec3 kFamilyColors[kFamilyCount] = {
 /// A family byte no map of the game carries; loud enough to be reported.
 constexpr glm::vec3 kUnknownColor{0.85f, 0.05f, 0.55f};
 
-/// The two layers take hues the families leave free: a spawn point is teal,
-/// a cutscene camera pale yellow.
+/// The layers take hues the families leave free: a spawn point is teal, a
+/// cutscene camera pale yellow, a point light warm white.
 constexpr glm::vec3 kSpawnColor{0.04f, 0.68f, 0.66f};
 constexpr glm::vec3 kCameraColor{0.95f, 0.88f, 0.20f};
+constexpr glm::vec3 kLightColor{1.0f, 0.93f, 0.72f};
 
 constexpr const char* kFamilyLabels[kFamilyCount] = {
     "Objects", "Structures", "Props", "Items", "Spawners", "Lights and zones", "Logic",
@@ -96,6 +97,11 @@ glm::vec4 spawnPointColor()
 glm::vec4 cameraColor()
 {
     return glm::vec4(kCameraColor, 1.0f);
+}
+
+glm::vec4 pointLightColor()
+{
+    return glm::vec4(kLightColor, 1.0f);
 }
 
 geometry::Mesh markerMesh(f32 radius)
@@ -325,6 +331,35 @@ MapMarkers buildMapMarkers(const map::Map& map, const MapObjects& objects)
     if (!cameras.markers.empty()) {
         built.batches.push_back(std::move(cameras));
     }
+
+    // a light is an entity, usually one that draws the stand-in model of the
+    // editor; its marker floats where the light shines from, offset and all
+    MapMarkerBatch lights;
+    lights.kind = MarkerKind::PointLight;
+    lights.color = pointLightColor();
+    lights.localMin = diamondMin;
+    lights.localMax = diamondMax;
+    for (size_t g = 0; g < map.groups.size(); ++g) {
+        const map::EntityGroup& group = map.groups[g];
+        for (size_t e = 0; e < group.entities.size(); ++e) {
+            const map::Entity& entity = group.entities[e];
+            if (!entity.hasLight || !entity.hasTransform) {
+                continue;
+            }
+            MapMarker marker;
+            marker.entityId = entity.id;
+            marker.templateId = entity.templateId;
+            marker.group = static_cast<u32>(g);
+            marker.entity = static_cast<u32>(e);
+            const Vec3 at = entity.lightPosition();
+            lights.transforms.push_back(glm::translate(glm::mat4(1.0f), glm::vec3(at.x, at.y, at.z)));
+            lights.markers.push_back(marker);
+        }
+    }
+    built.stats.lights = lights.markers.size();
+    if (!lights.markers.empty()) {
+        built.batches.push_back(std::move(lights));
+    }
     return built;
 }
 
@@ -373,6 +408,35 @@ Status uploadMapMarkers(MapMarkers& built, Scene& scene)
         scene.items.push_back(std::move(item));
     }
     return Status::success();
+}
+
+LineBatch cutsceneCameraLines(const map::Map& map, const std::vector<u32>& cameraIds, const glm::vec4& color)
+{
+    LineBatch batch;
+    batch.depthTest = false;
+    for (const u32 id : cameraIds) {
+        for (const map::MapCamera& camera : map.cameras) {
+            if (camera.id != id || !camera.hasTransform) {
+                continue;
+            }
+            const glm::vec3 position(camera.position.x, camera.position.y, camera.position.z);
+            // a frame a little wider than the marker, so the marker stays
+            // readable inside it
+            const float half = kMarkerRadius * 1.5f;
+            const LineBatch box = makeBox(position - glm::vec3(half), position + glm::vec3(half), color);
+            batch.points.insert(batch.points.end(), box.points.begin(), box.points.end());
+            batch.colors.insert(batch.colors.end(), box.colors.begin(), box.colors.end());
+            const glm::vec3 forward(camera.forward.x, camera.forward.y, camera.forward.z);
+            if (glm::length(forward) > 1e-4f) {
+                batch.points.push_back(position);
+                batch.points.push_back(position + glm::normalize(forward) * (kMarkerRadius * kCameraNeedle));
+                batch.colors.push_back(color);
+                batch.colors.push_back(color);
+            }
+            break;
+        }
+    }
+    return batch;
 }
 
 } // namespace th::render

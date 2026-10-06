@@ -29,6 +29,7 @@ class ConsolePanel;
 class JobsPanel;
 class MapPanel;
 class TimelinePanel;
+class CutscenePanel;
 class TextureDocument;
 class SoundDocument;
 class VideoDocument;
@@ -83,7 +84,11 @@ public:
     /// Brings one of the documents of the text of the game to the centre and
     /// starts its read: "localization" or "quests", as the --document switch
     /// spells them and as the View menu opens them. Text behind a colon
-    /// ("quests:tower") goes into the search box of that document. An unknown
+    /// ("quests:tower") goes into the search box of that document.
+    /// "cutscene:<map>|<body>|<event>" picks a scene of the open map in the
+    /// Cutscenes panel instead, the map part standing for the file --open
+    /// named (empty, or its name, or the stem of its file) and the event part
+    /// being optional; it is held back until that map is open. An unknown
     /// name is reported and nothing changes.
     void showDocument(const QString& name);
 
@@ -176,6 +181,12 @@ private:
     void applyPendingScript();
     /// The same for m_pendingXml, once the block it names is open.
     void applyPendingXml();
+    /// The same for m_pendingCutscene, once a map is open.
+    void applyPendingCutscene();
+    /// Follows a pick of the Cutscenes panel: frames the cameras of the body,
+    /// stands the viewport in the camera of a camera event and selects the
+    /// entity an event names as its actor.
+    void showCutsceneSelection();
     /// Selects the entity of the open map that name stands for.
     void selectMapEntityNamed(const QString& name);
     /// Writes the status line of the open map with the counts the filter left.
@@ -201,6 +212,7 @@ private:
     JobsPanel* m_jobs = nullptr;
     MapPanel* m_map = nullptr;
     TimelinePanel* m_timeline = nullptr;
+    CutscenePanel* m_cutscenes = nullptr;
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_stats = nullptr;
@@ -229,6 +241,8 @@ private:
     QString m_pendingScript;
     /// Settings of --xml, waiting for the block it names to open.
     QString m_pendingXml;
+    /// Body and event of --document "cutscene:...", waiting for a map to open.
+    QString m_pendingCutscene;
     /// Head of the status line of the open map, up to the entity counts.
     QString m_mapStatusHead;
     QByteArray m_defaultState;

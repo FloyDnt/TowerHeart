@@ -2,6 +2,7 @@
 
 #include <th/container/pack.hpp>
 #include <th/core/file.hpp>
+#include <th/core/strings.hpp>
 #include <th/lab/schema.hpp>
 #include <th/project/catalog.hpp>
 
@@ -51,6 +52,19 @@ public:
             if (walk::hasPath(file, list, schema.fields[i].path)) {
                 ++counter.present[i];
             }
+        }
+        for (const std::string& path : str::split(std::string(schema.childPaths), ' ')) {
+            if (path.empty()) {
+                continue;
+            }
+            walk::forEach(file, list, path, true, [&](const walk::Target& target) {
+                const ClassSchema* nested = target.hasFlag ? classSchema(target.flag, schema.scope) : nullptr;
+                if (nested != nullptr && nested != &schema) {
+                    visit(*nested, file, target.list, depth + 1);
+                } else if (nested == &schema) {
+                    visit(schema, file, target.list, depth + 1);
+                }
+            });
         }
         const auto children = m_children.find(schema.name);
         if (children == m_children.end()) {

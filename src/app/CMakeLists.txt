@@ -86,8 +86,6 @@ th_add_executable(th_app
         src/localization_document.cpp
         src/quest_document.hpp
         src/quest_document.cpp
-        src/script_mentions.hpp
-        src/script_mentions.cpp
         src/lua_highlighter.hpp
         src/lua_highlighter.cpp
         src/script_document.hpp
@@ -122,12 +120,14 @@ th_add_executable(th_app
         panels/jobs_panel.cpp
         panels/map_panel.hpp
         panels/map_panel.cpp
+        panels/cutscene_panel.hpp
+        panels/cutscene_panel.cpp
         panels/timeline_panel.hpp
         panels/timeline_panel.cpp
         panels/dialogue_browser.hpp
         panels/dialogue_browser.cpp
         resources/app.qrc
-    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text th::effect Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 if(Qt6Multimedia_FOUND)

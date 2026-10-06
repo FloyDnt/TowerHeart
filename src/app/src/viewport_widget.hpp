@@ -78,7 +78,8 @@ public:
     /// Switches families, editor stand-ins and object groups of the open map
     /// on and off; the batches are filled again with what is left and
     /// mapCountsChanged() reports what that is. Remembered while no map is
-    /// open, so a switch survives the next document.
+    /// open, so a switch survives the next document. The camera the viewport
+    /// stands in is not part of what the panel decides and is carried over.
     void setMapFilter(const render::MapFilter& filter);
     [[nodiscard]] const render::MapFilter& mapFilter() const { return m_mapFilter; }
 
@@ -127,6 +128,19 @@ public:
     /// Points the camera at one of the axis presets, framing the same box
     /// frameScene() would.
     void applyCameraPreset(render::Camera::Preset preset);
+
+    /// Stands the camera where the camera of item 102 with that id stands,
+    /// looking the way it looks: Fly mode, the position of the record and its
+    /// forward vector. The up vector of the record is not applied - this
+    /// camera has no roll, and every camera of the game stands near enough
+    /// upright for that to show the same shot. The marker of that camera is
+    /// left out while the viewport stands in it, because the eye is inside it.
+    void standInCamera(u32 cameraId, const Vec3& position, const Vec3& forward);
+
+    /// Frames the cameras of the picked cutscene body among the markers; an
+    /// empty list takes the frames down again and brings back the marker of
+    /// whichever camera the viewport was standing in.
+    void showCutsceneCameras(const std::vector<u32>& cameraIds);
 
     /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
     /// F5 shortcut); a no-op, with no signal, when the camera is there already.
@@ -218,6 +232,13 @@ private:
     /// The lines of the links layer of a map, built again whenever the filter
     /// moves: a hidden group takes its links down with it.
     void refreshLinks();
+    /// The arrows of the script calls layer, rebuilt with the links.
+    void refreshCalls();
+    /// The frames around the cameras of the picked cutscene body.
+    void refreshCutsceneCameras();
+    /// Leaves the marker of that camera out of the map filter (zero: none),
+    /// and fills the marker batches again when it changes.
+    void hideCameraMarker(u32 cameraId);
     /// The pose the overlay draws and the bone names are read off.
     [[nodiscard]] const std::vector<Mat4>& overlayWorlds() const;
     /// Names the joint under the cursor, or takes the tip down.
@@ -269,6 +290,15 @@ private:
     /// Place of the links layer of a map in Scene::lines, -1 while there is
     /// none; a filter change rewrites that one entry.
     int m_linksLine = -1;
+    /// The same for the arrows of the script calls layer.
+    int m_callsLine = -1;
+    /// Place of the frames around the cameras of a picked cutscene body, -1
+    /// while there is none; another pick rewrites that one entry.
+    int m_cutsceneLine = -1;
+    /// Cameras of item 102 those frames stand around.
+    std::vector<u32> m_cutsceneCameras;
+    /// The camera of item 102 the viewport is standing in, 0 for none.
+    u32 m_standingCamera = 0;
     /// Bone the tool tip is showing, -1 when none is.
     int m_hoverBone = -1;
 };

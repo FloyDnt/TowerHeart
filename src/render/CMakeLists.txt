@@ -28,6 +28,7 @@ th_add_library(th_render
     HEADERS
         include/th/render/camera.hpp
         include/th/render/gpu_resources.hpp
+        include/th/render/map_calls.hpp
         include/th/render/map_filter.hpp
         include/th/render/map_links.hpp
         include/th/render/map_markers.hpp
@@ -36,12 +37,14 @@ th_add_library(th_render
         include/th/render/model_scene.hpp
         include/th/render/offscreen.hpp
         include/th/render/playback.hpp
+        include/th/render/point_lights.hpp
         include/th/render/scene.hpp
         include/th/render/renderer.hpp
         include/th/render/thumbnail.hpp
     SOURCES
         src/camera.cpp
         src/gpu_resources.cpp
+        src/map_calls.cpp
         src/map_filter.cpp
         src/map_links.cpp
         src/map_markers.cpp
@@ -50,6 +53,7 @@ th_add_library(th_render
         src/model_scene.cpp
         src/offscreen.cpp
         src/playback.cpp
+        src/point_lights.cpp
         src/scene.cpp
         src/renderer.cpp
         src/thumbnail.cpp

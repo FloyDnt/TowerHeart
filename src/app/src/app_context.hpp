@@ -3,14 +3,16 @@
 #include "app_settings.hpp"
 #include "job_registry.hpp"
 #include "material_view.hpp"
-#include "script_mentions.hpp"
 #include "xml_block.hpp"
 
 #include <th/audio/audio.hpp>
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
+#include <th/export/cutscene_view.hpp>
 #include <th/export/export_job.hpp>
 #include <th/image/image.hpp>
+#include <th/map/script_calls.hpp>
+#include <th/map/script_index.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
@@ -158,12 +160,41 @@ public:
 
     /// Which entities of the open map its own scripts name, both ways. Null
     /// until a map is open; rebuilt with every map.
-    [[nodiscard]] const std::shared_ptr<const MapScriptIndex>& mapScripts() const { return m_mapScripts; }
+    [[nodiscard]] const std::shared_ptr<const map::MapScriptIndex>& mapScripts() const { return m_mapScripts; }
 
     /// Selects the entity of the open map carrying that record id, the way a
     /// click in the viewport selects the one it hit. An id the map does not
     /// carry, or one no copy on screen stands for, selects nothing.
     void selectMapEntityById(u32 entityId);
+
+    /// What the Cutscenes panel has picked of the open map: a body of item
+    /// 120, one of its tracks, and one event on that track. -1 stands for
+    /// "none", so a body alone is a body with track and event at -1.
+    struct CutsceneSelection
+    {
+        int body = -1;
+        int track = -1;
+        int event = -1;
+
+        [[nodiscard]] bool operator==(const CutsceneSelection& other) const = default;
+    };
+
+    /// Picks a body, a track or an event of the open map; out of range parts
+    /// are taken down to -1. The inspector shows what the event points at and
+    /// the viewport frames the cameras of the body.
+    void selectCutscene(const CutsceneSelection& selection);
+    [[nodiscard]] const CutsceneSelection& cutsceneSelection() const { return m_cutscene; }
+    /// The picked body, track and event of the open map, or null for each
+    /// part the selection leaves out.
+    [[nodiscard]] const map::CutsceneBody* cutsceneBody() const;
+    [[nodiscard]] const map::CutsceneTrack* cutsceneTrack() const;
+    [[nodiscard]] const map::CutsceneEvent* cutsceneEvent() const;
+    /// The ids of the cameras the picked body cuts to, in the order its
+    /// events name them, each id once; empty when no body is picked.
+    [[nodiscard]] std::vector<u32> cutsceneBodyCameras() const;
+    /// The map, the string tables (when they are read) and the installation a
+    /// timeline is resolved against, for whoever shows one.
+    [[nodiscard]] exporter::CutsceneContext cutsceneContext() const;
 
     /// Chunk half of the key of a script: "<file>|script:<selector>". A Lua
     /// chunk is no record of the catalog - a map keeps its scripts in records
@@ -458,6 +489,10 @@ signals:
     /// The entity selected on the map changed; zero means none is.
     void mapEntitySelected(unsigned pickId);
 
+    /// The Cutscenes panel picked another body, track or event of the open
+    /// map; the inspector and the viewport follow it.
+    void cutsceneSelected();
+
     /// The script document holds a new chunk.
     void scriptOpened(const QString& name);
     void scriptClosed();
@@ -511,7 +546,7 @@ private:
     {
         std::shared_ptr<const map::Map> map;
         std::shared_ptr<render::MapScene> scene;
-        std::shared_ptr<const MapScriptIndex> scripts;
+        std::shared_ptr<const map::MapScriptIndex> scripts;
         AssetRef ref;
     };
 
@@ -666,7 +701,9 @@ private:
     std::optional<AssetRef> m_pendingScriptRef;
     /// Pick id of the selected entity of the open map, 0 for none.
     u32 m_mapPick = 0;
-    std::shared_ptr<const MapScriptIndex> m_mapScripts;
+    /// What the Cutscenes panel has picked of the open map.
+    CutsceneSelection m_cutscene;
+    std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
     std::shared_ptr<const OpenScript> m_script;
     std::shared_ptr<ScriptSlot> m_scriptSlot;
     u64 m_scriptJob = 0;

@@ -10,15 +10,21 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/effect/effect.hpp>
+#include <th/export/action_exporter.hpp>
+#include <th/export/cutscene_view.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/export_preset.hpp>
+#include <th/export/layout_exporter.hpp>
 #include <th/export/map_report.hpp>
 #include <th/export/text_exporter.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
+#include <th/interface/layout.hpp>
 #include <th/lab/report.hpp>
 #include <th/map/map.hpp>
+#include <th/map/script_calls.hpp>
+#include <th/map/script_index.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
@@ -78,11 +84,45 @@ json::Value vec4(f32 x, f32 y, f32 z, f32 w)
     return json::Value(json::Value::Array{x, y, z, w});
 }
 
+const char* lightEffectName(map::LightEffect effect)
+{
+    switch (effect) {
+    case map::LightEffect::Flicker: return "flicker";
+    case map::LightEffect::Fade: return "fade";
+    case map::LightEffect::None: break;
+    }
+    return "none";
+}
+
+/// The light block of an entity: colour bytes as stored, radius, falloff,
+/// offset and the effect.
+json::Value pointLightJson(const map::PointLight& light)
+{
+    json::Value out = json::Value::object();
+    out.set("color",
+            json::Value(json::Value::Array{light.color & 0xFF, (light.color >> 8) & 0xFF, (light.color >> 16) & 0xFF}));
+    out.set("radius", static_cast<double>(light.radius));
+    out.set("falloff", light.quadratic ? "quadratic" : "linear");
+    out.set("offset", vec3(light.offset));
+    out.set("effect", lightEffectName(light.effect));
+    out.set("effectSpeed", static_cast<double>(light.effectSpeed));
+    out.set("effectValue", static_cast<double>(light.effectValue));
+    return out;
+}
+
+std::string pointLightText(const map::PointLight& light)
+{
+    return str::format("light rgb({}, {}, {}) radius {} {} +{} {}", light.color & 0xFF, (light.color >> 8) & 0xFF,
+                       (light.color >> 16) & 0xFF, light.radius, light.quadratic ? "quadratic" : "linear",
+                       light.offset.y, lightEffectName(light.effect));
+}
+
 // Boolean flags: no value on the command line, recorded as "true" like the old parser did.
 constexpr const char* kBoolOptions[] = {
     "verbose",   "quiet",           "json",    "help",           "list",        "flip",         "entities",
     "unknown",   "expansion",       "source",  "embed-textures", "dry-run",     "no-overwrite", "script-listing",
-    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown",     "disasm"};
+    "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown",     "disasm",
+    "slots",     "priorities",      "calls"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",          "offset",     "end",          "depth",        "children",
@@ -221,6 +261,7 @@ Args parseArgs(int argc, char** argv)
         "end", "dump: end offset", cxxopts::value<std::string>())("depth", "dump: max tree depth",
                                                                   cxxopts::value<std::string>())(
         "children", "dump: max children per node", cxxopts::value<std::string>())("entities", "map: list entities")(
+        "calls", "map: the calls of the scripts of item 25 and the arrows of the spatial ones")(
         "unknown", "catalog: list unknown record classes")("expansion", "catalog: filter by expansion")(
         "kind", "catalog: filter by asset kind", cxxopts::value<std::string>())("search", "catalog: filter by text",
                                                                                 cxxopts::value<std::string>())(
@@ -235,8 +276,10 @@ Args parseArgs(int argc, char** argv)
         "key", "text: the row named by TAG@SCENE ID@TEXT ID",
         cxxopts::value<std::string>())("lang", "text/quests: language column to read", cxxopts::value<std::string>())(
         "source", "script: print the source decompiled from the byte code instead of the listing")(
-        "disasm", "shader: print the byte code instruction by instruction")("out", "export: output folder",
-                                                                            cxxopts::value<std::string>())(
+        "disasm", "shader: print the byte code instruction by instruction")(
+        "slots", "action: the slots of item 78 of the system pack")(
+        "priorities", "action: the target priority sets of item 71 of the system pack")("out", "export: output folder",
+                                                                                        cxxopts::value<std::string>())(
         "preset", "export: named preset applied before the flags below, Blender | Unity | Godot | Archive | Custom",
         cxxopts::value<std::string>())("layout", "export: mirror the installation or flatten it, mirror | flat",
                                        cxxopts::value<std::string>())(
@@ -320,7 +363,12 @@ int runHelp(const Args&)
     line("  thcli dump <file> [--offset N] [--end N]     structure tree of any list based file");
     line("                     [--depth N] [--children N]");
     line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
+    line("               [--calls]                       the calls of its scripts and the arrows they draw");
     line("           [--root <gameRoot>] [--csv <out>]    --root resolves template names, --csv writes entities");
+    line("  thcli cutscene <file.omp> [<body>]           cutscene bodies of a map, or the timeline of one:");
+    line("               [--root <gameRoot>] [--lang L]    every event with its camera, its line as text, the");
+    line("               [--source] [--json]               record it plays and the Lua it runs; --source prints");
+    line("                                                 a script event whole, --root is found above the map");
     line("  thcli catalog <game root> [--unknown]        asset catalog of the whole installation");
     line("                            [--kind name] [--search text] [--cache dir] [--json]");
     line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
@@ -375,6 +423,20 @@ int runHelp(const Args&)
     line("                                                spawn other types or play a sound, and the cells of the");
     line("                                                particle map the sprites are cut from; --root reaches");
     line("                                                the map table of the system pack from another pack");
+    line("  thcli action <pack|game root>                the sound actions of the namespaces of a pack (a game");
+    line("               [<name|chunk>] [--json]         root names System.psp): one line each, or for one name");
+    line("               [--root <game root>]            its events with the sound record each one plays, the");
+    line("               [--slots] [--priorities]        pack that holds it when the installation is found above");
+    line("                                                the pack or by --root, and the fields the schema names;");
+    line("                                                --slots lists item 78 of the system pack, the engine");
+    line("                                                events bound to an action, --priorities item 71, the");
+    line("                                                target priority sets of the minion colours");
+    line("  thcli layout <pack|game root> [<window>]     the window layouts of an interface pack (a game root");
+    line("               [--root <game root>] [--json]    names Interface.prp): one line per window, or for one");
+    line("                                                window its tree of controls with their place in the");
+    line("                                                1920 x 1080 design space, their pictures, fonts and");
+    line("                                                text; a key of the string tables is read when the");
+    line("                                                installation is found above the pack or by --root");
     line("");
     line("  format research bench - a record is addressed by <file>|<chunk> under a game root:");
     line("  thcli lab tree <root> <file>|<chunk>         structure tree of one record");
@@ -631,7 +693,8 @@ int runDump(const Args& args)
 int runMap(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli map <file.omp> [--entities] [--json] [--root <gameRoot>] [--csv <out.csv>]");
+        return fail(
+            "usage: thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>] [--csv <out.csv>]");
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<map::Map> loaded = map::loadMap(path);
@@ -639,6 +702,12 @@ int runMap(const Args& args)
         return fail(loaded.error().message);
     }
     const map::Map& m = *loaded;
+    // --calls reads the byte code of the scripts of item 25 for the calls
+    // they make and the arrows the spatial ones draw
+    std::optional<map::MapScriptCalls> calls;
+    if (args.has("calls")) {
+        calls = map::buildScriptCalls(m, map::MapScriptIndex::build(m));
+    }
     std::map<u8, size_t> families;
     for (const map::EntityGroup& g : m.groups) {
         for (const map::Entity& e : g.entities) {
@@ -770,6 +839,9 @@ int runMap(const Args& args)
                     entity.set("target", e.targetId);
                     entity.set("link", e.linkId);
                     entity.set("script", e.scriptName);
+                    if (e.hasLight) {
+                        entity.set("light", pointLightJson(e.light));
+                    }
                     if (templates) {
                         exporter::addResolvedEntityFields(entity, e, m, *templates);
                     }
@@ -797,6 +869,7 @@ int runMap(const Args& args)
             counts.set("groups", c.groups);
             counts.set("spawnGroups", c.spawnGroups);
             counts.set("cameras", c.cameras);
+            counts.set("lights", c.lights);
         }
         json::Value terrain = json::Value::object();
         terrain.set("width", m.terrain.width);
@@ -833,6 +906,9 @@ int runMap(const Args& args)
         out.set("warnings", std::move(warnings));
         if (templates) {
             out.set("counts", std::move(counts));
+        }
+        if (calls) {
+            out.set("calls", exporter::scriptCallsJson(m, *calls));
         }
         printJson(out);
         return 0;
@@ -871,9 +947,81 @@ int runMap(const Args& args)
         line("  {}  ({})", g.name, g.entities.size());
         for (const map::Entity& e : g.entities) {
             if (args.has("entities")) {
-                line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}", e.id, e.templateId, e.flag[0], e.flag[1],
-                     e.displayName, e.position.x, e.position.y, e.position.z, e.scriptName);
+                line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}{}", e.id, e.templateId,
+                     static_cast<unsigned>(e.flag[0]), static_cast<unsigned>(e.flag[1]), e.displayName, e.position.x,
+                     e.position.y, e.position.z, e.scriptName,
+                     e.hasLight ? " " + pointLightText(e.light) : std::string());
             }
+        }
+    }
+    {
+        // the point lights of the map, every group: the block every entity
+        // of class (4,33,70,0) carries
+        size_t lights = 0;
+        f32 radiusMin = 0.0f;
+        f32 radiusMax = 0.0f;
+        for (const map::EntityGroup& g : m.groups) {
+            for (const map::Entity& e : g.entities) {
+                if (!e.hasLight) {
+                    continue;
+                }
+                radiusMin = lights == 0 ? e.light.radius : std::min(radiusMin, e.light.radius);
+                radiusMax = lights == 0 ? e.light.radius : std::max(radiusMax, e.light.radius);
+                ++lights;
+            }
+        }
+        if (lights == 0) {
+            line("lights     : none");
+        } else {
+            line("lights     : {} point lights, radius {}..{}", lights, radiusMin, radiusMax);
+        }
+    }
+    if (calls) {
+        const std::vector<map::CallCensusRow> census = map::callCensus(*calls);
+        line("calls      : {} call sites in {} scripts, {} functions, {} through a field or a local; {} arrows "
+             "({} teleport, {} move, {} spawn, {} waypoint); ends without position {}, dynamic {}, dead names {}, "
+             "calls hanging on nothing placed {}, self arrows {}",
+             calls->calls.size(), calls->scriptsWithCalls, census.size() - (calls->notGlobal != 0 ? 1 : 0),
+             calls->notGlobal, calls->arrows.size(), calls->arrowsOf(map::CallFamily::Teleport),
+             calls->arrowsOf(map::CallFamily::Move), calls->arrowsOf(map::CallFamily::Spawn),
+             calls->arrowsOf(map::CallFamily::Waypoint), calls->placelessEnds, calls->dynamicEnds, calls->deadNames,
+             calls->unanchored, calls->selfArrows);
+        line("hooks      : {} script hooks on {} entities; {} of {} scripts hang on a placed entity",
+             calls->entityHooks, calls->hookedEntities, calls->anchoredScripts, m.scripts.size());
+        for (const map::CallCensusRow& row : census) {
+            std::string arity;
+            for (const auto& [count, n] : row.arity) {
+                arity += str::format("{}{}:{}", arity.empty() ? "" : " ", count, n);
+            }
+            if (row.openEnded != 0) {
+                arity += str::format(" open {}", row.openEnded);
+            }
+            std::string positions;
+            for (size_t i = 0; i < row.positions.size(); ++i) {
+                positions += str::format("{}{}: ", i == 0 ? "" : " | ", i + 1);
+                bool first = true;
+                for (const auto& [kind, n] : row.positions[i]) {
+                    positions += str::format("{}{} {}", first ? "" : ", ", map::callEndKindName(kind), n);
+                    first = false;
+                }
+            }
+            line("  {} {}  args {}  {}", pad(row.function.empty() ? "<not a global>" : row.function, 28),
+                 pad(std::to_string(row.calls), 5), arity, positions);
+        }
+        // the entity an arrow end names, the way the scripts know it
+        const auto entityLabel = [&m](u32 id) {
+            const map::Entity* e = exporter::findMapEntity(m, id);
+            const std::string name = e == nullptr             ? std::string()
+                                     : !e->scriptName.empty() ? e->scriptName
+                                                              : e->displayName;
+            return name.empty() ? std::to_string(id) : str::format("{} ({})", name, id);
+        };
+        line("arrows     : {}", calls->arrows.size());
+        for (const map::ScriptArrow& arrow : calls->arrows) {
+            const map::ScriptCall& call = calls->calls[arrow.call];
+            line("  {} {}: {}  {}{} -> {}", pad(std::string(map::callFamilyName(arrow.family)), 8),
+                 m.scripts[call.script].name, script::callText(call.site), entityLabel(arrow.fromId),
+                 arrow.fromAnchor ? " (hangs here)" : "", entityLabel(arrow.toId));
         }
     }
     line("families   :");
@@ -2178,6 +2326,331 @@ int runQuests(const Args& args)
 
 namespace {
 
+/// The installation a map file sits in: the first folder above it that holds
+/// Resources/ and Maps/. Empty when there is none, and the lines of the
+/// timeline then stay keys.
+std::filesystem::path installationOf(const std::filesystem::path& mapFile)
+{
+    for (std::filesystem::path dir = mapFile.parent_path(); !dir.empty(); dir = dir.parent_path()) {
+        if (ContentRoot(dir).valid()) {
+            return dir;
+        }
+        if (!dir.has_relative_path()) {
+            break;
+        }
+    }
+    return {};
+}
+
+/// Seconds right aligned in a column of its own.
+std::string timeColumn(const map::CutsceneEvent& event, size_t width)
+{
+    std::string text = exporter::cutsceneEventTime(event);
+    if (text.size() < width) {
+        text.insert(text.begin(), static_cast<std::string::difference_type>(width - text.size()), ' ');
+    }
+    return text;
+}
+
+/// "slot 30 CS_Skip (id 501)", or the id alone when the map carries no such
+/// script.
+std::string hookText(const map::Map& m, const map::ScriptHook& hook)
+{
+    const map::ScriptEntry* script = m.scriptById(hook.scriptId);
+    return "slot " + std::to_string(hook.slot) + " " +
+           (script ? script->name + " (id " + std::to_string(hook.scriptId) + ")"
+                   : std::to_string(hook.scriptId) + " - no script of the map carries that id");
+}
+
+json::Value cutsceneEventJson(const exporter::CutsceneEventView& view)
+{
+    const map::CutsceneEvent& event = *view.event;
+    json::Value item = json::Value::object();
+    item.set("class", static_cast<unsigned>(event.recordClass));
+    item.set("kind", view.kind);
+    if (event.hasTime) {
+        item.set("time", static_cast<double>(event.time));
+    }
+    item.set("label", event.name);
+    item.set("detail", view.detail);
+    if (view.camera) {
+        json::Value camera = json::Value::object();
+        camera.set("id", view.camera->id);
+        camera.set("name", view.camera->name);
+        camera.set("position", vec3(view.camera->position));
+        camera.set("forward", vec3(view.camera->forward));
+        camera.set("up", vec3(view.camera->up));
+        item.set("camera", std::move(camera));
+    } else if (event.cameraId != 0) {
+        item.set("cameraId", event.cameraId);
+    }
+    if (!view.actor.empty()) {
+        item.set("actor", view.actor);
+    }
+    if (!view.textKey.empty()) {
+        item.set("textKey", view.textKey);
+    }
+    if (!view.text.empty()) {
+        item.set("text", view.text);
+    }
+    if (!view.voice.empty()) {
+        item.set("voice", view.voice);
+    }
+    if (!event.subject.empty()) {
+        item.set("subject", event.subject);
+    }
+    if (!event.chunk.empty()) {
+        item.set("chunk", event.chunk);
+    }
+    if (event.duration != 0.0f) {
+        item.set("duration", static_cast<double>(event.duration));
+    }
+    if (event.count != 0) {
+        item.set("count", event.count);
+    }
+    if (event.recordClass == map::cutsceneEvent::kScript) {
+        item.set("source", event.script.source);
+        item.set("bytecodeBytes", event.script.bytecode.size());
+    }
+    if (!view.unresolved.empty()) {
+        item.set("unresolved", view.unresolved);
+    }
+    return item;
+}
+
+/// The tables of the installation, read once and only when a timeline needs
+/// them: a body without a line or a face has nothing to look up.
+bool bodyNeedsText(const map::CutsceneBody& body)
+{
+    for (const map::CutsceneTrack& track : body.tracks) {
+        for (const map::CutsceneEvent& event : track.events) {
+            if (event.recordClass == map::cutsceneEvent::kDialogue || event.recordClass == map::cutsceneEvent::kFace) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+int runCutscene(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli cutscene <file.omp> [<body>] [--root <game root>] [--lang <language>]"
+                    " [--source] [--json]");
+    }
+    bool badLanguage = false;
+    const std::optional<text::Language> wanted = languageOption(args, badLanguage);
+    if (badLanguage) {
+        return fail("unknown language: " + args.get("lang") + " (ENGLISH, FRENCH, GERMAN, SPANISH, ITALIAN)");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    Result<map::Map> loaded = map::loadMap(path);
+    if (!loaded) {
+        return fail(loaded.error().message);
+    }
+    const map::Map& m = *loaded;
+    const bool asJson = args.has("json");
+
+    exporter::CutsceneContext context;
+    context.map = &m;
+    context.gameRoot = args.has("root") ? file::fromUtf8(args.get("root")) : installationOf(path);
+    if (args.has("root") && !ContentRoot(context.gameRoot).valid()) {
+        return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));
+    }
+
+    const std::string wantedBody = args.positional.size() > 1 ? args.positional[1] : std::string();
+    if (wantedBody.empty()) {
+        // the table of bodies: what the map holds, before picking one apart
+        json::Value bodies = json::Value::array();
+        size_t tracks = 0;
+        size_t events = 0;
+        if (!asJson) {
+            line("map        : {}  ({})", m.displayName.empty() ? file::toUtf8(path.stem()) : m.displayName, m.mapId);
+            line("  {} {} {} {} {} {}", pad("name", 24), pad("tracks", 7), pad("events", 7), pad("length", 10),
+                 pad("hooks", 6), "centre");
+        }
+        for (const map::CutsceneBody& body : m.cutsceneBodies) {
+            const exporter::CutsceneBodyView view = exporter::viewCutsceneBody(context, body);
+            tracks += view.tracks;
+            events += view.events;
+            if (asJson) {
+                json::Value item = json::Value::object();
+                item.set("id", body.id);
+                item.set("name", body.name);
+                item.set("tracks", view.tracks);
+                item.set("events", view.events);
+                item.set("length", static_cast<double>(view.length));
+                item.set("hooks", view.hooks);
+                item.set("centre", view.centre);
+                if (view.camera) {
+                    item.set("camera", view.camera->name);
+                }
+                if (!view.unresolved.empty()) {
+                    item.set("unresolved", view.unresolved);
+                }
+                bodies.push(std::move(item));
+                continue;
+            }
+            line("  {} {} {} {} {} {}", pad(body.name, 24), pad(std::to_string(view.tracks), 7),
+                 pad(std::to_string(view.events), 7),
+                 pad(str::format("{} s", exporter::cutsceneSeconds(view.length)), 10),
+                 pad(std::to_string(view.hooks), 6), view.centre.empty() ? "-" : view.centre);
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("displayName", m.displayName);
+            out.set("mapId", m.mapId);
+            out.set("cameras", m.cameras.size());
+            out.set("bodies", std::move(bodies));
+            printJson(out);
+            return 0;
+        }
+        line("cutscenes  : {} bodies, {} tracks, {} events; {} cameras of item 102", m.cutsceneBodies.size(), tracks,
+             events, m.cameras.size());
+        return 0;
+    }
+
+    const map::CutsceneBody* body = exporter::findCutsceneBody(m, wantedBody);
+    if (!body) {
+        return fail("no cutscene body of this map is named " + wantedBody);
+    }
+
+    // the string tables are three gigabytes of packs away, so they are read
+    // only for a body that names a line or a face
+    std::unique_ptr<text::LocalizationIndex> strings;
+    std::string textNote;
+    if (bodyNeedsText(*body)) {
+        if (context.gameRoot.empty()) {
+            textNote = "no installation found above the map, the keys stay as they are (--root <game root>)";
+        } else {
+            Result<text::LocalizationIndex> index = text::LocalizationIndex::build(context.gameRoot, wanted);
+            if (!index) {
+                textNote = index.error().message;
+            } else {
+                strings = std::make_unique<text::LocalizationIndex>(std::move(*index));
+                context.strings = strings.get();
+                context.language = strings->language();
+            }
+        }
+    }
+
+    const exporter::CutsceneBodyView head = exporter::viewCutsceneBody(context, *body);
+    if (asJson) {
+        json::Value tracks = json::Value::array();
+        for (const map::CutsceneTrack& track : body->tracks) {
+            json::Value item = json::Value::object();
+            item.set("title", track.title);
+            item.set("description", track.description);
+            item.set("length", static_cast<double>(exporter::cutsceneTrackLength(track)));
+            json::Value hooks = json::Value::array();
+            for (const map::ScriptHook& hook : track.hooks) {
+                hooks.push(hookText(m, hook));
+            }
+            item.set("hooks", std::move(hooks));
+            json::Value events = json::Value::array();
+            for (const map::CutsceneEvent& event : track.events) {
+                events.push(cutsceneEventJson(exporter::viewCutsceneEvent(context, event)));
+            }
+            item.set("events", std::move(events));
+            tracks.push(std::move(item));
+        }
+        json::Value hooks = json::Value::array();
+        for (const map::ScriptHook& hook : body->hooks) {
+            hooks.push(hookText(m, hook));
+        }
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("mapId", m.mapId);
+        out.set("body", body->name);
+        out.set("id", body->id);
+        out.set("length", static_cast<double>(head.length));
+        out.set("events", head.events);
+        out.set("centre", head.centre);
+        if (head.camera) {
+            out.set("camera", head.camera->name);
+        }
+        if (!head.unresolved.empty()) {
+            out.set("unresolved", head.unresolved);
+        }
+        out.set("language", strings ? std::string(text::languageName(context.language)) : std::string());
+        if (!textNote.empty()) {
+            out.set("textNote", textNote);
+        }
+        out.set("hooks", std::move(hooks));
+        out.set("tracks", std::move(tracks));
+        printJson(out);
+        return 0;
+    }
+
+    line("map        : {}  ({})", m.displayName.empty() ? file::toUtf8(path.stem()) : m.displayName, m.mapId);
+    line("body       : {} (id {})  {}, {} events, {} s", body->name, body->id,
+         head.tracks == 1 ? std::string("1 track") : std::to_string(head.tracks) + " tracks", head.events,
+         exporter::cutsceneSeconds(head.length));
+    if (!body->hooks.empty()) {
+        std::string hooks;
+        for (const map::ScriptHook& hook : body->hooks) {
+            hooks += (hooks.empty() ? "" : ", ") + hookText(m, hook);
+        }
+        line("hooks      : {}", hooks);
+    }
+    if (head.camera) {
+        line("camera     : {}", head.camera->name);
+    } else if (!head.unresolved.empty()) {
+        line("camera     : {}", head.unresolved);
+    }
+    if (!head.centre.empty()) {
+        line("centre     : {}", head.centre);
+    }
+    if (strings) {
+        line("text       : {}", text::languageName(context.language));
+    } else if (!textNote.empty()) {
+        line("text       : {}", textNote);
+    }
+
+    for (size_t i = 0; i < body->tracks.size(); ++i) {
+        const map::CutsceneTrack& track = body->tracks[i];
+        line("");
+        std::string title = track.title.empty() ? std::string() : " " + track.title;
+        if (!track.description.empty()) {
+            title += " - " + track.description;
+        }
+        line("track {}{}: {} events, {} s", i + 1, title, track.events.size(),
+             exporter::cutsceneSeconds(exporter::cutsceneTrackLength(track)));
+        for (const map::ScriptHook& hook : track.hooks) {
+            line("    hook {}", hookText(m, hook));
+        }
+        line("  {}  {} {} {}", "    time", pad("class", 10), pad("label", 22), "what");
+        for (const map::CutsceneEvent& event : track.events) {
+            const exporter::CutsceneEventView view = exporter::viewCutsceneEvent(context, event);
+            const bool whole =
+                args.has("source") && event.recordClass == map::cutsceneEvent::kScript && !event.script.source.empty();
+            const std::vector<std::string> source = str::split(event.script.source, '\n');
+            // --source prints the chunk whole under the row, so the row says
+            // how long it is instead of repeating its first line
+            const std::string what =
+                whole ? std::to_string(source.size()) + (source.size() == 1 ? " line of Lua" : " lines of Lua")
+                      : view.detail;
+            line("  {}  {} {} {}", timeColumn(event, 8), pad(view.kind, 10), pad(event.name, 22), what);
+            if (!view.textKey.empty()) {
+                std::string second = "key " + view.textKey;
+                second += view.voice.empty() ? ", no voice file" : ", voice " + view.voice;
+                line("  {}  {} {} {}", pad("", 8), pad("", 10), pad("", 22), second);
+            }
+            if (whole) {
+                for (const std::string& sourceLine : source) {
+                    line("  {}  {} {} {}", pad("", 8), pad("", 10), pad("", 22), sourceLine);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+namespace {
+
 /// The asset kind a name spells, for `--class mesh`.
 std::optional<AssetKind> kindByName(const std::string& name)
 {
@@ -3424,6 +3897,516 @@ int runEffect(const Args& args)
         json::Value out = json::Value::object();
         out.set("file", file::toUtf8(path));
         out.set("effects", std::move(all));
+        printJson(out);
+    }
+    return 0;
+}
+
+/// Whether the pack is the system pack by name.
+bool isSystemPack(const std::filesystem::path& path)
+{
+    return str::iequals(file::toUtf8(path.filename()), "System.psp");
+}
+
+/// The fields of an event of a sound action worth a line: the ones the
+/// schema names, and any other that is not a zero vector or the -1 of the
+/// particle type an action never spawns.
+void printActionEventFields(const effect::Event& event)
+{
+    for (const effect::Field& field : event.fields) {
+        if (field.id == effect::eventField::kId || field.id == effect::eventField::kName ||
+            field.id == effect::eventField::kSoundLink || field.id == effect::eventField::kTargetEmitter) {
+            continue;
+        }
+        if (field.kind == effect::Field::Kind::Vec3 && field.vec3.x == 0.0f && field.vec3.y == 0.0f &&
+            field.vec3.z == 0.0f) {
+            continue;
+        }
+        line("{}{} {} {}", "          ", padLeft(std::to_string(field.id), 3),
+             padRight(effectFieldName(effect::recordClass::kEvent, field.id), 28),
+             fieldValueText(effect::recordClass::kEvent, field));
+    }
+}
+
+std::string soundColumn(const effect::Event& event, const exporter::ActionResolver& resolver)
+{
+    if (event.soundChunk.empty() && event.soundName.empty()) {
+        return "-";
+    }
+    std::string text = event.soundChunk.empty() ? std::string("?") : event.soundChunk;
+    if (!event.soundName.empty()) {
+        text += "  " + event.soundName;
+    }
+    const exporter::ResolvedSound resolved = exporter::resolveSound(event.soundChunk, resolver);
+    if (resolved.resolved) {
+        text += "  (" + resolved.file;
+        if (!resolved.name.empty() && resolved.name != event.soundName) {
+            text += ", record " + resolved.name;
+        }
+        text += ")";
+    } else {
+        text += "  (unresolved)";
+    }
+    return text;
+}
+
+void printAction(const effect::Action& action, const exporter::ActionResolver& resolver)
+{
+    line("action     : {}  {}  (global id {}, flag {})", action.chunk, action.name, action.globalId,
+         static_cast<int>(action.flag));
+    std::string limits;
+    if (action.maxSimultaneous) {
+        limits += str::format("; max simultaneous {}", *action.maxSimultaneous);
+    }
+    if (action.nextDelay) {
+        limits += str::format("; next delay {} s", *action.nextDelay);
+        if (action.nextDelaySpread) {
+            limits += str::format(" +- {}", *action.nextDelaySpread);
+        }
+    }
+    line("events     : {}, next id {}{}", action.events.size(), action.nextEventId, limits);
+    for (const effect::Event& event : action.events) {
+        line("");
+        line("  event {}  {}  sound {}", event.id < 0 ? std::string("-") : std::to_string(event.id), event.name,
+             soundColumn(event, resolver));
+        printActionEventFields(event);
+    }
+}
+
+std::string weightText(const std::optional<i32>& weight)
+{
+    return weight ? std::to_string(*weight) : std::string("-");
+}
+
+int printTargetPriorities(const container::Pack& systemPack, bool asJson)
+{
+    Result<effect::TargetPriorities> priorities = effect::loadTargetPriorities(systemPack);
+    if (!priorities) {
+        return fail(priorities.error().message);
+    }
+    if (asJson) {
+        json::Value out = exporter::targetPrioritiesJson(*priorities);
+        out.set("file", file::toUtf8(systemPack.path()));
+        printJson(out);
+        return 0;
+    }
+    line("file       : {}", file::toUtf8(systemPack.path()));
+    line("item 71    : {} target priority sets, next id {}; fields 40 {} 43 {} 46 {}", priorities->sets.size(),
+         priorities->nextSetId, priorities->range, static_cast<int>(priorities->flag), priorities->rangeTwo);
+    line("");
+    line("{} {} {} {} {} {} {} {}", pad("id", 3), pad("name", 40), padLeft("brown", 6), padLeft("red", 6),
+         padLeft("green", 6), padLeft("blue", 6), padLeft("others", 6), padLeft("overlord", 8));
+    for (const effect::TargetPrioritySet& set : priorities->sets) {
+        line("{} {} {} {} {} {} {} {}", pad(std::to_string(set.id), 3), pad(set.name, 40),
+             padLeft(weightText(set.brown), 6), padLeft(weightText(set.red), 6), padLeft(weightText(set.green), 6),
+             padLeft(weightText(set.blue), 6), padLeft(weightText(set.others), 6),
+             padLeft(weightText(set.overlord), 8));
+    }
+    return 0;
+}
+
+int printActionSlots(const container::Pack& systemPack, bool asJson)
+{
+    Result<effect::ActionSlots> slots = effect::loadActionSlots(systemPack);
+    if (!slots) {
+        return fail(slots.error().message);
+    }
+    const effect::ActionLoader actions(systemPack);
+    const effect::EffectLoader effects(systemPack);
+    const json::Value document = exporter::actionSlotsJson(*slots, &actions, &effects);
+    if (asJson) {
+        json::Value out = document;
+        out.set("file", file::toUtf8(systemPack.path()));
+        printJson(out);
+        return 0;
+    }
+    line("file       : {}", file::toUtf8(systemPack.path()));
+    std::string numbers;
+    for (const effect::Field& field : slots->parameters) {
+        if (field.id != 40) {
+            numbers += str::format(" {}={}", field.id, fieldValueText({}, field));
+        }
+    }
+    line("item 78    : {} bound slots, version {}; other numbers{}", slots->entries.size(), slots->version, numbers);
+    line("");
+    line("{} {} {} {} {}", pad("slot", 4), padLeft("global id", 10), pad("kind", 7), pad("chunk", 12), "name");
+    size_t index = 0;
+    for (const json::Value& entry : document.get("slots").asArray()) {
+        const effect::ActionSlot& slot = slots->entries[index++];
+        const bool resolved = entry.get("resolved").asBool();
+        line("{} {} {} {} {}", pad(std::to_string(slot.slot), 4), padLeft(std::to_string(slot.targetId), 10),
+             pad(resolved ? entry.get("kind").asString() : std::string("?"), 7),
+             pad(resolved ? entry.get("chunk").asString() : std::string("-"), 12), slot.name);
+    }
+    return 0;
+}
+
+int runAction(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli action <pack|game root> [<name|chunk>] [--root <game root>] [--slots] "
+                    "[--priorities] [--json]");
+    }
+    const std::filesystem::path given = file::fromUtf8(args.positional[0]);
+    const std::filesystem::path path = effectPackPath(given);
+    Result<container::Pack> opened = container::Pack::open(path);
+    if (!opened) {
+        return fail(opened.error().message);
+    }
+    const std::string wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
+    const bool asJson = args.has("json");
+    const std::filesystem::path gameRoot = args.has("root") ? file::fromUtf8(args.get("root")) : installationOf(path);
+    if (args.has("root") && !ContentRoot(gameRoot).valid()) {
+        return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));
+    }
+
+    if (args.has("slots") || args.has("priorities")) {
+        // both tables live in the system pack: the one opened, or the one of the installation
+        std::optional<container::Pack> system;
+        const container::Pack* systemPack = &*opened;
+        if (!isSystemPack(path)) {
+            if (gameRoot.empty()) {
+                return fail("--slots and --priorities read System.psp: name it, or a game root, or pass --root");
+            }
+            Result<container::Pack> loaded = container::Pack::open(effectPackPath(gameRoot));
+            if (!loaded) {
+                return fail(loaded.error().message);
+            }
+            system = std::move(*loaded);
+            systemPack = &*system;
+        }
+        if (args.has("priorities")) {
+            if (const int code = printTargetPriorities(*systemPack, asJson); code != 0) {
+                return code;
+            }
+            if (args.has("slots") && !asJson) {
+                line("");
+            }
+        }
+        if (args.has("slots")) {
+            return printActionSlots(*systemPack, asJson);
+        }
+        return 0;
+    }
+
+    const effect::ActionLoader loader(*opened);
+    if (wanted.empty()) {
+        json::Value all = json::Value::array();
+        size_t events = 0;
+        if (!asJson) {
+            line("{} {} {} {} {} {}", pad("chunk", 16), pad("name", 40), padLeft("global id", 10), padLeft("events", 6),
+                 padLeft("max", 4), "next delay");
+        }
+        for (const container::AssetRecord& record : loader.actions()) {
+            Result<effect::Action> parsed = loader.load(record);
+            if (!parsed) {
+                return fail(parsed.error().message);
+            }
+            events += parsed->events.size();
+            if (asJson) {
+                json::Value entry = json::Value::object();
+                entry.set("chunk", parsed->chunk);
+                entry.set("name", parsed->name);
+                entry.set("globalId", static_cast<unsigned>(parsed->globalId));
+                entry.set("events", static_cast<unsigned long long>(parsed->events.size()));
+                if (parsed->maxSimultaneous) {
+                    entry.set("maxSimultaneous", *parsed->maxSimultaneous);
+                }
+                if (parsed->nextDelay) {
+                    entry.set("nextDelay", static_cast<double>(*parsed->nextDelay));
+                }
+                all.push(std::move(entry));
+                continue;
+            }
+            std::string delay = "-";
+            if (parsed->nextDelay) {
+                delay = str::format("{}", *parsed->nextDelay);
+                if (parsed->nextDelaySpread) {
+                    delay += str::format(" +- {}", *parsed->nextDelaySpread);
+                }
+            }
+            line("{} {} {} {} {} {}", pad(parsed->chunk, 16), pad(parsed->name, 40),
+                 padLeft(std::to_string(parsed->globalId), 10), padLeft(std::to_string(parsed->events.size()), 6),
+                 padLeft(parsed->maxSimultaneous ? std::to_string(*parsed->maxSimultaneous) : std::string("-"), 4),
+                 delay);
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("actions", std::move(all));
+            printJson(out);
+        } else {
+            line("");
+            line("{} sound actions, {} events in {}", loader.actions().size(), events, file::toUtf8(path));
+        }
+        return 0;
+    }
+
+    const std::vector<const container::AssetRecord*> found = loader.find(wanted);
+    if (found.empty()) {
+        return fail("no sound action is named " + wanted);
+    }
+    std::vector<effect::Action> actions;
+    for (const container::AssetRecord* record : found) {
+        Result<effect::Action> parsed = loader.load(*record);
+        if (!parsed) {
+            return fail(parsed.error().message);
+        }
+        actions.push_back(std::move(*parsed));
+    }
+
+    // the sounds: the pack itself first; the chunk index of the installation
+    // is built only when a sound lies elsewhere and a root is known
+    exporter::ActionResolver resolver;
+    resolver.pack = &*opened;
+    resolver.gameRoot = gameRoot;
+    bool elsewhere = false;
+    for (const effect::Action& action : actions) {
+        for (const effect::Event& event : action.events) {
+            elsewhere = elsewhere || (!event.soundChunk.empty() && opened->findRecord(event.soundChunk) == nullptr);
+        }
+    }
+    std::unique_ptr<project::Catalog> catalog;
+    std::unique_ptr<project::ChunkIndex> index;
+    if (elsewhere && !gameRoot.empty()) {
+        Result<project::Catalog> built = project::Catalog::build(ContentRoot{gameRoot});
+        if (built) {
+            catalog = std::make_unique<project::Catalog>(std::move(*built));
+            index = std::make_unique<project::ChunkIndex>(project::ChunkIndex::build(*catalog));
+            resolver.chunks = index.get();
+        }
+    }
+
+    json::Value all = json::Value::array();
+    bool first = true;
+    for (const effect::Action& action : actions) {
+        if (asJson) {
+            all.push(exporter::actionJson(action, resolver));
+            continue;
+        }
+        if (!first) {
+            line("");
+        }
+        first = false;
+        line("file       : {}", file::toUtf8(path));
+        printAction(action, resolver);
+    }
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("actions", std::move(all));
+        printJson(out);
+    }
+    return 0;
+}
+
+/// The pack `thcli layout` reads: a pack file as given, or the base interface
+/// pack under a game root.
+std::filesystem::path layoutPackPath(const std::filesystem::path& given)
+{
+    if (std::filesystem::is_directory(given)) {
+        return given / "Resources" / "Interface.prp";
+    }
+    return given;
+}
+
+/// The references of a control in one column: what each one is and where it
+/// leads, the text of a key when the string tables are at hand.
+std::string referenceColumn(const ui::Control& control, const exporter::LayoutResolver& resolver)
+{
+    std::vector<std::string> parts;
+    std::vector<std::string> seen;
+    for (const ui::Field& field : control.fields) {
+        if (field.kind != ui::Field::Kind::Reference) {
+            continue;
+        }
+        const exporter::ResolvedReference resolved =
+            exporter::resolveReference(control, field.id, field.reference, resolver);
+        const ui::Reference& ref = field.reference;
+        if (resolved.kind == ui::ReferenceKind::Text) {
+            if (!resolved.isKey) {
+                parts.push_back(str::format("text \"{}\"", ref.chunk));
+            } else if (resolved.resolved) {
+                parts.push_back(str::format("text \"{}\" ({})", resolved.text, ref.chunk));
+            } else {
+                parts.push_back(str::format("key {}", ref.chunk));
+            }
+            continue;
+        }
+        const std::string& shown = ref.hasName ? ref.name : ref.chunk;
+        const std::string label = std::string(ui::referenceKindName(resolved.kind)) + " " + shown;
+        if (std::find(seen.begin(), seen.end(), label) != seen.end()) {
+            continue; // the same picture named once by name and once by chunk
+        }
+        seen.push_back(label);
+        parts.push_back(resolved.resolved ? label : label + " (unresolved)");
+    }
+    std::string out;
+    for (const std::string& part : parts) {
+        if (!out.empty()) {
+            out += "  ";
+        }
+        out += part;
+    }
+    return out;
+}
+
+void printControl(const ui::Control& control, size_t depth, const exporter::LayoutResolver& resolver)
+{
+    std::string place = str::format("{},{} {}x{}", control.left, control.top, control.width, control.height);
+    std::string name = control.name;
+    if (control.parentField == ui::controlField::kTabPages) {
+        name += " (page)";
+    } else if (control.parentField == ui::controlField::kScrollBar) {
+        name += " (scroll bar)";
+    }
+    line("{}{} {} {}{}{}", std::string(depth * 2, ' '), pad(ui::controlKindName(control.kind), 11),
+         pad(name, std::max<size_t>(1, 30 - std::min<size_t>(28, depth * 2))), pad(place, 20),
+         control.visible ? "" : "hidden  ", referenceColumn(control, resolver));
+    for (const ui::Control& child : control.children) {
+        printControl(child, depth + 1, resolver);
+    }
+}
+
+int runLayout(const Args& args)
+{
+    if (args.positional.empty()) {
+        return fail("usage: thcli layout <pack|game root> [<window>] [--root <game root>] [--json]");
+    }
+    const std::filesystem::path given = file::fromUtf8(args.positional[0]);
+    const std::filesystem::path path = layoutPackPath(given);
+    Result<container::Pack> opened = container::Pack::open(path);
+    if (!opened) {
+        return fail(opened.error().message);
+    }
+    const ui::LayoutLoader loader(*opened);
+    const std::string wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
+    const bool asJson = args.has("json");
+    const std::filesystem::path gameRoot = args.has("root") ? file::fromUtf8(args.get("root")) : installationOf(path);
+    if (args.has("root") && !ContentRoot(gameRoot).valid()) {
+        return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));
+    }
+
+    if (wanted.empty()) {
+        json::Value all = json::Value::array();
+        size_t controls = 0;
+        if (!asJson) {
+            line("{} {} {} {} {} {}", pad("chunk", 14), pad("window", 28), pad("global id", 10), pad("controls", 8),
+                 pad("depth", 5), "roots");
+        }
+        for (const container::AssetRecord& record : loader.layouts()) {
+            Result<ui::Layout> parsed = loader.load(record);
+            if (!parsed) {
+                return fail(parsed.error().message);
+            }
+            controls += parsed->controlCount();
+            if (asJson) {
+                json::Value entry = json::Value::object();
+                entry.set("chunk", parsed->chunk);
+                entry.set("name", parsed->name);
+                entry.set("globalId", static_cast<unsigned>(parsed->globalId));
+                entry.set("controls", static_cast<unsigned long long>(parsed->controlCount()));
+                entry.set("depth", static_cast<unsigned long long>(parsed->depth()));
+                entry.set("roots", static_cast<unsigned long long>(parsed->roots.size()));
+                all.push(std::move(entry));
+                continue;
+            }
+            line("{} {} {} {} {} {}", pad(parsed->chunk, 14), pad(parsed->name, 28),
+                 pad(std::to_string(parsed->globalId), 10), pad(std::to_string(parsed->controlCount()), 8),
+                 pad(std::to_string(parsed->depth()), 5), parsed->roots.size());
+        }
+        if (asJson) {
+            json::Value out = json::Value::object();
+            out.set("file", file::toUtf8(path));
+            out.set("layouts", std::move(all));
+            printJson(out);
+        } else {
+            line("");
+            line("{} windows, {} controls in {}; design space {} x {}", loader.layouts().size(), controls,
+                 file::toUtf8(path), ui::kDesignWidth, ui::kDesignHeight);
+        }
+        return 0;
+    }
+
+    const std::vector<const container::AssetRecord*> found = loader.find(wanted);
+    if (found.empty()) {
+        return fail("no window of " + file::toUtf8(path.filename()) + " is named " + wanted);
+    }
+
+    // the pictures of the pack, and of the base pack when this is the patch,
+    // whose controls name records of the base by chunk
+    ui::PictureIndex pictures(*opened);
+    std::optional<container::Pack> base;
+    if (str::iequals(file::toUtf8(path.filename()), "Interface Patch.prp")) {
+        if (Result<container::Pack> basePack = container::Pack::open(path.parent_path() / "Interface.prp")) {
+            base = std::move(*basePack);
+            pictures.add(*base);
+        }
+    }
+    exporter::LayoutResolver resolver;
+    resolver.pictures = &pictures;
+    resolver.gameRoot = gameRoot;
+
+    std::vector<ui::Layout> layouts;
+    bool needsText = false;
+    for (const container::AssetRecord* record : found) {
+        Result<ui::Layout> parsed = loader.load(*record);
+        if (!parsed) {
+            return fail(parsed.error().message);
+        }
+        ui::forEachControl(*parsed, [&needsText](const ui::Control& control, size_t) {
+            const ui::Reference* text = control.text();
+            if (text != nullptr && text->hasChunk && ui::isTextKey(text->chunk)) {
+                needsText = true;
+            }
+        });
+        layouts.push_back(std::move(*parsed));
+    }
+
+    // the string tables are read only for a window that keys into them
+    std::unique_ptr<text::LocalizationIndex> strings;
+    std::string textNote;
+    if (needsText) {
+        if (gameRoot.empty()) {
+            textNote = "no installation found above the pack, the keys stay as they are (--root <game root>)";
+        } else if (Result<text::LocalizationIndex> index = text::LocalizationIndex::build(gameRoot)) {
+            strings = std::make_unique<text::LocalizationIndex>(std::move(*index));
+            resolver.strings = strings.get();
+        } else {
+            textNote = index.error().message;
+        }
+    }
+
+    json::Value all = json::Value::array();
+    bool first = true;
+    for (const ui::Layout& layout : layouts) {
+        if (asJson) {
+            all.push(exporter::layoutJson(layout, resolver));
+            continue;
+        }
+        if (!first) {
+            line("");
+        }
+        first = false;
+        line("file       : {}", file::toUtf8(path));
+        line("window     : {}  ({}, global id {})", layout.name, layout.chunk, layout.globalId);
+        line("controls   : {} in {} levels, {} at the root; design space {} x {}", layout.controlCount(),
+             layout.depth(), layout.roots.size(), ui::kDesignWidth, ui::kDesignHeight);
+        if (!textNote.empty()) {
+            line("text       : {}", textNote);
+        }
+        line("");
+        for (const ui::Control& root : layout.roots) {
+            printControl(root, 0, resolver);
+        }
+    }
+    if (asJson) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        if (!textNote.empty()) {
+            out.set("textNote", textNote);
+        }
+        out.set("layouts", std::move(all));
         printJson(out);
     }
     return 0;

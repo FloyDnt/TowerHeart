@@ -1,10 +1,9 @@
-#include "script_mentions.hpp"
-
 #include <th/core/strings.hpp>
+#include <th/map/script_index.hpp>
 
 #include <algorithm>
 
-namespace th::app {
+namespace th::map {
 namespace {
 
 /// Marks the constants the code reads or writes as globals.
@@ -145,4 +144,4 @@ std::vector<size_t> MapScriptIndex::scriptsOf(const map::Entity& entity) const
     return scripts;
 }
 
-} // namespace th::app
+} // namespace th::map

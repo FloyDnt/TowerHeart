@@ -31,6 +31,7 @@ th_add_library(th_lab
         src/schema/schema_audio.cpp
         src/schema/schema_maps.cpp
         src/schema/schema_text.cpp
+        src/schema/schema_interface.cpp
         src/schema/schema_templates.cpp
         src/schema/schema_packs.cpp
     PUBLIC_DEPS th::container th::project

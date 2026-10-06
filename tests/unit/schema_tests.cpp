@@ -1,7 +1,10 @@
 // The schema of the known fields: it has to be well formed on its own, and
 // every field it names has to be there in the files of the game. The [game]
 // cases also pin how many fields of the busiest classes are still unnamed -
-// that count is the research backlog of the class, read off the data.
+// that count is the research backlog of the class, read off the data. That
+// question is asked twice: over one pack and one map in a plain run, and over
+// every record of the installation in the [.sweep] case, which is left out of
+// one.
 
 #include <th/container/file_kind.hpp>
 #include <th/container/list.hpp>
@@ -389,7 +392,58 @@ TEST_CASE("every field the schema names is there in the files of the game", "[la
     }
 }
 
-TEST_CASE("the fields the schema leaves unnamed are the backlog of their class", "[lab][game]")
+TEST_CASE("the fields the schema leaves unnamed on the records of one pack and one map", "[lab][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const double share = lab::kUnknownShare;
+
+    // one pack carrying meshes, models and materials, walked to its records
+    // rather than surveyed over the whole installation: the same question of
+    // the same classes, at the cost of one file
+    const std::filesystem::path pack = root / "Resources/Character Beetle.prp";
+    const std::array<std::pair<std::array<u8, 4>, size_t>, 4> classes = {{
+        {{53, 0, 65, 0}, 5}, // mesh
+        {{75, 0, 65, 0}, 6}, // model
+        {{36, 6, 65, 0}, 3}, // materialMetal
+        {{8, 6, 65, 0}, 2},  // materialDefaultVL
+    }};
+    for (const auto& [flag, count] : classes) {
+        const lab::ClassSchema* schema = lab::classSchema(flag);
+        REQUIRE(schema != nullptr);
+        INFO(schema->name);
+        lab::FileStatsRequest request;
+        request.start = container::PackHeader::kSize;
+        request.path = "26/1/*";
+        request.accept = lab::ClassFlag(flag[0], flag[1], flag[2], flag[3]);
+        Result<lab::ClassStats> stats = lab::fileStats(pack, request);
+        REQUIRE(stats);
+        CHECK(stats->records == count);
+        CHECK(unnamedOf(*stats, schema, share).empty());
+    }
+
+    // the entities of a map: the nested records that belong to one class of
+    // entity and nothing else
+    const std::filesystem::path slaveCamp = root / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp";
+    Result<Bytes> bytes = file::readAll(slaveCamp);
+    REQUIRE(bytes);
+    Result<u64> main = map::mainListOffset(*bytes);
+    REQUIRE(main);
+    lab::FileStatsRequest request;
+    request.start = *main;
+    request.path = "21/20/1/*/32/1/*";
+    const lab::ClassSchema* entity = lab::classSchema(std::array<u8, 4>{46, 0, 70, 0}, lab::Scope::Map);
+    REQUIRE(entity != nullptr);
+    request.accept = entity->flag;
+    Result<lab::ClassStats> entities = lab::fileStats(slaveCamp, request);
+    REQUIRE(entities);
+    CHECK(entities->records == 1505);
+    CHECK(unnamedOf(*entities, entity, share).size() == 21);
+}
+
+TEST_CASE("the fields the schema leaves unnamed are the backlog of their class", "[.sweep][lab][game]")
 {
     const project::Catalog* catalog = gameCatalog();
     if (!catalog) {

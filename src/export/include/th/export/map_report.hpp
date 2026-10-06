@@ -8,6 +8,7 @@
 #include <th/core/types.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
+#include <th/map/script_calls.hpp>
 #include <th/map/template_index.hpp>
 
 #include <string>
@@ -39,6 +40,7 @@ struct MapTemplateCounts
     size_t groups = 0;      // map.groups.size()
     size_t spawnGroups = 0; // map.spawnGroups.size()
     size_t cameras = 0;     // map.cameras.size()
+    size_t lights = 0;      // entities carrying a point light block
 };
 
 [[nodiscard]] MapTemplateCounts computeMapTemplateCounts(const map::Map& map, const map::TemplateIndex& templates);
@@ -66,5 +68,10 @@ void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity,
 /// `map`, resolved against `templates`: id, template, templateName, family,
 /// group, x, y, z, yaw, scale, script, modelChunk, targetId.
 [[nodiscard]] std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templates);
+
+/// The calls of the scripts of `map` the way the map command prints them
+/// with --json: the counts, the census per function (what every argument
+/// position was found to name) and the arrows with both ends placed.
+[[nodiscard]] json::Value scriptCallsJson(const map::Map& map, const map::MapScriptCalls& calls);
 
 } // namespace th::exporter
