@@ -181,5 +181,6 @@ could play.
 
 ## Licence
 
-MIT — see `LICENSE`. The game and its content belong to their owners; this tool reads files you
-already have.
+MIT — see `LICENSE`. The libraries the tool is built with, and the licences they are used under, are
+listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The game and its content belong to their owners; this
+tool reads files you already have.
