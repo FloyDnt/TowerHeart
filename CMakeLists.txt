@@ -15,6 +15,7 @@ project(TowerHeart
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(TowerHeartOptions)
 include(TowerHeartTarget)
+include(TowerHeartPackage)
 
 # ---------------------------------------------------------------------------
 # build options
@@ -101,5 +102,11 @@ if(TH_BUILD_TESTS AND Catch2_FOUND)
 elseif(TH_BUILD_TESTS)
     message(STATUS "TowerHeart: tests skipped (Catch2 not found)")
 endif()
+
+th_configure_packaging()
+set(CPACK_GENERATOR ZIP)
+set(CPACK_PACKAGE_NAME TowerHeart)
+set(CPACK_VERBATIM_VARIABLES ON)
+include(CPack)
 
 th_print_summary()

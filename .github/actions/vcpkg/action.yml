@@ -1,0 +1,24 @@
+name: vcpkg
+description: Point the build at the vcpkg of the runner image and restore its binary cache
+
+runs:
+  using: composite
+  steps:
+    - name: Set up vcpkg
+      shell: pwsh
+      run: |
+        echo "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+        echo "VCPKG_DEFAULT_BINARY_CACHE=${{ github.workspace }}\.vcpkg-bincache" >> $env:GITHUB_ENV
+        New-Item -ItemType Directory -Force "${{ github.workspace }}\.vcpkg-bincache" | Out-Null
+        # The image ships a shallow vcpkg clone; make sure the manifest's
+        # pinned baseline commit is present so version resolution works.
+        $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+        git -C $env:VCPKG_INSTALLATION_ROOT fetch origin $baseline
+
+    # The manifest installs into the build tree; the thing worth keeping
+    # between runs is the binary cache of built packages.
+    - name: Cache vcpkg binaries
+      uses: actions/cache@v4
+      with:
+        path: .vcpkg-bincache
+        key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}

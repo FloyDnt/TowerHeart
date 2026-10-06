@@ -52,7 +52,9 @@ distribution must carry the LGPL v3 text, state that Qt is used, and point to th
 (<https://download.qt.io>, <https://doc.qt.io/qt-6/lgpl.html>); because the DLLs are separate files, the
 user can replace them with their own build of the same Qt version.
 
-What `windeployqt` copies next to the application, besides the Qt DLLs, comes with its own notices:
+The release archive (`scripts/package.ps1`) ships `windeployqt` output for the application, without the D3D and DXC
+compilers (the viewport uses OpenGL), the software OpenGL fallback and the translations. Next to the Qt DLLs it
+contains:
 
 - Qt's bundled third-party code (the Qt build of this installation uses its own copies of PCRE2, FreeType,
   HarfBuzz, libjpeg, libpng, zlib, and, in the image format plugins, libtiff and libwebp); see the third-party
@@ -60,15 +62,20 @@ What `windeployqt` copies next to the application, besides the Qt DLLs, comes wi
 - `multimedia/ffmpegmediaplugin.dll` with the FFmpeg 8.1.2 DLLs of Qt (`avcodec-62`, `avformat-62`, `avutil-60`,
   `swscale-9`, `swresample-6`; they report `license: LGPL version 2.1 or later`). This is Qt's own copy and is
   separate from the vcpkg FFmpeg above.
-- `dxcompiler.dll` and `dxil.dll` (Microsoft DirectX Shader Compiler, 1.8.2502.11).
+- The Microsoft Visual C++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`, `concrt140.dll`), which Microsoft
+  allows to be redistributed with an application, so that the archive starts on a machine without it.
 
-Packaging (a release zip) has to settle which of these files it ships and attach the matching licence texts.
+The archive also carries `LICENSE`, this file, and a `licenses/` folder: the LGPL v3 text (`LGPL-3.0.txt`, for Qt)
+and the `copyright` file of every vcpkg package that ends up in the binaries (`glm`, `glad`, `nlohmann-json`,
+`stb`, `cxxopts`, `minimp3`, `drlibs`, and `ffmpeg` when the build has the `video` feature).
 
 ## In the repository
 
 | Item | Where | Licence | Used for |
 |---|---|---|---|
 | Lua 5.0.3 (core and `lauxlib`, byte for byte as released) | `tests/vendor/lua50` | MIT, Copyright (C) 2003-2006 Tecgraf, PUC-Rio (`COPYRIGHT` in the same folder) | the compiler the script tests compare the decompiler against; built as a static library that only `th_tests` links, never shipped |
+
+`licenses/LGPL-3.0.txt` is the text of the GNU LGPL v3, kept for the archive; it is a licence text, not code.
 
 This is the only third-party source in the repository. The check: a search for licence and copyright notices
 (`Copyright`, `SPDX`, `Licensed under`, `Permission is hereby`) under `src/`, `tests/`, `scripts/`, `cmake/` and
