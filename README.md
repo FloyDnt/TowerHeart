@@ -46,6 +46,17 @@ cmake --preset vs2026                # core libraries and thcli only, no third-p
 Older presets (`vs2022*`, `vs2019*`) exist for machines without Visual Studio 2026. Output:
 `build/<preset>/bin/<Config>/TowerHeart.exe` (Qt deployed next to it), `thcli.exe`, `th_tests.exe`.
 
+### Archive
+
+`scripts/package.ps1` builds the distribution archive from a built tree (`-BuildDir build/vs2026-vcpkg` by
+default, `-OutDir dist`): `dist/TowerHeart-<git describe>-win64.zip` with `TowerHeart.exe` and `thcli.exe`, the
+Qt runtime put in place by `windeployqt`, the Microsoft C++ runtime, `LICENSE`, `THIRD_PARTY.md`, this file and
+a `licenses/` folder. The install rules are in `cmake/TowerHeartPackage.cmake`; `cmake --install` gives the
+same folder. After packing, the script unpacks the archive and starts `thcli.exe --help` and `TowerHeart.exe`
+with an empty `PATH` (`-SkipApp` leaves the window out, `-NoSmoke` the whole test). The archive needs
+Windows 10 version 1903 or later; the `package` job of the CI workflow builds one from every push and
+keeps it as an artifact.
+
 ## Running
 
 `TowerHeart.exe` opens the launcher: pick a recent project, create one from a game installation
@@ -184,5 +195,6 @@ could play.
 
 ## Licence
 
-MIT — see `LICENSE`. The game and its content belong to their owners; this tool reads files you
-already have.
+MIT — see `LICENSE`. The libraries the tool is built with, and the licences they are used under, are
+listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The game and its content belong to their owners; this
+tool reads files you already have.
