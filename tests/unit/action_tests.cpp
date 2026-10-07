@@ -5,6 +5,7 @@
 // cases build records by hand; the [game] case reads every action of the
 // installation and pins what the survey of 11.12 found.
 
+#include "effect_builders.hpp"
 #include "geometry_builders.hpp"
 
 #include <th/container/pack.hpp>
@@ -28,6 +29,7 @@
 
 using namespace th;
 using namespace th::test;
+using namespace th::test::fx;
 using Catch::Approx;
 
 namespace {
@@ -38,203 +40,12 @@ std::filesystem::path gameRoot()
     return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
-Bytes f32Bytes(f32 value)
-{
-    ByteWriter w;
-    w.f32v(value);
-    return w.take();
-}
-
-/// The wrapped list of the effect system: {10 next id, 1 -> records}, with
-/// one zero byte in entry 1 when there are no records.
-Bytes countedRecords(i32 nextId, const std::vector<Bytes>& records,
-                     const std::vector<std::pair<u32, Bytes>>& extra = {})
-{
-    ListBuilder outer;
-    outer.add(10, i32Bytes(nextId));
-    if (records.empty()) {
-        outer.add(1, u8Bytes(0));
-    } else {
-        ListBuilder inner;
-        for (size_t i = 0; i < records.size(); ++i) {
-            inner.add(static_cast<u32>(i), ByteSpan(records[i]));
-        }
-        outer.addList(1, inner);
-    }
-    for (const auto& [id, bytes] : extra) {
-        outer.add(id, ByteSpan(bytes));
-    }
-    return outer.build();
-}
-
-Bytes soundEvent(i32 id, std::string_view name, std::string_view chunk, std::string_view sound, f32 volume,
-                 i32 frequency)
-{
-    ListBuilder fields;
-    fields.add(1, i32Bytes(id));
-    fields.add(2, name);
-    fields.add(21, Bytes(12, u8{0}));
-    fields.add(29, f32Bytes(0.5f));
-    fields.add(50, i32Bytes(-1));
-    fields.add(52, i32Bytes(3));
-    fields.add(54, i32Bytes(1));
-    fields.add(61, i32Bytes(frequency));
-    fields.add(63, f32Bytes(volume));
-    fields.add(65, f32Bytes(3.0f));
-    fields.add(66, f32Bytes(80.0f));
-    ListBuilder link;
-    link.add(20, chunk);
-    link.add(21, sound);
-    fields.addList(70, link);
-    return recordBytes(effect::recordClass::kEvent, fields);
-}
-
-Bytes actionRecord(std::string_view chunk, std::string_view name, u32 globalId, const std::vector<Bytes>& events,
-                   i32 nextId, bool limits)
-{
-    std::vector<std::pair<u32, Bytes>> extra;
-    if (limits) {
-        extra.emplace_back(20, i32Bytes(10));
-        extra.emplace_back(21, f32Bytes(0.3f));
-        extra.emplace_back(22, f32Bytes(0.1f));
-    }
-    ListBuilder fields;
-    fields.add(1, u8Bytes(0));
-    fields.add(19, i32Bytes(-1));
-    fields.add(20, chunk);
-    fields.add(21, name);
-    fields.add(22, i32Bytes(static_cast<i32>(globalId)));
-    fields.add(23, u8Bytes(1));
-    fields.add(40, ByteSpan(countedRecords(nextId, events, extra)));
-    return recordBytes(effect::recordClass::kAction, fields);
-}
-
-Bytes soundRecord(std::string_view chunk, std::string_view name)
-{
-    ListBuilder fields;
-    fields.add(20, chunk);
-    fields.add(21, name);
-    fields.add(30, Bytes(8, u8{0}));
-    return recordBytes({0, 0, 161, 0}, fields);
-}
-
-Bytes prioritySet(i32 id, std::string_view name, const std::vector<std::pair<u32, i32>>& weights)
-{
-    ListBuilder fields;
-    fields.add(1, i32Bytes(id));
-    fields.add(2, name);
-    for (const auto& [field, weight] : weights) {
-        fields.add(field, i32Bytes(weight));
-    }
-    return recordBytes(effect::recordClass::kTargetPrioritySet, fields);
-}
-
-Bytes slotBytes(u32 globalId, std::string_view name)
-{
-    ListBuilder ref;
-    ref.add(19, i32Bytes(static_cast<i32>(globalId)));
-    ref.add(20, name);
-    ListBuilder slot;
-    slot.addList(20, ref);
-    return slot.build();
-}
-
-/// A namespace item of a pack: {20 number, 21 -> {1 -> records}}.
-ListBuilder namespaceItem(std::string_view number, const std::vector<Bytes>& records)
-{
-    ListBuilder item;
-    item.add(20, number);
-    item.addList(21, wrappedRecords(records));
-    return item;
-}
-
-/// A pack shaped like the system pack: a sound in the main list, actions in
-/// item 37, one effect in item 23, the priority sets in item 71 and the slots
-/// in item 78.
-Bytes systemPack(const std::vector<Bytes>& actions)
-{
-    ListBuilder sounds;
-    sounds.add(0, soundRecord("[OVERLORD]SFX\\304", "BodyImpact07"));
-    ListBuilder item26;
-    item26.addList(1, sounds);
-
-    ListBuilder effectPayload;
-    effectPayload.add(30, ByteSpan(countedRecords(1, {})));
-    ListBuilder effectFields;
-    effectFields.add(20, std::string_view("[15]2\\1"));
-    effectFields.add(21, std::string_view("Cursor"));
-    effectFields.add(22, i32Bytes(140));
-    effectFields.add(23, u8Bytes(1));
-    effectFields.add(19, i32Bytes(-1));
-    effectFields.addList(1, effectPayload);
-    const Bytes cursor = recordBytes(effect::recordClass::kEffect, effectFields);
-
-    ListBuilder item71;
-    item71.add(40, f32Bytes(10.0f));
-    item71.add(43, u8Bytes(0));
-    item71.add(
-        45,
-        ByteSpan(countedRecords(
-            11, {prioritySet(4, "Default Target", {{20, 1000}, {21, 900}, {22, 800}, {23, 600}, {25, 0}, {26, 700}}),
-                 prioritySet(6, "Wisp - Minions (BRG) Only", {{20, 1}, {21, 1}, {22, 1}, {25, 0}}),
-                 prioritySet(10, "Chaser - Overlord Only", {{25, 0}, {26, 100}})})));
-    item71.add(46, f32Bytes(10.0f));
-
-    ListBuilder item78;
-    item78.add(40, i32Bytes(5121));
-    item78.add(42, ByteSpan(slotBytes(140, "Cursor")));
-    item78.add(43, i32Bytes(128));
-    item78.add(44, ByteSpan(slotBytes(279, "Recall Minion")));
-    item78.add(99, ByteSpan(slotBytes(9999, "Health Warning")));
-
-    ListBuilder top;
-    top.addList(container::packItem::kRecords, item26);
-    top.addList(23, namespaceItem("15", {cursor}));
-    top.addList(37, namespaceItem("23", actions));
-    top.addList(effect::kTargetPrioritiesItem, item71);
-    top.addList(effect::kActionSlotsItem, item78);
-
-    ByteWriter w;
-    w.fixedString("RPK", 4);
-    w.u16v(6);
-    w.u16v(70);
-    w.u32v(0);
-    w.u32v(0);
-    w.fixedString("System", container::PackHeader::kTitleSize);
-    w.bytes(top.build());
-    return w.take();
-}
-
-container::AssetRecord assetRecordOf(const Bytes& bytes)
-{
-    const std::optional<container::Record> record = container::parseRecord(ByteSpan(bytes), Span{0, bytes.size()});
-    REQUIRE(record);
-    container::AssetRecord out;
-    out.record = *record;
-    out.span = Span{0, bytes.size()};
-    if (const container::Entry* chunk = record->list.find(20)) {
-        out.chunk = container::readLengthString(ByteSpan(bytes), *chunk);
-    }
-    if (const container::Entry* name = record->list.find(21)) {
-        out.name = container::readLengthString(ByteSpan(bytes), *name);
-    }
-    return out;
-}
-
 std::filesystem::path makeOutputDir(std::string_view name)
 {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     return dir;
-}
-
-Bytes sendMinionVoice()
-{
-    return actionRecord("[23]0\\0", "Send Minion Voice", 278,
-                        {soundEvent(1, "Send Minion", "[OVERLORD]SFX\\304", "BodyImpact07", 0.85f, -1),
-                         soundEvent(2, "Send Minion", "[OVERLORD]SFX\\309", "BodyImpact12", 0.9f, 45000)},
-                        3, true);
 }
 
 } // namespace

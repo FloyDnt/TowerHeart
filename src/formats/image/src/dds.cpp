@@ -175,6 +175,13 @@ Result<Image> decodeTga(ByteSpan data, const std::string& name)
         }
         const u32 bpp = depth / 8;
         const size_t pixels = static_cast<size_t>(width) * height;
+        // checked before the pixels are allocated: stored pixels need their
+        // bytes, and a run packet of 1 + bpp bytes covers at most 128 pixels
+        const u64 runs = (r.remaining() + bpp) / (1 + bpp);
+        if (imageType == 2 ? pixels * bpp > r.remaining() : pixels > runs * 128) {
+            return Error("TGA of " + std::to_string(width) + " x " + std::to_string(height) + " holds " +
+                         std::to_string(r.remaining()) + " bytes of pixels");
+        }
         Bytes raw(pixels * bpp);
 
         if (imageType == 2) {

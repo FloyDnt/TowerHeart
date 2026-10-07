@@ -31,6 +31,9 @@ struct DecompileError : std::runtime_error
     throw DecompileError(what);
 }
 
+/// The last source line a statement may sit on.
+constexpr i32 kMaxLine = 100'000;
+
 // Priorities of the operators, as the parser of Lua 5.0 has them: an operand
 // needs parentheses when its own priority is below what its place demands.
 constexpr int kPriorityOr = 1;
@@ -195,6 +198,8 @@ int priorityOf(const Expr& e)
 
 /// Tokens placed on absolute lines. A token asked for a line beyond the
 /// current one starts that line; any other token continues the current line.
+/// Only the lines that hold text are kept, the blank ones between them come
+/// back in text().
 class Writer
 {
 public:
@@ -203,10 +208,10 @@ public:
     {
         if (m_lines.empty()) {
             m_current = std::max(line, 1);
-            m_lines.resize(static_cast<size_t>(m_current));
+            m_lines.emplace_back(m_current, std::string());
             m_fresh = true;
         } else if (line > m_current) {
-            m_lines.resize(static_cast<size_t>(line));
+            m_lines.emplace_back(line, std::string());
             m_current = line;
             m_fresh = true;
         }
@@ -215,7 +220,7 @@ public:
     void put(const std::string& text, int line, int depth)
     {
         advance(line);
-        std::string& target = m_lines[static_cast<size_t>(m_current) - 1];
+        std::string& target = m_lines.back().second;
         if (m_fresh) {
             target.append(static_cast<size_t>(depth) * 4, ' ');
         } else if (!m_glue && !closes(text)) {
@@ -234,9 +239,12 @@ public:
     std::string text() const
     {
         std::string out;
-        for (const std::string& l : m_lines) {
+        int next = 1;
+        for (const auto& [number, l] : m_lines) {
+            out.append(static_cast<size_t>(number - next), '\n');
             out += l;
             out += '\n';
+            next = number + 1;
         }
         return out;
     }
@@ -248,7 +256,7 @@ private:
         return t == ")" || t == "]" || t == "}" || t == "," || t == "." || t == ";";
     }
 
-    std::vector<std::string> m_lines;
+    std::vector<std::pair<int, std::string>> m_lines; // line number and text, ascending
     int m_current = 0;
     bool m_fresh = true;
     bool m_glue = false;
@@ -286,6 +294,7 @@ public:
             m_code.push_back(decodeInstruction(word));
         }
         checkOpcodes();
+        checkLines();
         assignLocalRegisters();
         m_reg.resize(256);
     }
@@ -311,7 +320,15 @@ private:
     // --- the byte code -----------------------------------------------------
 
     int size() const { return static_cast<int>(m_code.size()); }
-    const Instruction& at(int pc) const { return m_code[static_cast<size_t>(pc)]; }
+    /// The instruction at `pc`. Jump targets and register numbers come from
+    /// the byte code, so every access is checked before it reads.
+    const Instruction& at(int pc) const
+    {
+        if (pc < 0 || pc >= size()) {
+            fail("pc " + std::to_string(pc) + " lies outside the " + std::to_string(size()) + " instructions");
+        }
+        return m_code[static_cast<size_t>(pc)];
+    }
     int line(int pc) const
     {
         return pc >= 0 && static_cast<size_t>(pc) < m_f.lineInfo.size() ? m_f.lineInfo[static_cast<size_t>(pc)] : 0;
@@ -374,6 +391,19 @@ private:
         }
         out.insert(out.end(), overNothing.begin(), overNothing.end());
         return out;
+    }
+
+    /// The text keeps every statement on the line it came from, so a line far
+    /// beyond any script (the game's go up to 1 135) is broken line info, not
+    /// a reason to write that many blank lines.
+    void checkLines() const
+    {
+        for (size_t pc = 0; pc < m_f.lineInfo.size(); ++pc) {
+            if (m_f.lineInfo[pc] > kMaxLine) {
+                fail("line " + std::to_string(m_f.lineInfo[pc]) + " at pc " + std::to_string(pc) + " lies past line " +
+                     std::to_string(kMaxLine));
+            }
+        }
     }
 
     void checkOpcodes() const
@@ -593,7 +623,7 @@ private:
         if (const std::optional<size_t> local = localAt(reg, pc)) {
             return Expr::make(ExprKind::Local, m_f.locals[*local].name);
         }
-        Pending& p = m_reg[static_cast<size_t>(reg)];
+        Pending& p = regAt(reg);
         if (!p.valid) {
             fail("register " + std::to_string(reg) + " holds no value at pc " + std::to_string(pc));
         }
@@ -609,7 +639,7 @@ private:
     /// no expression of its own, the call before it stands for all of them.
     std::optional<Expr> takeStored(int reg, int pc)
     {
-        Pending& p = m_reg[static_cast<size_t>(reg)];
+        Pending& p = regAt(reg);
         if (p.valid && p.callBase >= 0) {
             p = Pending{};
             return std::nullopt;
@@ -623,15 +653,24 @@ private:
         return value >= kMaxStack ? constant(value - kMaxStack, pc, 0) : takeRegister(value, pc);
     }
 
+    Pending& regAt(int reg)
+    {
+        if (reg < 0 || static_cast<size_t>(reg) >= m_reg.size()) {
+            fail("register " + std::to_string(reg) + " lies outside the " + std::to_string(m_reg.size()) +
+                 " registers");
+        }
+        return m_reg[static_cast<size_t>(reg)];
+    }
+
     void setRegister(int reg, Expr expr, int results = 1)
     {
-        Pending& p = m_reg[static_cast<size_t>(reg)];
+        Pending& p = regAt(reg);
         p = Pending{};
         p.expr = std::move(expr);
         p.valid = true;
         p.results = results;
         for (int i = 1; i < results; ++i) {
-            Pending& more = m_reg[static_cast<size_t>(reg + i)];
+            Pending& more = regAt(reg + i);
             more = Pending{};
             more.valid = true;
             more.callBase = reg;
@@ -772,7 +811,7 @@ private:
             return assignLocal(in.a, std::move(e));
         }
         case OpCode::SetList: {
-            Pending& table = m_reg[in.a];
+            Pending& table = regAt(in.a);
             if (!table.valid || table.expr.kind != ExprKind::Table) {
                 fail("SETLIST without a table under construction at pc " + std::to_string(pc));
             }
@@ -959,7 +998,7 @@ private:
                 pc = parseValueLogic(pc);
                 if (const std::optional<size_t> local = localAt(m_valueDest, pc - 1)) {
                     // The short circuit stored straight into a local: `x = x or y`.
-                    Pending& p = m_reg[static_cast<size_t>(m_valueDest)];
+                    Pending& p = regAt(m_valueDest);
                     Stmt s;
                     s.kind = StmtKind::Assign;
                     s.line = line(start);
@@ -1014,7 +1053,7 @@ private:
         }
         for (const size_t index : locals) {
             const int reg = m_localReg[index];
-            Pending& p = m_reg[static_cast<size_t>(reg)];
+            Pending& p = regAt(reg);
             if (!p.valid) {
                 continue; // no initialiser at all
             }

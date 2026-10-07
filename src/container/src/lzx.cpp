@@ -249,8 +249,11 @@ Result<Bytes> lzxDecode(ByteSpan stream, size_t outSize, u32 windowBits)
     std::vector<u8> mainLengths(256 + 8 * static_cast<size_t>(slots), 0);
     std::vector<u8> lengthLengths(kLengthSymbols, 0);
     std::array<u32, 3> repeat{1, 1, 1};
+    // outSize comes from a header the stream does not vouch for: reserve no
+    // more than eight bytes per stream byte, past that the output grows as
+    // it is decoded
     Bytes out;
-    out.reserve(outSize);
+    out.reserve(std::min(outSize, stream.size() * 8));
 
     while (out.size() < outSize) {
         const u32 type = bits.read(3);

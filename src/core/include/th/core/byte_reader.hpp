@@ -148,6 +148,13 @@ public:
     template <typename T>
     [[nodiscard]] std::vector<T> readArray(u64 count)
     {
+        // checked before the reservation, so a count taken from broken data
+        // fails here instead of asking for that much memory
+        if (count > remaining() / sizeof(T)) {
+            throw ReadError("array of " + std::to_string(count) + " values of " + std::to_string(sizeof(T)) +
+                            " bytes at " + std::to_string(m_pos) + " leaves the buffer of " + std::to_string(size()) +
+                            " bytes");
+        }
         std::vector<T> out;
         out.reserve(static_cast<size_t>(count));
         for (u64 i = 0; i < count; ++i) {

@@ -1,15 +1,19 @@
 // The LZX decoder and the packed packs over it. The synthetic cases write LZX
 // streams bit by bit: an uncompressed block, a verbatim block with its three
-// trees sent through pretrees and one match, and the call translation. The
+// trees sent through pretrees and one match, the call translation, and a
+// small pack cut into blocks through the whole console framing. The
 // [game] cases read the loose files in the root of the installation the
 // catalog files as unknown: seven console packs through the compressor, five
 // small PC packs and six mangled copies of the console particle map.
+
+#include "lzx_builders.hpp"
 
 #include <th/container/file_kind.hpp>
 #include <th/container/list.hpp>
 #include <th/container/lzx.hpp>
 #include <th/container/pack.hpp>
 #include <th/container/packed_pack.hpp>
+#include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 
@@ -24,6 +28,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
@@ -33,118 +38,12 @@ std::filesystem::path gameRoot()
     return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
-/// Bits into 16 bit little endian words, each filled from its top bit: the
-/// order the decoder reads them in.
-class BitWriter
-{
-public:
-    void put(u32 value, u32 count)
-    {
-        for (u32 i = count; i-- > 0;) {
-            m_word = (m_word << 1) | ((value >> i) & 1u);
-            if (++m_bits == 16) {
-                flush();
-            }
-        }
-    }
-
-    /// Zero bits up to the end of the current word.
-    void pad()
-    {
-        while (m_bits != 0) {
-            put(0, 1);
-        }
-    }
-
-    void raw(const Bytes& bytes) { m_out.insert(m_out.end(), bytes.begin(), bytes.end()); }
-
-    [[nodiscard]] Bytes finish()
-    {
-        pad();
-        return m_out;
-    }
-
-private:
-    void flush()
-    {
-        m_out.push_back(static_cast<u8>(m_word & 0xFF));
-        m_out.push_back(static_cast<u8>(m_word >> 8));
-        m_word = 0;
-        m_bits = 0;
-    }
-
-    Bytes m_out;
-    u32 m_word = 0;
-    u32 m_bits = 0;
-};
-
-Bytes le32(u32 value)
-{
-    return {static_cast<u8>(value), static_cast<u8>(value >> 8), static_cast<u8>(value >> 16),
-            static_cast<u8>(value >> 24)};
-}
-
-/// One uncompressed block: the header ends four bits into a word, so four
-/// bits of padding come before the three repeated offsets and the bytes.
-Bytes uncompressedStream(const Bytes& data, bool translate, u32 translationSize)
-{
-    BitWriter bits;
-    bits.put(translate ? 1u : 0u, 1);
-    if (translate) {
-        bits.put(translationSize, 32);
-    }
-    bits.put(3, 3);
-    bits.put(static_cast<u32>(data.size()), 24);
-    bits.pad();
-    for (u32 i = 0; i < 3; ++i) {
-        bits.raw(le32(1));
-    }
-    Bytes body = data;
-    if (body.size() % 2 != 0) {
-        body.push_back(0);
-    }
-    bits.raw(body);
-    return bits.finish();
-}
-
-/// A pretree in which symbols 13, 17 and 18 have two bit codes 00, 01 and 10:
-/// enough to send lengths of 4 and runs of zeros.
-void sendPretree(BitWriter& bits)
-{
-    for (u32 symbol = 0; symbol < 20; ++symbol) {
-        bits.put(symbol == 13 || symbol == 17 || symbol == 18 ? 2u : 0u, 4);
-    }
-}
-
-void zeros(BitWriter& bits, u32 count)
-{
-    while (count >= 20) {
-        const u32 run = std::min<u32>(count, 51);
-        bits.put(2, 2); // symbol 18: 20 to 51 zeros
-        bits.put(run - 20, 5);
-        count -= run;
-    }
-    if (count >= 4) {
-        bits.put(1, 2); // symbol 17: 4 to 19 zeros
-        bits.put(count - 4, 4);
-        count = 0;
-    }
-    REQUIRE(count == 0);
-}
-
-void fours(BitWriter& bits, u32 count)
-{
-    for (u32 i = 0; i < count; ++i) {
-        bits.put(0, 2); // symbol 13: a length of 4 down from 0, modulo 17
-    }
-}
-
 } // namespace
 
 TEST_CASE("an uncompressed LZX block hands its bytes back", "[container]")
 {
     const Bytes data{'R', 'P', 'K', 0, 6};
-    const Bytes stream = uncompressedStream(data, false, 0);
+    const Bytes stream = lzx::uncompressedStream(data, false, 0);
     Result<Bytes> out = container::lzxDecode(stream, data.size(), 17);
     REQUIRE(out);
     CHECK(*out == data);
@@ -156,28 +55,8 @@ TEST_CASE("an uncompressed LZX block hands its bytes back", "[container]")
 
 TEST_CASE("a verbatim LZX block decodes its literals and a match", "[container]")
 {
-    // main tree: the literals A to H and the match element 280 (slot 3, the
-    // offset 1, the shortest length 2) four bits each, everything else unused
-    BitWriter bits;
-    bits.put(0, 1);  // no call translation
-    bits.put(1, 3);  // verbatim block
-    bits.put(5, 24); // of five bytes
-    sendPretree(bits);
-    zeros(bits, 65);
-    fours(bits, 8);
-    zeros(bits, 256 - 73);
-    sendPretree(bits);
-    zeros(bits, 24);
-    fours(bits, 1);
-    zeros(bits, 528 - 281);
-    sendPretree(bits);
-    zeros(bits, 249);
-    // the codes in the order of their symbols: A 0000 ... H 0111, 280 1000
-    bits.put(0b0000, 4); // A
-    bits.put(0b0001, 4); // B
-    bits.put(0b1000, 4); // the match: B once more, twice
-    bits.put(0b0010, 4); // C
-    const Bytes stream = bits.finish();
+    // the literals A and B, a match of B twice and the literal C
+    const Bytes stream = lzx::verbatimStream();
 
     Result<Bytes> out = container::lzxDecode(stream, 5, 17);
     REQUIRE(out);
@@ -190,7 +69,7 @@ TEST_CASE("the call translation of an LZX stream is undone", "[container]")
     // one at 8 with -2 becomes -2 + 100; nothing within the last ten bytes moves
     Bytes data{0x90, 0x90, 0x90, 0xE8, 15,   0,    0,    0,    0xE8, 0xFE, 0xFF, 0xFF, 0xFF, 0x90,
                0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xE8, 1,    0,    0,    0};
-    const Bytes stream = uncompressedStream(data, true, 100);
+    const Bytes stream = lzx::uncompressedStream(data, true, 100);
     Result<Bytes> out = container::lzxDecode(stream, data.size(), 17);
     REQUIRE(out);
     Bytes expected = data;
@@ -216,6 +95,48 @@ TEST_CASE("a packed pack is told by the magic after its size word", "[container]
     head[7] = 0xED;
     CHECK_FALSE(container::isPackedPack(head));
     CHECK_FALSE(container::unpackPack(head).ok());
+}
+
+TEST_CASE("a pack cut into compressed blocks opens as the pack inside", "[container]")
+{
+    ListBuilder top;
+    top.add(container::kConsoleMarkerItem, Bytes{1});
+    top.add(container::packItem::kPackId, Bytes{0, 0, 1, 53});
+    ByteWriter w;
+    w.fixedString("RPK", 4);
+    w.u16v(6);
+    w.u16v(70);
+    w.u32v(309);
+    w.u32v(0);
+    w.fixedString("Console", container::PackHeader::kTitleSize);
+    w.bytes(top.build());
+    const Bytes inner = w.take();
+    const Bytes tail(16, 0x7D);
+    for (const u32 blockSize : {4096u, 64u, 7u}) {
+        INFO(blockSize);
+        const Bytes packed = lzx::packedPack(inner, blockSize, tail);
+        CHECK(container::detectFileKind(packed, packed.size()) == container::FileKind::PackedPack);
+        Result<container::PackedPackHeader> header = container::readPackedPackHeader(packed);
+        REQUIRE(header);
+        CHECK(header->unpackedSize == inner.size());
+        CHECK(header->blockSize == blockSize);
+        Result<Bytes> unpacked = container::unpackPack(packed);
+        REQUIRE(unpacked);
+        Bytes expected = inner;
+        expected.insert(expected.end(), tail.begin(), tail.end());
+        CHECK(*unpacked == expected);
+        Result<container::Pack> pack = container::Pack::fromMemory(packed, "console.prp");
+        REQUIRE(pack);
+        CHECK(pack->header().title == "Console");
+        CHECK(pack->header().packId == 309);
+        CHECK(pack->topList().has(container::kConsoleMarkerItem));
+
+        // one byte short of the tail, and a block that claims more than the file holds
+        CHECK_FALSE(container::unpackPack(ByteSpan(packed.data(), packed.size() - 1)).ok());
+        Bytes broken = packed;
+        broken[container::PackedPackHeader::kSize + 3] = 0xFF;
+        CHECK_FALSE(container::unpackPack(broken).ok());
+    }
 }
 
 TEST_CASE("the seven packed files of the root are packs of the console build", "[container][game]")

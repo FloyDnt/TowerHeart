@@ -218,7 +218,11 @@ std::optional<StoredText> storedTextBlock(const container::Pack& pack, u32 item)
     }
     const container::Entry& text = list->entries[2];
     StoredText block;
-    block.path = container::readLengthString(pack.bytes(), list->entries[0]);
+    try {
+        block.path = container::readLengthString(pack.bytes(), list->entries[0]);
+    } catch (const ReadError&) {
+        return std::nullopt; // the path runs past its field
+    }
     block.text = pack.bytes().subspan(static_cast<size_t>(text.offset()), static_cast<size_t>(text.size()));
     return block;
 }

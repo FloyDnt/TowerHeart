@@ -3,12 +3,66 @@
 Asset studio for *Overlord* (2007). Point it at an installation of the game and it indexes every
 resource pack, map and media file, shows the content in an editor-style window (OpenGL viewport,
 asset browser, inspector, console, and a Format Lab document over the raw bytes) and exports it to open formats — models with skeletons and
-animations, textures, maps with all placed objects, sounds, videos, scripts.
+animations, textures, maps with all placed objects, sounds, videos, scripts, text.
 
-Status: early. The core libraries, the command line tool, the catalog and the Qt shell (launcher,
-main window, asset browser, inspector, OpenGL viewport) work on the whole game, and the export
-pipeline writes assets as they are stored; the format exporters (glTF, images, media, tables) are
-next.
+It comes as two programs: `TowerHeart.exe`, the window, and `thcli.exe`, the same readers and exporters
+on the command line.
+
+![A model of the game in the viewport, its animations in the timeline](media/viewport-model.png)
+
+## Getting started
+
+1. **Install.** Unpack the archive (`TowerHeart-<version>-win64.zip`) anywhere you like; there is no
+   installer. The window keeps its log and the list of recent projects under `%APPDATA%\TowerHeart`
+   and its settings in the registry key of the user (`HKCU\Software\TowerHeart`); the program folder
+   stays as it was unpacked. It needs Windows 10 version 1903 or later and a graphics driver
+   with OpenGL 4.5. The game has to be installed too: the tool reads its files and ships none of them.
+2. **Open a project.** Start `TowerHeart.exe`. In the launcher pick *New project...*, name it, point
+   *Game folder* at the installation (the folder that holds `Resources` and `Maps`) and *Project
+   folder* at a folder of your own; the project file and the cache are written there. Next time the
+   project is in the *Recent projects* list. The window opens at once and indexes the installation in
+   the background; a project that has been opened before reads the catalog from its cache instead.
+3. **Find an asset.** The *Content* tree on the left filters by kind, resource pack or map; the *Assets*
+   table lists what is left, and the search field matches names and chunk keys (`beetle`,
+   `[FIRE_BEETLE]OBJ`). The *All / Base game / Expansion* box narrows the table to one half of the
+   installation. A single click selects a row and fills the *Inspector*; a double click opens it.
+4. **Look at it.**
+   - A **model** opens in the viewport: drag with the left button to orbit, with the right or middle
+     button to pan, wheel to zoom, `F` to frame, `1` `3` `7` for the front, side and top view, `F5` for
+     the fly camera. The *Timeline* lists the animations that fit its skeleton; the *Inspector* lists
+     its parts and materials. *View* switches the skeleton, bounds, wireframe, fog and shading modes.
+   - A **texture** opens in a picture view with its mip levels, faces and colour channels.
+     ![A texture with its mips and channels](media/texture-viewer.png)
+   - A **map** loads its landscape and every placed object under the sky of its lighting preset. The
+     *Map* panel switches families of objects, editor helpers, spawn groups, cutscene cameras, links,
+     script calls, point lights and environment zones on and off, picks the lighting preset and the
+     object groups, and sets the groups the way one of the map states of the file does. Click an object
+     to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
+     it blends to and its two radii.
+     ![A map with the Map panel, its environment zones and map states, and a zone in the Inspector](media/map-panel.png)
+   - The **Cutscenes** panel, next to *Map*, lists every cutscene of the open map with its events; a
+     click on a row shows, in the *Inspector*, the camera, the line of dialogue as text, the voice
+     file and the Lua the event runs.
+     ![The cutscenes of a map](media/cutscenes-panel.png)
+   - A **script** opens as source decompiled from the byte code, as a listing or as stored; the
+     panel on the right lists the objects that mention it.
+     ![A script of a map](media/script-viewer.png)
+5. **Export.** Select assets in the table and pick *Export selected...* from the context menu (or
+   *File → Export...* for the open one). Choose a folder and a preset; the run shows up in the
+   *Jobs* panel with a cancel button. A model goes out as glTF 2.0 with its skeleton, clips and PNG
+   textures, a picture as PNG, TGA or DDS, a map as a glTF scene with a CSV of its entities. The
+   folder gets a `report.json` that says what was written. *File → Export text...* writes every
+   string table and the quests. The same runs are available as `thcli export`, see below.
+6. **Read a sound.** A sound opens as a waveform with play, loop and volume controls; the
+   *Inspector* gives its codec, rate, channels and length. An export writes a 16 bit PCM `.wav`.
+   ![A sound with its waveform and fields](media/sound-viewer.png)
+
+Anything the tool has no viewer for opens in the Format Lab: *Open in Format Lab* in the context
+menu of the table shows the bytes of the record, its structure tree, the names of the fields that
+are known and a survey of the whole class. See *Running* below for how to open it from the command
+line.
+
+![The Format Lab on a model record](media/format-lab.png)
 
 ## Layout
 
@@ -22,7 +76,7 @@ src/project     project files and the asset catalog
 src/lab         format research bench: field schema, class statistics, hex with field marks,
                 record diff, value search, and the Qt-free half of the Format Lab window
 src/app         Qt 6 application (launcher, main window, panels, viewport)
-src/cli         thcli — scan / info / dump / map / catalog / extract / export / model / texture / script / lab
+src/cli         thcli — the command line tool, one command per reader (see Command line)
 tests           Catch2 unit tests and tests over a real installation
 scripts         environment setup (setup_env.ps1, install_qt.py)
 ```
@@ -75,51 +129,205 @@ The asset key comes first; the fields behind it are `view=hex|tree|stats|find`, 
 `find=f32:lo[:hi]|i32:N|bytes:<hex digits>|text:<string>` and `offset=N`. A key with no chunk opens the
 whole file: the top list of a pack, the main list of a map.
 
+A map opens the same way, and the switches of the *Map* panel can be set before it shows:
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.omp" --layout-preset map --map-show "zones,no-helpers"
+```
+
+`--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
+and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
+lighting preset and `--map-select "<name|id>"` selects one object.
+
 ## Command line
 
-```
-thcli scan <game root>                  content files of the installation
-thcli info <file> [--json]              header and record summary of a pack / map / media file
-thcli dump <file> [--depth N]           structure tree of any list based file
-thcli map <file.omp> [--entities] [--json]   terrain, groups, entities, camera, references, scripts,
-                                            map states and the start state
-    [--calls]                               the calls of its scripts and the arrows the spatial ones draw
-    [--root <gameRoot>] [--csv <out.csv>]   --root resolves template names/models and the environment
-                                            zones with their presets and radii, --csv writes entities
-thcli catalog <game root> [--unknown] [--json]   asset catalog of the whole installation
-thcli extract <pack> <chunk> [<out>]     raw bytes of one main list record
-thcli extract <pack> --all <outDir>      raw bytes of every main list record
-thcli export <game root> --out <dir>     export assets of the catalog and write report.json
-    [--kind name] [--search text] [--expansion] [--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] [--json]
-    [--texture-format png|tga|dds] [--mip N] [--flip]   pictures
-    [--model-format gltf|glb] [--embed-textures] [--animations own|all|none]   models
-    [--audio-format wav|stored] [--video-format png-sequence|mp4]   sounds and video
-    [--script-listing]                                  a byte code listing beside every script
-    [--map-terrain-texture N] [--map-empty-nodes]       maps: the baked landscape picture, nodes for entities that draw nothing
-    [--text] [--text-only]                              the text of the installation, with the assets or alone
-thcli model <pack> <chunk> [--root <gameRoot>] [--json]    skeleton, mesh slots, animations
-thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]   size, mips, faces, colour key
-thcli script <file> [<name>] [--source] [--json]    Lua 5.0 byte code listing, or the source decompiled from it
-thcli shader <game root|System.psp> [<name|chunk>] [--source] [--json]   the vertex and pixel programs of the
-                                         system pack: profile, inputs, samplers, constant table, console build
-thcli lab tree <root> <file>|<chunk>     structure tree of one record
-thcli lab hex <root> <file>|<chunk>      hex dump with the field starts of the record marked
-thcli lab hex <file> [--offset N] [--end N] [--width N]
-thcli lab stats <root> --class a,b,c,d   every record of a class, field by field: how many carry it,
-    [--path a.b] [--field N] [--cache dir] [--json]  its sizes, the kind of its bytes, i32/f32 ranges
-                                         and the most frequent values; --class also takes an asset
-                                         kind name, --path descends into a nested list first
-thcli lab diff <root> <key A> <key B>    two records: only A, only B, same, or the first byte that differs
-thcli lab find <file> | <root> <key>     offsets of a value: --f32 lo[:hi] | --i32 N | --bytes 4f4e |
-    [--fields] [--aligned] [--ignore-case] [--limit N]   --text <string>; --fields looks only inside
-                                         the leaf fields of the list tree and names the field
-thcli lab schema [--class <name|a,b,c,d>]   classes of the schema, or the fields of one class; no
-    [--json] [--markdown]                game root needed; --markdown prints the field table a
-                                         format note carries, path/name/type/confidence, one class
-                                         at a time
+`thcli <command> ...` reads files and prints what it finds; nothing it does writes to the game folder.
+The examples below use `$game` for the installation folder and `$pack` for one resource pack:
 
-global options: --verbose  --quiet  --log <file>  --json (info / map / catalog / extract / export / model / texture / script / lab)
+```powershell
+$game = "D:\Games\Overlord"
+$pack = "$game\Resources\Character Beetle.prp"
+$map  = "$game\Maps\domain_01\Sub 01 - Slave Camp\SlaveCamp.omp"
+$domain = "$game\Maps\domain_01\Main Domain\HalflingMain.omp"
 ```
+
+A record of a pack is named by its chunk key, `[NAMESPACE]KIND\index`, shown in the *Chunk* column of
+the asset browser and printed by `catalog`. `thcli --help` lists every option; the output here is cut
+to its first lines.
+
+### Look at the installation
+
+```powershell
+thcli scan $game                          # content files by kind
+thcli catalog $game --kind sound --search beetdeath   # the asset catalog, filtered
+thcli info $pack                          # header and records of a pack, a map or a media file
+thcli info "$game\lightset2.dta"          # a pack of the console build, unpacked on the fly
+thcli dump $pack --depth 1                # structure tree of any list based file
+```
+
+```
+2450 content files under <game root>
+  resource pack: 192 files, 3 248 634 887 bytes
+  map: 37 files, 58 909 743 bytes
+```
+
+```
+sound  beetdeath01  [FIRE_BEETLE]SFX\10  Character Beetle.prp
+sound  beetdeath02  [FIRE_BEETLE]SFX\11  Character Beetle.prp
+```
+
+```
+lightset2.dta: packed resource pack (1 094 bytes)
+  packed     : 1 026 bytes of LZX in blocks of 1 024, 2 009 bytes unpacked
+  console    : item 5555 - the values inside the lists are big endian
+  title      : CS_gates
+```
+
+Seven loose files in the root of the installation (`lightset1.dta` to `lightset6.dta` and `diffuse1.clr`)
+are packs of the console build written through its compressor. Every command that takes a pack, and the
+Format Lab, reads them as the pack inside.
+
+### Models, pictures, sound, video
+
+```powershell
+thcli model $pack "[FIRE_BEETLE]OBJ\10"        # skeleton, mesh slots, animations
+thcli texture $pack "[FIRE_BEETLE]TX\9" out.tga # size, mips, faces; the optional file is the picture
+thcli sound $pack "[FIRE_BEETLE]SFX\10"        # codec, rate, channels, frames, loop
+thcli video "$game\Video\Attract.bik"          # size, frame rate, frames, audio track
+thcli video "$game\Video\Attract.bik" --frame 100 frame.tga   # one decoded frame
+```
+
+```
+model      : Green_Beetle  ([FIRE_BEETLE]OBJ\10)
+skeleton   : 43 bones, roots Root, skinned
+meshes     : 2
+animations : 1
+  [FIRE_BEETLE]ANIM\1  Run  13 frames, 39 tracks at 15.000150 fps
+```
+
+```
+sound      : beetdeath01  ([FIRE_BEETLE]SFX\10)
+container  : wav
+codec      : IMA ADPCM 4 bit
+rate       : 48000 Hz
+```
+
+`extract` writes the bytes of a record as the pack stores them, which is the way to hand one record
+to another program:
+
+```powershell
+thcli extract $pack "[FIRE_BEETLE]SFX\10" beetdeath01.bin
+thcli extract $pack --all raw\                 # every main list record
+```
+
+### Maps and cutscenes
+
+```powershell
+thcli map $map                                 # terrain, camera, environment, resources, scripts, map states
+thcli map $map --entities --root $game --csv entities.csv   # the placed objects, named from their templates
+thcli map $domain --root $game                 # with the root: the environment zones, their presets and radii
+thcli map $map --calls                         # the calls of its scripts and the arrows they draw
+thcli cutscene $map                            # the cutscene bodies of the map
+thcli cutscene $map FATTY --root $game --lang English       # one scene, event by event, lines as text
+```
+
+```
+map        : SlaveCamp  (D1_SUB1_MAP1)
+size       : 512 x 512  terrain 512 x 512  water level 16
+environment: Environment Halfling - WorkCamp (id 159383553, pack 38)
+states     : 3 map states, start DEFAULT, music Halfling_Tunnel_Dimly_lit.mp3
+  Default  30 layers: 0 on, 6 off, 24 as they are
+  SubConquered  29 layers: 4 on, 0 off, 25 as they are
+```
+
+```
+zones      : 16 environment zones (16 of 16 entities with a template of the resource table), 6 presets (16 found); 7 with radii of their own, 9 take the Range Start/End of their preset; outer radius 30..80
+  33557637  BASE  -  Env Halfling Red -> Halfling Surface Red  range 40..60 (preset)
+  33555560  BASE  -  Env Halfling  Elf entrance -> Halfling Elf Entrance  range 10..30
+```
+
+```
+  name                     tracks  events  length     hooks  centre
+  CS1_START                1       5       6.00 s     3      -
+  FATTY                    1       35      15.00 s    2      -
+```
+
+### Scripts and text
+
+```powershell
+thcli script $map                              # a map holds many scripts: lists none, asks for a name
+thcli script $map c_open_gate --source         # Lua 5.0 source decompiled from the byte code
+thcli script $map c_open_gate                  # the byte code listing, with the stored source under it
+thcli text $game --search troll --lang English # string tables: TAG@SCENE ID@TEXT ID and the text
+thcli quests $game --lang English              # the quest records with their strings resolved
+```
+
+```
+D1_SD1_WorkCamp@200@20     That Troll ate my brother!
+```
+
+### The system pack and the interface
+
+```powershell
+thcli shader $game                             # vertex and pixel programs, one line each
+thcli shader $game Metal --disasm              # one program, instruction by instruction
+thcli effect $game Char_Water_Splash           # particle effect: types, events, sprite cells
+thcli action $game Overlord_Hit                # sound action: its events and the sound each plays
+thcli layout $game AnnounceWin                 # interface window: tree of controls in a 1920 x 1080 space
+```
+
+```
+[SHADERS]VS\0   Metal   vs_2_0  1736 bytes   82 instructions   6 constants   0 samplers  VS\Metal.fva
+```
+
+### Export
+
+```powershell
+thcli export $game --out out --kind model --search Green_Beetle           # glTF with textures
+thcli export $game --out out --kind texture --search Green_Beetle_Color --texture-format png
+thcli export $game --out out --kind sound --search beetdeath01 --audio-format wav
+thcli export $game --out out --kind map --search SlaveCamp                # scene, entities, scripts
+thcli export $game --out out --text-only                                  # every string table and quest
+thcli export $game --out out --kind model --dry-run                       # print the plan, write nothing
+```
+
+```
+1 assets: 1 ok, 0 failed, 0 skipped
+5 files, 1 481 750 bytes
+report: out/report.json
+```
+
+### Format Lab on the command line
+
+The Format Lab reads a record by `<file>|<chunk>` under the game root. These commands print what the
+Format Lab window shows:
+
+```powershell
+$key = "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\10"
+thcli lab tree $game $key                      # structure of one record
+thcli lab hex $game $key                       # hex dump with the field starts marked
+thcli lab stats $game --class model            # every record of a class, field by field
+thcli lab unknown $game --class mesh           # only the fields the schema does not name yet
+thcli lab diff $game $key "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\5"   # two records
+thcli lab find $pack --text beet_hop01 --limit 3   # offsets of a value
+thcli lab schema --class model                 # the known fields of a class; needs no game
+```
+
+```
+Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record (75,0,65,0), 11 fields
+  [20] chunk @1946818 +23  "[FIRE_BEETLE]OBJ\10"
+  [21] name @1946841 +16  "Green_Beetle"
+```
+
+### Options
+
+```
+global options: --verbose  --quiet  --log <file>
+```
+
+`--json` replaces the text report of a command with one machine readable JSON document on stdout, for
+scripting and automated checks. `--quiet` lowers logging to errors only; `--log <file>` also writes
+every log line to that file.
 
 `script` names the chunk the way the file stores it: on a map it is the name of the script record
 (or its number), in a pack the chunk or the display name of the entity template that carries the
@@ -129,10 +337,6 @@ code instead of the listing (on a map the stored source follows it for compariso
 quest file keep no source, so the decompiled text is the only one). The decompiled source compiles
 back to the same byte code with the compiler of the game, Lua 5.0, apart from a few chunks whose
 byte code was patched by hand.
-
-`--json` replaces the text report with a single machine readable JSON document on stdout, for
-scripting and automated checks. `--quiet` lowers logging to errors only; `--log <file>` also writes
-every log line to that file.
 
 ## Exporting
 
@@ -150,9 +354,11 @@ is reported as skipped, naming the task that will bring it; the exit code is 1 w
 failed.
 
 Pictures go out as PNG, TGA or DDS (`--texture-format`, `--mip`, `--flip`), models as glTF 2.0
-with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`), sounds as a
-decoded 16 bit PCM wave file or as the record stores them (`--audio-format`), and video as a
-numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
+with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`) and the colours of
+their vertices as `COLOR_0` - RGBA where the material of the game reads the alpha of the vertex (the
+reflective and waterfall classes), RGB elsewhere, with an alpha that is not opaque kept beside it as
+`_VERTEX_ALPHA` - sounds as a decoded 16 bit PCM wave file or as the record stores them
+(`--audio-format`), and video as a numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
 build carries encoders for one (`--video-format`). Scripts go out as Lua source, rebuilt from the
 byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,
 of an entity template or of the quest file; where the record kept the source its editor compiled, a
@@ -192,6 +398,20 @@ could play.
 `<name>.thproj` is a small JSON file: `gameRoot` (the installation), `outputDir` (exports) and
 `cacheDir`, relative paths resolved against the project folder. Recent projects are kept in
 `%APPDATA%\TowerHeart\recent.json`.
+
+## What the tool does not do
+
+- It does not write to the game. Packs, maps and media are opened for reading, and every export goes
+  to the folder you name; the installation is never modified, patched or repacked.
+- It does not contain the game. No model, picture, sound, map or text of *Overlord* is shipped in the
+  archive or the repository; the tool needs an installation you own and reads it in place.
+- It does not edit. There is no editor for maps, scripts or records, and nothing is written back into a
+  pack. The Format Lab shows bytes and names fields; it does not change them.
+- It does not export every format it can read back: a record of a kind no exporter handles is written
+  as the bytes the pack stores, and the report says so.
+- It does not run the game's logic. Scripts are decompiled and listed, never executed; cutscenes are
+  listed with their cameras, lines and calls, not played.
+- It does not need a network connection and sends nothing anywhere.
 
 ## Licence
 

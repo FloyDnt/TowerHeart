@@ -66,8 +66,10 @@ Result<Bytes> unpackPack(ByteSpan file)
         return header.error();
     }
     const u32 windowBits = static_cast<u32>(std::countr_zero(header->windowSize));
+    // the size word is not checked against the blocks until they are
+    // unpacked: reserve no more than eight bytes per byte of the file
     Bytes out;
-    out.reserve(header->unpackedSize + kTailSize);
+    out.reserve(std::min<u64>(header->unpackedSize, file.size() * 8) + kTailSize);
     u64 at = PackedPackHeader::kSize;
     while (out.size() < header->unpackedSize) {
         if (at + 6 > file.size()) {

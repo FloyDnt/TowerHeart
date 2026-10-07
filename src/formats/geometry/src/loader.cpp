@@ -518,7 +518,15 @@ Status parseIndices(ByteSpan file, const Entry& entry, Mesh& mesh)
 
 /// A counted block { 21: i32 count, 22: count * itemSize bytes }; an empty
 /// block (one zero byte) or a missing pair reads as zero items.
-Result<std::pair<i32, const Entry*>> countedBlock(ByteSpan file, const Entry& entry, u64 itemSize, const char* what)
+/// A {21 count, 22 items} block. The data field is handed out by value: the
+/// list it was found in ends with the call.
+struct CountedBlock
+{
+    i32 items = 0;
+    std::optional<Entry> data; // empty when the block stores no items
+};
+
+Result<CountedBlock> countedBlock(ByteSpan file, const Entry& entry, u64 itemSize, const char* what)
 {
     const std::optional<List> block = container::parseList(file, entry);
     if (!block) {
@@ -527,14 +535,14 @@ Result<std::pair<i32, const Entry*>> countedBlock(ByteSpan file, const Entry& en
     const Entry* count = block->find(21);
     const Entry* data = block->find(22);
     if (!count || !data) {
-        return std::pair<i32, const Entry*>{0, nullptr};
+        return CountedBlock{};
     }
     const i32 items = container::readI32(file, *count);
     if (items < 0 || static_cast<u64>(items) * itemSize != data->size()) {
         return Error(std::string(what) + " buffer holds " + std::to_string(data->size()) + " bytes for " +
                      std::to_string(items) + " items");
     }
-    return std::pair<i32, const Entry*>{items, data};
+    return CountedBlock{items, *data};
 }
 
 /// Element 13: the local node hierarchy the mesh was authored in (20 the root
@@ -577,27 +585,27 @@ Status parseSkinBlock(ByteSpan file, const Entry& entry, Mesh& mesh)
         }
     }
     if (const Entry* matrices = list->find(24)) {
-        Result<std::pair<i32, const Entry*>> block = countedBlock(file, *matrices, kMatrixSize, "inverse bind");
+        Result<CountedBlock> block = countedBlock(file, *matrices, kMatrixSize, "inverse bind");
         if (!block) {
             return block.error();
         }
-        if (block->second != nullptr) {
-            ByteReader r = container::readerFor(file, *block->second);
-            mesh.inverseBind.reserve(static_cast<size_t>(block->first));
-            for (i32 i = 0; i < block->first; ++i) {
+        if (block->data) {
+            ByteReader r = container::readerFor(file, *block->data);
+            mesh.inverseBind.reserve(static_cast<size_t>(block->items));
+            for (i32 i = 0; i < block->items; ++i) {
                 mesh.inverseBind.push_back(r.mat4());
             }
         }
     }
     if (const Entry* boxes = list->find(25)) {
-        Result<std::pair<i32, const Entry*>> block = countedBlock(file, *boxes, kObbSize, "bone box");
+        Result<CountedBlock> block = countedBlock(file, *boxes, kObbSize, "bone box");
         if (!block) {
             return block.error();
         }
-        if (block->second != nullptr) {
-            ByteReader r = container::readerFor(file, *block->second);
-            mesh.boneBoxes.reserve(static_cast<size_t>(block->first));
-            for (i32 i = 0; i < block->first; ++i) {
+        if (block->data) {
+            ByteReader r = container::readerFor(file, *block->data);
+            mesh.boneBoxes.reserve(static_cast<size_t>(block->items));
+            for (i32 i = 0; i < block->items; ++i) {
                 mesh.boneBoxes.push_back(readObbFrom(r));
             }
         }
@@ -677,14 +685,14 @@ Status parseBvh(ByteSpan file, const Entry& entry, Mesh& mesh)
 /// Field 50 of the record: an array of oriented boxes.
 Status parseBoxes(ByteSpan file, const Entry& entry, Mesh& mesh)
 {
-    Result<std::pair<i32, const Entry*>> block = countedBlock(file, entry, kObbSize, "box array");
+    Result<CountedBlock> block = countedBlock(file, entry, kObbSize, "box array");
     if (!block) {
         return block.error();
     }
-    if (block->second != nullptr) {
-        ByteReader r = container::readerFor(file, *block->second);
-        mesh.boxes.reserve(static_cast<size_t>(block->first));
-        for (i32 i = 0; i < block->first; ++i) {
+    if (block->data) {
+        ByteReader r = container::readerFor(file, *block->data);
+        mesh.boxes.reserve(static_cast<size_t>(block->items));
+        for (i32 i = 0; i < block->items; ++i) {
             mesh.boxes.push_back(readObbFrom(r));
         }
     }
