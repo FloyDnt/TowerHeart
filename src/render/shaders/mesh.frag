@@ -9,6 +9,7 @@
 in vec3 vNormal;
 in vec2 vUv;
 in vec3 vWorld;
+in vec4 vColor;
 
 uniform sampler2D uDiffuse;
 uniform vec4 uColor;
@@ -32,6 +33,10 @@ uniform vec3 uFogColor;
 uniform vec2 uFogRange; // start, end; end > start guaranteed by the caller
 uniform vec3 uCameraPos;
 uniform int uUnlit;
+// the colour element of the vertices, the way the vertex programs of the
+// game read it: 0 ignored, 1 the lit colour times rgb, 2 times red alone
+// (the wind and tree classes, whose green and blue are deform weights)
+uniform int uVertexColor;
 // the material paints one colour and samples no map at all
 uniform int uFlatColor;
 uniform int uAlphaTest;
@@ -49,6 +54,7 @@ uniform int uAlphaFromMask;
 // exponent and multiplier of the highlight; a zero exponent draws none
 uniform float uSpecularPower;
 uniform float uSpecularStrength;
+uniform vec3 uSpecularColor;
 uniform int uSelected;
 uniform vec3 uSelectTint;
 // 0 = lit, 1 = unlit (overrides the material switch below), 2 = normals debug
@@ -213,7 +219,8 @@ void main()
         }
         float lambert = max(dot(n, normalize(-uLightDir)), 0.0);
         float fill = max(dot(n, normalize(-uLight2Dir)), 0.0);
-        color = base.rgb * (uAmbient + uLightColor * lambert + uLight2Color * fill);
+        vec3 tint = uVertexColor == 1 ? vColor.rgb : (uVertexColor == 2 ? vColor.rrr : vec3(1.0));
+        color = base.rgb * (uAmbient + uLightColor * lambert + uLight2Color * fill) * tint;
         if (uTerrain != 0) {
             vec3 pointSum = vec3(0.0);
             for (int i = 0; i < uPointCount; ++i) {
@@ -231,7 +238,7 @@ void main()
             vec3 view = normalize(uCameraPos - vWorld);
             vec3 light = normalize(-uLightDir);
             float highlight = pow(max(dot(reflect(-light, n), view), 0.0), uSpecularPower) * uSpecularStrength;
-            vec3 tint = uHasSpecularMap != 0 ? texture(uSpecularMap, vUv).rgb : vec3(1.0);
+            vec3 tint = uHasSpecularMap != 0 ? texture(uSpecularMap, vUv).rgb : uSpecularColor;
             color += highlight * tint * maskTexel.g * uLightColor;
         }
         if (uFogEnabled != 0) {

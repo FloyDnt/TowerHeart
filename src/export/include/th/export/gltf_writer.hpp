@@ -63,9 +63,14 @@ struct GltfMaterial
     GltfAlphaMode alphaMode = GltfAlphaMode::Opaque;
     f32 alphaCutoff = 0.5f; // only written for Mask
     bool doubleSided = true;
-    /// What the record says beyond glTF: the shader class and its type, the
-    /// blend byte and every number by field id. Written as the extras of the
-    /// material when not empty.
+    /// The program of the class lets the alpha of the vertex colour through
+    /// to the pixel, so COLOR_0 goes out with its alpha. Otherwise it goes
+    /// out as red, green and blue, and a stored alpha other than 255 travels
+    /// as _VERTEX_ALPHA, which no viewer multiplies into the surface.
+    bool vertexAlpha = false;
+    /// What the record says beyond glTF: the shader class and its type, how
+    /// its program reads the vertex colour, the blend byte and every number by
+    /// field id. Written as the extras of the material when not empty.
     json::Value extras;
 };
 
@@ -83,6 +88,9 @@ struct GltfPart
     std::string name;
     /// Triangles wound clockwise seen from outside, as the records wind them.
     /// On a skinned slot the vertex bone indices select an entry of `joints`.
+    /// A declared colour element goes out as COLOR_0, with or without its
+    /// alpha as GltfMaterial::vertexAlpha of the slot says; a slot without a
+    /// material keeps the alpha out of it.
     geometry::Mesh mesh;
     int material = -1; // index into GltfScene::materials, -1 for none
     /// Palette of a skinned slot: entry i is the index of a bone of

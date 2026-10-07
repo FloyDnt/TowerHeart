@@ -290,11 +290,14 @@ TEST_CASE("the bare preset beside the Blue Cave map opens with the names of the 
     CHECK(names.contains("light0Color"));
     CHECK(names.contains("waterAlpha"));
     // the head of a record (chunk, name, global id) is not in the file; of the
-    // 33 fields the schema names 19 - the range, the fog, the two lights, the
-    // avatar light, the horizon ring, the water alpha, the glint and the
-    // specular power - and the 14 others are the open questions of the preset
+    // 33 fields the schema names 21 - the range, the fog, the two lights, the
+    // avatar light, the sky grid, the water alpha, the two wave scales, the
+    // specular colour and power - and the 12 others are the open questions of
+    // the preset
     CHECK_FALSE(names.contains("chunk"));
-    CHECK(named == 19);
+    CHECK(names.contains("skyColors"));
+    CHECK(names.contains("waveScaleB"));
+    CHECK(named == 21);
 }
 
 TEST_CASE("every shader class of the installation resolves to a material table", "[lab][game]")
@@ -460,10 +463,11 @@ TEST_CASE("the fields the schema leaves unnamed are the backlog of their class",
     CHECK(record->records == 26666);
     CHECK(unnamedOf(*record, mesh, share).empty());
 
-    // its geometry: only the byte of field 17
+    // its geometry: nothing left either, the byte of element 17 and the
+    // declaration byte got their names in 11.18
     Result<lab::ClassStats> geometry = surveyOf(*catalog, meshClass, {1});
     REQUIRE(geometry);
-    CHECK(unnamedOf(*geometry, mesh, share) == std::set<u32>{17});
+    CHECK(unnamedOf(*geometry, mesh, share).empty());
 
     // the model has nothing left unnamed
     const std::array<u8, 4> modelClass{75, 0, 65, 0};

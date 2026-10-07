@@ -31,9 +31,8 @@ enum class ValueKind : u8
 };
 
 /// One field of a quest record. The names are the properties the executable
-/// lists for a quest; only the three key fields are pinned by their contents,
-/// the domain and the counter are matched by the order of that property table
-/// and stay a reading, not a fact.
+/// lists for a quest, given where the values of the file bear them out; field
+/// 51 has none.
 struct Field
 {
     u32 id = 0;

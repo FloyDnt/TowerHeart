@@ -300,13 +300,14 @@ constexpr FieldEntry kCutsceneFace[] = {
 constexpr FieldEntry kCutsceneShake[] = {
     TH_CUTSCENE_EVENT_HEAD,
     {"50", "shake", FieldType::List, "The numbers of the shake.", Confidence::Fact, true},
-    {"50/20", "shakeType", FieldType::Int32, "1 to 5, 2 on 65 of 81; the kind of shake.", Confidence::Hypothesis},
-    {"50/21", "shake21", FieldType::Float32, "40 on 69 of 81, 10 to 160.", Confidence::Hypothesis},
-    {"50/22", "shake22", FieldType::Float32, "60 on 69 of 81, 20 to 240.", Confidence::Hypothesis},
-    {"50/23", "shake23", FieldType::Float32, "0.15 on 62 of 81, 0.01 to 0.25; an amplitude.", Confidence::Hypothesis},
-    {"50/24", "shake24", FieldType::Float32, "0.3 on 62 of 81, 0.05 to 0.45; an amplitude.", Confidence::Hypothesis},
-    {"50/25", "shake25", FieldType::Float32, "0.5 on 75 of 81.", Confidence::Hypothesis},
-    {"50/27", "duration", FieldType::Float32, "0.5 to 5 seconds on 37 of 81 events.", Confidence::Hypothesis},
+    {"50/20", "iterations", FieldType::Int32,
+     "Iterations (1-5) of the camera shake properties of the executable: 1 to 5, 2 on 65 of 81.", Confidence::Fact},
+    {"50/21", "minFrequency", FieldType::Float32, "Min Frequency: 40 on 69 of 81, 10 to 160.", Confidence::Fact},
+    {"50/22", "maxFrequency", FieldType::Float32, "Max Frequency: 60 on 69 of 81, 20 to 240.", Confidence::Fact},
+    {"50/23", "minAmplitude", FieldType::Float32, "Min Amplitude: 0.15 on 62 of 81, 0.01 to 0.25.", Confidence::Fact},
+    {"50/24", "maxAmplitude", FieldType::Float32, "Max Amplitude: 0.3 on 62 of 81, 0.05 to 0.45.", Confidence::Fact},
+    {"50/25", "relaxation", FieldType::Float32, "Relaxation (0.1-10.0): 0.5 on 75 of 81.", Confidence::Fact},
+    {"50/27", "duration", FieldType::Float32, "Duration (sec): 0.5 to 5 seconds on 37 of 81 events.", Confidence::Fact},
 };
 
 constexpr FieldEntry kCutsceneFade[] = {
@@ -403,10 +404,19 @@ constexpr FieldEntry kMapState[] = {
      Confidence::Fact, true},
     {"21/20", "groupNames", FieldType::Strings, "An int32 count and that many qualified group names, MAPID@GROUP.",
      Confidence::Fact},
-    {"21/22", "groupStates", FieldType::Ints, "One int32 per name, 0, 1 or -1: whether the layer is switched on.",
+    {"21/22", "groupStates", FieldType::List,
+     "{22 int32 count, 23 count x int32}: the state number of every named layer. -1 on 10 006 of the 11 219 rows "
+     "of the game (the layer is left as it is), 1 on 734 and 0 on 400 (on and off), 2 to 4 on 79; no script names "
+     "a map state.",
      Confidence::Hypothesis},
-    {"21/23", "groupOrder", FieldType::Ints, "One int32 per name, 0 to N-1: the order of the layers.",
+    {"21/22/22", "groupStateCount", FieldType::Int32, "Count of the numbers, equal to the count of the names.",
      Confidence::Fact},
+    {"21/22/23", "groupStateValues", FieldType::Ints, "The state numbers.", Confidence::Fact},
+    {"21/23", "groupOrder", FieldType::List, "{22 int32 count, 23 count x int32}: 0 to N-1, the order of the layers.",
+     Confidence::Fact},
+    {"21/23/22", "groupOrderCount", FieldType::Int32, "Count of the numbers.", Confidence::Fact},
+    {"21/23/23", "groupOrderValues", FieldType::Ints, "0 to N-1 in order.", Confidence::Fact},
+    {"21/24", "flag", FieldType::Byte, "One byte, 0 on all 143 states of the game.", Confidence::Fact},
 };
 
 constexpr FieldEntry kMapScript[] = {
@@ -531,9 +541,12 @@ constexpr FieldEntry kEnvironmentPreset[] = {
     {"21", "name", FieldType::String, "Display name of the preset, Halfling Harvest Gold.", Confidence::Fact, true},
     {"22", "globalId", FieldType::Id, "Global id of the record; the reference of a map names it.", Confidence::Fact,
      true},
-    {"3020", "rangeStart", FieldType::Float32, "Range Start: the near distance of the preset, 10 to 120.",
+    {"3020", "rangeStart", FieldType::Float32,
+     "Range Start, 10 to 120: the inner radius of the zone of an Environment Influencer entity that stores no "
+     "fields 63 and 64 of its own (35 of the 128 zones of the game).",
      Confidence::Fact},
-    {"3021", "rangeEnd", FieldType::Float32, "Range End: the far distance of the preset, 15 to 200.", Confidence::Fact},
+    {"3021", "rangeEnd", FieldType::Float32, "Range End, 15 to 200: the outer radius of such a zone.",
+     Confidence::Fact},
     {"3022", "fogColor", FieldType::Color, "Fog Color.", Confidence::Fact},
     {"3023", "fogStart", FieldType::Float32, "Fog Start: where the linear fog begins, measured from the eye.",
      Confidence::Fact},
@@ -548,22 +561,81 @@ constexpr FieldEntry kEnvironmentPreset[] = {
     {"3031", "light1DirX", FieldType::Float32, "Light 1 DX.", Confidence::Fact},
     {"3032", "light1DirY", FieldType::Float32, "Light 1 DY.", Confidence::Fact},
     {"3033", "light1DirZ", FieldType::Float32, "Light 1 DZ.", Confidence::Fact},
-    {"3038", "sunAdditiveColor", FieldType::Color, "Sun Additive Color: the disc of the sun.", Confidence::Fact},
+    {"3038", "sunAdditiveColor", FieldType::Color,
+     "Sun Additive Color, the SunColor of the Sun program: the disc of the sun; stored by 105 of the 210 records.",
+     Confidence::Fact},
     {"3039", "glareAdditive", FieldType::Float32,
-     "Glare Additive from the property table of the executable, 0.1 to 20; the ids 3040 and 3041 that would carry "
-     "its green and blue are in none of the 210 records.",
+     "Glare Additive from the property table of the executable, 0.1 to 20; the table lists Red, Green and Blue "
+     "(0-20) but the ids 3040 and 3041 are in none of the 210 records.",
      Confidence::Hypothesis},
-    {"3042", "avatarLightColor", FieldType::Color, "Avatar Light Color: warm at night.", Confidence::Hypothesis},
-    {"3050", "horizonColors", FieldType::Colors,
-     "160 bytes, 40 packed colours: the ring of the horizon painted by azimuth.", Confidence::Hypothesis},
-    {"3057", "waterColor", FieldType::Color, "Water Color.", Confidence::Fact},
+    {"3042", "avatarLightColor", FieldType::Color,
+     "Avatar Light Color: the one colour among the avatar light properties of the executable and the one colour "
+     "of the run 3042 to 3049; grey by day, warm brown at night, on 207 of 210 records.",
+     Confidence::Fact},
+    {"3050", "skyColors", FieldType::Colors,
+     "160 bytes, 40 packed colours: the sky grid, five bands from the horizon to the zenith by eight sectors of 45 "
+     "degrees of azimuth, row by row. The Skydome program reads it as a table of 5 x 9 (the first column again "
+     "for the wrap); row 0 equals the fog colour on 96 of 173 presets, the brightest column lies at the azimuth of "
+     "light 0 on 34 of 36.",
+     Confidence::Fact},
+    {"3057", "waterColor", FieldType::Color, "Water Color, the GlobalColor of the Water program.", Confidence::Fact},
     {"3058", "waterAlpha", FieldType::Float32, "Water Alpha, 0.0 to 1.0.", Confidence::Fact},
-    {"3070", "waterGlint", FieldType::Color,
-     "A colour, golden on Harvest Gold and pale blue at night; guessed to be the sun's glint on water.",
+    {"3059", "waveScaleA", FieldType::Float32,
+     "1 to 5, on every record: read as Wave A Scale of the water property cluster, one of the two uv scales "
+     "(WaveScales xy) of the WaterNormalMap program.",
      Confidence::Hypothesis},
-    {"3071", "specularPower", FieldType::Float32, "Specular Power, 1.0 to 64.0.", Confidence::Fact},
-    {"4301", "avatarLightRadius", FieldType::Float32, "Avatar Light Radius, 1 to 30 and usually 10.",
+    {"3067", "waveScaleB", FieldType::Float32,
+     "Stored only when 3059 is not 1 and then always equal to it (89 of 89): read as Wave B Scale.",
      Confidence::Hypothesis},
+    {"3070", "waterSpecularColor", FieldType::Color,
+     "The SpecColor of the Water program, the colour of the highlight raised to 3071: golden on the sunset "
+     "presets, pale blue grey at night and in the caves; the only other unnamed colour of the record, 3065, is "
+     "black or white on 98 of 173.",
+     Confidence::Fact},
+    {"3071", "specularPower", FieldType::Float32,
+     "Specular Power (1.0-64.0), the exponent of the highlight of the Water program; 2 to 64 over the game.",
+     Confidence::Fact},
+    {"4301", "avatarLightRadius", FieldType::Float32,
+     "Avatar Light Radius, 1 to 30 and 10 on 173 of 192: the only radius-like number of the avatar run.",
+     Confidence::Hypothesis},
+};
+
+// An environment zone (11.7): an entity of class (0,33,70,0) placed with an
+// Environment Influencer template, 128 on the 37 maps; the scripts switch
+// them with Enable / Disable by their script name.
+constexpr FieldEntry kEnvironmentZone[] = {
+    fEntityId,
+    fEntityTemplateId,
+    fEntityScriptName,
+    fEntityPosition,
+    fEntityRotation,
+    fEntityNavCellX,
+    fEntityNavCellZ,
+    fEntityCullGroup,
+    fEntitySeed,
+    fEntityTargetId,
+    {"63", "rangeStart", FieldType::Float32,
+     "Inner radius of the zone in world units, 0 to 1000, stored by 93 of the 128 zones with field 64; a zone "
+     "without the pair takes Range Start / Range End of its preset (the executable lists Use Resource Defaults "
+     "beside the influencer).",
+     Confidence::Hypothesis},
+    {"64", "rangeEnd", FieldType::Float32, "Outer radius of the zone, 2 to 2500; equal to 63 on the tower.",
+     Confidence::Hypothesis},
+};
+
+// The record of item 31 (11.7): the state the map starts in.
+constexpr FieldEntry kMapStartState[] = {
+    {"31", "name", FieldType::String, "DEFAULT on every map of the game.", Confidence::Fact, true},
+    {"32", "flag32", FieldType::Byte, "0 on every map.", Confidence::Fact, true},
+    {"33", "flag33", FieldType::Byte, "0 on every map.", Confidence::Fact, true},
+    {"34", "flag34", FieldType::Byte, "0 on every map.", Confidence::Fact, true},
+    {"35", "hooks", FieldType::List,
+     "Two script slots, 30 and 31, {10 -> 257} and empty on every map but the arcanium mine, whose slot 30 hooks "
+     "one script of item 25; the executable lists OnEnable and OnDisable beside the map state class.",
+     Confidence::Hypothesis, true},
+    {"50", "music", FieldType::String, "File name of a music track on twelve maps, Halfling_Tunnel_Dimly_lit.mp3.",
+     Confidence::Hypothesis},
+    {"51", "flag51", FieldType::Byte, "1 on every map.", Confidence::Fact, true},
 };
 
 constexpr ClassSchema kClasses[] = {
@@ -579,6 +651,15 @@ constexpr ClassSchema kClasses[] = {
      "A point light of a map: an entity of the lights family carrying the light block in field 3080, the copy "
      "of the block its template keeps in field 70; 3 704 on the 37 maps, 62 on SlaveCamp.",
      kPointLight, "objectGroup", "32/1/*"},
+    {"environmentZone", ClassFlag(0, 33, 70, 0), true, Scope::Map,
+     "An environment zone: an entity placed with an Environment Influencer template (3,33,70,0), whose field 50 "
+     "names the preset the zone switches the map to; 128 on the 37 maps, 16 on the Mellow Hills. The radii are "
+     "fields 63 and 64 of the entity, or Range Start / Range End of the preset when the entity stores none.",
+     kEnvironmentZone, "objectGroup", "32/1/*"},
+    {"mapStartState", ClassFlag(84, 0, 70, 0), true, Scope::Map,
+     "The record of item 31: the state the map starts in, DEFAULT on every map, with two empty script slots and "
+     "on eleven maps the file name of a music track.",
+     kMapStartState, "map", "31/32/1/*"},
     {"spawnGroup", ClassFlag(100, 0, 70, 0), true, Scope::Map, "A group of units a spawn point of the map brings in.",
      kSpawnGroup, "map", "100/1/*"},
     {"spawnUnit", ClassFlag(98, 0, 70, 0), true, Scope::Map, "One unit of a spawn group.", kSpawnUnit, "spawnGroup",
@@ -644,8 +725,9 @@ constexpr ClassSchema kClasses[] = {
      "names of the numbers are the labels of the soil cover table of the executable, matched by their ranges.",
      kSoilCover, "paletteEntry", "21/1/*"},
     {"environmentPreset", ClassFlag(131, 0, 0, 4), true, Scope::Pack,
-     "Fog, lights, sun and water of a map; a field that is not stored is the default zero. The names come from the "
-     "property table of the executable.",
+     "Fog, lights, sky, sun, water and the avatar light of a map; a field that is not stored keeps its default. "
+     "The names come from the property tables of the executable and the constants of the Water, Skydome and "
+     "Sun programs; 3034 to 3037, 3040, 3041, 3072 and 3082 are stored by no record.",
      kEnvironmentPreset},
 };
 

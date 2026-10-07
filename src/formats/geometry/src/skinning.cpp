@@ -122,7 +122,13 @@ std::vector<Mat4> poseSkeleton(const Skeleton& skeleton, const Animation& animat
         Mat4 local = bone.localRest;
         if (trackOf[i] >= 0) {
             const BoneTrack& track = animation.tracks[static_cast<size_t>(trackOf[i])];
-            local = compose(sampleRotation(track, animation.fps, bone, timeUs), samplePosition(track, bone, timeUs));
+            // a track with nothing in it leaves the rest matrix whole: the
+            // quaternion of a bone is not unit on 14 bones of the game, where
+            // only the matrix carries the baked scale
+            if (!track.rotations.empty() || !track.positions.empty()) {
+                local =
+                    compose(sampleRotation(track, animation.fps, bone, timeUs), samplePosition(track, bone, timeUs));
+            }
         }
         worlds[i] = bone.parent < 0 ? local : mul(local, worlds[static_cast<size_t>(bone.parent)]);
     }

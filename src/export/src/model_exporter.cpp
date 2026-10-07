@@ -46,19 +46,10 @@ Vec3 transformDirection(const Vec3& v, const Mat4& m)
                 v.x * m.at(0, 2) + v.y * m.at(1, 2) + v.z * m.at(2, 2)};
 }
 
-/// The storage space of a skinned mesh onto game space: (x, y, z) -> (x, -z, y),
-/// row vectors. Identity for data already stored in game space.
-Mat4 spaceToGame(geometry::Space space)
+Vec3 normalized(const Vec3& v)
 {
-    Mat4 out;
-    if (space != geometry::Space::Skin) {
-        return out;
-    }
-    out.at(1, 1) = 0;
-    out.at(1, 2) = 1;
-    out.at(2, 1) = -1;
-    out.at(2, 2) = 0;
-    return out;
+    const f32 length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    return length > 0.0f ? Vec3{v.x / length, v.y / length, v.z / length} : v;
 }
 
 /// Rest pose palette of one slot, mirroring geometry::skinVertices: entry i is
@@ -91,15 +82,18 @@ geometry::Mesh poseIntoGameSpace(const geometry::Mesh& mesh, const geometry::Ske
     out.rawVertices.clear();
     out.rawVertices.shrink_to_fit();
     if (skeleton == nullptr || mesh.skinIds.empty()) {
-        const Mat4 rotation = spaceToGame(mesh.space);
-        if (mesh.space != geometry::Space::Skin) {
+        if (mesh.space == geometry::Space::Game) {
             return out;
         }
+        // the placement of the record: the quarter turn of skin space, or the
+        // world matrix of the local node the mesh hangs on, which may scale
+        const Mat4& placement = mesh.placement;
         for (geometry::Vertex& vertex : out.vertices) {
-            vertex.position = transformPoint(vertex.position, rotation);
-            vertex.normal = transformDirection(vertex.normal, rotation);
+            vertex.position = transformPoint(vertex.position, placement);
+            vertex.normal = normalized(transformDirection(vertex.normal, placement));
         }
         out.space = geometry::Space::Game;
+        out.placement = Mat4{};
         return out;
     }
 
@@ -253,6 +247,13 @@ json::Value materialExtras(const geometry::Material& record, const geometry::Mat
         extras.set("shadingModel", geometry::shadingModelName(type->model));
         extras.set("vertexShader", std::string(type->vertexShader));
         extras.set("pixelShader", std::string(type->pixelShader));
+        // the colour of COLOR_0 goes out as stored; on the wind and tree
+        // classes only its red lights the surface and green and blue are
+        // sway weights
+        extras.set("vertexColorUse", geometry::vertexColorUseName(type->vertexColor));
+        // whose alpha the game draws with: COLOR_0 carries the vertex alpha
+        // only where it is the one that reaches the pixel
+        extras.set("vertexAlpha", type->vertexAlpha ? "vertex" : "material");
     }
     extras.set("blendMode", geometry::blendModeName(geometry::blendModeOf(record)));
     if (record.flags) {
@@ -680,6 +681,7 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
                     // the flat colour of a Fill record is the whole of its
                     // surface: it has no colour map to carry it
                     entry.unlit = type != nullptr && !type->lit;
+                    entry.vertexAlpha = type != nullptr && type->vertexAlpha;
                     if (const geometry::FillColor fill = geometry::fillColorOf(record); fill.set) {
                         const bool blended =
                             blend == geometry::BlendMode::Blend || blend == geometry::BlendMode::Effect;

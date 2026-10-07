@@ -17,6 +17,8 @@ namespace th::test {
 inline constexpr u32 kSkinnedStride = 51;
 /// The same vertex without the bone columns.
 inline constexpr u32 kRigidStride = 48;
+/// The rigid vertex with the four byte colour element in front of the tangent.
+inline constexpr u32 kColoredRigidStride = 52;
 /// Position 12 + normal 12 + uv 8 + three bone indices + two weights + tangent
 /// 16: the wider of the two bone column shapes of the game.
 inline constexpr u32 kGameSkinnedStride = 53;
@@ -56,8 +58,9 @@ inline void element(ByteWriter& w, u8 usageIndex, u8 stream, u8 usage, u8 type)
 
 /// `gameBoneColumns` writes five bone columns (three indices, two weights)
 /// instead of three (two and one). Both shapes occur in the installation, on
-/// 1332 and 62 skinned meshes; the last weight is never stored.
-inline Bytes declarationBytes(bool skinned, bool gameBoneColumns = false)
+/// 1332 and 62 skinned meshes; the last weight is never stored. `color` adds
+/// the four byte colour element in front of the tangent.
+inline Bytes declarationBytes(bool skinned, bool gameBoneColumns = false, bool color = false)
 {
     ByteWriter w;
     element(w, 0, 0, 1, 2); // position
@@ -74,24 +77,35 @@ inline Bytes declarationBytes(bool skinned, bool gameBoneColumns = false)
             element(w, 1, 1, 10, 7); // bone weight 1
         }
     }
+    if (color) {
+        element(w, 0, 0, 6, 15); // colour
+    }
     element(w, 0, 0, 9, 3); // tangent
     return w.take();
 }
 
-inline ListBuilder declarationBlock(i32 stride, bool skinned, bool gameBoneColumns = false)
+/// `kind` is the first byte of the declaration, 1 on all but 119 meshes.
+inline ListBuilder declarationBlock(i32 stride, bool skinned, bool gameBoneColumns = false, bool color = false,
+                                    u8 kind = 1)
 {
-    const Bytes elements = declarationBytes(skinned, gameBoneColumns);
+    const Bytes elements = declarationBytes(skinned, gameBoneColumns, color);
     ListBuilder block;
-    block.add(20, u8Bytes(1));
+    block.add(20, u8Bytes(kind));
     block.add(21, i32Bytes(stride));
     block.add(22, i32Bytes(static_cast<i32>(elements.size() / 4)));
     block.add(23, elements);
     return block;
 }
 
+/// Colour bytes of vertex `i` in file order: blue, green, red, alpha.
+inline u8 vertexColorByte(i32 i, int channel)
+{
+    return channel == 3 ? static_cast<u8>(255) : static_cast<u8>(11 + 10 * channel + i);
+}
+
 /// Vertices in declaration order; values differ per vertex so a wrong offset
 /// cannot pass unnoticed.
-inline Bytes vertexBytes(i32 count, bool skinned)
+inline Bytes vertexBytes(i32 count, bool skinned, bool color = false)
 {
     ByteWriter w;
     for (i32 i = 0; i < count; ++i) {
@@ -109,6 +123,11 @@ inline Bytes vertexBytes(i32 count, bool skinned)
             w.u8v(static_cast<u8>(4 + i)); // bone index 1
             w.u8v(64);                     // bone weight 0
         }
+        if (color) {
+            for (int channel = 0; channel < 4; ++channel) {
+                w.u8v(vertexColorByte(i, channel));
+            }
+        }
         w.f32v(1);
         w.f32v(0);
         w.f32v(0);
@@ -117,12 +136,13 @@ inline Bytes vertexBytes(i32 count, bool skinned)
     return w.take();
 }
 
-inline ListBuilder vertexBlock(i32 declaredCount, i32 storedCount, i32 stride, bool skinned)
+inline ListBuilder vertexBlock(i32 declaredCount, i32 storedCount, i32 stride, bool skinned, bool color = false,
+                               u8 kind = 1)
 {
     ListBuilder block;
-    block.addList(20, declarationBlock(stride, skinned));
+    block.addList(20, declarationBlock(stride, skinned, false, color, kind));
     block.add(21, i32Bytes(declaredCount));
-    block.add(22, vertexBytes(storedCount, skinned));
+    block.add(22, vertexBytes(storedCount, skinned, color));
     return block;
 }
 
@@ -145,8 +165,10 @@ inline Bytes obbBytes(f32 centerX, f32 centerY, f32 centerZ);
 /// Element 13: the inverse bind matrices (24) and, when `localNodes` is not
 /// zero, that many local nodes (20 the root, 21/22 the nodes, 23 the node of
 /// the mesh) in one chain parent -> child, the first `matrices` of them
-/// carrying a bind matrix and a bone box (25) each.
-inline ListBuilder skinBlock(i32 matrices, i32 localNodes = 0)
+/// carrying a bind matrix and a bone box (25) each. `nodeTurn` gives the root
+/// node the quarter turn of skin space, (x, y, z) -> (x, -z, y), as its
+/// matrix, the way the records of the game hang a prop on a bone.
+inline ListBuilder skinBlock(i32 matrices, i32 localNodes = 0, bool nodeTurn = false)
 {
     ByteWriter data;
     for (i32 i = 0; i < matrices; ++i) {
@@ -172,7 +194,12 @@ inline ListBuilder skinBlock(i32 matrices, i32 localNodes = 0)
             }
             for (int row = 0; row < 4; ++row) {
                 for (int col = 0; col < 4; ++col) {
-                    nodes.f32v(row == col ? 1.0f : 0.0f);
+                    f32 value = row == col ? 1.0f : 0.0f;
+                    if (nodeTurn && i == 0 && (row == 1 || row == 2)) {
+                        // rows 1 and 2 of the quarter turn: (0, 0, 1) and (0, -1, 0)
+                        value = (row == 1 && col == 2) ? 1.0f : ((row == 2 && col == 1) ? -1.0f : 0.0f);
+                    }
+                    nodes.f32v(value);
                 }
             }
             for (int k = 0; k < 3; ++k) {
@@ -321,16 +348,23 @@ struct MeshOptions
     f32 sphere[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     /// Element 13: that many local nodes in one chain, none by default.
     i32 localNodes = 0;
+    /// The root of the chain carries the quarter turn of skin space.
+    bool nodeTurn = false;
+    /// The colour element, four bytes in front of the tangent; the stride
+    /// has to grow by four with it.
+    bool color = false;
+    /// First byte of the declaration.
+    u8 declarationKind = 1;
 };
 
 inline Bytes meshRecord(const MeshOptions& options)
 {
     ListBuilder geometry;
     geometry.addList(10, indexBlock(options.primitive, options.indices));
-    geometry.addList(11,
-                     vertexBlock(options.declaredVertices, options.storedVertices, options.stride, options.skinned));
+    geometry.addList(11, vertexBlock(options.declaredVertices, options.storedVertices, options.stride, options.skinned,
+                                     options.color, options.declarationKind));
     if (options.matrices > 0 || options.localNodes > 0) {
-        geometry.addList(13, skinBlock(options.matrices, options.localNodes));
+        geometry.addList(13, skinBlock(options.matrices, options.localNodes, options.nodeTurn));
     }
     geometry.add(14, obbBytes(options.boundsCenter[0], options.boundsCenter[1], options.boundsCenter[2]));
     if (options.bvhNodes > 0) {
@@ -379,6 +413,10 @@ struct BoneSpec
     i32 sibling = -1;
     i32 child = -1;
     i32 tail = 0; // the fifth i32, always zero in the files
+    /// A scale baked into the matrix, the quaternion then written with that
+    /// length instead of one: the shape of the 14 bones of the game whose
+    /// quaternion is not unit.
+    f32 scale = 1.0f;
 };
 
 inline Bytes boneBytes(const BoneSpec& bone)
@@ -389,6 +427,8 @@ inline Bytes boneBytes(const BoneSpec& bone)
         for (int col = 0; col < 4; ++col) {
             if (row == 3 && col < 3) {
                 w.f32v(bone.translation[col]);
+            } else if (row == col && row < 3) {
+                w.f32v(bone.scale);
             } else {
                 w.f32v(row == col ? 1.0f : 0.0f);
             }
@@ -397,7 +437,7 @@ inline Bytes boneBytes(const BoneSpec& bone)
     w.f32v(0);
     w.f32v(0);
     w.f32v(0);
-    w.f32v(1); // identity quaternion
+    w.f32v(bone.scale); // the identity quaternion, or a non unit one on a scaled bone
     w.f32v(bone.translation[0]);
     w.f32v(bone.translation[1]);
     w.f32v(bone.translation[2]);
@@ -446,6 +486,10 @@ struct ModelOptions
     i32 bonePadding = 0;                      // extra bytes after the bones, breaking the 144 byte grid
     bool dropLastMap = false;                 // one bone map short, which no model of the game is
     std::vector<std::string> animationChunks; // field 36 references
+    /// Field 37: the four floats written, or the 0xED filler of the records
+    /// the exporter left uninitialised.
+    f32 sphere[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    bool sphereFiller = false;
 };
 
 inline Bytes modelRecord(const ModelOptions& options)
@@ -502,6 +546,17 @@ inline Bytes modelRecord(const ModelOptions& options)
 
     record.add(34, obbBytes(1.0f, 2.0f, 3.0f));
     record.addList(35, wrappedRecords(maps));
+    ByteWriter sphere;
+    for (int i = 0; i < 4; ++i) {
+        if (options.sphereFiller) {
+            for (int k = 0; k < 4; ++k) {
+                sphere.u8v(0xED);
+            }
+        } else {
+            sphere.f32v(options.sphere[i]);
+        }
+    }
+    record.add(37, sphere.buffer());
 
     if (!options.animationChunks.empty()) {
         ListBuilder clips;

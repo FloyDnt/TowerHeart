@@ -2,8 +2,11 @@
 // track, and the MP4 where the build carries encoders for one. The pictures
 // are read back by the library that did not write them; the sound track by the
 // wave reader. Every case that decodes needs a file of the game, so they are
-// [game] cases and skipped unless TH_GAME_ROOT is set; the [.sweep] one writes
-// every frame of every clip and is left out of a plain run.
+// [game] cases and skipped unless TH_GAME_ROOT is set; the [.sweep] ones write
+// the shortest clip, the silent one and then every frame of every clip whole,
+// and are left out of a plain run. Encoding a picture costs some sixty times
+// what decoding it does, so the plain run decodes those two clips and leaves
+// the writing of a whole sequence to the sweep.
 
 #include <th/audio/audio.hpp>
 #include <th/core/file.hpp>
@@ -167,7 +170,80 @@ TEST_CASE("the video exporter takes the video and leaves the rest", "[video][exp
     CHECK(exporter.name() == "video");
 }
 
-TEST_CASE("the shortest clip goes out as every one of its frames", "[video][export][game]")
+TEST_CASE("the shortest clip decodes into the frames and the sound its sequence is made of", "[video][export][game]")
+{
+    if (!video::videoSupportAvailable()) {
+        SKIP("video decoding is not built into this binary");
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    Result<std::unique_ptr<video::VideoDecoder>> decoder = video::open(root / "Video" / kShortest);
+    REQUIRE(decoder);
+    const video::VideoInfo& info = (*decoder)->info();
+    CHECK(info.frameCount == 150);
+    CHECK(info.audioSampleRate == 48000);
+    CHECK(info.audioChannels == 2);
+    CHECK(frameIndexDigits(info.frameCount) == 4);
+
+    video::VideoFrame frame;
+    u32 frames = 0;
+    u64 audioFrames = 0;
+    size_t wrongSize = 0;
+    for (;;) {
+        const Result<bool> more = (*decoder)->next(frame);
+        REQUIRE(more);
+        if (!*more) {
+            break;
+        }
+        wrongSize += frame.rgba.size() == static_cast<size_t>(1280) * 720 * 4 ? 0 : 1;
+        audioFrames += frame.audioFrameCount(info.audioChannels);
+        ++frames;
+    }
+    // one picture per frame of the header, all of 1280 x 720
+    CHECK(frames == 150);
+    CHECK(wrongSize == 0);
+    // and 5.0 seconds of sound, give or take the packet the file ends on
+    const double seconds = static_cast<double>(audioFrames) / info.audioSampleRate;
+    CHECK(seconds > 4.9);
+    CHECK(seconds < 5.2);
+}
+
+TEST_CASE("the one clip without a sound track hands out pictures and no sound", "[video][export][game]")
+{
+    if (!video::videoSupportAvailable()) {
+        SKIP("video decoding is not built into this binary");
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    Result<std::unique_ptr<video::VideoDecoder>> decoder = video::open(root / "Video" / kSilent);
+    REQUIRE(decoder);
+    const video::VideoInfo& info = (*decoder)->info();
+    CHECK(info.audioTracks == 0);
+    CHECK(info.audioChannels == 0);
+
+    // the exporter writes its wave file only when some frame carried sound,
+    // and none of these does
+    video::VideoFrame frame;
+    u32 frames = 0;
+    size_t withSound = 0;
+    for (;;) {
+        const Result<bool> more = (*decoder)->next(frame);
+        REQUIRE(more);
+        if (!*more) {
+            break;
+        }
+        withSound += frame.audio.empty() ? 0 : 1;
+        ++frames;
+    }
+    CHECK(frames == 240);
+    CHECK(withSound == 0);
+}
+
+TEST_CASE("the shortest clip goes out as every one of its frames", "[.sweep][video][export][game]")
 {
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");
@@ -223,7 +299,7 @@ TEST_CASE("the shortest clip goes out as every one of its frames", "[video][expo
     removeTree(out);
 }
 
-TEST_CASE("the one clip without a sound track says so instead of writing silence", "[video][export][game]")
+TEST_CASE("the one clip without a sound track says so instead of writing silence", "[.sweep][video][export][game]")
 {
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");

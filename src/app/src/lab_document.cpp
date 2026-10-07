@@ -648,7 +648,11 @@ void LabDocument::open(const AssetRef& ref)
     }
     std::error_code failure;
     const auto size = static_cast<u64>(std::filesystem::file_size(path, failure));
-    const container::FileKind kind = container::detectFileKind(*head, failure ? 0 : size);
+    container::FileKind kind = container::detectFileKind(*head, failure ? 0 : size);
+    // a pack through the console compressor opens as the pack inside it
+    if (kind == container::FileKind::PackedPack) {
+        kind = container::FileKind::ResourcePack;
+    }
 
     if (kind == container::FileKind::ResourcePack) {
         Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(path);

@@ -1,5 +1,6 @@
 #include <th/container/file_kind.hpp>
 #include <th/container/list.hpp>
+#include <th/container/packed_pack.hpp>
 #include <th/core/strings.hpp>
 
 #include <cstring>
@@ -20,6 +21,7 @@ const char* fileKindName(FileKind kind)
     switch (kind) {
     case FileKind::Unknown: return "unknown";
     case FileKind::ResourcePack: return "resource pack";
+    case FileKind::PackedPack: return "packed resource pack";
     case FileKind::MapFile: return "map";
     case FileKind::BareList: return "list";
     case FileKind::BinkVideo: return "Bink video";
@@ -44,6 +46,9 @@ FileKind detectFileKind(ByteSpan head, u64 fileSize)
     }
     if (startsWith(head, "RPK\0", 4)) {
         return FileKind::ResourcePack;
+    }
+    if (isPackedPack(head)) {
+        return FileKind::PackedPack;
     }
     if (startsWith(head, "OMP\0", 4)) {
         return FileKind::MapFile;

@@ -37,6 +37,10 @@ inline constexpr unsigned kInstanceId = 9;
 /// the quad of the vertex expands around, read by the sprite path of the
 /// vertex stage.
 inline constexpr unsigned kAnchor = 10;
+/// Colour element of a vertex (AttributeUsage::Color), the four stored bytes
+/// bound as a normalised blue, green, red, alpha quad so the shader sees rgba.
+/// White where a declaration carries none.
+inline constexpr unsigned kColor = 11;
 } // namespace attribute
 
 /// Bone palette entries a draw can carry, the size of the uBones array of the
@@ -59,7 +63,7 @@ public:
     /// its raw block goes up in one call; one built in memory is written out
     /// from its decoded vertices at the same stride and offsets. Positions stay
     /// in the space the file stores them in; bringing them into game space is
-    /// the job of the draw transform (spaceToGame) or, for skinned draws, of
+    /// the job of the draw transform (placementOf) or, for skinned draws, of
     /// the bone palette.
     [[nodiscard]] Status upload(const geometry::Mesh& mesh);
     void destroy();
@@ -75,6 +79,8 @@ public:
     /// The declaration carries bone index and weight columns, so a draw with a
     /// palette can deform the mesh per vertex.
     [[nodiscard]] bool skinned() const { return m_influences != 0; }
+    /// The declaration carries the colour element, bound at attribute::kColor.
+    [[nodiscard]] bool hasColor() const { return m_hasColor; }
 
 private:
     unsigned m_vao = 0;
@@ -83,6 +89,7 @@ private:
     u32 m_indexCount = 0;
     u32 m_vertexCount = 0;
     u32 m_influences = 0;
+    bool m_hasColor = false;
 };
 
 /// Per instance transforms of one batch: a buffer of mat4 bound to the four
@@ -224,6 +231,11 @@ private:
 /// +Z forward): identity for game space data, (x, y, z) -> (x, -z, y) for the
 /// skin space of skinned meshes and of meshes tied to a single bone.
 [[nodiscard]] glm::mat4 spaceToGame(geometry::Space space);
+/// The draw transform of a mesh placed on its own: Mesh::placement (row
+/// vectors) as the column matrix glm multiplies with. Identity for a mesh
+/// stored in game space, the quarter turn of spaceToGame for one in skin
+/// space, the world matrix of its local node otherwise.
+[[nodiscard]] glm::mat4 placementOf(const geometry::Mesh& mesh);
 
 /// Axis aligned box of an oriented box, corners included.
 void obbBounds(const geometry::Obb& box, glm::vec3& outMin, glm::vec3& outMax);

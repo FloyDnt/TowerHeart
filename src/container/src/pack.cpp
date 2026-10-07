@@ -1,4 +1,5 @@
 #include <th/container/pack.hpp>
+#include <th/container/packed_pack.hpp>
 #include <th/core/file.hpp>
 
 #include <algorithm>
@@ -17,6 +18,14 @@ Result<Pack> Pack::open(const std::filesystem::path& path)
 
 Result<Pack> Pack::fromMemory(Bytes data, std::filesystem::path path)
 {
+    // a pack through the console compressor opens as the pack inside it
+    if (isPackedPack(data)) {
+        Result<Bytes> unpacked = unpackPack(data);
+        if (!unpacked) {
+            return unpacked.error();
+        }
+        data = std::move(*unpacked);
+    }
     Pack pack;
     pack.m_path = std::move(path);
     pack.m_data = std::move(data);

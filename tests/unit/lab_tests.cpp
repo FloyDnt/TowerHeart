@@ -1,6 +1,7 @@
 // The format research bench: statistics over a record class, record diffs,
 // hex dumps with field marks and value search. The [game] cases hold the
-// numbers the format notes were written from.
+// numbers the format notes were written from; the [.sweep] one takes the
+// census of a field over every class of a kind.
 
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
@@ -26,6 +27,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace th;
 using Catch::Approx;
@@ -427,7 +430,35 @@ TEST_CASE("the bench addresses a record by its asset key", "[lab][game]")
     CHECK(byAddress->record->list.size() == byKey->record->list.size());
 }
 
-TEST_CASE("the byte of material field 40 has four values across 2117 records", "[lab][game]")
+TEST_CASE("the byte of material field 40 takes its four values in the unlit class", "[lab][game]")
+{
+    const project::Catalog* catalog = gameCatalog();
+    if (!catalog) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    // two classes of few files stand for the census of the sweep: the unlit
+    // one writes every value the byte takes, the Overlord one never writes it
+    lab::StatsRequest request;
+    request.flag = {32, 6, 65, 0};
+    Result<lab::ClassStats> unlit = lab::fieldStats(*catalog, request);
+    REQUIRE(unlit);
+    CHECK(unlit->records == 28);
+    const lab::FieldStats* field = fieldOf(*unlit, 40);
+    REQUIRE(field != nullptr);
+    CHECK(field->present == 28);
+    CHECK(field->minSize == 1);
+    CHECK(field->maxSize == 1);
+    // most frequent first
+    CHECK(field->byteValues == std::vector<std::pair<u8, size_t>>{{0x00, 19}, {0x7f, 4}, {0x01, 3}, {0x06, 2}});
+
+    request.flag = {54, 6, 65, 0};
+    Result<lab::ClassStats> overlord = lab::fieldStats(*catalog, request);
+    REQUIRE(overlord);
+    CHECK(overlord->records == 24);
+    CHECK(fieldOf(*overlord, 40) == nullptr);
+}
+
+TEST_CASE("the byte of material field 40 has four values across 2117 records", "[.sweep][lab][game]")
 {
     const project::Catalog* catalog = gameCatalog();
     if (!catalog) {

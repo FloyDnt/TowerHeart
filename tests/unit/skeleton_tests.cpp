@@ -108,6 +108,41 @@ TEST_CASE("GeometryLoader reads the skeleton of a synthetic model", "[geometry]"
     CHECK(alone->bones[3].name == "Head");
 }
 
+TEST_CASE("a bone with a scale baked into its matrix poses by the matrix, not the quaternion", "[geometry]")
+{
+    ModelOptions options = skeletonModel();
+    options.bones[1].scale = 1.05f;
+    Result<geometry::Model> result = load(options);
+    REQUIRE(result);
+    REQUIRE(result->hasSkeleton());
+    const geometry::Skeleton& skeleton = *result->skeleton;
+    REQUIRE(skeleton.bones.size() == 4);
+
+    // the record is read as it is: the quaternion is not unit, the matrix
+    // carries the scale
+    const geometry::Bone& spine = skeleton.bones[1];
+    CHECK(spine.rotation.w == Approx(1.05f));
+    CHECK(spine.localRest.at(0, 0) == Approx(1.05f));
+    CHECK(spine.localRest.at(1, 1) == Approx(1.05f));
+    CHECK(spine.localRest.at(3, 0) == Approx(1.0f));
+
+    // the rest pose takes the matrix whole, down the chain
+    const std::vector<Mat4> rest = geometry::poseSkeleton(skeleton, geometry::Animation{}, {}, 0);
+    REQUIRE(rest.size() == 4);
+    CHECK(rest[1].at(0, 0) == Approx(1.05f));
+    CHECK(rest[1].at(3, 1) == Approx(2.0f)); // 1.5 of the spine on 0.5 of the root
+    CHECK(rest[3].at(0, 0) == Approx(1.05f));
+    CHECK(rest[3].at(3, 2) == Approx(2.1f)); // the head translation scaled by the spine
+
+    // a track that carries nothing leaves the matrix alone as well
+    geometry::Animation clip;
+    geometry::BoneTrack still;
+    still.bone = "Spine";
+    clip.tracks.push_back(still);
+    const std::vector<Mat4> posed = geometry::poseSkeleton(skeleton, clip, geometry::bind(clip, skeleton), 0);
+    CHECK(posed[1].at(0, 0) == Approx(1.05f));
+}
+
 TEST_CASE("GeometryLoader rejects broken skeletons without crashing", "[geometry]")
 {
     SECTION("the bone blob is not a whole number of bones")
@@ -219,6 +254,39 @@ f32 maxDifference(const Mat4& a, const Mat4& b)
 }
 
 } // namespace
+
+TEST_CASE("the fire basket bone with the baked scale poses by its matrix", "[geometry][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character WarMachine.prp");
+    REQUIRE(pack);
+    Result<geometry::Model> model = geometry::GeometryLoader(*pack).loadModel("[FIREOBJ]OBJ\\0");
+    REQUIRE(model);
+    REQUIRE(model->hasSkeleton());
+    const geometry::Skeleton& skeleton = *model->skeleton;
+    REQUIRE(skeleton.bones.size() > 1);
+
+    // bone 1 is one of the 14 bones of the game whose quaternion is not
+    // unit: a uniform scale of 1.05 sits in the matrix
+    const geometry::Bone& bone = skeleton.bones[1];
+    CHECK(bone.name == "polySurface3");
+    const f32 norm2 = bone.rotation.x * bone.rotation.x + bone.rotation.y * bone.rotation.y +
+                      bone.rotation.z * bone.rotation.z + bone.rotation.w * bone.rotation.w;
+    CHECK(norm2 == Approx(1.0375f).epsilon(1e-3));
+    const f32 rowScale = std::sqrt(bone.localRest.at(0, 0) * bone.localRest.at(0, 0) +
+                                   bone.localRest.at(0, 1) * bone.localRest.at(0, 1) +
+                                   bone.localRest.at(0, 2) * bone.localRest.at(0, 2));
+    CHECK(rowScale == Approx(1.05f).epsilon(1e-3));
+
+    const std::vector<Mat4> rest = geometry::poseSkeleton(skeleton, geometry::Animation{}, {}, 0);
+    REQUIRE(rest.size() == skeleton.bones.size());
+    const f32 worldScale = std::sqrt(rest[1].at(0, 0) * rest[1].at(0, 0) + rest[1].at(0, 1) * rest[1].at(0, 1) +
+                                     rest[1].at(0, 2) * rest[1].at(0, 2));
+    CHECK(worldScale == Approx(1.05f).epsilon(1e-2));
+}
 
 TEST_CASE("every skeleton of the installation parses", "[geometry][game]")
 {

@@ -24,15 +24,30 @@ constexpr FieldEntry kModel[] = {
      Confidence::Fact, true},
     {"36", "animationRefs", FieldType::List, "References to animation records: repeating chunk and name pairs.",
      Confidence::Fact, true},
-    {"37", "boundingSphere", FieldType::Sphere,
-     "Centre and radius; plausible floats on 5 781 records only, so it needs checking before use.",
-     Confidence::Hypothesis, true},
+    {"37", "volumeSphere", FieldType::Sphere,
+     "The sphere of field 51 of the mesh that carries the volumes of field 50, copied byte for byte on 3 859 of "
+     "the 3 916 models with such a mesh. The other 3 825 records hold what the exporter left in the bytes: the "
+     "0xED filler on 1 023 of all 7 741, zeros on 450, fragments of strings (Transform, Main, mesh names) on 487 "
+     "and stale numbers on the rest, so only a value a mesh of the model stores is a sphere.",
+     Confidence::Fact, true},
 };
 
 constexpr FieldEntry kMeshRef[] = {
     {"31", "mesh", FieldType::Ref, "Reference to the mesh record: chunk and name.", Confidence::Fact, true},
     {"33", "material", FieldType::Ref, "Reference to the material record; empty when the mesh names its own.",
      Confidence::Fact, true},
+    {"34", "extraRef", FieldType::List,
+     "A third reference block, the empty list on 22 477 of the 26 603 references. Where it is filled, its chunk "
+     "(20) and name (21) are always empty lists, so what it would name is not established; 113 references add "
+     "a number 22 instead, 0.3 on the heads of the female and peasant characters, 0.4 on peasant heads, 0.6, 2 "
+     "and 5 once each.",
+     Confidence::Hypothesis, true},
+    {"34/20", "extraChunk", FieldType::List, "Always the empty list.", Confidence::Fact},
+    {"34/21", "extraName", FieldType::List, "Always the empty list.", Confidence::Fact},
+    {"34/22", "extraValue", FieldType::Float32,
+     "A number on 113 references: 0.3 on 85, 0.4 on 25, 0.6, 2 and 5 once; all but three sit on character "
+     "heads. Its meaning is not established.",
+     Confidence::Hypothesis},
 };
 
 constexpr FieldEntry kBoneMap[] = {
@@ -57,7 +72,8 @@ constexpr FieldEntry kMesh[] = {
     {"50/22", "volumeData", FieldType::Bytes, "The boxes, 60 bytes each: axes, half sizes, centre.", Confidence::Fact},
     {"51", "boundingSphere", FieldType::Sphere,
      "Centre and radius on the 3 832 meshes that carry field 50 (the sphere of the first box on 1 874 of them); "
-     "zeros on 17 735 records and the 0xED filler on 5 099.",
+     "zeros on 17 735 records and the 0xED filler on 5 099. The model carrying the mesh copies it into its "
+     "field 37.",
      Confidence::Fact, true},
     {"1/10", "indices", FieldType::List, "Triangle indices of the mesh.", Confidence::Fact, true},
     {"1/10/20", "primitiveType", FieldType::Byte, "Always 1: a triangle list, the game holds no strips.",
@@ -66,11 +82,21 @@ constexpr FieldEntry kMesh[] = {
     {"1/10/22", "indexData", FieldType::Bytes, "The indices themselves, two bytes each.", Confidence::Fact},
     {"1/11", "vertices", FieldType::List, "Vertex declaration and the vertex buffer.", Confidence::Fact, true},
     {"1/11/20", "declaration", FieldType::List, "Layout of one vertex.", Confidence::Fact},
+    {"1/11/20/20", "declarationFlag", FieldType::Byte,
+     "1 on 26 547 meshes, 2 on 119: the 119 are the rigid props declaring position, normal and uv alone (chest "
+     "lids, doors, levers, the fire basket, grass), 113 of them hanging on a local node, while 28 meshes of the "
+     "same plain declaration carry a 1. Nothing else in the record separates the two; what the byte means is "
+     "not established.",
+     Confidence::Hypothesis},
     {"1/11/20/21", "vertexStride", FieldType::Int32, "Size of one vertex in bytes, the sum of the element sizes.",
      Confidence::Fact},
     {"1/11/20/22", "elementCount", FieldType::Int32, "Number of declaration elements.", Confidence::Fact},
     {"1/11/20/23", "elements", FieldType::Bytes,
-     "Declaration elements, four bytes each: usage index, stream, usage and type.", Confidence::Fact},
+     "Declaration elements, four bytes each: usage index, stream, usage and type. Usage 1 position, 4 normal, 5 "
+     "uv, 6 colour (four bytes blue, green, red, alpha that the vertex programs multiply into the lit colour; "
+     "22 887 meshes carry it, 11 902 of them all white), 9 tangent, 10 and 11 bone weights and indices, 13 the "
+     "anchor of a sprite sheet.",
+     Confidence::Fact},
     {"1/11/21", "vertexCount", FieldType::Int32, "Number of vertices.", Confidence::Fact},
     {"1/11/22", "vertexData", FieldType::Bytes,
      "The vertex buffer: one block per vertex, elements in declaration order.", Confidence::Fact},
@@ -87,9 +113,11 @@ constexpr FieldEntry kMesh[] = {
      "index of its box in 13.25 (0 .. K-1), parent, next sibling, first child, and a flag of 0 or 1.",
      Confidence::Fact},
     {"1/13/23", "meshNode", FieldType::Int32,
-     "Index of a node on 2 118 meshes: the bone a one-entry bone map hangs the mesh on (662 pairs) or its own "
-     "transform node; the node is a root on 1 841.",
-     Confidence::Hypothesis},
+     "Index of the node the mesh hangs on, on 2 118 meshes: the vertices are stored in the space of that node, "
+     "and the product of the node matrices up to the root drops them into the game space box of 1/16 on every "
+     "mesh with nodes (the quarter turn of skin space on 1 568 of 2 124, a transform of its own on the rest). "
+     "The node bears the name of the bone a one-entry bone map hangs the mesh on (662 pairs).",
+     Confidence::Fact},
     {"1/13/24", "bindMatrices", FieldType::List, "Inverse bind matrices, one per entry of the bone map.",
      Confidence::Fact},
     {"1/13/24/21", "matrixCount", FieldType::Int32, "Number of bind matrices.", Confidence::Fact},
@@ -116,7 +144,14 @@ constexpr FieldEntry kMesh[] = {
     {"1/15/22/22", "triangleCount", FieldType::Int32, "Number of triangles in the order.", Confidence::Fact},
     {"1/15/22/23", "triangleIndices", FieldType::Bytes,
      "A permutation of the triangle indices, two bytes each; the identity on 4 245 meshes.", Confidence::Fact},
-    {"1/16", "boundingBox", FieldType::Box, "The same oriented box in game space.", Confidence::Fact, true},
+    {"1/16", "boundingBox", FieldType::Box,
+     "The same oriented box in game space: it holds the vertices once the world matrix of the local node of "
+     "13.23 has placed them, on every mesh that carries nodes.",
+     Confidence::Fact, true},
+    {"1/17", "elementFlag", FieldType::Byte,
+     "Always 1 where present, on 20 299 meshes; absent on 6 367, among them 110 of the 119 meshes with a "
+     "declaration byte of 2. What it switches is not established.",
+     Confidence::Hypothesis},
     {"1/18", "material", FieldType::Ref, "Material of the mesh itself: chunk and name.", Confidence::Fact},
     {"1/19", "texture", FieldType::Ref, "Direct reference to a texture record; five meshes carry it.",
      Confidence::Fact},

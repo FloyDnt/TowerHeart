@@ -7,6 +7,7 @@
 #include <th/map/map.hpp>
 #include <th/render/map_calls.hpp>
 #include <th/render/map_scene.hpp>
+#include <th/render/map_zones.hpp>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -146,6 +147,11 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
                                         "five nearest to the view in the shading of the terrain, the way the "
                                         "game lights its landscape."));
     switches->addWidget(m_lights);
+    m_zones = new QCheckBox;
+    m_zones->setChecked(true);
+    m_zones->setIcon(swatch(render::zoneColor()));
+    // the label and the tooltip of this one carry counts, so refresh() writes them
+    switches->addWidget(m_zones);
 
     auto* environmentLabel = new QLabel(QStringLiteral("Environment"));
     environmentLabel->setObjectName(QStringLiteral("hint"));
@@ -155,6 +161,15 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
         QStringLiteral("Lighting variants of the map: the preset it starts with, the one the editor had selected, "
                        "and the ones its environment influencer zones switch to in the game"));
     switches->addWidget(m_environment);
+
+    auto* statesLabel = new QLabel(QStringLiteral("Map state"));
+    statesLabel->setObjectName(QStringLiteral("hint"));
+    switches->addWidget(statesLabel);
+    m_states = new QComboBox;
+    m_states->setToolTip(QStringLiteral(
+        "Map states of the file (item 35): picking one switches the groups the state puts at 1 on and the "
+        "ones it puts at 0 off, and leaves the rest as they are; the state the map starts in is DEFAULT"));
+    switches->addWidget(m_states);
 
     auto* groupsLabel = new QLabel(QStringLiteral("Groups"));
     groupsLabel->setObjectName(QStringLiteral("hint"));
@@ -204,6 +219,12 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     connect(m_links, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_calls, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_lights, &QCheckBox::toggled, this, [this](bool) { publish(); });
+    connect(m_zones, &QCheckBox::toggled, this, [this](bool) { publish(); });
+    connect(m_states, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (!m_loading) {
+            applyState(index - 1); // the first entry leaves the groups alone
+        }
+    });
     connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_loading && index >= 0) {
             emit environmentSelected(index);
@@ -303,6 +324,41 @@ void MapPanel::refresh()
     m_lights->setText(QStringLiteral("Point lights (%1)").arg(counted(lights)));
     m_lights->setEnabled(lights != 0);
 
+    // the environment zones: the influencer entities whose template a pack of
+    // the resource table of the map carries
+    const size_t zones = open && scene != nullptr ? scene->zones.size() : 0;
+    size_t ownRange = 0;
+    for (size_t i = 0; i < zones; ++i) {
+        ownRange += scene->zones[i].zone.ownRange ? 1 : 0;
+    }
+    m_zones->setText(QStringLiteral("Environment zones (%1)").arg(counted(zones)));
+    m_zones->setToolTip(QStringLiteral("Environment influencer zones of the map: a cross where each one stands "
+                                       "and the rings of its two radii, inside which the game blends the "
+                                       "lighting over to the preset of the zone. %1 zones; %2 carry radii of "
+                                       "their own, the rest take the Range Start and Range End of their preset.")
+                            .arg(counted(zones), counted(ownRange)));
+    m_zones->setEnabled(zones != 0);
+
+    // the map states of item 35 behind a first entry that leaves the groups
+    // where they are
+    m_states->clear();
+    m_states->addItem(QStringLiteral("(groups as switched)"));
+    if (open) {
+        for (const map::MapState& state : file->states) {
+            size_t on = 0;
+            size_t off = 0;
+            for (const map::MapStateLayer& layer : state.layers) {
+                on += layer.value == 1 ? 1 : 0;
+                off += layer.value == 0 ? 1 : 0;
+            }
+            m_states->addItem(
+                QStringLiteral("%1 (%2 on, %3 off of %4)")
+                    .arg(QString::fromStdString(state.name), counted(on), counted(off), counted(state.layers.size())));
+        }
+    }
+    m_states->setCurrentIndex(0);
+    m_states->setEnabled(m_states->count() > 1);
+
     // the lighting variants of the map, the active (start) one first; a map
     // of a single preset shows it greyed rather than an empty box
     m_environment->clear();
@@ -346,6 +402,7 @@ void MapPanel::readSwitches()
     m_filter.links = m_links->isChecked();
     m_filter.calls = m_calls->isChecked();
     m_filter.lights = m_lights->isChecked();
+    m_filter.zones = m_zones->isChecked();
     m_filter.groups.assign(static_cast<size_t>(m_groups->count()), true);
     for (int row = 0; row < m_groups->count(); ++row) {
         m_filter.groups[static_cast<size_t>(row)] = m_groups->item(row)->checkState() == Qt::Checked;
@@ -377,6 +434,35 @@ void MapPanel::setAllGroups(bool on)
     publish();
 }
 
+void MapPanel::applyState(int index)
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (!file || index < 0 || static_cast<size_t>(index) >= file->states.size()) {
+        return;
+    }
+    const map::MapState& state = file->states[static_cast<size_t>(index)];
+    m_loading = true;
+    for (const map::MapStateLayer& layer : state.layers) {
+        if (layer.value != 0 && layer.value != 1) {
+            continue; // -1 leaves the layer as it is; 2 to 4 are states the viewer cannot show
+        }
+        const std::string name = layer.groupName();
+        for (int row = 0; row < m_groups->count() && static_cast<size_t>(row) < file->groups.size(); ++row) {
+            if (file->groups[static_cast<size_t>(row)].name != name) {
+                continue;
+            }
+            QListWidgetItem* item = m_groups->item(row);
+            if ((item->flags() & Qt::ItemIsUserCheckable) == 0) {
+                break; // BASE stays
+            }
+            item->setCheckState(layer.value == 1 ? Qt::Checked : Qt::Unchecked);
+            break;
+        }
+    }
+    m_loading = false;
+    publish();
+}
+
 void MapPanel::setCounts(const render::MapFilterCounts& counts)
 {
     QString text = QStringLiteral("%1, %2, %3")
@@ -397,6 +483,10 @@ void MapPanel::setCounts(const render::MapFilterCounts& counts)
     if (counts.lights != 0) {
         text += QStringLiteral(", %1 %2").arg(counted(counts.lights),
                                               counts.lights == 1 ? QStringLiteral("light") : QStringLiteral("lights"));
+    }
+    if (counts.zones != 0) {
+        text += QStringLiteral(", %1 %2").arg(counted(counts.zones),
+                                              counts.zones == 1 ? QStringLiteral("zone") : QStringLiteral("zones"));
     }
     m_counts->setText(text);
 }
@@ -432,6 +522,10 @@ void MapPanel::applyShow(const QString& names)
         }
         if (name == QLatin1String("lights")) {
             m_lights->setChecked(on);
+            continue;
+        }
+        if (name == QLatin1String("zones")) {
+            m_zones->setChecked(on);
             continue;
         }
         bool found = false;

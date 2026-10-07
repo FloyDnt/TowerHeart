@@ -32,7 +32,7 @@ MeshOptions skinnedMesh()
     return options;
 }
 
-MeshOptions rigidMesh(std::string chunk, bool inGameSpace)
+MeshOptions rigidMesh(std::string chunk, bool inGameSpace, bool onTurnedNode = false)
 {
     MeshOptions options;
     options.chunk = std::move(chunk);
@@ -40,6 +40,12 @@ MeshOptions rigidMesh(std::string chunk, bool inGameSpace)
     options.skinned = false;
     options.matrices = 0;
     options.stride = static_cast<i32>(test::kRigidStride);
+    if (onTurnedNode) {
+        // hung on a local node carrying the quarter turn of skin space, the
+        // way the records store a prop tied to one bone
+        options.localNodes = 1;
+        options.nodeTurn = true;
+    }
     // the box of element 14 holds the three vertices, the one of element 16
     // only does when the mesh is stored in game space
     options.boundsCenter[0] = 1.0f;
@@ -53,8 +59,9 @@ MeshOptions rigidMesh(std::string chunk, bool inGameSpace)
 
 Bytes packWith(const ModelOptions& model)
 {
-    return test::packOf({test::meshRecord(skinnedMesh()), test::meshRecord(rigidMesh("[TEST]MESH\\2", false)),
-                         test::meshRecord(rigidMesh("[TEST]MESH\\3", true)), test::modelRecord(model)},
+    return test::packOf({test::meshRecord(skinnedMesh()), test::meshRecord(rigidMesh("[TEST]MESH\\2", false, true)),
+                         test::meshRecord(rigidMesh("[TEST]MESH\\3", true)),
+                         test::meshRecord(rigidMesh("[TEST]MESH\\4", false)), test::modelRecord(model)},
                         "Model Test");
 }
 
@@ -127,8 +134,8 @@ TEST_CASE("GeometryLoader wires a synthetic model to its meshes", "[geometry]")
     CHECK_FALSE(eye.mesh->skinned);
     CHECK(eye.mesh->inverseBind.empty());
     CHECK(eye.mesh->skinIds == std::vector<i32>{3});
-    // one palette entry and a game space box that misses the vertices: the mesh
-    // is stored in the space of its bone
+    // the record hangs the mesh on a local node carrying the quarter turn:
+    // the vertices are stored in the space of its bone
     CHECK(eye.mesh->space == geometry::Space::Skin);
 }
 
@@ -146,7 +153,7 @@ TEST_CASE("GeometryLoader leaves a mesh of another pack unresolved", "[geometry]
     CHECK(result->meshes[1].skinIds == std::vector<i32>{3}); // the palette survives
 }
 
-TEST_CASE("GeometryLoader keeps a rigid mesh in game space when the boxes agree", "[geometry]")
+TEST_CASE("GeometryLoader keeps a rigid mesh without local nodes in game space", "[geometry]")
 {
     ModelOptions options = twoMeshModel();
     options.slots[1].chunk = "[]MESH\\3";
@@ -158,6 +165,66 @@ TEST_CASE("GeometryLoader keeps a rigid mesh in game space when the boxes agree"
     REQUIRE(result->meshes.size() == 2);
     REQUIRE(result->meshes[1].mesh);
     CHECK(result->meshes[1].mesh->space == geometry::Space::Game);
+
+    // the boxes of a record have no say: a mesh without nodes whose game
+    // space box misses its vertices is still read as stored in game space,
+    // which is what the 32 such meshes of the game ask for
+    options.slots[1].chunk = "[]MESH\\4";
+    Result<geometry::Model> other = load(options);
+    REQUIRE(other);
+    REQUIRE(other->meshes[1].mesh);
+    CHECK(other->meshes[1].mesh->space == geometry::Space::Game);
+    CHECK(other->meshes[1].mesh->placement.at(1, 1) == Approx(1.0f));
+}
+
+TEST_CASE("GeometryLoader keeps the volume sphere of a model only when a mesh of it stores the sphere", "[geometry]")
+{
+    MeshOptions carrier = rigidMesh("[TEST]MESH\\9", true);
+    carrier.boxCenters = {5.0f};
+    carrier.sphere[0] = 1.0f;
+    carrier.sphere[1] = 2.0f;
+    carrier.sphere[2] = 3.0f;
+    carrier.sphere[3] = 4.0f;
+
+    MeshSlot slot;
+    slot.chunk = "[]MESH\\9";
+    slot.name = "Carrier";
+    ModelOptions copied;
+    copied.slots = {slot};
+    copied.sphere[0] = 1.0f;
+    copied.sphere[1] = 2.0f;
+    copied.sphere[2] = 3.0f;
+    copied.sphere[3] = 4.0f;
+
+    ModelOptions stale = copied;
+    stale.chunk = "[TEST]OBJ\\1";
+    stale.sphere[3] = 9.0f;
+
+    ModelOptions filler = copied;
+    filler.chunk = "[TEST]OBJ\\2";
+    filler.sphereFiller = true;
+
+    Result<container::Pack> pack = container::Pack::fromMemory(test::packOf(
+        {test::meshRecord(carrier), test::modelRecord(copied), test::modelRecord(stale), test::modelRecord(filler)},
+        "Spheres"));
+    REQUIRE(pack);
+    const geometry::GeometryLoader loader(*pack);
+
+    Result<geometry::Model> first = loader.loadModel("[TEST]OBJ\\0");
+    REQUIRE(first);
+    REQUIRE_FALSE(first->volumeSphere.empty());
+    CHECK(first->volumeSphere.center.y == Approx(2.0f));
+    CHECK(first->volumeSphere.radius == Approx(4.0f));
+
+    // a sphere no mesh of the model stores is what the exporter left behind
+    Result<geometry::Model> second = loader.loadModel("[TEST]OBJ\\1");
+    REQUIRE(second);
+    CHECK(second->volumeSphere.empty());
+
+    // the 0xED filler reads as a number far below zero and is dropped too
+    Result<geometry::Model> third = loader.loadModel("[TEST]OBJ\\2");
+    REQUIRE(third);
+    CHECK(third->volumeSphere.empty());
 }
 
 TEST_CASE("GeometryLoader rejects broken models without crashing", "[geometry]")
@@ -244,8 +311,9 @@ TEST_CASE("every model of the installation parses", "[geometry][game]")
     size_t paletteMatches = 0; // palette size == number of inverse bind matrices
     size_t maxPalette = 0;     // the largest bone palette of any slot
     size_t rigidPairs = 0;     // one palette entry, no matrices: the mesh hangs off one bone
-    size_t skinSpacePairs = 0; // of those, the ones the loader moves into skin space
+    size_t skinSpacePairs = 0; // of those, the ones whose record stores them in the space of the bone
     size_t skinSpaceMeshes = 0;
+    size_t volumeSpheres = 0; // models whose field 37 is the sphere of one of their meshes
 
     const ContentRoot content(root);
     REQUIRE(content.valid());
@@ -270,6 +338,7 @@ TEST_CASE("every model of the installation parses", "[geometry][game]")
             withSkeleton += model.hasSkeleton() ? 1 : 0;
             skinnedModels += model.skinned ? 1 : 0;
             slots += model.meshes.size();
+            volumeSpheres += model.volumeSphere.empty() ? 0 : 1;
 
             for (const geometry::ModelMesh& slot : model.meshes) {
                 maxPalette = std::max(maxPalette, slot.skinIds.size());
@@ -285,7 +354,7 @@ TEST_CASE("every model of the installation parses", "[geometry][game]")
                     ++rigidPairs;
                     CHECK(slot.skinIds.size() == 1);
                     CHECK(slot.mesh->inverseBind.empty());
-                    if (slot.mesh->space == geometry::Space::Skin) {
+                    if (slot.mesh->space != geometry::Space::Game) {
                         ++skinSpacePairs;
                         skinSpace.insert(slot.chunk);
                     }
@@ -316,7 +385,15 @@ TEST_CASE("every model of the installation parses", "[geometry][game]")
     // mesh ever needs splitting
     CHECK(maxPalette == 59);
 
-    // most of those single bone meshes are stored the way skinned ones are
-    CHECK(skinSpacePairs == 520);
-    CHECK(skinSpaceMeshes == 453);
+    // most of those single bone meshes are stored in the space of their
+    // bone, which the local node of the record says by itself: the 520 pairs
+    // the box test of the earlier loader found and six more whose node
+    // carries a transform although the game space box holds the stored
+    // vertices as well
+    CHECK(skinSpacePairs == 526);
+    CHECK(skinSpaceMeshes == 459);
+
+    // field 37 is the sphere of the mesh carrying the volumes, on the models
+    // that have one; the rest hold leftovers and read as no sphere
+    CHECK(volumeSpheres == 3859);
 }

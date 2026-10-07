@@ -11,6 +11,7 @@ enum class FileKind
 {
     Unknown,
     ResourcePack, // "RPK\0" header: .prp .psp .pvp .rpk .debug-vpk
+    PackedPack,   // a pack through the console compressor: lightset1..6.dta, diffuse1.clr
     MapFile,      // "OMP\0" header: .omp
     BareList,     // a list without a file header: .env .spf
     BinkVideo,    // "BIK" header: .bik
