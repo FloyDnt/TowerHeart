@@ -557,9 +557,9 @@ Result<Layout> parseLayout(ByteSpan file, const AssetRecord& record)
 
 LayoutLoader::LayoutLoader(const container::Pack& pack) : m_pack(&pack)
 {
-    for (AssetRecord& record : pack.recordsOf(kLayoutItem)) {
+    for (const AssetRecord& record : pack.recordsOf(kLayoutItem)) {
         if (recordClass::isLayout(record.record.flag)) {
-            m_records.push_back(std::move(record));
+            m_records.push_back(record);
         }
     }
 }

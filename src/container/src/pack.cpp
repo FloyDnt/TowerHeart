@@ -112,12 +112,12 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
     return out;
 }
 
-std::vector<AssetRecord> Pack::assetRecords() const
+const std::vector<AssetRecord>& Pack::assetRecords() const
 {
     return cachedRecordsOf(packItem::kRecords);
 }
 
-std::vector<AssetRecord> Pack::recordsOf(u32 itemId) const
+const std::vector<AssetRecord>& Pack::recordsOf(u32 itemId) const
 {
     return cachedRecordsOf(itemId);
 }

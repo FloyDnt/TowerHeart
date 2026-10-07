@@ -2683,3 +2683,49 @@ TEST_CASE("the colour element darkens a pedestal with baked shading", "[render][
     CHECK(with < without * 0.9);
     CHECK(with > without * 0.5);
 }
+
+TEST_CASE("a model scene reads without its clips and shares its pictures through a cache", "[render]")
+{
+    Result<container::Pack> pack = container::Pack::fromMemory(test::miniPack());
+    REQUIRE(pack);
+
+    const Result<render::ModelScene> whole = render::loadModelScene(*pack, "[TEST]OBJ\\0", nullptr);
+    REQUIRE(whole);
+    REQUIRE(whole->drawableParts() == 1);
+    CHECK(whole->animations.size() == 1);
+    REQUIRE(whole->parts.front().diffuse);
+
+    // the way a map reads its models: no clips, the one loader of the pack,
+    // the pictures shared between the calls
+    const geometry::GeometryLoader loader(*pack, nullptr);
+    render::PictureCache pictures;
+    render::ModelSceneOptions options;
+    options.animations = false;
+    options.loader = &loader;
+    options.pictures = &pictures;
+    const Result<render::ModelScene> first = render::loadModelScene(*pack, "[TEST]OBJ\\0", nullptr, options);
+    REQUIRE(first);
+    CHECK(first->animations.empty());
+    REQUIRE(first->drawableParts() == 1);
+    CHECK(pictures.size() == 1);
+    CHECK(first->parts.front().textureChunk == whole->parts.front().textureChunk);
+    CHECK(first->parts.front().look.blendMode == whole->parts.front().look.blendMode);
+
+    const Result<render::ModelScene> second = render::loadModelScene(*pack, "[TEST]OBJ\\0", nullptr, options);
+    REQUIRE(second);
+    REQUIRE(second->drawableParts() == 1);
+    // the same picture and the same mesh as the call before, not another
+    // reading of either; a call without the cache decodes its own copy
+    CHECK(second->parts.front().diffuse == first->parts.front().diffuse);
+    CHECK(second->parts.front().mesh == first->parts.front().mesh);
+    CHECK(whole->parts.front().diffuse != first->parts.front().diffuse);
+    CHECK(pictures.size() == 1);
+
+    // a slot that gave nothing is remembered as nothing
+    CHECK_FALSE(pictures.find(*pack, "[TEST]TX\\9").has_value());
+    pictures.put(*pack, "[TEST]TX\\9", nullptr);
+    const std::optional<std::shared_ptr<const image::Image>> none = pictures.find(*pack, "[TEST]TX\\9");
+    REQUIRE(none.has_value());
+    CHECK(*none == nullptr);
+    CHECK(pictures.size() == 2);
+}

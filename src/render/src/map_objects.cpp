@@ -193,6 +193,8 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
     }
 
     std::map<std::filesystem::path, PackReader> readers;
+    // the pictures of every model of the map, decoded once each
+    PictureCache pictures;
     // model chunk to the entry of built.models, -1 for a chunk that was tried
     // and could not be read: a map names the same missing record hundreds of
     // times and each of them would cost another failed read
@@ -235,7 +237,14 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
             known.emplace(chunk, -1);
             return -1;
         }
-        Result<ModelScene> scene = loadModelScene(*reader->pack, chunk, source);
+        // through the loader of the pack, so a mesh or a material two models
+        // share is parsed once; without the clips, which a copy standing in
+        // its rest pose never plays
+        ModelSceneOptions options;
+        options.animations = false;
+        options.loader = reader->loader.get();
+        options.pictures = &pictures;
+        Result<ModelScene> scene = loadModelScene(*reader->pack, chunk, source, options);
         if (!scene) {
             log::warning(kLog, "{}: {}", chunk, scene.error().message);
             known.emplace(chunk, -1);

@@ -63,12 +63,14 @@ public:
     [[nodiscard]] ByteSpan bytes() const { return m_data; }
     [[nodiscard]] const List& topList() const { return m_top; }
 
-    /// All records of the main asset list (top item 26).
-    [[nodiscard]] std::vector<AssetRecord> assetRecords() const;
+    /// All records of the main asset list (top item 26). Parsed once and kept
+    /// for the life of the Pack: the reference stays valid as long as the Pack
+    /// does, so a loader built over the pack reads the list without a copy.
+    [[nodiscard]] const std::vector<AssetRecord>& assetRecords() const;
 
     /// Records stored under any other top level item (templates and other
-    /// namespaces); `itemId` selects the top level item.
-    [[nodiscard]] std::vector<AssetRecord> recordsOf(u32 itemId) const;
+    /// namespaces); `itemId` selects the top level item. Kept the same way.
+    [[nodiscard]] const std::vector<AssetRecord>& recordsOf(u32 itemId) const;
 
     /// Counts records per class flag of the main list — the quickest summary of a pack.
     [[nodiscard]] std::vector<std::pair<std::string, size_t>> recordHistogram() const;
