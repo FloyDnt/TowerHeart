@@ -380,17 +380,12 @@ AssetKind classifyContentFile(const ContentFile& file)
         const std::string folder = str::toLower(file::toUtf8(file.relative.parent_path()));
         return folder == "language" || folder == "language/apps" ? AssetKind::Text : AssetKind::Peripheral;
     }
-    case ContentKind::Config: {
-        // lightset<n>.dta and diffuse<n>.clr share one 16 byte header and are
-        // the light and colour presets of the peripheral lighting; the
-        // textureset<n>.map tables, Retail.dta, the ini files and the installer
-        // script are files nothing is known about yet
-        const std::string extension = file::extension(file.relative);
-        const std::string stem = str::toLower(file::toUtf8(file.relative.stem()));
-        const bool lightSet = extension == "dta" && str::startsWith(stem, "lightset");
-        const bool colourSet = extension == "clr" && str::startsWith(stem, "diffuse");
-        return lightSet || colourSet ? AssetKind::Peripheral : AssetKind::Unknown;
-    }
+    // lightset<n>.dta and diffuse1.clr are packs of the console build through
+    // its compressor, diffuse2..6.clr small PC packs of an older build and the
+    // textureset<n>.map tables mangled copies of the console particle map; no
+    // binary of the installation names any of them. With Retail.dta, the ini
+    // files and the installer script they are not data the game reads.
+    case ContentKind::Config: return AssetKind::Unknown;
     default: return AssetKind::Unknown;
     }
 }

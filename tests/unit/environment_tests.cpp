@@ -11,6 +11,7 @@
 #include <th/core/file.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
+#include <th/render/map_filter.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/renderer.hpp>
 
@@ -37,7 +38,35 @@ map::EnvironmentPreset syntheticPreset()
     preset.light0Dir = {-0.58f, -0.671f, -0.462f};
     preset.light1Colour = {51.0f / 255.0f, 43.0f / 255.0f, 55.0f / 255.0f};
     preset.light1Dir = {0.653f, -0.384f, 0.653f};
+    // the sky grid: the fog along the horizon band, a blue zenith, one
+    // brighter cell in the middle
+    for (size_t row = 0; row < map::kSkyRows; ++row) {
+        for (size_t column = 0; column < map::kSkyColumns; ++column) {
+            const f32 t = static_cast<f32>(row) / 4.0f;
+            preset.sky[row * map::kSkyColumns + column] = {(55.0f + (65.0f - 55.0f) * t) / 255.0f,
+                                                           (116.0f + (89.0f - 116.0f) * t) / 255.0f,
+                                                           (121.0f + (200.0f - 121.0f) * t) / 255.0f};
+        }
+    }
+    preset.sky[2 * map::kSkyColumns + 3] = {60.0f / 255.0f, 130.0f / 255.0f, 160.0f / 255.0f};
+    preset.hasWater = true;
+    preset.waterColour = {50.0f / 255.0f, 74.0f / 255.0f, 86.0f / 255.0f};
+    preset.waterAlpha = 0.7f;
+    preset.waterSpecularColour = {245.0f / 255.0f, 196.0f / 255.0f, 118.0f / 255.0f};
+    preset.waterSpecularPower = 48.0f;
     return preset;
+}
+
+/// The radii and the preset name of the zone of entity `id` as a line, for
+/// the checks against the census of the Mellow Hills.
+std::string zoneText(const std::vector<render::MapZone>& zones, u32 id)
+{
+    const render::MapZone* zone = render::findZone(zones, id);
+    if (zone == nullptr) {
+        return "no zone";
+    }
+    return zone->presetName + " " + std::to_string(static_cast<int>(zone->zone.rangeStart)) + ".." +
+           std::to_string(static_cast<int>(zone->zone.rangeEnd)) + (zone->zone.ownRange ? " own" : " preset");
 }
 
 f32 srgbToLinear(f32 v)
@@ -152,14 +181,32 @@ TEST_CASE("an environment preset turns into scene lighting", "[render][map]")
     CHECK(look.background.r == Approx(55.0f / 255.0f));
     CHECK(look.background.b == Approx(121.0f / 255.0f));
 
+    // the sky grid goes to the scene as stored, row by row; the water takes
+    // the colour decoded like the lights, the alpha as the opacity and the
+    // highlight of the preset
+    CHECK(look.sky.enabled);
+    CHECK(look.sky.at(0, 0).r == Approx(55.0f / 255.0f));
+    CHECK(look.sky.at(4, 7).b == Approx(200.0f / 255.0f));
+    CHECK(look.sky.at(2, 3).g == Approx(130.0f / 255.0f));
+    CHECK(look.water.ready);
+    CHECK(look.water.color.r == Approx(srgbToLinear(100.0f / 255.0f)));
+    CHECK(look.water.color.a == Approx(0.7f));
+    CHECK(look.water.specularColor.r == Approx(srgbToLinear(1.0f)));
+    CHECK(look.water.specularColor.b == Approx(srgbToLinear(236.0f / 255.0f)));
+    CHECK(look.water.specularPower == 48.0f);
+
     // no fog band, no fog; a preset without direction fields keeps the
-    // default directions instead of a NaN from normalising zero
+    // default directions instead of a NaN from normalising zero, a black
+    // grid is no sky and a preset without water keeps the stand-in water
     map::EnvironmentPreset bare;
     const render::MapEnvironment dark = render::environmentLook(bare);
     CHECK_FALSE(dark.fog.enabled);
     CHECK(dark.light.direction.y < 0.0f);
     CHECK(dark.light.direction2.y < 0.0f);
     CHECK(dark.light.color.r == 0.0f);
+    CHECK_FALSE(dark.sky.enabled);
+    CHECK_FALSE(dark.water.ready);
+    CHECK(dark.water.color.a == Approx(0.55f));
 }
 
 TEST_CASE("the environment presets of the installation parse", "[map][game]")
@@ -197,9 +244,25 @@ TEST_CASE("the environment presets of the installation parse", "[map][game]")
     CHECK(surface->light0Dir.z == Approx(-0.46198f));
     CHECK(surface->hasWater);
     CHECK(surface->waterAlpha == 1.0f);
+    // the tail of the record: the zone radii of the preset, the sun, the
+    // avatar light and the water highlight, and the wave scale pair, which
+    // is stored twice and equal
+    CHECK(surface->rangeStart == 50.0f);
+    CHECK(surface->rangeEnd == 80.0f);
+    CHECK(surface->hasSun);
+    CHECK(surface->sunColour.x == Approx(79.0f / 255.0f));
+    CHECK(surface->glareAdditive == 1.0f);
+    CHECK(surface->avatarLightColour.x == Approx(36.0f / 255.0f));
+    CHECK(surface->avatarLightRadius == 10.0f);
+    CHECK(surface->waterSpecularColour.x == Approx(245.0f / 255.0f));
+    CHECK(surface->waterSpecularColour.y == Approx(196.0f / 255.0f));
+    CHECK(surface->waterSpecularPower == 48.0f);
+    CHECK(surface->waveScaleA == 1.5f);
+    CHECK(surface->waveScaleB == 1.5f);
 
-    // the system defaults: the day preset ends its horizon ring in a deep
-    // blue and starts it at its own fog colour
+    // the system defaults: the horizon band of the day sky is its own fog
+    // colour and its zenith a deep blue; the sun is grey, the water dark
+    // green with a warm highlight
     const Result<container::Pack> system = container::Pack::open(root / "Resources" / "System.psp");
     REQUIRE(system);
     const Result<map::EnvironmentPreset> day = map::findEnvironmentPreset(*system, 0x0000001f);
@@ -208,10 +271,26 @@ TEST_CASE("the environment presets of the installation parse", "[map][game]")
     CHECK(day->fogColour.x == Approx(164.0f / 255.0f));
     CHECK(day->ambient.x == Approx(9.0f / 255.0f));
     CHECK(day->light0Colour.x == Approx(81.0f / 255.0f));
-    CHECK(day->horizon[0].x == Approx(164.0f / 255.0f));
-    CHECK(day->horizon[0].y == Approx(179.0f / 255.0f));
-    CHECK(day->horizon[39].x == Approx(65.0f / 255.0f));
-    CHECK(day->horizon[39].z == Approx(148.0f / 255.0f));
+    CHECK(day->sunColour.x == Approx(68.0f / 255.0f));
+    CHECK(day->glareAdditive == Approx(0.7f));
+    CHECK(day->waterColour.y == Approx(56.0f / 255.0f));
+    CHECK(day->waterSpecularColour.x == Approx(248.0f / 255.0f));
+    CHECK(day->waterSpecularPower == 64.0f);
+    // a wave scale of 1 is the one value the record drops its copy for
+    CHECK(day->waveScaleA == 1.0f);
+    CHECK(day->waveScaleB == 1.0f);
+    // the brightest column of the day sky (column 5 of the middle bands) sits
+    // at the azimuth of the xz part of light 0, the convention the grid is
+    // drawn with
+    CHECK(day->skyColour(2, 5).x == Approx(211.0f / 255.0f));
+    CHECK(day->skyColour(2, 0).x == Approx(85.0f / 255.0f));
+    const f32 dayAzimuth =
+        std::fmod(std::atan2(day->light0Dir.z, day->light0Dir.x) * 180.0f / 3.14159265f + 360.0f, 360.0f);
+    CHECK(std::round(dayAzimuth / 45.0f) == 5.0f);
+    CHECK(day->skyColour(0, 0).x == Approx(164.0f / 255.0f));
+    CHECK(day->skyColour(0, 0).y == Approx(179.0f / 255.0f));
+    CHECK(day->skyColour(4, 7).x == Approx(65.0f / 255.0f));
+    CHECK(day->skyColour(4, 7).z == Approx(148.0f / 255.0f));
 
     // the water cave: no ambient field stored, so it reads as the dropped
     // default of zero, and the fog band closes at 35 units
@@ -229,6 +308,15 @@ TEST_CASE("the environment presets of the installation parse", "[map][game]")
     CHECK(blue->light0Dir.x == Approx(0.39538f));
     CHECK(blue->light0Dir.y == Approx(-0.854628f));
     CHECK_FALSE(blue->hasWater);
+    CHECK(blue->waveScaleA == Approx(2.2f));
+    CHECK(blue->waveScaleB == Approx(2.2f));
+    // a cave sky is one colour: every cell of the grid is the fog
+    for (size_t row = 0; row < map::kSkyRows; ++row) {
+        for (size_t column = 0; column < map::kSkyColumns; ++column) {
+            CHECK(blue->skyColour(row, column).x == Approx(blue->fogColour.x));
+            CHECK(blue->skyColour(row, column).z == Approx(blue->fogColour.z));
+        }
+    }
 
     // the stray .env beside the BlueCave map is the same field list bare, an
     // export of the very record above
@@ -452,4 +540,245 @@ TEST_CASE("a day map lights warm and a cave map lights dark", "[render][gl][game
     }
     INFO("saturated pixels of the far top view: " << atFog << " of " << total);
     CHECK(atFog == total);
+}
+
+TEST_CASE("the environment zones of the Mellow Hills carry their radii", "[render][map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    project::PackCache cache;
+    CachePacks opener(cache);
+    const Result<map::Map> hills = map::loadMap(mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"));
+    REQUIRE(hills);
+    render::MapScene built;
+    REQUIRE(render::buildMapEnvironment(*hills, *templates.index(), opener, built));
+
+    // sixteen zones: ten in BASE and six of the WARRIOR_PRESENT layer. Seven
+    // store radii of their own (fields 63 and 64), the nine others take the
+    // Range Start / Range End of their preset, 40..60 on every halfling
+    // surface preset
+    REQUIRE(built.zones.size() == 16);
+    CHECK(hills->zoneEntityCount() == 16);
+    size_t own = 0;
+    size_t fromPreset = 0;
+    size_t warriorZones = 0;
+    for (const render::MapZone& entry : built.zones) {
+        INFO(entry.zone.entityId << " " << entry.zone.templateName);
+        CHECK(entry.presetFound);
+        CHECK(entry.zone.rangeEnd >= entry.zone.rangeStart);
+        own += entry.zone.ownRange ? 1 : 0;
+        if (!entry.zone.ownRange) {
+            ++fromPreset;
+            CHECK(entry.zone.rangeStart == 40.0f);
+            CHECK(entry.zone.rangeEnd == 60.0f);
+        }
+        if (hills->groups[entry.zone.group].name == "WARRIOR_PRESENT") {
+            ++warriorZones;
+            CHECK(entry.zone.environmentId == 0x044000c0); // the story variant, by id
+            CHECK(entry.zone.ownRange);
+            CHECK(entry.zone.rangeStart == 50.0f);
+            CHECK(entry.zone.rangeEnd == 80.0f);
+        }
+    }
+    CHECK(own == 7);
+    CHECK(fromPreset == 9);
+    CHECK(warriorZones == 6);
+    CHECK(zoneText(built.zones, 33555476) == "Halfling Harvest Gold 40..60 preset");
+    CHECK(zoneText(built.zones, 33555560) == "Halfling Elf Entrance 10..30 own");
+    CHECK(zoneText(built.zones, 33555303) == "Halfling Surface Castle Spree 40..60 preset");
+    CHECK(zoneText(built.zones, 1) == "no zone");
+
+    // the layer: a cross and two rings per zone, the story zones following
+    // the switch of their group, every zone following the zones switch
+    render::MapFilter filter;
+    filter.resizeGroups(hills->groups.size());
+    constexpr size_t kLinesPerZone = 2 + 2 * render::kZoneSegments;
+    const render::LineBatch all = render::zoneLines(built.zones, filter);
+    CHECK(all.points.size() == 2 * kLinesPerZone * 16);
+    CHECK(render::shownZones(built.zones, filter) == 16);
+    for (size_t i = 0; i < hills->groups.size(); ++i) {
+        if (hills->groups[i].name == "WARRIOR_PRESENT") {
+            filter.groups[i] = false;
+        }
+    }
+    CHECK(render::shownZones(built.zones, filter) == 10);
+    filter.zones = false;
+    CHECK(render::shownZones(built.zones, filter) == 0);
+    CHECK(render::zoneLines(built.zones, filter).points.empty());
+    const render::LineBatch picked = render::selectionZone(built.zones, 33555560, glm::vec4(1.0f));
+    CHECK(picked.points.size() == 2 * kLinesPerZone);
+    CHECK_FALSE(picked.depthTest);
+    CHECK(render::selectionZone(built.zones, 1, glm::vec4(1.0f)).points.empty());
+
+    // a map without zones lists none and draws nothing
+    render::MapScene camp;
+    const Result<map::Map> slave = map::loadMap(mapFile(root, "domain_01/Sub 01 - Slave Camp", "SlaveCamp.omp"));
+    REQUIRE(slave);
+    REQUIRE(render::buildMapEnvironment(*slave, *templates.index(), opener, camp));
+    CHECK(camp.zones.empty());
+    CHECK(slave->zoneEntityCount() == 0);
+}
+
+namespace {
+
+/// Counters over every preset record of a set of packs: the shapes the
+/// census of the research bench found.
+struct PresetCensus
+{
+    size_t presets = 0;
+    size_t skyAtFog = 0;      // row 0 of the grid equal to the fog colour
+    size_t withFog = 0;       // records storing a fog colour
+    size_t withSun = 0;       // records storing 3038
+    size_t waveScaleOne = 0;  // records with a wave scale of 1
+    size_t radiusTen = 0;     // avatar light radius of 10
+    size_t specular = 0;      // records with a specular power
+    size_t rangeOrdered = 0;  // range end at or past range start
+    size_t brightColumns = 0; // grids with one column brighter than the rest in the middle bands
+    size_t columnAtLight = 0; // ...lying at the azimuth of light 0
+};
+
+void census(const map::EnvironmentPreset& preset, PresetCensus& out)
+{
+    ++out.presets;
+    const bool fog = preset.fogColour.x > 0.0f || preset.fogColour.y > 0.0f || preset.fogColour.z > 0.0f;
+    out.withFog += fog ? 1 : 0;
+    bool horizonIsFog = fog;
+    for (size_t column = 0; column < map::kSkyColumns && horizonIsFog; ++column) {
+        const Vec3& c = preset.skyColour(0, column);
+        horizonIsFog = std::abs(c.x - preset.fogColour.x) < 1e-6f && std::abs(c.y - preset.fogColour.y) < 1e-6f &&
+                       std::abs(c.z - preset.fogColour.z) < 1e-6f;
+    }
+    out.skyAtFog += horizonIsFog ? 1 : 0;
+    out.withSun += preset.hasSun ? 1 : 0;
+    out.waveScaleOne += preset.waveScaleA == 1.0f ? 1 : 0;
+    out.radiusTen += preset.avatarLightRadius == 10.0f ? 1 : 0;
+    out.specular += preset.waterSpecularPower > 0.0f ? 1 : 0;
+    out.rangeOrdered += preset.rangeEnd >= preset.rangeStart ? 1 : 0;
+    // the brightest column of the three middle bands against the azimuth of
+    // the xz part of light 0, columns centred on multiples of 45 degrees
+    f32 luminance[map::kSkyColumns] = {};
+    for (size_t row = 1; row < 4; ++row) {
+        for (size_t column = 0; column < map::kSkyColumns; ++column) {
+            const Vec3& c = preset.skyColour(row, column);
+            luminance[column] += 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+        }
+    }
+    size_t best = 0;
+    f32 second = -1.0f;
+    f32 lowest = luminance[0];
+    for (size_t column = 0; column < map::kSkyColumns; ++column) {
+        if (luminance[column] > luminance[best]) {
+            best = column;
+        }
+        lowest = std::min(lowest, luminance[column]);
+    }
+    for (size_t column = 0; column < map::kSkyColumns; ++column) {
+        if (column != best) {
+            second = std::max(second, luminance[column]);
+        }
+    }
+    const bool distinct = luminance[best] - second >= 30.0f / 255.0f && luminance[best] - lowest >= 60.0f / 255.0f &&
+                          (preset.light0Dir.x != 0.0f || preset.light0Dir.z != 0.0f);
+    if (distinct) {
+        ++out.brightColumns;
+        f32 degrees = std::atan2(preset.light0Dir.z, preset.light0Dir.x) * 180.0f / 3.14159265f;
+        degrees = std::fmod(degrees + 22.5f + 360.0f, 360.0f);
+        out.columnAtLight += static_cast<size_t>(degrees / 45.0f) % map::kSkyColumns == best ? 1 : 0;
+    }
+}
+
+} // namespace
+
+TEST_CASE("the environment presets of the environment packs share the shapes of the census", "[map][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    // the packs that carry presets outside the cutscene and character packs:
+    // the environment packs and the system pack hold 197 of the 210 records
+    PresetCensus out;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::ResourcePack) {
+            continue;
+        }
+        const std::string name = f.path.filename().string();
+        if (name.rfind("Env ", 0) != 0 && name != "System.psp" && name.rfind("Exp - MP Env", 0) != 0) {
+            continue;
+        }
+        const Result<container::Pack> pack = container::Pack::open(f.path);
+        INFO(name);
+        REQUIRE(pack);
+        for (const map::EnvironmentPreset& preset : map::environmentPresets(*pack)) {
+            INFO(preset.name);
+            census(preset, out);
+            // the wave scale copy is equal to the scale wherever the record
+            // stores it, and the stand-in for a dropped one is the scale
+            CHECK(preset.waveScaleB == preset.waveScaleA);
+            // Specular Power (1.0-64.0) and the radii as the labels say
+            CHECK((preset.waterSpecularPower == 0.0f ||
+                   (preset.waterSpecularPower >= 1.0f && preset.waterSpecularPower <= 64.0f)));
+            CHECK(preset.rangeEnd >= 15.0f);
+            CHECK(preset.rangeEnd <= 200.0f);
+            CHECK((preset.avatarLightRadius == 0.0f ||
+                   (preset.avatarLightRadius >= 1.0f && preset.avatarLightRadius <= 30.0f)));
+        }
+    }
+    INFO("presets " << out.presets << ", horizon band at the fog " << out.skyAtFog << " of " << out.withFog
+                    << ", with a sun " << out.withSun << ", wave scale 1 " << out.waveScaleOne << ", radius 10 "
+                    << out.radiusTen << ", specular " << out.specular << ", bright columns " << out.brightColumns
+                    << " of which at light 0 " << out.columnAtLight);
+    CHECK(out.presets == 197);
+    // two records store a range start past the end (Elf - Green Minion Cave
+    // 120..70, Sewers-Waterserpent 30..25)
+    CHECK(out.rangeOrdered == 195);
+    CHECK(out.withFog == 161);
+    CHECK(out.skyAtFog == 89);
+    CHECK(out.withSun == 97);
+    CHECK(out.waveScaleOne == 114);
+    CHECK(out.radiusTen == 164);
+    CHECK(out.specular == 98);
+    // the convention of the grid: the bright column sits at the azimuth of
+    // light 0 on all but two of the presets that have one
+    CHECK(out.brightColumns == 36);
+    CHECK(out.columnAtLight == 34);
+}
+
+TEST_CASE("every preset record of the installation reads", "[.sweep]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    PresetCensus out;
+    size_t packsWithPresets = 0;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::ResourcePack) {
+            continue;
+        }
+        const Result<container::Pack> pack = container::Pack::open(f.path);
+        INFO(f.relative.generic_string());
+        REQUIRE(pack);
+        const std::vector<map::EnvironmentPreset> presets = map::environmentPresets(*pack);
+        packsWithPresets += presets.empty() ? 0 : 1;
+        for (const map::EnvironmentPreset& preset : presets) {
+            census(preset, out);
+            CHECK(preset.waveScaleB == preset.waveScaleA);
+        }
+    }
+    INFO("presets " << out.presets << " in " << packsWithPresets << " packs, horizon band at the fog " << out.skyAtFog
+                    << " of " << out.withFog << ", bright columns " << out.brightColumns << " of which at light 0 "
+                    << out.columnAtLight);
+    CHECK(out.presets == 210);
+    CHECK(packsWithPresets == 35);
+    CHECK(out.withFog == 172);
+    CHECK(out.skyAtFog == 95);
+    CHECK(out.brightColumns == 36);
+    CHECK(out.columnAtLight == 34);
 }

@@ -11,6 +11,7 @@ layout(location = 4) in vec2 aWeights; // weight bytes, normalised to byte / 255
 layout(location = 5) in mat4 aInstance; // takes locations 5..8, one per instance
 layout(location = 9) in uint aInstanceId; // pick id of the copy, zero without one
 layout(location = 10) in vec3 aAnchor; // sprite sheets: the point the quad of the vertex expands around
+layout(location = 11) in vec4 aColor; // the colour element, rgba; white where the mesh has none
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
@@ -38,6 +39,7 @@ layout(std140, binding = 0) uniform BonePalette
 
 out vec3 vNormal;
 out vec2 vUv;
+out vec4 vColor;
 // world position, read by the terrain path of the shaded stage
 out vec3 vWorld;
 // read by the pick stage alone; the shaded and outline stages ignore it
@@ -72,6 +74,7 @@ void main()
         vNormal = uCameraBack;
     }
     vUv = aUv;
+    vColor = aColor;
     vWorld = world.xyz;
     vInstanceId = aInstanceId;
     gl_Position = uViewProj * world;

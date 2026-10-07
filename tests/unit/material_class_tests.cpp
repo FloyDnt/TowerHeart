@@ -123,6 +123,18 @@ TEST_CASE("the slots of a material are found by role through its class", "[geome
     CHECK_FALSE(geometry::specularOf(odd).set);
 }
 
+TEST_CASE("the vertex alpha reaches the pixel on Reflective Per Pixel Lighting and Waterfall alone",
+          "[geometry][material]")
+{
+    // ReflectivePPL and Waterfall multiply the whole colour by the material
+    // colour; every other program writes Material.w, and WindPPL reads the
+    // vertex alpha as the sign of the bitangent
+    for (const geometry::MaterialClass& type : geometry::materialClasses()) {
+        INFO(static_cast<int>(type.id));
+        CHECK(type.vertexAlpha == (type.id == 18 || type.id == 50));
+    }
+}
+
 TEST_CASE("the two classes without light say so, and Fill carries a flat colour", "[geometry][material]")
 {
     CHECK_FALSE(geometry::materialClass(22)->lit);

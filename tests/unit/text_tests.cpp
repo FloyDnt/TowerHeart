@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -313,7 +314,7 @@ TEST_CASE("a quest record is read field by field", "[text]")
     REQUIRE(first.field(46));
     CHECK(first.field(46)->kind == quest::ValueKind::Byte);
     CHECK(first.field(46)->number == 0);
-    CHECK(first.field(46)->name.empty()); // no property name is claimed for it
+    CHECK(first.field(46)->name == "Subdomain");
     CHECK(first.field(99) == nullptr);
 
     const quest::Quest& second = quests->at(1);
@@ -322,6 +323,7 @@ TEST_CASE("a quest record is read field by field", "[text]")
     CHECK(second.descriptionKey.empty());
     REQUIRE(second.field(54));
     CHECK(second.field(54)->number == 1);
+    CHECK(second.field(54)->name == "ShowCorruption");
 
     CHECK_FALSE(quest::parseQuests(ByteSpan(data.data(), 4)).ok());
     const Bytes notAList{0x00};
@@ -478,6 +480,167 @@ TEST_CASE("every quest names strings the tables answer", "[text][game]")
     CHECK(first.id == 9);
     CHECK(tables.text(first.descriptionKey) == "Retrieve the Tower Heart");
     CHECK(tables.text(first.doneKey) == "You have retrieved the Tower Heart.");
+}
+
+namespace {
+
+/// Every string constant of a function and of the functions inside it.
+void stringConstants(const script::LuaFunction& function, std::set<std::string>& out)
+{
+    for (const script::LuaConstant& constant : function.constants) {
+        if (constant.type == script::LuaType::String) {
+            out.insert(constant.string);
+        }
+    }
+    for (const script::LuaFunction& child : function.children) {
+        stringConstants(child, out);
+    }
+}
+
+/// The paths of the sub maps of the five domains of the campaign: items 52 to
+/// 56 of item 70 of the system pack, each with {10 count, 1 -> records} in
+/// field 42 and the path of a sub map in field 40 of its record.
+std::vector<std::vector<std::string>> subMapPaths(const std::filesystem::path& root)
+{
+    std::vector<std::vector<std::string>> out;
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "System.psp");
+    REQUIRE(pack);
+    const ByteSpan bytes = pack->bytes();
+    const container::Entry* campaign = pack->topList().find(70);
+    REQUIRE(campaign != nullptr);
+    const std::optional<container::List> items = container::parseList(bytes, *campaign);
+    REQUIRE(items);
+    for (u32 id = 52; id <= 56; ++id) {
+        std::vector<std::string>& paths = out.emplace_back();
+        const container::Entry* domain = items->find(id);
+        REQUIRE(domain != nullptr);
+        const std::optional<container::List> fields = container::parseList(bytes, *domain);
+        REQUIRE(fields);
+        const container::Entry* subMaps = fields->find(42);
+        REQUIRE(subMaps != nullptr);
+        const std::optional<container::List> wrapper = container::parseList(bytes, *subMaps);
+        REQUIRE(wrapper);
+        const container::Entry* records = wrapper->find(1);
+        REQUIRE(records != nullptr);
+        if (records->size() <= 1) {
+            continue;
+        }
+        const std::optional<container::List> list = container::parseList(bytes, *records);
+        REQUIRE(list);
+        for (const container::Entry& entry : list->entries) {
+            const std::optional<container::Record> record = container::parseRecord(bytes, entry);
+            REQUIRE(record);
+            const container::Entry* path = record->list.find(40);
+            REQUIRE(path != nullptr);
+            paths.push_back(container::readLengthString(bytes, *path));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("the domain, sub map, counter and corruption fields of the quests hold what their names say", "[text][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    Result<Bytes> data = file::readAll(root / "Resources" / "System_Quests.spf");
+    REQUIRE(data);
+    const ByteSpan bytes(data->data(), data->size());
+    Result<std::vector<quest::Quest>> quests = quest::parseQuests(bytes);
+    REQUIRE(quests);
+    REQUIRE(quests->size() == 82);
+
+    const std::vector<std::vector<std::string>> domains = subMapPaths(root);
+    REQUIRE(domains.size() == 5);
+    CHECK(domains[0].size() == 6);
+    CHECK(domains[1].size() == 3);
+    CHECK(domains[4].empty());
+
+    size_t withDomain = 0;
+    size_t withSubMap = 0;
+    size_t subFolders = 0;
+    size_t corrupting = 0;
+    size_t redeeming = 0;
+    size_t value51 = 0;
+    std::map<std::string, i32> counters;
+    for (const quest::Quest& item : *quests) {
+        INFO(item.name);
+        // every record writes the three script fields, two of them always empty
+        for (const u32 id : {47u, 48u, 49u}) {
+            REQUIRE(item.field(id) != nullptr);
+        }
+        CHECK(item.field(47)->kind == quest::ValueKind::Byte);
+        CHECK(item.field(49)->kind == quest::ValueKind::Byte);
+
+        // the domain is the D<n> the name starts with
+        const quest::Field* domain = item.field(45);
+        REQUIRE(domain != nullptr);
+        if (domain->kind == quest::ValueKind::Count) {
+            ++withDomain;
+            CHECK(str::startsWith(item.name, "D" + std::to_string(domain->number)));
+        }
+        // the sub map is a place in the list of its domain, and its folder is
+        // the Sub 0<m> of a name spelled D<n>S<m>
+        const quest::Field* subMap = item.field(46);
+        REQUIRE(subMap != nullptr);
+        if (subMap->kind == quest::ValueKind::Count) {
+            ++withSubMap;
+            REQUIRE(domain->kind == quest::ValueKind::Count);
+            const std::vector<std::string>& paths = domains.at(static_cast<size_t>(domain->number - 1));
+            REQUIRE(static_cast<size_t>(subMap->number) < paths.size());
+            const std::string& path = paths[static_cast<size_t>(subMap->number)];
+            INFO(path);
+            if (item.name.size() > 3 && item.name[2] == 'S') {
+                CHECK(path.find(std::string("Sub 0") + item.name[3]) != std::string::npos);
+                ++subFolders;
+            }
+        }
+
+        // ShowCorruption and Redemption follow what the completion script does
+        std::set<std::string> strings;
+        if (const quest::Field* script = item.field(48); script->kind == quest::ValueKind::Script) {
+            Result<script::LuaChunk> chunk =
+                script::parseChunk(bytes.subspan(script->data.offset, script->data.size()));
+            REQUIRE(chunk);
+            stringConstants(chunk->main, strings);
+        }
+        const bool activates = strings.count("ActivateCorruptionTitle") != 0;
+        const bool redeems = std::any_of(strings.begin(), strings.end(),
+                                         [](const std::string& text) { return str::endsWith(text, "_GOOD"); });
+        CHECK((item.field(54) != nullptr) == activates);
+        CHECK((item.field(55) != nullptr) == redeems);
+        corrupting += activates ? 1 : 0;
+        redeeming += redeems ? 1 : 0;
+
+        if (const quest::Field* field = item.field(51)) {
+            CHECK(field->kind == quest::ValueKind::Number);
+            CHECK(field->number == 1);
+            CHECK(field->name.empty());
+            ++value51;
+        }
+        if (const quest::Field* counter = item.field(50)) {
+            counters[item.name] = counter->number;
+        }
+    }
+    CHECK(withDomain == 65);
+    CHECK(withSubMap == 13);
+    CHECK(subFolders == 12); // D3_SUCCUBUS names no sub map, its 4 is the Red Light Inn
+    CHECK(corrupting == 20);
+    CHECK(redeeming == 6);
+    CHECK(value51 == 11);
+    // the counts the quest texts speak of: ten servants, four keys, four carts,
+    // four hives, six root nodes, two spokes twice and two unicorns
+    CHECK(counters == std::map<std::string, i32>{{"D1_SERVANTS", 10},
+                                                 {"D1S2_WHEELSPOKES", 2},
+                                                 {"D2_ROOTNODES", 6},
+                                                 {"D2_UNICORN", 2},
+                                                 {"D2S3_KEYS", 4},
+                                                 {"D4S1_MINECARTS", 4},
+                                                 {"D4S3_SPOKES", 2},
+                                                 {"TOWER_MINIONS", 4}});
 }
 
 TEST_CASE("the keys the scripts speak resolve through the module", "[text][game]")

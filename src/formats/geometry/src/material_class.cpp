@@ -14,16 +14,22 @@ constexpr std::array<MaterialClass, 14> kClasses{{
     {10, ShadingModel::DefaultPerPixel, "Default Per Pixel Lighting", "DefaultPPL", "DefaultPPL", 50},
     {15, ShadingModel::ReflectiveVertexLit, "Reflective Vertex Lighting", "ReflectiveVL", "ReflectiveVL", 0, 42, 43},
     {18, ShadingModel::ReflectivePerPixel, "Reflective Per Pixel Lighting", "ReflectivePPL", "ReflectivePPL", 50, 42,
-     43, 0, 0, 0, 0, 51, 52},
-    {22, ShadingModel::Fill, "Fill", "Default", "Fill", 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, false, false},
-    {27, ShadingModel::WindVertexLit, "Wind Vertex Lighting", "WindVL", "DefaultVL"},
-    {32, ShadingModel::Unlit, "Default", "Default", "Default", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false},
+     43, 0, 0, 0, 0, 51, 52, 0, false, true, VertexColorUse::Tint, true},
+    {22, ShadingModel::Fill, "Fill", "Default", "Fill", 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, false, false,
+     VertexColorUse::Ignored},
+    {27, ShadingModel::WindVertexLit, "Wind Vertex Lighting", "WindVL", "DefaultVL", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     false, true, VertexColorUse::LightOnly},
+    {32, ShadingModel::Unlit, "Default", "Default", "Default", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false,
+     VertexColorUse::Ignored},
     {36, ShadingModel::Metal, "Metal", "Metal", "Metal", 42, 43, 0, 44, 49, 47, 46, 45, 52, 0, true},
     {38, ShadingModel::Relief, "Relief", "Relief", "Relief", 42, 0, 0, 44, 49, 47, 0, 0, 0, 0, true},
-    {40, ShadingModel::Tree, "Tree", "Tree", "Tree"},
-    {42, ShadingModel::WindPerPixel, "Wind Per Pixel Lighting", "WindPPL", "DefaultPPL", 50},
+    {40, ShadingModel::Tree, "Tree", "Tree", "Tree", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, true,
+     VertexColorUse::LightOnly},
+    {42, ShadingModel::WindPerPixel, "Wind Per Pixel Lighting", "WindPPL", "DefaultPPL", 50, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     false, true, VertexColorUse::LightOnly},
     {48, ShadingModel::Lava, "Lava", "Lava", "Lava"},
-    {50, ShadingModel::Waterfall, "Waterfall", "Waterfall", "Waterfall"},
+    {50, ShadingModel::Waterfall, "Waterfall", "Waterfall", "Waterfall", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, true,
+     VertexColorUse::Tint, true},
     {54, ShadingModel::Overlord, "Overlord", "Overlord", "Overlord", 42, 43, 0, 44, 0, 47, 46, 45, 52, 0, true},
 }};
 
@@ -67,6 +73,16 @@ const char* blendModeName(BlendMode mode)
     case BlendMode::Blend: return "blend";
     case BlendMode::Effect: return "effect";
     case BlendMode::AlphaTest: return "alphaTest";
+    }
+    return "?";
+}
+
+const char* vertexColorUseName(VertexColorUse use)
+{
+    switch (use) {
+    case VertexColorUse::Ignored: return "ignored";
+    case VertexColorUse::Tint: return "tint";
+    case VertexColorUse::LightOnly: return "lightOnly";
     }
     return "?";
 }

@@ -13,6 +13,7 @@
 #include <th/map/script_calls.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_scene.hpp>
+#include <th/render/map_zones.hpp>
 
 #include <QBrush>
 #include <QColor>
@@ -482,6 +483,19 @@ void Inspector::showEntity()
                                                 .arg(QLatin1String(effect))
                                                 .arg(QString::number(light.effectSpeed, 'g', 4))
                                                 .arg(QString::number(light.effectValue, 'g', 4)));
+    }
+    if (const render::MapZone* zone = built ? render::findZone(built->zones, entity->id) : nullptr) {
+        // an environment zone: the preset its template switches the map to
+        // and the two radii, the entity's own or the ones of the preset
+        row(QStringLiteral("Environment zone"),
+            zone->presetFound ? QString::fromStdString(zone->presetName)
+                              : QStringLiteral("preset %1 (not in the packs)").arg(zone->zone.environmentId));
+        row(QStringLiteral("Zone range"),
+            QStringLiteral("%1 .. %2 (%3)")
+                .arg(QString::number(zone->zone.rangeStart, 'g', 5))
+                .arg(QString::number(zone->zone.rangeEnd, 'g', 5))
+                .arg(zone->zone.ownRange ? QStringLiteral("fields 63 and 64")
+                                         : QStringLiteral("Range Start/End of the preset")));
     }
     row(QStringLiteral("Script"),
         entity->scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity->scriptName));

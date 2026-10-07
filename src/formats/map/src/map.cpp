@@ -329,6 +329,17 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
         if (const Entry* e = f.find(3080)) {
             en.hasLight = parsePointLight(d, *e, en.light);
         }
+        // the radii of an environment zone; other classes keep other numbers
+        // in 63 and 64 (the fade distances of the objects), so the class picks
+        if (en.flag == kEnvironmentZoneClass) {
+            const Entry* start = f.find(63);
+            const Entry* end = f.find(64);
+            if (start && end && start->size() >= 4 && end->size() >= 4) {
+                en.zoneStart = container::readF32(d, *start);
+                en.zoneEnd = container::readF32(d, *end);
+                en.hasZoneRange = true;
+            }
+        }
         if (const Entry* e = f.find(60); e && e->size() >= 5) {
             // a string for logic entities, a vector for others
             const i32 len = container::readI32(d, *e);
@@ -729,6 +740,117 @@ void parseScripts(ByteSpan d, const Entry& entry, Map& map)
     });
 }
 
+/// An int32 array of a map state: `list { 22 -> int32 count, 23 -> count x int32 }`.
+std::vector<i32> stateNumbers(ByteSpan d, const Entry& entry)
+{
+    std::vector<i32> out;
+    std::optional<List> list = container::parseList(d, entry);
+    if (!list) {
+        return out;
+    }
+    const Entry* count = list->find(22);
+    const Entry* values = list->find(23);
+    if (!count || !values || count->size() < 4) {
+        return out;
+    }
+    const i32 n = container::readI32(d, *count);
+    if (n < 0 || static_cast<u64>(n) * 4 > values->size()) {
+        return out;
+    }
+    ByteReader r = container::readerFor(d, *values);
+    out.reserve(static_cast<size_t>(n));
+    for (i32 i = 0; i < n; ++i) {
+        out.push_back(r.i32v());
+    }
+    return out;
+}
+
+/// Item 35: records (186,0,0,4) { 20 name, 21 -> { 20 int32 count and that
+/// many length strings, 22 and 23 int32 arrays of the same count (the state
+/// numbers and the order), 24 one byte } }.
+void parseStates(ByteSpan d, const Entry& entry, Map& map)
+{
+    forEachWrappedRecord(d, entry, [&](const Record& record, const Entry&) {
+        MapState state;
+        state.name = stringField(d, record.list, 20);
+        if (const Entry* body = record.list.find(21)) {
+            if (std::optional<List> fields = container::parseList(d, *body)) {
+                std::vector<std::string> names;
+                if (const Entry* list = fields->find(20); list && list->size() >= 4) {
+                    ByteReader r = container::readerFor(d, *list);
+                    const i32 n = r.i32v();
+                    for (i32 i = 0; i < n && r.remaining() >= 4; ++i) {
+                        const i32 length = r.i32v();
+                        if (length < 0 || static_cast<u64>(length) > r.remaining()) {
+                            break;
+                        }
+                        std::string text(static_cast<size_t>(length), '\0');
+                        for (i32 c = 0; c < length; ++c) {
+                            text[static_cast<size_t>(c)] = static_cast<char>(r.u8v());
+                        }
+                        while (!text.empty() && text.back() == '\0') {
+                            text.pop_back();
+                        }
+                        names.push_back(std::move(text));
+                    }
+                }
+                std::vector<i32> values;
+                std::vector<i32> order;
+                if (const Entry* e = fields->find(22)) {
+                    values = stateNumbers(d, *e);
+                }
+                if (const Entry* e = fields->find(23)) {
+                    order = stateNumbers(d, *e);
+                }
+                if (const Entry* e = fields->find(24); e && e->size() >= 1) {
+                    state.flag = d[static_cast<size_t>(e->offset())];
+                }
+                for (size_t i = 0; i < names.size(); ++i) {
+                    MapStateLayer layer;
+                    layer.group = std::move(names[i]);
+                    layer.value = i < values.size() ? values[i] : -1;
+                    layer.order = i < order.size() ? order[i] : static_cast<i32>(i);
+                    state.layers.push_back(std::move(layer));
+                }
+            }
+        }
+        map.states.push_back(std::move(state));
+    });
+}
+
+/// Item 31: `list { 32 -> list { 1 -> records (84,0,70,0) } }`, one record
+/// on every map of the game: 31 name, 32..34 bytes, 35 slot list, 50 music.
+void parseStartState(ByteSpan d, const Entry& entry, Map& map)
+{
+    std::optional<List> outer = container::parseList(d, entry);
+    if (!outer) {
+        return;
+    }
+    const Entry* wrapped = outer->find(32);
+    if (!wrapped) {
+        return;
+    }
+    // one record on every map of the game but one, which keeps an editor
+    // leftover named "gfg" in front of its DEFAULT: the DEFAULT record wins,
+    // the first one stands in where none is named so
+    forEachWrappedRecord(d, *wrapped, [&](const Record& record, const Entry&) {
+        const std::string name = stringField(d, record.list, 31);
+        if (map.startState.present && map.startState.name == "DEFAULT") {
+            return;
+        }
+        if (map.startState.present && name != "DEFAULT") {
+            return;
+        }
+        map.startState = MapStartState{};
+        map.startState.present = true;
+        map.startState.name = name;
+        map.startState.music = stringField(d, record.list, 50);
+        if (const Entry* slots = record.list.find(35)) {
+            collectEntityHooks(d, *slots, 35, map.startState.hooks, 0);
+        }
+    });
+}
+
 } // namespace
 
 f32 TerrainCell::height() const
@@ -912,6 +1034,23 @@ size_t Map::lightCount() const
     return n;
 }
 
+size_t Map::zoneEntityCount() const
+{
+    size_t n = 0;
+    for (const EntityGroup& g : groups) {
+        for (const Entity& e : g.entities) {
+            n += e.flag == kEnvironmentZoneClass ? 1 : 0;
+        }
+    }
+    return n;
+}
+
+std::string MapStateLayer::groupName() const
+{
+    const size_t at = group.find('@');
+    return at == std::string::npos ? group : group.substr(at + 1);
+}
+
 size_t CutsceneBody::eventCount() const
 {
     size_t n = 0;
@@ -1010,6 +1149,8 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
                 parseReference(d, e, map.activeEnvironmentId, map.activeEnvironmentName);
                 break;
             case mapItem::kResourceTable: parseResources(d, e, map); break;
+            case mapItem::kStates: parseStates(d, e, map); break;
+            case mapItem::kStartState: parseStartState(d, e, map); break;
             case mapItem::kSpawnGroups: parseSpawnGroups(d, e, map); break;
             case mapItem::kCameras: parseCameras(d, e, map); break;
             case mapItem::kCutscenes: parseCutscenes(d, e, map); break;

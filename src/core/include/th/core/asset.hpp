@@ -29,7 +29,7 @@ enum class AssetKind
     Speech,
     Font,
     Text,
-    Peripheral, // scripts and presets of the peripheral lighting system, loose files only
+    Peripheral, // scripts of the peripheral lighting system, loose files only
     Layout,     // a window of the interface: the control tree of a record of item 39
     Unknown
 };

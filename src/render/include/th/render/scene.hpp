@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/core/types.hpp>
+#include <th/geometry/material_class.hpp>
 #include <th/render/gpu_resources.hpp>
 #include <th/render/point_lights.hpp>
 
@@ -49,12 +50,21 @@ struct DrawMaterial
     /// The alpha that is tested or blended is the red channel of `mask`, not
     /// the alpha of `diffuse` (the Metal, Relief and Overlord classes).
     bool alphaFromMask = false;
-    /// Highlight of the record: exponent and multiplier, zero for none.
+    /// Highlight of the record: exponent and multiplier, zero for none, and
+    /// the colour of the highlight where no specular map tints it (white on
+    /// the materials of the game; the water of a map takes the SpecColor of
+    /// its environment preset).
     float specularPower = 0.0f;
     float specularStrength = 0.0f;
+    glm::vec3 specularColor{1.0f, 1.0f, 1.0f};
     bool alphaTest = false;
     bool doubleSided = true;
     bool unlit = false;
+    /// What the lit colour is multiplied by when the mesh of the item carries
+    /// the colour element: the whole vertex colour, its red alone, or nothing,
+    /// the way the vertex program of the class of the record reads it. A mesh
+    /// without the element is drawn as if white.
+    geometry::VertexColorUse vertexColor = geometry::VertexColorUse::Tint;
     /// The material has no colour map by its class (the flat fill of the
     /// game, the markers of a map): `color` is the whole of the surface and no
     /// stand-in picture is multiplied into it.
@@ -132,11 +142,30 @@ struct Fog
     bool enabled = false;
 };
 
+/// The sky of a map: the colour grid of its environment preset, five bands
+/// from the horizon to the zenith by eight sectors of azimuth, drawn behind
+/// everything as the colour of the view direction. Disabled, the frame keeps
+/// the clear colour. The colours are the stored gamma bytes, like the
+/// background: nothing encodes them on the way to the frame.
+struct Sky
+{
+    static constexpr size_t kRows = 5;
+    static constexpr size_t kColumns = 8;
+    bool enabled = false;
+    std::array<glm::vec3, kRows * kColumns> colors{};
+    /// Degrees of azimuth (atan2(z, x)) column 0 is centred on; the columns
+    /// go on at 45 degree steps.
+    float azimuthOffset = 0.0f;
+
+    [[nodiscard]] const glm::vec3& at(size_t row, size_t column) const { return colors[row * kColumns + column]; }
+};
+
 struct Scene
 {
     std::vector<DrawItem> items;
     std::vector<LineBatch> lines;
     Light light;
+    Sky sky;
     /// Point lights of a map; the terrain items take the kTerrainPointLights
     /// nearest to the eye each frame, the way the game lights its landscape.
     std::vector<ScenePointLight> pointLights;

@@ -26,8 +26,15 @@ inline constexpr u32 kEnvironmentRef = 27;
 /// item 27 holds editor leftovers on a few ("MapEditorFriendly" on Quarry, a
 /// dwarf mine preset on the elf GreenCave), so the viewer lights by this one.
 inline constexpr u32 kActiveEnvironmentRef = 28;
+/// Item 31 wraps one record (84,0,70,0): the state the map starts in, named
+/// DEFAULT on every map, with two empty script slots and on eleven maps the
+/// file name of a music track; see MapStartState.
+inline constexpr u32 kStartState = 31;
 inline constexpr u32 kResourceTable = 32;
 inline constexpr u32 kMapId = 34;
+/// Item 35 holds the map states: records (186,0,0,4) naming a state and the
+/// layers it switches, see MapState.
+inline constexpr u32 kStates = 35;
 inline constexpr u32 kSpawnGroups = 100;
 inline constexpr u32 kCameras = 102;
 inline constexpr u32 kCutscenes = 103;
@@ -184,6 +191,11 @@ struct PointLight
 /// Record class of the entities that carry a point light.
 inline constexpr u8 kPointLightClass = 4;
 
+/// Record class of the environment zones: an entity of (0,33,70,0) placed
+/// with an Environment Influencer template (see map::EnvironmentZone). Its
+/// fields 63 and 64, when stored, are the two radii of the zone.
+inline constexpr std::array<u8, 4> kEnvironmentZoneClass = {0, 33, 70, 0};
+
 /// A script of the map (item 25) hooked to a numbered slot of a cutscene, a
 /// cutscene body, a spawn unit or an entity. A slot list is `list { slot ->
 /// list { 10 -> list { 1 -> records (156,0,0,4) { 10 -> script id } } } }`;
@@ -228,6 +240,15 @@ struct Entity
     /// other; hasLight says whether the block was there.
     PointLight light;
     bool hasLight = false;
+    /// Fields 63 and 64 of an entity of kEnvironmentZoneClass: the inner and
+    /// outer radius of its zone in world units, stored by 93 of the 128 zone
+    /// entities of the game (5..10 on the troll temple, 50..80 on the
+    /// WARRIOR_PRESENT zones of the Mellow Hills, 1000 on the tower); hasZoneRange says
+    /// whether the pair was there. A zone without one takes the Range Start /
+    /// Range End of its preset.
+    f32 zoneStart = 0.0f;
+    f32 zoneEnd = 0.0f;
+    bool hasZoneRange = false;
     /// Script hooks of the record, wherever its class keeps them: a slot list
     /// of the shape of ScriptHook directly in a field (71 on the triggers of
     /// class 38, 75 on the character spawners of class 60) or one list down
@@ -457,6 +478,46 @@ struct CutsceneBody
     [[nodiscard]] size_t eventCount() const;
 };
 
+/// One layer of a map state: a group of item 21 by its qualified name
+/// (MAPID@GROUP) and the state number the map state puts it in. -1 on 10 006
+/// of the 11 219 rows of the game leaves the layer as it is; 1 (734) and 0
+/// (400) switch it on and off - the story state of the Mellow Hills puts the
+/// layer of its own name at 1 and its CS_AFTERWARRIOR layer at 0; 2, 3 and 4
+/// occur on 79 rows. No script of the game names a map state: SetState
+/// takes an entity (901 of 1 135 calls name one) and a number.
+struct MapStateLayer
+{
+    std::string group; // "D1_SUB1_MAP1@A1_CHALLANGE"
+    i32 value = -1;
+    i32 order = 0; // 0..N-1, the order the state lists its layers in
+
+    /// The group name without the map id in front of it.
+    [[nodiscard]] std::string groupName() const;
+};
+
+/// One record (186,0,0,4) of item 35: a named state of the map and the state
+/// number of every layer it touches. Three on the slave camp (Default,
+/// SubConquered, cs), 143 on the 36 maps that carry the item.
+struct MapState
+{
+    std::string name;
+    std::vector<MapStateLayer> layers;
+    u8 flag = 0; // field 21/24, one byte, 0 on every record of the game
+};
+
+/// The record of item 31, class (84,0,70,0): the state the map starts in,
+/// "DEFAULT" on all 37 maps (one keeps a second record named "gfg"), two
+/// script slots 30 and 31 in field 35 (empty on every map; the executable
+/// lists OnEnable and OnDisable beside the map state class) and, on eleven
+/// maps, field 50 with the file name of a music track.
+struct MapStartState
+{
+    bool present = false;
+    std::string name;
+    std::string music; // "Halfling_Tunnel_Dimly_lit.mp3"
+    std::vector<ScriptHook> hooks;
+};
+
 struct Map
 {
     std::filesystem::path path;
@@ -484,11 +545,16 @@ struct Map
     std::vector<Cutscene> cutscenes;
     std::vector<CutsceneBody> cutsceneBodies;
     std::vector<ScriptEntry> scripts;
+    std::vector<MapState> states;
+    MapStartState startState;
     std::vector<std::string> warnings;
 
     [[nodiscard]] size_t entityCount() const;
     /// Entities carrying a point light block, every group.
     [[nodiscard]] size_t lightCount() const;
+    /// Entities of kEnvironmentZoneClass, every group; a zone whose template
+    /// no pack carries counts too.
+    [[nodiscard]] size_t zoneEntityCount() const;
     /// The script of item 25 with that id, or null.
     [[nodiscard]] const ScriptEntry* scriptById(u32 id) const;
     [[nodiscard]] u32 environmentPackId() const { return environmentId >> 22; }

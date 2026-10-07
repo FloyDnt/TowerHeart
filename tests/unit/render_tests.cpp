@@ -2544,3 +2544,142 @@ TEST_CASE("the Beetle plays its Run clip through the shared builder", "[render][
     CHECK(gpuCovered * 10 > cpuCovered * 9);
     CHECK(gpuCovered * 10 < cpuCovered * 11);
 }
+
+TEST_CASE("a lone prop is drawn where the local node of its record puts it", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    // a severed head of the female characters: no model of its own pack
+    // names it, so it is drawn on its own, and its record hangs it on a node
+    // carrying the quarter turn of skin space
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Catherine.prp");
+    REQUIRE(pack);
+    const geometry::GeometryLoader loader(*pack);
+    Result<geometry::Mesh> head = loader.loadMesh("[FEMALE]MESH\\119");
+    REQUIRE(head);
+    CHECK(head->name == "Dead_Head_B31");
+    CHECK_FALSE(head->skinned);
+    REQUIRE_FALSE(head->localNodes.empty());
+    CHECK(head->space == geometry::Space::Skin);
+
+    // as stored the vertices lie outside the game space box of the record;
+    // placed by the node they sit inside it
+    const glm::mat4 placement = render::placementOf(*head);
+    f32 storedOutside = std::numeric_limits<f32>::lowest();
+    f32 placedOutside = std::numeric_limits<f32>::lowest();
+    for (const geometry::Vertex& v : head->vertices) {
+        const glm::vec3 stored(v.position.x, v.position.y, v.position.z);
+        storedOutside = std::max(storedOutside, outsideBy(head->gameBounds, stored));
+        placedOutside =
+            std::max(placedOutside, outsideBy(head->gameBounds, glm::vec3(placement * glm::vec4(stored, 1.0f))));
+    }
+    INFO("outside the game space box: stored " << storedOutside << ", placed " << placedOutside);
+    CHECK(storedOutside > 0.1f);
+    CHECK(placedOutside <= 1e-2f);
+
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(*head));
+    // framed on both boxes at once, so the head as stored and the head placed
+    // are both in the picture
+    glm::vec3 boundsMin(0.0f);
+    glm::vec3 boundsMax(0.0f);
+    render::obbBounds(head->gameBounds, boundsMin, boundsMax);
+    glm::vec3 storedMin(0.0f);
+    glm::vec3 storedMax(0.0f);
+    render::obbBounds(head->bounds, storedMin, storedMax);
+    boundsMin = glm::min(boundsMin, storedMin);
+    boundsMax = glm::max(boundsMax, storedMax);
+    render::Camera camera;
+    camera.framePreset(render::Camera::Preset::Front, boundsMin, boundsMax);
+
+    constexpr u32 kSize = 384;
+    const auto frame = [&](const glm::mat4& transform, const char* file) {
+        render::Scene scene;
+        scene.showGrid = true;
+        render::DrawItem item;
+        item.mesh = mesh;
+        item.transform = transform;
+        scene.items.push_back(item);
+        const Result<Bytes> pixels = gl.renderer().renderToImage(scene, camera, kSize, kSize);
+        REQUIRE(pixels);
+        CHECK(writeTga(renderDumpDir() / file, kSize, kSize, *pixels));
+        return nonBackground(*pixels, scene.background);
+    };
+    const size_t before = frame(glm::mat4(1.0f), "prop_head_before.tga");
+    const size_t after = frame(placement, "prop_head_after.tga");
+    CHECK(before > 0);
+    CHECK(after > 0);
+}
+
+TEST_CASE("the colour element darkens a pedestal with baked shading", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Env Elf - Green Minion Cave.prp");
+    REQUIRE(pack);
+    Result<render::ModelScene> built = render::loadModelScene(*pack, "[SPAWNINGPIT_ROCKS]OBJ\\22", nullptr);
+    REQUIRE(built);
+    REQUIRE(built->drawableParts() >= 1);
+    size_t coloredParts = 0;
+    for (const render::ModelPart& part : built->parts) {
+        coloredParts += part.mesh && part.mesh->hasVertexColors() ? 1 : 0;
+    }
+    REQUIRE(coloredParts >= 1);
+
+    render::Scene scene;
+    scene.showGrid = false;
+    REQUIRE(render::uploadModelScene(*built, scene));
+    render::Camera camera;
+    camera.frame(built->boundsMin, built->boundsMax);
+
+    constexpr u32 kSize = 384;
+    render::RenderSettings& settings = gl.renderer().settings();
+    const bool previous = settings.vertexColors;
+    const auto meanBrightness = [&](bool on, const char* file) {
+        settings.vertexColors = on;
+        const Result<Bytes> pixels = gl.renderer().renderToImage(scene, camera, kSize, kSize);
+        REQUIRE(pixels);
+        CHECK(writeTga(renderDumpDir() / file, kSize, kSize, *pixels));
+        const u8 clear[3] = {static_cast<u8>(scene.background.r * 255.0f + 0.5f),
+                             static_cast<u8>(scene.background.g * 255.0f + 0.5f),
+                             static_cast<u8>(scene.background.b * 255.0f + 0.5f)};
+        u64 sum = 0;
+        size_t covered = 0;
+        for (size_t i = 0; i < pixels->size(); i += 4) {
+            if (std::abs(static_cast<int>((*pixels)[i]) - clear[0]) <= 2 &&
+                std::abs(static_cast<int>((*pixels)[i + 1]) - clear[1]) <= 2 &&
+                std::abs(static_cast<int>((*pixels)[i + 2]) - clear[2]) <= 2) {
+                continue;
+            }
+            ++covered;
+            sum += (*pixels)[i] + (*pixels)[i + 1] + (*pixels)[i + 2];
+        }
+        REQUIRE(covered > 0);
+        return static_cast<double>(sum) / static_cast<double>(covered * 3);
+    };
+    const double without = meanBrightness(false, "vertex_colours_off.tga");
+    const double with = meanBrightness(true, "vertex_colours_on.tga");
+    settings.vertexColors = previous;
+    INFO("mean brightness of the pedestal: " << without << " without the colours, " << with << " with them");
+    // the vertices of the pedestal carry greys averaging 100 of 255; the lit
+    // term drops by that much and the ambient and the gamma encoding keep the
+    // frame at about four fifths of its brightness (79 against 101 measured)
+    CHECK(with < without * 0.9);
+    CHECK(with > without * 0.5);
+}

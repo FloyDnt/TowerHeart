@@ -610,7 +610,7 @@ ListBuilder presetFields()
     fields.add(3027, f32Bytes(0.0f));
     fields.add(3028, f32Bytes(-1.0f));
     fields.add(3029, f32Bytes(0.0f));
-    fields.add(3050, Bytes(map::kEnvironmentHorizonSlots * 4, u8{90}));
+    fields.add(3050, Bytes(map::kSkyCells * 4, u8{90}));
     fields.add(3057, Bytes{10, 50, 90, 0});
     fields.add(3058, f32Bytes(0.5f));
     return fields;

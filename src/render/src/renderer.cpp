@@ -224,6 +224,9 @@ Status Renderer::initialize(const ProcLoader& loader)
     if (Status s = m_lineShader.build(shaders::kLineVertex, shaders::kLineFragment); !s) {
         return s;
     }
+    if (Status s = m_skyShader.build(shaders::kSkyVertex, shaders::kSkyFragment); !s) {
+        return s;
+    }
     if (Status s = m_pickShader.build(shaders::kMeshVertex, shaders::kPickFragment); !s) {
         return s;
     }
@@ -234,11 +237,15 @@ Status Renderer::initialize(const ProcLoader& loader)
     if (Status s = m_neutralTexture.uploadSolid(128, 128, 128); !s) {
         return s;
     }
+    // a mesh without the colour element leaves the attribute disabled and the
+    // shader reads this instead: white, the neutral multiplier
+    glVertexAttrib4f(attribute::kColor, 1.0f, 1.0f, 1.0f, 1.0f);
 
 #ifndef NDEBUG
     m_reloadEntries.clear();
     watchForReload(m_meshShader, "mesh.vert", "mesh.frag", "mesh");
     watchForReload(m_lineShader, "line.vert", "line.frag", "line");
+    watchForReload(m_skyShader, "sky.vert", "sky.frag", "sky");
     watchForReload(m_pickShader, "mesh.vert", "pick.frag", "pick");
     watchForReload(m_outlineShader, "mesh.vert", "outline.frag", "outline");
     m_lastReloadCheck = std::chrono::steady_clock::now();
@@ -301,6 +308,21 @@ void Renderer::shutdown()
     m_ready = false;
 }
 
+/// The uVertexColor switch of the shaded stage: 0 leaves the vertex colour
+/// alone, 1 multiplies the lit colour by it, 2 by its red alone.
+int vertexColorModeOf(const DrawItem& item, bool enabled)
+{
+    if (!enabled || !item.mesh || !item.mesh->hasColor()) {
+        return 0;
+    }
+    switch (item.material.vertexColor) {
+    case geometry::VertexColorUse::Tint: return 1;
+    case geometry::VertexColorUse::LightOnly: return 2;
+    case geometry::VertexColorUse::Ignored: break;
+    }
+    return 0;
+}
+
 void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 height)
 {
     if (!m_ready || width == 0 || height == 0) {
@@ -338,6 +360,9 @@ void Renderer::render(const Scene& scene, const Camera& camera, u32 width, u32 h
     const auto timePass = [](unsigned, const auto& pass) { pass(); };
 #endif
 
+    if (m_settings.sky && scene.sky.enabled) {
+        drawSky(scene, viewProj);
+    }
     timePass(0, [&] { drawItems(scene, viewProj, Pass::Main, glm::vec2(0.0f)); });
     const bool anySelected = std::any_of(scene.items.begin(), scene.items.end(),
                                          [](const DrawItem& item) { return item.selected && item.visible; });
@@ -602,9 +627,11 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
                 shader.set("uAlphaFromMask", item.material.alphaFromMask && mask ? 1 : 0);
                 shader.set("uSpecularPower", item.material.specularPower);
                 shader.set("uSpecularStrength", item.material.specularStrength);
+                shader.set("uSpecularColor", item.material.specularColor);
                 shader.set("uColor", item.material.color);
                 shader.set("uUnlit", item.material.unlit ? 1 : 0);
                 shader.set("uFlatColor", item.material.flatColor ? 1 : 0);
+                shader.set("uVertexColor", vertexColorModeOf(item, m_settings.vertexColors));
                 shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
                 shader.set("uSelected", item.selected ? 1 : 0);
             }
@@ -652,6 +679,26 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
     glDisable(GL_CULL_FACE);
     glDepthMask(GL_TRUE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); // wireframe never leaks into the next pass
+}
+
+void Renderer::drawSky(const Scene& scene, const glm::mat4& viewProj)
+{
+    m_skyShader.use();
+    m_skyShader.set("uInvViewProj", glm::inverse(viewProj));
+    m_skyShader.set("uBackground", scene.background);
+    m_skyShader.set("uAzimuthOffset", scene.sky.azimuthOffset);
+    glUniform3fv(m_skyShader.uniform("uColors"), static_cast<GLsizei>(scene.sky.colors.size()),
+                 glm::value_ptr(scene.sky.colors[0]));
+    // the triangle comes out of the vertex id; the line array object is bound
+    // only because the core profile draws nothing without one
+    glBindVertexArray(m_lineVao);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    glBindVertexArray(0);
+    ++m_stats.drawCalls;
 }
 
 void Renderer::drawLines(const Scene& scene, const glm::mat4& viewProj)

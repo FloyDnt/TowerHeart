@@ -12,6 +12,7 @@
 #include <th/render/map_links.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_objects.hpp>
+#include <th/render/map_zones.hpp>
 #include <th/render/scene.hpp>
 
 #include <glm/glm.hpp>
@@ -50,10 +51,25 @@ inline constexpr f32 kWaterBasinLift = 1.0f / 32.0f;
 /// on a mid grey surface and drifts a little away from it.
 inline constexpr f32 kEnvironmentLightScale = 2.0f;
 
+/// The water of a map as its preset paints it: the Water Color and Water
+/// Alpha of the preset as the colour and the opacity of the quad (the colour
+/// decoded like the lights, see kEnvironmentLightScale; the opacity is the
+/// one of deep water, the depth fade of the game is not reproduced), and the
+/// highlight of the sun in the SpecColor of the preset raised to its Specular
+/// Power. Not ready, the quad keeps the stand-in water of the renderer.
+struct WaterLook
+{
+    bool ready = false;
+    glm::vec4 color{0.16f, 0.34f, 0.45f, 0.55f};
+    glm::vec3 specularColor{1.0f, 1.0f, 1.0f};
+    float specularPower = 0.0f;
+};
+
 /// The lighting of a map turned into renderer terms: the two directional
 /// lights and the ambient of the preset (decoded, see kEnvironmentLightScale),
-/// the fog band, and the fog colour again as the frame background - at the
-/// horizon the world fades to the fog, so the empty frame is that colour too.
+/// the fog band, the fog colour again as the frame background - at the
+/// horizon the world fades to the fog, so the empty frame is that colour too
+/// - the sky grid of the preset drawn behind the map, and the water.
 struct MapEnvironment
 {
     /// The preset resolved and read; false keeps the defaults of the Scene.
@@ -62,11 +78,21 @@ struct MapEnvironment
     Light light;
     Fog fog;
     glm::vec4 background{0.0f, 0.0f, 0.0f, 1.0f};
+    Sky sky;
+    WaterLook water;
 };
 
 /// The Scene lighting values of one preset. Pure arithmetic, split out so the
 /// numbers can be tested without packs or a context.
 [[nodiscard]] MapEnvironment environmentLook(const map::EnvironmentPreset& preset);
+
+struct MapScene;
+
+/// Puts `look` into `scene`: the lights, the fog, the background, the sky and
+/// the material of the water items of `built` (uploadMapScene() does it for
+/// the active look; the app does it again when another variant is picked).
+/// A look that is not ready leaves the scene alone.
+void applyEnvironmentLook(const MapEnvironment& look, const MapScene& built, Scene& scene);
 
 /// Where an entry of MapScene::environments came from: the start preset of
 /// the map (item 28), the one selected in the editor at save time (item 27),
@@ -188,6 +214,9 @@ struct MapScene
     /// the entities. applyMapFilter() hands the ones of the shown groups to
     /// the Scene, where the terrain takes the nearest of them.
     std::vector<MapPointLight> lights;
+    /// The environment zones of the file with their presets resolved, filled
+    /// by buildMapEnvironment() in the order of the entities.
+    std::vector<MapZone> zones;
     /// The entity behind every pick id of the map, filled by numberMapPicks().
     /// A pick id is the place here plus one, because zero is what the pick
     /// pass answers where it hit nothing.
@@ -262,10 +291,11 @@ struct MapScene
 /// `built.environments`: the start preset (main list item 28, falling back to
 /// item 27), the editor selection (item 27) and the presets the influencer
 /// zones of the map reference, unique by id. The start preset becomes the
-/// active one. Nothing here touches OpenGL. A map whose start preset cannot
-/// be read keeps the default lighting; informational, like the texture set
-/// above. An editor or zone preset that cannot be read is dropped from the
-/// list with a log line.
+/// active one. The zones themselves land in `built.zones` with the radii of
+/// their presets where the entity stores none. Nothing here touches OpenGL.
+/// A map whose start preset cannot be read keeps the default lighting;
+/// informational, like the texture set above. An editor or zone preset that
+/// cannot be read is dropped from the list with a log line.
 [[nodiscard]] Status buildMapEnvironment(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
                                          MapScene& built);
 

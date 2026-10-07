@@ -6,6 +6,7 @@
 
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
+#include <th/map/environment.hpp>
 #include <th/map/map.hpp>
 
 #include <algorithm>
@@ -194,6 +195,16 @@ TEST_CASE("every map of the installation carries the same layer counts", "[game]
     size_t baseFirst = 0;
     size_t navPairs = 0;
     size_t navFloored = 0;
+    size_t states = 0;
+    size_t stateRows = 0;
+    size_t stateOn = 0;
+    size_t stateOff = 0;
+    size_t stateKept = 0;
+    size_t startStates = 0;
+    size_t music = 0;
+    size_t startHooks = 0;
+    size_t zoneEntities = 0;
+    size_t zoneRanges = 0;
     for (const ContentFile& f : ContentRoot(root).scan()) {
         if (f.kind != ContentKind::Map) {
             continue;
@@ -248,8 +259,44 @@ TEST_CASE("every map of the installation carries the same layer counts", "[game]
         }
         baseGroups += base;
         baseFirst += !m->groups.empty() && m->groups.front().isBase() ? 1 : 0;
+        // the map states of item 35 and the start state of item 31
+        states += m->states.size();
+        for (const map::MapState& state : m->states) {
+            stateRows += state.layers.size();
+            for (const map::MapStateLayer& layer : state.layers) {
+                stateOn += layer.value == 1 ? 1 : 0;
+                stateOff += layer.value == 0 ? 1 : 0;
+                stateKept += layer.value == -1 ? 1 : 0;
+                CHECK(layer.group.find('@') != std::string::npos);
+            }
+        }
+        startStates += m->startState.present && m->startState.name == "DEFAULT" ? 1 : 0;
+        music += m->startState.music.empty() ? 0 : 1;
+        startHooks += m->startState.hooks.size();
+        zoneEntities += m->zoneEntityCount();
+        for (const map::EntityGroup& group : m->groups) {
+            for (const map::Entity& entity : group.entities) {
+                zoneRanges += entity.hasZoneRange ? 1 : 0;
+                CHECK((entity.hasZoneRange == false || entity.flag == map::kEnvironmentZoneClass));
+            }
+        }
     }
     CHECK(maps == 37);
+
+    // map states: 143 records over the game, 11 219 layer rows of which most
+    // leave the layer as it is; every map starts in DEFAULT and twelve name a
+    // music track; 128 zone entities, 93 with radii of their own
+    CHECK(states == 143);
+    CHECK(stateRows == 11219);
+    CHECK(stateOn == 734);
+    CHECK(stateOff == 400);
+    CHECK(stateKept == 10006);
+    CHECK(startStates == 37);
+    CHECK(music == 12);
+    // one map hooks a script to slot 30 of its start state, the arcanium mine
+    CHECK(startHooks == 1);
+    CHECK(zoneEntities == 128);
+    CHECK(zoneRanges == 93);
 
     // spawn groups: 402 records, 299 of them placed by 1 506 spawn points
     // (record class 60, template id 19). PlayerMap, the developer map, is the
@@ -282,6 +329,69 @@ TEST_CASE("every map of the installation carries the same layer counts", "[game]
     // exactly one, as its first
     CHECK(baseGroups == 37);
     CHECK(baseFirst == 37);
+}
+
+TEST_CASE("the map states of SlaveCamp read as the file holds them", "[game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<map::Map> m = map::loadMap(root / "Maps" / "domain_01" / "Sub 01 - Slave Camp" / "SlaveCamp.omp");
+    REQUIRE(m);
+    // three states: Default switches the six challenge layers off and leaves
+    // the rest, SubConquered switches the four part layers on, cs the two
+    // cutscene layers
+    REQUIRE(m->states.size() == 3);
+    const auto count = [](const map::MapState& state, i32 value) {
+        size_t n = 0;
+        for (const map::MapStateLayer& layer : state.layers) {
+            n += layer.value == value ? 1 : 0;
+        }
+        return n;
+    };
+    CHECK(m->states[0].name == "Default");
+    CHECK(m->states[0].layers.size() == 30);
+    CHECK(count(m->states[0], -1) == 24);
+    CHECK(count(m->states[0], 0) == 6);
+    CHECK(m->states[0].layers[0].group == "D1_SUB1_MAP1@A1_CHALLANGE");
+    CHECK(m->states[0].layers[0].groupName() == "A1_CHALLANGE");
+    CHECK(m->states[0].layers[0].value == 0);
+    CHECK(m->states[0].layers[1].group == "D1_SUB1_MAP1@BASE");
+    CHECK(m->states[0].layers[1].value == -1);
+    CHECK(m->states[0].layers[29].order == 29);
+    CHECK(m->states[0].flag == 0);
+    CHECK(m->states[1].name == "SubConquered");
+    CHECK(m->states[1].layers.size() == 29);
+    CHECK(count(m->states[1], 1) == 4);
+    CHECK(m->states[1].layers[8].groupName() == "_001_PART1");
+    CHECK(m->states[1].layers[8].value == 1);
+    CHECK(m->states[2].name == "cs");
+    CHECK(count(m->states[2], 1) == 2);
+    CHECK(m->states[2].layers[6].groupName() == "CS1");
+    // the layers of the two later states are all groups of the file; the
+    // Default state is older than the file and names five layers that were
+    // renamed (___OLD_A_POCKET and its siblings) or misspelt (C1_DEFAUTL)
+    size_t rows = 0;
+    size_t found = 0;
+    for (const map::MapState& state : m->states) {
+        for (const map::MapStateLayer& layer : state.layers) {
+            ++rows;
+            for (const map::EntityGroup& group : m->groups) {
+                if (group.name == layer.groupName()) {
+                    ++found;
+                    break;
+                }
+            }
+        }
+    }
+    CHECK(rows == 88);
+    CHECK(found == 83);
+    // the start state: DEFAULT, no hooks, the tunnel music
+    CHECK(m->startState.present);
+    CHECK(m->startState.name == "DEFAULT");
+    CHECK(m->startState.music == "Halfling_Tunnel_Dimly_lit.mp3");
+    CHECK(m->startState.hooks.empty());
 }
 
 TEST_CASE("field 42 of a spawner names another entity of the same map", "[game]")
@@ -373,6 +483,165 @@ TEST_CASE("the layers of SlaveCamp and Heaven's Peak read as the files hold them
         }
     }
     CHECK(seen == 2);
+}
+
+namespace {
+
+/// A record with all four class bytes given, for the classes of the map
+/// states (186,0,0,4) and the start state (84,0,70,0).
+Bytes recordOf(u8 a, u8 b, u8 c, u8 d, const ListBuilder& fields)
+{
+    ByteWriter w;
+    w.u8v(a);
+    w.u8v(b);
+    w.u8v(c);
+    w.u8v(d);
+    w.bytes(fields.build());
+    return w.take();
+}
+
+/// An int32 array of a map state: `list { 22 -> count, 23 -> values }`.
+Bytes stateNumbers(const std::vector<i32>& values)
+{
+    ByteWriter w;
+    for (const i32 v : values) {
+        w.i32v(v);
+    }
+    return ListBuilder().add(22, u32Bytes(static_cast<u32>(values.size()))).add(23, w.buffer()).build();
+}
+
+/// One map state record: the names as the int32 count and the length strings
+/// the files store, the two number arrays and the byte.
+Bytes stateRecord(const std::string& name, const std::vector<std::string>& groups, const std::vector<i32>& values)
+{
+    ByteWriter names;
+    names.i32v(static_cast<i32>(groups.size()));
+    for (const std::string& group : groups) {
+        names.lengthString(group);
+    }
+    std::vector<i32> order;
+    for (size_t i = 0; i < groups.size(); ++i) {
+        order.push_back(static_cast<i32>(i));
+    }
+    ListBuilder body;
+    body.add(20, names.buffer());
+    body.add(22, stateNumbers(values));
+    body.add(23, stateNumbers(order));
+    body.add(24, Bytes{0});
+    ListBuilder fields;
+    fields.add(20, std::string_view(name));
+    fields.add(21, body.build());
+    return recordOf(186, 0, 0, 4, fields);
+}
+
+} // namespace
+
+TEST_CASE("map states and the start state come out of items 35 and 31", "[map]")
+{
+    ListBuilder main;
+    main.add(20, terrainBlock());
+    main.add(21, groupsBlock({{"BASE", {}}, {"A1_CHALLANGE", {}}, {"CS1", {}}}));
+    addStartCamera(main);
+    // the start state: the record of item 31 under field 32, with the two
+    // empty script slots and a music file
+    ListBuilder slots;
+    slots.add(30, ListBuilder().add(10, u32Bytes(257)).build());
+    slots.add(31, ListBuilder().add(10, u32Bytes(257)).build());
+    ListBuilder start;
+    start.add(31, std::string_view("DEFAULT"));
+    start.add(32, Bytes{0});
+    start.add(35, slots.build());
+    start.add(50, std::string_view("Tune.mp3"));
+    main.add(31, ListBuilder().add(32, wrapped({recordOf(84, 0, 70, 0, start)})).build());
+    main.add(35, wrapped({stateRecord("Default", {"T@A1_CHALLANGE", "T@BASE", "T@CS1"}, {0, -1, -1}),
+                          stateRecord("cs", {"T@CS1", "T@BASE"}, {1, 2})}));
+    const Result<map::Map> m = map::parseMap(mapFileOf(main));
+    REQUIRE(m);
+    REQUIRE(m->states.size() == 2);
+    CHECK(m->states[0].name == "Default");
+    REQUIRE(m->states[0].layers.size() == 3);
+    CHECK(m->states[0].layers[0].group == "T@A1_CHALLANGE");
+    CHECK(m->states[0].layers[0].groupName() == "A1_CHALLANGE");
+    CHECK(m->states[0].layers[0].value == 0);
+    CHECK(m->states[0].layers[1].value == -1);
+    CHECK(m->states[0].layers[2].order == 2);
+    CHECK(m->states[1].name == "cs");
+    REQUIRE(m->states[1].layers.size() == 2);
+    CHECK(m->states[1].layers[0].value == 1);
+    CHECK(m->states[1].layers[1].value == 2);
+    CHECK(m->startState.present);
+    CHECK(m->startState.name == "DEFAULT");
+    CHECK(m->startState.music == "Tune.mp3");
+    CHECK(m->startState.hooks.empty());
+
+    // without the two items a map carries no states and no start state
+    ListBuilder bare;
+    bare.add(20, terrainBlock());
+    bare.add(21, groupsBlock({{"BASE", {}}}));
+    addStartCamera(bare);
+    const Result<map::Map> none = map::parseMap(mapFileOf(bare));
+    REQUIRE(none);
+    CHECK(none->states.empty());
+    CHECK_FALSE(none->startState.present);
+}
+
+TEST_CASE("an environment zone entity keeps its radii and the others keep none", "[map]")
+{
+    ListBuilder zone;
+    zone.add(10, u32Bytes(7));
+    zone.add(11, u32Bytes(0x04400083u));
+    zone.add(12, std::string_view("ENV_RED"));
+    zone.add(20, vec3Bytes(143.0f, 19.0f, 113.0f));
+    zone.add(63, f32Bytes(10.0f));
+    zone.add(64, f32Bytes(30.0f));
+    ListBuilder bare;
+    bare.add(10, u32Bytes(8));
+    bare.add(11, u32Bytes(0x04400083u));
+    bare.add(20, vec3Bytes(1.0f, 2.0f, 3.0f));
+    // an object of another class with the same two fields: the fade
+    // distances of a prop, not a zone
+    ListBuilder prop;
+    prop.add(10, u32Bytes(9));
+    prop.add(20, vec3Bytes(1.0f, 2.0f, 3.0f));
+    prop.add(63, f32Bytes(10.0f));
+    prop.add(64, f32Bytes(30.0f));
+    ListBuilder main;
+    main.add(20, terrainBlock());
+    main.add(21, groupsBlock({{"BASE", {record(0, 33, zone), record(0, 33, bare), record(8, 70, prop)}}}));
+    addStartCamera(main);
+    const Result<map::Map> m = map::parseMap(mapFileOf(main));
+    REQUIRE(m);
+    REQUIRE(m->groups.size() == 1);
+    REQUIRE(m->groups[0].entities.size() == 3);
+    const map::Entity& a = m->groups[0].entities[0];
+    CHECK(a.flag == map::kEnvironmentZoneClass);
+    CHECK(a.hasZoneRange);
+    CHECK(a.zoneStart == 10.0f);
+    CHECK(a.zoneEnd == 30.0f);
+    CHECK(a.scriptName == "ENV_RED");
+    CHECK_FALSE(m->groups[0].entities[1].hasZoneRange);
+    CHECK_FALSE(m->groups[0].entities[2].hasZoneRange);
+    CHECK(m->zoneEntityCount() == 2);
+
+    // the zones of the map against the influencer templates: the one with
+    // the pair keeps it, the other waits for the preset
+    std::vector<map::EnvironmentInfluencer> influencers(1);
+    influencers[0].templateId = 0x04400083u;
+    influencers[0].environmentId = 0x04400082u;
+    influencers[0].name = "Env Halfling Red";
+    const std::vector<map::EnvironmentZone> zones = map::environmentZones(*m, influencers);
+    REQUIRE(zones.size() == 2);
+    CHECK(zones[0].entityId == 7);
+    CHECK(zones[0].environmentId == 0x04400082u);
+    CHECK(zones[0].templateName == "Env Halfling Red");
+    CHECK(zones[0].scriptName == "ENV_RED");
+    CHECK(zones[0].ownRange);
+    CHECK(zones[0].rangeEnd == 30.0f);
+    CHECK(zones[0].position.x == 143.0f);
+    CHECK(zones[1].entityId == 8);
+    CHECK_FALSE(zones[1].ownRange);
+    CHECK(zones[1].rangeEnd == 0.0f);
+    CHECK(map::environmentZones(*m, {}).empty());
 }
 
 TEST_CASE("a point light entity carries its block and the others carry none", "[map]")

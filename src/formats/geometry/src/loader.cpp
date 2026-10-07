@@ -57,6 +57,7 @@ inline constexpr u32 kSkeleton = 33; // { 20: i32 0, 21: bone count, 22: bones }
 inline constexpr u32 kBounds = 34;
 inline constexpr u32 kBoneMaps = 35;   // wrapped (160,0,65,0) records, one per reference
 inline constexpr u32 kAnimations = 36; // repeating pairs of 20 (chunk) and 21 (name)
+inline constexpr u32 kSphere = 37;     // 16 bytes: the field 51 sphere of the volume carrier, or leftovers
 } // namespace modelField
 
 /// Fields of an animation record.
@@ -254,23 +255,69 @@ Status forEachWrappedRecord(ByteSpan file, const Entry& entry, Fn&& fn)
     return Status::success();
 }
 
-/// Do the vertices sit inside the box? The tolerance covers the rounding of
-/// the stored box, not a wrong reading of it.
-bool holds(const Obb& box, const std::vector<Vertex>& vertices)
+Mat4 multiply(const Mat4& a, const Mat4& b)
 {
-    const f32 half[3] = {box.halfSize.x, box.halfSize.y, box.halfSize.z};
-    for (const Vertex& v : vertices) {
-        const f32 dx = v.position.x - box.center.x;
-        const f32 dy = v.position.y - box.center.y;
-        const f32 dz = v.position.z - box.center.z;
-        for (int a = 0; a < 3; ++a) {
-            const f32 distance = dx * box.axes[a].x + dy * box.axes[a].y + dz * box.axes[a].z;
-            if (std::abs(distance) > half[a] * 1.01f + 0.01f) {
-                return false;
+    Mat4 out;
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            f32 sum = 0;
+            for (int k = 0; k < 4; ++k) {
+                sum += a.at(row, k) * b.at(k, col);
             }
+            out.at(row, col) = sum;
+        }
+    }
+    return out;
+}
+
+bool nearly(const Mat4& a, const Mat4& b, f32 tolerance)
+{
+    for (int i = 0; i < 16; ++i) {
+        if (std::abs(a.m[i] - b.m[i]) > tolerance) {
+            return false;
         }
     }
     return true;
+}
+
+/// Skin space onto game space, (x, y, z) -> (x, -z, y), row vectors.
+Mat4 skinToGame()
+{
+    Mat4 out;
+    out.at(1, 1) = 0;
+    out.at(1, 2) = 1;
+    out.at(2, 1) = -1;
+    out.at(2, 2) = 0;
+    return out;
+}
+
+/// The world matrix of the local node of element 13.23, the product of the
+/// node matrices up to the root: local * world(parent), row vectors. The
+/// identity when the record hangs the mesh on no node, or on one outside the
+/// list; a parent chain that loops ends after as many steps as there are nodes.
+Mat4 nodePlacement(const Mesh& mesh)
+{
+    Mat4 out;
+    i32 index = mesh.localAttachNode;
+    for (size_t steps = 0;
+         index >= 0 && static_cast<size_t>(index) < mesh.localNodes.size() && steps < mesh.localNodes.size(); ++steps) {
+        out = multiply(out, mesh.localNodes[static_cast<size_t>(index)].matrix);
+        index = mesh.localNodes[static_cast<size_t>(index)].parent();
+    }
+    return out;
+}
+
+/// Which of the three spaces the placement names.
+Space spaceOf(const Mat4& placement)
+{
+    const Mat4 identity;
+    if (nearly(placement, identity, 1e-4f)) {
+        return Space::Game;
+    }
+    if (nearly(placement, skinToGame(), 1e-4f)) {
+        return Space::Skin;
+    }
+    return Space::Local;
 }
 
 Status parseLayout(ByteSpan file, const Entry& entry, VertexLayout& layout)
@@ -359,8 +406,7 @@ Status parseVertices(ByteSpan file, const Entry& entry, Mesh& mesh)
     mesh.skinned = boneIndexCount > 0;
 
     ByteReader r = container::readerFor(file, *data);
-    // the block as stored, for the renderer: the decoded vertices below drop
-    // the colour, which no tool reads
+    // the block as stored, for the renderer, which uploads it at its own stride
     const u64 end = std::min<u64>(data->data.end, file.size());
     if (end > data->offset()) {
         mesh.rawVertices.assign(file.begin() + static_cast<std::ptrdiff_t>(data->offset()),
@@ -412,7 +458,12 @@ Status parseVertices(ByteSpan file, const Entry& entry, Mesh& mesh)
                     v.boneWeight[a.usageIndex] = static_cast<f32>(r.u8v()) / 255.0f;
                 }
                 break;
-            default: break; // the colour stays in the layout and the raw block only
+            case AttributeUsage::Color:
+                if (a.usageIndex == 0) {
+                    v.color = r.u32v(); // the four bytes as stored: blue, green, red, alpha
+                }
+                break;
+            default: break;
             }
         }
         // the weight of the last bone is not stored: the stored ones never add up to more than one
@@ -708,9 +759,18 @@ Status parseMesh(ByteSpan file, const container::AssetRecord& record, Mesh& mesh
         mesh.materialChunk = resolveChunk(named.chunk, mesh.chunk);
         mesh.materialName = named.name;
     }
-    // a skinned mesh keeps its vertices in skin space; a mesh tied to a single
-    // bone does the same, which only the bone map of the model reveals
-    mesh.space = mesh.skinned ? Space::Skin : Space::Game;
+    // the local node the record hangs the mesh on says where the vertices
+    // are: its world matrix drops them into the game space box of element 16
+    // on every mesh of the game that carries nodes, skinned or not; the six
+    // skinned meshes with nodes but no node to hang on sit in that box as
+    // stored. Without nodes a skinned mesh keeps the skin space of its kind
+    // and a rigid one is stored in game space.
+    if (mesh.localNodes.empty()) {
+        mesh.placement = mesh.skinned ? skinToGame() : Mat4{};
+    } else {
+        mesh.placement = nodePlacement(mesh);
+    }
+    mesh.space = spaceOf(mesh.placement);
     return Status::success();
 }
 
@@ -1029,6 +1089,11 @@ Status parseModel(ByteSpan file, const container::AssetRecord& record, Model& mo
     if (const Entry* bounds = fields.find(modelField::kBounds)) {
         readObb(file, *bounds, model.bounds);
     }
+    if (const Entry* sphere = fields.find(modelField::kSphere)) {
+        // checked against the meshes once they are attached: on a model
+        // without volumes the bytes are whatever the exporter left there
+        readSphere(file, *sphere, model.volumeSphere);
+    }
     // a model without bones stores the one byte empty list in field 33
     if (const Entry* skeleton = fields.find(modelField::kSkeleton); skeleton && skeleton->size() > 1) {
         Skeleton bones;
@@ -1102,15 +1167,38 @@ Status applyPalette(const std::vector<i32>& skinIds, Mesh& mesh)
                      std::to_string(mesh.inverseBind.size()) + " inverse bind matrices");
     }
     mesh.skinIds = skinIds;
-    // such a mesh is stored the way a skinned one is: its vertices sit in the
-    // space of its bone, so the box of the game space misses them
-    if (rigid && !holds(mesh.gameBounds, mesh.vertices)) {
-        mesh.space = Space::Skin;
-    }
     return Status::success();
 }
 
+/// Does the record of a mesh store this very sphere in its field 51?
+bool storesSphere(const Mesh& mesh, const Sphere& sphere)
+{
+    const Sphere& own = mesh.boundingSphere;
+    return own.radius == sphere.radius && own.center.x == sphere.center.x && own.center.y == sphere.center.y &&
+           own.center.z == sphere.center.z;
+}
+
 } // namespace
+
+const char* spaceName(Space space)
+{
+    switch (space) {
+    case Space::Game: return "game";
+    case Space::Skin: return "skin";
+    case Space::Local: return "local";
+    }
+    return "?";
+}
+
+bool VertexLayout::hasColor() const
+{
+    for (const VertexAttribute& a : attributes) {
+        if (a.usage == AttributeUsage::Color && a.usageIndex == 0) {
+            return true;
+        }
+    }
+    return false;
+}
 
 const TextureSlot* Material::slot(u32 field) const
 {
@@ -1501,6 +1589,14 @@ Result<Model> GeometryLoader::loadModel(const std::string& chunk) const
             return Error("malformed model " + chunk + ": " + resolved.error().message);
         }
         slot.mesh = *resolved;
+    }
+    // field 37 is the sphere of the mesh that carries the volumes; a record
+    // whose meshes store no such sphere holds leftovers there, not a sphere
+    const bool copied = std::any_of(model.meshes.begin(), model.meshes.end(), [&](const ModelMesh& slot) {
+        return slot.mesh && !slot.mesh->boundingSphere.empty() && storesSphere(*slot.mesh, model.volumeSphere);
+    });
+    if (!copied) {
+        model.volumeSphere = Sphere{};
     }
     return model;
 }

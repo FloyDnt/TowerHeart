@@ -2,7 +2,10 @@
 // produces is read back by the reader's library, not by itself, so a file that
 // comes back is a file a stranger can open; the stored way out is held against
 // the bytes of the record. The [game] cases run over the installation and are
-// skipped unless TH_GAME_ROOT is set.
+// skipped unless TH_GAME_ROOT is set; the [.sweep] one writes every sound
+// record there is and is left out of a plain run.
+
+#include "game_sample.hpp"
 
 #include <th/audio/audio.hpp>
 #include <th/container/list.hpp>
@@ -349,7 +352,95 @@ TEST_CASE("the sound exporter takes the sounds and leaves the rest", "[audio][ex
     removeTree(dir);
 }
 
-TEST_CASE("every sound record of the installation goes out as a wave file", "[audio][export][game]")
+namespace {
+
+/// What the wave files of an export add up to.
+struct WaveTotals
+{
+    u64 frames = 0;
+    size_t loops = 0;
+    std::map<u32, size_t> rates;
+};
+
+/// Writes `assets` as wave files, one per record, and reads every file back:
+/// whatever the record stored, ADPCM and MP3 among it, comes out as 16 bit PCM.
+WaveTotals checkWaveExport(const project::Catalog& catalog, const std::filesystem::path& root,
+                           const std::vector<AssetRef>& assets, const std::string& outName)
+{
+    const std::filesystem::path out = makeOutputDir(outName);
+    ExportRequest request;
+    request.assets = assets;
+    request.options.outputDir = out;
+    request.options.audioFormat = "wav";
+    ExporterRegistry registry;
+    registry.add(std::make_unique<SoundExporter>());
+    project::PackCache packs;
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &packs;
+    context.catalog = &catalog;
+
+    WaveTotals totals;
+    const Result<ExportReport> report = exportAssets(request, registry, context);
+    REQUIRE(report);
+    CHECK(report->totals.failed == 0);
+    CHECK(report->totals.skipped == 0);
+    CHECK(report->totals.ok == assets.size());
+    // one file per record: records that share a display name with another of
+    // their own pack took a collision suffix in the plan
+    CHECK(report->totals.files == assets.size());
+
+    for (const ExportEntry& entry : report->entries) {
+        REQUIRE(entry.files.size() == 1);
+        const Result<Bytes> bytes = file::readAll(out / file::fromUtf8(entry.files[0]));
+        REQUIRE(bytes);
+        const Result<audio::AudioClip> clip = audio::decodeWav(ByteSpan(*bytes), entry.files[0]);
+        REQUIRE(clip);
+        CHECK(clip->codec == audio::Codec::Pcm16);
+        totals.frames += clip->frameCount();
+        ++totals.rates[clip->sampleRate];
+        totals.loops += clip->loop.has_value() ? 1 : 0;
+    }
+    removeTree(out);
+    return totals;
+}
+
+} // namespace
+
+TEST_CASE("twenty sound records of every kind go out as wave files", "[audio][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+
+    // twenty sound effects and twenty voice lines spread over their packs,
+    // and the two records that hold an MP3
+    std::vector<AssetRef> assets = thtest::spreadSample(
+        *catalog,
+        [](const project::AssetEntry& entry) {
+            return entry.kind == AssetKind::Sound || entry.kind == AssetKind::Voice;
+        },
+        [](const project::AssetEntry& entry) { return std::string(assetKindName(entry.kind)); }, 20);
+    REQUIRE(assets.size() == 40);
+    for (const project::AssetEntry& entry : catalog->assets()) {
+        if (entry.kind == AssetKind::Sound && (entry.name == "mumbling" || entry.name == "mumblingBG")) {
+            assets.push_back(catalog->refOf(entry));
+        }
+    }
+    REQUIRE(assets.size() == 42);
+
+    const WaveTotals totals = checkWaveExport(*catalog, root, assets, "th_sound_sample");
+    // the frames the decoders hand over for these 42, and the three rates
+    // among them; none of them loops
+    CHECK(totals.frames == 6987409);
+    CHECK(totals.loops == 0);
+    CHECK(totals.rates == std::map<u32, size_t>{{24000, 21}, {44100, 4}, {48000, 17}});
+}
+
+TEST_CASE("every sound record of the installation goes out as a wave file", "[.sweep][audio][export][game]")
 {
     const std::filesystem::path root = gameRoot();
     if (root.empty()) {
@@ -367,52 +458,15 @@ TEST_CASE("every sound record of the installation goes out as a wave file", "[au
     // 5 788 sound effects and 727 voice lines of the five voice packs
     REQUIRE(assets.size() == 6515);
 
-    const std::filesystem::path out = makeOutputDir("th_sound_all");
-    ExportRequest request;
-    request.assets = assets;
-    request.options.outputDir = out;
-    request.options.audioFormat = "wav";
-    ExporterRegistry registry;
-    registry.add(std::make_unique<SoundExporter>());
-    project::PackCache packs;
-    ExportContext context;
-    context.gameRoot = root;
-    context.packs = &packs;
-    context.catalog = &*catalog;
-
-    const Result<ExportReport> report = exportAssets(request, registry, context);
-    REQUIRE(report);
-    CHECK(report->totals.failed == 0);
-    CHECK(report->totals.skipped == 0);
-    CHECK(report->totals.ok == 6515);
-    // one file per record: the 117 records that share a display name with
-    // another of their own pack took a collision suffix in the plan
-    CHECK(report->totals.files == 6515);
-
-    u64 frames = 0;
-    size_t loops = 0;
-    std::map<u32, size_t> rates;
-    for (const ExportEntry& entry : report->entries) {
-        REQUIRE(entry.files.size() == 1);
-        const Result<Bytes> bytes = file::readAll(out / file::fromUtf8(entry.files[0]));
-        REQUIRE(bytes);
-        const Result<audio::AudioClip> clip = audio::decodeWav(ByteSpan(*bytes), entry.files[0]);
-        REQUIRE(clip);
-        CHECK(clip->codec == audio::Codec::Pcm16); // ADPCM and MP3 came out decoded
-        frames += clip->frameCount();
-        ++rates[clip->sampleRate];
-        loops += clip->loop.has_value() ? 1 : 0;
-    }
+    const WaveTotals totals = checkWaveExport(*catalog, root, assets, "th_sound_all");
     // the frames the decoders handed over in task 8.2: 371 603 127 of PCM
     // (the voice packs among them), 103 955 765 of IMA ADPCM and 588 672 of
     // the two records with an MP3 inside
-    CHECK(frames == 476147564);
+    CHECK(totals.frames == 476147564);
     // and the 68 sampler chunks that name a loop, the 13 empty ones naming none
-    CHECK(loops == 68);
-    CHECK(rates[48000] == 4209);
-    CHECK(rates[24000] == 2208);
-
-    removeTree(out);
+    CHECK(totals.loops == 68);
+    CHECK(totals.rates.at(48000) == 4209);
+    CHECK(totals.rates.at(24000) == 2208);
 }
 
 TEST_CASE("every dialogue file goes out as the copy the stored way promises", "[audio][export][game]")

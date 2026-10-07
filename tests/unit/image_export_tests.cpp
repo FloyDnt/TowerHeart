@@ -2,9 +2,11 @@
 // library, the TGA writer the command line tool shares, and DDS assembled
 // around the stored mip chain. A written picture is read back by a different
 // library, or by our own DDS loader where the point is that nothing was lost.
-// The [game] cases run over the installation and are skipped unless
-// TH_GAME_ROOT is set; the [.sweep] one writes every picture there is and is
-// left out of a plain run.
+// The [game] cases run over a sample of the installation and are skipped
+// unless TH_GAME_ROOT is set; the [.sweep] ones write every picture there is
+// and the wider sample, and are left out of a plain run.
+
+#include "game_sample.hpp"
 
 #include <th/core/file.hpp>
 #include <th/export/export_job.hpp>
@@ -437,7 +439,53 @@ TEST_CASE("the exporter takes the pictures and leaves the rest", "[image][export
     CHECK(shipped.find("image") != nullptr);
 }
 
-TEST_CASE("every picture of the installation goes out as DDS", "[image][export][game]")
+namespace {
+
+/// Writes `assets` as DDS and checks that each went out as one file: a cube map
+/// carries its six faces inside one DDS, so the count of the files is the count
+/// of the assets.
+void checkDdsExport(const project::Catalog& catalog, const std::filesystem::path& root,
+                    const std::vector<AssetRef>& assets, const std::string& outName)
+{
+    const std::filesystem::path out = makeOutputDir(outName);
+    project::PackCache packs;
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &packs;
+    context.catalog = &catalog;
+    const ExporterRegistry registry = imageOnly();
+    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "dds"), registry, context);
+    REQUIRE(report);
+    CHECK(report->totals.assets == assets.size());
+    CHECK(report->totals.ok == assets.size());
+    CHECK(report->totals.failed == 0);
+    CHECK(report->totals.skipped == 0);
+    CHECK(report->totals.files == assets.size());
+    CHECK(countFiles(out) == assets.size());
+    std::filesystem::remove_all(out);
+}
+
+} // namespace
+
+TEST_CASE("twenty pictures of every picture class go out as DDS", "[image][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+
+    // the four other record classes and the loose files, twenty of each spread
+    // over the files that hold them, and the thirteen cube maps there are
+    const std::vector<AssetRef> assets = thtest::spreadSample(
+        *catalog, [](const project::AssetEntry& entry) { return entry.kind == AssetKind::Texture; }, thtest::classOf,
+        20);
+    REQUIRE(assets.size() == 5 * 20 + 13);
+    checkDdsExport(*catalog, root, assets, "th_image_export_game_dds");
+}
+
+TEST_CASE("every picture of the installation goes out as DDS", "[.sweep][image][export][game]")
 {
     const std::filesystem::path root = gameRoot();
     if (root.empty()) {
@@ -454,54 +502,31 @@ TEST_CASE("every picture of the installation goes out as DDS", "[image][export][
     }
     // 7 193 records of the five picture classes and 97 loose files
     REQUIRE(assets.size() == 7290);
-
-    const std::filesystem::path out = makeOutputDir("th_image_export_game_dds");
-    project::PackCache packs;
-    ExportContext context;
-    context.gameRoot = root;
-    context.packs = &packs;
-    context.catalog = &*catalog;
-    const ExporterRegistry registry = imageOnly();
-    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "dds"), registry, context);
-    REQUIRE(report);
-    CHECK(report->totals.assets == 7290);
-    CHECK(report->totals.ok == 7290);
-    CHECK(report->totals.failed == 0);
-    CHECK(report->totals.skipped == 0);
-    // a cube map carries its six faces inside one DDS, so the count of the
-    // files is the count of the assets
-    CHECK(report->totals.files == 7290);
-    CHECK(countFiles(out) == 7290);
-    std::filesystem::remove_all(out);
+    checkDdsExport(*catalog, root, assets, "th_image_export_game_dds_all");
 }
 
-TEST_CASE("two hundred pictures of every stored format come back through a reader", "[image][export][game]")
-{
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
-    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
-    REQUIRE(catalog);
+namespace {
 
-    // the format code is not in the catalog, so the sample is picked by
-    // reading the pictures: at most forty of each stored format, plus a cube
-    // map, the only class that leaves more than one file behind
-    project::PackCache packs;
+/// Picks `total` pictures out of `candidates` by the format their levels are
+/// stored in, which the catalog does not know: at most `perFormat` of each,
+/// taken in turns, plus the first cube map, the only class that leaves more
+/// than one file behind and the only one the sample holds.
+std::vector<AssetRef> formatSample(project::PackCache& packs, const std::filesystem::path& root,
+                                   const std::vector<AssetRef>& candidates, size_t perFormat, size_t total)
+{
     std::map<image::SourceFormat, std::vector<AssetRef>> byFormat;
     AssetRef cubeMap;
-    for (const project::AssetEntry& asset : catalog->assets()) {
-        if (asset.kind != AssetKind::Texture || asset.chunk.empty()) {
-            continue;
-        }
-        const AssetRef ref = catalog->refOf(asset);
+    for (const AssetRef& ref : candidates) {
         const Result<image::Image> picture = pictureOf(packs, root, ref);
         REQUIRE(picture);
-        if (picture->cubeMap && cubeMap.chunk.empty()) {
-            cubeMap = ref;
+        if (picture->cubeMap) {
+            if (cubeMap.chunk.empty()) {
+                cubeMap = ref;
+            }
+            continue;
         }
         std::vector<AssetRef>& bucket = byFormat[picture->source];
-        if (bucket.size() < 40) {
+        if (bucket.size() < perFormat) {
             bucket.push_back(ref);
         }
     }
@@ -510,40 +535,43 @@ TEST_CASE("two hundred pictures of every stored format come back through a reade
     CHECK(byFormat.size() == 6);
 
     std::vector<AssetRef> assets{cubeMap};
-    for (size_t round = 0; assets.size() < 200; ++round) {
+    for (size_t round = 0; assets.size() < total; ++round) {
         bool any = false;
         for (const auto& [format, bucket] : byFormat) {
-            if (round >= bucket.size() || assets.size() >= 200) {
+            if (round >= bucket.size() || assets.size() >= total) {
                 continue;
             }
             any = true;
-            if (bucket[round].toString() != cubeMap.toString()) {
-                assets.push_back(bucket[round]);
-            }
+            assets.push_back(bucket[round]);
         }
         if (!any) {
             break;
         }
     }
-    REQUIRE(assets.size() == 200);
+    return assets;
+}
 
-    const std::filesystem::path out = makeOutputDir("th_image_export_game_png");
+/// Writes `assets` as PNG, one file each and six for the cube map among them,
+/// and reads every file back in a reader that never saw our code: it holds the
+/// level the loader reports.
+void checkPngReadBack(const project::Catalog& catalog, const std::filesystem::path& root, project::PackCache& packs,
+                      const std::vector<AssetRef>& assets, const std::string& outName)
+{
+    const size_t files = assets.size() + 5;
+    const std::filesystem::path out = makeOutputDir(outName);
     ExportContext context;
     context.gameRoot = root;
     context.packs = &packs;
-    context.catalog = &*catalog;
+    context.catalog = &catalog;
     const ExporterRegistry registry = imageOnly();
     const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "png"), registry, context);
     REQUIRE(report);
-    CHECK(report->totals.assets == 200);
-    CHECK(report->totals.ok == 200);
+    CHECK(report->totals.assets == assets.size());
+    CHECK(report->totals.ok == assets.size());
     CHECK(report->totals.failed == 0);
-    // one file each, six for the cube map
-    CHECK(report->totals.files == 205);
-    CHECK(countFiles(out) == 205);
+    CHECK(report->totals.files == files);
+    CHECK(countFiles(out) == files);
 
-    // every file opens in a reader that never saw our code, and holds the
-    // level the loader reports
     size_t checked = 0;
     for (const ExportEntry& entry : report->entries) {
         INFO(entry.asset.toString());
@@ -562,8 +590,54 @@ TEST_CASE("two hundred pictures of every stored format come back through a reade
             ++checked;
         }
     }
-    CHECK(checked == 205);
+    CHECK(checked == files);
     std::filesystem::remove_all(out);
+}
+
+} // namespace
+
+TEST_CASE("ten pictures of every stored format come back through a reader", "[image][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+
+    // forty records of every picture class, spread over the packs, are read
+    // to find up to ten of every stored format among them: one 24 bit picture
+    // and eight DXT3 ones turn up, ten of each other format and a cube map
+    const std::vector<AssetRef> candidates = thtest::spreadSample(
+        *catalog,
+        [](const project::AssetEntry& entry) { return entry.kind == AssetKind::Texture && !entry.chunk.empty(); },
+        thtest::classOf, 40);
+    project::PackCache packs;
+    const std::vector<AssetRef> assets = formatSample(packs, root, candidates, 10, 200);
+    REQUIRE(assets.size() == 1 + 8 + 4 * 10 + 1);
+    checkPngReadBack(*catalog, root, packs, assets, "th_image_export_game_png");
+}
+
+TEST_CASE("two hundred pictures of every stored format come back through a reader", "[.sweep][image][export][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+
+    // every picture record is read to pick forty of each stored format
+    std::vector<AssetRef> candidates;
+    for (const project::AssetEntry& asset : catalog->assets()) {
+        if (asset.kind == AssetKind::Texture && !asset.chunk.empty()) {
+            candidates.push_back(catalog->refOf(asset));
+        }
+    }
+    project::PackCache packs;
+    const std::vector<AssetRef> assets = formatSample(packs, root, candidates, 40, 200);
+    REQUIRE(assets.size() == 200);
+    checkPngReadBack(*catalog, root, packs, assets, "th_image_export_game_png_200");
 }
 
 TEST_CASE("every picture of the installation goes out as PNG", "[.sweep][image][export][game]")

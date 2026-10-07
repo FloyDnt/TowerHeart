@@ -417,6 +417,86 @@ TEST_CASE("every animation of the installation parses", "[geometry][game]")
     CHECK(trackNoBoneIkFk == 30);
 }
 
+TEST_CASE("a clip whose track scale disagrees with its fps counts frames by the fps", "[geometry][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Dwarf MP.prp");
+    REQUIRE(pack);
+    const geometry::GeometryLoader loader(*pack);
+    Result<geometry::Animation> clip = loader.loadAnimation("[DWARF]ANIM\\0");
+    REQUIRE(clip);
+    CHECK(clip->name == "DwarfRun");
+    CHECK(clip->durationUs == 733326);
+    REQUIRE(clip->fps.has_value());
+    CHECK(*clip->fps == Approx(15.0f).epsilon(1e-3));
+
+    // every track stores a scale of 30 frames a second, twice the fps, and
+    // 12 frames: the count the fps formula gives, not the 23 of the scale
+    size_t off = 0;
+    for (const geometry::BoneTrack& track : clip->tracks) {
+        if (track.framesPerUs == 0.0f) {
+            continue;
+        }
+        INFO(track.bone);
+        CHECK(track.framesPerUs * 1e6f == Approx(30.0f).epsilon(1e-3));
+        const i64 byFps = std::llround(static_cast<f64>(track.durationUs) * *clip->fps / 1e6) + 1;
+        const i64 byScale = std::llround(static_cast<f64>(track.durationUs) * track.framesPerUs) + 1;
+        CHECK(static_cast<i64>(track.rotations.size()) == byFps);
+        CHECK(byScale > byFps);
+        ++off;
+    }
+    CHECK(off == 52);
+
+    // posing halfway through the clip picks a frame of its own; on the scale
+    // the index would already be past the last frame and clamp onto it
+    Result<geometry::Model> model = loader.loadModel("[DWARF]OBJ\\0");
+    REQUIRE(model);
+    REQUIRE(model->hasSkeleton());
+    const std::vector<int> bones = geometry::bind(*clip, *model->skeleton);
+    const std::vector<Mat4> half = geometry::poseSkeleton(*model->skeleton, *clip, bones, 366663);
+    const std::vector<Mat4> last = geometry::poseSkeleton(*model->skeleton, *clip, bones, 733326);
+    f32 difference = 0.0f;
+    for (size_t b = 0; b < half.size(); ++b) {
+        for (int i = 0; i < 16; ++i) {
+            difference = std::max(difference, std::abs(half[b].m[i] - last[b].m[i]));
+        }
+    }
+    CHECK(difference > 1e-3f);
+}
+
+TEST_CASE("a clip without the fps field is read on the scale of its tracks", "[geometry][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Bobo Bird.prp");
+    REQUIRE(pack);
+    const geometry::GeometryLoader loader(*pack);
+    Result<geometry::Animation> clip = loader.loadAnimation("[BOBOBIRD]ANIM\\5");
+    REQUIRE(clip);
+    CHECK(clip->name == "HITpose");
+    CHECK_FALSE(clip->fps.has_value());
+    CHECK(clip->durationUs == 33333);
+    REQUIRE(clip->tracks.size() == 37);
+    // a single pose: one frame on every track, although the scale formula
+    // would allow two over the 33 333 us; the stored count is what counts
+    for (const geometry::BoneTrack& track : clip->tracks) {
+        INFO(track.bone);
+        CHECK(track.framesPerUs * 1e6f == Approx(30.0f).epsilon(1e-3));
+        CHECK(track.rotations.size() == 1);
+    }
+    Result<geometry::Model> model = loader.loadModel("[BOBOBIRD]OBJ\\0");
+    REQUIRE(model);
+    REQUIRE(model->hasSkeleton());
+    const std::vector<Mat4> posed =
+        geometry::poseSkeleton(*model->skeleton, *clip, geometry::bind(*clip, *model->skeleton), 33333);
+    CHECK(posed.size() == model->skeleton->bones.size());
+}
+
 TEST_CASE("the Run animation of the Beetle binds to its skeleton", "[geometry][game]")
 {
     const std::filesystem::path root = gameRoot();

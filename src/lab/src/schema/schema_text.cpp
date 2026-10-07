@@ -15,25 +15,46 @@ constexpr FieldEntry kQuest[] = {
     {"1", "id", FieldType::Int32, "Id of the quest, unique, 8 to 98.", Confidence::Fact, true},
     {"2", "name", FieldType::String, "Name of the quest; the scene part of its string keys.", Confidence::Fact, true},
     {"43", "description", FieldType::List,
-     "Description: a block holding the string key ...@DESCRIPTION, or a zero byte.", Confidence::Fact},
+     "Description: a block holding the string key ...@DESCRIPTION, or a zero byte.", Confidence::Fact, true},
     {"44", "descriptionDone", FieldType::List, "Description once the quest is done: the key ...@DONE.",
-     Confidence::Fact},
+     Confidence::Fact, true},
     {"52", "descriptionDoneEvil", FieldType::List,
-     "Description of the evil ending: the key ...@DONE_EVIL, on 20 quests.", Confidence::Fact},
-    {"45", "domain", FieldType::List, "Domain 1 to 5; absent on the tower and title quests.", Confidence::Hypothesis},
-    {"47", "questTypeA", FieldType::Bool8,
-     "Always a zero byte on all 82 quests; the property table offers Subdomain or Type of quest for this id and 49.",
+     "Description of the evil ending: the key ...@DONE_EVIL, on 20 quests.", Confidence::Fact, true},
+    {"45", "domain", FieldType::List,
+     "Link {20 -> int32} to the domain, 1 to 5: the D<n> the name starts with on all 65 quests that carry it, the "
+     "domain items 52 to 56 of item 70 of System.psp; a zero byte on the tower and title quests.",
+     Confidence::Fact, true},
+    {"46", "subdomain", FieldType::List,
+     "Link {20 -> int32} on 13 quests: the place of the sub map in field 42 of the domain, counted from 0, "
+     "D1S4_ENDRAID 4 = Spree Dungeon, D3_SUCCUBUS 4 = Red Light Inn; a zero byte on the rest.",
+     Confidence::Fact, true},
+    {"47", "scriptOnEnabled", FieldType::List,
+     "Script run when the quest is enabled: an empty script on all 82, written in every record like the other "
+     "two script fields; the name is the property between Subdomain and Script OnCompleted.",
      Confidence::Hypothesis, true},
     {"48", "scriptOnCompleted", FieldType::List, "Lua chunk run when the quest completes, on 28 quests.",
-     Confidence::Fact},
-    {"49", "questTypeB", FieldType::Bool8,
-     "Always a zero byte on all 82 quests; the property table offers Subdomain or Type of quest for this id and 47.",
+     Confidence::Fact, true},
+    {"49", "scriptOnCounterChanged", FieldType::List,
+     "Script run when the counter of the quest changes: an empty script on all 82, the property after Script "
+     "OnCompleted.",
      Confidence::Hypothesis, true},
-    {"50", "counterMax", FieldType::Int32, "Target of the quest counter: 2, 4, 6 or 10.", Confidence::Hypothesis},
-    {"51", "showQuest", FieldType::Bool8, "A flag on the 11 dungeon quests.", Confidence::Hypothesis},
-    {"54", "showCorruption", FieldType::Bool8, "A flag on the 20 quests that carry an evil ending.",
+    {"50", "counterMax", FieldType::Int32,
+     "The count the quest waits for: 10 servants, 4 hidden keys, 4 gold carts, 4 minion hives, 6 root nodes, two "
+     "spokes twice and two unicorns; absent, that is 0, on the rest.",
+     Confidence::Fact},
+    {"51", "value51", FieldType::Int32,
+     "1 on eleven quests: the sub map quests of Spree, the hives of the greens and the blues, the slugs and the "
+     "spokes of the mines, the pillar, the unicorns and the elves of the slave camp. Priority and Type of quest "
+     "are the int properties left for it.",
      Confidence::Hypothesis},
-    {"55", "redemption", FieldType::Bool8, "A flag on the six quests that carry both endings.", Confidence::Hypothesis},
+    {"54", "showCorruption", FieldType::Bool8,
+     "1 on exactly the 20 quests whose completion script activates a corruption title of item 70/84 of "
+     "System.psp.",
+     Confidence::Fact},
+    {"55", "redemption", FieldType::Bool8,
+     "1 on exactly the six quests whose completion script has a redeeming branch, the _GOOD title with -2 "
+     "corruption points.",
+     Confidence::Fact},
 };
 
 constexpr ClassSchema kClasses[] = {

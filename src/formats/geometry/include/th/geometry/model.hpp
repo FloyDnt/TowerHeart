@@ -12,16 +12,21 @@
 // conventions). Conversions for renderers and exporters live elsewhere.
 namespace th::geometry {
 
-/// Coordinate space of stored vertex data.
+/// Coordinate space of stored vertex data, a summary of Mesh::placement.
 ///  * Game: Y up, +Z forward, right handed (skeletons, animations, static props)
-///  * Skin: the storage space of skinned meshes and of meshes tied to a single
-///          bone: Y forward, Z down; bring it into game space with
+///  * Skin: the storage space of skinned meshes and of most meshes tied to a
+///          single bone: Y forward, Z down; bring it into game space with
 ///          (x, y, z) -> (x, -z, y)
+///  * Local: the space of the local node the record hangs the mesh on, with
+///           a transform of its own (a helmet in the frame of a head bone)
 enum class Space
 {
     Game,
-    Skin
+    Skin,
+    Local
 };
+
+[[nodiscard]] const char* spaceName(Space space);
 
 /// Usage byte of a declaration element. Other values may occur as well, so
 /// the byte is kept as read instead of being folded into an "unknown" value.
@@ -60,7 +65,13 @@ struct VertexLayout
 {
     std::vector<VertexAttribute> attributes;
     u32 stride = 0;
-    u8 kind = 1; // declaration byte: 1, or 2 on 119 meshes (meaning unknown)
+    /// Declaration byte: 1 on 26 547 meshes, 2 on 119. The 119 are rigid
+    /// props declaring position, normal and uv alone (chest lids, doors,
+    /// levers, grass), 113 of them hanging on a local node; 28 meshes of the
+    /// same plain declaration carry a 1. What the byte means is not established.
+    u8 kind = 1;
+
+    [[nodiscard]] bool hasColor() const;
 };
 
 struct Vertex
@@ -71,6 +82,18 @@ struct Vertex
     Vec4 tangent;
     u8 boneIndex[4] = {0, 0, 0, 0}; // indices into Mesh::skinIds
     f32 boneWeight[4] = {0, 0, 0, 0};
+    /// The colour element (AttributeUsage::Color) as stored: four bytes in
+    /// the order blue, green, red, alpha, which the vertex programs of the
+    /// game read as a multiplier of the lit colour (its red alone on the wind
+    /// and tree classes, whose green and blue are deform weights). White on a
+    /// mesh whose declaration carries none. 22 887 meshes carry the element,
+    /// 11 902 of them all white; the alpha is 255 on 96.85% of the vertices.
+    u32 color = 0xFFFFFFFFu;
+
+    [[nodiscard]] f32 red() const { return static_cast<f32>((color >> 16) & 0xFFu) / 255.0f; }
+    [[nodiscard]] f32 green() const { return static_cast<f32>((color >> 8) & 0xFFu) / 255.0f; }
+    [[nodiscard]] f32 blue() const { return static_cast<f32>(color & 0xFFu) / 255.0f; }
+    [[nodiscard]] f32 alpha() const { return static_cast<f32>((color >> 24) & 0xFFu) / 255.0f; }
 };
 
 /// Oriented box, 15 floats in the files: three orthonormal axes, half sizes
@@ -164,7 +187,18 @@ struct Mesh
     std::string materialChunk;
     std::string materialName;        // display name the material reference carries
     std::string storedMaterialChunk; // empty unless the loader substituted the chunk by name
+    /// Summary of `placement`: Game when it is the identity, Skin when it is
+    /// the quarter turn (x, y, z) -> (x, -z, y), Local otherwise.
     Space space = Space::Game;
+    /// Brings the stored vertices into game space when the mesh is drawn on
+    /// its own, row vectors: the world matrix of the local node of element
+    /// 13.23 (the product of the node matrices up to the root), which drops
+    /// the vertices into the game space box of element 16 on every one of the
+    /// 2 124 meshes that carry nodes; the identity on a mesh without nodes,
+    /// the quarter turn on a skinned mesh without them. A model drawing the
+    /// mesh through a bone palette does not need it: the palette lands in
+    /// game space by itself.
+    Mat4 placement;
     bool skinned = false;
     VertexLayout layout;
     std::vector<Vertex> vertices;
@@ -208,14 +242,19 @@ struct Mesh
 
     /// The mesh is a sheet of sprite quads rather than a surface.
     [[nodiscard]] bool isSpriteSheet() const { return !spriteAnchors.empty(); }
+    /// The declaration carries the colour element, so Vertex::color is read.
+    [[nodiscard]] bool hasVertexColors() const { return layout.hasColor(); }
 };
 
 /// 144 byte bone record. The matrix is the local rest transform: its upper
 /// 3x3 equals the rotation of the quaternion (row-vector form) and its last
 /// row is the translation, except on 14 bones of the game whose quaternion is
-/// not unit; there scale is baked into the matrix and the matrix is the
-/// authoritative value. The world transform of a bone is
-/// localRest * world(parent), row vectors.
+/// not unit (|q|^2 of 1.04 to 2.26 in three models and their copies); there
+/// scale is baked into the matrix and the matrix is the authoritative value:
+/// poseSkeleton() composes a posed bone from its track and takes the matrix
+/// whole for a bone without one, so the quaternion only names the rest
+/// rotation. The world transform of a bone is localRest * world(parent),
+/// row vectors.
 struct Bone
 {
     std::string name; // char[32]
@@ -385,6 +424,13 @@ struct Model
     /// records may live in another pack; most models name none.
     std::vector<std::string> animations;
     Obb bounds;
+    /// Field 37: the sphere of field 51 of the mesh that carries the volumes
+    /// of field 50, copied byte for byte on 3 859 of the 3 916 models with
+    /// such a mesh. Every other record holds what the exporter left in the
+    /// bytes (a filler, zeros, fragments of strings, stale numbers), so the
+    /// loader keeps the sphere only when a resolved mesh of the model stores
+    /// that very sphere and leaves it empty otherwise.
+    Sphere volumeSphere;
 
     [[nodiscard]] bool hasSkeleton() const { return skeleton.has_value(); }
 };
