@@ -138,6 +138,89 @@ inline Bytes lightRecord(u32 id, const Vec3& position, u32 color, f32 radius, bo
     return record(4, 33, fields);
 }
 
+/// A record with all four class bytes given, for the classes of the map
+/// states (186,0,0,4) and the start state (84,0,70,0).
+inline Bytes recordOf(u8 a, u8 b, u8 c, u8 d, const ListBuilder& fields)
+{
+    ByteWriter w;
+    w.u8v(a);
+    w.u8v(b);
+    w.u8v(c);
+    w.u8v(d);
+    w.bytes(fields.build());
+    return w.take();
+}
+
+/// An int32 array of a map state: `list { 22 -> count, 23 -> values }`.
+inline Bytes stateNumbers(const std::vector<i32>& values)
+{
+    ByteWriter w;
+    for (const i32 v : values) {
+        w.i32v(v);
+    }
+    return ListBuilder().add(22, u32Bytes(static_cast<u32>(values.size()))).add(23, w.buffer()).build();
+}
+
+/// One map state record: the names as the int32 count and the length strings
+/// the files store, the two number arrays and the byte.
+inline Bytes stateRecord(const std::string& name, const std::vector<std::string>& groups,
+                         const std::vector<i32>& values)
+{
+    ByteWriter names;
+    names.i32v(static_cast<i32>(groups.size()));
+    for (const std::string& group : groups) {
+        names.lengthString(group);
+    }
+    std::vector<i32> order;
+    for (size_t i = 0; i < groups.size(); ++i) {
+        order.push_back(static_cast<i32>(i));
+    }
+    ListBuilder body;
+    body.add(20, names.buffer());
+    body.add(22, stateNumbers(values));
+    body.add(23, stateNumbers(order));
+    body.add(24, Bytes{0});
+    ListBuilder fields;
+    fields.add(20, std::string_view(name));
+    fields.add(21, body.build());
+    return recordOf(186, 0, 0, 4, fields);
+}
+
+/// Main list item 31: the start state record (84,0,70,0) under field 32, with
+/// its name, the two empty script slots and a music file.
+inline Bytes startStateBlock(std::string_view name, std::string_view music)
+{
+    ListBuilder slots;
+    slots.add(30, ListBuilder().add(10, u32Bytes(257)).build());
+    slots.add(31, ListBuilder().add(10, u32Bytes(257)).build());
+    ListBuilder start;
+    start.add(31, name);
+    start.add(32, Bytes{0});
+    start.add(35, slots.build());
+    start.add(50, music);
+    return ListBuilder().add(32, wrapped({recordOf(84, 0, 70, 0, start)})).build();
+}
+
+/// An entity of class (0,33,70,0) on template `templateId`: an environment
+/// zone when the template is an influencer. The radii, fields 63 and 64, are
+/// written when `rangeEnd` is above zero; an empty script name is left out.
+inline Bytes zoneRecord(u32 id, u32 templateId, std::string_view scriptName, const Vec3& position,
+                        f32 rangeStart = 0.0f, f32 rangeEnd = 0.0f)
+{
+    ListBuilder fields;
+    fields.add(10, u32Bytes(id));
+    fields.add(11, u32Bytes(templateId));
+    if (!scriptName.empty()) {
+        fields.add(12, scriptName);
+    }
+    fields.add(20, vec3Bytes(position.x, position.y, position.z));
+    if (rangeEnd > 0.0f) {
+        fields.add(63, f32Bytes(rangeStart));
+        fields.add(64, f32Bytes(rangeEnd));
+    }
+    return record(0, 33, fields);
+}
+
 inline Bytes groupsBlock(const std::vector<std::pair<std::string, std::vector<Bytes>>>& groups)
 {
     std::vector<Bytes> records;

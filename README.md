@@ -33,11 +33,13 @@ on the command line.
      its parts and materials. *View* switches the skeleton, bounds, wireframe, fog and shading modes.
    - A **texture** opens in a picture view with its mip levels, faces and colour channels.
      ![A texture with its mips and channels](media/texture-viewer.png)
-   - A **map** loads its landscape and every placed object. The *Map* panel switches families of
-     objects, editor helpers, spawn groups, cutscene cameras, links, script calls and point lights on
-     and off, picks the lighting preset and the object groups. Click an object to see its fields, the
-     scripts that name it and the calls they make.
-     ![A map with the Map panel and an object in the Inspector](media/map-panel.png)
+   - A **map** loads its landscape and every placed object under the sky of its lighting preset. The
+     *Map* panel switches families of objects, editor helpers, spawn groups, cutscene cameras, links,
+     script calls, point lights and environment zones on and off, picks the lighting preset and the
+     object groups, and sets the groups the way one of the map states of the file does. Click an object
+     to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
+     it blends to and its two radii.
+     ![A map with the Map panel, its environment zones and map states, and a zone in the Inspector](media/map-panel.png)
    - The **Cutscenes** panel, next to *Map*, lists every cutscene of the open map with its events; a
      click on a row shows, in the *Inspector*, the camera, the line of dialogue as text, the voice
      file and the Lua the event runs.
@@ -127,6 +129,16 @@ The asset key comes first; the fields behind it are `view=hex|tree|stats|find`, 
 `find=f32:lo[:hi]|i32:N|bytes:<hex digits>|text:<string>` and `offset=N`. A key with no chunk opens the
 whole file: the top list of a pack, the main list of a map.
 
+A map opens the same way, and the switches of the *Map* panel can be set before it shows:
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.omp" --layout-preset map --map-show "zones,no-helpers"
+```
+
+`--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
+and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
+lighting preset and `--map-select "<name|id>"` selects one object.
+
 ## Command line
 
 `thcli <command> ...` reads files and prints what it finds; nothing it does writes to the game folder.
@@ -136,6 +148,7 @@ The examples below use `$game` for the installation folder and `$pack` for one r
 $game = "D:\Games\Overlord"
 $pack = "$game\Resources\Character Beetle.prp"
 $map  = "$game\Maps\domain_01\Sub 01 - Slave Camp\SlaveCamp.omp"
+$domain = "$game\Maps\domain_01\Main Domain\HalflingMain.omp"
 ```
 
 A record of a pack is named by its chunk key, `[NAMESPACE]KIND\index`, shown in the *Chunk* column of
@@ -148,6 +161,7 @@ to its first lines.
 thcli scan $game                          # content files by kind
 thcli catalog $game --kind sound --search beetdeath   # the asset catalog, filtered
 thcli info $pack                          # header and records of a pack, a map or a media file
+thcli info "$game\lightset2.dta"          # a pack of the console build, unpacked on the fly
 thcli dump $pack --depth 1                # structure tree of any list based file
 ```
 
@@ -161,6 +175,17 @@ thcli dump $pack --depth 1                # structure tree of any list based fil
 sound  beetdeath01  [FIRE_BEETLE]SFX\10  Character Beetle.prp
 sound  beetdeath02  [FIRE_BEETLE]SFX\11  Character Beetle.prp
 ```
+
+```
+lightset2.dta: packed resource pack (1 094 bytes)
+  packed     : 1 026 bytes of LZX in blocks of 1 024, 2 009 bytes unpacked
+  console    : item 5555 - the values inside the lists are big endian
+  title      : CS_gates
+```
+
+Seven loose files in the root of the installation (`lightset1.dta` to `lightset6.dta` and `diffuse1.clr`)
+are packs of the console build written through its compressor. Every command that takes a pack, and the
+Format Lab, reads them as the pack inside.
 
 ### Models, pictures, sound, video
 
@@ -198,8 +223,9 @@ thcli extract $pack --all raw\                 # every main list record
 ### Maps and cutscenes
 
 ```powershell
-thcli map $map                                 # terrain, camera, environment, resources, scripts
+thcli map $map                                 # terrain, camera, environment, resources, scripts, map states
 thcli map $map --entities --root $game --csv entities.csv   # the placed objects, named from their templates
+thcli map $domain --root $game                 # with the root: the environment zones, their presets and radii
 thcli map $map --calls                         # the calls of its scripts and the arrows they draw
 thcli cutscene $map                            # the cutscene bodies of the map
 thcli cutscene $map FATTY --root $game --lang English       # one scene, event by event, lines as text
@@ -209,6 +235,15 @@ thcli cutscene $map FATTY --root $game --lang English       # one scene, event b
 map        : SlaveCamp  (D1_SUB1_MAP1)
 size       : 512 x 512  terrain 512 x 512  water level 16
 environment: Environment Halfling - WorkCamp (id 159383553, pack 38)
+states     : 3 map states, start DEFAULT, music Halfling_Tunnel_Dimly_lit.mp3
+  Default  30 layers: 0 on, 6 off, 24 as they are
+  SubConquered  29 layers: 4 on, 0 off, 25 as they are
+```
+
+```
+zones      : 16 environment zones (16 of 16 entities with a template of the resource table), 6 presets (16 found); 7 with radii of their own, 9 take the Range Start/End of their preset; outer radius 30..80
+  33557637  BASE  -  Env Halfling Red -> Halfling Surface Red  range 40..60 (preset)
+  33555560  BASE  -  Env Halfling  Elf entrance -> Halfling Elf Entrance  range 10..30
 ```
 
 ```
@@ -319,9 +354,11 @@ is reported as skipped, naming the task that will bring it; the exit code is 1 w
 failed.
 
 Pictures go out as PNG, TGA or DDS (`--texture-format`, `--mip`, `--flip`), models as glTF 2.0
-with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`), sounds as a
-decoded 16 bit PCM wave file or as the record stores them (`--audio-format`), and video as a
-numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
+with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`) and the colours of
+their vertices as `COLOR_0` - RGBA where the material of the game reads the alpha of the vertex (the
+reflective and waterfall classes), RGB elsewhere, with an alpha that is not opaque kept beside it as
+`_VERTEX_ALPHA` - sounds as a decoded 16 bit PCM wave file or as the record stores them
+(`--audio-format`), and video as a numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
 build carries encoders for one (`--video-format`). Scripts go out as Lua source, rebuilt from the
 byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,
 of an entity template or of the quest file; where the record kept the source its editor compiled, a

@@ -485,57 +485,6 @@ TEST_CASE("the layers of SlaveCamp and Heaven's Peak read as the files hold them
     CHECK(seen == 2);
 }
 
-namespace {
-
-/// A record with all four class bytes given, for the classes of the map
-/// states (186,0,0,4) and the start state (84,0,70,0).
-Bytes recordOf(u8 a, u8 b, u8 c, u8 d, const ListBuilder& fields)
-{
-    ByteWriter w;
-    w.u8v(a);
-    w.u8v(b);
-    w.u8v(c);
-    w.u8v(d);
-    w.bytes(fields.build());
-    return w.take();
-}
-
-/// An int32 array of a map state: `list { 22 -> count, 23 -> values }`.
-Bytes stateNumbers(const std::vector<i32>& values)
-{
-    ByteWriter w;
-    for (const i32 v : values) {
-        w.i32v(v);
-    }
-    return ListBuilder().add(22, u32Bytes(static_cast<u32>(values.size()))).add(23, w.buffer()).build();
-}
-
-/// One map state record: the names as the int32 count and the length strings
-/// the files store, the two number arrays and the byte.
-Bytes stateRecord(const std::string& name, const std::vector<std::string>& groups, const std::vector<i32>& values)
-{
-    ByteWriter names;
-    names.i32v(static_cast<i32>(groups.size()));
-    for (const std::string& group : groups) {
-        names.lengthString(group);
-    }
-    std::vector<i32> order;
-    for (size_t i = 0; i < groups.size(); ++i) {
-        order.push_back(static_cast<i32>(i));
-    }
-    ListBuilder body;
-    body.add(20, names.buffer());
-    body.add(22, stateNumbers(values));
-    body.add(23, stateNumbers(order));
-    body.add(24, Bytes{0});
-    ListBuilder fields;
-    fields.add(20, std::string_view(name));
-    fields.add(21, body.build());
-    return recordOf(186, 0, 0, 4, fields);
-}
-
-} // namespace
-
 TEST_CASE("map states and the start state come out of items 35 and 31", "[map]")
 {
     ListBuilder main;
@@ -544,15 +493,7 @@ TEST_CASE("map states and the start state come out of items 35 and 31", "[map]")
     addStartCamera(main);
     // the start state: the record of item 31 under field 32, with the two
     // empty script slots and a music file
-    ListBuilder slots;
-    slots.add(30, ListBuilder().add(10, u32Bytes(257)).build());
-    slots.add(31, ListBuilder().add(10, u32Bytes(257)).build());
-    ListBuilder start;
-    start.add(31, std::string_view("DEFAULT"));
-    start.add(32, Bytes{0});
-    start.add(35, slots.build());
-    start.add(50, std::string_view("Tune.mp3"));
-    main.add(31, ListBuilder().add(32, wrapped({recordOf(84, 0, 70, 0, start)})).build());
+    main.add(31, startStateBlock("DEFAULT", "Tune.mp3"));
     main.add(35, wrapped({stateRecord("Default", {"T@A1_CHALLANGE", "T@BASE", "T@CS1"}, {0, -1, -1}),
                           stateRecord("cs", {"T@CS1", "T@BASE"}, {1, 2})}));
     const Result<map::Map> m = map::parseMap(mapFileOf(main));
@@ -587,17 +528,6 @@ TEST_CASE("map states and the start state come out of items 35 and 31", "[map]")
 
 TEST_CASE("an environment zone entity keeps its radii and the others keep none", "[map]")
 {
-    ListBuilder zone;
-    zone.add(10, u32Bytes(7));
-    zone.add(11, u32Bytes(0x04400083u));
-    zone.add(12, std::string_view("ENV_RED"));
-    zone.add(20, vec3Bytes(143.0f, 19.0f, 113.0f));
-    zone.add(63, f32Bytes(10.0f));
-    zone.add(64, f32Bytes(30.0f));
-    ListBuilder bare;
-    bare.add(10, u32Bytes(8));
-    bare.add(11, u32Bytes(0x04400083u));
-    bare.add(20, vec3Bytes(1.0f, 2.0f, 3.0f));
     // an object of another class with the same two fields: the fade
     // distances of a prop, not a zone
     ListBuilder prop;
@@ -607,7 +537,9 @@ TEST_CASE("an environment zone entity keeps its radii and the others keep none",
     prop.add(64, f32Bytes(30.0f));
     ListBuilder main;
     main.add(20, terrainBlock());
-    main.add(21, groupsBlock({{"BASE", {record(0, 33, zone), record(0, 33, bare), record(8, 70, prop)}}}));
+    main.add(21, groupsBlock({{"BASE",
+                               {zoneRecord(7, 0x04400083u, "ENV_RED", Vec3{143.0f, 19.0f, 113.0f}, 10.0f, 30.0f),
+                                zoneRecord(8, 0x04400083u, "", Vec3{1.0f, 2.0f, 3.0f}), record(8, 70, prop)}}}));
     addStartCamera(main);
     const Result<map::Map> m = map::parseMap(mapFileOf(main));
     REQUIRE(m);

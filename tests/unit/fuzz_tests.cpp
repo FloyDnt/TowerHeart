@@ -13,6 +13,7 @@
 #include "image_builders.hpp"
 #include "layout_builders.hpp"
 #include "lua_oracle.hpp"
+#include "lzx_builders.hpp"
 #include "map_builders.hpp"
 #include "mini_pack.hpp"
 #include "shader_builders.hpp"
@@ -20,7 +21,9 @@
 
 #include <th/audio/audio.hpp>
 #include <th/container/file_kind.hpp>
+#include <th/container/lzx.hpp>
 #include <th/container/pack.hpp>
+#include <th/container/packed_pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/file.hpp>
 #include <th/effect/effect.hpp>
@@ -70,6 +73,9 @@ std::filesystem::path gameRoot()
 
 constexpr u64 kRngSeed = 0x5EED0125u;
 
+/// The influencer template the zones of the synthetic map stand on.
+constexpr u32 kZoneTemplate = 0x04400083u;
+
 std::string_view asText(ByteSpan bytes)
 {
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
@@ -100,6 +106,28 @@ void runPack(ByteSpan input)
     if (Result<container::Pack> pack = openPack(input)) {
         touchPack(*pack);
     }
+}
+
+/// The input is the size and the window a caller hands the decoder, two u32
+/// words, then the stream.
+void runLzx(ByteSpan input)
+{
+    if (input.size() < 8) {
+        return;
+    }
+    const u32 size = static_cast<u32>(input[0]) | (static_cast<u32>(input[1]) << 8) |
+                     (static_cast<u32>(input[2]) << 16) | (static_cast<u32>(input[3]) << 24);
+    (void)container::lzxDecode(input.subspan(8), size, input[4]);
+}
+
+/// A console pack: the header, the blocks unpacked, and the pack inside
+/// opened and walked the way every other pack is.
+void runConsolePack(ByteSpan input)
+{
+    (void)container::detectFileKind(input.first(std::min<size_t>(input.size(), 512)), input.size());
+    (void)container::readPackedPackHeader(input);
+    (void)container::unpackPack(input);
+    runPack(input);
 }
 
 /// What `thcli info` and `thcli dump` do with a file, and the views of the
@@ -235,6 +263,16 @@ void runMap(ByteSpan input)
         return;
     }
     (void)map::waterBasins(parsed->terrain);
+    for (const map::MapState& state : parsed->states) {
+        for (const map::MapStateLayer& layer : state.layers) {
+            (void)layer.groupName();
+        }
+    }
+    (void)parsed->zoneEntityCount();
+    std::vector<map::EnvironmentInfluencer> influencers(1);
+    influencers[0].templateId = kZoneTemplate;
+    influencers[0].environmentId = 0x04400082u;
+    (void)map::environmentZones(*parsed, influencers);
     const map::MapScriptIndex index = map::MapScriptIndex::build(*parsed);
     const map::MapScriptCalls calls = map::buildScriptCalls(*parsed, index);
     (void)map::callCensus(calls);
@@ -410,6 +448,7 @@ void runEnvironment(ByteSpan input)
         }
     }
     (void)map::environmentInfluencers(*pack);
+    (void)map::environmentPresets(*pack);
     if (Result<map::TerrainTextureSet> set = map::parseTerrainTextureSet(*pack)) {
         (void)map::resolveTextureChunk(*pack, set->atlasColour);
         (void)map::resolveTextureChunk(*pack, set->soil);
@@ -492,6 +531,24 @@ Bytes syntheticMap()
                                       maps::lightRecord(13, Vec3{5.0f, 1.0f, 5.0f}, 0x00FF8040u, 9.0f, true, 2)}}}));
     maps::addStartCamera(main);
     main.add(100, maps::wrapped({maps::record(100, 0, group)}));
+    return maps::mapFileOf(main);
+}
+
+/// A map with two environment zones, one with radii of its own, the start
+/// state of item 31 and two map states in item 35.
+Bytes stateMap()
+{
+    ListBuilder main;
+    main.add(20, maps::terrainBlock());
+    main.add(21,
+             maps::groupsBlock({{"BASE",
+                                 {maps::zoneRecord(7, kZoneTemplate, "ENV_RED", Vec3{14.0f, 1.0f, 11.0f}, 10.0f, 30.0f),
+                                  maps::zoneRecord(8, kZoneTemplate, "", Vec3{1.0f, 2.0f, 3.0f})}},
+                                {"CS1", {}}}));
+    maps::addStartCamera(main);
+    main.add(31, maps::startStateBlock("DEFAULT", "Tune.mp3"));
+    main.add(35, maps::wrapped({maps::stateRecord("Default", {"T@CS1", "T@BASE"}, {0, -1}),
+                                maps::stateRecord("cs", {"T@CS1"}, {1})}));
     return maps::mapFileOf(main);
 }
 
@@ -597,8 +654,9 @@ Bytes f32Bytes(f32 value)
     return w.take();
 }
 
-/// The fields of an environment preset: fog, two lights, the horizon ramp
-/// and the water, the way a bare .env file holds them.
+/// The fields of an environment preset: fog, two lights, the sky grid, the
+/// water, the zone radii, the sun and the avatar light, the way a bare .env
+/// file holds them.
 ListBuilder presetFields()
 {
     ListBuilder fields;
@@ -613,6 +671,16 @@ ListBuilder presetFields()
     fields.add(3050, Bytes(map::kSkyCells * 4, u8{90}));
     fields.add(3057, Bytes{10, 50, 90, 0});
     fields.add(3058, f32Bytes(0.5f));
+    fields.add(3020, f32Bytes(40.0f));
+    fields.add(3021, f32Bytes(60.0f));
+    fields.add(3038, Bytes{255, 200, 120, 0});
+    fields.add(3039, f32Bytes(2.0f));
+    fields.add(3042, Bytes{90, 90, 255, 0});
+    fields.add(4301, f32Bytes(10.0f));
+    fields.add(3059, f32Bytes(2.0f));
+    fields.add(3067, f32Bytes(2.0f));
+    fields.add(3070, Bytes{245, 196, 118, 0});
+    fields.add(3071, f32Bytes(48.0f));
     return fields;
 }
 
@@ -653,6 +721,27 @@ Bytes textPack()
     ListBuilder top;
     top.addList(container::packItem::kEditorXml, block);
     return headerAnd("Main", top);
+}
+
+/// LZX streams with the size and window a caller passes in front of them.
+Bytes lzxInput(u32 size, u32 windowBits, const Bytes& stream)
+{
+    Bytes out = lzx::le32(size);
+    const Bytes window = lzx::le32(windowBits);
+    out.insert(out.end(), window.begin(), window.end());
+    out.insert(out.end(), stream.begin(), stream.end());
+    return out;
+}
+
+/// A small pack with the console marker item, cut into blocks of `blockSize`.
+Bytes consolePack(u32 blockSize)
+{
+    ListBuilder top;
+    top.add(container::kConsoleMarkerItem, Bytes{1});
+    top.addList(container::packItem::kEditorXml, ListBuilder().add(11, i32Bytes(4)).add(12, Bytes{'T', 'e', 'x', 0}));
+    Bytes tail(16, 0);
+    tail[0] = 0x7D;
+    return lzx::packedPack(headerAnd("Console", top), blockSize, tail);
 }
 
 Bytes readFile(const std::filesystem::path& path)
@@ -747,6 +836,31 @@ std::vector<fuzz::Seed> shaderCodeOf(const std::filesystem::path& root)
     return out;
 }
 
+/// The first `count` LZX frames of a console pack of the game, each with the
+/// size and window unpackPack() would pass.
+std::vector<fuzz::Seed> lzxFramesOf(const std::filesystem::path& path, size_t count)
+{
+    std::vector<fuzz::Seed> out;
+    const Bytes bytes = readFile(path);
+    Result<container::PackedPackHeader> header = container::readPackedPackHeader(bytes);
+    if (!header) {
+        return out;
+    }
+    u64 at = container::PackedPackHeader::kSize;
+    while (out.size() < count && at + 6 <= bytes.size()) {
+        const u32 frame = (static_cast<u32>(bytes[at + 4]) << 8) | bytes[at + 5];
+        if (at + 6 + frame > bytes.size()) {
+            break;
+        }
+        out.push_back(seedOf(path.filename().string() + " frame at " + std::to_string(at),
+                             lzxInput(header->blockSize, 17,
+                                      Bytes(bytes.begin() + static_cast<std::ptrdiff_t>(at + 6),
+                                            bytes.begin() + static_cast<std::ptrdiff_t>(at + 6 + frame)))));
+        at += 6 + frame;
+    }
+    return out;
+}
+
 /// The first sound file a pack of the game stores.
 Bytes firstSoundOf(const std::filesystem::path& path)
 {
@@ -808,7 +922,7 @@ const std::vector<Suite>& suites()
                        gameFiles({"Overlord_Start.dds"}),
                        gameFiles({"Overlord_Loading_ENG.dds"})});
         out.push_back({{"map", runMap},
-                       only({seedOf("map", syntheticMap())}),
+                       only({seedOf("map", syntheticMap()), seedOf("states and zones", stateMap())}),
                        gameFiles({plunder}),
                        gameFiles({slaveCamp, "Maps/PlayerMap.omp"})});
         out.push_back({{"lua", runLua},
@@ -864,6 +978,17 @@ const std::vector<Suite>& suites()
             {{"environment", runEnvironment},
              only({seedOf("environment file", presetFields().build()), seedOf("environment pack", environmentPack())}),
              gameFiles({"Maps/domain_03/Sub 01 - Blue Cave/Env_Bluecave.env", "Resources/Env Paladin - Temple.prp"})});
+        out.push_back(
+            {{"lzx", runLzx},
+             only({seedOf("uncompressed", lzxInput(5, 17, lzx::uncompressedStream({'R', 'P', 'K', 0, 6}, false, 0))),
+                   seedOf("verbatim", lzxInput(5, 17, lzx::verbatimStream())),
+                   seedOf("translated", lzxInput(28, 17, lzx::uncompressedStream(Bytes(28, 0xE8), true, 100)))}),
+             [](const std::filesystem::path& root) { return lzxFramesOf(root / "lightset2.dta", 2); },
+             [](const std::filesystem::path& root) { return lzxFramesOf(root / "lightset3.dta", 6); }});
+        out.push_back({{"console pack", runConsolePack},
+                       only({seedOf("one block", consolePack(4096)), seedOf("blocks of 64", consolePack(64))}),
+                       gameFiles({"lightset1.dta", "lightset2.dta", "lightset3.dta", "lightset4.dta", "lightset5.dta",
+                                  "lightset6.dta", "diffuse1.clr"})});
         return out;
     }();
     return all;
@@ -1132,6 +1257,60 @@ TEST_CASE("a stored text block whose path runs past its field is no block", "[fu
                                   CHECK_FALSE(text::storedTextBlock(*pack, container::packItem::kEditorXml));
                               }};
     CHECK(fuzz::runOne(target, bytes).empty());
+}
+
+TEST_CASE("the seeds of the console packs, the LZX streams and the map states read as they are", "[fuzz]")
+{
+    for (const u32 blockSize : {4096u, 64u}) {
+        Result<container::Pack> pack = openPack(consolePack(blockSize));
+        REQUIRE(pack);
+        CHECK(pack->header().title == "Console");
+        CHECK(pack->topList().has(container::kConsoleMarkerItem));
+    }
+    const Result<Bytes> verbatim = container::lzxDecode(lzx::verbatimStream(), 5, 17);
+    REQUIRE(verbatim);
+    CHECK(std::string(verbatim->begin(), verbatim->end()) == "ABBBC");
+
+    const Result<map::Map> m = map::parseMap(stateMap(), "states.omp");
+    REQUIRE(m);
+    CHECK(m->states.size() == 2);
+    CHECK(m->startState.present);
+    CHECK(m->zoneEntityCount() == 2);
+    std::vector<map::EnvironmentInfluencer> influencers(1);
+    influencers[0].templateId = kZoneTemplate;
+    const std::vector<map::EnvironmentZone> zones = map::environmentZones(*m, influencers);
+    REQUIRE(zones.size() == 2);
+    CHECK(zones[0].ownRange);
+    CHECK_FALSE(zones[1].ownRange);
+
+    const Result<map::EnvironmentPreset> preset = map::parseEnvironmentFile(presetFields().build());
+    REQUIRE(preset);
+    CHECK(preset->rangeEnd == 60.0f);
+    CHECK(preset->hasSun);
+    CHECK(preset->waterSpecularPower == 48.0f);
+}
+
+TEST_CASE("an LZX output size the stream cannot fill is not reserved up front", "[fuzz]")
+{
+    // five bytes of an uncompressed block asked to unpack to 4 GB
+    const fuzz::Target stream{"lzx", [](ByteSpan input) {
+                                  CHECK_FALSE(container::lzxDecode(input, 0xFFFFFFFFu, 17).ok());
+                                  CHECK(container::lzxDecode(input, 5, 17).ok());
+                              }};
+    CHECK(fuzz::runOne(stream, lzx::uncompressedStream({'R', 'P', 'K', 0, 6}, false, 0)).empty());
+
+    // a console pack whose size word and compressor header agree on 4 GB
+    Bytes packed = consolePack(64);
+    const u32 huge = 0xFFFFFFF0u;
+    for (u32 i = 0; i < 4; ++i) {
+        packed[i] = static_cast<u8>(huge >> (8 * i));
+        packed[32 + i] = static_cast<u8>(huge >> (24 - 8 * i));
+    }
+    const fuzz::Target pack{"console pack", [](ByteSpan input) {
+                                REQUIRE(container::readPackedPackHeader(input));
+                                CHECK_FALSE(container::unpackPack(input).ok());
+                            }};
+    CHECK(fuzz::runOne(pack, packed).empty());
 }
 
 TEST_CASE("every parser survives the mutations of the synthetic files", "[fuzz]")
