@@ -15,6 +15,8 @@
 #include <memory>
 #include <vector>
 
+class QColor;
+class QString;
 class QTimer;
 class QKeyEvent;
 class QFocusEvent;
@@ -22,6 +24,7 @@ class QFocusEvent;
 namespace th::app {
 
 class AppContext;
+class CutsceneOverlay;
 
 /// The 3D viewport: owns the OpenGL context, the renderer and the camera.
 /// Scene content is supplied by the main window. It also owns the frame timer
@@ -141,6 +144,11 @@ public:
     /// empty list takes the frames down again and brings back the marker of
     /// whichever camera the viewport was standing in.
     void showCutsceneCameras(const std::vector<u32>& cameraIds);
+
+    /// Lays the colour of a cutscene fade (`cover` 0..1 of it) and the line
+    /// being spoken over the picture; a cover of zero and no line take the
+    /// overlay down.
+    void setCutsceneOverlay(float cover, const QColor& color, const QString& line);
 
     /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
     /// F5 shortcut); a no-op, with no signal, when the camera is there already.
@@ -310,6 +318,8 @@ private:
     int m_cutsceneLine = -1;
     /// Cameras of item 102 those frames stand around.
     std::vector<u32> m_cutsceneCameras;
+    /// The fade and the subtitle of a playing cutscene, over the picture.
+    CutsceneOverlay* m_cutsceneOverlay = nullptr;
     /// The camera of item 102 the viewport is standing in, 0 for none.
     u32 m_standingCamera = 0;
     /// Bone the tool tip is showing, -1 when none is.

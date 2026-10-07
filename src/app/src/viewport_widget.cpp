@@ -1,6 +1,7 @@
 #include "viewport_widget.hpp"
 
 #include "app_context.hpp"
+#include "cutscene_overlay.hpp"
 #include "key_layout.hpp"
 
 #include <th/core/log.hpp>
@@ -87,6 +88,8 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
     m_frameTimer = new QTimer(this);
     m_frameTimer->setInterval(kFrameIntervalMs);
     connect(m_frameTimer, &QTimer::timeout, this, &ViewportWidget::onFrameTick);
+
+    m_cutsceneOverlay = new CutsceneOverlay(this);
 
     connect(&m_context, &AppContext::playbackTimeChanged, this, &ViewportWidget::applyPose);
     connect(&m_context, &AppContext::animationSelected, this, [this](int) { applyPose(); });
@@ -518,6 +521,12 @@ void ViewportWidget::standInCamera(u32 cameraId, const Vec3& position, const Vec
     update();
 }
 
+void ViewportWidget::setCutsceneOverlay(float cover, const QColor& color, const QString& line)
+{
+    m_cutsceneOverlay->setGeometry(rect());
+    m_cutsceneOverlay->present(cover, color, line);
+}
+
 void ViewportWidget::showCutsceneCameras(const std::vector<u32>& cameraIds)
 {
     m_cutsceneCameras = cameraIds;
@@ -752,6 +761,7 @@ void ViewportWidget::syncParts(int selectedPart)
 
 void ViewportWidget::resizeGL(int, int)
 {
+    m_cutsceneOverlay->setGeometry(rect());
     update();
 }
 

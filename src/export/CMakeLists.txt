@@ -11,6 +11,7 @@ th_add_library(th_export
         include/th/export/map_exporter.hpp
         include/th/export/map_report.hpp
         include/th/export/cutscene_view.hpp
+        include/th/export/cutscene_clock.hpp
         include/th/export/model_exporter.hpp
         include/th/export/script_exporter.hpp
         include/th/export/sound_exporter.hpp
@@ -30,6 +31,7 @@ th_add_library(th_export
         src/map_exporter.cpp
         src/map_report.cpp
         src/cutscene_view.cpp
+        src/cutscene_clock.cpp
         src/model_exporter.cpp
         src/script_exporter.cpp
         src/sound_exporter.cpp

@@ -1,17 +1,28 @@
 #include "cutscene_panel.hpp"
 
 #include "src/app_context.hpp"
+#include "src/icons.hpp"
+#include "src/sound_player.hpp"
 
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/export/cutscene_view.hpp>
 #include <th/map/map.hpp>
 
+#include <QCheckBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
 
 namespace th::app {
 namespace {
@@ -77,6 +88,44 @@ QString eventTooltip(const exporter::CutsceneEventView& view)
     return text;
 }
 
+/// Seconds per step of the time slider.
+constexpr float kSliderStep = 0.001f;
+
+/// The tick of the transport: thirty frames a second.
+constexpr int kTickMs = 33;
+
+/// Wall time one tick may advance the clock by, so a window that was dragged
+/// or hidden resumes where it was instead of jumping ahead.
+constexpr qint64 kMaxTickMs = 100;
+
+/// Seconds back from the clock the "fired" line looks for marks.
+constexpr float kMarkWindow = 1.0f;
+
+/// Events the transport only marks: what they do happens in the scripts and
+/// the animation of the game, which the viewer does not run.
+bool marksOnly(u8 recordClass)
+{
+    switch (recordClass) {
+    case map::cutsceneEvent::kScript:
+    case map::cutsceneEvent::kSound:
+    case map::cutsceneEvent::kAnimation:
+    case map::cutsceneEvent::kFace:
+    case map::cutsceneEvent::kSpawnMinion:
+    case map::cutsceneEvent::kCenter:
+    case map::cutsceneEvent::kVideo: return true;
+    default: return false;
+    }
+}
+
+QString shortened(const std::string& text, int limit)
+{
+    QString out = QString::fromStdString(text);
+    if (out.size() > limit) {
+        out = out.left(limit) + QStringLiteral("...");
+    }
+    return out;
+}
+
 /// Whether a row or any of its children carries `needle`.
 bool matches(QTreeWidgetItem& item, const QString& needle)
 {
@@ -127,11 +176,57 @@ CutscenePanel::CutscenePanel(AppContext& context, QWidget* parent) : QWidget(par
     m_counts->setObjectName(QStringLiteral("hint"));
     m_counts->setWordWrap(true);
 
+    m_play = new QToolButton;
+    m_play->setText(QStringLiteral("Play"));
+    m_play->setIcon(actionIcon("play"));
+    m_play->setIconSize(smallIconSize(*this));
+    m_play->setToolTip(QStringLiteral("Play or pause the picked scene from the time the slider shows"));
+    m_stop = new QToolButton;
+    m_stop->setText(QStringLiteral("Stop"));
+    m_stop->setIcon(actionIcon("stop"));
+    m_stop->setIconSize(smallIconSize(*this));
+    m_stop->setToolTip(QStringLiteral("Stop the scene, rewind it and take the subtitle and the fade off the viewport"));
+    m_slider = new QSlider(Qt::Horizontal);
+    m_slider->setRange(0, 0);
+    m_slider->setToolTip(QStringLiteral("Time on the track, from zero to its end point"));
+    m_clockText = new QLabel;
+    m_clockText->setToolTip(QStringLiteral("Seconds from the start of the track, and its length"));
+    m_glide = new QCheckBox(QStringLiteral("Glide"));
+    m_glide->setChecked(true);
+    m_glide->setToolTip(QStringLiteral(
+        "Move the eye from one camera event to the next over the time between them instead of cutting at each. "
+        "The files do not say which the game does; most camera events at different times name the camera before "
+        "them again, which reads as a hold between keyframes"));
+
+    m_track = new QLabel;
+    m_track->setObjectName(QStringLiteral("hint"));
+    m_track->setWordWrap(true);
+    m_marks = new QLabel;
+    m_marks->setObjectName(QStringLiteral("hint"));
+    m_marks->setWordWrap(true);
+    m_marks->setToolTip(QStringLiteral("Events of the last second that the viewer only marks: scripts, sounds, "
+                                       "animations, faces, spawns and videos run in the game, not here"));
+    auto* still = new QLabel(QStringLiteral("Actors stand still: their positions over time are not in the files"));
+    still->setObjectName(QStringLiteral("hint"));
+    still->setWordWrap(true);
+
+    auto* transport = new QHBoxLayout;
+    transport->setContentsMargins(0, 0, 0, 0);
+    transport->addWidget(m_play);
+    transport->addWidget(m_stop);
+    transport->addWidget(m_slider, 1);
+    transport->addWidget(m_clockText);
+    transport->addWidget(m_glide);
+
     auto* bodyLayout = new QVBoxLayout;
     bodyLayout->setContentsMargins(0, 0, 0, 0);
     bodyLayout->setSpacing(4);
     bodyLayout->addWidget(m_search);
     bodyLayout->addWidget(m_tree, 1);
+    bodyLayout->addLayout(transport);
+    bodyLayout->addWidget(m_track);
+    bodyLayout->addWidget(m_marks);
+    bodyLayout->addWidget(still);
     bodyLayout->addWidget(m_counts);
     m_body = new QWidget;
     m_body->setLayout(bodyLayout);
@@ -152,13 +247,45 @@ CutscenePanel::CutscenePanel(AppContext& context, QWidget* parent) : QWidget(par
     connect(&m_context, &AppContext::mapClosed, this, &CutscenePanel::refresh);
     connect(&m_context, &AppContext::projectClosed, this, &CutscenePanel::refresh);
     connect(&m_context, &AppContext::textOpened, this, &CutscenePanel::onTextOpened);
+    connect(&m_context, &AppContext::cutsceneSelected, this, &CutscenePanel::onCutsceneSelected);
+
+    m_tick = new QTimer(this);
+    m_tick->setTimerType(Qt::PreciseTimer);
+    m_tick->setInterval(kTickMs);
+    connect(m_tick, &QTimer::timeout, this, &CutscenePanel::onTick);
+    m_sound = new SoundPlayer(this);
+    m_sound->setLooping(false);
+    m_sound->setVolume(m_context.settings().soundVolume);
+    connect(&m_context, &AppContext::settingsChanged, this,
+            [this]() { m_sound->setVolume(m_context.settings().soundVolume); });
+    connect(m_sound, &SoundPlayer::failed, this,
+            [](const QString& message) { log::warning("app", "cutscene voice: {}", message.toStdString()); });
+
+    connect(m_play, &QToolButton::clicked, this, [this]() { m_playing ? pause() : play(); });
+    connect(m_stop, &QToolButton::clicked, this, &CutscenePanel::stop);
+    connect(m_slider, &QSlider::valueChanged, this,
+            [this](int value) { setTime(static_cast<float>(value) * kSliderStep, false); });
+    connect(m_glide, &QCheckBox::toggled, this, [this]() {
+        if (m_shown) {
+            showMoment(m_clock.at(m_seconds));
+        }
+    });
 
     refresh();
+}
+
+CutscenePanel::~CutscenePanel()
+{
+    m_tick->stop();
+    m_sound->stop();
 }
 
 void CutscenePanel::refresh()
 {
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (m_clockMap && m_clockMap != file) {
+        dropClock();
+    }
     const bool open = file != nullptr && !file->cutsceneBodies.empty();
     m_placeholder->setText(file ? QStringLiteral("This map carries no cutscene body") : QStringLiteral("No map open"));
     m_placeholder->setVisible(!open);
@@ -169,6 +296,8 @@ void CutscenePanel::refresh()
 void CutscenePanel::rebuild()
 {
     m_loading = true;
+    m_marked = nullptr;
+    m_markedCue = nullptr;
     m_tree->clear();
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
     if (!file) {
@@ -258,6 +387,10 @@ void CutscenePanel::rebuild()
         matches(*m_tree->topLevelItem(i), needle);
     }
     m_loading = false;
+    if (m_shown) {
+        markRow(m_clock.at(m_seconds).current);
+    }
+    updateTransport();
 }
 
 void CutscenePanel::onTextOpened()
@@ -266,6 +399,9 @@ void CutscenePanel::onTextOpened()
     // it is, because rebuild() puts the current row back
     if (m_context.mapFile()) {
         rebuild();
+    }
+    if (m_shown) {
+        showMoment(m_clock.at(m_seconds));
     }
 }
 
@@ -344,6 +480,267 @@ void CutscenePanel::applySelection(const QString& bodyAndEvent)
         m_tree->setCurrentItem(row);
         m_tree->scrollToItem(row);
     }
+}
+
+void CutscenePanel::onCutsceneSelected()
+{
+    // another row of the same track leaves the clock where it is; another
+    // track or another body is another timeline
+    const AppContext::CutsceneSelection& selection = m_context.cutsceneSelection();
+    const int track = selection.body < 0 ? -1 : std::max(selection.track, 0);
+    if (selection.body != m_clockBody || track != m_clockTrack || m_context.mapFile() != m_clockMap) {
+        loadClock();
+    }
+}
+
+void CutscenePanel::dropClock()
+{
+    stop();
+    m_clock = exporter::CutsceneClock();
+    m_voices.clear();
+    m_clockMap.reset();
+    m_clockBody = -1;
+    m_clockTrack = -1;
+    updateTransport();
+}
+
+void CutscenePanel::loadClock()
+{
+    dropClock();
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const AppContext::CutsceneSelection& selection = m_context.cutsceneSelection();
+    if (!file || selection.body < 0 || selection.body >= static_cast<int>(file->cutsceneBodies.size())) {
+        return;
+    }
+    const map::CutsceneBody& body = file->cutsceneBodies[static_cast<size_t>(selection.body)];
+    const int track = std::max(selection.track, 0);
+    if (track >= static_cast<int>(body.tracks.size())) {
+        return; // two bodies of the game wrap no track at all
+    }
+    m_clockMap = file;
+    m_clockBody = selection.body;
+    m_clockTrack = track;
+    const map::CutsceneTrack& events = body.tracks[static_cast<size_t>(track)];
+    const std::filesystem::path root = m_context.cutsceneContext().gameRoot;
+    m_voices.assign(events.events.size(), nullptr);
+    m_clock = exporter::CutsceneClock(events, file.get(), [&](const map::CutsceneEvent& event) {
+        Result<audio::AudioClip> voice = exporter::cutsceneVoice(root, event.subject);
+        if (!voice) {
+            log::debug("app", "{}", voice.error().message);
+            return 0.0f;
+        }
+        const f32 seconds = static_cast<f32>(voice->durationSeconds());
+        m_voices[static_cast<size_t>(&event - events.events.data())] =
+            std::make_shared<const audio::AudioClip>(std::move(*voice));
+        return seconds;
+    });
+    updateTransport();
+}
+
+void CutscenePanel::play()
+{
+    if (m_clock.length() <= 0.0f) {
+        return;
+    }
+    if (m_seconds >= m_clock.length()) {
+        m_seconds = 0.0f;
+    }
+    m_playing = true;
+    m_speaking = nullptr;
+    m_wall.restart();
+    m_tick->start();
+    setTime(m_seconds, true);
+}
+
+void CutscenePanel::pause()
+{
+    m_playing = false;
+    m_tick->stop();
+    m_sound->pause();
+    // a line picked up again resumes at the clock, not where the sound was
+    m_speaking = nullptr;
+    updateTransport();
+}
+
+void CutscenePanel::stop()
+{
+    m_playing = false;
+    m_tick->stop();
+    m_sound->stop();
+    m_speaking = nullptr;
+    m_seconds = 0.0f;
+    if (m_shown) {
+        m_shown = false;
+        emit frameChanged(CutsceneFrame{});
+    }
+    markRow(nullptr);
+    m_marks->clear();
+    updateTransport();
+}
+
+void CutscenePanel::seekSeconds(double seconds)
+{
+    if (m_clockBody < 0) {
+        log::warning("app", "no cutscene track is picked, nothing to set the clock of");
+        return;
+    }
+    if (m_playing) {
+        pause();
+    }
+    setTime(static_cast<float>(seconds), false);
+}
+
+void CutscenePanel::onTick()
+{
+    const qint64 elapsed = std::min(m_wall.restart(), kMaxTickMs);
+    const float next = m_seconds + static_cast<float>(elapsed) / 1000.0f;
+    if (next >= m_clock.length()) {
+        setTime(m_clock.length(), true);
+        pause();
+        return;
+    }
+    setTime(next, true);
+}
+
+void CutscenePanel::setTime(float seconds, bool fire)
+{
+    if (m_clockBody < 0) {
+        return;
+    }
+    m_seconds = std::clamp(seconds, 0.0f, m_clock.length());
+    m_shown = true;
+    const exporter::CutsceneMoment moment = m_clock.at(m_seconds);
+    if (fire && m_playing && moment.line != m_speaking) {
+        // each line speaks once, from where the clock stands in it
+        m_speaking = moment.line;
+        const std::shared_ptr<const audio::AudioClip> voice =
+            moment.line != nullptr ? m_voices[moment.line->index] : nullptr;
+        if (voice) {
+            m_sound->setClip(voice);
+            m_sound->seekSeconds(static_cast<double>(m_seconds - moment.line->start));
+            m_sound->play();
+        }
+    }
+    showMoment(moment);
+}
+
+void CutscenePanel::showMoment(const exporter::CutsceneMoment& moment)
+{
+    if (!m_clockMap) {
+        return;
+    }
+    CutsceneFrame frame;
+    frame.shown = true;
+    const exporter::CutsceneEye eye = exporter::cutsceneEye(*m_clockMap, moment, m_glide->isChecked());
+    if (eye.camera != nullptr) {
+        frame.hasEye = true;
+        frame.cameraId = eye.camera->id;
+        frame.position = eye.position;
+        frame.forward = eye.forward;
+    } else {
+        // before the first cut of a track the scene stands in the camera of
+        // its body, when it names one
+        const map::CutsceneBody& body = m_clockMap->cutsceneBodies[static_cast<size_t>(m_clockBody)];
+        const map::MapCamera* camera = exporter::findMapCamera(*m_clockMap, body.cameraId);
+        if (camera != nullptr && camera->hasTransform) {
+            const Vec3 shake = exporter::cutsceneShakeOffset(moment);
+            frame.hasEye = true;
+            frame.cameraId = camera->id;
+            frame.position = {camera->position.x + shake.x, camera->position.y + shake.y, camera->position.z + shake.z};
+            frame.forward = camera->forward;
+        }
+    }
+    frame.cover = moment.cover;
+    frame.coverColor =
+        QColor(static_cast<int>((moment.coverColor >> 16) & 0xFF), static_cast<int>((moment.coverColor >> 8) & 0xFF),
+               static_cast<int>(moment.coverColor & 0xFF));
+    const exporter::CutsceneContext context = m_context.cutsceneContext();
+    if (moment.line != nullptr) {
+        const exporter::CutsceneEventView view = exporter::viewCutsceneEvent(context, *moment.line->event);
+        const QString said = QString::fromStdString(view.text.empty() ? view.textKey : view.text);
+        frame.line = view.actor.empty() ? said : QStringLiteral("%1: %2").arg(QString::fromStdString(view.actor), said);
+    }
+    emit frameChanged(frame);
+
+    QStringList marks;
+    const float from = std::max(0.0f, moment.time - kMarkWindow);
+    for (const exporter::CutsceneCue* cue : m_clock.firedBetween(from, std::nextafter(moment.time, 1e9f))) {
+        if (!marksOnly(cue->event->recordClass)) {
+            continue;
+        }
+        const exporter::CutsceneEventView view = exporter::viewCutsceneEvent(context, *cue->event);
+        marks << QStringLiteral("%1 %2 %3")
+                     .arg(QString::fromStdString(exporter::cutsceneSeconds(cue->start)),
+                          QString::fromStdString(view.kind), shortened(view.detail, 48));
+    }
+    m_marks->setText(marks.isEmpty() ? QString() : QStringLiteral("Fired: %1").arg(marks.join(QStringLiteral("; "))));
+    markRow(moment.current);
+    updateTransport();
+}
+
+void CutscenePanel::markRow(const exporter::CutsceneCue* cue)
+{
+    if (cue == m_markedCue && (cue == nullptr || m_marked != nullptr)) {
+        return;
+    }
+    if (m_marked != nullptr) {
+        for (int column = 0; column < m_tree->columnCount(); ++column) {
+            m_marked->setBackground(column, QBrush());
+        }
+        QFont font = m_marked->font(0);
+        font.setBold(false);
+        m_marked->setFont(0, font);
+    }
+    m_markedCue = cue;
+    m_marked = cue != nullptr ? rowOf(m_clockBody, m_clockTrack, static_cast<int>(cue->index)) : nullptr;
+    if (m_marked == nullptr) {
+        return;
+    }
+    QColor tint = palette().color(QPalette::Highlight);
+    tint.setAlpha(90);
+    for (int column = 0; column < m_tree->columnCount(); ++column) {
+        m_marked->setBackground(column, tint);
+    }
+    QFont font = m_marked->font(0);
+    font.setBold(true);
+    m_marked->setFont(0, font);
+    m_tree->scrollToItem(m_marked);
+}
+
+void CutscenePanel::updateTransport()
+{
+    const bool loaded = m_clockBody >= 0;
+    const float length = m_clock.length();
+    m_play->setEnabled(loaded && length > 0.0f);
+    m_stop->setEnabled(loaded);
+    m_slider->setEnabled(loaded && length > 0.0f);
+    m_play->setText(m_playing ? QStringLiteral("Pause") : QStringLiteral("Play"));
+    m_play->setIcon(m_playing ? actionIcon("pause") : actionIcon("play"));
+    {
+        const QSignalBlocker blocker(m_slider);
+        m_slider->setRange(0, static_cast<int>(std::lround(length / kSliderStep)));
+        m_slider->setValue(static_cast<int>(std::lround(m_seconds / kSliderStep)));
+    }
+    m_clockText->setText(loaded ? QStringLiteral("%1 / %2 s")
+                                      .arg(QString::fromStdString(exporter::cutsceneSeconds(m_seconds)),
+                                           QString::fromStdString(exporter::cutsceneSeconds(length)))
+                                : QStringLiteral("- s"));
+    if (!loaded || !m_clockMap) {
+        m_track->setText(QStringLiteral("Pick a scene to play it"));
+        return;
+    }
+    const map::CutsceneBody& body = m_clockMap->cutsceneBodies[static_cast<size_t>(m_clockBody)];
+    QString text = QString::fromStdString(body.name);
+    if (body.tracks.size() > 1) {
+        // what starts a track is not in the files, so one plays at a time
+        const map::CutsceneTrack& track = body.tracks[static_cast<size_t>(m_clockTrack)];
+        text += QStringLiteral(", track %1 of %2").arg(m_clockTrack + 1).arg(body.tracks.size());
+        if (!track.title.empty()) {
+            text += QStringLiteral(" %1").arg(QString::fromStdString(track.title));
+        }
+        text += QStringLiteral("; pick a row of another track to play that one");
+    }
+    m_track->setText(text);
 }
 
 } // namespace th::app

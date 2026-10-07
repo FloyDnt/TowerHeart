@@ -41,6 +41,7 @@ add_executable(th_tests
     unit/raw_leaf_tests.cpp
     unit/map_cutscene_tests.cpp
     unit/cutscene_view_tests.cpp
+    unit/cutscene_clock_tests.cpp
     unit/map_cells_tests.cpp
     unit/map_water_tests.cpp
     unit/map_report_tests.cpp
