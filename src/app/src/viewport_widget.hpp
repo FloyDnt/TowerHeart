@@ -191,6 +191,9 @@ private:
     /// Needs a current context: it drops the GPU objects of the document
     /// before and creates the ones of the document now.
     void uploadContent();
+    /// The next slice of the models of the open map, called from paintGL()
+    /// while m_mapUploadLeft says some are waiting.
+    void continueMapUpload();
     void frameCamera();
     /// The box frameCamera() and applyCameraPreset() frame: the open model or
     /// map, or the scene's line batches (a bare grid), or a default when there
@@ -252,6 +255,12 @@ private:
     std::shared_ptr<render::MapScene> m_map;
     render::MapFilter m_mapFilter;
     bool m_uploadPending = false;
+    /// The models of the open map go up a slice per paint; these say where
+    /// the upload stands and, for the log, how long it took.
+    render::MapObjectUploader m_mapUploader;
+    size_t m_mapUploadLeft = 0;
+    unsigned m_mapUploadSlices = 0;
+    QElapsedTimer m_mapUploadClock;
     render::Scene m_scene;
     render::Camera m_camera;
     QPoint m_lastMouse;

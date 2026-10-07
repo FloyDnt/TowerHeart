@@ -56,10 +56,32 @@ void applySampling(u32 levels)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     if (levels > 1 && GLAD_GL_EXT_texture_filter_anisotropic) {
-        GLfloat limit = 1.0f;
-        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &limit);
+        // a property of the driver, asked once rather than per picture
+        static const GLfloat limit = []() {
+            GLfloat value = 1.0f;
+            glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &value);
+            return value;
+        }();
         glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, std::min(limit, kMaxAnisotropy));
     }
+}
+
+/// True when every level of the chain is the half of the one before, the
+/// shape immutable storage lays out; a file whose chain stops short or skips
+/// a step takes the level by level path instead.
+bool regularChain(const image::Image& image, u32 levels)
+{
+    u32 width = image.width;
+    u32 height = image.height;
+    for (u32 level = 0; level < levels; ++level) {
+        const image::MipLevel& mip = image.levels[level];
+        if (mip.width != width || mip.height != height) {
+            return false;
+        }
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+    }
+    return true;
 }
 
 /// Vertex buffer with the stride and the element offsets of the file, written
@@ -432,15 +454,30 @@ Status GpuTexture::upload(const image::Image& image, bool srgb)
 
     // only the first face; cube maps reach the renderer with reflection mapping
     const u32 levels = image.mipCount();
+    // the whole chain is allocated at once and the levels written into it: a
+    // texture grown level by level is validated by the driver on every call,
+    // which over the hundreds of pictures of a map is most of the upload
+    const bool immutable = regularChain(image, levels);
+    if (immutable) {
+        glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(levels), internalFormat, static_cast<GLsizei>(image.width),
+                       static_cast<GLsizei>(image.height));
+    }
     for (u32 level = 0; level < levels; ++level) {
         const image::MipLevel& mip = image.levels[level];
-        if (compressed) {
-            glCompressedTexImage2D(GL_TEXTURE_2D, static_cast<GLint>(level), internalFormat,
-                                   static_cast<GLsizei>(mip.width), static_cast<GLsizei>(mip.height), 0,
+        const auto width = static_cast<GLsizei>(mip.width);
+        const auto height = static_cast<GLsizei>(mip.height);
+        const auto index = static_cast<GLint>(level);
+        if (compressed && immutable) {
+            glCompressedTexSubImage2D(GL_TEXTURE_2D, index, 0, 0, width, height, internalFormat,
+                                      static_cast<GLsizei>(mip.data.size()), mip.data.data());
+        } else if (compressed) {
+            glCompressedTexImage2D(GL_TEXTURE_2D, index, internalFormat, width, height, 0,
                                    static_cast<GLsizei>(mip.data.size()), mip.data.data());
+        } else if (immutable) {
+            glTexSubImage2D(GL_TEXTURE_2D, index, 0, 0, width, height, uploadFormatOf(image.format), GL_UNSIGNED_BYTE,
+                            mip.data.data());
         } else {
-            glTexImage2D(GL_TEXTURE_2D, static_cast<GLint>(level), static_cast<GLint>(internalFormat),
-                         static_cast<GLsizei>(mip.width), static_cast<GLsizei>(mip.height), 0,
+            glTexImage2D(GL_TEXTURE_2D, index, static_cast<GLint>(internalFormat), width, height, 0,
                          uploadFormatOf(image.format), GL_UNSIGNED_BYTE, mip.data.data());
         }
     }
