@@ -50,6 +50,8 @@ th_add_executable(th_app
         src/shortcuts_dialog.cpp
         src/tooltip_audit.hpp
         src/tooltip_audit.cpp
+        src/perf_audit.hpp
+        src/perf_audit.cpp
         src/main_window.hpp
         src/main_window.cpp
         src/viewport_widget.hpp

@@ -8,6 +8,7 @@
 #include <th/render/map_calls.hpp>
 #include <th/render/map_zones.hpp>
 
+#include <QElapsedTimer>
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -216,18 +217,28 @@ void ViewportWidget::uploadContent()
     m_scene.background = m_backgroundWanted;
     rebuildOverlays();
     if (m_map) {
+        // the upload runs on the UI thread with the context current, so its
+        // length is a freeze of the interface and goes to the log
+        QElapsedTimer clock;
+        clock.start();
         if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {
             log::error("viewport", "{}", status.error().message);
         }
+        const qint64 terrainMs = clock.restart();
         if (Status status = render::uploadMapObjects(m_map->objects, m_scene); !status) {
             log::error("viewport", "{}", status.error().message);
         }
+        const qint64 objectsMs = clock.restart();
         if (Status status = render::uploadMapMarkers(m_map->markers, m_scene); !status) {
             log::error("viewport", "{}", status.error().message);
         }
+        const qint64 markersMs = clock.restart();
         // the marker batches come up empty and the model batches hold
         // everything, so the filter has to run before the first frame
         applyMapFilter();
+        log::info("viewport", "map uploaded in {} ms: terrain {}, objects {}, markers {}, filter {} ({} items)",
+                  terrainMs + objectsMs + markersMs + clock.elapsed(), terrainMs, objectsMs, markersMs, clock.elapsed(),
+                  m_scene.items.size());
         return;
     }
     if (!m_model) {

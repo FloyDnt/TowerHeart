@@ -2,6 +2,7 @@
 #include "launcher_window.hpp"
 #include "layout_state.hpp"
 #include "main_window.hpp"
+#include "perf_audit.hpp"
 #include "shortcut_layout.hpp"
 #include "theme.hpp"
 #include "toast_queue.hpp"
@@ -15,6 +16,7 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QIcon>
 #include <QStringList>
 #include <QSurfaceFormat>
@@ -25,6 +27,11 @@
 
 int main(int argc, char** argv)
 {
+    // the clock --audit perf reports against: as close to the start of the
+    // process as the program gets
+    QElapsedTimer sinceStart;
+    sinceStart.start();
+
     QSurfaceFormat format;
     format.setVersion(4, 5);
     format.setProfile(QSurfaceFormat::CoreProfile);
@@ -34,7 +41,7 @@ int main(int argc, char** argv)
     // of the renderer's MSAA resolve blit; the resolve target supplies the AA
     QSurfaceFormat::setDefaultFormat(format);
 
-    QApplication app(argc, argv);
+    th::app::TimedApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("TowerHeart"));
     QApplication::setApplicationName(QString::fromLatin1(th::kProductName));
     QApplication::setApplicationVersion(QString::fromLatin1(th::kVersionString));
@@ -99,7 +106,10 @@ int main(int argc, char** argv)
     // --open; without it the switch is only logged), --audit tooltips walks
     // every top level window once the switches above have run and logs every
     // QAction, button, combo box, line edit, slider and spin box that carries
-    // no real tooltip, plus a final count (all of them
+    // no real tooltip, plus a final count, --audit perf times the run to the
+    // catalog, to the open map and to its first frame, logs every stall of the
+    // UI thread over 100 ms with its receiver, the peak memory, and quits once
+    // the scene has settled (all of them
     // stand in for the addressed keyboard and mouse input the GUI automation
     // rules keep off the owner's desktop)
     const QStringList arguments = QCoreApplication::arguments();
@@ -169,12 +179,21 @@ int main(int argc, char** argv)
 
     th::app::AppContext context;
     std::unique_ptr<th::app::MainWindow> mainWindow;
+    th::app::PerfAudit* perfAudit = nullptr;
+    if (audit.trimmed().compare(QStringLiteral("perf"), Qt::CaseInsensitive) == 0) {
+        // before the window: the catalog starts with the window, and the
+        // audit has to be listening by then
+        perfAudit = new th::app::PerfAudit(app, context, sinceStart, !openKey.isEmpty());
+    }
 
     // the switches belong to the window the run starts with, whichever way the
     // project reaches it: the launcher opens the same window, and a switch
     // dropped there is a switch the run silently ignores
     auto openMainWindow = [&](const th::project::ProjectFile& project) {
         mainWindow = std::make_unique<th::app::MainWindow>(context);
+        if (perfAudit != nullptr) {
+            perfAudit->attach(*mainWindow);
+        }
         mainWindow->show();
         mainWindow->openProject(project);
         // before the switches below: they are about this document, these are
@@ -270,10 +289,10 @@ int main(int argc, char** argv)
     // run once every window the switches above build is up: --audit tooltips
     // is the only way any of this reads a tooltip back, since neither a
     // PrintWindow screenshot nor a Qt-free test can see one
-    const auto runAudit = [&audit]() {
+    const auto runAudit = [&audit, perfAudit]() {
         if (audit.trimmed().compare(QStringLiteral("tooltips"), Qt::CaseInsensitive) == 0) {
             th::app::auditTooltips();
-        } else if (!audit.isEmpty()) {
+        } else if (!audit.isEmpty() && perfAudit == nullptr) {
             th::log::error("app", "unknown audit: {}", audit.toStdString());
         }
     };
