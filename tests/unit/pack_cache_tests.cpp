@@ -5,11 +5,13 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <future>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -178,14 +180,23 @@ TEST_CASE("PackCache reads a pack again after the file changed", "[packs]")
     REQUIRE(before);
     CHECK((*before)->assetRecords().size() == 3);
 
-    REQUIRE(file::writeAll(path, buildPack(7, "Beetle.prp", 5)));
+    // an open pack is a mapping of its file, which the system keeps from
+    // being rewritten or replaced while it is held; what can change under a
+    // held pack is its stamp, and a new write time alone has to bring a fresh
+    // read, since the bytes are checked by nothing else
+    std::error_code ec;
+    const std::filesystem::file_time_type stamp = std::filesystem::last_write_time(path, ec);
+    REQUIRE_FALSE(ec);
+    std::filesystem::last_write_time(path, stamp + std::chrono::seconds(2), ec);
+    REQUIRE_FALSE(ec);
 
     Result<std::shared_ptr<const container::Pack>> after = cache.open(path);
     REQUIRE(after);
     CHECK(after->get() != before->get());
-    CHECK((*after)->header().packId == 7);
-    CHECK((*after)->assetRecords().size() == 5);
+    CHECK((*after)->header().packId == 1);
+    CHECK((*after)->assetRecords().size() == 3);
     CHECK(cache.stats().totalBytes == fileSize(path));
+    CHECK(cache.stats().misses == 2);
 
     // the old pack is untouched by the reload
     CHECK((*before)->header().packId == 1);

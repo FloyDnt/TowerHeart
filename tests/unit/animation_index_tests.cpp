@@ -208,6 +208,9 @@ TEST_CASE("the animation index cache is written once and reused on the next buil
     Bytes wider = test::packOf({clipRecord("[TEST]ANIM\\0", "walk", {"Bone0", "Bone1", "Bone2", "Bone3", "Bone4"}),
                                 clipRecord("[TEST]ANIM\\7", "roll", {"Bone0", "Bone1", "Bone2"})},
                                "Clips");
+    // the cache holds the pack as a mapping of its file, which cannot be
+    // rewritten while it is held; dropping the cache lets the file go
+    packs.clear();
     REQUIRE(file::writeAll(packFile, wider));
     const project::Catalog changed = catalogOf(root);
     Result<project::AnimationIndex> updated = project::AnimationIndex::buildCached(changed, packs, cacheFile);

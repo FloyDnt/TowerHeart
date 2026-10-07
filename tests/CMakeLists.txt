@@ -4,6 +4,7 @@ add_subdirectory(oracle)
 
 add_executable(th_tests
     unit/byte_reader_tests.cpp
+    unit/mapped_file_tests.cpp
     unit/list_tests.cpp
     unit/list_builder_tests.cpp
     unit/pack_tests.cpp

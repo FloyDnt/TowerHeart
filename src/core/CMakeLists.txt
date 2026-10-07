@@ -9,6 +9,7 @@ th_add_library(th_core
         include/th/core/byte_writer.hpp
         include/th/core/log.hpp
         include/th/core/file.hpp
+        include/th/core/mapped_file.hpp
         include/th/core/content_root.hpp
         include/th/core/job_system.hpp
         include/th/core/strings.hpp
@@ -17,6 +18,7 @@ th_add_library(th_core
     SOURCES
         src/log.cpp
         src/file.cpp
+        src/mapped_file.cpp
         src/content_root.cpp
         src/job_system.cpp
         src/strings.cpp
