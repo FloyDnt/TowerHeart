@@ -450,20 +450,26 @@ TEST_CASE("cancelling the catalog build of the installation stops it quickly", "
     CancelToken cancel;
     Result<project::Catalog> result = Error("the build never ran");
     std::atomic<bool> started{false};
+    std::chrono::steady_clock::time_point cancelledAt;
     std::chrono::steady_clock::time_point returnedAt;
 
+    // cancelled from inside the scan, a few dozen files in: a cold scan of
+    // the installation is quick enough since the packs are mapped rather than
+    // read that a sleep on the side could land after it has finished
     std::thread worker([&]() {
-        auto progress = [&started](size_t, size_t, const std::string&) { started.store(true); };
+        auto progress = [&](size_t done, size_t, const std::string&) {
+            started.store(true);
+            if (done == 64) {
+                cancelledAt = std::chrono::steady_clock::now();
+                cancel.cancel();
+            }
+        };
         result = project::Catalog::buildCached(ContentRoot(root), cacheFile, progress, &cancel);
         returnedAt = std::chrono::steady_clock::now();
     });
-
-    // a cold scan of the installation takes seconds, so 300 ms lands in the middle of it
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    CHECK(started.load());
-    const auto cancelledAt = std::chrono::steady_clock::now();
-    cancel.cancel();
     worker.join();
+    CHECK(started.load());
+    REQUIRE(cancel.cancelled());
 
     const auto stopMs = std::chrono::duration_cast<std::chrono::milliseconds>(returnedAt - cancelledAt).count();
     INFO("returned " << stopMs << " ms after cancel()");

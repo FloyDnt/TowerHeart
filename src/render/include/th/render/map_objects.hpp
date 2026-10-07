@@ -176,6 +176,32 @@ using MapObjectProgress = std::function<void(size_t done, size_t total)>;
 /// was hit rather than with one id for all of them.
 [[nodiscard]] Status uploadMapObjects(MapObjects& built, Scene& scene);
 
+/// The same upload a slice at a time: every call takes the next models of
+/// the map until its time budget is spent, so a viewport can spread the work
+/// over its frames instead of holding the interface for the whole map. The
+/// pictures the models share go up once across the calls, and the end state
+/// is the one uploadMapObjects() produces in a single call.
+class MapObjectUploader
+{
+public:
+    /// Uploads models from where the last call stopped until `budgetMs` of
+    /// wall time has passed, at least one model per call so the upload always
+    /// ends. The first call of a map drops the item numbers of every part, so
+    /// a model still waiting is not taken for one uploaded last time. Returns
+    /// how many models are still waiting.
+    [[nodiscard]] Result<size_t> uploadSome(MapObjects& built, Scene& scene, double budgetMs);
+
+    /// Starts over, for another map or the same one uploaded again.
+    void reset();
+
+    /// Models uploaded so far.
+    [[nodiscard]] size_t uploaded() const { return m_next; }
+
+private:
+    MaterialUploader m_uploader;
+    size_t m_next = 0;
+};
+
 // Where an entity of a map stands and what it draws is arithmetic over the
 // records alone, so it lives in th_map, free of glm and of a context: the map
 // exporter reads the same placements without linking a renderer.

@@ -709,9 +709,9 @@ std::vector<container::AssetRecord> namespaceRecords(const container::Pack& pack
         if (std::find(std::begin(kNamespaceSkip), std::end(kNamespaceSkip), item.id) != std::end(kNamespaceSkip)) {
             continue;
         }
-        for (container::AssetRecord& record : pack.recordsOf(item.id)) {
+        for (const container::AssetRecord& record : pack.recordsOf(item.id)) {
             if (accept(record.record.flag)) {
-                out.push_back(std::move(record));
+                out.push_back(record);
             }
         }
     }

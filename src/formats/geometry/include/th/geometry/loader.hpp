@@ -158,10 +158,10 @@ private:
     const container::Pack& m_pack;
     const PackSource* m_source = nullptr;
     DanglingReference m_dangling = DanglingReference::MatchByName;
-    std::vector<container::AssetRecord> m_records;
+    /// The main list of the own pack, the copy the pack keeps for its life.
+    const std::vector<container::AssetRecord>& m_records;
     /// Display name -> records of the own pack carrying it; the name fallback
-    /// reads it, and it points into m_records, which never changes after the
-    /// constructor.
+    /// reads it, and it points into m_records, which never changes.
     std::unordered_map<std::string, std::vector<const container::AssetRecord*>> m_byName;
     std::unique_ptr<Cache> m_cache = std::make_unique<Cache>();
 };

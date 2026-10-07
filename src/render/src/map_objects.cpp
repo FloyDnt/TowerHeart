@@ -4,6 +4,7 @@
 #include <th/render/model_scene.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <map>
 #include <unordered_map>
@@ -192,6 +193,8 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
     }
 
     std::map<std::filesystem::path, PackReader> readers;
+    // the pictures of every model of the map, decoded once each
+    PictureCache pictures;
     // model chunk to the entry of built.models, -1 for a chunk that was tried
     // and could not be read: a map names the same missing record hundreds of
     // times and each of them would cost another failed read
@@ -234,7 +237,14 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
             known.emplace(chunk, -1);
             return -1;
         }
-        Result<ModelScene> scene = loadModelScene(*reader->pack, chunk, source);
+        // through the loader of the pack, so a mesh or a material two models
+        // share is parsed once; without the clips, which a copy standing in
+        // its rest pose never plays
+        ModelSceneOptions options;
+        options.animations = false;
+        options.loader = reader->loader.get();
+        options.pictures = &pictures;
+        Result<ModelScene> scene = loadModelScene(*reader->pack, chunk, source, options);
         if (!scene) {
             log::warning(kLog, "{}: {}", chunk, scene.error().message);
             known.emplace(chunk, -1);
@@ -340,11 +350,29 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
 
 Status uploadMapObjects(MapObjects& built, Scene& scene)
 {
-    MaterialUploader uploader;
-    for (MapModel& model : built.models) {
-        for (MapModelPart& part : model.parts) {
-            part.item = -1;
+    MapObjectUploader uploader;
+    const Result<size_t> left = uploader.uploadSome(built, scene, std::numeric_limits<double>::infinity());
+    return left ? Status::success() : Status(left.error());
+}
+
+void MapObjectUploader::reset()
+{
+    m_uploader = MaterialUploader{};
+    m_next = 0;
+}
+
+Result<size_t> MapObjectUploader::uploadSome(MapObjects& built, Scene& scene, double budgetMs)
+{
+    const auto started = std::chrono::steady_clock::now();
+    if (m_next == 0) {
+        for (MapModel& model : built.models) {
+            for (MapModelPart& part : model.parts) {
+                part.item = -1;
+            }
         }
+    }
+    for (; m_next < built.models.size(); ++m_next) {
+        MapModel& model = built.models[m_next];
         if (model.transforms.empty()) {
             continue;
         }
@@ -359,7 +387,7 @@ Status uploadMapObjects(MapObjects& built, Scene& scene)
         }
         auto instances = std::make_shared<GpuInstances>();
         if (Status status = instances->upload(model.transforms, ids); !status) {
-            return status;
+            return status.error();
         }
         for (MapModelPart& part : model.parts) {
             auto gpu = std::make_shared<GpuMesh>();
@@ -376,7 +404,7 @@ Status uploadMapObjects(MapObjects& built, Scene& scene)
             // as in the model viewer: a part wound the other way round is
             // worth more on screen than an empty place
             item.material.doubleSided = true;
-            uploader.apply(item.material, part.textureChunk, part.diffuse, part.look);
+            m_uploader.apply(item.material, part.textureChunk, part.diffuse, part.look);
             item.hasBounds = true;
             item.boundsMin = glm::vec3(std::numeric_limits<float>::max());
             item.boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
@@ -390,8 +418,14 @@ Status uploadMapObjects(MapObjects& built, Scene& scene)
             part.item = static_cast<int>(scene.items.size());
             scene.items.push_back(std::move(item));
         }
+        const double spent =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        if (spent >= budgetMs) {
+            ++m_next;
+            break;
+        }
     }
-    return Status::success();
+    return built.models.size() - m_next;
 }
 
 } // namespace th::render

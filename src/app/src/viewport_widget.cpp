@@ -8,6 +8,7 @@
 #include <th/render/map_calls.hpp>
 #include <th/render/map_zones.hpp>
 
+#include <QElapsedTimer>
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -34,6 +35,11 @@ constexpr double kTimingWindowMs = 1000.0;
 /// A pause between two paints longer than this is the viewport standing
 /// still, not a frame that took this long.
 constexpr double kFrameGapMs = 500.0;
+
+/// Wall time one paint spends uploading the models of a map; the rest wait
+/// for the next paint. Half a display frame, so the interface keeps moving
+/// while the largest maps come up over a dozen frames.
+constexpr double kUploadBudgetMs = 8.0;
 
 /// Overlay colours. Warm bones read against the cool default background and
 /// against the diffuse maps of the game, which are mostly earth and stone; the
@@ -215,19 +221,42 @@ void ViewportWidget::uploadContent()
     m_scene.fog = render::Fog{};
     m_scene.background = m_backgroundWanted;
     rebuildOverlays();
+    m_mapUploader.reset();
+    m_mapUploadLeft = 0;
+    m_mapUploadSlices = 0;
     if (m_map) {
+        // the upload runs on the UI thread with the context current, so its
+        // length is a freeze of the interface and goes to the log; the models
+        // go up a slice per paint (see continueMapUpload()), the terrain and
+        // the first slice with this one
+        QElapsedTimer clock;
+        clock.start();
+        m_mapUploadClock.start();
         if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {
             log::error("viewport", "{}", status.error().message);
         }
-        if (Status status = render::uploadMapObjects(m_map->objects, m_scene); !status) {
-            log::error("viewport", "{}", status.error().message);
+        const qint64 terrainMs = clock.restart();
+        const Result<size_t> left = m_mapUploader.uploadSome(m_map->objects, m_scene, kUploadBudgetMs);
+        if (!left) {
+            log::error("viewport", "{}", left.error().message);
         }
+        m_mapUploadLeft = left ? *left : 0;
+        m_mapUploadSlices = 1;
+        const qint64 objectsMs = clock.restart();
         if (Status status = render::uploadMapMarkers(m_map->markers, m_scene); !status) {
             log::error("viewport", "{}", status.error().message);
         }
+        const qint64 markersMs = clock.restart();
         // the marker batches come up empty and the model batches hold
         // everything, so the filter has to run before the first frame
         applyMapFilter();
+        log::info("viewport",
+                  "map uploaded in {} ms: terrain {}, objects {} ({} of {} models), markers {}, filter {} ({} items)",
+                  terrainMs + objectsMs + markersMs + clock.elapsed(), terrainMs, objectsMs, m_mapUploader.uploaded(),
+                  m_map->objects.models.size(), markersMs, clock.elapsed(), m_scene.items.size());
+        if (m_mapUploadLeft > 0) {
+            update();
+        }
         return;
     }
     if (!m_model) {
@@ -237,6 +266,26 @@ void ViewportWidget::uploadContent()
         log::error("viewport", "{}", status.error().message);
     }
     copyPose(); // a model uploaded while a clip is running goes up in its pose
+}
+
+void ViewportWidget::continueMapUpload()
+{
+    const Result<size_t> left = m_mapUploader.uploadSome(m_map->objects, m_scene, kUploadBudgetMs);
+    if (!left) {
+        log::error("viewport", "{}", left.error().message);
+    }
+    m_mapUploadLeft = left ? *left : 0;
+    ++m_mapUploadSlices;
+    m_cullDirty = true; // the new batches have to be culled for this frame
+    if (m_mapUploadLeft > 0) {
+        update();
+        return;
+    }
+    // the filter once more over the whole map: the counts of the status line
+    // were taken while most batches were still missing
+    applyMapFilter();
+    log::info("viewport", "map objects uploaded: {} models in {} slices, {} ms after the first",
+              m_mapUploader.uploaded(), m_mapUploadSlices, m_mapUploadClock.elapsed());
 }
 
 void ViewportWidget::applyPose()
@@ -717,6 +766,8 @@ void ViewportWidget::paintGL()
     if (m_uploadPending) {
         uploadContent();
         applyDocumentCamera();
+    } else if (m_map && m_mapUploadLeft > 0) {
+        continueMapUpload();
     }
     if (m_map && w > 0 && h > 0) {
         // the copies one frame can see, refilled only when the camera or the

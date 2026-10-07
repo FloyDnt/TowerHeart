@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -53,6 +54,43 @@ struct MaterialLook
     std::shared_ptr<const image::Image> specularMap;
     std::string maskChunk;
     std::shared_ptr<const image::Image> mask;
+};
+
+/// Pictures decoded once and shared between the models of one map: the
+/// records name the same bark, stone and cloth over and over, and every
+/// reading would cost a decode and its own copy in memory. Keyed by the pack
+/// and the chunk, so a chunk two packs store under one name keeps both
+/// readings. A slot that gave no picture is remembered too and not tried
+/// again. For one thread at a time.
+class PictureCache
+{
+public:
+    /// The picture `chunk` of `pack` gave when it was asked for before (null
+    /// when it gave none), or nothing when it never was.
+    [[nodiscard]] std::optional<std::shared_ptr<const image::Image>> find(const container::Pack& pack,
+                                                                          const std::string& chunk) const;
+    void put(const container::Pack& pack, const std::string& chunk, std::shared_ptr<const image::Image> picture);
+
+    [[nodiscard]] size_t size() const { return m_pictures.size(); }
+
+private:
+    std::unordered_map<std::string, std::shared_ptr<const image::Image>> m_pictures;
+};
+
+/// What loadModelScene() reads beside the meshes and the materials. The
+/// viewport wants everything; a map placing hundreds of models wants no clips
+/// (its copies stand in their rest pose), the one loader of each pack so its
+/// meshes and materials are parsed once, and the pictures shared.
+struct ModelSceneOptions
+{
+    /// Read the clips the record names; off, the scene's `animations` stay
+    /// empty.
+    bool animations = true;
+    /// The loader to read the pack through, built over the same pack and
+    /// source; null makes one for the call.
+    const geometry::GeometryLoader* loader = nullptr;
+    /// Pictures shared with other calls; null decodes afresh.
+    PictureCache* pictures = nullptr;
 };
 
 /// Reads the look of a material record: the blend byte and the highlight off
@@ -151,7 +189,8 @@ struct ModelScene
 /// instead of an error. Fails when the record is not a model, or when no part
 /// of it can be drawn.
 [[nodiscard]] Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string& chunk,
-                                                const geometry::PackSource* source);
+                                                const geometry::PackSource* source,
+                                                const ModelSceneOptions& options = {});
 
 /// Uploads the drawable parts of `built` and appends them to `scene`, noting
 /// on every part the item it became. Needs the OpenGL context to be current.

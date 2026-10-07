@@ -9,16 +9,31 @@ namespace th::container {
 
 Result<Pack> Pack::open(const std::filesystem::path& path)
 {
-    Result<Bytes> data = file::readAll(path);
-    if (!data) {
-        return data.error();
+    Result<file::MappedFile> mapped = file::MappedFile::open(path);
+    if (!mapped) {
+        return mapped.error();
     }
-    return fromMemory(std::move(*data), path);
+    // a pack through the console compressor opens as the pack inside it,
+    // which has to be built in memory; the mapping of the file goes away
+    if (isPackedPack(mapped->bytes())) {
+        Result<Bytes> unpacked = unpackPack(mapped->bytes());
+        if (!unpacked) {
+            return unpacked.error();
+        }
+        return fromMemory(std::move(*unpacked), path);
+    }
+    Pack pack;
+    pack.m_path = path;
+    pack.m_mapped = std::move(*mapped);
+    pack.m_view = pack.m_mapped.bytes();
+    if (Status status = pack.parseHeader(); !status) {
+        return status.error();
+    }
+    return pack;
 }
 
 Result<Pack> Pack::fromMemory(Bytes data, std::filesystem::path path)
 {
-    // a pack through the console compressor opens as the pack inside it
     if (isPackedPack(data)) {
         Result<Bytes> unpacked = unpackPack(data);
         if (!unpacked) {
@@ -28,7 +43,8 @@ Result<Pack> Pack::fromMemory(Bytes data, std::filesystem::path path)
     }
     Pack pack;
     pack.m_path = std::move(path);
-    pack.m_data = std::move(data);
+    pack.m_owned = std::move(data);
+    pack.m_view = pack.m_owned;
     if (Status status = pack.parseHeader(); !status) {
         return status.error();
     }
@@ -37,11 +53,11 @@ Result<Pack> Pack::fromMemory(Bytes data, std::filesystem::path path)
 
 Status Pack::parseHeader()
 {
-    if (m_data.size() < PackHeader::kSize + 1) {
+    if (m_view.size() < PackHeader::kSize + 1) {
         return Error("file is too small to be a resource pack");
     }
     try {
-        ByteReader r(m_data);
+        ByteReader r(m_view);
         if (r.fixedString(4) != "RPK") {
             return Error("missing RPK signature");
         }
@@ -55,7 +71,7 @@ Status Pack::parseHeader()
         return Error(std::string("bad pack header: ") + e.what());
     }
 
-    std::optional<List> top = parseList(m_data, Span{PackHeader::kSize, m_data.size()});
+    std::optional<List> top = parseList(m_view, Span{PackHeader::kSize, m_view.size()});
     if (!top) {
         return Error("the top level list of the pack is malformed");
     }
@@ -66,7 +82,7 @@ Status Pack::parseHeader()
 std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
 {
     std::vector<AssetRecord> out;
-    std::optional<List> outer = parseList(m_data, entry);
+    std::optional<List> outer = parseList(m_view, entry);
     if (!outer) {
         return out;
     }
@@ -74,7 +90,7 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
     // namespaces -> list { 20 number, 21 -> list { [1] -> list of records }, 30 ... }
     if (outer->has(20) && outer->has(21)) {
         const Entry* records = outer->find(21);
-        outer = parseList(m_data, *records);
+        outer = parseList(m_view, *records);
         if (!outer) {
             return out;
         }
@@ -83,13 +99,13 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
         return out;
     }
     for (const Entry& wrapper : outer->entries) {
-        std::optional<List> records = parseList(m_data, wrapper);
+        std::optional<List> records = parseList(m_view, wrapper);
         if (!records) {
             continue;
         }
         out.reserve(out.size() + records->size());
         for (const Entry& e : records->entries) {
-            std::optional<Record> record = parseRecord(m_data, e);
+            std::optional<Record> record = parseRecord(m_view, e);
             if (!record) {
                 continue;
             }
@@ -97,10 +113,10 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
             ar.span = e.data;
             try {
                 if (const Entry* chunk = record->list.find(20)) {
-                    ar.chunk = readLengthString(m_data, *chunk);
+                    ar.chunk = readLengthString(m_view, *chunk);
                 }
                 if (const Entry* name = record->list.find(21)) {
-                    ar.name = readLengthString(m_data, *name);
+                    ar.name = readLengthString(m_view, *name);
                 }
             } catch (const ReadError&) {
                 // records without string fields (raw data blocks) are still listed
@@ -112,12 +128,12 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
     return out;
 }
 
-std::vector<AssetRecord> Pack::assetRecords() const
+const std::vector<AssetRecord>& Pack::assetRecords() const
 {
     return cachedRecordsOf(packItem::kRecords);
 }
 
-std::vector<AssetRecord> Pack::recordsOf(u32 itemId) const
+const std::vector<AssetRecord>& Pack::recordsOf(u32 itemId) const
 {
     return cachedRecordsOf(itemId);
 }
@@ -168,7 +184,7 @@ const AssetRecord* Pack::findRecord(std::string_view chunk) const
 ByteSpan Pack::recordBytes(const AssetRecord& record) const
 {
     const Span& span = record.span;
-    if (span.offset > span.end || span.end > m_data.size()) {
+    if (span.offset > span.end || span.end > m_view.size()) {
         throw ReadError("record span outside the pack buffer");
     }
     return bytes().subspan(static_cast<size_t>(span.offset), static_cast<size_t>(span.size()));

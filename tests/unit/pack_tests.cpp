@@ -87,6 +87,8 @@ TEST_CASE("Pack caches assetRecords() across calls", "[container]")
     REQUIRE(pack);
 
     REQUIRE(pack->assetRecords().size() == 2);
+    // the list is the one the pack keeps, not a copy per call
+    CHECK(&pack->assetRecords() == &pack->assetRecords());
     const AssetRecord* first = pack->findRecord("[FIRE_BEETLE]MESH\\10");
     const AssetRecord* second = pack->findRecord("[FIRE_BEETLE]MESH\\10");
     CHECK(first == second);

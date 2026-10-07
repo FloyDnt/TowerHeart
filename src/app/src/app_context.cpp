@@ -22,6 +22,7 @@
 #include <QString>
 
 #include <algorithm>
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <iterator>
@@ -77,6 +78,35 @@ private:
 /// Template index cache of a project, beside the catalog cache. The path is
 /// built here because the project file only knows the folder.
 constexpr const char* kTemplateIndexCacheName = "templates.bin";
+
+/// Wall time of the stages of one job, written as one log line at its end:
+/// "read 120, terrain 80, ..." in milliseconds, in the order they ran.
+class StageClock
+{
+public:
+    void mark(const char* stage)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last).count();
+        m_last = now;
+        if (!m_text.empty()) {
+            m_text += ", ";
+        }
+        m_text += std::string(stage) + " " + std::to_string(ms);
+    }
+
+    [[nodiscard]] long long totalMs() const
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(m_last - m_start).count();
+    }
+
+    [[nodiscard]] const std::string& text() const { return m_text; }
+
+private:
+    std::chrono::steady_clock::time_point m_start = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point m_last = m_start;
+    std::string m_text;
+};
 
 /// One Lua chunk of a file, addressed the way a script key spells it: the
 /// selector is a record name on a map, a record chunk or name in a pack, or
@@ -924,6 +954,7 @@ void AppContext::openMap(const AssetRef& ref)
     m_mapJob = runTracked(
         QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
         [this, catalog, path, cacheFile, slot](const JobProgress& progress, const CancelToken& cancel) {
+            StageClock stages;
             progress(0.02f, "reading the map file");
             Result<map::Map> parsed = map::loadMap(path);
             if (!parsed) {
@@ -932,11 +963,13 @@ void AppContext::openMap(const AssetRef& ref)
             if (cancel.cancelled()) {
                 return Status(Error(kCancelledMessage));
             }
+            stages.mark("read");
             progress(0.08f, "building the terrain");
             auto scene = std::make_shared<render::MapScene>(render::buildMapScene(*parsed));
             if (scene->tiles.empty()) {
                 return Status(Error("no terrain in " + file::toUtf8(path)));
             }
+            stages.mark("terrain");
 
             const Result<std::shared_ptr<const map::TemplateIndex>> templates = templateIndexFor(
                 catalog, cacheFile,
@@ -948,7 +981,9 @@ void AppContext::openMap(const AssetRef& ref)
             if (cancel.cancelled()) {
                 return Status(Error(kCancelledMessage));
             }
+            stages.mark("templates");
             const std::shared_ptr<const project::ChunkIndex> chunks = chunkIndexFor(catalog);
+            stages.mark("chunk index");
             // built per job, so the packs it opens fall back to the cache and
             // its eviction as soon as the map is read
             const project::InstallationPacks source(*chunks, m_packs);
@@ -963,26 +998,38 @@ void AppContext::openMap(const AssetRef& ref)
             if (cancel.cancelled()) {
                 return Status(Error(kCancelledMessage));
             }
+            stages.mark("objects");
             progress(0.96f, "reading the terrain textures");
             // a set that cannot be read keeps the height ramp; the miss is
             // logged, not raised: the map is still worth showing
             if (Status status = render::buildTerrainTextures(*parsed, **templates, opener, *scene); !status) {
                 log::warning("app", "terrain textures of {}: {}", parsed->mapId, status.error().message);
             }
+            stages.mark("textures");
             // same rule for the lighting: a preset that cannot be read keeps
             // the default light of the scene
             if (Status status = render::buildMapEnvironment(*parsed, **templates, opener, *scene); !status) {
                 log::warning("app", "environment of {}: {}", parsed->mapId, status.error().message);
             }
+            stages.mark("environment");
             progress(0.97f, "sorting the markers");
             scene->markers = render::buildMapMarkers(*parsed, scene->objects);
             // every instance and every marker gets its own pick id, so a click
             // in the viewport names one entity of the file
             render::numberMapPicks(*scene);
+            stages.mark("markers");
 
             progress(0.98f, "reading the scripts of the map");
             slot->scripts = std::make_shared<const map::MapScriptIndex>(map::MapScriptIndex::build(*parsed));
             scene->calls = map::buildScriptCalls(*parsed, *slot->scripts);
+            stages.mark("scripts");
+            const project::PackCache::Stats packs = m_packs.stats();
+            log::info("map",
+                      "{} read in {} ms: {} ({} entities, {} instances of {} models in {} batches; pack cache {} "
+                      "MB after {} reads)",
+                      parsed->mapId, stages.totalMs(), stages.text(), scene->objects.stats.entities,
+                      scene->objects.instanceCount(), scene->objects.models.size(), scene->objects.batchCount(),
+                      packs.totalBytes >> 20, packs.misses);
             slot->scene = std::move(scene);
             slot->map = std::make_shared<const map::Map>(std::move(*parsed));
             progress(1.0f, "done");

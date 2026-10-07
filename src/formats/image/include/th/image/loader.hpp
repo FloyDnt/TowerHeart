@@ -45,7 +45,8 @@ public:
 
 private:
     const container::Pack& m_pack;
-    std::vector<container::AssetRecord> m_records;
+    /// The main list of the pack, the copy the pack keeps for its life.
+    const std::vector<container::AssetRecord>& m_records;
 };
 
 } // namespace th::image

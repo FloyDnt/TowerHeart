@@ -8,6 +8,7 @@
 #include <th/project/pack_scripts.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <system_error>
 #include <unordered_map>
 
@@ -451,6 +452,7 @@ Result<Catalog> Catalog::buildCached(const ContentRoot& root, const std::filesys
     if (!root.valid()) {
         return Error("not a game installation: " + file::toUtf8(root.path()));
     }
+    const auto started = std::chrono::steady_clock::now();
     Catalog catalog;
     catalog.m_root = root.path();
     catalog.m_files = root.scan();
@@ -508,8 +510,9 @@ Result<Catalog> Catalog::buildCached(const ContentRoot& root, const std::filesys
     }
     catalog.buildIndex();
 
-    log::info("catalog", "{} files, {} packs, {} assets ({} files from the cache)", total, catalog.m_packs.size(),
-              catalog.m_assets.size(), catalog.m_cacheStats.reused);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+    log::info("catalog", "{} files, {} packs, {} assets ({} files from the cache) in {} ms", total,
+              catalog.m_packs.size(), catalog.m_assets.size(), catalog.m_cacheStats.reused, ms.count());
     return catalog;
 }
 

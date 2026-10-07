@@ -643,3 +643,86 @@ TEST_CASE("the oaks of the Mellow Hills wear their crowns on the map", "[render]
     // the crown of the framed oak fills a good part of the frame
     CHECK(changed > static_cast<size_t>(kSize) * kSize / 15);
 }
+
+TEST_CASE("the models of SlaveCamp go up the same in slices as in one call", "[render][gl][game]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+
+    const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_01/Sub 01 - Slave Camp", "SlaveCamp.omp"));
+    REQUIRE(loaded);
+    render::MapScene built = render::buildMapScene(*loaded);
+    CachePacks opener(installation->packs);
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    render::numberMapPicks(built);
+    REQUIRE(gl.context().makeCurrent());
+
+    constexpr u32 kSize = 512;
+    render::Camera camera;
+    camera.frame(glm::vec3(150.0f, 10.0f, 150.0f), glm::vec3(300.0f, 40.0f, 300.0f));
+
+    // everything in one call, the way the tests and the thumbnails upload
+    render::Scene whole;
+    whole.showGrid = false;
+    whole.background = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(render::uploadMapScene(built, whole));
+    REQUIRE(render::uploadMapObjects(built.objects, whole));
+    const Result<Bytes> atOnce = gl.renderer().renderToImage(whole, camera, kSize, kSize, 0);
+    REQUIRE(atOnce);
+
+    // one model per call, the way the viewport spreads the work over its paints
+    render::Scene sliced;
+    sliced.showGrid = false;
+    sliced.background = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    REQUIRE(render::uploadMapScene(built, sliced));
+    render::MapObjectUploader uploader;
+    size_t calls = 0;
+    size_t left = built.objects.models.size();
+    while (left > 0) {
+        const Result<size_t> remaining = uploader.uploadSome(built.objects, sliced, 0.0);
+        REQUIRE(remaining);
+        REQUIRE(*remaining < left);
+        left = *remaining;
+        ++calls;
+    }
+    CHECK(uploader.uploaded() == built.objects.models.size());
+    CHECK(calls == built.objects.models.size());
+    CHECK(sliced.items.size() == whole.items.size());
+    // every part knows its item again, in the same place as after the one call
+    size_t numbered = 0;
+    for (const render::MapModel& model : built.objects.models) {
+        for (const render::MapModelPart& part : model.parts) {
+            numbered += part.item >= 0 ? 1 : 0;
+        }
+    }
+    CHECK(numbered == built.objects.batchCount());
+    const Result<Bytes> inSlices = gl.renderer().renderToImage(sliced, camera, kSize, kSize, 0);
+    REQUIRE(inSlices);
+    CHECK(differingPixels(*atOnce, *inSlices) == 0);
+
+    // starting over drops the item numbers before any model goes up again
+    uploader.reset();
+    render::Scene again;
+    const Result<size_t> first = uploader.uploadSome(built.objects, again, 0.0);
+    REQUIRE(first);
+    CHECK(*first == built.objects.models.size() - 1);
+    numbered = 0;
+    for (const render::MapModel& model : built.objects.models) {
+        for (const render::MapModelPart& part : model.parts) {
+            numbered += part.item >= 0 ? 1 : 0;
+        }
+    }
+    CHECK(numbered == built.objects.models.front().parts.size());
+}

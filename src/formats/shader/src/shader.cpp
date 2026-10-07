@@ -167,9 +167,9 @@ Result<Include> parseInclude(ByteSpan file, const container::AssetRecord& record
 
 ShaderLoader::ShaderLoader(const container::Pack& pack) : m_pack(pack)
 {
-    for (container::AssetRecord& record : pack.assetRecords()) {
+    for (const container::AssetRecord& record : pack.assetRecords()) {
         if (recordClass::isShaderResource(record.record.flag)) {
-            m_records.push_back(std::move(record));
+            m_records.push_back(record);
         }
     }
 }

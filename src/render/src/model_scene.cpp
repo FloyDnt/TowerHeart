@@ -4,7 +4,9 @@
 #include <th/render/model_scene.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -64,9 +66,11 @@ struct MaterialMaps
 };
 
 /// The plane picture a slot names, out of its own pack or another one, or
-/// null when the slot is empty, unresolved, unreadable or a cube map.
-[[nodiscard]] std::shared_ptr<const image::Image>
-loadPicture(const container::Pack& pack, const geometry::PackSource* source, const geometry::TextureSlot& slot)
+/// null when the slot is empty, unresolved, unreadable or a cube map. With a
+/// cache, a picture asked for before is handed out again rather than decoded.
+[[nodiscard]] std::shared_ptr<const image::Image> loadPicture(const container::Pack& pack,
+                                                              const geometry::PackSource* source,
+                                                              const geometry::TextureSlot& slot, PictureCache* cache)
 {
     if (!slot.resolved || slot.chunk.empty()) {
         return nullptr;
@@ -78,18 +82,31 @@ loadPicture(const container::Pack& pack, const geometry::PackSource* source, con
     if (home == nullptr) {
         return nullptr;
     }
-    Result<image::Image> picture = image::TextureLoader(*home).load(slot.chunk);
-    if (!picture || picture->cubeMap) {
-        return nullptr;
+    if (cache != nullptr) {
+        if (const std::optional<std::shared_ptr<const image::Image>> known = cache->find(*home, slot.chunk)) {
+            return *known;
+        }
     }
-    return std::make_shared<const image::Image>(std::move(*picture));
+    Result<image::Image> picture = image::TextureLoader(*home).load(slot.chunk);
+    std::shared_ptr<const image::Image> out;
+    if (picture && !picture->cubeMap) {
+        out = std::make_shared<const image::Image>(std::move(*picture));
+    }
+    if (cache != nullptr) {
+        cache->put(*home, slot.chunk, out);
+    }
+    return out;
 }
+
+[[nodiscard]] MaterialLook lookOf(const geometry::Material& material, const container::Pack& pack,
+                                  const geometry::PackSource* source, const image::Image* diffuse, PictureCache* cache);
 
 /// The maps of a material, or nothing when the material is missing: the
 /// renderer then draws the neutral grey it keeps, which is a better part than
 /// none.
 [[nodiscard]] MaterialMaps loadMaterialMaps(const geometry::GeometryLoader& loader, const container::Pack& pack,
-                                            const geometry::PackSource* source, const std::string& materialChunk)
+                                            const geometry::PackSource* source, const std::string& materialChunk,
+                                            PictureCache* pictures)
 {
     MaterialMaps maps;
     if (materialChunk.empty()) {
@@ -100,12 +117,12 @@ loadPicture(const container::Pack& pack, const geometry::PackSource* source, con
         return maps;
     }
     if (const geometry::TextureSlot* diffuse = (*material)->diffuse(); diffuse != nullptr) {
-        maps.diffuse.image = loadPicture(pack, source, *diffuse);
+        maps.diffuse.image = loadPicture(pack, source, *diffuse, pictures);
         if (maps.diffuse.image) {
             maps.diffuse.chunk = diffuse->chunk;
         }
     }
-    maps.look = materialLookOf(**material, pack, source, maps.diffuse.image.get());
+    maps.look = lookOf(**material, pack, source, maps.diffuse.image.get(), pictures);
     return maps;
 }
 
@@ -113,19 +130,52 @@ loadPicture(const container::Pack& pack, const geometry::PackSource* source, con
 /// model share one material far more often than not.
 [[nodiscard]] const MaterialMaps& mapsOf(std::unordered_map<std::string, MaterialMaps>& cache,
                                          const geometry::GeometryLoader& loader, const container::Pack& pack,
-                                         const geometry::PackSource* source, const std::string& materialChunk)
+                                         const geometry::PackSource* source, const std::string& materialChunk,
+                                         PictureCache* pictures)
 {
     const auto known = cache.find(materialChunk);
     if (known != cache.end()) {
         return known->second;
     }
-    return cache.emplace(materialChunk, loadMaterialMaps(loader, pack, source, materialChunk)).first->second;
+    return cache.emplace(materialChunk, loadMaterialMaps(loader, pack, source, materialChunk, pictures)).first->second;
+}
+
+/// A pack and a chunk as one key. The address stands for the pack: the
+/// cache lives no longer than one build, and every pack of a build is held
+/// open by the caller for all of it.
+std::string pictureKey(const container::Pack& pack, const std::string& chunk)
+{
+    return std::to_string(reinterpret_cast<std::uintptr_t>(&pack)) + "|" + chunk;
 }
 
 } // namespace
 
+std::optional<std::shared_ptr<const image::Image>> PictureCache::find(const container::Pack& pack,
+                                                                      const std::string& chunk) const
+{
+    const auto known = m_pictures.find(pictureKey(pack, chunk));
+    if (known == m_pictures.end()) {
+        return std::nullopt;
+    }
+    return known->second;
+}
+
+void PictureCache::put(const container::Pack& pack, const std::string& chunk,
+                       std::shared_ptr<const image::Image> picture)
+{
+    m_pictures[pictureKey(pack, chunk)] = std::move(picture);
+}
+
 MaterialLook materialLookOf(const geometry::Material& material, const container::Pack& pack,
                             const geometry::PackSource* source, const image::Image* diffuse)
+{
+    return lookOf(material, pack, source, diffuse, nullptr);
+}
+
+namespace {
+
+MaterialLook lookOf(const geometry::Material& material, const container::Pack& pack, const geometry::PackSource* source,
+                    const image::Image* diffuse, PictureCache* cache)
 {
     MaterialLook look;
     look.blendMode = geometry::blendModeOf(material);
@@ -147,19 +197,21 @@ MaterialLook materialLookOf(const geometry::Material& material, const container:
         look.color = glm::vec3(fill.r, fill.g, fill.b);
     }
     if (const geometry::TextureSlot* slot = geometry::normalMapOf(material); slot != nullptr) {
-        look.normalMap = loadPicture(pack, source, *slot);
+        look.normalMap = loadPicture(pack, source, *slot, cache);
         look.normalMapChunk = slot->chunk;
     }
     if (const geometry::TextureSlot* slot = geometry::specularColorMapOf(material); slot != nullptr) {
-        look.specularMap = loadPicture(pack, source, *slot);
+        look.specularMap = loadPicture(pack, source, *slot, cache);
         look.specularMapChunk = slot->chunk;
     }
     if (const geometry::TextureSlot* slot = geometry::maskOf(material); slot != nullptr) {
-        look.mask = loadPicture(pack, source, *slot);
+        look.mask = loadPicture(pack, source, *slot, cache);
         look.maskChunk = slot->chunk;
     }
     return look;
 }
+
+} // namespace
 
 std::shared_ptr<GpuTexture> MaterialUploader::textureOf(const std::string& chunk, const image::Image& image, bool srgb)
 {
@@ -249,9 +301,13 @@ size_t ModelScene::textureCount() const
 }
 
 Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string& chunk,
-                                  const geometry::PackSource* source)
+                                  const geometry::PackSource* source, const ModelSceneOptions& options)
 {
-    const geometry::GeometryLoader loader(pack, source);
+    std::optional<geometry::GeometryLoader> own;
+    if (options.loader == nullptr) {
+        own.emplace(pack, source);
+    }
+    const geometry::GeometryLoader& loader = options.loader != nullptr ? *options.loader : *own;
     Result<geometry::Model> model = loader.loadModel(chunk);
     if (!model) {
         return model.error();
@@ -264,8 +320,9 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
         // no clip: every bone keeps its rest local matrix, which is the pose a
         // model opens in
         built.worlds = geometry::poseSkeleton(*skeleton, geometry::Animation{}, {}, 0);
-        built.animations.reserve(built.model.animations.size());
-        for (const std::string& animationChunk : built.model.animations) {
+        built.animations.reserve(options.animations ? built.model.animations.size() : 0);
+        for (size_t i = 0; options.animations && i < built.model.animations.size(); ++i) {
+            const std::string& animationChunk = built.model.animations[i];
             Result<geometry::Animation> clip = loader.loadAnimation(animationChunk);
             if (!clip) {
                 // a clip of a shared animation pack the source does not reach
@@ -314,7 +371,7 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
         } else {
             part.transform = placementOf(mesh);
         }
-        const MaterialMaps& map = mapsOf(maps, loader, pack, source, part.materialChunk);
+        const MaterialMaps& map = mapsOf(maps, loader, pack, source, part.materialChunk, options.pictures);
         part.textureChunk = map.diffuse.chunk;
         part.diffuse = map.diffuse.image;
         part.look = map.look;

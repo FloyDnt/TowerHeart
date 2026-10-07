@@ -61,6 +61,9 @@ public:
 
     void openProject(const project::ProjectFile& project);
 
+    /// The one viewport of the window; --audit perf reads its frames.
+    [[nodiscard]] ViewportWidget* viewport() const { return m_viewport; }
+
     /// Switches viewer overlays on from a comma separated list, the way the
     /// --overlays switch spells them: "skeleton" (the pose that is playing),
     /// "rest" (the rest pose), "bounds", "bvh" (the leaves of the triangle

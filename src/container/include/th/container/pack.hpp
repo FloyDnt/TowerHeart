@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/container/list.hpp>
+#include <th/core/mapped_file.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 
@@ -50,8 +51,11 @@ struct AssetRecord
     Span span; // whole record including the flag
 };
 
-/// Resource pack loaded in memory. Parsing is lazy: the header and the top
-/// level list are read on open, records on demand.
+/// Resource pack in memory. Parsing is lazy: the header and the top level
+/// list are read on open, records on demand. A pack opened from disk is a
+/// mapping of its file (see file::MappedFile), so only the pages the readers
+/// touch are ever paged in; a pack built in memory, or unpacked from the
+/// console compressor, owns its bytes.
 class Pack
 {
 public:
@@ -60,15 +64,17 @@ public:
 
     [[nodiscard]] const PackHeader& header() const { return m_header; }
     [[nodiscard]] const std::filesystem::path& path() const { return m_path; }
-    [[nodiscard]] ByteSpan bytes() const { return m_data; }
+    [[nodiscard]] ByteSpan bytes() const { return m_view; }
     [[nodiscard]] const List& topList() const { return m_top; }
 
-    /// All records of the main asset list (top item 26).
-    [[nodiscard]] std::vector<AssetRecord> assetRecords() const;
+    /// All records of the main asset list (top item 26). Parsed once and kept
+    /// for the life of the Pack: the reference stays valid as long as the Pack
+    /// does, so a loader built over the pack reads the list without a copy.
+    [[nodiscard]] const std::vector<AssetRecord>& assetRecords() const;
 
     /// Records stored under any other top level item (templates and other
-    /// namespaces); `itemId` selects the top level item.
-    [[nodiscard]] std::vector<AssetRecord> recordsOf(u32 itemId) const;
+    /// namespaces); `itemId` selects the top level item. Kept the same way.
+    [[nodiscard]] const std::vector<AssetRecord>& recordsOf(u32 itemId) const;
 
     /// Counts records per class flag of the main list — the quickest summary of a pack.
     [[nodiscard]] std::vector<std::pair<std::string, size_t>> recordHistogram() const;
@@ -100,7 +106,12 @@ private:
     const std::vector<AssetRecord>& recordsLocked(u32 itemId) const;
 
     std::filesystem::path m_path;
-    Bytes m_data;
+    /// One of the two holds the bytes, m_view reads whichever it is. The
+    /// view survives a move: a vector keeps its buffer and a mapping its
+    /// address.
+    Bytes m_owned;
+    file::MappedFile m_mapped;
+    ByteSpan m_view;
     PackHeader m_header;
     List m_top;
     mutable std::unique_ptr<Cache> m_cache = std::make_unique<Cache>();
