@@ -566,16 +566,6 @@ void countConfidence(const ClassSchema& schema, size_t& facts, size_t& hypothese
     }
 }
 
-// The markdown table is pasted straight into a Russian format note, so its
-// words have to read as Russian; the repository keeps source files ASCII, so
-// they are spelled as UTF-8 byte escapes rather than literal Cyrillic.
-std::string russianConfidence(Confidence confidence)
-{
-    return confidence == Confidence::Fact
-               ? "\xd1\x84\xd0\xb0\xd0\xba\xd1\x82"                                  // fact
-               : "\xd0\xb3\xd0\xb8\xd0\xbf\xd0\xbe\xd1\x82\xd0\xb5\xd0\xb7\xd0\xb0"; // hypothesis
-}
-
 } // namespace
 
 std::string renderSchemaList()
@@ -667,14 +657,12 @@ json::Value schemaClassJson(const ClassSchema& schema)
 
 std::string renderSchemaMarkdown(const ClassSchema& schema)
 {
-    // Header cells, in order: "path", "name", "type", "confidence".
     std::ostringstream out;
-    out << "| \xd0\xbf\xd1\x83\xd1\x82\xd1\x8c | \xd0\xb8\xd0\xbc\xd1\x8f | \xd1\x82\xd0\xb8\xd0\xbf | "
-           "\xd1\x83\xd0\xb2\xd0\xb5\xd1\x80\xd0\xb5\xd0\xbd\xd0\xbd\xd0\xbe\xd1\x81\xd1\x82\xd1\x8c |\n";
+    out << "| path | name | type | confidence |\n";
     out << "|---|---|---|---|\n";
     for (const FieldEntry& field : schema.fields) {
         out << "| " << field.path << " | " << field.name << " | " << typeName(field.type) << " | "
-            << russianConfidence(field.confidence) << " |\n";
+            << confidenceName(field.confidence) << " |\n";
     }
     return out.str();
 }

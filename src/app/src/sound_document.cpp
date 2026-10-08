@@ -12,13 +12,19 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QRandomGenerator>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QSplitter>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
+#include <utility>
 
 namespace th::app {
 namespace {
@@ -40,6 +46,38 @@ QString timeText(double seconds)
         .arg(whole % 60, 2, 10, QLatin1Char('0'))
         .arg(static_cast<int>((seconds - whole) * 10.0));
 }
+
+QString numberText(f32 value)
+{
+    return QString::number(static_cast<double>(value), 'g', 4);
+}
+
+/// A value with its spread, "0.85 +- 0.05", or a dash for none.
+QString spreadText(const std::optional<f32>& value, const std::optional<f32>& spread)
+{
+    if (!value) {
+        return spread ? QStringLiteral("+- %1").arg(numberText(*spread)) : QStringLiteral("-");
+    }
+    return spread ? QStringLiteral("%1 +- %2").arg(numberText(*value), numberText(*spread)) : numberText(*value);
+}
+
+/// The draws of the two play buttons.
+f64 systemDraw()
+{
+    return QRandomGenerator::global()->generateDouble();
+}
+
+/// Columns of the event table of a sound action.
+enum EventColumn
+{
+    kEventId,
+    kEventName,
+    kEventSound,
+    kEventPack,
+    kEventVolume,
+    kEventPitch,
+    kEventDistance
+};
 
 } // namespace
 
@@ -119,6 +157,85 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
     auto* centreWidget = new QWidget;
     centreWidget->setLayout(centre);
 
+    // the events of a sound action, above the waveform while one is listed
+    m_actionTitle = new QLabel;
+    m_actionTitle->setWordWrap(true);
+    m_actionTitle->setStyleSheet(QStringLiteral("font-weight: bold;"));
+    m_actionValues = new QLabel;
+    m_actionValues->setObjectName(QStringLiteral("hint"));
+    m_actionValues->setWordWrap(true);
+    m_actionValues->setToolTip(QStringLiteral("Fields 40/20, 40/21 and 40/22 of the record; the names come from the "
+                                              "property table of the editor, what they do in the game is a guess"));
+    m_playVariant = new QToolButton;
+    m_playVariant->setText(QStringLiteral("Play variant"));
+    m_playVariant->setIcon(actionIcon("play"));
+    m_playVariant->setIconSize(smallIconSize(*this));
+    m_playVariant->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_playVariant->setToolTip(QStringLiteral("Play one event drawn at random; how the game picks one is unknown"));
+    m_playAll = new QToolButton;
+    m_playAll->setText(QStringLiteral("Play all"));
+    m_playAll->setIcon(actionIcon("play"));
+    m_playAll->setIconSize(smallIconSize(*this));
+    m_playAll->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_playAll->setToolTip(QStringLiteral("Play every event in order with a pause of NextDelay +- its spread after "
+                                         "each sound"));
+    m_planState = new QLabel;
+    m_planState->setObjectName(QStringLiteral("hint"));
+    auto* rules = new QLabel(
+        QStringLiteral("Play variant draws an event at random: the game's rule of choice is unknown. Play all waits "
+                       "NextDelay +- its spread after each sound, a guess at what the two numbers mean. Volume and "
+                       "pitch of an event are shown, not applied."));
+    rules->setObjectName(QStringLiteral("hint"));
+    rules->setWordWrap(true);
+
+    m_events = new QTreeWidget;
+    m_events->setHeaderLabels({QStringLiteral("#"), QStringLiteral("Event"), QStringLiteral("Sound"),
+                               QStringLiteral("Pack"), QStringLiteral("Volume"), QStringLiteral("Pitch spread"),
+                               QStringLiteral("Distance")});
+    m_events->headerItem()->setToolTip(kEventId, QStringLiteral("Id of the event inside the action (field 1)"));
+    m_events->headerItem()->setToolTip(kEventSound, QStringLiteral("The sound record the event names (field 70)"));
+    m_events->headerItem()->setToolTip(kEventPack, QStringLiteral("The file that holds the sound record"));
+    m_events->headerItem()->setToolTip(kEventVolume, QStringLiteral("SFX Volume and its spread (fields 63, 64)"));
+    m_events->headerItem()->setToolTip(kEventPitch,
+                                       QStringLiteral("SFX Frequency spread (field 62); the frequency itself is "
+                                                      "field 61"));
+    m_events->headerItem()->setToolTip(kEventDistance, QStringLiteral("SFX Min / Max Distance (fields 65, 66)"));
+    m_events->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_events->header()->setStretchLastSection(true);
+    m_events->setRootIsDecorated(false);
+    m_events->setAlternatingRowColors(true);
+    m_events->setUniformRowHeights(true);
+    m_events->setToolTip(QStringLiteral("Select a row to open its sound in the player"));
+
+    auto* actionButtons = new QHBoxLayout;
+    actionButtons->setContentsMargins(0, 0, 0, 0);
+    actionButtons->addWidget(m_playVariant);
+    actionButtons->addWidget(m_playAll);
+    actionButtons->addSpacing(8);
+    actionButtons->addWidget(m_planState, 1);
+    auto* actionLayout = new QVBoxLayout;
+    actionLayout->setContentsMargins(6, 4, 6, 4);
+    actionLayout->setSpacing(4);
+    actionLayout->addWidget(m_actionTitle);
+    actionLayout->addWidget(m_actionValues);
+    actionLayout->addLayout(actionButtons);
+    actionLayout->addWidget(rules);
+    actionLayout->addWidget(m_events, 1);
+    m_actionPanel = new QWidget;
+    m_actionPanel->setLayout(actionLayout);
+    m_actionPanel->setVisible(false);
+
+    m_split = new QSplitter(Qt::Vertical);
+    m_split->setChildrenCollapsible(false);
+    m_split->addWidget(m_actionPanel);
+    m_split->addWidget(centreWidget);
+    m_split->setStretchFactor(0, 1);
+    m_split->setStretchFactor(1, 1);
+
+    m_pause = new QTimer(this);
+    m_pause->setSingleShot(true);
+    m_pause->setTimerType(Qt::PreciseTimer);
+
     auto* side = new QVBoxLayout;
     side->setContentsMargins(4, 4, 4, 4);
     side->setSpacing(6);
@@ -132,21 +249,54 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(centreWidget, 1);
+    layout->addWidget(m_split, 1);
     layout->addWidget(sideWidget);
 
     connect(&m_context, &AppContext::soundOpened, this, [this](const QString&) { showSound(); });
     connect(&m_context, &AppContext::soundClosed, this, &SoundDocument::clear);
     connect(&m_context, &AppContext::projectClosed, this, &SoundDocument::clear);
 
+    connect(&m_context, &AppContext::actionOpened, this, [this](const QString&) { showAction(); });
+    connect(&m_context, &AppContext::actionClosed, this, &SoundDocument::hideAction);
+    connect(&m_context, &AppContext::projectClosed, this, &SoundDocument::hideAction);
+    connect(&m_context, &AppContext::soundFailed, this, [this](const QString&) {
+        if (m_plan == Plan::Starting) {
+            ++m_step; // a sound that does not decode is passed over
+            nextStep();
+        }
+    });
+    connect(m_playVariant, &QToolButton::clicked, this, &SoundDocument::playVariant);
+    connect(m_playAll, &QToolButton::clicked, this, &SoundDocument::playAll);
+    connect(m_events, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
+        if (current == nullptr) {
+            return;
+        }
+        stopPlan(); // a row picked by hand ends a play of the action
+        openRow(m_events->indexOfTopLevelItem(current), false);
+    });
+    connect(m_pause, &QTimer::timeout, this, [this]() {
+        if (m_plan != Plan::Pausing || m_step >= m_steps.size()) {
+            return;
+        }
+        m_plan = Plan::Starting;
+        const int row = static_cast<int>(m_steps[m_step].event);
+        markRow(row);
+        showPlanState();
+        openRow(row, true);
+    });
+
     connect(m_play, &QToolButton::clicked, this, [this]() {
+        stopPlan();
         if (m_player->playing()) {
             m_player->pause();
         } else {
             m_player->play();
         }
     });
-    connect(m_stop, &QToolButton::clicked, m_player, &SoundPlayer::stop);
+    connect(m_stop, &QToolButton::clicked, this, [this]() {
+        stopPlan(); // first, so the stop is not taken for the end of a step
+        m_player->stop();
+    });
     connect(m_loop, &QCheckBox::toggled, this, [this](bool on) {
         m_player->setLooping(on);
         refreshRange();
@@ -171,8 +321,18 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
     connect(m_player, &SoundPlayer::playingChanged, this, [this](bool playing) {
         m_play->setText(playing ? QStringLiteral("Pause") : QStringLiteral("Play"));
         m_play->setIcon(playing ? actionIcon("pause") : actionIcon("play"));
+        if (playing && m_plan == Plan::Starting) {
+            m_plan = Plan::Playing;
+            showPlanState();
+        } else if (!playing && m_plan == Plan::Playing) {
+            ++m_step; // the sound of the step ran out
+            nextStep();
+        }
     });
-    connect(m_player, &SoundPlayer::failed, this, &SoundDocument::message);
+    connect(m_player, &SoundPlayer::failed, this, [this](const QString& text) {
+        stopPlan();
+        emit message(text);
+    });
 
     clear();
 }
@@ -214,6 +374,15 @@ void SoundDocument::showSound()
     takeWantedPlayback();
     refreshRange();
     refreshPosition();
+    if (m_actionShown) {
+        // a sound opened from elsewhere puts the listed action away
+        const int row = rowOfOpenSound();
+        if (row < 0) {
+            hideAction();
+        } else {
+            markRow(row);
+        }
+    }
 }
 
 void SoundDocument::applyPlayback(const QString& settings)
@@ -237,6 +406,8 @@ void SoundDocument::applyPlayback(const QString& settings)
                 continue;
             }
             storeVolumePercent(percent); // clamped and stored the way the slider stores it
+        } else if (key == QLatin1String("variant") || key == QLatin1String("all")) {
+            m_wantedPlan = key;
         } else if (key == QLatin1String("seek")) {
             bool number = false;
             const double seconds = value.toDouble(&number);
@@ -383,6 +554,266 @@ void SoundDocument::describe()
     }
     addRow(QStringLiteral("Stored"),
            QStringLiteral("%1 bytes").arg(QString::fromStdString(str::groupDigits(open->byteSize))));
+}
+
+void SoundDocument::showAction()
+{
+    const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+    if (!open) {
+        hideAction();
+        return;
+    }
+    stopPlan();
+    m_planState->clear();
+    const effect::Action& action = open->action;
+    m_actionShown = true;
+    const std::optional<AssetRef>& ref = m_context.actionRef();
+    m_actionTitle->setText(
+        QStringLiteral("%1  %2  (%3)")
+            .arg(QString::fromStdString(action.name), QString::fromStdString(action.chunk),
+                 ref ? QString::fromStdWString(ref->file.filename().wstring()) : QStringLiteral("?")));
+    size_t playable = 0;
+    for (const exporter::ActionEventRow& row : open->rows) {
+        playable += row.sound.resolved ? 1 : 0;
+    }
+    const QString limit = action.maxSimultaneous ? QString::number(*action.maxSimultaneous) : QStringLiteral("not set");
+    const QString delay = action.nextDelay ? spreadText(action.nextDelay, action.nextDelaySpread) + QStringLiteral(" s")
+                                           : QStringLiteral("not set");
+    m_actionValues->setText(QStringLiteral("%1 events, %2 with the sound in the installation; MaxSimultaneous %3, "
+                                           "NextDelay %4")
+                                .arg(open->rows.size())
+                                .arg(playable)
+                                .arg(limit, delay));
+    fillEvents();
+    m_actionPanel->setVisible(true);
+    m_playVariant->setEnabled(playable > 0);
+    m_playAll->setEnabled(playable > 0);
+
+    const QString wanted = std::exchange(m_wantedPlan, QString());
+    if (wanted == QLatin1String("variant")) {
+        playVariant();
+        return;
+    }
+    if (wanted == QLatin1String("all")) {
+        playAll();
+        return;
+    }
+    // the first sound at hand goes into the player, waiting for a button
+    for (const exporter::ActionEventRow& row : open->rows) {
+        if (row.sound.resolved) {
+            markRow(static_cast<int>(row.index));
+            openRow(static_cast<int>(row.index), false);
+            return;
+        }
+    }
+}
+
+void SoundDocument::hideAction()
+{
+    stopPlan();
+    m_actionShown = false;
+    m_actionPanel->setVisible(false);
+    const QSignalBlocker blocker(m_events);
+    m_events->clear();
+}
+
+void SoundDocument::fillEvents()
+{
+    const QSignalBlocker blocker(m_events);
+    m_events->clear();
+    const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+    if (!open) {
+        return;
+    }
+    const QColor missing = palette().color(QPalette::Disabled, QPalette::Text);
+    for (const exporter::ActionEventRow& row : open->rows) {
+        auto* item = new QTreeWidgetItem(m_events);
+        item->setText(kEventId, QString::number(row.id));
+        item->setText(kEventName, QString::fromStdString(row.name));
+        item->setText(kEventSound, QString::fromStdString(row.soundName));
+        QString soundTip = QString::fromStdString(row.soundChunk);
+        if (!row.sound.name.empty() && row.sound.name != row.soundName) {
+            soundTip += QStringLiteral("\nthe record itself is named %1").arg(QString::fromStdString(row.sound.name));
+        }
+        item->setToolTip(kEventSound, soundTip);
+        if (row.sound.resolved) {
+            item->setText(kEventPack, QString::fromStdWString(row.sound.path.filename().wstring()));
+            item->setToolTip(kEventPack, QString::fromStdString(row.sound.file));
+        } else {
+            item->setText(kEventPack, QStringLiteral("not in the installation"));
+            item->setToolTip(
+                kEventPack,
+                QStringLiteral("No pack of the installation holds %1").arg(QString::fromStdString(row.soundChunk)));
+            for (int column = 0; column < m_events->columnCount(); ++column) {
+                item->setForeground(column, missing);
+            }
+        }
+        item->setText(kEventVolume, spreadText(row.volume, row.volumeSpread));
+        item->setText(kEventPitch,
+                      row.frequencySpread ? QStringLiteral("+- %1 Hz").arg(*row.frequencySpread) : QStringLiteral("-"));
+        if (row.frequency) {
+            item->setToolTip(kEventPitch, QStringLiteral("SFX Frequency %1 Hz").arg(*row.frequency));
+        }
+        item->setText(kEventDistance,
+                      row.minDistance && row.maxDistance
+                          ? QStringLiteral("%1 .. %2").arg(numberText(*row.minDistance), numberText(*row.maxDistance))
+                          : QStringLiteral("-"));
+    }
+}
+
+int SoundDocument::rowOfOpenSound() const
+{
+    const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+    const std::optional<AssetRef>& sound = m_context.soundRef();
+    if (!open || !sound) {
+        return -1;
+    }
+    for (size_t i = 0; i < open->sounds.size(); ++i) {
+        if (open->sounds[i] && *open->sounds[i] == *sound) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+void SoundDocument::markRow(int row)
+{
+    const QSignalBlocker blocker(m_events);
+    if (QTreeWidgetItem* item = m_events->topLevelItem(row)) {
+        m_events->setCurrentItem(item);
+        m_events->scrollToItem(item);
+    }
+}
+
+void SoundDocument::openRow(int row, bool play)
+{
+    const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+    if (!open || row < 0 || static_cast<size_t>(row) >= open->sounds.size()) {
+        return;
+    }
+    const std::optional<AssetRef>& sound = open->sounds[static_cast<size_t>(row)];
+    if (!sound) {
+        emit message(QStringLiteral("%1 is not in the installation")
+                         .arg(QString::fromStdString(open->rows[static_cast<size_t>(row)].soundChunk)));
+        if (m_plan == Plan::Starting) {
+            ++m_step;
+            nextStep();
+        }
+        return;
+    }
+    const std::optional<AssetRef>& current = m_context.soundRef();
+    if (m_context.sound() && current && *current == *sound) {
+        // the clip is decoded already: rewind it rather than read it again
+        if (play) {
+            m_player->stop();
+            m_player->play();
+        }
+        return;
+    }
+    if (play) {
+        m_wantedPlay = true;
+    }
+    m_context.openSound(*sound);
+}
+
+void SoundDocument::playVariant()
+{
+    const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+    if (!open || !m_actionShown) {
+        return;
+    }
+    const std::optional<exporter::ActionStep> step =
+        exporter::pickVariant(exporter::playableRows(open->rows), &systemDraw);
+    if (!step) {
+        emit message(
+            QStringLiteral("no sound of %1 is in the installation").arg(QString::fromStdString(open->action.name)));
+        return;
+    }
+    startPlan({*step}, QStringLiteral("Variant"));
+}
+
+void SoundDocument::playAll()
+{
+    const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+    if (!open || !m_actionShown) {
+        return;
+    }
+    std::vector<exporter::ActionStep> steps =
+        exporter::playAllSteps(open->action, exporter::playableRows(open->rows), &systemDraw);
+    if (steps.empty()) {
+        emit message(
+            QStringLiteral("no sound of %1 is in the installation").arg(QString::fromStdString(open->action.name)));
+        return;
+    }
+    startPlan(std::move(steps), QStringLiteral("All"));
+}
+
+void SoundDocument::startPlan(std::vector<exporter::ActionStep> steps, const QString& what)
+{
+    stopPlan();
+    // one pass of each sound: a looping clip would never hand the turn on
+    m_loop->setChecked(false);
+    m_player->stop();
+    m_steps = std::move(steps);
+    m_step = 0;
+    m_planName = what;
+    nextStep();
+}
+
+void SoundDocument::stopPlan()
+{
+    m_pause->stop();
+    if (m_plan == Plan::Idle) {
+        return;
+    }
+    m_plan = Plan::Idle;
+    m_planState->setText(QStringLiteral("%1: stopped at sound %2 of %3")
+                             .arg(m_planName)
+                             .arg(std::min(m_step + 1, m_steps.size()))
+                             .arg(m_steps.size()));
+    m_steps.clear();
+    m_step = 0;
+}
+
+void SoundDocument::nextStep()
+{
+    if (m_step >= m_steps.size()) {
+        m_plan = Plan::Idle;
+        m_planState->setText(QStringLiteral("%1: %2 sound%3 played")
+                                 .arg(m_planName)
+                                 .arg(m_steps.size())
+                                 .arg(m_steps.size() == 1 ? QString() : QStringLiteral("s")));
+        m_steps.clear();
+        m_step = 0;
+        return;
+    }
+    m_plan = Plan::Pausing;
+    m_pause->start(static_cast<int>(std::lround(m_steps[m_step].pause * 1000.0f)));
+    showPlanState();
+}
+
+void SoundDocument::showPlanState()
+{
+    if (m_plan == Plan::Idle || m_step >= m_steps.size()) {
+        return;
+    }
+    const exporter::ActionStep& step = m_steps[m_step];
+    QString event;
+    if (const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+        open && step.event < open->rows.size()) {
+        const exporter::ActionEventRow& row = open->rows[step.event];
+        event = QStringLiteral("event %1 %2").arg(row.id).arg(QString::fromStdString(row.soundName));
+    }
+    const QString where = QStringLiteral("%1: sound %2 of %3").arg(m_planName).arg(m_step + 1).arg(m_steps.size());
+    switch (m_plan) {
+    case Plan::Pausing:
+        m_planState->setText(QStringLiteral("%1, %2 after a pause of %3 s")
+                                 .arg(where, event, QString::number(static_cast<double>(step.pause), 'f', 2)));
+        break;
+    case Plan::Starting: m_planState->setText(QStringLiteral("%1, opening %2").arg(where, event)); break;
+    case Plan::Playing: m_planState->setText(QStringLiteral("%1, %2 playing").arg(where, event)); break;
+    case Plan::Idle: break;
+    }
 }
 
 } // namespace th::app

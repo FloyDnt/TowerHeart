@@ -15,8 +15,10 @@
 #include <th/core/json.hpp>
 #include <th/effect/effect.hpp>
 #include <th/export/action_exporter.hpp>
+#include <th/export/action_playback.hpp>
 #include <th/lab/schema.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/chunk_index.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -584,4 +586,234 @@ TEST_CASE("every sound action of the installation parses and the survey numbers 
     CHECK(recall.slot == 44);
     CHECK(recall.targetId == 279);
     CHECK(recall.name == "Recall Minion");
+}
+
+namespace {
+
+/// The draws of a test: the numbers handed in, one per call, then zeros; the
+/// count of calls is kept so a plan can be seen to draw only where it must.
+struct FixedDraws
+{
+    std::vector<f64> values;
+    size_t taken = 0;
+
+    exporter::UnitRandom generator()
+    {
+        return [this]() {
+            const f64 value = taken < values.size() ? values[taken] : 0.0;
+            ++taken;
+            return value;
+        };
+    }
+};
+
+effect::Action threeSteps()
+{
+    // three footsteps, MaxSimultaneous 10, NextDelay 0.3 +- 0.1
+    const Bytes record = actionRecord("[3735]0\\2", "Beetle Walk", 121634819,
+                                      {soundEvent(1, "Event1", "[FIRE_BEETLE]SFX\\14", "beetwalk01", 0.9f, 35000),
+                                       soundEvent(2, "Event2", "[FIRE_BEETLE]SFX\\15", "beetwalk02", 0.85f, -1),
+                                       soundEvent(3, "Event3", "[FIRE_BEETLE]SFX\\16", "beetwalk03", 0.8f, 35000)},
+                                      4, true);
+    Result<effect::Action> parsed = effect::parseAction(ByteSpan(record), assetRecordOf(record));
+    REQUIRE(parsed);
+    return std::move(*parsed);
+}
+
+} // namespace
+
+TEST_CASE("the player rows of an action carry the sound and the event numbers", "[action]")
+{
+    const effect::Action action = threeSteps();
+    const std::vector<exporter::ActionEventRow> rows = exporter::actionRows(action, {});
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].index == 0);
+    CHECK(rows[0].id == 1);
+    CHECK(rows[0].name == "Event1");
+    CHECK(rows[0].soundChunk == "[FIRE_BEETLE]SFX\\14");
+    CHECK(rows[0].soundName == "beetwalk01");
+    REQUIRE(rows[0].volume);
+    CHECK(*rows[0].volume == Approx(0.9f));
+    CHECK_FALSE(rows[0].volumeSpread);
+    REQUIRE(rows[0].frequency);
+    CHECK(*rows[0].frequency == 35000);
+    // -1 is the editor's "no frequency"
+    CHECK_FALSE(rows[1].frequency);
+    REQUIRE(rows[2].minDistance);
+    REQUIRE(rows[2].maxDistance);
+    CHECK(*rows[2].minDistance == Approx(3.0f));
+    CHECK(*rows[2].maxDistance == Approx(80.0f));
+    // nothing to look the sounds up in: no row can be played
+    CHECK(exporter::playableRows(rows) == std::vector<bool>{false, false, false});
+    FixedDraws draws{{0.5}};
+    CHECK_FALSE(exporter::pickVariant(exporter::playableRows(rows), draws.generator()));
+}
+
+TEST_CASE("a variant is drawn evenly among the playable events", "[action]")
+{
+    const std::vector<bool> all{true, true, true};
+    FixedDraws draws{{0.0, 0.34, 0.5, 0.67, 0.99, 1.0, -3.0}};
+    const exporter::UnitRandom random = draws.generator();
+    std::vector<size_t> picked;
+    for (size_t i = 0; i < draws.values.size(); ++i) {
+        const std::optional<exporter::ActionStep> step = exporter::pickVariant(all, random);
+        REQUIRE(step);
+        CHECK(step->pause == 0.0f);
+        picked.push_back(step->event);
+    }
+    // thirds of [0, 1); a draw out of range is held to its ends
+    CHECK(picked == std::vector<size_t>{0, 1, 1, 2, 2, 2, 0});
+    CHECK(draws.taken == 7);
+
+    // the middle sound is not in the installation: halves over the other two
+    FixedDraws halves{{0.4, 0.6, 0.9}};
+    const exporter::UnitRandom half = halves.generator();
+    CHECK(exporter::pickVariant({true, false, true}, half)->event == 0);
+    CHECK(exporter::pickVariant({true, false, true}, half)->event == 2);
+    // a mask shorter than the action leaves the rest out; an empty one plays nothing
+    CHECK(exporter::pickVariant({false, true}, half)->event == 1);
+    CHECK_FALSE(exporter::pickVariant({}, half));
+    CHECK_FALSE(exporter::pickVariant({false, false, false}, half));
+}
+
+TEST_CASE("play all walks the events in order with the pause of the record", "[action]")
+{
+    effect::Action action = threeSteps();
+    REQUIRE(action.nextDelay);
+    REQUIRE(action.nextDelaySpread);
+
+    // NextDelay 0.3 +- 0.1: a draw of 0 is the low end, 0.75 halfway up
+    FixedDraws draws{{0.0, 0.75}};
+    std::vector<exporter::ActionStep> steps = exporter::playAllSteps(action, {true, true, true}, draws.generator());
+    REQUIRE(steps.size() == 3);
+    CHECK(steps[0].event == 0);
+    CHECK(steps[0].pause == 0.0f); // the first sound starts at once
+    CHECK(steps[1].event == 1);
+    CHECK(steps[1].pause == Approx(0.2f));
+    CHECK(steps[2].event == 2);
+    CHECK(steps[2].pause == Approx(0.35f));
+    CHECK(draws.taken == 2); // one draw per pause, none for the first sound
+
+    // an event without its sound is left out, the pause goes to the next one
+    FixedDraws skip{{0.5}};
+    steps = exporter::playAllSteps(action, {true, false, true}, skip.generator());
+    REQUIRE(steps.size() == 2);
+    CHECK(steps[0].event == 0);
+    CHECK(steps[1].event == 2);
+    CHECK(steps[1].pause == Approx(0.3f));
+    CHECK(skip.taken == 1);
+    CHECK(exporter::playAllSteps(action, {false, false, false}, skip.generator()).empty());
+
+    // a spread wider than the delay never makes the pause negative
+    action.nextDelay = 0.05f;
+    action.nextDelaySpread = 0.2f;
+    FixedDraws low{{0.0, 1.0}};
+    const exporter::UnitRandom lowRandom = low.generator();
+    CHECK(exporter::actionPause(action, lowRandom) == 0.0f);
+    CHECK(exporter::actionPause(action, lowRandom) == Approx(0.25f));
+
+    // a record without NextDelay waits for nothing and draws nothing
+    action.nextDelay.reset();
+    FixedDraws none{{0.9}};
+    steps = exporter::playAllSteps(action, {true, true, true}, none.generator());
+    REQUIRE(steps.size() == 3);
+    CHECK(steps[1].pause == 0.0f);
+    CHECK(steps[2].pause == 0.0f);
+    CHECK(none.taken == 0);
+    // nor does one with a delay and no spread
+    action.nextDelay = 0.4f;
+    action.nextDelaySpread.reset();
+    CHECK(exporter::actionPause(action, none.generator()) == Approx(0.4f));
+    CHECK(none.taken == 0);
+}
+
+TEST_CASE("the sounds of Send Minion Voice lie in the English voice pack", "[action][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+    const project::ChunkIndex chunks = project::ChunkIndex::build(*catalog);
+
+    struct Listed
+    {
+        effect::Action action;
+        std::vector<exporter::ActionEventRow> rows;
+    };
+    const auto listed = [&](const std::filesystem::path& packPath, std::string_view name) {
+        Listed out;
+        const Result<container::Pack> pack = container::Pack::open(packPath);
+        REQUIRE(pack);
+        const effect::ActionLoader loader(*pack);
+        const std::vector<const container::AssetRecord*> found = loader.find(name);
+        REQUIRE(found.size() == 1);
+        Result<effect::Action> action = loader.load(*found.front());
+        REQUIRE(action);
+        exporter::ActionResolver resolver;
+        resolver.pack = &*pack;
+        resolver.chunks = &chunks;
+        resolver.gameRoot = root;
+        out.rows = exporter::actionRows(*action, resolver);
+        out.action = std::move(*action);
+        return out;
+    };
+
+    // none of the 42 lines is in the system pack: the chunk index finds them
+    // all, 34 spoken lines in the English voice pack and eight charge cries
+    // ([MINION]SFX\46..53) in System Content2.prp
+    const Listed voice = listed(root / "Resources" / "System.psp", "Send Minion Voice");
+    REQUIRE(voice.rows.size() == 42);
+    std::map<std::string, size_t> byPack;
+    for (const exporter::ActionEventRow& row : voice.rows) {
+        INFO(row.soundChunk);
+        REQUIRE(row.sound.resolved);
+        const std::string pack = file::toUtf8(row.sound.path.filename());
+        byPack[pack] += 1;
+        CHECK(row.soundChunk.starts_with(pack == "MinionVoiceData_ENGLISH.pvp" ? "[MINIONVOICE_BASIC_ENG]SFX\\"
+                                                                               : "[MINION]SFX\\"));
+        // the key the player opens the sound by names an entry of the catalog
+        const AssetRef key = AssetRef::makeRef(AssetKind::Sound, row.sound.path, row.soundChunk, row.soundName, root);
+        CHECK(catalog->find(key) != nullptr);
+    }
+    CHECK(byPack == std::map<std::string, size_t>{{"MinionVoiceData_ENGLISH.pvp", 34}, {"System Content2.prp", 8}});
+    CHECK(voice.rows[30].soundName == "ChargeCry01");
+    CHECK(exporter::playableRows(voice.rows) == std::vector<bool>(42, true));
+
+    // three footsteps in the pack of the action itself, with the pause of the record
+    const Listed walk = listed(root / "Resources" / "Character Beetle.prp", "Beetle Walk");
+    REQUIRE(walk.rows.size() == 3);
+    CHECK(walk.rows[0].soundChunk == "[FIRE_BEETLE]SFX\\14");
+    CHECK(walk.rows[0].soundName == "beetwalk01");
+    // the numbers the table shows: volume 0.9 +- 0.07, 35 000 Hz +- 2 000, 1.5 .. 40
+    const exporter::ActionEventRow& step = walk.rows[0];
+    REQUIRE(step.volume);
+    REQUIRE(step.volumeSpread);
+    REQUIRE(step.frequency);
+    REQUIRE(step.frequencySpread);
+    REQUIRE(step.minDistance);
+    REQUIRE(step.maxDistance);
+    CHECK(*step.volume == Approx(0.9f));
+    CHECK(*step.volumeSpread == Approx(0.07f));
+    CHECK(*step.frequency == 35000);
+    CHECK(*step.frequencySpread == 2000);
+    CHECK(*step.minDistance == Approx(1.5f));
+    CHECK(*step.maxDistance == Approx(40.0f));
+    for (const exporter::ActionEventRow& row : walk.rows) {
+        CHECK(row.sound.resolved);
+        CHECK(row.sound.path.filename() == "Character Beetle.prp");
+    }
+    REQUIRE(walk.action.nextDelay);
+    REQUIRE(walk.action.nextDelaySpread);
+    REQUIRE(walk.action.maxSimultaneous);
+    CHECK(*walk.action.nextDelay == Approx(0.1f));
+    CHECK(*walk.action.nextDelaySpread == Approx(0.05f));
+    CHECK(*walk.action.maxSimultaneous == 8);
+    FixedDraws draws{{0.5, 0.5}};
+    const std::vector<exporter::ActionStep> steps =
+        exporter::playAllSteps(walk.action, exporter::playableRows(walk.rows), draws.generator());
+    REQUIRE(steps.size() == 3);
+    CHECK(steps[1].pause == Approx(0.1f));
+    CHECK(steps[2].pause == Approx(0.1f));
 }

@@ -56,8 +56,8 @@ inline constexpr double kUnknownShare = 0.01;
 [[nodiscard]] std::string renderSchemaClass(const ClassSchema& schema);
 [[nodiscard]] json::Value schemaClassJson(const ClassSchema& schema);
 
-/// The table a format note carries by hand: path, name and type only. The
-/// note writes the meaning itself, in Russian, so this does not invent one.
+/// The table a format note carries by hand: path, name, type and confidence.
+/// The note writes the meaning itself, so this does not invent one.
 [[nodiscard]] std::string renderSchemaMarkdown(const ClassSchema& schema);
 
 } // namespace th::lab

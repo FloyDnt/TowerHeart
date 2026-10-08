@@ -86,8 +86,11 @@ int main(int argc, char** argv)
     // game the way its View menu entry does and searches it for the text
     // behind a colon, --document "cutscene:<map>|<body>|<event>" raises the
     // Cutscenes panel of the open map and picks that scene (and, behind a
-    // second bar, one event of it by label or as "#N"), --sound "play,loop=off,volume=40,seek=1.5" moves the
-    // transport of the sound document and --video "play,seek=20,volume=40,
+    // second bar, one event of it by label or as "#N"; --play "<seconds>"
+    // beside it sets the clock of that scene and shows the frame, paused),
+    // --sound "play,loop=off,volume=40,seek=1.5" moves the
+    // transport of the sound document ("variant" or "all" presses that button
+    // of a sound action --open names, once its events are listed) and --video "play,seek=20,volume=40,
     // step=2" that of the video document, --layout-preset
     // "default|models|map|text" applies a Window > Layout preset over the
     // restored user layout, case-insensitively, before the switches above
@@ -237,6 +240,11 @@ int main(int argc, char** argv)
             mainWindow->applyXml(std::exchange(xmlView, QString()));
         }
         if (!document.isEmpty()) {
+            // a cutscene takes --play as the seconds to set its clock to, so
+            // the switch is not left for an animation of --open
+            if (!playName.isEmpty() && document.trimmed().startsWith(QStringLiteral("cutscene"), Qt::CaseInsensitive)) {
+                mainWindow->applyCutscenePlay(std::exchange(playName, QString()));
+            }
             mainWindow->showDocument(std::exchange(document, QString()));
         }
         if (!soundPlayback.isEmpty()) {

@@ -382,6 +382,7 @@ void AppContext::closeProject()
     closeMap();
     closeTexture();
     closeSound();
+    closeAction();
     closeVideo();
     closeText();
     closeScript();
@@ -531,6 +532,11 @@ void AppContext::openAsset(const AssetRef& ref)
     case AssetKind::Voice:
     case AssetKind::Speech: openSound(ref); return;
     case AssetKind::Video: openVideo(ref); return;
+    case AssetKind::Action:
+        // the inspector still describes the record while the document lists it
+        select(entry);
+        openAction(ref);
+        return;
     default: break;
     }
     // a kind no document reads is still shown: the inspector describes the
@@ -834,6 +840,122 @@ void AppContext::adoptSound(quint64 id)
     m_sound = slot->sound;
     m_soundRef = slot->ref;
     emit soundOpened(QString::fromStdString(m_sound->clip.name));
+}
+
+void AppContext::openAction(const AssetRef& ref)
+{
+    m_pendingAssetRef.reset();
+    if (!m_project) {
+        return;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    if (!catalog) {
+        m_pendingAssetRef = ref; // opened as soon as the catalog arrives
+        return;
+    }
+    const project::AssetEntry* entry = catalog->find(ref);
+    if (entry == nullptr) {
+        emit actionFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
+        return;
+    }
+    if (entry->kind != AssetKind::Action) {
+        emit actionFailed(
+            QStringLiteral("%1 is a %2, not a sound action")
+                .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
+        return;
+    }
+
+    cancelJob(m_actionJob);
+    auto slot = std::make_shared<ActionSlot>();
+    slot->ref = catalog->refOf(*entry);
+    m_actionSlot = slot;
+    const std::filesystem::path path = entry->file;
+    const std::filesystem::path root = m_project->gameRoot;
+    // an action is a record of a namespace item, not of the main list, so it
+    // is read where the catalog found it rather than looked up by chunk
+    container::AssetRecord record;
+    record.span = Span{entry->offset, entry->offset + entry->size};
+    record.chunk = entry->chunk;
+    record.name = entry->name;
+    m_actionJob = runTracked(
+        QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
+        [this, path, root, catalog, slot, record](const JobProgress& progress, const CancelToken& cancel) mutable {
+            progress(0.1f, "reading the pack");
+            const Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(path);
+            if (!pack) {
+                return Status(pack.error());
+            }
+            const std::optional<container::Record> parsed = container::parseRecord((*pack)->bytes(), record.span);
+            if (!parsed) {
+                return Status(Error("no record " + slot->ref.chunk + " in " + file::toUtf8(path)));
+            }
+            record.record = *parsed;
+            Result<effect::Action> action = effect::parseAction((*pack)->bytes(), record);
+            if (!action) {
+                return Status(action.error());
+            }
+            if (cancel.cancelled()) {
+                return Status(Error(kCancelledMessage));
+            }
+            progress(0.4f, "looking up the sounds");
+            exporter::ActionResolver resolver;
+            resolver.pack = pack->get();
+            // built once per catalog; the sounds of half of the events lie in other packs
+            const std::shared_ptr<const project::ChunkIndex> chunks = chunkIndexFor(catalog);
+            resolver.chunks = chunks.get();
+            resolver.gameRoot = root;
+            auto open = std::make_shared<OpenAction>();
+            open->rows = exporter::actionRows(*action, resolver);
+            open->sounds.reserve(open->rows.size());
+            for (exporter::ActionEventRow& row : open->rows) {
+                std::optional<AssetRef> sound;
+                if (row.sound.resolved) {
+                    const AssetRef key =
+                        AssetRef::makeRef(AssetKind::Sound, row.sound.path, row.soundChunk, row.soundName, root);
+                    if (const project::AssetEntry* found = catalog->find(key)) {
+                        sound = catalog->refOf(*found);
+                    }
+                }
+                // a record the index names but the catalog does not list cannot be opened
+                row.sound.resolved = sound.has_value();
+                open->sounds.push_back(std::move(sound));
+            }
+            open->action = std::move(*action);
+            slot->action = std::move(open);
+            progress(1.0f, "done");
+            return Status::success();
+        });
+}
+
+void AppContext::closeAction()
+{
+    cancelJob(m_actionJob);
+    m_actionJob = 0;
+    m_actionSlot.reset();
+    if (!m_action) {
+        return;
+    }
+    m_action.reset();
+    m_actionRef.reset();
+    emit actionClosed();
+}
+
+void AppContext::adoptAction(quint64 id)
+{
+    m_actionJob = 0;
+    const std::shared_ptr<ActionSlot> slot = std::move(m_actionSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (!info || info->state == JobState::Cancelled) {
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->action) {
+        emit actionFailed(info->message.empty() ? QStringLiteral("the action could not be read")
+                                                : QString::fromStdString(info->message));
+        return;
+    }
+    m_action = slot->action;
+    m_actionRef = slot->ref;
+    emit actionOpened(QString::fromStdString(m_action->action.name));
 }
 
 void AppContext::openVideo(const AssetRef& ref)
@@ -1761,6 +1883,10 @@ void AppContext::onJobFinished(quint64 id)
     }
     if (id == m_soundJob) {
         adoptSound(id);
+        return;
+    }
+    if (id == m_actionJob) {
+        adoptAction(id);
         return;
     }
     if (id == m_mapJob) {

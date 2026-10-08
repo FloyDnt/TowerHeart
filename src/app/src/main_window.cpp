@@ -326,6 +326,16 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         m_status->setText(message);
         log::error("sound", "{}", message.toStdString());
     });
+    // a sound action is listed by the sound document, above the player
+    connect(&m_context, &AppContext::actionOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_sound);
+        const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+        m_status->setText(QStringLiteral("Sound action %1 - %2 events").arg(name).arg(open ? open->rows.size() : 0));
+    });
+    connect(&m_context, &AppContext::actionFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("action", "{}", message.toStdString());
+    });
     connect(m_sound, &SoundDocument::message, this,
             [this](const QString& text) { statusBar()->showMessage(text, 8000); });
     connect(&m_context, &AppContext::videoOpened, this, [this](const QString& name) {
@@ -411,6 +421,9 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
             [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Texture"), message); });
     connect(&m_context, &AppContext::soundFailed, this,
             [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Sound"), message); });
+    connect(&m_context, &AppContext::actionFailed, this, [this](const QString& message) {
+        m_toasts->push(ToastKind::Error, QStringLiteral("Sound action"), message);
+    });
     connect(&m_context, &AppContext::videoFailed, this,
             [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Video"), message); });
     connect(&m_context, &AppContext::mapFailed, this,
@@ -656,11 +669,47 @@ void MainWindow::applyPendingCutscene()
     m_docks.at(static_cast<size_t>(Dock::Cutscenes))->show();
     m_docks.at(static_cast<size_t>(Dock::Cutscenes))->raise();
     m_cutscenes->applySelection(rest);
+    if (!m_pendingCutscenePlay.isEmpty()) {
+        const QString seconds = std::exchange(m_pendingCutscenePlay, QString());
+        bool ok = false;
+        const double value = seconds.trimmed().toDouble(&ok);
+        if (ok && value >= 0.0) {
+            m_cutscenes->seekSeconds(value);
+        } else {
+            log::warning("app", "--play of a cutscene takes seconds, not {}", seconds.toStdString());
+        }
+    }
+}
+
+void MainWindow::applyCutscenePlay(const QString& seconds)
+{
+    m_pendingCutscenePlay = seconds;
+}
+
+void MainWindow::showCutsceneFrame(const CutsceneFrame& frame)
+{
+    if (!frame.shown) {
+        m_viewport->setCutsceneOverlay(0.0f, QColor(), QString());
+        if (std::exchange(m_cutsceneShown, false)) {
+            m_viewport->showCutsceneCameras(m_context.cutsceneBodyCameras());
+        }
+        return;
+    }
+    if (!std::exchange(m_cutsceneShown, true)) {
+        // the frames around the cameras of the body are a help for picking
+        // them, and in a shot that plays they stand in front of the scene
+        m_viewport->showCutsceneCameras({});
+    }
+    if (frame.hasEye) {
+        m_centre->setCurrentWidget(m_viewport);
+        m_viewport->standInCamera(frame.cameraId, frame.position, frame.forward);
+    }
+    m_viewport->setCutsceneOverlay(frame.cover, frame.coverColor, frame.line);
 }
 
 void MainWindow::showCutsceneSelection()
 {
-    m_viewport->showCutsceneCameras(m_context.cutsceneBodyCameras());
+    m_viewport->showCutsceneCameras(m_cutsceneShown ? std::vector<u32>() : m_context.cutsceneBodyCameras());
     const map::CutsceneEvent* event = m_context.cutsceneEvent();
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
     if (event == nullptr || !file) {
@@ -1168,6 +1217,7 @@ void MainWindow::buildDocks()
     connect(m_assetBrowser, &AssetBrowser::openInLabRequested, this, &MainWindow::openInLab);
     connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
     connect(&m_context, &AppContext::cutsceneSelected, this, &MainWindow::showCutsceneSelection);
+    connect(m_cutscenes, &CutscenePanel::frameChanged, this, &MainWindow::showCutsceneFrame);
 }
 
 void MainWindow::buildStatusBar()

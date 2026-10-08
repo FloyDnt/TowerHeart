@@ -26,8 +26,9 @@ struct ActionResolver
 struct ResolvedSound
 {
     bool resolved = false;
-    std::string file; // "Resources/Character Beetle.prp", relative to the game root when one is known
-    std::string name; // the name of the sound record, when the record is at hand
+    std::string file;           // "Resources/Character Beetle.prp", relative to the game root when one is known
+    std::string name;           // the name of the sound record, when the record is at hand
+    std::filesystem::path path; // the same file as it was found, absolute when the pack or the index is
 };
 
 [[nodiscard]] ResolvedSound resolveSound(const std::string& chunk, const ActionResolver& resolver);

@@ -30,6 +30,7 @@ class JobsPanel;
 class MapPanel;
 class TimelinePanel;
 class CutscenePanel;
+struct CutsceneFrame;
 class TextureDocument;
 class SoundDocument;
 class VideoDocument;
@@ -111,6 +112,11 @@ public:
     /// owner's desktop.
     void applyMapSelect(const QString& name);
 
+    /// Sets the clock of the cutscene --document picks to the seconds of the
+    /// --play switch and shows that frame, paused. Held back until the scene
+    /// is picked.
+    void applyCutscenePlay(const QString& seconds);
+
     /// Opens one script of the open map and says how to show it, as the
     /// --script switch spells it: the selector first (a record name of the map
     /// or its number), then "view=source|listing|stored", "find=<text>" for
@@ -190,6 +196,9 @@ private:
     /// stands the viewport in the camera of a camera event and selects the
     /// entity an event names as its actor.
     void showCutsceneSelection();
+    /// Stands the viewport where a frame of a playing cutscene says and lays
+    /// its fade and subtitle; a stopped clock takes the overlay down.
+    void showCutsceneFrame(const CutsceneFrame& frame);
     /// Selects the entity of the open map that name stands for.
     void selectMapEntityNamed(const QString& name);
     /// Writes the status line of the open map with the counts the filter left.
@@ -246,6 +255,10 @@ private:
     QString m_pendingXml;
     /// Body and event of --document "cutscene:...", waiting for a map to open.
     QString m_pendingCutscene;
+    /// Seconds of --play for that cutscene, waiting for it to be picked.
+    QString m_pendingCutscenePlay;
+    /// A cutscene frame is on the viewport: the frames of its cameras are down.
+    bool m_cutsceneShown = false;
     /// Head of the status line of the open map, up to the entity counts.
     QString m_mapStatusHead;
     QByteArray m_defaultState;
