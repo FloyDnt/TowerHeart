@@ -23,6 +23,7 @@
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
 #include <th/interface/layout.hpp>
+#include <th/lab/edit.hpp>
 #include <th/lab/report.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
@@ -42,6 +43,7 @@
 #include <th/video/video.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cxxopts.hpp>
@@ -137,7 +139,7 @@ constexpr const char* kValueOptions[] = {
     "model-format", "animations", "audio-format", "video-format", "map-terrain-texture",
     "preset",       "class",      "field",        "path",         "walk",
     "min-share",    "width",      "f32",          "i32",          "bytes",
-    "limit"};
+    "limit",        "value",      "value-file",   "entity"};
 
 /// `export --text` is a flag while `lab find --text <string>` carries the
 /// string, so the option is declared to match the command that is running.
@@ -316,6 +318,9 @@ Args parseArgs(int argc, char** argv)
         "fields", "lab find: look only inside the leaf fields of the list tree")(
         "ignore-case", "lab find: match the string without regard to case")(
         "markdown", "lab schema: print the field table the format notes carry, path/name/type/confidence only")(
+        "value", "lab set: the new value of the field", cxxopts::value<std::string>())(
+        "value-file", "lab set: a file whose bytes are the new value", cxxopts::value<std::string>())(
+        "entity", "lab set: id or script name of the map entity to edit", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     if (isLabCommand(argc, argv)) {
@@ -480,6 +485,17 @@ int runHelp(const Args&)
     line("  thcli lab rewrite <file> --out <copy>        a pack, map, .env or .spf written back from what the");
     line("                                                parser holds, byte for byte; a console pack comes out");
     line("                                                as the plain pack inside it");
+    line("  thcli lab set <root> <file>|<chunk>          one field of one record changed in a copy of the file:");
+    line("            --field <path> --value <text>        the record found as lab tree finds it (main list and");
+    line("            --out <copy>                         namespaces; <file> may be a copy given by its full path),");
+    line("  thcli lab set <root> <map.omp>               the field by its schema path or name, the value read by");
+    line("            --entity <id|name> --field <path>    its schema type (int32, float, a vec3 as three numbers,");
+    line("            --value <text> --out <copy>          a string, bytes as hex); every list above the field is");
+    line("  thcli lab set <file> --walk <path>           laid out again, string lengths and the size 28/11 of a");
+    line("            --value <text> | --value-file <f>    text block are recomputed; --walk names a field of the");
+    line("            --out <copy>                         top list (28/12, its value from a file); --out inside");
+    line("                                                the game is refused; a value starting with - goes as");
+    line("                                                --value=-1");
     return 0;
 }
 
@@ -4671,6 +4687,239 @@ int labRewrite(const Args& args)
     return 1;
 }
 
+/// The full form of a path for comparing it with another: absolute, links
+/// resolved where the path exists, forward slashes, lower case, since the
+/// file system of the game ignores case.
+std::string comparablePath(const std::filesystem::path& path)
+{
+    std::error_code error;
+    std::filesystem::path full = std::filesystem::weakly_canonical(path, error);
+    if (error) {
+        full = std::filesystem::absolute(path, error);
+    }
+    std::string text = str::toLower(file::toUtf8(full.lexically_normal()));
+    std::replace(text.begin(), text.end(), '\\', '/');
+    while (text.size() > 1 && text.back() == '/') {
+        text.pop_back();
+    }
+    return text;
+}
+
+bool liesUnder(const std::filesystem::path& path, const std::filesystem::path& folder)
+{
+    const std::string inner = comparablePath(path);
+    const std::string outer = comparablePath(folder);
+    return inner == outer || inner.rfind(outer + "/", 0) == 0;
+}
+
+/// A value as the report prints it: one line, a long text cut at a character
+/// boundary with its length beside it.
+std::string valueLine(const std::string& value)
+{
+    constexpr size_t kShown = 96;
+    std::string out;
+    size_t cut = value.size();
+    if (value.size() > kShown) {
+        cut = kShown;
+        while (cut > 0 && (static_cast<u8>(value[cut]) & 0xC0) == 0x80) {
+            --cut;
+        }
+    }
+    for (size_t i = 0; i < cut; ++i) {
+        const char c = value[i];
+        out.push_back(c == '\r' || c == '\n' || c == '\t' ? ' ' : c);
+    }
+    if (cut < value.size()) {
+        out += str::format(" ... ({} bytes of text)", value.size());
+    }
+    return out;
+}
+
+/// lab set: one field of one record changed in a copy of the file, found
+/// through the catalog, through the entities of a map, or by a field path
+/// from the top list of the file.
+int labSet(const Args& args)
+{
+    const bool byWalk = args.has("walk");
+    const bool byEntity = args.has("entity");
+    if (args.positional.size() < (byWalk ? 2u : 3u) || !args.has("out") ||
+        (!args.has("value") && !args.has("value-file")) || (!byWalk && !args.has("field"))) {
+        return fail("usage: thcli lab set <root> <file>|<chunk> --field <path> --value <text> --out <copy>, "
+                    "thcli lab set <root> <map.omp> --entity <id|name> --field <path> --value <text> --out <copy>, "
+                    "or thcli lab set <file> --walk <path> --value <text> | --value-file <file> --out <copy>");
+    }
+    if (args.has("value") && args.has("value-file")) {
+        return fail("--value and --value-file both name the value; give one of them");
+    }
+    lab::EditValue value;
+    if (args.has("value-file")) {
+        Result<Bytes> bytes = file::readAll(file::fromUtf8(args.get("value-file")));
+        if (!bytes) {
+            return fail(bytes.error().message);
+        }
+        value.text.assign(bytes->begin(), bytes->end());
+        value.fromFile = true;
+    } else {
+        value.text = args.get("value");
+    }
+
+    std::filesystem::path path;
+    std::filesystem::path gameRoot;
+    Span record;
+    lab::Scope scope = lab::Scope::Pack;
+    std::string recordText;
+    Bytes data;
+    if (byWalk) {
+        path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
+        gameRoot = installationOf(path);
+    } else {
+        gameRoot = file::fromUtf8(args.positional[1]);
+        const ContentRoot root{gameRoot};
+        if (!root.valid()) {
+            return fail("not a game installation (Resources/ and Maps/ expected): " + args.positional[1]);
+        }
+        if (byEntity) {
+            const std::filesystem::path relative = file::fromUtf8(args.positional[2]);
+            path = relative.is_absolute() ? relative : gameRoot / relative;
+            Result<Bytes> bytes = file::readAll(path);
+            if (!bytes) {
+                return fail(bytes.error().message);
+            }
+            Result<map::Map> parsed = map::parseMap(*bytes, path);
+            if (!parsed) {
+                return fail(parsed.error().message);
+            }
+            const std::string wanted = args.get("entity");
+            u32 wantedId = 0;
+            const char* end = wanted.data() + wanted.size();
+            const bool byId = !wanted.empty() && std::from_chars(wanted.data(), end, wantedId).ptr == end;
+            std::vector<std::pair<const map::Entity*, const map::EntityGroup*>> matches;
+            for (const map::EntityGroup& group : parsed->groups) {
+                for (const map::Entity& entity : group.entities) {
+                    if (byId ? entity.id == wantedId : str::iequals(entity.scriptName, wanted)) {
+                        matches.emplace_back(&entity, &group);
+                    }
+                }
+            }
+            if (matches.empty()) {
+                return fail("no entity of the map carries the id or the script name " + wanted);
+            }
+            if (matches.size() > 1) {
+                std::string ids;
+                for (const auto& match : matches) {
+                    ids += " " + std::to_string(match.first->id);
+                }
+                return fail(str::format("{} entities carry the script name {}; name one by its id:{}", matches.size(),
+                                        wanted, ids));
+            }
+            const map::Entity& entity = *matches.front().first;
+            record = entity.span;
+            scope = lab::Scope::Map;
+            recordText = str::format("entity {} {} of group {}, template {}", entity.id,
+                                     entity.scriptName.empty() ? std::string("(no script name)") : entity.scriptName,
+                                     matches.front().second->name, entity.templateId);
+            data = std::move(*bytes);
+        } else {
+            // the record is found the way `lab tree` finds one: the file under
+            // the root, or a copy anywhere, then the chunk in the main list and
+            // in the namespaces of the pack
+            const std::string key = args.positional[2];
+            if (key.find('|') == std::string::npos) {
+                return fail("a record is addressed as <file>|<chunk>, the file relative to the game root or a copy "
+                            "given by its full path");
+            }
+            Result<lab::Target> target = lab::openKey(gameRoot, key);
+            if (!target) {
+                return fail(target.error().message);
+            }
+            if (!target->record) {
+                return fail("the bytes of " + target->label() + " are not a record");
+            }
+            path = target->address.file;
+            record = target->span;
+            recordText = str::format("{}  {}", target->address.chunk, target->address.name);
+            // a console pack is opened as the pack inside it; the edit refuses
+            // the file itself, which has no compressor to go back through
+            Result<Bytes> head = file::readHead(path, 64);
+            if (head && container::isPackedPack(*head)) {
+                return fail("a console pack cannot be written back: there is no compressor for its packed form");
+            }
+            data = std::move(target->data);
+        }
+    }
+
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (!gameRoot.empty() && liesUnder(out, gameRoot)) {
+        return fail("--out lies inside the game folder " + file::toUtf8(gameRoot) +
+                    "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    }
+    if (comparablePath(out) == comparablePath(path)) {
+        return fail("--out names the file being edited; the edit writes a copy");
+    }
+    if (data.empty()) {
+        Result<Bytes> bytes = file::readAll(path);
+        if (!bytes) {
+            return fail(bytes.error().message);
+        }
+        data = std::move(*bytes);
+    }
+    Result<lab::EditableFile> editable = lab::openEditable(std::move(data), file::extension(path));
+    if (!editable) {
+        return fail(editable.error().message);
+    }
+    Result<lab::FieldPlace> place = Error("no field");
+    if (byWalk) {
+        place = lab::placeInFile(*editable, args.get("walk"));
+    } else {
+        Result<lab::RecordPlace> found = lab::findRecord(*editable, record, scope);
+        if (!found) {
+            return fail(found.error().message);
+        }
+        place = lab::placeInRecord(*editable, *found, args.get("field"));
+    }
+    if (!place) {
+        return fail(place.error().message);
+    }
+    Result<lab::FieldEdit> edit = lab::setField(*editable, *place, value);
+    if (!edit) {
+        return fail(edit.error().message);
+    }
+    if (Status status = file::writeAll(out, edit->file); !status) {
+        return fail(status.error().message);
+    }
+
+    line("file       : {}", file::toUtf8(path));
+    if (!recordText.empty()) {
+        line("record     : {}  {} ({},{},{},{})", recordText, place->schema->name, static_cast<int>(place->flag[0]),
+             static_cast<int>(place->flag[1]), static_cast<int>(place->flag[2]), static_cast<int>(place->flag[3]));
+    }
+    line("field      : {} {} ({})", place->path, place->field->name, lab::typeName(place->field->type));
+    line("old value  : {}", valueLine(edit->oldValue));
+    line("new value  : {}", valueLine(edit->newValue));
+    line("file size  : {} -> {} bytes", str::groupDigits(edit->oldSize), str::groupDigits(edit->newSize));
+    const size_t relaid = static_cast<size_t>(
+        std::count_if(edit->lists.begin(), edit->lists.end(), [](const container::ListChange& c) { return c.relaid; }));
+    const size_t reformed = static_cast<size_t>(std::count_if(
+        edit->lists.begin(), edit->lists.end(), [](const container::ListChange& c) { return c.formChanged; }));
+    line("lists      : {} from the top to the field, {} with offsets moved, {} with a new form", edit->lists.size(),
+         relaid, reformed);
+    for (const container::ListChange& change : edit->lists) {
+        if (change.formChanged) {
+            line("form       : list at byte {}: type {} -> {}, i32 pairs {} -> {}", change.headerOffset,
+                 static_cast<int>(change.oldType), static_cast<int>(change.newType), change.oldWide, change.newWide);
+        }
+    }
+    for (const std::string& recomputed : edit->recomputed) {
+        line("recomputed : {}", recomputed);
+    }
+    for (const std::string& warning : edit->warnings) {
+        line("warning    : {}", warning);
+    }
+    line("written    : {}", file::toUtf8(out));
+    line("read back  : the copy opens again and the field reads the new value");
+    return 0;
+}
+
 int runLab(const Args& args)
 {
     const std::string sub = args.positional.empty() ? std::string() : args.positional[0];
@@ -4679,6 +4928,9 @@ int runLab(const Args& args)
     }
     if (sub == "rewrite") {
         return labRewrite(args);
+    }
+    if (sub == "set") {
+        return labSet(args);
     }
     if (sub == "hex") {
         return labHex(args);
@@ -4699,7 +4951,7 @@ int runLab(const Args& args)
         return labSchema(args);
     }
     return fail(
-        "usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite ...  (thcli help lists the arguments)");
+        "usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set ...  (thcli help lists the arguments)");
 }
 
 } // namespace th::cli

@@ -312,7 +312,18 @@ thcli lab diff $game $key "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\5"   
 thcli lab find $pack --text beet_hop01 --limit 3   # offsets of a value
 thcli lab schema --class model                 # the known fields of a class; needs no game
 thcli lab rewrite $pack --out copy.prp         # the file written back from the parsed lists, byte for byte
+thcli lab set $game $key --field 21 --value Bug --out copy.prp   # one field changed in a copy of the file
+thcli lab set $game Maps/Tower/Tower.omp --entity 33554756 --field position --value "308.5,168.08,255.35" --out copy.omp
+thcli lab set $pack --walk 28/12 --value-file sheet.xml --out copy.prp   # a field of the top list, from a file
 ```
+
+`lab set` finds the field by the path or the name the schema gives it and reads the value by the
+schema type: a number, a vector as numbers separated by commas, a string (written in Windows-1252, or
+UTF-8 in the string tables of item 28), bytes as hex. Every list above the field is laid out again,
+the length in front of a string and the size field 28/11 of a string table follow the new text, and
+the other counts and sizes the game keeps beside a field are left as stored, which the command says
+when it applies. It writes a copy and refuses a path inside the game folder; the copy is carried into
+the game by hand, after a backup of the original.
 
 ```
 Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record (75,0,65,0), 11 fields

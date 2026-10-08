@@ -1,5 +1,6 @@
 #pragma once
 
+#include <th/core/result.hpp>
 #include <th/core/types.hpp>
 
 #include <sstream>
@@ -63,6 +64,14 @@ std::string format(std::string_view pattern, const Args&... args)
 /// read as Windows-1252 whole (0x81, 0x8D, 0x8F, 0x90 and 0x9D have no
 /// character there and become U+FFFD). Applying it twice changes nothing.
 [[nodiscard]] std::string utf8FromFileBytes(std::string_view bytes);
+
+/// The Windows-1252 bytes of UTF-8 text: the way back of utf8FromFileBytes()
+/// for the strings the editor wrote. ASCII and U+00A0..U+00FF stand for
+/// themselves, the 27 characters of 0x80..0x9F take their byte. Text that is
+/// not UTF-8, or a character the code page lacks (U+FFFD among them, which is
+/// what the five empty bytes of the code page were read as), is an error
+/// naming the character and where it stands.
+[[nodiscard]] Result<std::string> windows1252FromUtf8(std::string_view utf8);
 
 /// `text` with every byte that does not belong to a well formed UTF-8
 /// sequence replaced by U+FFFD.

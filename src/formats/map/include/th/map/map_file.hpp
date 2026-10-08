@@ -1,8 +1,11 @@
 #pragma once
 
 #include <th/container/list.hpp>
+#include <th/container/writer.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
+
+#include <span>
 
 namespace th::map {
 
@@ -32,5 +35,12 @@ struct MapFileLayout
 /// entries with their data copied, the tail copied. The layout must have been
 /// read from `file`.
 [[nodiscard]] Result<Bytes> writeMapFile(const MapFileLayout& layout, ByteSpan file);
+
+/// A map with one entry replaced (container::replaceEntry): the chain starts
+/// at the header list or the main list of `file`, that list is laid out again
+/// up from the entry, the other list is written back as writeMapFile() writes
+/// it, the head and the tail are copied.
+[[nodiscard]] Result<container::EntryReplacement>
+replaceEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain, ByteSpan entryBytes);
 
 } // namespace th::map
