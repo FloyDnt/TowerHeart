@@ -77,7 +77,7 @@ std::string storedSource(ByteSpan file, const container::Entry& entry)
             if (i != 0) {
                 out += '\n';
             }
-            out.append(reinterpret_cast<const char*>(raw.data()), raw.size());
+            out += str::utf8FromFileBytes(std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size()));
         }
     } catch (const ReadError&) {
         return out; // a source cut short is still worth what was read
@@ -172,6 +172,7 @@ std::vector<RecordChunk> recordChunks(ByteSpan record)
             if (next->id == kByteCode) {
                 if (const container::Entry* source = level.list.find(kStoredSource); source != nullptr) {
                     chunk.stored = storedSource(record, *source);
+                    chunk.storedSpan = source->data;
                 }
                 // the span of findChunks runs to the next signature; the field
                 // says where the byte code really ends

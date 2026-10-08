@@ -54,7 +54,8 @@ constexpr FieldEntry kMap[] = {
     {"35", "states", FieldType::Records, "The map states: which groups a state switches on.", Confidence::Fact},
     {"36", "scripts36", FieldType::List, "Further script chunks of the map, in the same shape as items 33 and 127.",
      Confidence::Fact},
-    {"46", "levelXml", FieldType::String, "Name of the level xml the editor wrote.", Confidence::Fact},
+    {"46", "levelXml", FieldType::Strings,
+     "An int32 count and that many names of the level xml files the editor wrote, D1_MAIN.xml.", Confidence::Fact},
     {"100", "spawnGroups", FieldType::Records, "The spawn groups of the map.", Confidence::Fact},
     {"102", "cutsceneCameras", FieldType::Records, "The cameras the cutscenes and the rails use.", Confidence::Fact},
     {"103", "cutscenes", FieldType::Records, "Cutscenes and camera rails.", Confidence::Fact},
@@ -423,6 +424,8 @@ constexpr FieldEntry kMapScript[] = {
     {"10", "id", FieldType::Int32, "Id of the script inside its map.", Confidence::Fact, true},
     {"30", "chunk", FieldType::List, "The compiled chunk and what it was called.", Confidence::Fact, true},
     {"30/20", "name", FieldType::String, "Name of the chunk.", Confidence::Fact},
+    {"30/21", "source", FieldType::Strings, "The Lua source, a line count and one length prefixed line each.",
+     Confidence::Fact},
     {"30/22", "size", FieldType::Int32, "Size of the byte code that follows.", Confidence::Fact},
     {"30/23", "bytecode", FieldType::Bytes, "Compiled Lua 5.0 byte code.", Confidence::Fact},
 };

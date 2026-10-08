@@ -41,6 +41,7 @@ struct RecordChunk
     std::string path;
     Span span; // offsets count from the start of the record
     std::string stored;
+    Span storedSpan; // the source field the text was read from; empty when the block keeps none
 };
 
 /// The chunks of one record, in the order they lie in it. `record` is the

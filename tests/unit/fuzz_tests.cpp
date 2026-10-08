@@ -26,6 +26,7 @@
 #include <th/container/packed_pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/file.hpp>
+#include <th/core/strings.hpp>
 #include <th/effect/effect.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/geometry/material_class.hpp>
@@ -56,6 +57,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -414,6 +416,23 @@ void runText(ByteSpan input)
     (void)text::parseSheet(asText(input));
     (void)text::parseStringTable(asText(input));
     (void)quest::parseQuests(input);
+}
+
+/// The text of a string of a game file: whatever the bytes, the result is
+/// UTF-8, a second pass keeps it, and the repair of a broken string is UTF-8.
+void runUtf8(ByteSpan input)
+{
+    const std::string_view bytes = asText(input);
+    const std::string text = str::utf8FromFileBytes(bytes);
+    if (!str::isUtf8(text) || str::utf8FromFileBytes(text) != text) {
+        throw std::logic_error("the text of the bytes is not stable UTF-8");
+    }
+    if (str::isUtf8(bytes) != (text == bytes)) {
+        throw std::logic_error("valid UTF-8 changed, or invalid bytes passed unchanged");
+    }
+    if (!str::isUtf8(str::utf8Sanitized(bytes))) {
+        throw std::logic_error("the repaired text is not UTF-8");
+    }
 }
 
 void runTextPack(ByteSpan input)
@@ -971,6 +990,19 @@ const std::vector<Suite>& suites()
                                                           seedOf("quests", texts::questFile())};
                        },
                        gameFiles({"amBXData/Effects/LifeForcePickup_RED.8ld", "Resources/System_Quests.spf"})});
+        out.push_back(
+            {{"utf8", runUtf8},
+             only({seedOf("labels", textOf("Elf 1: \"Oberon\x92s blade...\" \x93\x94 caf\xE9 \x81\x8D")),
+                   seedOf("utf8", textOf("Oberon\xE2\x80\x99s caf\xC3\xA9 \xF0\x9F\x98\x80 \xF4\x8F\xBF\xBF")),
+                   seedOf("cut and stray", textOf("\xE2\x80 \xC2 \xF0\x9F\x98 \x80\xBF \xC0\xAF \xED\xA0\x80"))}),
+             [](const std::filesystem::path& root) {
+                 std::vector<fuzz::Seed> seeds;
+                 const Bytes packed = readFile(root / "Language" / "Tower_Titles.8ld");
+                 if (Result<Bytes> plain = text::decrypt8ld(packed)) {
+                     seeds.push_back(seedOf("Tower_Titles.8ld text", std::move(*plain)));
+                 }
+                 return seeds;
+             }});
         out.push_back({{"text pack", runTextPack},
                        only({seedOf("text pack", textPack())}),
                        gameFiles({"Resources/TutorialMessages.prp"})});

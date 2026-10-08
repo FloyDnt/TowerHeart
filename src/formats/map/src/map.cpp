@@ -36,7 +36,8 @@ std::string stringField(ByteSpan d, const List& list, u32 id)
 }
 
 /// Field 21 of a script block: `i32 line count`, then that many lines of
-/// `i32 length + bytes` without a trailing NUL. Joined back with newlines.
+/// `i32 length + bytes` without a trailing NUL. Joined back with newlines;
+/// each line is a string of its own, Windows-1252 as the editor wrote it.
 std::string scriptSource(ByteSpan d, const List& list, u32 id)
 {
     const Entry* e = list.find(id);
@@ -59,7 +60,7 @@ std::string scriptSource(ByteSpan d, const List& list, u32 id)
             if (i != 0) {
                 out += '\n';
             }
-            out.append(reinterpret_cast<const char*>(raw.data()), raw.size());
+            out += str::utf8FromFileBytes(std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size()));
         }
     } catch (const ReadError&) {
         return out; // a cut short source is still worth what was read

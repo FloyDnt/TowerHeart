@@ -16,6 +16,7 @@ th_add_library(th_core
         include/th/core/json.hpp
         include/th/core/asset.hpp
     SOURCES
+        src/byte_reader.cpp
         src/log.cpp
         src/file.cpp
         src/mapped_file.cpp

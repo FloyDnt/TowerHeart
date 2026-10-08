@@ -53,4 +53,19 @@ std::string format(std::string_view pattern, const Args&... args)
 /// True when every byte is printable ASCII (space .. '~').
 [[nodiscard]] bool isPrintableAscii(ByteSpan bytes);
 
+/// True when `text` is well formed UTF-8: no stray continuation byte, no cut
+/// sequence, no overlong form, no surrogate, nothing above U+10FFFF.
+[[nodiscard]] bool isUtf8(std::string_view text);
+
+/// The text of a string stored in a game file, as UTF-8. The editor wrote its
+/// names, labels and Lua sources in Windows-1252 and the localisation tables
+/// in UTF-8: bytes that are valid UTF-8 pass unchanged, any other string is
+/// read as Windows-1252 whole (0x81, 0x8D, 0x8F, 0x90 and 0x9D have no
+/// character there and become U+FFFD). Applying it twice changes nothing.
+[[nodiscard]] std::string utf8FromFileBytes(std::string_view bytes);
+
+/// `text` with every byte that does not belong to a well formed UTF-8
+/// sequence replaced by U+FFFD.
+[[nodiscard]] std::string utf8Sanitized(std::string_view text);
+
 } // namespace th::str

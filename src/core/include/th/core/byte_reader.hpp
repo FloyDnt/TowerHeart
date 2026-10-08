@@ -95,31 +95,13 @@ public:
         return out;
     }
 
-    /// Fixed size field: stops at the first NUL.
-    std::string fixedString(u64 length)
-    {
-        ByteSpan raw = bytes(length);
-        size_t n = 0;
-        while (n < raw.size() && raw[n] != 0) {
-            ++n;
-        }
-        return std::string(reinterpret_cast<const char*>(raw.data()), n);
-    }
+    /// Fixed size field: stops at the first NUL. The text comes out as UTF-8
+    /// (str::utf8FromFileBytes), like every string read off a game file.
+    std::string fixedString(u64 length);
 
-    /// `int32 length` followed by that many bytes (the common string layout of the game files).
-    std::string lengthString()
-    {
-        const i32 length = i32v();
-        if (length < 0) {
-            throw ReadError("negative string length");
-        }
-        ByteSpan raw = bytes(static_cast<u64>(length));
-        size_t n = raw.size();
-        while (n > 0 && raw[n - 1] == 0) {
-            --n;
-        }
-        return std::string(reinterpret_cast<const char*>(raw.data()), n);
-    }
+    /// `int32 length` followed by that many bytes (the common string layout of the game files),
+    /// as UTF-8 (str::utf8FromFileBytes).
+    std::string lengthString();
 
     /// Peek helpers used by format detection.
     [[nodiscard]] u8 peekU8(u64 offset = 0) const

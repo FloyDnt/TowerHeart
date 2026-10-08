@@ -25,7 +25,7 @@ struct Counter
 class Sweep
 {
 public:
-    Sweep()
+    explicit Sweep(FieldVisit fieldVisit = {}) : m_fieldVisit(std::move(fieldVisit))
     {
         for (const ClassSchema& schema : allClasses()) {
             Counter counter;
@@ -49,7 +49,11 @@ public:
         Counter& counter = m_counters.at(schema.name);
         ++counter.records;
         for (size_t i = 0; i < schema.fields.size(); ++i) {
-            if (walk::hasPath(file, list, schema.fields[i].path)) {
+            if (m_fieldVisit) {
+                walk::forEachEntry(file, list, schema.fields[i].path, [&](const container::Entry& entry) {
+                    m_fieldVisit(schema, schema.fields[i], entry);
+                });
+            } else if (walk::hasPath(file, list, schema.fields[i].path)) {
                 ++counter.present[i];
             }
         }
@@ -105,6 +109,7 @@ public:
     }
 
 private:
+    FieldVisit m_fieldVisit;
     std::unordered_map<std::string_view, Counter> m_counters;
     std::unordered_map<std::string_view, std::vector<const ClassSchema*>> m_children;
 };
@@ -177,6 +182,12 @@ Result<std::vector<ClassPresence>> schemaPresenceInFile(const std::filesystem::p
     Sweep sweep;
     sweep.visit(*schema, bytes, *list, 0);
     return sweep.build();
+}
+
+void visitFields(ByteSpan file, const ClassSchema& root, const container::List& list, const FieldVisit& visit)
+{
+    Sweep sweep(visit);
+    sweep.visit(root, file, list, 0);
 }
 
 } // namespace th::lab
