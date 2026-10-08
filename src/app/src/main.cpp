@@ -89,7 +89,8 @@ int main(int argc, char** argv)
     // second bar, one event of it by label or as "#N"; --play "<seconds>"
     // beside it sets the clock of that scene and shows the frame, paused),
     // --sound "play,loop=off,volume=40,seek=1.5" moves the
-    // transport of the sound document and --video "play,seek=20,volume=40,
+    // transport of the sound document ("variant" or "all" presses that button
+    // of a sound action --open names, once its events are listed) and --video "play,seek=20,volume=40,
     // step=2" that of the video document, --layout-preset
     // "default|models|map|text" applies a Window > Layout preset over the
     // restored user layout, case-insensitively, before the switches above

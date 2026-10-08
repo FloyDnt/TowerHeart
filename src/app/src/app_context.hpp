@@ -8,6 +8,7 @@
 #include <th/audio/audio.hpp>
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
+#include <th/export/action_playback.hpp>
 #include <th/export/cutscene_view.hpp>
 #include <th/export/export_job.hpp>
 #include <th/image/image.hpp>
@@ -36,6 +37,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace th::app {
 
@@ -320,6 +322,27 @@ public:
     [[nodiscard]] const std::shared_ptr<const OpenSound>& sound() const { return m_sound; }
     [[nodiscard]] const std::optional<AssetRef>& soundRef() const { return m_soundRef; }
 
+    /// A sound action and the rows the player lists for it. A sound lies in
+    /// the pack of the action for about half of the events of the game and in
+    /// another pack for the rest, so each is looked up in the pack first and
+    /// then in the chunk index of the installation.
+    struct OpenAction
+    {
+        effect::Action action;
+        std::vector<exporter::ActionEventRow> rows;
+        /// The catalog key of the sound of each row; empty where the sound is
+        /// not in the installation.
+        std::vector<std::optional<AssetRef>> sounds;
+    };
+
+    /// Reads the action record on the worker pool (a row in Jobs) and
+    /// publishes it with actionOpened(); the sound document lists it.
+    void openAction(const AssetRef& ref);
+    void closeAction();
+
+    [[nodiscard]] const std::shared_ptr<const OpenAction>& action() const { return m_action; }
+    [[nodiscard]] const std::optional<AssetRef>& actionRef() const { return m_actionRef; }
+
     /// The decoder of the open video and what the file says about itself.
     /// Unlike a clip this is not read again and again: the player takes the
     /// decoder onto its own thread and is the only thing that touches it.
@@ -474,6 +497,10 @@ signals:
     void soundClosed();
     void soundFailed(const QString& message);
 
+    void actionOpened(const QString& name);
+    void actionClosed();
+    void actionFailed(const QString& message);
+
     void videoOpened(const QString& name);
     void videoClosed();
     void videoFailed(const QString& message);
@@ -576,6 +603,13 @@ private:
         AssetRef ref;
     };
 
+    /// Result slot of the action job, read on the UI thread the same way.
+    struct ActionSlot
+    {
+        std::shared_ptr<OpenAction> action;
+        AssetRef ref;
+    };
+
     /// Result slot of the video job, read on the UI thread the same way.
     struct VideoSlot
     {
@@ -626,6 +660,7 @@ private:
     void adoptModel(quint64 id);
     void adoptTexture(quint64 id);
     void adoptSound(quint64 id);
+    void adoptAction(quint64 id);
     void adoptVideo(quint64 id);
     void adoptMap(quint64 id);
     void adoptText(quint64 id);
@@ -721,6 +756,10 @@ private:
     std::optional<AssetRef> m_soundRef;
     std::shared_ptr<SoundSlot> m_soundSlot;
     u64 m_soundJob = 0;
+    std::shared_ptr<const OpenAction> m_action;
+    std::optional<AssetRef> m_actionRef;
+    std::shared_ptr<ActionSlot> m_actionSlot;
+    u64 m_actionJob = 0;
     std::shared_ptr<const OpenVideo> m_video;
     std::optional<AssetRef> m_videoRef;
     std::shared_ptr<VideoSlot> m_videoSlot;

@@ -111,6 +111,7 @@ ResolvedSound resolveSound(const std::string& chunk, const ActionResolver& resol
         if (const container::AssetRecord* record = resolver.pack->findRecord(chunk)) {
             out.resolved = true;
             out.file = relativeTo(resolver.pack->path(), resolver.gameRoot);
+            out.path = resolver.pack->path();
             out.name = record->name;
             return out;
         }
@@ -119,6 +120,7 @@ ResolvedSound resolveSound(const std::string& chunk, const ActionResolver& resol
         if (const std::filesystem::path* file = resolver.chunks->file(chunk)) {
             out.resolved = true;
             out.file = relativeTo(*file, resolver.gameRoot);
+            out.path = *file;
         }
     }
     return out;

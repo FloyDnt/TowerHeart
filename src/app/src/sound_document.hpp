@@ -1,16 +1,21 @@
 #pragma once
 
 #include <th/core/types.hpp>
+#include <th/export/action_playback.hpp>
 
 #include <QWidget>
 
 #include <optional>
+#include <vector>
 
 class QCheckBox;
 class QLabel;
 class QSlider;
+class QSplitter;
+class QTimer;
 class QToolButton;
 class QTreeWidget;
+class QTreeWidgetItem;
 
 namespace th::app {
 
@@ -22,6 +27,11 @@ class WaveformView;
 /// waveform across the rest of the width with the loop region and the play
 /// position on it, and the transport under it. Shares the centre of the
 /// window with the other documents, one at a time.
+///
+/// A sound action opens the same document with its events listed above the
+/// waveform: a row opens its sound in the player, "Play variant" plays one
+/// event drawn at random and "Play all" every event in order with the pause
+/// of the record between them (rules of the viewer, see action_playback.hpp).
 class SoundDocument : public QWidget
 {
     Q_OBJECT
@@ -33,8 +43,14 @@ public:
     /// --sound switch spells them: "play", "pause", "stop", "loop=on|off",
     /// "volume=0..100" and "seek=<seconds>". The volume takes effect at once,
     /// the rest lands on the next sound opened, which is the one the switch
-    /// was given for. An unknown entry is reported and left out.
+    /// was given for. "variant" and "all" press the button of that name once
+    /// the next sound action is listed. An unknown entry is reported and left
+    /// out.
     void applyPlayback(const QString& settings);
+
+    /// The two buttons of a listed action.
+    void playVariant();
+    void playAll();
 
 signals:
     /// The player could not open the audio device; the window writes it to
@@ -42,7 +58,33 @@ signals:
     void message(const QString& text);
 
 private:
+    /// Where a play of the listed action is: the pause before a sound, the
+    /// sound asked for and not yet started, or the sound running.
+    enum class Plan
+    {
+        Idle,
+        Pausing,
+        Starting,
+        Playing
+    };
+
     void showSound();
+    /// Lists the open action above the waveform and opens the sound of its
+    /// first row that has one.
+    void showAction();
+    void hideAction();
+    void fillEvents();
+    /// The row whose sound is the open sound, or -1.
+    [[nodiscard]] int rowOfOpenSound() const;
+    /// Marks a row current without the signal that opens its sound.
+    void markRow(int row);
+    /// Opens the sound of a row of the listed action, and plays it when asked.
+    void openRow(int row, bool play);
+    void startPlan(std::vector<exporter::ActionStep> steps, const QString& what);
+    void stopPlan();
+    /// Waits out the pause of the current step, or ends the plan after the last.
+    void nextStep();
+    void showPlanState();
     void clear();
     /// Fills the fact table from the open sound.
     void describe();
@@ -75,6 +117,22 @@ private:
     QSlider* m_volume = nullptr;
     QLabel* m_volumeValue = nullptr;
     QLabel* m_time = nullptr;
+    QSplitter* m_split = nullptr;
+    QWidget* m_actionPanel = nullptr;
+    QLabel* m_actionTitle = nullptr;
+    QLabel* m_actionValues = nullptr;
+    QLabel* m_planState = nullptr;
+    QToolButton* m_playVariant = nullptr;
+    QToolButton* m_playAll = nullptr;
+    QTreeWidget* m_events = nullptr;
+    QTimer* m_pause = nullptr;
+    bool m_actionShown = false;
+    Plan m_plan = Plan::Idle;
+    std::vector<exporter::ActionStep> m_steps;
+    size_t m_step = 0;
+    QString m_planName;
+    /// "variant" or "all" from applyPlayback(), for the next action listed.
+    QString m_wantedPlan;
     /// True while the slider is being moved from the position of the player,
     /// so its own signal does not seek back to where it already is.
     bool m_syncing = false;

@@ -326,6 +326,16 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         m_status->setText(message);
         log::error("sound", "{}", message.toStdString());
     });
+    // a sound action is listed by the sound document, above the player
+    connect(&m_context, &AppContext::actionOpened, this, [this](const QString& name) {
+        m_centre->setCurrentWidget(m_sound);
+        const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
+        m_status->setText(QStringLiteral("Sound action %1 - %2 events").arg(name).arg(open ? open->rows.size() : 0));
+    });
+    connect(&m_context, &AppContext::actionFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("action", "{}", message.toStdString());
+    });
     connect(m_sound, &SoundDocument::message, this,
             [this](const QString& text) { statusBar()->showMessage(text, 8000); });
     connect(&m_context, &AppContext::videoOpened, this, [this](const QString& name) {
@@ -411,6 +421,9 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
             [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Texture"), message); });
     connect(&m_context, &AppContext::soundFailed, this,
             [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Sound"), message); });
+    connect(&m_context, &AppContext::actionFailed, this, [this](const QString& message) {
+        m_toasts->push(ToastKind::Error, QStringLiteral("Sound action"), message);
+    });
     connect(&m_context, &AppContext::videoFailed, this,
             [this](const QString& message) { m_toasts->push(ToastKind::Error, QStringLiteral("Video"), message); });
     connect(&m_context, &AppContext::mapFailed, this,
