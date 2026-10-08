@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <iterator>
 
 namespace th::str {
 
@@ -206,6 +208,36 @@ std::string utf8FromFileBytes(std::string_view bytes)
         } else {
             appendCodePoint(out, byte);
         }
+    }
+    return out;
+}
+
+Result<std::string> windows1252FromUtf8(std::string_view utf8)
+{
+    std::string out;
+    out.reserve(utf8.size());
+    for (size_t at = 0; at < utf8.size();) {
+        const size_t length = utf8SequenceAt(utf8, at);
+        if (length == 0) {
+            return Error(format("the text is not UTF-8: byte {} starts no character", at));
+        }
+        const auto lead = static_cast<u8>(utf8[at]);
+        u32 code = length == 1 ? lead : lead & (0x7Fu >> length);
+        for (size_t i = 1; i < length; ++i) {
+            code = (code << 6) | (static_cast<u8>(utf8[at + i]) & 0x3Fu);
+        }
+        if (code < 0x80 || (code >= 0xA0 && code <= 0xFF)) {
+            out.push_back(static_cast<char>(code));
+        } else {
+            const u32* const found = std::find(std::begin(kCp1252High), std::end(kCp1252High), code);
+            if (code == kReplacement || found == std::end(kCp1252High)) {
+                char name[16];
+                std::snprintf(name, sizeof(name), "U+%04X", code);
+                return Error(format("the character {} at byte {} has no Windows-1252 byte", name, at));
+            }
+            out.push_back(static_cast<char>(0x80 + (found - std::begin(kCp1252High))));
+        }
+        at += length;
     }
     return out;
 }

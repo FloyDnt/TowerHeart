@@ -28,6 +28,29 @@ std::filesystem::path underRoot(const std::filesystem::path& root, const std::fi
     return relative.is_absolute() ? relative : root / relative;
 }
 
+/// A record of the pack by its chunk: the main list first, then every top
+/// level item but the five with a meaning of their own, which are the
+/// namespaces of templates, effects and editor objects the catalog indexes.
+const container::AssetRecord* recordByChunk(const container::Pack& pack, std::string_view chunk)
+{
+    if (const container::AssetRecord* record = pack.findRecord(chunk)) {
+        return record;
+    }
+    for (const container::Entry& item : pack.topList().entries) {
+        if (item.id == container::packItem::kTag || item.id == container::packItem::kPackId ||
+            item.id == container::packItem::kTitle || item.id == container::packItem::kRecords ||
+            item.id == container::packItem::kEditorXml) {
+            continue;
+        }
+        for (const container::AssetRecord& record : pack.recordsOf(item.id)) {
+            if (record.chunk == chunk) {
+                return &record;
+            }
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 std::string Target::label() const
@@ -101,7 +124,7 @@ Result<Target> openKey(const std::filesystem::path& root, std::string_view key)
     if (!pack) {
         return pack.error();
     }
-    const container::AssetRecord* record = pack->findRecord(ref.chunk);
+    const container::AssetRecord* record = recordByChunk(*pack, ref.chunk);
     if (!record) {
         return Error("no record with the chunk " + ref.chunk + " in " + file::toUtf8(path.filename()));
     }

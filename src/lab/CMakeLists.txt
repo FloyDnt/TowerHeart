@@ -9,6 +9,7 @@ th_add_library(th_lab
         include/th/lab/schema.hpp
         include/th/lab/stats.hpp
         include/th/lab/diff.hpp
+        include/th/lab/edit.hpp
         include/th/lab/find.hpp
         include/th/lab/report.hpp
     SOURCES
@@ -19,6 +20,7 @@ th_add_library(th_lab
         src/request.cpp
         src/stats.cpp
         src/diff.cpp
+        src/edit.cpp
         src/find.cpp
         src/report.cpp
         src/walk.hpp
@@ -34,5 +36,5 @@ th_add_library(th_lab
         src/schema/schema_interface.cpp
         src/schema/schema_templates.cpp
         src/schema/schema_packs.cpp
-    PUBLIC_DEPS th::container th::project
+    PUBLIC_DEPS th::container th::project th::map
 )

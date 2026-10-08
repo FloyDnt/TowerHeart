@@ -127,6 +127,93 @@ void runPack(ByteSpan input)
     }
 }
 
+/// The edit primitive on a pack that parses: an entry reached from the top
+/// list, as deep as the bytes allow, replaced by its own bytes gives what the
+/// identity writer writes, and replaced by other bytes gives a pack that
+/// opens again with the same top level items, or a refusal. The entry, the
+/// depth and the new bytes are picked by a generator seeded from the input,
+/// so a run repeats.
+void runSet(ByteSpan input)
+{
+    Result<container::Pack> pack = openPack(input);
+    if (!pack) {
+        return;
+    }
+    u64 state = 0xCBF29CE484222325u;
+    for (const u8 byte : input) {
+        state = (state ^ byte) * 0x100000001B3u;
+    }
+    const auto next = [&state] {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state;
+    };
+    const ByteSpan bytes = pack->bytes();
+    std::vector<container::ChainStep> chain;
+    container::List list = pack->topList();
+    while (!list.empty() && chain.size() < 12) {
+        const size_t index = static_cast<size_t>(next() % list.size());
+        const container::Entry entry = list.entries[index];
+        chain.push_back({std::move(list), index});
+        if (next() % 5 == 0) {
+            break;
+        }
+        // a list stored in the entry, or behind the four class bytes of a record
+        std::optional<container::List> inner;
+        for (const u64 prefix : {u64{0}, u64{4}}) {
+            if (entry.size() > prefix) {
+                inner = container::parseList(bytes, Span{entry.offset() + prefix, entry.data.end});
+            }
+            if (inner && !inner->empty()) {
+                break;
+            }
+            inner.reset();
+        }
+        if (!inner) {
+            break;
+        }
+        list = std::move(*inner);
+    }
+    if (chain.empty()) {
+        return;
+    }
+    const container::Entry& target = chain.back().list.entries[chain.back().entry];
+    const Bytes own(bytes.begin() + static_cast<std::ptrdiff_t>(target.offset()),
+                    bytes.begin() + static_cast<std::ptrdiff_t>(target.data.end));
+    const Result<container::EntryReplacement> same = container::replaceEntryInPack(bytes, chain, own);
+    const Result<Bytes> identity = container::writePack(*pack);
+    if (!same || !identity || same->bytes != *identity) {
+        throw std::logic_error("an entry replaced by its own bytes changed the pack");
+    }
+    static constexpr size_t kSizes[] = {0, 1, 4, 12, 64, 300};
+    Bytes fresh(kSizes[next() % std::size(kSizes)]);
+    for (u8& byte : fresh) {
+        byte = static_cast<u8>(next());
+    }
+    const Result<container::EntryReplacement> replaced = container::replaceEntryInPack(bytes, chain, fresh);
+    if (!replaced) {
+        return;
+    }
+    const Result<container::Pack> again = openPack(replaced->bytes);
+    if (!again) {
+        throw std::logic_error("a pack with an entry replaced does not open again: " + again.error().message);
+    }
+    // compared as sets: entries of no size that share an offset may come back
+    // in another order when they changed sections
+    const auto ids = [](const container::List& top) {
+        std::vector<u32> out;
+        for (const container::Entry& e : top.entries) {
+            out.push_back(e.id);
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    if (ids(pack->topList()) != ids(again->topList())) {
+        throw std::logic_error("a pack with an entry replaced lost the items of its top list");
+    }
+}
+
 /// The input is the size and the window a caller hands the decoder, two u32
 /// words, then the stream.
 void runLzx(ByteSpan input)
@@ -936,6 +1023,10 @@ const std::vector<Suite>& suites()
                        packs,
                        gameFiles({rockGiant, walkPlane}),
                        gameFiles({"Resources/System.psp", "Resources/MinionVoiceData_ITALIAN.pvp"})});
+        out.push_back({{"set", runSet},
+                       packs,
+                       gameFiles({walkPlane, "Resources/Interface Patch.prp"}),
+                       gameFiles({"Resources/System.psp"})});
         out.push_back({{"tree", runTree},
                        [packs] {
                            std::vector<fuzz::Seed> seeds = packs();

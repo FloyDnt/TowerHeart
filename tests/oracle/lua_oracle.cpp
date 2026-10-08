@@ -9,6 +9,8 @@ extern "C" {
 #include "lundump.h"
 }
 
+#include <th/core/strings.hpp>
+
 #include <cstring>
 #include <string>
 
@@ -125,47 +127,8 @@ private:
 
 std::string windows1252Of(std::string_view utf8)
 {
-    // 0x80..0x9F of the code page; zero where the code page has no character
-    static constexpr u32 kHigh[32] = {0x20AC, 0,      0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-                                      0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,      0x017D, 0,
-                                      0,      0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-                                      0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0,      0x017E, 0x0178};
-    std::string out;
-    out.reserve(utf8.size());
-    for (size_t at = 0; at < utf8.size();) {
-        const auto lead = static_cast<u8>(utf8[at]);
-        size_t length = lead < 0x80 ? 1 : lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-        if (length > utf8.size() - at) {
-            length = 1;
-        }
-        u32 code = length == 1 ? lead : lead & (0xFFU >> (length + 1));
-        for (size_t i = 1; i < length; ++i) {
-            code = (code << 6) | (static_cast<u8>(utf8[at + i]) & 0x3FU);
-        }
-        char byte = 0;
-        bool mapped = false;
-        if (length == 1) {
-            byte = utf8[at];
-            mapped = true;
-        } else if (code >= 0xA0 && code <= 0xFF) {
-            byte = static_cast<char>(code);
-            mapped = true;
-        } else {
-            for (u32 i = 0; i < 32 && !mapped; ++i) {
-                if (kHigh[i] != 0 && kHigh[i] == code) {
-                    byte = static_cast<char>(0x80 + i);
-                    mapped = true;
-                }
-            }
-        }
-        if (mapped) {
-            out.push_back(byte);
-        } else {
-            out.append(utf8.substr(at, length));
-        }
-        at += length;
-    }
-    return out;
+    Result<std::string> bytes = str::windows1252FromUtf8(utf8);
+    return bytes ? std::move(*bytes) : std::string(utf8);
 }
 
 Result<Bytes> compileLua50(std::string_view utf8Source, std::string_view chunkName, Numerals numerals)

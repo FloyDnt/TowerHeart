@@ -22,8 +22,8 @@ enum class Numerals
 
 /// The bytes the compiler of the game read for `utf8`: the editor wrote its
 /// scripts in Windows-1252 and the readers hand them out as UTF-8, so every
-/// character of that code page goes back to its byte. A character the code
-/// page lacks keeps its UTF-8 bytes.
+/// character of that code page goes back to its byte (str::windows1252FromUtf8).
+/// A text with a character the code page lacks keeps its UTF-8 bytes whole.
 [[nodiscard]] std::string windows1252Of(std::string_view utf8);
 
 /// Compiles `source` (UTF-8, through windows1252Of()) and dumps the main function in the layout of the game:

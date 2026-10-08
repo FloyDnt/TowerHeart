@@ -53,7 +53,8 @@ struct Target
 
 /// The key "<file>|<chunk>" without a catalog: `file` is taken relative to
 /// `root` (an absolute path is used as it is) and the chunk is looked up in
-/// the main list of the pack. A key without a chunk addresses the whole file.
+/// the main list of the pack, then in its namespaces, the records the catalog
+/// indexes. A key without a chunk addresses the whole file.
 [[nodiscard]] Result<Target> openKey(const std::filesystem::path& root, std::string_view key);
 
 /// A plain file, narrowed to [offset, end) when the bounds are given; the

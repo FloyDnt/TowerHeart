@@ -86,6 +86,39 @@ TEST_CASE("valid UTF-8 passes unchanged and anything else is read as Windows-125
     }
 }
 
+TEST_CASE("text goes back to Windows-1252 byte for byte, and a character the code page lacks is refused",
+          "[core][strings]")
+{
+    // every byte the code page has a character for comes back from its text
+    size_t mapped = 0;
+    for (int byte = 0; byte < 256; ++byte) {
+        const std::string one(1, static_cast<char>(byte));
+        const std::string text = str::utf8FromFileBytes(one);
+        Result<std::string> back = str::windows1252FromUtf8(text);
+        if (byte == 0x81 || byte == 0x8D || byte == 0x8F || byte == 0x90 || byte == 0x9D) {
+            CHECK_FALSE(back); // read as U+FFFD, which no byte stands for
+            continue;
+        }
+        INFO(byte);
+        REQUIRE(back);
+        CHECK(*back == one);
+        ++mapped;
+    }
+    CHECK(mapped == 251);
+    Result<std::string> line = str::windows1252FromUtf8("Oberon\xE2\x80\x99s caf\xC3\xA9 \xE2\x82\xAC 5");
+    REQUIRE(line);
+    CHECK(*line == "Oberon\x92s caf\xE9 \x80 5");
+    CHECK(str::windows1252FromUtf8("")->empty());
+
+    Result<std::string> japanese = str::windows1252FromUtf8("New \xE6\x97\xA5");
+    REQUIRE_FALSE(japanese);
+    CHECK(japanese.error().message.find("U+65E5 at byte 4") != std::string::npos);
+    CHECK_FALSE(str::windows1252FromUtf8("\xEF\xBF\xBD"));     // the replacement character
+    CHECK_FALSE(str::windows1252FromUtf8("\xC2\x81"));         // a C1 control, not the byte 0x81
+    CHECK_FALSE(str::windows1252FromUtf8("\xF0\x9F\x98\x80")); // outside the plane the code page covers
+    CHECK_FALSE(str::windows1252FromUtf8("caf\xE9"));          // not UTF-8 at all
+}
+
 TEST_CASE("the UTF-8 check refuses cut, overlong and out of range sequences", "[core][strings]")
 {
     CHECK(str::isUtf8(""));

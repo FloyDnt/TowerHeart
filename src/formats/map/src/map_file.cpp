@@ -64,11 +64,34 @@ Result<MapFileLayout> readMapFileLayout(ByteSpan d)
     return layout;
 }
 
-Result<Bytes> writeMapFile(const MapFileLayout& layout, ByteSpan file)
+namespace {
+
+Status checkLayout(const MapFileLayout& layout, ByteSpan file)
 {
     if (layout.header.headerOffset != kMapHeadSize || layout.header.bounds.end != layout.main.headerOffset ||
         layout.main.bounds.end != layout.tail || layout.tail > file.size()) {
         return Error("the lists of the map layout do not follow each other from the head to the tail");
+    }
+    return Status::success();
+}
+
+/// The head, the two lists as given, the tail.
+Bytes mapOf(const MapFileLayout& layout, ByteSpan file, ByteSpan header, ByteSpan main)
+{
+    ByteWriter out;
+    out.bytes(file.subspan(0, static_cast<size_t>(kMapHeadSize)));
+    out.bytes(header);
+    out.bytes(main);
+    out.bytes(file.subspan(static_cast<size_t>(layout.tail)));
+    return out.take();
+}
+
+} // namespace
+
+Result<Bytes> writeMapFile(const MapFileLayout& layout, ByteSpan file)
+{
+    if (Status status = checkLayout(layout, file); !status) {
+        return status.error();
     }
     Result<Bytes> header = container::writeList(layout.header, file);
     if (!header) {
@@ -78,12 +101,40 @@ Result<Bytes> writeMapFile(const MapFileLayout& layout, ByteSpan file)
     if (!main) {
         return main.error();
     }
-    ByteWriter out;
-    out.bytes(file.subspan(0, static_cast<size_t>(kMapHeadSize)));
-    out.bytes(*header);
-    out.bytes(*main);
-    out.bytes(file.subspan(static_cast<size_t>(layout.tail)));
-    return out.take();
+    return mapOf(layout, file, *header, *main);
+}
+
+Result<container::EntryReplacement> replaceEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain,
+                                                          ByteSpan entryBytes)
+{
+    Result<MapFileLayout> layout = readMapFileLayout(file);
+    if (!layout) {
+        return layout.error();
+    }
+    if (Status status = checkLayout(*layout, file); !status) {
+        return status.error();
+    }
+    const auto isList = [&chain](const List& list) {
+        return !chain.empty() && chain[0].list.headerOffset == list.headerOffset &&
+               chain[0].list.bounds.end == list.bounds.end;
+    };
+    const bool inHeader = isList(layout->header);
+    if (!inHeader && !isList(layout->main)) {
+        return Error("the chain of an edit in a map starts at its header list or at its main list");
+    }
+    Result<container::EntryReplacement> replaced = container::replaceEntry(file, chain, entryBytes);
+    if (!replaced) {
+        return replaced.error();
+    }
+    // the list the edit does not reach comes back the way the identity writer
+    // writes it
+    Result<Bytes> other = container::writeList(inHeader ? layout->main : layout->header, file);
+    if (!other) {
+        return other.error();
+    }
+    replaced->bytes =
+        inHeader ? mapOf(*layout, file, replaced->bytes, *other) : mapOf(*layout, file, *other, replaced->bytes);
+    return replaced;
 }
 
 } // namespace th::map
