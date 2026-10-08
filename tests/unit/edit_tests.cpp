@@ -18,9 +18,11 @@
 #include <th/container/writer.hpp>
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
 #include <th/core/strings.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/lab/edit.hpp>
+#include <th/lab/edit_session.hpp>
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
@@ -868,6 +870,397 @@ TEST_CASE("every derived field note names a field of its class", "[lab][edit]")
     }
 }
 
+// --- the edit session and the recipe ---
+
+namespace {
+
+lab::EditSession sessionOf(const Bytes& data, const char* relative)
+{
+    Result<lab::EditSession> session = lab::EditSession::open(data, file::fromUtf8(relative));
+    INFO((session ? std::string() : session.error().message));
+    REQUIRE(session);
+    return std::move(*session);
+}
+
+lab::EditRequest request(lab::EditLocator locator, std::string field, std::string value, bool fromFile = false)
+{
+    return lab::EditRequest{std::move(locator), std::move(field), lab::EditValue{std::move(value), fromFile}};
+}
+
+lab::SessionEdit applied(lab::EditSession& session, const lab::EditRequest& request)
+{
+    Result<lab::SessionEdit> edit = session.apply(request);
+    INFO((edit ? std::string() : edit.error().message));
+    REQUIRE(edit);
+    return std::move(*edit);
+}
+
+Bytes bytesOf(const lab::EditSession& session)
+{
+    return Bytes(session.bytes().begin(), session.bytes().end());
+}
+
+std::filesystem::path scratchFolder(const char* name)
+{
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+/// A game folder holding `data` at `relative`, for a recipe to be replayed on.
+std::filesystem::path gameWith(const std::filesystem::path& root, const char* relative, const Bytes& data)
+{
+    const std::filesystem::path path = root / file::fromUtf8(relative);
+    std::filesystem::create_directories(path.parent_path());
+    REQUIRE(file::writeAll(path, data));
+    return root;
+}
+
+} // namespace
+
+TEST_CASE("an edit session applies, undoes and redoes the edits of a pack", "[lab][edit][session]")
+{
+    const Bytes original = editPack();
+    lab::EditSession session = sessionOf(original, "Resources/Edit Pack.prp");
+    CHECK_FALSE(session.dirty());
+    CHECK_FALSE(session.canUndo());
+    CHECK_FALSE(session.canRedo());
+    const Span second = spanOfChunk(original, "[15]0\\1");
+
+    // a longer name of the first template moves the second one behind it
+    const lab::SessionEdit name =
+        applied(session, request(lab::EditLocator::record("[15]0\\0"), "name", "Oak A - Brown, a longer name"));
+    CHECK(name.request.field == "21");
+    CHECK(name.fieldName == "name");
+    CHECK(name.className == "objectTemplate");
+    CHECK(name.subject == "Oak A - Brown");
+    CHECK(name.label() == "name of Oak A - Brown");
+    CHECK(name.result.oldValue == "Oak A - Brown");
+    CHECK(name.result.newSize > original.size());
+    CHECK(name.result.file.empty());
+    const Bytes afterName = bytesOf(session);
+    CHECK(afterName.size() == name.result.newSize);
+    const Span shifted = spanOfChunk(afterName, "[15]0\\1");
+    CHECK(shifted.offset >= second.offset + 15);
+    CHECK(session.dirty());
+
+    // the second edit finds its record by chunk in the bytes the first left,
+    // not at the offset the original had
+    const lab::SessionEdit scale = applied(session, request(lab::EditLocator::record("[15]0\\1"), "maxScale", "2.5"));
+    CHECK(scale.request.field == "37");
+    CHECK(scale.result.oldValue == "1.20000005");
+    CHECK(scale.label() == "maxScale of Oak B - Brown");
+    const Bytes afterScale = bytesOf(session);
+    {
+        Result<container::AssetRecord> moved = session.record("[15]0\\1");
+        REQUIRE(moved);
+        CHECK(moved->span.offset == shifted.offset);
+        CHECK(container::readF32(afterScale, *moved->record.list.find(37)) == 2.5f);
+    }
+    REQUIRE(session.edits().size() == 2);
+
+    Result<lab::SessionEdit> undone = session.undo();
+    REQUIRE(undone);
+    CHECK(undone->label() == "maxScale of Oak B - Brown");
+    CHECK(bytesOf(session) == afterName);
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == original);
+    CHECK_FALSE(session.canUndo());
+    CHECK(session.undone().size() == 2);
+    CHECK_FALSE(session.dirty()); // back at the original, which nobody has to save
+
+    Result<lab::SessionEdit> redone = session.redo();
+    REQUIRE(redone);
+    CHECK(redone->label() == "name of Oak A - Brown");
+    CHECK(bytesOf(session) == afterName);
+    REQUIRE(session.redo());
+    CHECK(bytesOf(session) == afterScale);
+    CHECK_FALSE(session.canRedo());
+    CHECK_FALSE(session.redo());
+
+    // a request that fails changes nothing, the undone edits included
+    REQUIRE(session.undo());
+    const Bytes before = bytesOf(session);
+    CHECK_FALSE(session.apply(request(lab::EditLocator::record("[15]0\\1"), "maxScale", "one")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::record("[15]0\\9"), "maxScale", "1")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(12), "position", "1,2,3")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::record("[15]0\\1"), "noSuchField", "1")));
+    CHECK(bytesOf(session) == before);
+    CHECK(session.edits().size() == 1);
+    CHECK(session.undone().size() == 1);
+    CHECK(session.canRedo());
+
+    // a new edit drops the undone one
+    applied(session, request(lab::EditLocator::record("[15]0\\1"), "37", "1.25"));
+    CHECK_FALSE(session.canRedo());
+    CHECK(session.edits().size() == 2);
+}
+
+TEST_CASE("an edit session finds an entity by its id behind a size-changing edit", "[lab][edit][session]")
+{
+    const Bytes original = editMap();
+    lab::EditSession session = sessionOf(original, "Maps/Test/Edit.omp");
+    const lab::SessionEdit renamed = applied(
+        session, request(lab::EditLocator::ofEntity(12), "scriptName", "PQ_BLOCKER_01 with a longer script name"));
+    CHECK(renamed.subject == "PQ_BLOCKER_01");
+    CHECK(renamed.result.newSize > original.size());
+    const lab::SessionEdit moved = applied(session, request(lab::EditLocator::ofEntity(13), "position", "6, 1, 7"));
+    CHECK(moved.request.field == "20");
+    CHECK(moved.subject == "entity 13");
+    CHECK(moved.label() == "position of entity 13");
+    CHECK(moved.result.oldValue == "5,1,5");
+    const lab::SessionEdit blocker = applied(session, request(lab::EditLocator::ofEntity(12), "20", "34,2,40"));
+    CHECK(blocker.label() == "position of PQ_BLOCKER_01 with a longer script name");
+    REQUIRE(blocker.result.warnings.size() == 1);
+
+    Result<map::Map> parsed = map::parseMap(session.bytes());
+    REQUIRE(parsed);
+    REQUIRE(parsed->groups.size() == 2);
+    CHECK(parsed->groups[0].entities[1].position.x == 34.0f);
+    CHECK(parsed->groups[0].entities[1].scriptName == "PQ_BLOCKER_01 with a longer script name");
+    CHECK(parsed->groups[1].entities[0].position.x == 6.0f);
+    Result<Span> span = session.entity(13);
+    REQUIRE(span);
+    CHECK(span->offset == parsed->groups[1].entities[0].span.offset);
+    CHECK(span->end == parsed->groups[1].entities[0].span.end);
+    CHECK_FALSE(session.entity(99));
+    CHECK_FALSE(session.record("[15]0\\0")); // a map holds no records by chunk
+
+    // the main list of the synthetic map is not laid out by the game's rule,
+    // so an edit set back would not give the file back; the undo replays from
+    // the original and does
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == original);
+    REQUIRE(session.redo());
+    REQUIRE(session.redo());
+    REQUIRE(session.redo());
+    Result<map::Map> again = map::parseMap(session.bytes());
+    REQUIRE(again);
+    CHECK(again->groups[1].entities[0].position.x == 6.0f);
+}
+
+TEST_CASE("the dirty mark of a session follows the state last saved", "[lab][edit][session]")
+{
+    lab::EditSession session = sessionOf(editPack(), "Resources/Edit Pack.prp");
+    const lab::EditRequest first = request(lab::EditLocator::record("[15]0\\0"), "36", "0.5");
+    const lab::EditRequest second = request(lab::EditLocator::record("[15]0\\0"), "37", "1.5");
+    applied(session, first);
+    applied(session, second);
+    CHECK(session.dirty());
+    session.markSaved();
+    CHECK_FALSE(session.dirty());
+    REQUIRE(session.undo());
+    CHECK(session.dirty());
+    REQUIRE(session.redo());
+    CHECK_FALSE(session.dirty());
+    // the saved state among the undone edits is gone once another edit comes
+    REQUIRE(session.undo());
+    applied(session, request(lab::EditLocator::record("[15]0\\0"), "37", "1.75"));
+    CHECK(session.dirty());
+    REQUIRE(session.undo());
+    CHECK(session.dirty());
+    // the original again, but the mod folder holds the two edits: still dirty
+    REQUIRE(session.undo());
+    CHECK(session.dirty());
+    session.markSaved();
+    CHECK_FALSE(session.dirty());
+}
+
+TEST_CASE("a recipe replays the edits of a session on the original", "[lab][edit][session]")
+{
+    const std::filesystem::path scratch = scratchFolder("th_edit_session_recipe");
+    const Bytes pack = editPack();
+    const Bytes map = editMap();
+    const std::filesystem::path game = gameWith(scratch / "game", "Resources/Edit Pack.prp", pack);
+    gameWith(game, "Maps/Test/Edit.omp", map);
+    const std::filesystem::path mod = scratch / "mod";
+
+    // a pack: a record by chunk, a text block from a file by its path
+    lab::EditSession packSession = sessionOf(pack, "Resources/Edit Pack.prp");
+    std::string longer = kSheetText;
+    longer.replace(longer.find(">Second line<"), 13, ">Second line, caf\xC3\xA9, \r\n\t \"quoted\" \\ <");
+    applied(packSession, request(lab::EditLocator::record("[15]0\\0"), "name", "Oak A, renamed"));
+    applied(packSession, request(lab::EditLocator::walk("28/12"), "", longer, true));
+    applied(packSession, request(lab::EditLocator::record("[15]0\\1"), "minScale", "-0"));
+    Result<lab::SavedMod> saved = lab::saveAsMod(packSession, mod, game);
+    INFO((saved ? std::string() : saved.error().message));
+    REQUIRE(saved);
+    CHECK(saved->file == mod / "Resources" / "Edit Pack.prp");
+    CHECK(saved->recipe == mod / "Resources" / "Edit Pack.prp.recipe.json");
+    Result<Bytes> written = file::readAll(saved->file);
+    REQUIRE(written);
+    CHECK(*written == bytesOf(packSession));
+
+    Result<Bytes> recipeText = file::readAll(saved->recipe);
+    REQUIRE(recipeText);
+    Result<json::Value> recipe =
+        json::parse(std::string_view(reinterpret_cast<const char*>(recipeText->data()), recipeText->size()));
+    REQUIRE(recipe);
+    CHECK(recipe->get("file").asString() == "Resources/Edit Pack.prp");
+    CHECK(recipe->get("size").asInt() == static_cast<long long>(pack.size()));
+    CHECK(recipe->get("head").asString().size() == 32);
+    REQUIRE(recipe->get("edits").size() == 3);
+    const json::Value& text = recipe->get("edits").asArray()[1];
+    CHECK(text.get("walk").asString() == "28/12");
+    CHECK(text.get("file").asString() == "text");
+    CHECK_FALSE(text.has("field"));
+    CHECK(text.get("value").asString() == longer);
+    CHECK(recipe->get("edits").asArray()[0].get("field").asString() == "21");
+
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, game);
+    INFO((replayed ? std::string() : replayed.error().message));
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == bytesOf(packSession));
+    CHECK(replayed->edits().size() == 3);
+    CHECK(replayed->dirty());
+
+    // a map: entities by id, and bytes from a file that are not UTF-8 by hex
+    lab::EditSession mapSession = sessionOf(map, "Maps/Test/Edit.omp");
+    applied(mapSession, request(lab::EditLocator::ofEntity(12), "position", "34,2,40"));
+    std::string cells(8 * 8 * 4, '\x01');
+    cells[3] = '\xFF';
+    applied(mapSession, request(lab::EditLocator::walk("20/33"), "", cells, true));
+    Result<lab::SavedMod> savedMap = lab::saveAsMod(mapSession, mod, game);
+    REQUIRE(savedMap);
+    Result<lab::EditSession> mapAgain = lab::applyRecipeFile(savedMap->recipe, game);
+    INFO((mapAgain ? std::string() : mapAgain.error().message));
+    REQUIRE(mapAgain);
+    CHECK(bytesOf(*mapAgain) == bytesOf(mapSession));
+    Result<json::Value> mapRecipe = lab::recipeOf(mapSession);
+    REQUIRE(mapRecipe);
+    const json::Value& hex = mapRecipe->get("edits").asArray()[1];
+    CHECK(hex.get("file").asString() == "hex");
+    CHECK(hex.get("value").asString().substr(0, 8) == "010101ff");
+    CHECK(mapRecipe->get("edits").asArray()[0].get("entity").asInt() == 12);
+}
+
+TEST_CASE("a mod folder is never the game, and a recipe meets only its own file", "[lab][edit][session]")
+{
+    const std::filesystem::path scratch = scratchFolder("th_edit_session_refusals");
+    const Bytes pack = editPack();
+    const std::filesystem::path game = gameWith(scratch / "game", "Resources/Edit Pack.prp", pack);
+    lab::EditSession session = sessionOf(pack, "Resources/Edit Pack.prp");
+    applied(session, request(lab::EditLocator::record("[15]0\\0"), "36", "0.5"));
+
+    CHECK_FALSE(lab::saveAsMod(session, game, game));
+    CHECK_FALSE(lab::saveAsMod(session, game / "Mods", game));
+    CHECK_FALSE(lab::saveAsMod(session, game / "resources", game)); // the game ignores case
+    CHECK_FALSE(lab::saveAsMod(session, scratch / "mod", {}));
+    CHECK_FALSE(std::filesystem::exists(game / "Mods"));
+    Result<Bytes> untouched = file::readAll(game / "Resources" / "Edit Pack.prp");
+    REQUIRE(untouched);
+    CHECK(*untouched == pack);
+
+    Result<json::Value> recipe = lab::recipeOf(session);
+    REQUIRE(recipe);
+    CHECK(lab::applyRecipe(*recipe, game));
+
+    // the file of another installation: one byte more, or other bytes at the ends
+    {
+        Bytes longer = pack;
+        longer.push_back(0);
+        const std::filesystem::path other = gameWith(scratch / "longer", "Resources/Edit Pack.prp", longer);
+        Result<lab::EditSession> refused = lab::applyRecipe(*recipe, other);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().message.find("bytes") != std::string::npos);
+    }
+    {
+        Bytes changed = pack;
+        changed[13] ^= 1;
+        const std::filesystem::path other = gameWith(scratch / "changed", "Resources/Edit Pack.prp", changed);
+        CHECK_FALSE(lab::applyRecipe(*recipe, other));
+    }
+    // a path out of the game, a version this build does not read, an edit
+    // that names no place or does not apply
+    for (const auto& [key, value] : std::vector<std::pair<std::string, json::Value>>{
+             {"file", json::Value("../Edit Pack.prp")},
+             {"file", json::Value("D:/Edit Pack.prp")},
+             {"version", json::Value(2)},
+         }) {
+        json::Value bad = *recipe;
+        bad.set(key, value);
+        CHECK_FALSE(lab::applyRecipe(bad, game));
+    }
+    {
+        json::Value bad = *recipe;
+        json::Value edit = json::Value::object();
+        edit.set("record", "[15]0\\0");
+        edit.set("entity", 12);
+        edit.set("field", "36");
+        edit.set("value", "1");
+        bad.set("edits", json::Value(json::Value::Array{edit}));
+        CHECK_FALSE(lab::applyRecipe(bad, game));
+        json::Value missing = json::Value::object();
+        missing.set("record", "[15]0\\7");
+        missing.set("field", "36");
+        missing.set("value", "1");
+        bad.set("edits", json::Value(json::Value::Array{missing}));
+        Result<lab::EditSession> refused = lab::applyRecipe(bad, game);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().message.find("edit 1") != std::string::npos);
+    }
+}
+
+TEST_CASE("an edit locator reads back the text it writes", "[lab][edit][session]")
+{
+    for (const lab::EditLocator& locator : {lab::EditLocator::record("[2196]0\\0"),
+                                            lab::EditLocator::ofEntity(33554756), lab::EditLocator::walk("28/12")}) {
+        Result<lab::EditLocator> back = lab::EditLocator::parse(locator.text());
+        REQUIRE(back);
+        CHECK(*back == locator);
+    }
+    CHECK(lab::EditLocator::record("[2196]0\\0").text() == "record=[2196]0\\0");
+    CHECK(lab::EditLocator::ofEntity(33554756).text() == "entity=33554756");
+    CHECK_FALSE(lab::EditLocator::parse("entity=x"));
+    CHECK_FALSE(lab::EditLocator::parse("entity=4294967296"));
+    CHECK_FALSE(lab::EditLocator::parse("record="));
+    CHECK_FALSE(lab::EditLocator::parse("chunk=[1]0"));
+    CHECK(lab::gameRelativePath("Maps/Tower/Tower.omp"));
+    CHECK_FALSE(lab::gameRelativePath("Maps/../../Tower.omp"));
+    CHECK_FALSE(lab::gameRelativePath("/Maps/Tower.omp"));
+    CHECK_FALSE(lab::gameRelativePath(""));
+    CHECK_FALSE(lab::gameRelativePath("Maps/\xFF.omp"));
+}
+
+TEST_CASE("an edit on one line names the place, the field and the rest of the line as the value",
+          "[lab][edit][session]")
+{
+    Result<lab::EditRequest> moved = lab::parseEditRequest("entity=33554756 position 308.5, 168.08, 255.35");
+    REQUIRE(moved);
+    CHECK(moved->locator == lab::EditLocator::ofEntity(33554756));
+    CHECK(moved->field == "position");
+    CHECK(moved->value.text == "308.5, 168.08, 255.35");
+    CHECK_FALSE(moved->value.fromFile);
+
+    Result<lab::EditRequest> walked = lab::parseEditRequest("walk=28/12 a text with  two spaces");
+    REQUIRE(walked);
+    CHECK(walked->locator == lab::EditLocator::walk("28/12"));
+    CHECK(walked->field.empty());
+    CHECK(walked->value.text == "a text with  two spaces");
+
+    Result<lab::EditRequest> at = lab::parseEditRequest("record=[2196]0\\0 21 @@home");
+    REQUIRE(at);
+    CHECK(at->locator == lab::EditLocator::record("[2196]0\\0"));
+    CHECK(at->value.text == "@home");
+    Result<lab::EditRequest> empty = lab::parseEditRequest("record=[2196]0\\0 21");
+    REQUIRE(empty);
+    CHECK(empty->value.text.empty());
+
+    const std::filesystem::path value = scratchFolder("th_edit_session_line") / "value.bin";
+    REQUIRE(file::writeAll(value, Bytes{0x00, 0xFF, 0x20}));
+    Result<lab::EditRequest> fromFile = lab::parseEditRequest("walk=20/33 @" + file::toUtf8(value));
+    REQUIRE(fromFile);
+    CHECK(fromFile->value.fromFile);
+    CHECK(fromFile->value.text == std::string("\x00\xFF\x20", 3));
+
+    CHECK_FALSE(lab::parseEditRequest("record=[2196]0\\0"));
+    CHECK_FALSE(lab::parseEditRequest("chunk=[2196]0\\0 21 x"));
+    CHECK_FALSE(lab::parseEditRequest("walk=28/12 @" + file::toUtf8(value) + ".missing"));
+}
+
 // --- the installation ---
 
 namespace {
@@ -1187,4 +1580,91 @@ TEST_CASE("every record of a pack and every entity of a map is reached by one re
     }
     CHECK(entities == 1042);
     CHECK(found == entities);
+}
+
+TEST_CASE("the edits of the in-game checks saved as a mod and replayed from their recipes give the same files",
+          "[lab][edit][session][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const std::filesystem::path mod = scratchFolder("th_edit_session_game");
+    const auto differing = [](const Bytes& a, const Bytes& b) {
+        size_t count = 0;
+        for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+            count += a[i] != b[i] ? 1 : 0;
+        }
+        return count;
+    };
+    // the session written out and its recipe replayed on the installation
+    const auto replay = [&](const lab::EditSession& session) {
+        CHECK_FALSE(lab::saveAsMod(session, root / "Mods", root));
+        CHECK_FALSE(lab::saveAsMod(session, root, root));
+        Result<lab::SavedMod> saved = lab::saveAsMod(session, mod, root);
+        INFO((saved ? std::string() : saved.error().message));
+        REQUIRE(saved);
+        Result<Bytes> written = file::readAll(saved->file);
+        REQUIRE(written);
+        CHECK(*written == bytesOf(session));
+        Result<lab::EditSession> again = lab::applyRecipeFile(saved->recipe, root);
+        INFO((again ? std::string() : again.error().message));
+        REQUIRE(again);
+        return bytesOf(*again);
+    };
+
+    SECTION("13-4: the longer label of Interface.prp")
+    {
+        const Bytes original = readGame(root, kInterface);
+        size_t at = 0;
+        const std::string text = interfaceTextWithLongerLabel(original, at);
+        const lab::EditableFile file = open(original, "prp");
+        Result<lab::FieldPlace> place = lab::placeInFile(file, "28/12");
+        REQUIRE(place);
+        const Bytes direct = set(file, *place, text, true).file;
+
+        lab::EditSession session = sessionOf(original, kInterface);
+        const lab::SessionEdit edit = applied(session, request(lab::EditLocator::walk("28/12"), "", text, true));
+        CHECK(edit.label() == "text of Interface.prp");
+        CHECK(edit.result.recomputed == std::vector<std::string>{"28/11 519570 -> 519583"});
+        CHECK(bytesOf(session) == direct);
+        CHECK(session.bytes().size() == 10'374'910);
+        CHECK(replay(session) == direct);
+    }
+
+    SECTION("13-5: Stair Rubble of Tower.omp moved four units")
+    {
+        const Bytes original = readGame(root, kTower);
+        lab::EditSession session = sessionOf(original, kTower);
+        const lab::SessionEdit edit = applied(
+            session, request(lab::EditLocator::ofEntity(kRubbleId), "position", "308.541779,168.083282,255.352905"));
+        CHECK(edit.label() == "position of PQ_BLOCKER_01");
+        CHECK(edit.result.oldValue == "304.541779,168.083282,255.352905");
+        const Bytes edited = bytesOf(session);
+        CHECK(edited.size() == 2'165'278);
+        CHECK(differing(original, edited) == 1);
+        CHECK(replay(session) == edited);
+        REQUIRE(session.undo());
+        CHECK(bytesOf(session) == original);
+    }
+
+    SECTION("13-6: the scale range of Oak A - Brown of Env Halfling.prp doubled")
+    {
+        const Bytes original = readGame(root, kEnvHalfling);
+        const lab::EditableFile file = open(original, "prp");
+        const Span span = spanOfChunk(original, kOakChunk);
+        const Bytes half = set(file, placeOf(file, span, lab::Scope::Pack, "36"), "1.8").file;
+        const lab::EditableFile halfFile = open(half, "prp");
+        const Bytes direct = set(halfFile, placeOf(halfFile, span, lab::Scope::Pack, "37"), "2.2").file;
+
+        lab::EditSession session = sessionOf(original, kEnvHalfling);
+        applied(session, request(lab::EditLocator::record(kOakChunk), "36", "1.8"));
+        const lab::SessionEdit edit = applied(session, request(lab::EditLocator::record(kOakChunk), "maxScale", "2.2"));
+        CHECK(edit.label() == "maxScale of Oak A - Brown");
+        const Bytes edited = bytesOf(session);
+        CHECK(edited == direct);
+        CHECK(edited.size() == 53'636'129);
+        CHECK(differing(original, edited) == 3);
+        CHECK(replay(session) == direct);
+    }
 }

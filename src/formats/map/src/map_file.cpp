@@ -137,4 +137,67 @@ Result<container::EntryReplacement> replaceEntryInMapFile(ByteSpan file, std::sp
     return replaced;
 }
 
+bool visitObjectGroups(
+    ByteSpan file, const container::Entry& groups, const std::function<void(const container::Record& record)>& group,
+    const std::function<void(const container::Record& record, const container::Entry& entry)>& entity)
+{
+    const std::optional<List> outer = container::parseList(file, groups);
+    if (!outer) {
+        return false;
+    }
+    for (const container::Entry* item20 : outer->findAll(20)) {
+        const std::optional<List> wrapper = container::parseList(file, *item20);
+        if (!wrapper) {
+            continue;
+        }
+        for (const container::Entry& w : wrapper->entries) {
+            const std::optional<List> records = container::parseList(file, w);
+            if (!records) {
+                continue;
+            }
+            for (const container::Entry& g : records->entries) {
+                const std::optional<container::Record> record = container::parseRecord(file, g);
+                if (!record) {
+                    continue;
+                }
+                group(*record);
+                const container::Entry* members = record->list.find(32);
+                const std::optional<List> entityWrapper =
+                    members != nullptr ? container::parseList(file, *members) : std::nullopt;
+                if (!entityWrapper) {
+                    continue;
+                }
+                for (const container::Entry& ew : entityWrapper->entries) {
+                    const std::optional<List> entities = container::parseList(file, ew);
+                    if (!entities) {
+                        continue;
+                    }
+                    for (const container::Entry& e : entities->entries) {
+                        if (const std::optional<container::Record> er = container::parseRecord(file, e)) {
+                            entity(*er, e);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+std::vector<Span> entitySpans(ByteSpan file, const List& main, u32 id)
+{
+    std::vector<Span> out;
+    for (const container::Entry* groups : main.findAll(21)) {
+        visitObjectGroups(
+            file, *groups, [](const container::Record&) {},
+            [&](const container::Record& record, const container::Entry& entry) {
+                const container::Entry* field = record.list.find(10);
+                if (field != nullptr && field->size() == 4 && container::readU32(file, *field) == id) {
+                    out.push_back(entry.data);
+                }
+            });
+    }
+    return out;
+}
+
 } // namespace th::map

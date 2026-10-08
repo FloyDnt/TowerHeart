@@ -10,6 +10,7 @@ th_add_library(th_lab
         include/th/lab/stats.hpp
         include/th/lab/diff.hpp
         include/th/lab/edit.hpp
+        include/th/lab/edit_session.hpp
         include/th/lab/find.hpp
         include/th/lab/report.hpp
     SOURCES
@@ -21,6 +22,7 @@ th_add_library(th_lab
         src/stats.cpp
         src/diff.cpp
         src/edit.cpp
+        src/edit_session.cpp
         src/find.cpp
         src/report.cpp
         src/walk.hpp

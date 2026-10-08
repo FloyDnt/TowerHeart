@@ -36,4 +36,13 @@ namespace th::file {
 [[nodiscard]] std::string toUtf8(const std::filesystem::path& path);
 [[nodiscard]] std::filesystem::path fromUtf8(std::string_view text);
 
+/// Whether two paths name the same file: both made absolute, links resolved
+/// where the path exists, compared without regard to case, since the file
+/// system of the game ignores it.
+[[nodiscard]] bool samePath(const std::filesystem::path& a, const std::filesystem::path& b);
+
+/// Whether `path` is `folder` itself or lies anywhere below it, compared the
+/// way samePath() compares.
+[[nodiscard]] bool liesUnder(const std::filesystem::path& path, const std::filesystem::path& folder);
+
 } // namespace th::file

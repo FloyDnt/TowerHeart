@@ -74,11 +74,15 @@ private:
             fail("unexpected end");
         }
         const char c = m_text[m_pos];
-        if (c == '{') {
-            return object();
-        }
-        if (c == '[') {
-            return array();
+        if (c == '{' || c == '[') {
+            // every level is a call of its own, so a text from elsewhere nested
+            // without end would take the stack down
+            if (++m_depth > kMaxDepth) {
+                fail("nested deeper than " + std::to_string(kMaxDepth) + " levels");
+            }
+            Value nested = c == '{' ? object() : array();
+            --m_depth;
+            return nested;
         }
         if (c == '"') {
             return Value(string());
@@ -211,8 +215,11 @@ private:
         }
     }
 
+    static constexpr size_t kMaxDepth = 256;
+
     std::string_view m_text;
     size_t m_pos = 0;
+    size_t m_depth = 0;
 };
 
 void writeString(std::string& out, const std::string& s)

@@ -325,6 +325,13 @@ the other counts and sizes the game keeps beside a field are left as stored, whi
 when it applies. It writes a copy and refuses a path inside the game folder; the copy is carried into
 the game by hand, after a backup of the original.
 
+`thcli mod recipe <file> --game $game --set "<locator> <field> <value>" ... --out mod` makes several
+edits of one file in one go (the locator `record=<chunk>`, `entity=<id>` or `walk=<field path>`, a value
+`@<path>` read from a file) and writes the result into the mod folder in the layout of the game, beside it
+`<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order.
+`thcli mod apply <recipe.json> --game $game --out mod` replays a recipe on the file of another
+installation and refuses one made for other bytes; a mod folder inside the game folder is refused.
+
 ```
 Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record (75,0,65,0), 11 fields
   [20] chunk @1946818 +23  "[FIRE_BEETLE]OBJ\10"

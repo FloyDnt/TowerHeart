@@ -572,9 +572,17 @@ std::string spanText(Span span)
 
 Result<EditableFile> openEditable(Bytes data, std::string_view extension)
 {
+    return openEditable(std::make_shared<const Bytes>(std::move(data)), extension);
+}
+
+Result<EditableFile> openEditable(std::shared_ptr<const Bytes> data, std::string_view extension)
+{
+    if (!data) {
+        return Error("no bytes to open");
+    }
     EditableFile file;
     file.extension = str::toLower(!extension.empty() && extension.front() == '.' ? extension.substr(1) : extension);
-    const ByteSpan bytes(data);
+    const ByteSpan bytes(*data);
     if (container::isPackedPack(bytes)) {
         return Error("a console pack cannot be written back: there is no compressor for its packed form");
     }
@@ -753,7 +761,7 @@ Result<Bytes> fieldBytes(const EditableFile& file, const FieldPlace& place)
     }
     const container::ChainStep& last = chain->back();
     const Entry& entry = last.list.entries[last.entry];
-    if (entry.data.end > file.data.size() || entry.data.offset > entry.data.end) {
+    if (entry.data.end > file.size() || entry.data.offset > entry.data.end) {
         return Error("the field lies outside the file");
     }
     const ByteSpan bytes = file.bytes().subspan(static_cast<size_t>(entry.offset()), static_cast<size_t>(entry.size()));
@@ -968,7 +976,7 @@ Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, co
     }
     FieldEdit edit;
     edit.oldValue = std::move(*oldValue);
-    edit.oldSize = file.data.size();
+    edit.oldSize = file.size();
     edit.lists = std::move(replaced->lists);
     Bytes result = std::move(replaced->bytes);
 
@@ -1012,21 +1020,26 @@ Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, co
         result = std::move(sized->bytes);
     }
 
-    Result<EditableFile> written = openEditable(std::move(result), file.extension);
-    if (!written) {
-        return Error("the edited file does not open again: " + written.error().message);
+    // opened over a buffer this function still owns, so the bytes move into
+    // the result once they are read back
+    const auto own = std::make_shared<Bytes>(std::move(result));
+    {
+        Result<EditableFile> written = openEditable(std::shared_ptr<const Bytes>(own), file.extension);
+        if (!written) {
+            return Error("the edited file does not open again: " + written.error().message);
+        }
+        Result<Bytes> back = fieldBytes(*written, place);
+        if (!back || *back != *bytes) {
+            return Error("the edited file does not read the new value back from the field");
+        }
+        Result<std::string> newValue = valueText(codec, *back);
+        if (!newValue) {
+            return newValue.error();
+        }
+        edit.newValue = std::move(*newValue);
     }
-    Result<Bytes> back = fieldBytes(*written, place);
-    if (!back || *back != *bytes) {
-        return Error("the edited file does not read the new value back from the field");
-    }
-    Result<std::string> newValue = valueText(codec, *back);
-    if (!newValue) {
-        return newValue.error();
-    }
-    edit.newValue = std::move(*newValue);
-    edit.newSize = written->data.size();
-    edit.file = std::move(written->data);
+    edit.newSize = own->size();
+    edit.file = std::move(*own);
     edit.warnings = derivedFieldNotes(place);
     return edit;
 }

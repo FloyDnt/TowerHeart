@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/container/list.hpp>
+#include <th/container/pack.hpp>
 #include <th/core/asset.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
@@ -50,6 +51,14 @@ struct Target
 
 /// Reads the file of an address and parses the record in its range.
 [[nodiscard]] Result<Target> open(const RecordAddress& address);
+
+/// The record of a pack that carries `chunk`, found the way the catalog
+/// indexes records: the main list (item 26) first, then every other top level
+/// item but the tag, the pack id, the title and the editor XML, which are the
+/// namespaces of templates, effects and editor objects. `top` is the top list
+/// of `pack`; the first record with the chunk wins.
+[[nodiscard]] std::optional<container::AssetRecord> recordByChunk(ByteSpan pack, const container::List& top,
+                                                                  std::string_view chunk);
 
 /// The key "<file>|<chunk>" without a catalog: `file` is taken relative to
 /// `root` (an absolute path is used as it is) and the chunk is looked up in

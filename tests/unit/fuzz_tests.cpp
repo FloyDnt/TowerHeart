@@ -27,6 +27,7 @@
 #include <th/container/tree.hpp>
 #include <th/container/writer.hpp>
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
 #include <th/core/strings.hpp>
 #include <th/effect/effect.hpp>
 #include <th/geometry/loader.hpp>
@@ -34,6 +35,7 @@
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
 #include <th/interface/layout.hpp>
+#include <th/lab/edit_session.hpp>
 #include <th/lab/find.hpp>
 #include <th/lab/hex.hpp>
 #include <th/lab/report.hpp>
@@ -125,6 +127,43 @@ void runPack(ByteSpan input)
         touchPack(*pack);
         writeBack(*pack);
     }
+}
+
+/// The installation a recipe is replayed on: the mini pack at the one path
+/// the seed names. A recipe reads below this folder and writes nothing.
+const std::filesystem::path& recipeGame()
+{
+    static const std::filesystem::path root = [] {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "th_fuzz_recipe";
+        std::filesystem::create_directories(dir / "Resources");
+        if (!file::writeAll(dir / "Resources" / "Fuzz.prp", miniPack())) {
+            throw std::runtime_error("the installation of the recipe target cannot be written");
+        }
+        return dir;
+    }();
+    return root;
+}
+
+/// A recipe of a mod folder, which comes from elsewhere: the JSON text read,
+/// then its edits replayed on the file it names.
+void runRecipe(ByteSpan input)
+{
+    if (const Result<json::Value> recipe = json::parse(asText(input))) {
+        (void)lab::applyRecipe(*recipe, recipeGame());
+    }
+}
+
+Bytes recipeSeed()
+{
+    Result<lab::EditSession> session = lab::EditSession::open(miniPack(), "Resources/Fuzz.prp");
+    const lab::EditLocator mesh = lab::EditLocator::record("[TEST]MESH\\1");
+    if (!session || !session->apply(lab::EditRequest{mesh, "21", {"Body, a longer name", false}}) ||
+        !session->apply(lab::EditRequest{mesh, "name", {"B", false}})) {
+        return {};
+    }
+    Result<json::Value> recipe = lab::recipeOf(*session);
+    const std::string text = recipe ? json::stringify(*recipe) : std::string();
+    return Bytes(text.begin(), text.end());
 }
 
 /// The edit primitive on a pack that parses: an entry reached from the top
@@ -1027,6 +1066,9 @@ const std::vector<Suite>& suites()
                        packs,
                        gameFiles({walkPlane, "Resources/Interface Patch.prp"}),
                        gameFiles({"Resources/System.psp"})});
+        out.push_back({{"recipe", runRecipe}, only({seedOf("recipe", recipeSeed())}), [](const std::filesystem::path&) {
+                           return std::vector<fuzz::Seed>{};
+                       }});
         out.push_back({{"tree", runTree},
                        [packs] {
                            std::vector<fuzz::Seed> seeds = packs();

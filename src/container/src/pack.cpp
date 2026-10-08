@@ -99,10 +99,10 @@ Status Pack::parseHeader()
     return Status::success();
 }
 
-std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
+std::vector<AssetRecord> recordsInItem(ByteSpan file, const Entry& item)
 {
     std::vector<AssetRecord> out;
-    std::optional<List> outer = parseList(m_view, entry);
+    std::optional<List> outer = parseList(file, item);
     if (!outer) {
         return out;
     }
@@ -110,22 +110,22 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
     // namespaces -> list { 20 number, 21 -> list { [1] -> list of records }, 30 ... }
     if (outer->has(20) && outer->has(21)) {
         const Entry* records = outer->find(21);
-        outer = parseList(m_view, *records);
+        outer = parseList(file, *records);
         if (!outer) {
             return out;
         }
-    } else if (entry.id != packItem::kRecords) {
+    } else if (item.id != packItem::kRecords) {
         // other top level items (tables, editor data) are not record namespaces
         return out;
     }
     for (const Entry& wrapper : outer->entries) {
-        std::optional<List> records = parseList(m_view, wrapper);
+        std::optional<List> records = parseList(file, wrapper);
         if (!records) {
             continue;
         }
         out.reserve(out.size() + records->size());
         for (const Entry& e : records->entries) {
-            std::optional<Record> record = parseRecord(m_view, e);
+            std::optional<Record> record = parseRecord(file, e);
             if (!record) {
                 continue;
             }
@@ -133,10 +133,10 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
             ar.span = e.data;
             try {
                 if (const Entry* chunk = record->list.find(20)) {
-                    ar.chunk = readLengthString(m_view, *chunk);
+                    ar.chunk = readLengthString(file, *chunk);
                 }
                 if (const Entry* name = record->list.find(21)) {
-                    ar.name = readLengthString(m_view, *name);
+                    ar.name = readLengthString(file, *name);
                 }
             } catch (const ReadError&) {
                 // records without string fields (raw data blocks) are still listed
@@ -146,6 +146,11 @@ std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
         }
     }
     return out;
+}
+
+std::vector<AssetRecord> Pack::recordsIn(const Entry& entry) const
+{
+    return recordsInItem(m_view, entry);
 }
 
 const std::vector<AssetRecord>& Pack::assetRecords() const

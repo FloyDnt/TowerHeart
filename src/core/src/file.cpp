@@ -1,6 +1,7 @@
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <system_error>
@@ -150,6 +151,40 @@ std::string toUtf8(const std::filesystem::path& path)
 std::filesystem::path fromUtf8(std::string_view text)
 {
     return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+namespace {
+
+/// The full form of a path for comparing it with another: absolute, links
+/// resolved where the path exists, forward slashes, lower case, no slash at
+/// the end.
+std::string comparablePath(const std::filesystem::path& path)
+{
+    std::error_code error;
+    std::filesystem::path full = std::filesystem::weakly_canonical(path, error);
+    if (error) {
+        full = std::filesystem::absolute(path, error);
+    }
+    std::string text = str::toLower(toUtf8(full.lexically_normal()));
+    std::replace(text.begin(), text.end(), '\\', '/');
+    while (text.size() > 1 && text.back() == '/') {
+        text.pop_back();
+    }
+    return text;
+}
+
+} // namespace
+
+bool samePath(const std::filesystem::path& a, const std::filesystem::path& b)
+{
+    return comparablePath(a) == comparablePath(b);
+}
+
+bool liesUnder(const std::filesystem::path& path, const std::filesystem::path& folder)
+{
+    const std::string inner = comparablePath(path);
+    const std::string outer = comparablePath(folder);
+    return inner == outer || inner.rfind(outer + "/", 0) == 0;
 }
 
 } // namespace th::file
