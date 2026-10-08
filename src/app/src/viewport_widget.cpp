@@ -19,6 +19,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <utility>
 
 namespace th::app {
 namespace {
@@ -142,6 +143,21 @@ void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
     // switches start over with every map and the panel fills them in again;
     // the family and stand-in switches belong to the user and stay
     m_mapFilter.groups.clear();
+    m_keepView = false;
+    showContent();
+}
+
+void ViewportWidget::replaceMap(std::shared_ptr<render::MapScene> map)
+{
+    if (!map) {
+        setMap(nullptr);
+        return;
+    }
+    m_map = std::move(map);
+    m_model.reset();
+    // the same file read again: its groups are the ones the switches name,
+    // and the camera stays where the user put it
+    m_keepView = true;
     showContent();
 }
 
@@ -208,7 +224,9 @@ void ViewportWidget::showContent()
     }
     makeCurrent();
     uploadContent();
-    applyDocumentCamera();
+    if (!std::exchange(m_keepView, false)) {
+        applyDocumentCamera();
+    }
     doneCurrent();
     update();
 }
@@ -775,7 +793,9 @@ void ViewportWidget::paintGL()
     const auto h = static_cast<u32>(height() * dpr);
     if (m_uploadPending) {
         uploadContent();
-        applyDocumentCamera();
+        if (!std::exchange(m_keepView, false)) {
+            applyDocumentCamera();
+        }
     } else if (m_map && m_mapUploadLeft > 0) {
         continueMapUpload();
     }

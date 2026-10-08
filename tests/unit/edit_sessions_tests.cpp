@@ -1,0 +1,221 @@
+// The edit sessions of the application without a window: one session per
+// edited file of a synthetic installation, the steps run the way the jobs of
+// the application run them, and the order of the edits across the files that
+// the undo stack of the Edit menu mirrors. An undo or redo of the stack is a
+// step of the session of the file its command names.
+
+#include "edit_sessions.hpp"
+#include "map_builders.hpp"
+#include "mini_pack.hpp"
+
+#include <th/core/byte_writer.hpp>
+#include <th/core/file.hpp>
+#include <th/map/map.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+using namespace th;
+using namespace th::test;
+using th::app::EditSessions;
+
+namespace {
+
+constexpr const char* kMap = "Maps/Test/Edit.omp";
+constexpr const char* kPack = "Resources/Mini Pack.prp";
+
+Bytes testMap()
+{
+    ListBuilder main;
+    main.add(20, maps::terrainBlock());
+    main.add(21, maps::groupsBlock({{"BASE",
+                                     {maps::entityRecord(70, 11, Vec3{10.0f, 1.0f, 20.0f}, 0),
+                                      maps::zoneRecord(12, 0x04400083u, "PQ_BLOCKER_01", Vec3{30.0f, 2.0f, 40.0f})}},
+                                    {"CS1_ON", {maps::entityRecord(70, 13, Vec3{5.0f, 1.0f, 5.0f}, 0)}}}));
+    maps::addStartCamera(main);
+    return maps::mapFileOf(main);
+}
+
+/// The installation the sessions read their originals from.
+std::filesystem::path testGame()
+{
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "th_edit_sessions_game";
+    std::filesystem::remove_all(root);
+    for (const auto& [relative, bytes] : {std::pair{kMap, testMap()}, std::pair{kPack, miniPack()}}) {
+        const std::filesystem::path path = root / file::fromUtf8(relative);
+        std::filesystem::create_directories(path.parent_path());
+        REQUIRE(file::writeAll(path, bytes));
+    }
+    return root;
+}
+
+/// The undo stack of the window, reduced to what it does with the sessions:
+/// a command per edit naming its file, an index below which the commands are
+/// applied; a new edit drops the commands above the index.
+class Stack
+{
+public:
+    Stack(EditSessions& sessions, std::filesystem::path root) : m_sessions(sessions), m_root(std::move(root)) {}
+
+    void apply(const std::string& file, const lab::EditRequest& request)
+    {
+        const EditSessions::StepResult result = step(file, EditSessions::StepKind::Apply, request);
+        m_commands.resize(m_index);
+        m_commands.push_back(file);
+        ++m_index;
+        CHECK(result.edit.result.file.empty());
+    }
+
+    std::string undo()
+    {
+        REQUIRE(m_index > 0);
+        const std::string file = m_commands[--m_index];
+        return step(file, EditSessions::StepKind::Undo, {}).edit.label();
+    }
+
+    std::string redo()
+    {
+        REQUIRE(m_index < m_commands.size());
+        const std::string file = m_commands[m_index++];
+        return step(file, EditSessions::StepKind::Redo, {}).edit.label();
+    }
+
+    /// The files of the commands below the index: what history() has to say.
+    [[nodiscard]] std::vector<std::string> applied() const
+    {
+        return std::vector<std::string>(m_commands.begin(), m_commands.begin() + static_cast<std::ptrdiff_t>(m_index));
+    }
+
+private:
+    EditSessions::StepResult step(const std::string& file, EditSessions::StepKind kind, const lab::EditRequest& request)
+    {
+        Result<EditSessions::StepResult> result = EditSessions::step(
+            m_sessions.find(file), m_root / file::fromUtf8(file), file::fromUtf8(file), kind, request);
+        INFO((result ? std::string() : result.error().message));
+        REQUIRE(result);
+        m_sessions.adopt(file, std::make_shared<const lab::EditSession>(result->session), kind);
+        return std::move(*result);
+    }
+
+    EditSessions& m_sessions;
+    std::filesystem::path m_root;
+    std::vector<std::string> m_commands;
+    size_t m_index = 0;
+};
+
+lab::EditRequest request(lab::EditLocator locator, std::string field, std::string value)
+{
+    return lab::EditRequest{std::move(locator), std::move(field), lab::EditValue{std::move(value), false}};
+}
+
+std::vector<std::string> filesOf(const std::vector<EditSessions::HistoryStep>& history)
+{
+    std::vector<std::string> out;
+    for (const EditSessions::HistoryStep& step : history) {
+        out.push_back(step.file);
+    }
+    return out;
+}
+
+Bytes bytesOf(const EditSessions::Session& session)
+{
+    REQUIRE(session);
+    return Bytes(session->bytes().begin(), session->bytes().end());
+}
+
+} // namespace
+
+TEST_CASE("the undo stack mirrors the edit sessions of a map and a pack", "[app][edit][session]")
+{
+    const std::filesystem::path root = testGame();
+    EditSessions sessions;
+    Stack stack(sessions, root);
+    CHECK(sessions.empty());
+    CHECK_FALSE(sessions.dirty());
+
+    stack.apply(kMap, request(lab::EditLocator::ofEntity(12), "position", "34,2,40"));
+    const Bytes afterFirst = bytesOf(sessions.find(kMap));
+    stack.apply(kPack, request(lab::EditLocator::record("[TEST]MESH\\1"), "21", "Body, renamed"));
+    stack.apply(kMap, request(lab::EditLocator::ofEntity(13), "20", "6,1,7"));
+    CHECK(filesOf(sessions.history()) == stack.applied());
+    REQUIRE(sessions.history().size() == 3);
+    CHECK(sessions.history()[0].label == "position of PQ_BLOCKER_01");
+    CHECK(sessions.history()[1].label == "name of Body");
+    CHECK(sessions.history()[2].label == "position of entity 13");
+    CHECK(sessions.find(kMap)->edits().size() == 2);
+    CHECK(sessions.dirtyFiles() == std::vector<std::string>{kMap, kPack});
+    CHECK(sessions.edited(kMap, lab::EditLocator::ofEntity(13), "20"));
+    CHECK_FALSE(sessions.edited(kMap, lab::EditLocator::ofEntity(11), "20"));
+    CHECK_FALSE(sessions.edited(kPack, lab::EditLocator::ofEntity(13), "20"));
+
+    // the stack takes the edits back across the files in the order they came
+    CHECK(stack.undo() == "position of entity 13");
+    CHECK(filesOf(sessions.history()) == stack.applied());
+    CHECK(bytesOf(sessions.find(kMap)) == afterFirst);
+    CHECK_FALSE(sessions.edited(kMap, lab::EditLocator::ofEntity(13), "20"));
+    CHECK(stack.undo() == "name of Body");
+    CHECK(bytesOf(sessions.find(kPack)) == miniPack());
+    CHECK_FALSE(sessions.find(kPack)->dirty());
+    CHECK(sessions.dirtyFiles() == std::vector<std::string>{kMap});
+    CHECK(filesOf(sessions.history()) == stack.applied());
+
+    CHECK(stack.redo() == "name of Body");
+    CHECK(stack.redo() == "position of entity 13");
+    CHECK(filesOf(sessions.history()) == stack.applied());
+    Result<map::Map> parsed = map::parseMap(sessions.find(kMap)->bytes());
+    REQUIRE(parsed);
+    CHECK(parsed->groups[0].entities[1].position.x == 34.0f);
+    CHECK(parsed->groups[1].entities[0].position.x == 6.0f);
+
+    // a new edit after an undo drops the command above it, as the session
+    // drops the undone edit
+    CHECK(stack.undo() == "position of entity 13");
+    stack.apply(kMap, request(lab::EditLocator::ofEntity(11), "position", "11,1,21"));
+    CHECK_FALSE(sessions.find(kMap)->canRedo());
+    CHECK(filesOf(sessions.history()) == stack.applied());
+    CHECK(sessions.history().back().label == "position of entity 11");
+
+    // saved, the map is clean; discarded, the pack goes and its edits leave the
+    // history the stack is built again from
+    sessions.markSaved(kMap);
+    CHECK_FALSE(sessions.find(kMap)->dirty());
+    CHECK(sessions.dirtyFiles() == std::vector<std::string>{kPack});
+    sessions.discard(kPack);
+    CHECK(sessions.find(kPack) == nullptr);
+    CHECK(filesOf(sessions.history()) == std::vector<std::string>{kMap, kMap});
+    CHECK_FALSE(sessions.dirty());
+    sessions.clear();
+    CHECK(sessions.empty());
+    CHECK(sessions.history().empty());
+}
+
+TEST_CASE("a step that fails leaves the sessions as they were", "[app][edit][session]")
+{
+    const std::filesystem::path root = testGame();
+    const auto stepOf = [&](const EditSessions::Session& base, EditSessions::StepKind kind,
+                            const lab::EditRequest& request) {
+        return EditSessions::step(base, root / kMap, kMap, kind, request);
+    };
+    // a file as installed has nothing to take back
+    CHECK_FALSE(stepOf(nullptr, EditSessions::StepKind::Undo, {}));
+    CHECK_FALSE(stepOf(nullptr, EditSessions::StepKind::Redo, {}));
+    CHECK_FALSE(EditSessions::step(nullptr, root / "Maps/Missing.omp", "Maps/Missing.omp",
+                                   EditSessions::StepKind::Apply,
+                                   request(lab::EditLocator::ofEntity(12), "20", "1,2,3")));
+
+    Result<EditSessions::StepResult> first =
+        stepOf(nullptr, EditSessions::StepKind::Apply, request(lab::EditLocator::ofEntity(12), "20", "1,2,3"));
+    REQUIRE(first);
+    const auto base = std::make_shared<const lab::EditSession>(first->session);
+    CHECK_FALSE(stepOf(base, EditSessions::StepKind::Apply, request(lab::EditLocator::ofEntity(12), "20", "1,2")));
+    CHECK_FALSE(stepOf(base, EditSessions::StepKind::Apply, request(lab::EditLocator::ofEntity(99), "20", "1,2,3")));
+    CHECK_FALSE(stepOf(base, EditSessions::StepKind::Redo, {}));
+    // the session the steps started from is shared and was never touched
+    CHECK(base->edits().size() == 1);
+    Result<EditSessions::StepResult> undone = stepOf(base, EditSessions::StepKind::Undo, {});
+    REQUIRE(undone);
+    CHECK(Bytes(undone->session.bytes().begin(), undone->session.bytes().end()) == testMap());
+    CHECK(base->edits().size() == 1);
+}

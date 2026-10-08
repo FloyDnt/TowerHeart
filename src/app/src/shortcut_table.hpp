@@ -22,6 +22,9 @@ enum class Shortcut
     Settings,
     Quit,
     KeyboardShortcuts,
+    Undo,
+    Redo,
+    EditField,
     SelectAllAssets,
     FlyForward,
     FlyBackward,
@@ -36,14 +39,14 @@ enum class Shortcut
 /// instead of a repeated literal. The static_assert ties it to FlyBoost, the
 /// last value, so a Shortcut appended without a row fails to build here
 /// rather than quietly leaving the table short.
-inline constexpr std::size_t kShortcutCount = 16;
+inline constexpr std::size_t kShortcutCount = 19;
 static_assert(kShortcutCount == static_cast<std::size_t>(Shortcut::FlyBoost) + 1,
               "kShortcutCount must count every Shortcut value - update it with the enum");
 
 /// One shortcut: `keys` in the form QKeySequence::fromString(...,
 /// QKeySequence::PortableText) reads ("Ctrl+,", "F", "F1", "W"); `title` is
 /// what a tooltip or the help dialog shows next to it; `where` is one of
-/// "Window", "Viewport", "Assets" or "Fly camera" - the group the help
+/// "Window", "Viewport", "Assets", "Inspector" or "Fly camera" - the group the help
 /// dialog lists it under.
 struct ShortcutEntry
 {

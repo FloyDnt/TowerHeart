@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app_settings.hpp"
+#include "edit_sessions.hpp"
 #include "job_registry.hpp"
 #include "material_view.hpp"
 #include "xml_block.hpp"
@@ -30,13 +31,17 @@
 #include <th/video/video.hpp>
 
 #include <QObject>
+#include <QStringList>
 
+#include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace th::app {
@@ -460,6 +465,55 @@ public:
     void select(const project::AssetEntry* asset);
     [[nodiscard]] const project::AssetEntry* selected() const;
 
+    // --- edits ---
+    //
+    // An edited file is held by its edit session, created on the first edit
+    // and kept until it is discarded or the project closes. A catalog offset
+    // holds for the original file alone, so what reads an edited file reads
+    // the bytes of its session, by record chunk or entity id: the inspector,
+    // and the map document, which parses the session bytes again after every
+    // edit of the map.
+
+    /// The key of a file among the sessions: its path below the game root,
+    /// with forward slashes. `file` is absolute (an entry of the catalog) or
+    /// already relative (the file of an AssetRef).
+    [[nodiscard]] std::string editKey(const std::filesystem::path& file) const;
+    /// The sessions of the project.
+    [[nodiscard]] const EditSessions& edits() const { return m_edits; }
+    /// The session of the file, or null while it reads as installed.
+    [[nodiscard]] EditSessions::Session editSession(const std::filesystem::path& file) const;
+    /// An edit, undo or redo is on its way, or a save: the Edit menu waits.
+    [[nodiscard]] bool editBusy() const;
+
+    /// Applies the request to the file on a worker (a row in Jobs): the session
+    /// is created on the first edit, the request resolved on the bytes it holds
+    /// then. Steps of one file run one after another in the order asked; the
+    /// outcome comes back as editApplied() or editFailed().
+    void applyEdit(const std::filesystem::path& file, lab::EditRequest request);
+    /// Takes the last edit of the file back, or applies the one undone last
+    /// again, the same way: editUndone() / editRedone() or editFailed().
+    void undoEdit(const std::string& file);
+    void redoEdit(const std::string& file);
+
+    /// Writes every dirty session into `folder` in the layout of the game, a
+    /// recipe beside each file, on a worker: editsSaved() or editsSaveFailed().
+    /// Refused while an edit is on its way, and for a folder inside the game.
+    void saveEditsAsMod(const std::filesystem::path& folder);
+    /// The edits of one file, or of every file, go; the files read as
+    /// installed again and the undo stack is rebuilt (editHistoryReset()).
+    void discardEdits(const std::string& file);
+    void discardAllEdits();
+
+    /// Asked before the open map gives way to another map while its session
+    /// holds edits no mod folder holds; true lets the other map open. The
+    /// window answers with a dialog: save, discard or stay.
+    using MapLeaveGuard = std::function<bool(const AssetRef& next)>;
+    void setMapLeaveGuard(MapLeaveGuard guard) { m_mapLeaveGuard = std::move(guard); }
+
+    /// The bytes the open map was parsed from: the file, or the bytes of its
+    /// session. The spans of the entities of mapFile() point into them.
+    [[nodiscard]] const std::shared_ptr<const Bytes>& mapBytes() const { return m_mapBytes; }
+
 signals:
     void projectOpened(const QString& name);
     void projectClosed();
@@ -547,6 +601,26 @@ signals:
     /// The clock moved and the palettes hold a new pose.
     void playbackTimeChanged();
 
+    /// An edit of `file` (its key) was applied, taken back or applied again;
+    /// `label` names it, "position of PQ_BLOCKER_01".
+    void editApplied(const QString& file, const QString& label);
+    void editUndone(const QString& file, const QString& label);
+    void editRedone(const QString& file, const QString& label);
+    /// A step of `file` was refused; the session is as it was.
+    void editFailed(const QString& file, const QString& message);
+    /// The session of `file` changed (empty: every session), or its dirty mark
+    /// did; the title, the menus and the inspector follow.
+    void editsChanged(const QString& file);
+    /// A session went away: the undo stack is built again from edits().history().
+    void editHistoryReset();
+    /// A save wrote these files (paths under the folder) and their recipes.
+    void editsSaved(const QStringList& files, const QString& folder);
+    void editsSaveFailed(const QString& message);
+    /// The open map was parsed again from the bytes of its session after an
+    /// edit: the scene is new, the camera and the switches of the window stay,
+    /// and the selected entity is selected again by its id.
+    void mapReloaded();
+
     /// Emitted on the UI thread, whichever thread reported the change.
     void jobStarted(quint64 id);
     void jobUpdated(quint64 id);
@@ -574,7 +648,42 @@ private:
         std::shared_ptr<const map::Map> map;
         std::shared_ptr<render::MapScene> scene;
         std::shared_ptr<const map::MapScriptIndex> scripts;
+        std::shared_ptr<const Bytes> bytes;
         AssetRef ref;
+        /// The map parsed again after an edit, the entity with that id to be
+        /// selected again; 0 when none was.
+        bool reload = false;
+        u32 selectedEntity = 0;
+    };
+
+    /// One step of the edits of a file, waiting for the one before it.
+    struct EditOp
+    {
+        EditSessions::StepKind kind = EditSessions::StepKind::Apply;
+        lab::EditRequest request;
+    };
+
+    /// Result slot of an edit job, read on the UI thread the same way.
+    struct EditSlot
+    {
+        std::optional<EditSessions::StepResult> result;
+        EditSessions::StepKind kind = EditSessions::StepKind::Apply;
+    };
+
+    /// The steps of one file: the one running, the ones waiting behind it.
+    struct EditQueue
+    {
+        std::deque<EditOp> waiting;
+        u64 job = 0;
+        std::shared_ptr<EditSlot> slot;
+    };
+
+    /// Result slot of the save job: what it wrote, for which sessions.
+    struct SaveSlot
+    {
+        std::vector<std::pair<std::string, EditSessions::Session>> sessions;
+        std::vector<lab::SavedMod> saved;
+        std::filesystem::path folder;
     };
 
     /// Result slot of the text job, read on the UI thread the same way.
@@ -667,6 +776,17 @@ private:
     void adoptScript(quint64 id);
     void adoptXml(quint64 id);
     void adoptExport(quint64 id);
+    void adoptEdit(const std::string& file, quint64 id);
+    void adoptSave(quint64 id);
+
+    /// Queues one step of the edits of a file and starts it when nothing of
+    /// that file runs.
+    void queueEdit(const std::string& file, EditOp op);
+    void startNextEdit(const std::string& file);
+    /// Reads the open map again from the bytes of its session.
+    void reloadMap();
+    /// The map job over `bytes` (the file when null), shared by openMap() and reloadMap().
+    void startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload);
 
     /// Points the Material section at whatever the UI selected: a material
     /// asset picked in the browser wins, otherwise the material of the
@@ -727,6 +847,7 @@ private:
     std::shared_ptr<ModelSlot> m_modelSlot;
     u64 m_modelJob = 0;
     std::shared_ptr<const map::Map> m_map;
+    std::shared_ptr<const Bytes> m_mapBytes;
     std::shared_ptr<render::MapScene> m_mapScene;
     std::optional<AssetRef> m_mapRef;
     std::shared_ptr<MapSlot> m_mapSlot;
@@ -795,6 +916,12 @@ private:
     mutable std::mutex m_templateIndexMutex;
     std::shared_ptr<const project::Catalog> m_templateIndexCatalog;
     std::shared_ptr<const map::TemplateIndex> m_templateIndex;
+    EditSessions m_edits;
+    std::map<std::string, EditQueue, std::less<>> m_editQueues;
+    std::unordered_map<u64, std::string> m_editJobs; // job id -> the file it edits
+    std::shared_ptr<SaveSlot> m_saveSlot;
+    u64 m_saveJob = 0;
+    MapLeaveGuard m_mapLeaveGuard;
 };
 
 } // namespace th::app

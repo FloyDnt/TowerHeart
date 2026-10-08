@@ -56,6 +56,14 @@ on the command line.
 6. **Read a sound.** A sound opens as a waveform with play, loop and volume controls; the
    *Inspector* gives its codec, rate, channels and length. An export writes a 16 bit PCM `.wav`.
    ![A sound with its waveform and fields](media/sound-viewer.png)
+7. **Edit a field.** In the *Inspector*, the *Structure* rows of a record and the *Fields* of a map
+   entity whose type the schema knows (a number, a vector, a rotation, a string, a colour) take a new
+   value on a double click or `F2`; an edited row is tinted, a map shows the change once it is read
+   again, and the title carries `*` while edits are unsaved. *Edit → Undo* (`Ctrl+Z`) and *Redo*
+   (`Ctrl+Y`) name the edit they take back. *File → Save as mod folder...* writes every edited file
+   into a folder of your choice in the layout of the game, each with a `.recipe.json` of its edits
+   that `thcli mod apply` replays on another installation; a folder inside the game is refused, and
+   the files are carried into the game by hand.
 
 Anything the tool has no viewer for opens in the Format Lab: *Open in Format Lab* in the context
 menu of the table shows the bytes of the record, its structure tree, the names of the fields that
@@ -424,8 +432,10 @@ could play.
   to the folder you name; the installation is never modified, patched or repacked.
 - It does not contain the game. No model, picture, sound, map or text of *Overlord* is shipped in the
   archive or the repository; the tool needs an installation you own and reads it in place.
-- It does not edit. There is no editor for maps, scripts or records, and nothing is written back into a
-  pack. The Format Lab shows bytes and names fields; it does not change them.
+- It edits values, not structures. One field of a record or of a map entity is set at a time; records
+  are not added or removed, objects are not moved in the viewport, scripts are not compiled, and an
+  edited file is written into a mod folder outside the game, never over a file of the installation.
+  The Format Lab shows bytes and names fields; it does not change them.
 - It does not export every format it can read back: a record of a kind no exporter handles is written
   as the bytes the pack stores, and the report says so.
 - It does not run the game's logic. Scripts are decompiled and listed, never executed; cutscenes are

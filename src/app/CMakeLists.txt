@@ -22,6 +22,10 @@ th_add_executable(th_app
         src/main.cpp
         src/app_context.hpp
         src/app_context.cpp
+        src/edit_sessions.hpp
+        src/edit_sessions.cpp
+        src/edit_history.hpp
+        src/edit_history.cpp
         src/export_action.hpp
         src/export_action.cpp
         src/job_registry.hpp

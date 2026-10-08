@@ -114,7 +114,13 @@ int main(int argc, char** argv)
     // UI thread over 100 ms with its receiver, the peak memory, and quits once
     // the scene has settled (all of them
     // stand in for the addressed keyboard and mouse input the GUI automation
-    // rules keep off the owner's desktop)
+    // rules keep off the owner's desktop); --edit "<locator> <field> <value>"
+    // edits the file of the asset --open names once it is open (repeatable,
+    // applied in order: "entity=<id> position 1,2,3" on a map,
+    // "record=<chunk> 36 1.8" on a record of a pack, "walk=<path> <value>"),
+    // --undo presses Edit > Undo once the edits have landed (repeatable), and
+    // --save-mod "<folder>" then writes the edited files into that folder the
+    // way File > Save as mod folder does
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
@@ -135,7 +141,15 @@ int main(int argc, char** argv)
     QString appSettings;
     QString exportSwitch;
     QString audit;
+    QStringList edits;
+    int undo = 0;
+    QString saveMod;
     int part = -1;
+    for (int i = 1; i < arguments.size(); ++i) {
+        if (arguments.at(i) == QStringLiteral("--undo")) {
+            ++undo; // takes no value, so the loop below that pairs them would miss a last one
+        }
+    }
     for (int i = 1; i + 1 < arguments.size(); ++i) {
         if (arguments.at(i) == QStringLiteral("--open")) {
             openKey = arguments.at(i + 1);
@@ -177,6 +191,10 @@ int main(int argc, char** argv)
             exportSwitch = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--audit")) {
             audit = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--edit")) {
+            edits << arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--save-mod")) {
+            saveMod = arguments.at(i + 1);
         }
     }
 
@@ -264,6 +282,9 @@ int main(int argc, char** argv)
                 context.selectPartWhenOpened(std::exchange(part, -1));
             }
             const th::AssetRef ref = th::AssetRef::fromString(std::exchange(openKey, QString()).toStdString());
+            // before the asset opens, so the switches see it arrive
+            mainWindow->applyEditSwitches(ref, std::exchange(edits, QStringList()), std::exchange(undo, 0),
+                                          std::exchange(saveMod, QString()));
             if (!exportSwitch.isEmpty()) {
                 const th::Result<th::app::ExportSwitch> parsed =
                     th::app::parseExportSwitch(std::exchange(exportSwitch, QString()).toStdString());
@@ -291,6 +312,9 @@ int main(int argc, char** argv)
             context.openAssetWhenReady(ref);
         } else if (!exportSwitch.isEmpty()) {
             th::log::error("app", "--export needs --open to name what it exports");
+        }
+        if (!edits.isEmpty() || undo > 0 || !saveMod.isEmpty()) {
+            th::log::error("app", "--edit, --undo and --save-mod need --open to name the file they edit");
         }
     };
 

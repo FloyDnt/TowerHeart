@@ -7,8 +7,13 @@
 #include <th/render/map_filter.hpp>
 
 #include <QMainWindow>
+#include <QStringList>
 
 #include <array>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
 
 class QAction;
 class QActionGroup;
@@ -40,6 +45,7 @@ class ScriptDocument;
 class XmlDocument;
 class LabDocument;
 class ToastStack;
+class EditHistory;
 
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
@@ -165,6 +171,15 @@ public:
     /// owner set. A parse error is logged and nothing changes.
     void applySettingsSwitch(const QString& settings);
 
+    /// The --edit, --undo and --save-mod switches: once the asset `target`
+    /// names is open (the map, or the record of a pack), each edit is applied
+    /// to its file in turn ("<locator> <field> <value>", as thcli mod recipe
+    /// takes them), then Edit > Undo is pressed `undo` times, then the dirty
+    /// sessions are written into `saveFolder`. They stand in for typing into
+    /// the inspector and the Save as dialog, which the GUI automation rules
+    /// keep off the owner's desktop.
+    void applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo, const QString& saveFolder);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -203,6 +218,30 @@ private:
     void selectMapEntityNamed(const QString& name);
     /// Writes the status line of the open map with the counts the filter left.
     void showMapStatus(const render::MapFilterCounts& counts);
+
+    /// What to do with edits no mod folder holds before they are lost.
+    enum class UnsavedChoice
+    {
+        Save,
+        Discard,
+        Cancel
+    };
+    /// Asks it, naming the files and what is about to happen (`what`, "the map
+    /// closes").
+    UnsavedChoice askAboutUnsavedEdits(const std::vector<std::string>& files, const QString& what);
+    /// File > Save as mod folder...: a folder dialog, then the save on a
+    /// worker; `then` runs once the save has written every file. False when
+    /// the dialog was cancelled or the folder refused.
+    bool saveEditsAsModFolder(std::function<void()> then = {});
+    /// File > Close project, asking first while edits are unsaved.
+    void closeProjectAsked();
+    /// The Undo and Redo items follow the stack and the sessions.
+    void syncEditActions();
+    /// The title carries "*" while a session holds unsaved edits.
+    void syncTitle();
+    /// The next step of the --edit / --undo / --save-mod switches, once the
+    /// edit before it has landed.
+    void runPendingEdits();
 
     AppContext& m_context;
     QStackedWidget* m_centre = nullptr;
@@ -261,6 +300,26 @@ private:
     bool m_cutsceneShown = false;
     /// Head of the status line of the open map, up to the entity counts.
     QString m_mapStatusHead;
+    /// The project name of the title, without the mark of unsaved edits.
+    QString m_projectName;
+    EditHistory* m_history = nullptr;
+    QAction* m_undo = nullptr;
+    QAction* m_redo = nullptr;
+    QAction* m_saveMod = nullptr;
+    /// What runs once a save started by a dialog has written its files: the
+    /// close, the quit or the map open that was waiting for it.
+    std::function<void()> m_afterSave;
+    /// The --edit / --undo / --save-mod switches, waiting for their asset.
+    struct PendingEdits
+    {
+        AssetRef target;
+        QStringList edits;
+        int undo = 0;
+        QString saveFolder;
+        bool started = false;
+        int waiting = 0; // steps handed to the sessions and not landed yet
+    };
+    std::optional<PendingEdits> m_pendingEdits;
     QByteArray m_defaultState;
     // one dock widget per Dock, filled by buildDocks() in that enum's order;
     // applyLayoutPreset() reads presetDocks() against this array

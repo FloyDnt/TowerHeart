@@ -2,12 +2,16 @@
 
 #include "src/app_context.hpp"
 #include "src/material_view.hpp"
+#include "src/shortcut_table.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
+#include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 #include <th/effect/effect.hpp>
 #include <th/export/cutscene_view.hpp>
+#include <th/lab/edit.hpp>
+#include <th/lab/edit_session.hpp>
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
 #include <th/map/script_calls.hpp>
@@ -15,12 +19,16 @@
 #include <th/render/map_scene.hpp>
 #include <th/render/map_zones.hpp>
 
+#include <QAction>
 #include <QBrush>
 #include <QColor>
+#include <QFont>
 #include <QHeaderView>
 #include <QIcon>
 #include <QImage>
+#include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
 #include <QPen>
@@ -28,12 +36,15 @@
 #include <QRectF>
 #include <QSignalBlocker>
 #include <QSize>
+#include <QStyledItemDelegate>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/trigonometric.hpp>
 
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -114,6 +125,194 @@ QString templateIdText(u32 id)
         .arg(id & 0x3FFFFFu);
 }
 
+// --- fields edited in place ---
+
+/// Roles of the value cell of a field row that can be edited: the stored value
+/// the way lab::valueText() writes it, the schema path of the field, the place
+/// of its record and the file.
+constexpr int kEditTextRole = Qt::UserRole + 1;
+constexpr int kFieldPathRole = Qt::UserRole + 2;
+constexpr int kLocatorRole = Qt::UserRole + 3;
+constexpr int kFileRole = Qt::UserRole + 4;
+
+/// Tint of a row whose field the session of its file holds an edit of.
+const QColor kEditedTint(230, 170, 40, 60);
+
+/// The line edit of a value cell. It opens on the stored value and hands what
+/// was typed to the inspector instead of the model: the cell keeps the stored
+/// value until the session has applied the new one, so a refused value leaves
+/// the old text standing.
+class FieldDelegate : public QStyledItemDelegate
+{
+public:
+    using Commit = std::function<void(const QModelIndex& index, const QString& text)>;
+
+    FieldDelegate(Commit commit, QObject* parent) : QStyledItemDelegate(parent), m_commit(std::move(commit)) {}
+
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem&, const QModelIndex& index) const override
+    {
+        if (index.column() != 1 || !index.data(kFieldPathRole).isValid()) {
+            return nullptr;
+        }
+        auto* edit = new QLineEdit(parent);
+        edit->setFrame(false);
+        edit->setToolTip(QStringLiteral("Enter applies the value to the edit session of the file, Esc leaves it"));
+        return edit;
+    }
+
+    void setEditorData(QWidget* editor, const QModelIndex& index) const override
+    {
+        if (auto* edit = qobject_cast<QLineEdit*>(editor)) {
+            edit->setText(index.data(kEditTextRole).toString());
+            edit->selectAll();
+        }
+    }
+
+    void setModelData(QWidget* editor, QAbstractItemModel*, const QModelIndex& index) const override
+    {
+        if (auto* edit = qobject_cast<QLineEdit*>(editor)) {
+            m_commit(index, edit->text());
+        }
+    }
+
+private:
+    Commit m_commit;
+};
+
+/// The types a value cell edits: numbers, vectors, quaternions, strings and
+/// colours. Arrays and blobs stay with the command line, lists are edited
+/// field by field.
+bool editableType(lab::FieldType type)
+{
+    switch (type) {
+    case lab::FieldType::Byte:
+    case lab::FieldType::Bool8:
+    case lab::FieldType::Int32:
+    case lab::FieldType::UInt32:
+    case lab::FieldType::UInt64:
+    case lab::FieldType::Float32:
+    case lab::FieldType::Id:
+    case lab::FieldType::Vec3:
+    case lab::FieldType::Quaternion:
+    case lab::FieldType::String:
+    case lab::FieldType::Color: return true;
+    default: return false;
+    }
+}
+
+bool listType(lab::FieldType type)
+{
+    return type == lab::FieldType::List || type == lab::FieldType::Ref || type == lab::FieldType::Record ||
+           type == lab::FieldType::Records || type == lab::FieldType::Empty;
+}
+
+/// Where the fields of a section are edited: the file (what applyEdit()
+/// takes), its key among the sessions and the place of the record in it.
+struct FieldTarget
+{
+    std::filesystem::path file;
+    std::string key;
+    lab::EditLocator locator;
+};
+
+/// The value cell of one field: editable when the schema types the field as a
+/// value the cell can hold and its bytes have the shape of the type; the tool
+/// tip says why when not.
+void describeField(QTreeWidgetItem* row, const container::Node& node, ByteSpan bytes,
+                   const th::lab::ClassSchema* schema, const std::string& path, const FieldTarget* target,
+                   const EditSessions& edits)
+{
+    annotate(row, schema, path);
+    const th::lab::FieldEntry* named = schema ? th::lab::fieldEntry(*schema, path) : nullptr;
+    const QString preview = row->text(1);
+    if (named == nullptr) {
+        row->setToolTip(1, preview + QStringLiteral("\nRead only: the schema names no type for this field"));
+        return;
+    }
+    const QString type = QString::fromLatin1(th::lab::typeName(named->type));
+    if (listType(named->type)) {
+        row->setToolTip(1, preview +
+                               QStringLiteral("\nRead only: a %1, whose own fields are edited one by one").arg(type));
+        return;
+    }
+    if (!editableType(named->type)) {
+        row->setToolTip(
+            1, preview + QStringLiteral("\nRead only: typed %1 by the schema; thcli lab set writes it").arg(type));
+        return;
+    }
+    if (target == nullptr) {
+        row->setToolTip(1, preview);
+        return;
+    }
+    // the chunk names a record and the id an entity: the next edit, the
+    // catalog and every reference find them by it
+    const bool record = target->locator.kind == th::lab::EditLocator::Kind::Record;
+    if ((record && path == "20") || (!record && path == "10")) {
+        row->setToolTip(1, preview + QStringLiteral("\nRead only: the %1 names the %2")
+                                         .arg(record ? QStringLiteral("chunk") : QStringLiteral("id"),
+                                              record ? QStringLiteral("record") : QStringLiteral("entity")));
+        return;
+    }
+    const Result<std::string> value =
+        th::lab::valueText(th::lab::codecOf(*schema, *named),
+                           bytes.subspan(static_cast<size_t>(node.span.offset), static_cast<size_t>(node.span.size())));
+    if (!value) {
+        row->setToolTip(1,
+                        preview + QStringLiteral("\nRead only: %1").arg(QString::fromStdString(value.error().message)));
+        return;
+    }
+    const QString text = QString::fromStdString(*value);
+    row->setText(1, text);
+    row->setData(1, kEditTextRole, text);
+    row->setData(1, kFieldPathRole, QString::fromStdString(path));
+    row->setData(1, kLocatorRole, QString::fromStdString(target->locator.text()));
+    row->setData(1, kFileRole, QString::fromStdString(file::toUtf8(target->file)));
+    row->setFlags(row->flags() | Qt::ItemIsEditable);
+    QString tip = text + QStringLiteral("\n%1: double click or F2 to edit").arg(type);
+    if (edits.edited(target->key, target->locator, path)) {
+        // the tint, and the bold face, which a selected row still shows
+        QFont font = row->font(0);
+        font.setBold(true);
+        row->setFont(0, font);
+        row->setFont(1, font);
+        row->setBackground(0, kEditedTint);
+        row->setBackground(1, kEditedTint);
+        tip += QStringLiteral("\nEdited in this session; Edit > Undo takes it back");
+    }
+    row->setToolTip(1, tip);
+}
+
+/// One row per field of the record at `record`, named after the schema where
+/// it knows the name, and a row of its own for a named field one level down
+/// (the box of a mesh and the rest of its geometry sit there).
+void addFieldRows(QTreeWidgetItem* parent, ByteSpan bytes, Span record, const th::lab::ClassSchema* schema,
+                  const FieldTarget* target, const EditSessions& edits)
+{
+    container::TreeLimits limits;
+    limits.maxDepth = 2;
+    limits.maxChildren = 64;
+    const container::Node root = container::buildTree(bytes, record, limits);
+    for (const container::Node& child : root.children) {
+        const std::string path = th::lab::joinPath(std::string(), child.id);
+        auto* row =
+            new QTreeWidgetItem(parent, {fieldLabel(child, schema, path), QString::fromStdString(child.preview)});
+        describeField(row, child, bytes, schema, path, target, edits);
+        if (!schema) {
+            continue;
+        }
+        for (const container::Node& leaf : child.children) {
+            const std::string leafPath = th::lab::joinPath(path, leaf.id);
+            if (!th::lab::fieldEntry(*schema, leafPath)) {
+                continue;
+            }
+            auto* item =
+                new QTreeWidgetItem(row, {fieldLabel(leaf, schema, leafPath), QString::fromStdString(leaf.preview)});
+            describeField(item, leaf, bytes, schema, leafPath, target, edits);
+            row->setExpanded(true);
+        }
+    }
+}
+
 } // namespace
 
 Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_context(context)
@@ -128,6 +327,7 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     m_tree->header()->setStretchLastSection(true);
     m_tree->setRootIsDecorated(true);
     m_tree->setAlternatingRowColors(true);
+    m_tree->setVisible(false); // until an asset is selected
 
     m_entityTitle = new QLabel;
     m_entityTitle->setWordWrap(true);
@@ -138,7 +338,8 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     m_entity->setHeaderLabels({QStringLiteral("Field"), QStringLiteral("Value")});
     m_entity->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_entity->header()->setStretchLastSection(true);
-    m_entity->setRootIsDecorated(false);
+    // the Fields row folds the fields of the record under it
+    m_entity->setRootIsDecorated(true);
     m_entity->setAlternatingRowColors(true);
     m_entity->setVisible(false);
 
@@ -283,6 +484,75 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
             m_context.openAsset(AssetRef::fromString(key.toStdString()));
         }
     });
+
+    // the value cells of the Structure and Fields rows: a double click or F2
+    // opens the line edit of the value column, whichever column was clicked
+    for (QTreeWidget* tree : {m_tree, m_entity}) {
+        tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        tree->setItemDelegate(new FieldDelegate(
+            [this](const QModelIndex& index, const QString& text) { commitField(index, text); }, tree));
+        connect(tree, &QTreeWidget::itemDoubleClicked, this, [tree](QTreeWidgetItem* item, int) {
+            if (item != nullptr && (item->flags() & Qt::ItemIsEditable)) {
+                tree->editItem(item, 1);
+            }
+        });
+        auto* edit = new QAction(QStringLiteral("Edit value"), tree);
+        edit->setShortcut(QKeySequence::fromString(QString::fromLatin1(shortcutEntry(Shortcut::EditField).keys),
+                                                   QKeySequence::PortableText));
+        edit->setShortcutContext(Qt::WidgetShortcut);
+        edit->setToolTip(QStringLiteral("Edit the value of the selected field"));
+        connect(edit, &QAction::triggered, this, [this, tree]() { editCurrent(tree); });
+        tree->addAction(edit);
+    }
+    // the row of the edit last applied is brought into view when the section
+    // is shown again with the new value
+    connect(&m_context, &AppContext::editApplied, this, [this](const QString& file, const QString&) {
+        const EditSessions::Session session = m_context.edits().find(file.toStdString());
+        if (!session || session->edits().empty()) {
+            return;
+        }
+        const lab::EditRequest& request = session->edits().back().request;
+        m_lastEditLocator = QString::fromStdString(request.locator.text());
+        m_lastEditField = QString::fromStdString(
+            request.locator.kind == lab::EditLocator::Kind::Walk ? request.locator.path : request.field);
+    });
+    connect(&m_context, &AppContext::editsChanged, this, &Inspector::onEditsChanged);
+}
+
+void Inspector::editCurrent(QTreeWidget* tree)
+{
+    QTreeWidgetItem* item = tree->currentItem();
+    if (item != nullptr && (item->flags() & Qt::ItemIsEditable)) {
+        tree->editItem(item, 1);
+    }
+}
+
+void Inspector::commitField(const QModelIndex& index, const QString& text)
+{
+    if (text == index.data(kEditTextRole).toString()) {
+        return; // nothing changed, and an edit to the same value is no edit
+    }
+    Result<lab::EditLocator> locator = lab::EditLocator::parse(index.data(kLocatorRole).toString().toStdString());
+    if (!locator) {
+        return;
+    }
+    lab::EditRequest request;
+    request.locator = std::move(*locator);
+    if (request.locator.kind != lab::EditLocator::Kind::Walk) {
+        request.field = index.data(kFieldPathRole).toString().toStdString();
+    }
+    request.value.text = text.toStdString();
+    m_context.applyEdit(file::fromUtf8(index.data(kFileRole).toString().toStdString()), std::move(request));
+}
+
+void Inspector::onEditsChanged(const QString& file)
+{
+    // the entity follows the map, which is read again from its session and
+    // selects the entity again; a record of a pack is shown again here
+    if (const project::AssetEntry* asset = m_context.selected();
+        asset != nullptr && (file.isEmpty() || QString::fromStdString(m_context.editKey(asset->file)) == file)) {
+        show(asset);
+    }
 }
 
 void Inspector::showCutsceneEvent()
@@ -499,6 +769,24 @@ void Inspector::showEntity()
     }
     row(QStringLiteral("Script"),
         entity->scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity->scriptName));
+
+    // the record itself, field by field: what the rows above are read from,
+    // and where a value is edited
+    const std::shared_ptr<const Bytes>& bytes = m_context.mapBytes();
+    const std::optional<AssetRef>& map = m_context.mapRef();
+    if (bytes && map && entity->span.end <= bytes->size()) {
+        auto* fields = new QTreeWidgetItem(m_entity, {QStringLiteral("Fields"), QString()});
+        fields->setToolTip(0, QStringLiteral("The fields of the entity record; a value the schema types as a number, "
+                                             "a vector, a string or a colour is edited with a double click or F2"));
+        FieldTarget target;
+        target.file = map->file;
+        target.key = m_context.editKey(map->file);
+        target.locator = lab::EditLocator::ofEntity(entity->id);
+        addFieldRows(fields, ByteSpan(*bytes), entity->span, lab::classSchema(entity->flag, lab::Scope::Map), &target,
+                     m_context.edits());
+        fields->setExpanded(true);
+        revealLastEdit(m_entity);
+    }
     showEntityScripts();
 }
 
@@ -711,6 +999,8 @@ QTreeWidgetItem* Inspector::addRow(const QString& key, const QString& value, con
 void Inspector::show(const project::AssetEntry* asset)
 {
     m_tree->clear();
+    // an empty tree would only take the room of the entity below it
+    m_tree->setVisible(asset != nullptr);
     if (!asset) {
         m_title->setText(QStringLiteral("Nothing selected"));
         return;
@@ -732,7 +1022,17 @@ void Inspector::show(const project::AssetEntry* asset)
                    .arg(asset->flag[2])
                    .arg(asset->flag[3]),
                general);
-        addRow(QStringLiteral("Offset"), QString::number(asset->offset), general);
+        QTreeWidgetItem* offset = addRow(QStringLiteral("Offset"), QString::number(asset->offset), general);
+        if (const EditSessions::Session session = m_context.editSession(asset->file)) {
+            // the catalog offset holds for the file as installed; the edited
+            // bytes keep the record wherever the edits before moved it
+            if (const Result<container::AssetRecord> record = session->record(asset->chunk)) {
+                offset->setText(1, QStringLiteral("%1 in the edited file (%2 as installed)")
+                                       .arg(record->span.offset)
+                                       .arg(asset->offset));
+                offset->setToolTip(1, offset->text(1));
+            }
+        }
 
         showStructure(*asset);
         if (asset->kind == AssetKind::Template) {
@@ -745,21 +1045,45 @@ void Inspector::show(const project::AssetEntry* asset)
 
 namespace {
 
-/// The record of a catalog entry, parsed from its bytes the way the pack
-/// hands it out.
-std::optional<container::AssetRecord> recordOf(const container::Pack& pack, const project::AssetEntry& asset)
+/// The bytes a catalog entry is read from: the bytes of the session of its
+/// pack, where the record is found by its chunk, or the pack as installed,
+/// where the catalog offset holds. `owner` keeps them alive.
+struct RecordView
 {
-    const std::optional<container::Record> record =
-        container::parseRecord(pack.bytes(), Span{asset.offset, asset.offset + asset.size});
+    std::shared_ptr<const void> owner;
+    ByteSpan bytes;
+    container::AssetRecord record;
+};
+
+std::optional<RecordView> recordView(AppContext& context, const project::AssetEntry& asset)
+{
+    RecordView view;
+    if (const EditSessions::Session session = context.editSession(asset.file)) {
+        Result<container::AssetRecord> record = session->record(asset.chunk);
+        if (!record) {
+            return std::nullopt;
+        }
+        view.owner = session;
+        view.bytes = session->bytes();
+        view.record = std::move(*record);
+        return view;
+    }
+    Result<std::shared_ptr<const container::Pack>> pack = context.packs().open(asset.file);
+    if (!pack) {
+        return std::nullopt;
+    }
+    const Span span{asset.offset, asset.offset + asset.size};
+    const std::optional<container::Record> record = container::parseRecord((*pack)->bytes(), span);
     if (!record) {
         return std::nullopt;
     }
-    container::AssetRecord out;
-    out.record = *record;
-    out.span = Span{asset.offset, asset.offset + asset.size};
-    out.chunk = asset.chunk;
-    out.name = asset.name;
-    return out;
+    view.owner = *pack;
+    view.bytes = (*pack)->bytes();
+    view.record.record = *record;
+    view.record.span = span;
+    view.record.chunk = asset.chunk;
+    view.record.name = asset.name;
+    return view;
 }
 
 QString numberText(const effect::Field* field)
@@ -807,17 +1131,14 @@ const project::AssetEntry* Inspector::namespaceEntry(u32 globalId, const std::fi
 
 void Inspector::showTemplateLinks(const project::AssetEntry& asset)
 {
-    Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(asset.file);
-    if (!pack) {
+    const std::optional<RecordView> view = recordView(m_context, asset);
+    if (!view) {
         return;
     }
-    const std::optional<container::AssetRecord> record = recordOf(**pack, asset);
-    if (!record) {
-        return;
-    }
+    const container::AssetRecord* record = &view->record;
     const project::Catalog* catalog = m_context.catalog();
     const QString links = QStringLiteral("Links");
-    for (const effect::EffectLink& link : effect::effectLinksOf((*pack)->bytes(), *record)) {
+    for (const effect::EffectLink& link : effect::effectLinksOf(view->bytes, *record)) {
         QString key = QStringLiteral("field %1").arg(link.hostField);
         if (!link.bone.empty()) {
             key += QStringLiteral(" at %1").arg(QString::fromStdString(link.bone));
@@ -842,7 +1163,7 @@ void Inspector::showTemplateLinks(const project::AssetEntry& asset)
 
     // the chase and guard behaviours of a character name a target priority
     // set of the system pack by id
-    const std::vector<effect::PriorityLink> priorities = effect::priorityLinksOf((*pack)->bytes(), *record);
+    const std::vector<effect::PriorityLink> priorities = effect::priorityLinksOf(view->bytes, *record);
     if (priorities.empty() || !m_context.project()) {
         return;
     }
@@ -872,15 +1193,11 @@ void Inspector::showTemplateLinks(const project::AssetEntry& asset)
 
 void Inspector::showActionSounds(const project::AssetEntry& asset)
 {
-    Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(asset.file);
-    if (!pack) {
+    const std::optional<RecordView> view = recordView(m_context, asset);
+    if (!view) {
         return;
     }
-    const std::optional<container::AssetRecord> record = recordOf(**pack, asset);
-    if (!record) {
-        return;
-    }
-    const Result<effect::Action> action = effect::parseAction((*pack)->bytes(), *record);
+    const Result<effect::Action> action = effect::parseAction(view->bytes, view->record);
     if (!action) {
         return;
     }
@@ -940,42 +1257,44 @@ void Inspector::showActionSounds(const project::AssetEntry& asset)
 
 void Inspector::showStructure(const project::AssetEntry& asset)
 {
-    Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(asset.file);
-    if (!pack) {
+    const std::optional<RecordView> view = recordView(m_context, asset);
+    const QString structure = QStringLiteral("Structure");
+    if (!view) {
+        // an edit renamed the chunk the catalog knows the record by
+        addRow(QStringLiteral("Record"), QStringLiteral("not in the edited file under this chunk"), structure);
         return;
     }
     container::TreeLimits limits;
-    limits.maxDepth = 2;
-    limits.maxChildren = 64;
-    const container::Node root =
-        container::buildTree((*pack)->bytes(), Span{asset.offset, asset.offset + asset.size}, limits);
+    limits.maxDepth = 0;
+    const container::Node root = container::buildTree(view->bytes, view->record.span, limits);
     const lab::ClassSchema* schema = lab::classSchema(asset.flag);
 
-    const QString structure = QStringLiteral("Structure");
     QTreeWidgetItem* head = addRow(QStringLiteral("Record"), QString::fromStdString(root.preview), structure);
     if (schema && head) {
         head->setToolTip(0, QString::fromUtf8(schema->summary.data(), static_cast<int>(schema->summary.size())));
     }
-    for (const container::Node& child : root.children) {
-        const std::string path = lab::joinPath(std::string(), child.id);
-        QTreeWidgetItem* row =
-            addRow(fieldLabel(child, schema, path), QString::fromStdString(child.preview), structure);
-        annotate(row, schema, path);
-        if (!schema || !row) {
-            continue;
-        }
-        // the box of a mesh and the rest of its geometry sit one level down,
-        // so a named grandchild earns a row of its own
-        for (const container::Node& leaf : child.children) {
-            const std::string leafPath = lab::joinPath(path, leaf.id);
-            if (!lab::fieldEntry(*schema, leafPath)) {
-                continue;
-            }
-            auto* item =
-                new QTreeWidgetItem(row, {fieldLabel(leaf, schema, leafPath), QString::fromStdString(leaf.preview)});
-            item->setToolTip(1, item->text(1));
-            annotate(item, schema, leafPath);
-            row->setExpanded(true);
+    if (head == nullptr || head->parent() == nullptr) {
+        return;
+    }
+    FieldTarget target;
+    target.file = asset.file;
+    target.key = m_context.editKey(asset.file);
+    target.locator = lab::EditLocator::record(asset.chunk);
+    addFieldRows(head->parent(), view->bytes, view->record.span, schema, &target, m_context.edits());
+    revealLastEdit(m_tree);
+}
+
+void Inspector::revealLastEdit(QTreeWidget* tree)
+{
+    if (m_lastEditLocator.isEmpty()) {
+        return;
+    }
+    for (QTreeWidgetItemIterator it(tree); *it != nullptr; ++it) {
+        QTreeWidgetItem* item = *it;
+        if (item->data(1, kLocatorRole).toString() == m_lastEditLocator &&
+            item->data(1, kFieldPathRole).toString() == m_lastEditField) {
+            tree->scrollToItem(item);
+            return;
         }
     }
 }
