@@ -218,4 +218,20 @@ using FieldVisit =
 /// counts, handing out the bytes instead of a count.
 void visitFields(ByteSpan file, const ClassSchema& root, const container::List& list, const FieldVisit& visit);
 
+/// One list the schema walk steps through: `list` itself under `root`, the
+/// lists on the way to every named field and every nested class, and the
+/// lists of the nested records themselves. A list the walk reaches by more
+/// than one path is handed out once per path.
+using ListVisit = std::function<void(const ClassSchema& schema, const container::List& list)>;
+
+/// Calls `visit` on every list the walk of visitFields() steps through, so a
+/// caller sees the whole structure the schema knows below `list` without a
+/// heuristic of its own. The entries of the named fields themselves are not
+/// read as lists here: their type says what they hold.
+void visitLists(ByteSpan file, const ClassSchema& root, const container::List& list, const ListVisit& visit);
+
+/// Both visits in one walk.
+void visitSchema(ByteSpan file, const ClassSchema& root, const container::List& list, const FieldVisit& fieldVisit,
+                 const ListVisit& listVisit);
+
 } // namespace th::lab

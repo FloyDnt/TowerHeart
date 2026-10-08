@@ -18,10 +18,26 @@ struct Entry
 {
     u32 id = 0;
     Span data;
+    /// Section of the header the entry was read from: the byte pairs (false)
+    /// or the i32 pairs of a big list (true). The game's files put an entry
+    /// in the i32 pairs exactly when its id is 128 or more or its offset 256
+    /// or more (fitsBytePair); a writer re-emits the section it read, since a
+    /// synthetic list may have been built by another rule.
+    bool wide = false;
 
     [[nodiscard]] u64 offset() const { return data.offset; }
     [[nodiscard]] u64 size() const { return data.size(); }
 };
+
+/// Whether the game's own writer stored an entry as a byte pair: the id is
+/// tested as a signed byte, the offset as an unsigned one. Census over every
+/// list the parsers reach in the installation (1 579 247 entries): no entry
+/// breaks the rule, and a list takes the big header exactly when one of its
+/// entries does not fit.
+[[nodiscard]] constexpr bool fitsBytePair(u32 id, u64 offset)
+{
+    return id < 128 && offset < 256;
+}
 
 /// The universal container structure of the game files.
 ///
@@ -29,9 +45,12 @@ struct Entry
 ///   * t < 128   : `t` entries of (u8 id, u8 offset)
 ///   * t >= 128  : i32 count, then `t - 128` entries of (u8 id, u8 offset),
 ///                 then `count` entries of (i32 id, i32 offset)
-/// Offsets are relative to the first byte after the list header. Entries are
-/// stored in ascending offset order, so each entry's data runs until the next
-/// entry begins.
+/// Offsets are relative to the first byte after the list header. Each section
+/// is stored in ascending offset order and the two interleave in the data, so
+/// `entries` merges them by offset (a tie keeps the byte section first and the
+/// stored order inside a section) and each entry's data runs until the next
+/// entry begins. The type byte and the section of every entry are kept, so a
+/// writer re-emits the header the file had.
 struct List
 {
     u8 type = 0;

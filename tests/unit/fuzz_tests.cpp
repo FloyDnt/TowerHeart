@@ -25,6 +25,7 @@
 #include <th/container/pack.hpp>
 #include <th/container/packed_pack.hpp>
 #include <th/container/tree.hpp>
+#include <th/container/writer.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 #include <th/effect/effect.hpp>
@@ -103,10 +104,26 @@ Result<container::Pack> openPack(ByteSpan input)
     return container::Pack::fromMemory(Bytes(input.begin(), input.end()), "fuzz.prp");
 }
 
+/// A pack that parses is written back: the same bytes except the payload
+/// size, which the writer recomputes rather than copies.
+void writeBack(const container::Pack& pack)
+{
+    const Result<Bytes> written = container::writePack(pack);
+    if (!written) {
+        throw std::runtime_error("the writer refused a pack the parser accepted: " + written.error().message);
+    }
+    const ByteSpan original = pack.bytes();
+    if (written->size() != original.size() || !std::equal(written->begin(), written->begin() + 12, original.begin()) ||
+        !std::equal(written->begin() + 16, written->end(), original.begin() + 16)) {
+        throw std::runtime_error("the writer changed the bytes of a pack the parser accepted");
+    }
+}
+
 void runPack(ByteSpan input)
 {
     if (Result<container::Pack> pack = openPack(input)) {
         touchPack(*pack);
+        writeBack(*pack);
     }
 }
 

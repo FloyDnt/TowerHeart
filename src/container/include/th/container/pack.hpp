@@ -30,6 +30,23 @@ struct PackHeader
     static constexpr u64 kTitleSize = 160;
 };
 
+/// The 16 byte tail that closes every pack and 36 of the 37 maps: the two
+/// markers, then eight bytes that differ from file to file. The lists of a
+/// file end in front of it.
+struct FileTail
+{
+    static constexpr u64 kSize = 16;
+    static constexpr u32 kFirstMarker = 0xDEADBEEFu;
+    static constexpr u32 kSecondMarker = 0xFEEDDEAFu;
+};
+
+/// Whether the last 16 bytes of `file` carry the two markers of the tail.
+[[nodiscard]] bool hasFileTail(ByteSpan file);
+
+/// Where the lists of a file end: 16 bytes before the end when the tail is
+/// there, the end of the file otherwise.
+[[nodiscard]] u64 listsEnd(ByteSpan file);
+
 /// Ids of the top level list of a pack. Items other than these are
 /// namespaces: list { 20 number, 21 -> [1] -> records, 30 -> [1] -> ... }
 /// holding object templates, effects and other editor side objects.
@@ -65,6 +82,7 @@ public:
     [[nodiscard]] const PackHeader& header() const { return m_header; }
     [[nodiscard]] const std::filesystem::path& path() const { return m_path; }
     [[nodiscard]] ByteSpan bytes() const { return m_view; }
+    /// The top level list: it runs from the end of the header to the tail.
     [[nodiscard]] const List& topList() const { return m_top; }
 
     /// All records of the main asset list (top item 26). Parsed once and kept

@@ -7,6 +7,7 @@ th_add_library(th_container
         include/th/container/pack.hpp
         include/th/container/packed_pack.hpp
         include/th/container/tree.hpp
+        include/th/container/writer.hpp
     SOURCES
         src/list.cpp
         src/file_kind.cpp
@@ -14,5 +15,6 @@ th_add_library(th_container
         src/pack.cpp
         src/packed_pack.cpp
         src/tree.cpp
+        src/writer.cpp
     PUBLIC_DEPS th::core
 )

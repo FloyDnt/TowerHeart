@@ -25,7 +25,8 @@ struct Counter
 class Sweep
 {
 public:
-    explicit Sweep(FieldVisit fieldVisit = {}) : m_fieldVisit(std::move(fieldVisit))
+    explicit Sweep(FieldVisit fieldVisit = {}, ListVisit listVisit = {})
+        : m_fieldVisit(std::move(fieldVisit)), m_listVisit(std::move(listVisit))
     {
         for (const ClassSchema& schema : allClasses()) {
             Counter counter;
@@ -48,11 +49,26 @@ public:
         }
         Counter& counter = m_counters.at(schema.name);
         ++counter.records;
+        if (m_listVisit) {
+            m_listVisit(schema, list);
+        }
+        // the lists a path steps through on its way, handed to the list visit
+        // under the class the path belongs to
+        const walk::ListVisit onList = [&](const container::List& inner) {
+            if (m_listVisit) {
+                m_listVisit(schema, inner);
+            }
+        };
         for (size_t i = 0; i < schema.fields.size(); ++i) {
-            if (m_fieldVisit) {
-                walk::forEachEntry(file, list, schema.fields[i].path, [&](const container::Entry& entry) {
-                    m_fieldVisit(schema, schema.fields[i], entry);
-                });
+            if (m_fieldVisit || m_listVisit) {
+                walk::forEachEntry(
+                    file, list, schema.fields[i].path,
+                    [&](const container::Entry& entry) {
+                        if (m_fieldVisit) {
+                            m_fieldVisit(schema, schema.fields[i], entry);
+                        }
+                    },
+                    onList);
             } else if (walk::hasPath(file, list, schema.fields[i].path)) {
                 ++counter.present[i];
             }
@@ -61,31 +77,44 @@ public:
             if (path.empty()) {
                 continue;
             }
-            walk::forEach(file, list, path, true, [&](const walk::Target& target) {
-                const ClassSchema* nested = target.hasFlag ? classSchema(target.flag, schema.scope) : nullptr;
-                if (nested != nullptr && nested != &schema) {
-                    visit(*nested, file, target.list, depth + 1);
-                } else if (nested == &schema) {
-                    visit(schema, file, target.list, depth + 1);
-                }
-            });
+            walk::forEach(
+                file, list, path, true,
+                [&](const walk::Target& target) {
+                    const ClassSchema* nested = target.hasFlag ? classSchema(target.flag, schema.scope) : nullptr;
+                    if (nested != nullptr && nested != &schema) {
+                        visit(*nested, file, target.list, depth + 1);
+                    } else if (nested == &schema) {
+                        visit(schema, file, target.list, depth + 1);
+                    } else if (m_listVisit) {
+                        // a record of a class the schema does not name: its
+                        // list is still one the walk reached
+                        m_listVisit(schema, target.list);
+                    }
+                },
+                onList);
         }
         const auto children = m_children.find(schema.name);
         if (children == m_children.end()) {
             return;
         }
         for (const ClassSchema* child : children->second) {
-            walk::forEach(file, list, child->outerPath, child->flagged, [&](const walk::Target& target) {
-                if (child->flagged && (!target.hasFlag || !child->flag.matches(target.flag))) {
-                    return;
-                }
-                // a family shares its bytes with the exact classes nested next
-                // to it, so the record goes to the class the flag really names
-                if (child->flagged && classSchema(target.flag, child->scope) != child) {
-                    return;
-                }
-                visit(*child, file, target.list, depth + 1);
-            });
+            walk::forEach(
+                file, list, child->outerPath, child->flagged,
+                [&](const walk::Target& target) {
+                    if (child->flagged && (!target.hasFlag || !child->flag.matches(target.flag))) {
+                        if (m_listVisit) {
+                            m_listVisit(schema, target.list);
+                        }
+                        return;
+                    }
+                    // a family shares its bytes with the exact classes nested next
+                    // to it, so the record goes to the class the flag really names
+                    if (child->flagged && classSchema(target.flag, child->scope) != child) {
+                        return;
+                    }
+                    visit(*child, file, target.list, depth + 1);
+                },
+                onList);
         }
     }
 
@@ -110,6 +139,7 @@ public:
 
 private:
     FieldVisit m_fieldVisit;
+    ListVisit m_listVisit;
     std::unordered_map<std::string_view, Counter> m_counters;
     std::unordered_map<std::string_view, std::vector<const ClassSchema*>> m_children;
 };
@@ -187,6 +217,19 @@ Result<std::vector<ClassPresence>> schemaPresenceInFile(const std::filesystem::p
 void visitFields(ByteSpan file, const ClassSchema& root, const container::List& list, const FieldVisit& visit)
 {
     Sweep sweep(visit);
+    sweep.visit(root, file, list, 0);
+}
+
+void visitLists(ByteSpan file, const ClassSchema& root, const container::List& list, const ListVisit& visit)
+{
+    Sweep sweep({}, visit);
+    sweep.visit(root, file, list, 0);
+}
+
+void visitSchema(ByteSpan file, const ClassSchema& root, const container::List& list, const FieldVisit& fieldVisit,
+                 const ListVisit& listVisit)
+{
+    Sweep sweep(fieldVisit, listVisit);
     sweep.visit(root, file, list, 0);
 }
 

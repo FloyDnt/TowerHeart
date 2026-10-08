@@ -3,9 +3,27 @@
 #include <th/core/file.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 
 namespace th::container {
+
+bool hasFileTail(ByteSpan file)
+{
+    if (file.size() < FileTail::kSize) {
+        return false;
+    }
+    u32 first = 0;
+    u32 second = 0;
+    std::memcpy(&first, file.data() + file.size() - FileTail::kSize, sizeof(first));
+    std::memcpy(&second, file.data() + file.size() - FileTail::kSize + sizeof(first), sizeof(second));
+    return first == FileTail::kFirstMarker && second == FileTail::kSecondMarker;
+}
+
+u64 listsEnd(ByteSpan file)
+{
+    return hasFileTail(file) ? file.size() - FileTail::kSize : file.size();
+}
 
 Result<Pack> Pack::open(const std::filesystem::path& path)
 {
@@ -71,7 +89,9 @@ Status Pack::parseHeader()
         return Error(std::string("bad pack header: ") + e.what());
     }
 
-    std::optional<List> top = parseList(m_view, Span{PackHeader::kSize, m_view.size()});
+    // the top list ends where the tail starts; a pack built in memory without
+    // a tail runs to its end
+    std::optional<List> top = parseList(m_view, Span{PackHeader::kSize, listsEnd(m_view)});
     if (!top) {
         return Error("the top level list of the pack is malformed");
     }
