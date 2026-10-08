@@ -232,7 +232,11 @@ TEST_CASE("thcli lab schema --markdown gives one row per field and a header", "[
     const std::string table = lab::renderSchemaMarkdown(*mesh);
     const auto lines = static_cast<size_t>(std::count(table.begin(), table.end(), '\n'));
     CHECK(lines == mesh->fields.size() + 2); // the header row and the separator row
-    CHECK(table.substr(0, 2) == "| ");
+    CHECK(table.rfind("| path | name | type | confidence |\n|---|---|---|---|\n", 0) == 0);
+    CHECK(table.find(" | fact |\n") != std::string::npos);
+    CHECK(table.find(" | hypothesis |\n") != std::string::npos);
+    // the table is plain ASCII: no byte of it belongs to another script
+    CHECK(std::none_of(table.begin(), table.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; }));
 }
 
 TEST_CASE("thcli lab schema --class refuses a name neither the schema nor the flag parser knows", "[lab]")
