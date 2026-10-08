@@ -3,6 +3,7 @@
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 
+#include <string>
 #include <string_view>
 
 // The compiler the tests hold the byte code against: Lua 5.0.3 itself, built
@@ -19,7 +20,13 @@ enum class Numerals
     Double,
 };
 
-/// Compiles `source` and dumps the main function in the layout of the game:
+/// The bytes the compiler of the game read for `utf8`: the editor wrote its
+/// scripts in Windows-1252 and the readers hand them out as UTF-8, so every
+/// character of that code page goes back to its byte. A character the code
+/// page lacks keeps its UTF-8 bytes.
+[[nodiscard]] std::string windows1252Of(std::string_view utf8);
+
+/// Compiles `source` (UTF-8, through windows1252Of()) and dumps the main function in the layout of the game:
 /// little endian, 4 byte int, size_t and instruction, 8 byte number. The dump
 /// of Lua itself writes the host size_t, which is 8 bytes on x64, so the dump
 /// is done here. `chunkName` becomes the source name of the chunk and shows

@@ -1,5 +1,7 @@
 #include <th/core/json.hpp>
+#include <th/core/strings.hpp>
 
+#include <cassert>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -215,8 +217,13 @@ private:
 
 void writeString(std::string& out, const std::string& s)
 {
+    // JSON text is UTF-8; a string that is not was read off a file without
+    // str::utf8FromFileBytes(), and is repaired here rather than written broken
+    const bool valid = str::isUtf8(s);
+    assert(valid && "a string handed to the JSON writer is not UTF-8");
+    const std::string repaired = valid ? std::string() : str::utf8Sanitized(s);
     out.push_back('"');
-    for (const char c : s) {
+    for (const char c : valid ? s : repaired) {
         switch (c) {
         case '"': out += "\\\""; break;
         case '\\': out += "\\\\"; break;

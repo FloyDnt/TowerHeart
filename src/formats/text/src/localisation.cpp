@@ -290,7 +290,8 @@ Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& 
                 continue;
             }
             const std::string source = relative + " item " + std::to_string(item);
-            if (Status status = add(parseStringTable(asText(block->text)), source, path, item, block->path); !status) {
+            const std::string text = str::utf8FromFileBytes(asText(block->text));
+            if (Status status = add(parseStringTable(text), source, path, item, block->path); !status) {
                 return status.error();
             }
         }
@@ -307,8 +308,8 @@ Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& 
             return Error(relativeTo(gameRoot, path) + ": " + plain.error().message);
         }
         const std::string source = relativeTo(gameRoot, path);
-        if (Status status = add(parseStringTable(asText(ByteSpan(plain->data(), plain->size()))), source, path, 0);
-            !status) {
+        const std::string text = str::utf8FromFileBytes(asText(ByteSpan(plain->data(), plain->size())));
+        if (Status status = add(parseStringTable(text), source, path, 0); !status) {
             return status.error();
         }
     }

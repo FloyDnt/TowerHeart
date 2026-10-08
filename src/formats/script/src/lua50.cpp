@@ -1,4 +1,5 @@
 #include <th/core/byte_reader.hpp>
+#include <th/core/strings.hpp>
 #include <th/script/lua50.hpp>
 
 #include <algorithm>
@@ -174,7 +175,7 @@ private:
         if (n > 0 && raw[n - 1] == 0) {
             --n;
         }
-        return std::string(reinterpret_cast<const char*>(raw.data()), n);
+        return str::utf8FromFileBytes(std::string_view(reinterpret_cast<const char*>(raw.data()), n));
     }
 
     LuaConstant readConstant()

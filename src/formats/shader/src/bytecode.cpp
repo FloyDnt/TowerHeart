@@ -1,4 +1,5 @@
 #include <th/core/byte_reader.hpp>
+#include <th/core/strings.hpp>
 #include <th/shader/shader.hpp>
 
 #include <cstring>
@@ -69,7 +70,8 @@ std::string readString(ByteSpan table, u64 at)
     while (stop < end && *stop != 0) {
         ++stop;
     }
-    return std::string(reinterpret_cast<const char*>(begin), static_cast<size_t>(stop - begin));
+    return str::utf8FromFileBytes(
+        std::string_view(reinterpret_cast<const char*>(begin), static_cast<size_t>(stop - begin)));
 }
 
 /// D3DXSHADER_TYPEINFO: class, type, rows, columns, elements, member count and

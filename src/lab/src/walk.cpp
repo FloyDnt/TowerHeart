@@ -109,6 +109,29 @@ void forEach(ByteSpan file, const container::List& list, std::string_view path, 
     step(file, list, path, expectRecord, visit);
 }
 
+void forEachEntry(ByteSpan file, const container::List& list, std::string_view path, const EntryVisit& visit)
+{
+    std::string_view rest;
+    const std::string_view segment = head(path, rest);
+    const bool anyId = segment == "*";
+    const std::optional<u32> wanted = anyId ? std::nullopt : idOf(segment);
+    if (!anyId && !wanted) {
+        return;
+    }
+    for (const container::Entry& entry : list.entries) {
+        if (wanted && entry.id != *wanted) {
+            continue;
+        }
+        if (rest.empty()) {
+            visit(entry);
+            continue;
+        }
+        if (const std::optional<container::List> inner = nested(file, entry)) {
+            forEachEntry(file, *inner, rest, visit);
+        }
+    }
+}
+
 bool hasPath(ByteSpan file, const container::List& list, std::string_view path)
 {
     std::string_view rest;

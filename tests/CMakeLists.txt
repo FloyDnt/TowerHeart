@@ -19,6 +19,7 @@ add_executable(th_tests
     unit/app_settings_tests.cpp
     unit/toast_queue_tests.cpp
     unit/json_tests.cpp
+    unit/encoding_tests.cpp
     unit/lab_tests.cpp
     unit/schema_tests.cpp
     unit/catalog_cache_tests.cpp

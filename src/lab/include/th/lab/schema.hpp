@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/container/file_kind.hpp>
+#include <th/container/list.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 
@@ -206,5 +207,15 @@ using PresenceProgress = std::function<void(size_t done, size_t total, const std
 /// bytes at `start` hold, and the classes nested in it are walked as well.
 [[nodiscard]] Result<std::vector<ClassPresence>> schemaPresenceInFile(const std::filesystem::path& file,
                                                                       std::string_view root, u64 start);
+
+/// One field the schema names, met in the bytes of a file: the class and the
+/// entry of the schema, and the entry of the list that holds its bytes.
+using FieldVisit =
+    std::function<void(const ClassSchema& schema, const FieldEntry& field, const container::Entry& entry)>;
+
+/// Calls `visit` on every field of the schema in `list`, read as a record of
+/// class `root`, and in the classes nested in it: the walk schemaPresence()
+/// counts, handing out the bytes instead of a count.
+void visitFields(ByteSpan file, const ClassSchema& root, const container::List& list, const FieldVisit& visit);
 
 } // namespace th::lab

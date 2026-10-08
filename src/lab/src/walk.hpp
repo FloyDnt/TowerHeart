@@ -33,6 +33,13 @@ using Visit = std::function<void(const Target&)>;
 /// on are read as a record first or as a plain list first.
 void forEach(ByteSpan file, const container::List& list, std::string_view path, bool expectRecord, const Visit& visit);
 
+using EntryVisit = std::function<void(const container::Entry&)>;
+
+/// Calls `visit` on every entry the path names, "*" standing for every entry
+/// of the list at that point: the bytes of a field rather than a list read
+/// out of them.
+void forEachEntry(ByteSpan file, const container::List& list, std::string_view path, const EntryVisit& visit);
+
 /// Whether the list carries the field the path names.
 [[nodiscard]] bool hasPath(ByteSpan file, const container::List& list, std::string_view path);
 
