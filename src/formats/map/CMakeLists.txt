@@ -5,6 +5,7 @@ th_add_library(th_map
         include/th/map/map.hpp
         include/th/map/map_file.hpp
         include/th/map/placement.hpp
+        include/th/map/references.hpp
         include/th/map/script_calls.hpp
         include/th/map/script_index.hpp
         include/th/map/template_index.hpp
@@ -14,6 +15,7 @@ th_add_library(th_map
         src/map.cpp
         src/map_file.cpp
         src/placement.cpp
+        src/references.cpp
         src/script_calls.cpp
         src/script_index.cpp
         src/template_index.cpp

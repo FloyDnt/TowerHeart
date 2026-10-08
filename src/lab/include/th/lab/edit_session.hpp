@@ -45,29 +45,57 @@ struct EditLocator
     [[nodiscard]] bool operator==(const EditLocator& other) const = default;
 };
 
-/// One field to set: where, which field of the record or the entity (a path
-/// of the schema or the name it gives the field; a walk names the field by
-/// its own path and leaves this empty), and the value.
+/// One edit: a field to set (where, which field of the record or the entity,
+/// a path of the schema or the name it gives the field, and the value; a walk
+/// names the field by its own path and leaves `field` empty), a copy of a
+/// record or an entity, or its removal.
 struct EditRequest
 {
+    enum class Kind
+    {
+        Set,   // the field of the record or the entity set to the value
+        Copy,  // a copy of the entity or the record put at the end of its list
+        Remove // the entity or the record taken out of its list
+    };
+
     EditLocator locator;
     std::string field;
     EditValue value;
+    Kind kind = Kind::Set;
+    /// Copy: the id of the copy, field 10 of an entity or field 22 of a record
+    /// of a pack. Zero asks for the next id the rule gives (one above the
+    /// highest id of the map; item 19 of the pack), and the request a session
+    /// logs then carries the id it gave, so a replay gives the same one.
+    u32 newId = 0;
+    /// Copy of a record: the chunk of the copy; empty asks for the next index
+    /// of the namespace and kind of the original.
+    std::string newChunk;
+    /// Copy of an entity: "x,y,z" for field 20; empty keeps the position of
+    /// the original.
+    std::string position;
+    /// Copy of an entity: the copy keeps field 12, the script name. Off by
+    /// default, since a second entity with the name of the first would answer
+    /// to the scripts of the first.
+    bool keepName = false;
 };
 
 /// One edit written on one line, as the command line and the automation of
-/// the window take it: "<locator> <field> <value>", the locator
+/// the window take it. A field set: "<locator> <field> <value>", the locator
 /// record=<chunk>, entity=<id> or walk=<path>; a walk names its field itself
 /// and the value follows it directly. The value runs to the end of the line
 /// and may hold spaces; "@<path>" stands for the bytes of a file, "@@" at the
-/// start for a text that starts with "@".
+/// start for a text that starts with "@". A copy: "copy entity=<id>
+/// [position=<x,y,z>] [id=<new id>] [keep-name]" or "copy record=<chunk>
+/// [chunk=<new chunk>] [id=<global id>]". A removal: "remove entity=<id>" or
+/// "remove record=<chunk>".
 [[nodiscard]] Result<EditRequest> parseEditRequest(std::string_view text);
 
 /// A request a session applied.
 struct SessionEdit
 {
     /// The request as it was applied: the field (the path of a walk) given as
-    /// the schema path it resolved to, so a replay names the same field.
+    /// the schema path it resolved to, so a replay names the same field; the
+    /// id and the chunk a copy was given.
     EditRequest request;
     std::string fieldName; // the name the schema gives the field, "position"
     std::string className; // the class the field was read in, "environmentZone"
@@ -75,11 +103,18 @@ struct SessionEdit
     /// name, or "entity <id>" when it carries neither), the name of a record
     /// (its chunk when it has none), the file name for a field of the top list.
     std::string subject;
-    /// What setField() did. The bytes of the file are not kept here: the
-    /// session holds the current ones and rebuilds any other from the original.
+    /// What setField() did, or for a copy and a removal the sizes, the lists
+    /// laid out again, the fields recomputed (item 19 of a pack) and the
+    /// warnings; the values name the record that came or went. The bytes of
+    /// the file are not kept here: the session holds the current ones and
+    /// rebuilds any other from the original.
     FieldEdit result;
+    /// A removal: what else in the file referred to the record by id or by
+    /// name, which the removal leaves as it was (map::referencesTo).
+    std::vector<std::string> references;
 
-    /// "position of PQ_BLOCKER_01", the name the Edit menu gives the edit.
+    /// "position of PQ_BLOCKER_01", "copy of PQ_BLOCKER_01", "removal of
+    /// PQ_BLOCKER_01": the name the Edit menu gives the edit.
     [[nodiscard]] std::string label() const;
 };
 
@@ -150,10 +185,15 @@ private:
 /// A recipe replays the edits of a session on another installation: the path
 /// of the file under the game root, its size and its first and last 16 bytes
 /// (a check that the recipe meets the file it was made for), then the edits in
-/// order, each `{"record": "<chunk>" | "entity": <id> | "walk": "<path>",
-/// "field": "<path>", "value": "<text>"}`; a value read from a file carries
-/// `"file": "text"` when its bytes are UTF-8 and are stored as they are, and
-/// `"file": "hex"` when they are not and the value holds them as hex digits.
+/// order. A field set is `{"record": "<chunk>" | "entity": <id> | "walk":
+/// "<path>", "field": "<path>", "value": "<text>"}`; a value read from a file
+/// carries `"file": "text"` when its bytes are UTF-8 and are stored as they
+/// are, and `"file": "hex"` when they are not and the value holds them as hex
+/// digits. A copy is `{"copy": {"entity": <id>}, "to": {"id": <new id>,
+/// "position": "x,y,z"}}` (with `"keepName": true` in "to" when the copy keeps
+/// the script name) or `{"copy": {"record": "<chunk>"}, "to": {"chunk": "<new
+/// chunk>", "id": <global id>}}`; a removal `{"remove": {"entity": <id>}}` or
+/// `{"remove": {"record": "<chunk>"}}`.
 inline constexpr int kRecipeVersion = 1;
 
 [[nodiscard]] Result<json::Value> recipeOf(const EditSession& session);

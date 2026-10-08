@@ -117,7 +117,8 @@ int main(int argc, char** argv)
     // rules keep off the owner's desktop); --edit "<locator> <field> <value>"
     // edits the file of the asset --open names once it is open (repeatable,
     // applied in order: "entity=<id> position 1,2,3" on a map,
-    // "record=<chunk> 36 1.8" on a record of a pack, "walk=<path> <value>"),
+    // "record=<chunk> 36 1.8" on a record of a pack, "walk=<path> <value>",
+    // "copy entity=<id> position=<x,y,z>", "remove entity=<id>"),
     // --undo presses Edit > Undo once the edits have landed (repeatable), and
     // --save-mod "<folder>" then writes the edited files into that folder the
     // way File > Save as mod folder does

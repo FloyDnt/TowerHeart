@@ -35,6 +35,14 @@ inline constexpr u32 kMapId = 34;
 /// Item 35 holds the map states: records (186,0,0,4) naming a state and the
 /// layers it switches, see MapState.
 inline constexpr u32 kStates = 35;
+/// Items 33, 36 and 127 each hold one Lua chunk of the map itself, the same
+/// {21 source, 22 size, 23 byte code} block a script record keeps in its
+/// field 30: 33 and 36 on all 37 maps, 127 on 36, with 8, 1 and 16 of them
+/// empty. Which event runs each is not known; the chunk of item 36 of the
+/// tower destroys the stair rubble once a mistress is in.
+inline constexpr u32 kMapChunk33 = 33;
+inline constexpr u32 kMapChunk36 = 36;
+inline constexpr u32 kMapChunk127 = 127;
 inline constexpr u32 kSpawnGroups = 100;
 inline constexpr u32 kCameras = 102;
 inline constexpr u32 kCutscenes = 103;
@@ -257,6 +265,11 @@ struct Entity
     /// them a script of item 25 of the same map. The slot is kept as read;
     /// which event a slot stands for is not known.
     std::vector<ScriptHook> hooks;
+    /// Field 61/1 of a logic entity of class 21: records (119,0,70,0) of
+    /// {10 -> the id of another entity of the map, 11 -> i32}, the members the
+    /// entity gathers. 3 360 on the 37 maps of the game, 101 of them naming
+    /// an id no record of the map carries. Empty on every other class.
+    std::vector<u32> members;
     Span span; // record bytes inside the file
 
     /// Where the light of the entity shines from: its position plus the
@@ -545,6 +558,10 @@ struct Map
     std::vector<Cutscene> cutscenes;
     std::vector<CutsceneBody> cutsceneBodies;
     std::vector<ScriptEntry> scripts;
+    /// The chunks of items 33, 36 and 127 that hold byte code, in that order,
+    /// named "item 33" and so on with the id left at zero: the scripts of the
+    /// map itself rather than of its records.
+    std::vector<ScriptEntry> mapChunks;
     std::vector<MapState> states;
     MapStartState startState;
     std::vector<std::string> warnings;

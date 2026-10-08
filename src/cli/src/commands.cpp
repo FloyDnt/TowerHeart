@@ -130,7 +130,7 @@ constexpr const char* kBoolOptions[] = {
     "verbose",   "quiet",           "json",    "help",           "list",        "flip",         "entities",
     "unknown",   "expansion",       "source",  "embed-textures", "dry-run",     "no-overwrite", "script-listing",
     "text-only", "map-empty-nodes", "aligned", "fields",         "ignore-case", "markdown",     "disasm",
-    "slots",     "priorities",      "calls"};
+    "slots",     "priorities",      "calls",   "keep-name"};
 // Options that take a value.
 constexpr const char* kValueOptions[] = {
     "log",          "offset",     "end",          "depth",        "children",
@@ -140,7 +140,8 @@ constexpr const char* kValueOptions[] = {
     "model-format", "animations", "audio-format", "video-format", "map-terrain-texture",
     "preset",       "class",      "field",        "path",         "walk",
     "min-share",    "width",      "f32",          "i32",          "bytes",
-    "limit",        "value",      "value-file",   "entity",       "game"};
+    "limit",        "value",      "value-file",   "entity",       "game",
+    "position",     "id",         "chunk"};
 
 /// An option that may be given more than once, each value whole: cxxopts would
 /// split the value of a vector option at its commas, and a vector value of a
@@ -338,6 +339,10 @@ Args parseArgs(int argc, char** argv)
         "value", "lab set: the new value of the field", cxxopts::value<std::string>())(
         "value-file", "lab set: a file whose bytes are the new value", cxxopts::value<std::string>())(
         "entity", "lab set: id or script name of the map entity to edit", cxxopts::value<std::string>())(
+        "position", "lab copy: x,y,z where the copy of an entity stands", cxxopts::value<std::string>())(
+        "id", "lab copy: the id of the copy (an entity id, the global id of a record)", cxxopts::value<std::string>())(
+        "chunk", "lab copy: the chunk of the copy of a record",
+        cxxopts::value<std::string>())("keep-name", "lab copy: the copy of an entity keeps the script name")(
         "game", "mod: the game root the edits are made to", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
@@ -533,6 +538,17 @@ int runHelp(const Args&)
     line("            --out <copy>                         top list (28/12, its value from a file); --out inside");
     line("                                                the game is refused; a value starting with - goes as");
     line("                                                --value=-1");
+    line("  thcli lab copy <root> <map.omp>              a copy of an entity at the end of the list of its group,");
+    line("            --entity <id|name>                   with the next free id of the map (one above the highest id");
+    line("            [--position <x,y,z>] [--id <id>]     of its records), the position given with the navigation");
+    line("            [--keep-name] --out <copy>           cell 22/23 following it, and no script name unless kept");
+    line("  thcli lab copy <root> <file>|<chunk>         a copy of a record of a pack: the next chunk index of its");
+    line("            [--chunk <chunk>] [--id <id>]        namespace and kind, the global id from item 19, which");
+    line("            --out <copy>                         goes up by one");
+    line("  thcli lab remove <root> <map.omp>            an entity, or a record of a pack, taken out of its list;");
+    line("            --entity <id|name> --out <copy>      what refers to an entity by id or by name is listed and");
+    line("  thcli lab remove <root> <file>|<chunk>       left as it is");
+    line("            --out <copy>");
     line("");
     line("  mod folders - edited files in the layout of the game, outside it, each with a recipe of its edits:");
     line("  thcli mod recipe <file> --game <root>        edits of one file in one session, written under <folder>");
@@ -4949,16 +4965,233 @@ int labSet(const Args& args)
     return 0;
 }
 
+/// What a copy or a removal did: the record that came or went, the id and
+/// the chunk of a copy, the references a removal leaves, then the sizes and
+/// the lists as for a field.
+void printRecordEdit(const lab::SessionEdit& edit)
+{
+    const lab::EditRequest& request = edit.request;
+    if (request.kind == lab::EditRequest::Kind::Copy) {
+        line("copy of    : {}  {} of {}", request.locator.text(), edit.subject, edit.className);
+        if (request.locator.kind == lab::EditLocator::Kind::Entity) {
+            line("new id     : {}", request.newId);
+            line("position   : {}", request.position.empty() ? "the one of the original" : request.position);
+            line("script name: {}", request.keepName ? "kept" : "left out");
+        } else {
+            line("new chunk  : {}", request.newChunk);
+            if (request.newId != 0) {
+                line("global id  : {}", request.newId);
+            }
+        }
+    } else {
+        line("removed    : {}  {} of {}", request.locator.text(), edit.subject, edit.className);
+        line("references : {}", edit.references.empty() ? "none in the file" : std::to_string(edit.references.size()));
+        for (const std::string& reference : edit.references) {
+            line("             {}", reference);
+        }
+    }
+    line("file size  : {} -> {} bytes", str::groupDigits(edit.result.oldSize), str::groupDigits(edit.result.newSize));
+    const size_t relaid = static_cast<size_t>(std::count_if(edit.result.lists.begin(), edit.result.lists.end(),
+                                                            [](const container::ListChange& c) { return c.relaid; }));
+    line("lists      : {} from the top to the record, {} laid out again", edit.result.lists.size(), relaid);
+    for (const container::ListChange& change : edit.result.lists) {
+        if (change.oldCount != change.newCount) {
+            line("entries    : list at byte {}: {} -> {}{}", change.headerOffset, change.oldCount, change.newCount,
+                 change.renumbered ? ", numbered again from the first" : "");
+        }
+    }
+    for (const std::string& recomputed : edit.result.recomputed) {
+        line("recomputed : {}", recomputed);
+    }
+    for (const std::string& warning : edit.result.warnings) {
+        line("warning    : {}", warning);
+    }
+}
+
 /// An edit of a session the way lab set reports one.
 void printSessionEdit(size_t number, const lab::SessionEdit& edit)
 {
     line("{}: {}  {}", pad("edit " + std::to_string(number), 11), edit.request.locator.text(), edit.subject);
+    if (edit.request.kind != lab::EditRequest::Kind::Set) {
+        printRecordEdit(edit);
+        return;
+    }
     if (edit.request.locator.kind != lab::EditLocator::Kind::Walk) {
         line("field      : {} {} of {}", edit.request.field, edit.fieldName, edit.className);
     } else {
         line("field      : {} {} of {}", edit.request.locator.path, edit.fieldName, edit.className);
     }
     printFieldEdit(edit.result);
+}
+
+/// Where lab copy and lab remove work: the file under the game root, the
+/// entity (by id or script name) or the record (by chunk) in it.
+struct LabPlace
+{
+    std::filesystem::path gameRoot;
+    std::filesystem::path path;
+    std::filesystem::path relative; // below the game root, or the file name of a copy elsewhere
+    lab::EditLocator locator;
+    std::string description;
+};
+
+/// `<root> <map.omp> --entity <id|name>` or `<root> <file>|<chunk>`, the way
+/// lab set reads them; --out must not lie in the game or be the file itself.
+Result<LabPlace> resolveLabPlace(const Args& args, std::string_view usage)
+{
+    if (args.positional.size() < 3 || !args.has("out")) {
+        return Error(std::string(usage));
+    }
+    LabPlace place;
+    place.gameRoot = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
+    if (!ContentRoot{place.gameRoot}.valid()) {
+        return Error("not a game installation (Resources/ and Maps/ expected): " + args.positional[1]);
+    }
+    if (args.has("entity")) {
+        const std::filesystem::path given = file::fromUtf8(args.positional[2]);
+        place.path = given.is_absolute() ? given : place.gameRoot / given;
+        Result<map::Map> parsed = map::loadMap(place.path);
+        if (!parsed) {
+            return parsed.error();
+        }
+        const std::string wanted = args.get("entity");
+        u32 wantedId = 0;
+        const char* end = wanted.data() + wanted.size();
+        const bool byId = !wanted.empty() && std::from_chars(wanted.data(), end, wantedId).ptr == end;
+        std::vector<const map::Entity*> matches;
+        std::string groupName;
+        for (const map::EntityGroup& group : parsed->groups) {
+            for (const map::Entity& entity : group.entities) {
+                if (byId ? entity.id == wantedId : str::iequals(entity.scriptName, wanted)) {
+                    matches.push_back(&entity);
+                    groupName = group.name;
+                }
+            }
+        }
+        if (matches.empty()) {
+            return Error("no entity of the map carries the id or the script name " + wanted);
+        }
+        if (matches.size() > 1) {
+            std::string ids;
+            for (const map::Entity* match : matches) {
+                ids += " " + std::to_string(match->id);
+            }
+            return Error(str::format("{} entities carry the script name {}; name one by its id:{}", matches.size(),
+                                     wanted, ids));
+        }
+        const map::Entity& entity = *matches.front();
+        place.locator = lab::EditLocator::ofEntity(entity.id);
+        place.description = str::format("entity {} {} of group {}, template {}", entity.id,
+                                        entity.scriptName.empty() ? std::string("(no script name)") : entity.scriptName,
+                                        groupName, entity.templateId);
+    } else {
+        const std::string key = args.positional[2];
+        if (key.find('|') == std::string::npos) {
+            return Error("a record is addressed as <file>|<chunk>, the file relative to the game root or a copy "
+                         "given by its full path; an entity by --entity <id|name>");
+        }
+        Result<lab::Target> target = lab::openKey(place.gameRoot, key);
+        if (!target) {
+            return target.error();
+        }
+        if (!target->record) {
+            return Error("the bytes of " + target->label() + " are not a record");
+        }
+        place.path = target->address.file;
+        place.locator = lab::EditLocator::record(target->address.chunk);
+        place.description = str::format("{}  {}", target->address.chunk, target->address.name);
+        Result<Bytes> head = file::readHead(place.path, 64);
+        if (head && container::isPackedPack(*head)) {
+            return Error("a console pack cannot be written back: there is no compressor for its packed form");
+        }
+    }
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (file::liesUnder(out, place.gameRoot)) {
+        return Error("--out lies inside the game folder " + file::toUtf8(place.gameRoot) +
+                     "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    }
+    if (file::samePath(out, place.path)) {
+        return Error("--out names the file being edited; the edit writes a copy");
+    }
+    // the path below the root names the file in the session; a copy elsewhere
+    // goes by its file name
+    place.relative = file::liesUnder(place.path, place.gameRoot) ? place.path.lexically_relative(place.gameRoot)
+                                                                 : place.path.filename();
+    return place;
+}
+
+/// The request applied in a session over the file and the result written to
+/// --out, with the report of the edit.
+int runRecordRequest(const LabPlace& place, const lab::EditRequest& request, const Args& args)
+{
+    Result<Bytes> data = file::readAll(place.path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    Result<lab::EditSession> session = lab::EditSession::open(std::move(*data), place.relative);
+    if (!session) {
+        return fail(session.error().message);
+    }
+    Result<lab::SessionEdit> edit = session->apply(request);
+    if (!edit) {
+        return fail(edit.error().message);
+    }
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (Status status = file::writeAll(out, session->bytes()); !status) {
+        return fail(status.error().message);
+    }
+    line("file       : {}", file::toUtf8(place.path));
+    line("record     : {}", place.description);
+    printRecordEdit(*edit);
+    line("written    : {}", file::toUtf8(out));
+    line("read back  : the copy opens again and holds the records of the list");
+    return 0;
+}
+
+/// lab copy: a copy of an entity of a map or of a record of a pack, written
+/// into a copy of the file.
+int labCopy(const Args& args)
+{
+    constexpr std::string_view kUsage =
+        "usage: thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] "
+        "--out <copy>, or thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <global id>] --out <copy>";
+    Result<LabPlace> place = resolveLabPlace(args, kUsage);
+    if (!place) {
+        return fail(place.error().message);
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Copy;
+    request.locator = place->locator;
+    request.position = args.get("position");
+    request.newChunk = args.get("chunk");
+    request.keepName = args.has("keep-name");
+    if (args.has("id")) {
+        const std::string text = args.get("id");
+        u32 id = 0;
+        const char* end = text.data() + text.size();
+        const std::from_chars_result parsed = std::from_chars(text.data(), end, id);
+        if (text.empty() || parsed.ec != std::errc() || parsed.ptr != end || id == 0) {
+            return fail("--id takes a number above zero");
+        }
+        request.newId = id;
+    }
+    return runRecordRequest(*place, request, args);
+}
+
+/// lab remove: an entity of a map or a record of a pack taken out, written
+/// into a copy of the file.
+int labRemove(const Args& args)
+{
+    constexpr std::string_view kUsage = "usage: thcli lab remove <root> <map.omp> --entity <id|name> --out <copy>, or "
+                                        "thcli lab remove <root> <file>|<chunk> --out <copy>";
+    Result<LabPlace> place = resolveLabPlace(args, kUsage);
+    if (!place) {
+        return fail(place.error().message);
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Remove;
+    request.locator = place->locator;
+    return runRecordRequest(*place, request, args);
 }
 
 /// The game root of the mod commands: --game, which has to be an installation
@@ -5079,6 +5312,12 @@ int runLab(const Args& args)
     if (sub == "set") {
         return labSet(args);
     }
+    if (sub == "copy") {
+        return labCopy(args);
+    }
+    if (sub == "remove") {
+        return labRemove(args);
+    }
     if (sub == "hex") {
         return labHex(args);
     }
@@ -5097,8 +5336,8 @@ int runLab(const Args& args)
     if (sub == "schema") {
         return labSchema(args);
     }
-    return fail(
-        "usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set ...  (thcli help lists the arguments)");
+    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set|copy|remove ...  (thcli help "
+                "lists the arguments)");
 }
 
 int runMod(const Args& args)

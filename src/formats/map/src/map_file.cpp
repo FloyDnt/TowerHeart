@@ -104,8 +104,12 @@ Result<Bytes> writeMapFile(const MapFileLayout& layout, ByteSpan file)
     return mapOf(layout, file, *header, *main);
 }
 
-Result<container::EntryReplacement> replaceEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain,
-                                                          ByteSpan entryBytes)
+namespace {
+
+/// The edit on the list the chain starts at, which is the header list or the
+/// main list, and the other list written back as the identity writer writes it.
+Result<container::EntryReplacement> editMapList(ByteSpan file, std::span<const container::ChainStep> chain,
+                                                const std::function<Result<container::EntryReplacement>()>& edit)
 {
     Result<MapFileLayout> layout = readMapFileLayout(file);
     if (!layout) {
@@ -122,7 +126,7 @@ Result<container::EntryReplacement> replaceEntryInMapFile(ByteSpan file, std::sp
     if (!inHeader && !isList(layout->main)) {
         return Error("the chain of an edit in a map starts at its header list or at its main list");
     }
-    Result<container::EntryReplacement> replaced = container::replaceEntry(file, chain, entryBytes);
+    Result<container::EntryReplacement> replaced = edit();
     if (!replaced) {
         return replaced.error();
     }
@@ -135,6 +139,32 @@ Result<container::EntryReplacement> replaceEntryInMapFile(ByteSpan file, std::sp
     replaced->bytes =
         inHeader ? mapOf(*layout, file, replaced->bytes, *other) : mapOf(*layout, file, *other, replaced->bytes);
     return replaced;
+}
+
+} // namespace
+
+Result<container::EntryReplacement> replaceEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain,
+                                                          ByteSpan entryBytes)
+{
+    return editMapList(file, chain, [&] { return container::replaceEntry(file, chain, entryBytes); });
+}
+
+Result<container::EntryReplacement> editEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain,
+                                                       const container::EntryEdit& edit)
+{
+    return editMapList(file, chain, [&] { return container::editEntry(file, chain, edit); });
+}
+
+Result<container::EntryReplacement> insertEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain,
+                                                         size_t index, u32 id, ByteSpan bytes)
+{
+    return editMapList(file, chain, [&] { return container::insertEntry(file, chain, index, id, bytes); });
+}
+
+Result<container::EntryReplacement> removeEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain,
+                                                         size_t index)
+{
+    return editMapList(file, chain, [&] { return container::removeEntry(file, chain, index); });
 }
 
 bool visitObjectGroups(

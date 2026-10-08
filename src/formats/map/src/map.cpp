@@ -330,6 +330,29 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
                 collectEntityHooks(d, e, e.id, en.hooks, 0);
             }
         }
+        // field 61 of a logic entity: {1 -> [n] -> records (119,0,70,0) {10 id}},
+        // the entities it gathers; the class bytes keep a hook slot list or a
+        // number stored in 61 by other classes from passing for members
+        if (const Entry* e = f.find(61); e && e->size() > 4) {
+            if (std::optional<List> block = container::parseList(d, *e)) {
+                for (const Entry* members : block->findAll(1)) {
+                    const std::optional<List> records = container::parseList(d, *members);
+                    if (!records) {
+                        continue;
+                    }
+                    for (const Entry& m : records->entries) {
+                        constexpr std::array<u8, 4> kMemberFlag = {119, 0, 70, 0};
+                        const std::optional<Record> member = container::parseRecord(d, m);
+                        if (!member || member->flag != kMemberFlag) {
+                            continue;
+                        }
+                        if (const Entry* id = member->list.find(10); id != nullptr && id->size() >= 4) {
+                            en.members.push_back(container::readU32(d, *id));
+                        }
+                    }
+                }
+            }
+        }
     } catch (const ReadError&) {
         // keep the partially read entity
     }
@@ -682,6 +705,23 @@ void parseScripts(ByteSpan d, const Entry& entry, Map& map)
         readChunkBlock(d, *fields, script);
         map.scripts.push_back(std::move(script));
     });
+}
+
+/// Items 33, 36 and 127: one chunk block {21 source, 22 size, 23 byte code}
+/// each, the script of the map itself; an item without byte code (an empty
+/// list on some maps) is passed over.
+void parseMapChunk(ByteSpan d, const Entry& entry, Map& map)
+{
+    std::optional<List> fields = container::parseList(d, entry);
+    if (!fields || !fields->has(23)) {
+        return;
+    }
+    ScriptEntry script;
+    script.name = str::format("item {}", entry.id);
+    readChunkBlock(d, *fields, script);
+    if (!script.bytecode.empty()) {
+        map.mapChunks.push_back(std::move(script));
+    }
 }
 
 /// An int32 array of a map state: `list { 22 -> int32 count, 23 -> count x int32 }`.
@@ -1077,6 +1117,9 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
                 }
                 break;
             case mapItem::kScripts: parseScripts(d, e, map); break;
+            case mapItem::kMapChunk33:
+            case mapItem::kMapChunk36:
+            case mapItem::kMapChunk127: parseMapChunk(d, e, map); break;
             case mapItem::kTextureSetRef: parseReference(d, e, map.textureSetId, map.textureSetName); break;
             case mapItem::kEnvironmentRef: parseReference(d, e, map.environmentId, map.environmentName); break;
             case mapItem::kActiveEnvironmentRef:

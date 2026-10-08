@@ -89,7 +89,7 @@ bool EditSessions::edited(std::string_view file, const lab::EditLocator& locator
         return false;
     }
     return std::any_of(session->edits().begin(), session->edits().end(), [&](const lab::SessionEdit& edit) {
-        if (!(edit.request.locator == locator)) {
+        if (edit.request.kind != lab::EditRequest::Kind::Set || !(edit.request.locator == locator)) {
             return false;
         }
         return locator.kind == lab::EditLocator::Kind::Walk || edit.request.field == field;

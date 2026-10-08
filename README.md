@@ -323,6 +323,9 @@ thcli lab rewrite $pack --out copy.prp         # the file written back from the 
 thcli lab set $game $key --field 21 --value Bug --out copy.prp   # one field changed in a copy of the file
 thcli lab set $game Maps/Tower/Tower.omp --entity 33554756 --field position --value "308.5,168.08,255.35" --out copy.omp
 thcli lab set $pack --walk 28/12 --value-file sheet.xml --out copy.prp   # a field of the top list, from a file
+thcli lab copy $game Maps/Tower/Tower.omp --entity 33554756 --position "306.54,168.08,255.35" --out copy.omp   # a copy of an entity
+thcli lab copy $game "Resources/Env Halfling.prp|[2196]0\0" --out copy.prp   # a copy of a record of a pack
+thcli lab remove $game Maps/Tower/Tower.omp --entity PILLAR_BASE --out copy.omp   # an entity taken out
 ```
 
 `lab set` finds the field by the path or the name the schema gives it and reads the value by the
@@ -333,9 +336,18 @@ the other counts and sizes the game keeps beside a field are left as stored, whi
 when it applies. It writes a copy and refuses a path inside the game folder; the copy is carried into
 the game by hand, after a backup of the original.
 
+`lab copy` puts a copy of an entity at the end of the list of its group with the next free id of the map
+(one above the highest id of its records), the position given (the navigation cell follows it) and no
+script name unless `--keep-name` asks for it; a copy of a record of a pack takes the next chunk index of
+its namespace and kind and the next global id of item 19, which goes up by one. `lab remove` takes an
+entity or a record out of its list; what refers to an entity by id or by name is listed and left as it is.
+Both write a copy of the file, as `lab set` does.
+
 `thcli mod recipe <file> --game $game --set "<locator> <field> <value>" ... --out mod` makes several
 edits of one file in one go (the locator `record=<chunk>`, `entity=<id>` or `walk=<field path>`, a value
-`@<path>` read from a file) and writes the result into the mod folder in the layout of the game, beside it
+`@<path>` read from a file; a line `copy entity=<id> [position=<x,y,z>] [id=<id>] [keep-name]`, `copy
+record=<chunk> [chunk=<chunk>] [id=<id>]`, `remove entity=<id>` or `remove record=<chunk>` copies or removes
+a record) and writes the result into the mod folder in the layout of the game, beside it
 `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order.
 `thcli mod apply <recipe.json> --game $game --out mod` replays a recipe on the file of another
 installation and refuses one made for other bytes; a mod folder inside the game folder is refused.
