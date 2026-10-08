@@ -52,7 +52,8 @@ bool endOn(ByteSpan file, const container::Entry& entry, bool expectRecord, Targ
     return false;
 }
 
-void step(ByteSpan file, const container::List& list, std::string_view path, bool expectRecord, const Visit& visit)
+void step(ByteSpan file, const container::List& list, std::string_view path, bool expectRecord, const Visit& visit,
+          const ListVisit& onList)
 {
     if (path.empty()) {
         Target target;
@@ -80,7 +81,10 @@ void step(ByteSpan file, const container::List& list, std::string_view path, boo
             continue;
         }
         if (const std::optional<container::List> inner = nested(file, entry)) {
-            step(file, *inner, rest, expectRecord, visit);
+            if (onList) {
+                onList(*inner);
+            }
+            step(file, *inner, rest, expectRecord, visit, onList);
         }
     }
 }
@@ -104,12 +108,14 @@ std::optional<container::List> nested(ByteSpan file, const container::Entry& ent
     return std::nullopt;
 }
 
-void forEach(ByteSpan file, const container::List& list, std::string_view path, bool expectRecord, const Visit& visit)
+void forEach(ByteSpan file, const container::List& list, std::string_view path, bool expectRecord, const Visit& visit,
+             const ListVisit& onList)
 {
-    step(file, list, path, expectRecord, visit);
+    step(file, list, path, expectRecord, visit, onList);
 }
 
-void forEachEntry(ByteSpan file, const container::List& list, std::string_view path, const EntryVisit& visit)
+void forEachEntry(ByteSpan file, const container::List& list, std::string_view path, const EntryVisit& visit,
+                  const ListVisit& onList)
 {
     std::string_view rest;
     const std::string_view segment = head(path, rest);
@@ -127,7 +133,10 @@ void forEachEntry(ByteSpan file, const container::List& list, std::string_view p
             continue;
         }
         if (const std::optional<container::List> inner = nested(file, entry)) {
-            forEachEntry(file, *inner, rest, visit);
+            if (onList) {
+                onList(*inner);
+            }
+            forEachEntry(file, *inner, rest, visit, onList);
         }
     }
 }

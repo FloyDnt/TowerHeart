@@ -1,6 +1,7 @@
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 #include <th/map/map.hpp>
+#include <th/map/map_file.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -14,8 +15,6 @@ using container::List;
 using container::Record;
 
 namespace {
-
-constexpr u64 kHeaderListOffset = 0x2B;
 
 f32 readF32At(ByteSpan d, const Entry& e)
 {
@@ -150,30 +149,6 @@ void forEachWrappedRecord(ByteSpan d, const Entry& entry, Fn&& fn)
             }
         }
     }
-}
-
-/// The main list follows the header list; its exact start is found by
-/// scanning forward for a big list whose first two entries are 20 and 21.
-std::optional<List> findMainList(ByteSpan d, const List& header)
-{
-    u64 start = header.dataBase;
-    if (!header.entries.empty()) {
-        start = header.entries.back().offset();
-    }
-    const u64 limit = std::min<u64>(d.size(), start + 65536);
-    for (u64 pos = start; pos < limit; ++pos) {
-        if (d[static_cast<size_t>(pos)] < 128) {
-            continue;
-        }
-        std::optional<List> candidate = container::parseList(d, Span{pos, d.size()});
-        if (!candidate || candidate->size() < 4) {
-            continue;
-        }
-        if (candidate->entries[0].id == 20 && candidate->entries[1].id == 21) {
-            return candidate;
-        }
-    }
-    return std::nullopt;
 }
 
 void parseTerrain(ByteSpan d, const Entry& entry, Map& map)
@@ -1076,18 +1051,11 @@ const ScriptEntry* Map::scriptById(u32 id) const
 
 Result<u64> mainListOffset(ByteSpan d)
 {
-    if (d.size() < 64 || std::memcmp(d.data(), "OMP ", 4) != 0) {
-        return Error("missing OMP signature");
+    Result<MapFileLayout> layout = readMapFileLayout(d);
+    if (!layout) {
+        return layout.error();
     }
-    std::optional<List> header = container::parseList(d, Span{kHeaderListOffset, d.size()});
-    if (!header) {
-        return Error("the map header list is malformed");
-    }
-    std::optional<List> main = findMainList(d, *header);
-    if (!main) {
-        return Error("the main list of the map was not found");
-    }
-    return main->headerOffset;
+    return layout->main.headerOffset;
 }
 
 Result<Map> loadMap(const std::filesystem::path& path)
@@ -1107,24 +1075,21 @@ Result<Map> parseMap(ByteSpan d, std::filesystem::path path)
     Map map;
     map.path = std::move(path);
 
-    std::optional<List> header = container::parseList(d, Span{kHeaderListOffset, d.size()});
-    if (!header) {
-        return Error("the map header list is malformed");
+    Result<MapFileLayout> layout = readMapFileLayout(d);
+    if (!layout) {
+        return layout.error();
     }
+    const List& header = layout->header;
     try {
-        if (const Entry* w = header->find(20)) {
+        if (const Entry* w = header.find(20)) {
             map.width = container::readU32(d, *w);
         }
-        if (const Entry* h = header->find(21)) {
+        if (const Entry* h = header.find(21)) {
             map.height = container::readU32(d, *h);
         }
-        map.displayName = stringField(d, *header, 30);
+        map.displayName = stringField(d, header, 30);
 
-        std::optional<List> main = findMainList(d, *header);
-        if (!main) {
-            return Error("the main list of the map was not found");
-        }
-        for (const Entry& e : main->entries) {
+        for (const Entry& e : layout->main.entries) {
             switch (e.id) {
             case mapItem::kTerrain: parseTerrain(d, e, map); break;
             case mapItem::kObjectGroups: parseGroups(d, e, map); break;

@@ -10,6 +10,7 @@ add_executable(th_tests
     unit/pack_tests.cpp
     unit/pack_cache_tests.cpp
     unit/packed_pack_tests.cpp
+    unit/writer_tests.cpp
     unit/job_system_tests.cpp
     unit/job_registry_tests.cpp
     unit/key_layout_tests.cpp

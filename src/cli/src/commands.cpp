@@ -5,6 +5,7 @@
 #include <th/container/pack.hpp>
 #include <th/container/packed_pack.hpp>
 #include <th/container/tree.hpp>
+#include <th/container/writer.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
@@ -25,6 +26,7 @@
 #include <th/lab/report.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
+#include <th/map/map_file.hpp>
 #include <th/map/script_calls.hpp>
 #include <th/map/script_index.hpp>
 #include <th/map/template_index.hpp>
@@ -475,6 +477,9 @@ int runHelp(const Args&)
     line("            [--json | --markdown]                needs no game root, the schema is fixed data;");
     line("                                                --markdown prints the field table a format note");
     line("                                                carries, path/name/type/confidence, one class at a time");
+    line("  thcli lab rewrite <file> --out <copy>        a pack, map, .env or .spf written back from what the");
+    line("                                                parser holds, byte for byte; a console pack comes out");
+    line("                                                as the plain pack inside it");
     return 0;
 }
 
@@ -4597,11 +4602,83 @@ int runLayout(const Args& args)
     return 0;
 }
 
+/// lab rewrite <file> --out <copy>: the file written back from what the
+/// parser holds, so a copy can be compared with the original byte for byte.
+int labRewrite(const Args& args)
+{
+    if (args.positional.size() < 2 || !args.has("out")) {
+        return fail("usage: thcli lab rewrite <file> --out <copy>");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[1]);
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    const ByteSpan bytes(*data);
+    const container::FileKind kind =
+        container::detectFileKind(bytes.first(std::min<size_t>(bytes.size(), 512)), bytes.size());
+    Result<Bytes> written = Error("no writer for this kind of file");
+    Bytes original;
+    switch (kind) {
+    case container::FileKind::ResourcePack:
+    case container::FileKind::PackedPack: {
+        // a console pack opens as the pack inside it, and that image is what
+        // is written and compared: there is no compressor
+        Result<container::Pack> pack = container::Pack::fromMemory(*data, path);
+        if (!pack) {
+            return fail(pack.error().message);
+        }
+        original.assign(pack->bytes().begin(), pack->bytes().end());
+        written = container::writePack(*pack);
+        break;
+    }
+    case container::FileKind::MapFile: {
+        Result<map::MapFileLayout> layout = map::readMapFileLayout(bytes);
+        if (!layout) {
+            return fail(layout.error().message);
+        }
+        original = *data;
+        written = map::writeMapFile(*layout, bytes);
+        break;
+    }
+    case container::FileKind::BareList: {
+        std::optional<container::List> list = container::parseList(bytes, Span{0, bytes.size()});
+        if (!list) {
+            return fail("the file does not parse as a list");
+        }
+        original = *data;
+        written = container::writeBareList(*list, bytes);
+        break;
+    }
+    default: break;
+    }
+    if (!written) {
+        return fail(written.error().message);
+    }
+    if (Status status = file::writeAll(out, *written); !status) {
+        return fail(status.error().message);
+    }
+    const auto mismatch = std::mismatch(written->begin(), written->end(), original.begin(), original.end());
+    line("{}: {} bytes read, {} bytes written to {}", container::fileKindName(kind), data->size(), written->size(),
+         file::toUtf8(out));
+    if (mismatch.first == written->end() && mismatch.second == original.end()) {
+        line("identical to the {}", kind == container::FileKind::PackedPack ? "unpacked image" : "original");
+        return 0;
+    }
+    line("differs from the {} at byte {}", kind == container::FileKind::PackedPack ? "unpacked image" : "original",
+         static_cast<u64>(mismatch.first - written->begin()));
+    return 1;
+}
+
 int runLab(const Args& args)
 {
     const std::string sub = args.positional.empty() ? std::string() : args.positional[0];
     if (sub == "tree") {
         return labTree(args);
+    }
+    if (sub == "rewrite") {
+        return labRewrite(args);
     }
     if (sub == "hex") {
         return labHex(args);
@@ -4621,7 +4698,8 @@ int runLab(const Args& args)
     if (sub == "schema") {
         return labSchema(args);
     }
-    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find|schema ...  (thcli help lists the arguments)");
+    return fail(
+        "usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite ...  (thcli help lists the arguments)");
 }
 
 } // namespace th::cli

@@ -311,6 +311,7 @@ thcli lab unknown $game --class mesh           # only the fields the schema does
 thcli lab diff $game $key "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\5"   # two records
 thcli lab find $pack --text beet_hop01 --limit 3   # offsets of a value
 thcli lab schema --class model                 # the known fields of a class; needs no game
+thcli lab rewrite $pack --out copy.prp         # the file written back from the parsed lists, byte for byte
 ```
 
 ```

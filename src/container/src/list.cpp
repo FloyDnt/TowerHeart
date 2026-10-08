@@ -52,6 +52,8 @@ std::optional<List> parseList(ByteSpan file, Span span)
         list.headerOffset = span.offset;
         list.bounds = span;
 
+        // id, offset and section of every entry in stored order: the byte
+        // pairs first, then the i32 pairs
         std::vector<std::pair<u32, i64>> raw;
         size_t smallCount = 0;
         if (list.type >= 128) {
@@ -106,15 +108,25 @@ std::optional<List> parseList(ByteSpan file, Span span)
                 return std::nullopt;
             }
         }
-        // an entry's data runs to the next offset, so the sections are merged
-        std::stable_sort(raw.begin(), raw.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+        // an entry's data runs to the next offset, so the sections are merged;
+        // the stable sort keeps the stored order inside each section, which is
+        // all a writer needs to lay the two sections out again, and the
+        // section itself travels with the entry
+        std::vector<size_t> order(raw.size());
+        for (size_t i = 0; i < raw.size(); ++i) {
+            order[i] = i;
+        }
+        std::stable_sort(order.begin(), order.end(),
+                         [&raw](size_t a, size_t b) { return raw[a].second < raw[b].second; });
 
         list.entries.reserve(raw.size());
-        for (size_t i = 0; i < raw.size(); ++i) {
+        for (size_t i = 0; i < order.size(); ++i) {
+            const size_t stored = order[i];
             Entry e;
-            e.id = raw[i].first;
-            e.data.offset = list.dataBase + static_cast<u64>(raw[i].second);
-            e.data.end = i + 1 < raw.size() ? list.dataBase + static_cast<u64>(raw[i + 1].second) : span.end;
+            e.id = raw[stored].first;
+            e.wide = stored >= smallCount;
+            e.data.offset = list.dataBase + static_cast<u64>(raw[stored].second);
+            e.data.end = i + 1 < order.size() ? list.dataBase + static_cast<u64>(raw[order[i + 1]].second) : span.end;
             list.entries.push_back(e);
         }
         return list;
