@@ -24,6 +24,7 @@
 #include <th/image/loader.hpp>
 #include <th/interface/layout.hpp>
 #include <th/lab/edit.hpp>
+#include <th/lab/edit_session.hpp>
 #include <th/lab/report.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
@@ -139,7 +140,12 @@ constexpr const char* kValueOptions[] = {
     "model-format", "animations", "audio-format", "video-format", "map-terrain-texture",
     "preset",       "class",      "field",        "path",         "walk",
     "min-share",    "width",      "f32",          "i32",          "bytes",
-    "limit",        "value",      "value-file",   "entity"};
+    "limit",        "value",      "value-file",   "entity",       "game"};
+
+/// An option that may be given more than once, each value whole: cxxopts would
+/// split the value of a vector option at its commas, and a vector value of a
+/// field is written with commas.
+constexpr std::string_view kRepeatedOption = "--set";
 
 /// `export --text` is a flag while `lab find --text <string>` carries the
 /// string, so the option is declared to match the command that is running.
@@ -236,6 +242,17 @@ bool Args::has(const std::string& key) const
     return false;
 }
 
+std::vector<std::string> Args::getAll(const std::string& key) const
+{
+    std::vector<std::string> out;
+    for (const auto& [k, v] : options) {
+        if (k == key) {
+            out.push_back(v);
+        }
+    }
+    return out;
+}
+
 std::string Args::get(const std::string& key, const std::string& fallback) const
 {
     for (const auto& [k, v] : options) {
@@ -321,6 +338,7 @@ Args parseArgs(int argc, char** argv)
         "value", "lab set: the new value of the field", cxxopts::value<std::string>())(
         "value-file", "lab set: a file whose bytes are the new value", cxxopts::value<std::string>())(
         "entity", "lab set: id or script name of the map entity to edit", cxxopts::value<std::string>())(
+        "game", "mod: the game root the edits are made to", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     if (isLabCommand(argc, argv)) {
@@ -331,6 +349,25 @@ Args parseArgs(int argc, char** argv)
     opts.parse_positional({"command", "positional"});
 
     Args args;
+    // the repeated option is taken out before cxxopts sees the line
+    std::vector<char*> rest;
+    rest.reserve(static_cast<size_t>(argc));
+    const std::string repeated(kRepeatedOption.substr(2));
+    const std::string joined = std::string(kRepeatedOption) + "=";
+    for (int i = 0; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (i > 0 && arg == kRepeatedOption && i + 1 < argc) {
+            args.options.emplace_back(repeated, argv[i + 1]);
+            ++i;
+        } else if (i > 0 && arg.rfind(joined, 0) == 0) {
+            args.options.emplace_back(repeated, std::string(arg.substr(joined.size())));
+        } else {
+            rest.push_back(argv[i]);
+        }
+    }
+    argc = static_cast<int>(rest.size());
+    argv = rest.data();
+
     cxxopts::ParseResult result;
     try {
         result = opts.parse(argc, argv);
@@ -496,6 +533,16 @@ int runHelp(const Args&)
     line("            --out <copy>                         top list (28/12, its value from a file); --out inside");
     line("                                                the game is refused; a value starting with - goes as");
     line("                                                --value=-1");
+    line("");
+    line("  mod folders - edited files in the layout of the game, outside it, each with a recipe of its edits:");
+    line("  thcli mod recipe <file> --game <root>        edits of one file in one session, written under <folder>");
+    line("            --set \"<locator> <field> <value>\"   as <file> and <file>.recipe.json; the locator is");
+    line("            [--set ...] --out <folder>           record=<chunk>, entity=<id> or walk=<field path> (a walk");
+    line("                                                is followed by the value alone), a value @<path> is the");
+    line("                                                bytes of a file; <folder> inside the game is refused");
+    line("  thcli mod apply <recipe.json> --game <root>  the edits of a recipe replayed on the file of this");
+    line("            --out <folder>                       installation, refused when its size or first and last");
+    line("                                                bytes are not the ones the recipe was made for");
     return 0;
 }
 
@@ -4687,31 +4734,6 @@ int labRewrite(const Args& args)
     return 1;
 }
 
-/// The full form of a path for comparing it with another: absolute, links
-/// resolved where the path exists, forward slashes, lower case, since the
-/// file system of the game ignores case.
-std::string comparablePath(const std::filesystem::path& path)
-{
-    std::error_code error;
-    std::filesystem::path full = std::filesystem::weakly_canonical(path, error);
-    if (error) {
-        full = std::filesystem::absolute(path, error);
-    }
-    std::string text = str::toLower(file::toUtf8(full.lexically_normal()));
-    std::replace(text.begin(), text.end(), '\\', '/');
-    while (text.size() > 1 && text.back() == '/') {
-        text.pop_back();
-    }
-    return text;
-}
-
-bool liesUnder(const std::filesystem::path& path, const std::filesystem::path& folder)
-{
-    const std::string inner = comparablePath(path);
-    const std::string outer = comparablePath(folder);
-    return inner == outer || inner.rfind(outer + "/", 0) == 0;
-}
-
 /// A value as the report prints it: one line, a long text cut at a character
 /// boundary with its length beside it.
 std::string valueLine(const std::string& value)
@@ -4733,6 +4755,33 @@ std::string valueLine(const std::string& value)
         out += str::format(" ... ({} bytes of text)", value.size());
     }
     return out;
+}
+
+/// What an edit of one field did: the two values, the size of the file, the
+/// lists laid out again, the derived fields set and the ones left as stored.
+void printFieldEdit(const lab::FieldEdit& edit)
+{
+    line("old value  : {}", valueLine(edit.oldValue));
+    line("new value  : {}", valueLine(edit.newValue));
+    line("file size  : {} -> {} bytes", str::groupDigits(edit.oldSize), str::groupDigits(edit.newSize));
+    const size_t relaid = static_cast<size_t>(
+        std::count_if(edit.lists.begin(), edit.lists.end(), [](const container::ListChange& c) { return c.relaid; }));
+    const size_t reformed = static_cast<size_t>(std::count_if(
+        edit.lists.begin(), edit.lists.end(), [](const container::ListChange& c) { return c.formChanged; }));
+    line("lists      : {} from the top to the field, {} with offsets moved, {} with a new form", edit.lists.size(),
+         relaid, reformed);
+    for (const container::ListChange& change : edit.lists) {
+        if (change.formChanged) {
+            line("form       : list at byte {}: type {} -> {}, i32 pairs {} -> {}", change.headerOffset,
+                 static_cast<int>(change.oldType), static_cast<int>(change.newType), change.oldWide, change.newWide);
+        }
+    }
+    for (const std::string& recomputed : edit.recomputed) {
+        line("recomputed : {}", recomputed);
+    }
+    for (const std::string& warning : edit.warnings) {
+        line("warning    : {}", warning);
+    }
 }
 
 /// lab set: one field of one record changed in a copy of the file, found
@@ -4849,11 +4898,11 @@ int labSet(const Args& args)
     }
 
     const std::filesystem::path out = file::fromUtf8(args.get("out"));
-    if (!gameRoot.empty() && liesUnder(out, gameRoot)) {
+    if (!gameRoot.empty() && file::liesUnder(out, gameRoot)) {
         return fail("--out lies inside the game folder " + file::toUtf8(gameRoot) +
                     "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
     }
-    if (comparablePath(out) == comparablePath(path)) {
+    if (file::samePath(out, path)) {
         return fail("--out names the file being edited; the edit writes a copy");
     }
     if (data.empty()) {
@@ -4894,30 +4943,128 @@ int labSet(const Args& args)
              static_cast<int>(place->flag[1]), static_cast<int>(place->flag[2]), static_cast<int>(place->flag[3]));
     }
     line("field      : {} {} ({})", place->path, place->field->name, lab::typeName(place->field->type));
-    line("old value  : {}", valueLine(edit->oldValue));
-    line("new value  : {}", valueLine(edit->newValue));
-    line("file size  : {} -> {} bytes", str::groupDigits(edit->oldSize), str::groupDigits(edit->newSize));
-    const size_t relaid = static_cast<size_t>(
-        std::count_if(edit->lists.begin(), edit->lists.end(), [](const container::ListChange& c) { return c.relaid; }));
-    const size_t reformed = static_cast<size_t>(std::count_if(
-        edit->lists.begin(), edit->lists.end(), [](const container::ListChange& c) { return c.formChanged; }));
-    line("lists      : {} from the top to the field, {} with offsets moved, {} with a new form", edit->lists.size(),
-         relaid, reformed);
-    for (const container::ListChange& change : edit->lists) {
-        if (change.formChanged) {
-            line("form       : list at byte {}: type {} -> {}, i32 pairs {} -> {}", change.headerOffset,
-                 static_cast<int>(change.oldType), static_cast<int>(change.newType), change.oldWide, change.newWide);
-        }
-    }
-    for (const std::string& recomputed : edit->recomputed) {
-        line("recomputed : {}", recomputed);
-    }
-    for (const std::string& warning : edit->warnings) {
-        line("warning    : {}", warning);
-    }
+    printFieldEdit(*edit);
     line("written    : {}", file::toUtf8(out));
     line("read back  : the copy opens again and the field reads the new value");
     return 0;
+}
+
+/// An edit of a session the way lab set reports one.
+void printSessionEdit(size_t number, const lab::SessionEdit& edit)
+{
+    line("{}: {}  {}", pad("edit " + std::to_string(number), 11), edit.request.locator.text(), edit.subject);
+    if (edit.request.locator.kind != lab::EditLocator::Kind::Walk) {
+        line("field      : {} {} of {}", edit.request.field, edit.fieldName, edit.className);
+    } else {
+        line("field      : {} {} of {}", edit.request.locator.path, edit.fieldName, edit.className);
+    }
+    printFieldEdit(edit.result);
+}
+
+/// The game root of the mod commands: --game, which has to be an installation
+/// that --out does not lie in.
+Result<std::filesystem::path> modGameRoot(const Args& args)
+{
+    if (!args.has("game")) {
+        return Error("--game <root> names the installation the edits are made to");
+    }
+    const std::filesystem::path root = std::filesystem::absolute(file::fromUtf8(args.get("game")));
+    if (!ContentRoot{root}.valid()) {
+        return Error("not a game installation (Resources/ and Maps/ expected): " + args.get("game"));
+    }
+    if (file::liesUnder(file::fromUtf8(args.get("out")), root)) {
+        return Error("--out lies inside the game folder " + file::toUtf8(root) +
+                     "; the tool never writes into the game, so the mod goes elsewhere and is carried in by hand");
+    }
+    return root;
+}
+
+int printSavedMod(const lab::EditSession& session, const lab::SavedMod& saved)
+{
+    line("file       : {}", file::toUtf8(session.relativePath()));
+    line("file size  : {} -> {} bytes", str::groupDigits(session.original().size()),
+         str::groupDigits(session.bytes().size()));
+    line("written    : {}", file::toUtf8(saved.file));
+    line("recipe     : {}", file::toUtf8(saved.recipe));
+    return 0;
+}
+
+/// mod recipe <file> --game <root> --set "<locator> <field> <value>" ...
+/// --out <folder>: the edits applied in one session, the file and its recipe
+/// written into the mod folder in the layout of the game.
+int modRecipe(const Args& args)
+{
+    const std::vector<std::string> sets = args.getAll("set");
+    if (args.positional.size() < 2 || sets.empty() || !args.has("out")) {
+        return fail("usage: thcli mod recipe <file> --game <root> --set \"<locator> <field> <value>\" ... "
+                    "--out <folder>");
+    }
+    Result<std::filesystem::path> root = modGameRoot(args);
+    if (!root) {
+        return fail(root.error().message);
+    }
+    std::filesystem::path path = file::fromUtf8(args.positional[1]);
+    path = path.is_absolute() ? path : *root / path;
+    if (!file::liesUnder(path, *root)) {
+        return fail(args.positional[1] + " lies outside the game folder; a recipe names a file of the installation");
+    }
+    // both resolved, so the spelling the file system keeps decides the case
+    std::error_code error;
+    const std::filesystem::path relative = std::filesystem::weakly_canonical(path, error)
+                                               .lexically_relative(std::filesystem::weakly_canonical(*root, error));
+    if (Result<std::filesystem::path> checked = lab::gameRelativePath(file::toUtf8(relative)); !checked || error) {
+        return fail(args.positional[1] + " has no path relative to the game folder");
+    }
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    Result<lab::EditSession> session = lab::EditSession::open(std::move(*data), relative);
+    if (!session) {
+        return fail(session.error().message);
+    }
+    for (size_t i = 0; i < sets.size(); ++i) {
+        Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
+        if (!request) {
+            return fail(str::format("--set {}: {}", i + 1, request.error().message));
+        }
+        Result<lab::SessionEdit> edit = session->apply(*request);
+        if (!edit) {
+            return fail(str::format("--set {} ({}): {}", i + 1, request->locator.text(), edit.error().message));
+        }
+        printSessionEdit(i + 1, *edit);
+    }
+    Result<lab::SavedMod> saved = lab::saveAsMod(*session, file::fromUtf8(args.get("out")), *root);
+    if (!saved) {
+        return fail(saved.error().message);
+    }
+    return printSavedMod(*session, *saved);
+}
+
+/// mod apply <recipe.json> --game <root> --out <folder>: the edits of a
+/// recipe replayed on the file of this installation and written into the mod
+/// folder with the recipe beside it.
+int modApply(const Args& args)
+{
+    if (args.positional.size() < 2 || !args.has("out")) {
+        return fail("usage: thcli mod apply <recipe.json> --game <root> --out <folder>");
+    }
+    Result<std::filesystem::path> root = modGameRoot(args);
+    if (!root) {
+        return fail(root.error().message);
+    }
+    Result<lab::EditSession> session = lab::applyRecipeFile(file::fromUtf8(args.positional[1]), *root);
+    if (!session) {
+        return fail(session.error().message);
+    }
+    for (size_t i = 0; i < session->edits().size(); ++i) {
+        printSessionEdit(i + 1, session->edits()[i]);
+    }
+    Result<lab::SavedMod> saved = lab::saveAsMod(*session, file::fromUtf8(args.get("out")), *root);
+    if (!saved) {
+        return fail(saved.error().message);
+    }
+    return printSavedMod(*session, *saved);
 }
 
 int runLab(const Args& args)
@@ -4952,6 +5099,18 @@ int runLab(const Args& args)
     }
     return fail(
         "usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set ...  (thcli help lists the arguments)");
+}
+
+int runMod(const Args& args)
+{
+    const std::string sub = args.positional.empty() ? std::string() : args.positional[0];
+    if (sub == "apply") {
+        return modApply(args);
+    }
+    if (sub == "recipe") {
+        return modRecipe(args);
+    }
+    return fail("usage: thcli mod apply|recipe ...  (thcli help lists the arguments)");
 }
 
 } // namespace th::cli

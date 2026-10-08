@@ -560,4 +560,9 @@ void MapPanel::applyEnvironment(const QString& name)
     log::warning("app", "no environment variant of the map matches: {}", want.toStdString());
 }
 
+int MapPanel::environmentIndex() const
+{
+    return m_environment->currentIndex();
+}
+
 } // namespace th::app

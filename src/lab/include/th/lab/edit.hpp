@@ -8,6 +8,7 @@
 #include <th/lab/schema.hpp>
 
 #include <array>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,21 +22,25 @@ namespace th::lab {
 
 /// A file opened for an edit: its bytes and the lists at its top. A pack has
 /// one, its top list; a map two, the header list and the main list; a file
-/// that is nothing but a list has that list.
+/// that is nothing but a list has that list. The bytes are shared and never
+/// change: an edit writes a new buffer, so an edit session and whoever reads
+/// the file through it hold the same bytes without a copy.
 struct EditableFile
 {
     container::FileKind kind = container::FileKind::Unknown;
     std::string extension; // without the dot, decides the class of a bare list
-    Bytes data;
+    std::shared_ptr<const Bytes> data;
     std::vector<container::List> tops;
 
-    [[nodiscard]] ByteSpan bytes() const { return ByteSpan(data); }
+    [[nodiscard]] ByteSpan bytes() const { return data ? ByteSpan(*data) : ByteSpan(); }
+    [[nodiscard]] u64 size() const { return data ? data->size() : 0; }
 };
 
 /// Reads the lists at the top of `data`. A console pack is refused, since
 /// there is no compressor to write it back, and so is every file that is not
 /// built from lists.
 [[nodiscard]] Result<EditableFile> openEditable(Bytes data, std::string_view extension);
+[[nodiscard]] Result<EditableFile> openEditable(std::shared_ptr<const Bytes> data, std::string_view extension);
 
 /// One step from a list into one of its entries: the index of the entry and,
 /// on every step but the last, how far into the entry the next list starts

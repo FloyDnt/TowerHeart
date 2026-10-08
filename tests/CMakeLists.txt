@@ -12,6 +12,7 @@ add_executable(th_tests
     unit/packed_pack_tests.cpp
     unit/writer_tests.cpp
     unit/edit_tests.cpp
+    unit/edit_sessions_tests.cpp
     unit/job_system_tests.cpp
     unit/job_registry_tests.cpp
     unit/key_layout_tests.cpp
@@ -106,6 +107,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/dialogue_index.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_block.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/xml_format.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/edit_sessions.cpp
 )
 target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_lua_oracle Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)

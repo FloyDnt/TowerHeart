@@ -380,6 +380,12 @@ void AppContext::closeProject()
 {
     closeModel();
     closeMap();
+    // the window has asked about unsaved edits before it comes here; the map
+    // is closed first, so nothing reads it again from the original
+    discardAllEdits();
+    cancelJob(m_saveJob);
+    m_saveJob = 0;
+    m_saveSlot.reset();
     closeTexture();
     closeSound();
     closeAction();
@@ -1065,23 +1071,72 @@ void AppContext::openMap(const AssetRef& ref)
                            .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
         return;
     }
+    // the session of the map that is open stays either way; the window asks
+    // before another map takes its place while it holds unsaved edits
+    const std::string key = editKey(entry->file);
+    if (m_mapRef && editKey(m_mapRef->file) != key && m_mapLeaveGuard) {
+        const EditSessions::Session open = m_edits.find(editKey(m_mapRef->file));
+        if (open && open->dirty() && !m_mapLeaveGuard(catalog->refOf(*entry))) {
+            return;
+        }
+    }
+    const EditSessions::Session session = m_edits.find(key);
+    startMapJob(*entry, session ? session->sharedBytes() : nullptr, false);
+}
 
-    closeModel(); // the viewport is shared, so the model that was open lets go
+void AppContext::reloadMap()
+{
+    if (!m_mapRef || !m_catalog) {
+        return;
+    }
+    const project::AssetEntry* entry = m_catalog->find(*m_mapRef);
+    const EditSessions::Session session = m_edits.find(editKey(m_mapRef->file));
+    if (entry == nullptr) {
+        return;
+    }
+    startMapJob(*entry, session ? session->sharedBytes() : nullptr, true);
+}
+
+void AppContext::startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload)
+{
+    const std::shared_ptr<const project::Catalog> catalog = m_catalog;
+    if (!m_project || !catalog) {
+        return;
+    }
+    if (!reload) {
+        closeModel(); // the viewport is shared, so the model that was open lets go
+    }
     cancelJob(m_mapJob);
     auto slot = std::make_shared<MapSlot>();
-    slot->ref = catalog->refOf(*entry);
+    slot->ref = catalog->refOf(entry);
+    slot->reload = reload;
+    if (const map::Entity* selected = reload ? mapEntity() : nullptr) {
+        slot->selectedEntity = selected->id;
+    }
     m_mapSlot = slot;
-    const std::filesystem::path path = entry->file;
+    const std::filesystem::path path = entry.file;
     const std::filesystem::path cacheFile = m_project->cacheDir / kTemplateIndexCacheName;
     m_mapJob = runTracked(
-        QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
-        [this, catalog, path, cacheFile, slot](const JobProgress& progress, const CancelToken& cancel) {
+        QStringLiteral("%1 %2").arg(reload ? QStringLiteral("Reading again") : QStringLiteral("Opening"),
+                                    QString::fromStdString(entry.name)),
+        [this, catalog, path, cacheFile, slot, bytes](const JobProgress& progress, const CancelToken& cancel) {
             StageClock stages;
             progress(0.02f, "reading the map file");
-            Result<map::Map> parsed = map::loadMap(path);
+            // an edited map is read from the bytes of its session, the file
+            // on disk is the original
+            std::shared_ptr<const Bytes> data = bytes;
+            if (!data) {
+                Result<Bytes> read = file::readAll(path);
+                if (!read) {
+                    return Status(read.error());
+                }
+                data = std::make_shared<const Bytes>(std::move(*read));
+            }
+            Result<map::Map> parsed = map::parseMap(*data, path);
             if (!parsed) {
                 return Status(parsed.error());
             }
+            slot->bytes = std::move(data);
             if (cancel.cancelled()) {
                 return Status(Error(kCancelledMessage));
             }
@@ -1170,6 +1225,7 @@ void AppContext::closeMap()
     }
     m_mapScene.reset();
     m_map.reset();
+    m_mapBytes.reset();
     m_mapScripts.reset();
     m_mapRef.reset();
     selectMapEntity(0);
@@ -1525,11 +1581,24 @@ void AppContext::adoptMap(quint64 id)
     }
     m_mapScene = slot->scene;
     m_map = slot->map;
+    m_mapBytes = slot->bytes;
     m_mapScripts = slot->scripts;
     m_mapRef = slot->ref;
     m_mapPick = 0; // the ids of the map before name nothing here
-    emit mapOpened(QString::fromStdString(m_mapRef->name));
-    emit mapEntitySelected(0);
+    if (slot->reload) {
+        // the same file read again after an edit: the entity selected before
+        // is found by its id, which the edit left where it was
+        emit mapReloaded();
+        if (slot->selectedEntity != 0) {
+            selectMapEntityById(slot->selectedEntity);
+        }
+        if (m_mapPick == 0) {
+            emit mapEntitySelected(0);
+        }
+    } else {
+        emit mapOpened(QString::fromStdString(m_mapRef->name));
+        emit mapEntitySelected(0);
+    }
     if (pendingScript) {
         openScript(*pendingScript);
     }
@@ -1869,6 +1938,16 @@ void AppContext::onJobUpdated(quint64 id)
 
 void AppContext::onJobFinished(quint64 id)
 {
+    if (const auto edit = m_editJobs.find(id); edit != m_editJobs.end()) {
+        const std::string file = edit->second;
+        m_editJobs.erase(edit);
+        adoptEdit(file, id);
+        return;
+    }
+    if (id == m_saveJob) {
+        adoptSave(id);
+        return;
+    }
     if (id == m_modelJob) {
         adoptModel(id);
         return;
@@ -2334,6 +2413,273 @@ void AppContext::select(const project::AssetEntry* asset)
     m_selectedRef = std::move(ref);
     emit selectionChanged(asset);
     refreshMaterial();
+}
+
+std::string AppContext::editKey(const std::filesystem::path& file) const
+{
+    if (file.is_absolute() && m_project) {
+        return file::toUtf8(file.lexically_relative(m_project->gameRoot));
+    }
+    return file::toUtf8(file);
+}
+
+EditSessions::Session AppContext::editSession(const std::filesystem::path& file) const
+{
+    return m_edits.find(editKey(file));
+}
+
+bool AppContext::editBusy() const
+{
+    if (m_saveJob != 0) {
+        return true;
+    }
+    return std::any_of(m_editQueues.begin(), m_editQueues.end(),
+                       [](const auto& entry) { return entry.second.job != 0 || !entry.second.waiting.empty(); });
+}
+
+void AppContext::applyEdit(const std::filesystem::path& file, lab::EditRequest request)
+{
+    if (!m_project) {
+        return;
+    }
+    queueEdit(editKey(file), EditOp{EditSessions::StepKind::Apply, std::move(request)});
+}
+
+void AppContext::undoEdit(const std::string& file)
+{
+    queueEdit(file, EditOp{EditSessions::StepKind::Undo, {}});
+}
+
+void AppContext::redoEdit(const std::string& file)
+{
+    queueEdit(file, EditOp{EditSessions::StepKind::Redo, {}});
+}
+
+void AppContext::queueEdit(const std::string& file, EditOp op)
+{
+    if (!m_project || file.empty()) {
+        return;
+    }
+    m_editQueues[file].waiting.push_back(std::move(op));
+    startNextEdit(file);
+}
+
+void AppContext::startNextEdit(const std::string& file)
+{
+    const auto found = m_editQueues.find(file);
+    // a save reads the sessions, so the steps wait for it to end
+    if (found == m_editQueues.end() || found->second.job != 0 || found->second.waiting.empty() || m_saveJob != 0 ||
+        !m_project) {
+        return;
+    }
+    EditQueue& queue = found->second;
+    const EditOp op = std::move(queue.waiting.front());
+    queue.waiting.pop_front();
+    auto slot = std::make_shared<EditSlot>();
+    slot->kind = op.kind;
+    queue.slot = slot;
+    const EditSessions::Session base = m_edits.find(file);
+    const std::filesystem::path relative = file::fromUtf8(file);
+    const std::filesystem::path path = m_project->gameRoot / relative;
+    const QString verb = op.kind == EditSessions::StepKind::Apply  ? QStringLiteral("Editing")
+                         : op.kind == EditSessions::StepKind::Undo ? QStringLiteral("Undoing an edit of")
+                                                                   : QStringLiteral("Redoing an edit of");
+    // the bytes of a 50 MB pack are copied by every edit, which is why the
+    // step runs here and not on the interface thread
+    queue.job = runTracked(QStringLiteral("%1 %2").arg(verb, QString::fromStdString(file::toUtf8(relative.filename()))),
+                           [base, path, relative, op, slot](const JobProgress& progress, const CancelToken&) {
+                               progress(0.1f, "setting the field");
+                               Result<EditSessions::StepResult> result =
+                                   EditSessions::step(base, path, relative, op.kind, op.request);
+                               if (!result) {
+                                   return Status(result.error());
+                               }
+                               slot->result = std::move(*result);
+                               progress(1.0f, "done");
+                               return Status::success();
+                           });
+    m_editJobs[queue.job] = file;
+}
+
+void AppContext::adoptEdit(const std::string& file, quint64 id)
+{
+    const auto found = m_editQueues.find(file);
+    if (found == m_editQueues.end() || found->second.job != id) {
+        return; // the edits of the file were discarded meanwhile
+    }
+    EditQueue& queue = found->second;
+    const std::shared_ptr<EditSlot> slot = std::move(queue.slot);
+    queue.job = 0;
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    const QString key = QString::fromStdString(file);
+    if (!info || info->state == JobState::Cancelled) {
+        startNextEdit(file);
+        return;
+    }
+    if (info->state == JobState::Failed || !slot || !slot->result) {
+        const QString message =
+            info->message.empty() ? QStringLiteral("the edit produced nothing") : QString::fromStdString(info->message);
+        log::error("edit", "{}: {}", file, message.toStdString());
+        emit editFailed(key, message);
+        if (slot && slot->kind != EditSessions::StepKind::Apply) {
+            // the undo stack moved before the session refused: it is built
+            // again from what the sessions hold
+            emit editHistoryReset();
+        }
+        startNextEdit(file);
+        return;
+    }
+    EditSessions::StepResult& result = *slot->result;
+    const QString label = QString::fromStdString(result.edit.label());
+    m_edits.adopt(file, std::make_shared<const lab::EditSession>(std::move(result.session)), slot->kind);
+    switch (slot->kind) {
+    case EditSessions::StepKind::Apply:
+        log::info("edit", "{}: {} {} -> {}", file, result.edit.label(), result.edit.result.oldValue,
+                  result.edit.result.newValue);
+        // the derived fields the edit left as stored go to the Console
+        for (const std::string& warning : result.edit.result.warnings) {
+            log::warning("edit", "{}: {}", file, warning);
+        }
+        emit editApplied(key, label);
+        break;
+    case EditSessions::StepKind::Undo:
+        log::info("edit", "{}: undone {}", file, result.edit.label());
+        emit editUndone(key, label);
+        break;
+    case EditSessions::StepKind::Redo:
+        log::info("edit", "{}: redone {}", file, result.edit.label());
+        emit editRedone(key, label);
+        break;
+    }
+    emit editsChanged(key);
+    if (m_mapRef && editKey(m_mapRef->file) == file) {
+        reloadMap();
+    }
+    startNextEdit(file);
+}
+
+void AppContext::saveEditsAsMod(const std::filesystem::path& folder)
+{
+    if (!m_project) {
+        return;
+    }
+    if (m_saveJob != 0) {
+        emit editsSaveFailed(QStringLiteral("a save is already under way"));
+        return;
+    }
+    if (std::any_of(m_editQueues.begin(), m_editQueues.end(),
+                    [](const auto& entry) { return entry.second.job != 0 || !entry.second.waiting.empty(); })) {
+        emit editsSaveFailed(QStringLiteral("an edit is still being applied; save once it is done"));
+        return;
+    }
+    const std::filesystem::path gameRoot = m_project->gameRoot;
+    if (file::liesUnder(folder, gameRoot)) {
+        emit editsSaveFailed(
+            QStringLiteral("%1 lies inside the game folder %2; the tool never writes into the game, "
+                           "so the mod goes elsewhere and is carried in by hand")
+                .arg(QString::fromStdString(file::toUtf8(folder)), QString::fromStdString(file::toUtf8(gameRoot))));
+        return;
+    }
+    auto slot = std::make_shared<SaveSlot>();
+    slot->folder = folder;
+    for (const std::string& file : m_edits.dirtyFiles()) {
+        slot->sessions.emplace_back(file, m_edits.find(file));
+    }
+    if (slot->sessions.empty()) {
+        emit editsSaveFailed(QStringLiteral("no edited file holds edits a mod folder does not hold already"));
+        return;
+    }
+    m_saveSlot = slot;
+    m_saveJob = runTracked(QStringLiteral("Saving a mod folder"),
+                           [slot, gameRoot](const JobProgress& progress, const CancelToken& cancel) {
+                               for (size_t i = 0; i < slot->sessions.size(); ++i) {
+                                   if (cancel.cancelled()) {
+                                       return Status(Error(kCancelledMessage));
+                                   }
+                                   const auto& [file, session] = slot->sessions[i];
+                                   progress(static_cast<float>(i) / static_cast<float>(slot->sessions.size()), file);
+                                   Result<lab::SavedMod> saved = lab::saveAsMod(*session, slot->folder, gameRoot);
+                                   if (!saved) {
+                                       return Status(saved.error());
+                                   }
+                                   slot->saved.push_back(std::move(*saved));
+                               }
+                               progress(1.0f, "done");
+                               return Status::success();
+                           });
+}
+
+void AppContext::adoptSave(quint64 id)
+{
+    m_saveJob = 0;
+    const std::shared_ptr<SaveSlot> slot = std::move(m_saveSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (info && info->state == JobState::Finished && slot && slot->saved.size() == slot->sessions.size()) {
+        QStringList files;
+        for (size_t i = 0; i < slot->sessions.size(); ++i) {
+            // a session the save read is the one the file still holds: no step
+            // runs while a save does
+            if (m_edits.find(slot->sessions[i].first) == slot->sessions[i].second) {
+                m_edits.markSaved(slot->sessions[i].first);
+            }
+            files << QString::fromStdString(file::toUtf8(slot->saved[i].file.lexically_relative(slot->folder)));
+        }
+        log::info("edit", "saved {} edited files into {}", files.size(), file::toUtf8(slot->folder));
+        emit editsChanged(QString());
+        emit editsSaved(files, QString::fromStdString(file::toUtf8(slot->folder)));
+    } else if (info && info->state != JobState::Cancelled) {
+        const QString message =
+            info->message.empty() ? QStringLiteral("the save wrote nothing") : QString::fromStdString(info->message);
+        log::error("edit", "save as a mod folder: {}", message.toStdString());
+        emit editsSaveFailed(message);
+    }
+    // the steps asked for while the save ran
+    std::vector<std::string> waiting;
+    for (const auto& [file, queue] : m_editQueues) {
+        if (!queue.waiting.empty()) {
+            waiting.push_back(file);
+        }
+    }
+    for (const std::string& file : waiting) {
+        startNextEdit(file);
+    }
+}
+
+void AppContext::discardEdits(const std::string& file)
+{
+    if (const auto found = m_editQueues.find(file); found != m_editQueues.end()) {
+        cancelJob(found->second.job);
+        m_editQueues.erase(found);
+    }
+    if (!m_edits.find(file)) {
+        return;
+    }
+    m_edits.discard(file);
+    log::info("edit", "{}: the edits were discarded", file);
+    emit editHistoryReset();
+    emit editsChanged(QString::fromStdString(file));
+    if (m_mapRef && editKey(m_mapRef->file) == file) {
+        reloadMap();
+    }
+}
+
+void AppContext::discardAllEdits()
+{
+    for (auto& [file, queue] : m_editQueues) {
+        cancelJob(queue.job);
+    }
+    m_editQueues.clear();
+    m_editJobs.clear();
+    if (m_edits.empty()) {
+        return;
+    }
+    const bool mapEdited = m_mapRef && m_edits.find(editKey(m_mapRef->file)) != nullptr;
+    m_edits.clear();
+    emit editHistoryReset();
+    emit editsChanged(QString());
+    if (mapEdited) {
+        reloadMap();
+    }
 }
 
 } // namespace th::app

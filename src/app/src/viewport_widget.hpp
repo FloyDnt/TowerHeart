@@ -76,6 +76,9 @@ public:
     /// Null empties the viewport. The upload waits for the first paint when
     /// the context is not up yet.
     void setMap(std::shared_ptr<render::MapScene> map);
+    /// The same map read again (after an edit of it): the new scene goes up in
+    /// place of the old one, the camera and the group switches stay.
+    void replaceMap(std::shared_ptr<render::MapScene> map);
     [[nodiscard]] const std::shared_ptr<render::MapScene>& map() const { return m_map; }
 
     /// Switches families, editor stand-ins and object groups of the open map
@@ -263,6 +266,8 @@ private:
     std::shared_ptr<render::MapScene> m_map;
     render::MapFilter m_mapFilter;
     bool m_uploadPending = false;
+    /// The upload that is pending leaves the camera where it is (replaceMap()).
+    bool m_keepView = false;
     /// The models of the open map go up a slice per paint; these say where
     /// the upload stands and, for the log, how long it took.
     render::MapObjectUploader m_mapUploader;

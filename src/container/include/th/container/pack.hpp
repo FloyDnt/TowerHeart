@@ -68,6 +68,13 @@ struct AssetRecord
     Span span; // whole record including the flag
 };
 
+/// The records one top level item of a pack holds, in stored order: item 26
+/// as `list { [n] -> list of records }`, a namespace as `list { 20 number,
+/// 21 -> list { [n] -> list of records }, ... }`; any other item holds none.
+/// Reads `file` alone, so a pack in the course of an edit is read the way an
+/// opened one is.
+[[nodiscard]] std::vector<AssetRecord> recordsInItem(ByteSpan file, const Entry& item);
+
 /// Resource pack in memory. Parsing is lazy: the header and the top level
 /// list are read on open, records on demand. A pack opened from disk is a
 /// mapping of its file (see file::MappedFile), so only the pages the readers

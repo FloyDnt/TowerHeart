@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 
 #include "app_context.hpp"
+#include "edit_history.hpp"
 #include "export_action.hpp"
 #include "icons.hpp"
 #include "lab_document.hpp"
@@ -33,6 +34,7 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/export/cutscene_view.hpp>
+#include <th/lab/edit_session.hpp>
 #include <th/lab/request.hpp>
 #include <th/map/map.hpp>
 
@@ -63,6 +65,8 @@
 #include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <utility>
 
 namespace th::app {
 namespace {
@@ -134,13 +138,15 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     // over whichever page m_centre shows, not one of its own - a toast has no
     // business replacing the document in the middle of the window
     m_toasts = new ToastStack(m_centre);
+    m_history = new EditHistory(m_context, this);
 
     buildMenus();
     buildDocks();
     buildStatusBar();
 
     connect(&m_context, &AppContext::projectOpened, this, [this](const QString& name) {
-        setWindowTitle(QStringLiteral("%1 - %2").arg(name, QString::fromLatin1(kProductName)));
+        m_projectName = name;
+        syncTitle();
         m_progress->setVisible(true);
         m_progress->setValue(0);
         m_status->setText(QStringLiteral("Indexing the installation..."));
@@ -246,6 +252,14 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(&m_context, &AppContext::mapClosed, this, [this]() {
         m_viewport->setMap(nullptr);
         m_mapStatusHead.clear();
+    });
+    connect(&m_context, &AppContext::mapReloaded, this, [this]() {
+        // the edited map read again: the camera, the switches and the
+        // environment variant the window shows stay as they were
+        m_viewport->replaceMap(m_context.mapScene());
+        if (const int environment = m_map->environmentIndex(); environment > 0) {
+            m_viewport->setMapEnvironment(static_cast<size_t>(environment));
+        }
     });
     connect(&m_context, &AppContext::mapFailed, this, [this](const QString& message) {
         m_status->setText(message);
@@ -438,6 +452,72 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         if (!target.isEmpty()) {
             QDesktopServices::openUrl(QUrl::fromLocalFile(target));
         }
+    });
+
+    // the edits: the outcome of every step in the status bar, a refusal and
+    // the derived fields an edit left as stored in a toast as well (the
+    // Console has them from the log)
+    connect(&m_context, &AppContext::editApplied, this, [this](const QString& file, const QString& label) {
+        statusBar()->showMessage(QStringLiteral("Edited %1 in %2").arg(label, file), 8000);
+        const EditSessions::Session session = m_context.edits().find(file.toStdString());
+        if (session && !session->edits().empty() && !session->edits().back().result.warnings.empty()) {
+            QStringList warnings;
+            for (const std::string& warning : session->edits().back().result.warnings) {
+                warnings << QString::fromStdString(warning);
+            }
+            m_toasts->push(ToastKind::Info, QStringLiteral("Edited %1").arg(label), warnings.join(QLatin1Char('\n')));
+        }
+        runPendingEdits();
+    });
+    connect(&m_context, &AppContext::editUndone, this, [this](const QString& file, const QString& label) {
+        statusBar()->showMessage(QStringLiteral("Undone: %1 in %2").arg(label, file), 8000);
+        runPendingEdits();
+    });
+    connect(&m_context, &AppContext::editRedone, this, [this](const QString& file, const QString& label) {
+        statusBar()->showMessage(QStringLiteral("Redone: %1 in %2").arg(label, file), 8000);
+    });
+    connect(&m_context, &AppContext::editFailed, this, [this](const QString& file, const QString& message) {
+        m_status->setText(QStringLiteral("%1: %2").arg(file, message));
+        m_toasts->push(ToastKind::Error, QStringLiteral("Edit refused"), QStringLiteral("%1: %2").arg(file, message));
+        if (m_pendingEdits) {
+            log::error("app", "the --edit switches stop at a refused edit");
+            m_pendingEdits.reset();
+        }
+    });
+    connect(&m_context, &AppContext::editsChanged, this, [this](const QString&) {
+        syncTitle();
+        syncEditActions();
+    });
+    connect(m_history, &EditHistory::changed, this, &MainWindow::syncEditActions);
+    connect(&m_context, &AppContext::editsSaved, this, [this](const QStringList& files, const QString& folder) {
+        const QString text = QStringLiteral("%1 into %2").arg(files.join(QStringLiteral(", ")), folder);
+        m_status->setText(QStringLiteral("Saved as a mod folder: %1").arg(text));
+        m_toasts->push(
+            ToastKind::Info, QStringLiteral("Saved as a mod folder"),
+            QStringLiteral("%1 with %2")
+                .arg(text, files.size() == 1 ? QStringLiteral("its recipe") : QStringLiteral("their recipes")),
+            {QStringLiteral("Open folder")}, {folder});
+        if (std::function<void()> then = std::exchange(m_afterSave, {})) {
+            then();
+        }
+    });
+    connect(&m_context, &AppContext::editsSaveFailed, this, [this](const QString& message) {
+        m_afterSave = {};
+        m_status->setText(message);
+        m_toasts->push(ToastKind::Error, QStringLiteral("Save as mod folder"), message);
+    });
+    // another map in place of an edited one: the window asks first
+    m_context.setMapLeaveGuard([this](const AssetRef& next) {
+        const std::optional<AssetRef>& open = m_context.mapRef();
+        const std::string file = open ? m_context.editKey(open->file) : std::string();
+        switch (askAboutUnsavedEdits(
+            {file},
+            QStringLiteral("%1 opens in its place").arg(QString::fromStdString(file::toUtf8(next.file.filename()))))) {
+        case UnsavedChoice::Save: saveEditsAsModFolder([this, next]() { m_context.openAsset(next); }); return false;
+        case UnsavedChoice::Discard: m_context.discardEdits(file); return true;
+        case UnsavedChoice::Cancel: break;
+        }
+        return false;
     });
 
     connect(&m_context, &AppContext::settingsChanged, this, &MainWindow::syncSettings);
@@ -851,9 +931,17 @@ void MainWindow::buildMenus()
     connect(&m_context, &AppContext::projectOpened, this, [exportText]() { exportText->setEnabled(true); });
     connect(&m_context, &AppContext::projectClosed, this, [exportText]() { exportText->setEnabled(false); });
     file->addSeparator();
+    // the edited files in the layout of the game, outside it, each with the
+    // recipe of its edits; the game itself is never written to
+    m_saveMod = file->addAction(QStringLiteral("Save as &mod folder..."));
+    m_saveMod->setEnabled(false);
+    m_saveMod->setToolTip(QStringLiteral("Write every edited file into a folder outside the game, in the layout of "
+                                         "the game, with a recipe of its edits beside it"));
+    connect(m_saveMod, &QAction::triggered, this, [this]() { saveEditsAsModFolder(); });
+    file->addSeparator();
     QAction* closeProject = file->addAction(QStringLiteral("&Close project"));
     closeProject->setToolTip(QStringLiteral("Close the open project and its catalog"));
-    connect(closeProject, &QAction::triggered, this, [this]() { m_context.closeProject(); });
+    connect(closeProject, &QAction::triggered, this, &MainWindow::closeProjectAsked);
     file->addSeparator();
     QAction* appSettings = file->addAction(QStringLiteral("&Settings..."));
     appSettings->setShortcut(keysOf(Shortcut::Settings));
@@ -864,6 +952,19 @@ void MainWindow::buildMenus()
     quit->setShortcut(keysOf(Shortcut::Quit));
     quit->setToolTip(QStringLiteral("Quit the application"));
     connect(quit, &QAction::triggered, this, &QWidget::close);
+
+    // the menu mirrors the edit sessions through the undo stack of EditHistory;
+    // the items name the edit they take back or apply again
+    QMenu* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
+    m_undo = edit->addAction(QStringLiteral("&Undo"));
+    m_undo->setShortcut(keysOf(Shortcut::Undo));
+    m_undo->setToolTip(QStringLiteral("Take the last edit back"));
+    connect(m_undo, &QAction::triggered, this, [this]() { m_history->undo(); });
+    m_redo = edit->addAction(QStringLiteral("&Redo"));
+    m_redo->setShortcut(keysOf(Shortcut::Redo));
+    m_redo->setToolTip(QStringLiteral("Apply the edit undone last again"));
+    connect(m_redo, &QAction::triggered, this, [this]() { m_history->redo(); });
+    syncEditActions();
 
     QMenu* project = menuBar()->addMenu(QStringLiteral("&Project"));
     QAction* settings = project->addAction(QStringLiteral("Project &Settings..."));
@@ -1420,9 +1521,184 @@ void MainWindow::openProjectSettings()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (m_context.edits().dirty()) {
+        switch (askAboutUnsavedEdits(m_context.edits().dirtyFiles(), QStringLiteral("the application closes"))) {
+        case UnsavedChoice::Save:
+            // the window closes once the save has written the files
+            event->ignore();
+            saveEditsAsModFolder([this]() { close(); });
+            return;
+        case UnsavedChoice::Discard: m_context.discardAllEdits(); break;
+        case UnsavedChoice::Cancel: event->ignore(); return;
+        }
+    }
     saveLayout();
     m_context.closeProject();
     QMainWindow::closeEvent(event);
+}
+
+MainWindow::UnsavedChoice MainWindow::askAboutUnsavedEdits(const std::vector<std::string>& files, const QString& what)
+{
+    QStringList names;
+    for (const std::string& file : files) {
+        names << QString::fromStdString(file);
+    }
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("Unsaved edits"));
+    box.setText(QStringLiteral("%1 %2 edits no mod folder holds, and %3.")
+                    .arg(names.join(QStringLiteral(", ")),
+                         files.size() == 1 ? QStringLiteral("holds") : QStringLiteral("hold"), what));
+    box.setInformativeText(QStringLiteral("Save them as a mod folder first, discard them, or cancel?"));
+    QPushButton* save = box.addButton(QStringLiteral("Save as mod folder..."), QMessageBox::AcceptRole);
+    save->setToolTip(QStringLiteral("Write the edited files into a folder outside the game, then go on"));
+    QPushButton* discard = box.addButton(QStringLiteral("Discard"), QMessageBox::DestructiveRole);
+    discard->setToolTip(QStringLiteral("Drop the edits; the files read as installed again"));
+    QPushButton* cancel = box.addButton(QMessageBox::Cancel);
+    cancel->setToolTip(QStringLiteral("Keep the edits and stay where you are"));
+    box.setDefaultButton(save);
+    box.exec();
+    if (box.clickedButton() == save) {
+        return UnsavedChoice::Save;
+    }
+    if (box.clickedButton() == discard) {
+        return UnsavedChoice::Discard;
+    }
+    return UnsavedChoice::Cancel;
+}
+
+bool MainWindow::saveEditsAsModFolder(std::function<void()> then)
+{
+    if (!m_context.project() || !m_context.edits().dirty()) {
+        return false;
+    }
+    const QString dir =
+        QFileDialog::getExistingDirectory(this, QStringLiteral("Save the edited files as a mod folder"));
+    if (dir.isEmpty()) {
+        return false;
+    }
+    const std::filesystem::path folder = file::fromUtf8(dir.toStdString());
+    const std::filesystem::path& game = m_context.project()->gameRoot;
+    if (file::liesUnder(folder, game)) {
+        const QString message =
+            QStringLiteral("%1 lies inside the game folder %2; the tool never writes into the game, "
+                           "so the mod goes elsewhere and is carried in by hand")
+                .arg(dir, QString::fromStdString(file::toUtf8(game)));
+        m_status->setText(message);
+        m_toasts->push(ToastKind::Error, QStringLiteral("Save as mod folder"), message);
+        return false;
+    }
+    m_afterSave = std::move(then);
+    m_context.saveEditsAsMod(folder);
+    return true;
+}
+
+void MainWindow::closeProjectAsked()
+{
+    if (m_context.edits().dirty()) {
+        switch (askAboutUnsavedEdits(m_context.edits().dirtyFiles(), QStringLiteral("the project closes"))) {
+        case UnsavedChoice::Save: saveEditsAsModFolder([this]() { m_context.closeProject(); }); return;
+        case UnsavedChoice::Discard: break;
+        case UnsavedChoice::Cancel: return;
+        }
+    }
+    m_context.closeProject();
+}
+
+void MainWindow::syncEditActions()
+{
+    if (m_undo == nullptr || m_redo == nullptr) {
+        return;
+    }
+    const QString undo = m_history->undoText();
+    const QString redo = m_history->redoText();
+    m_undo->setText(undo.isEmpty() ? QStringLiteral("&Undo") : QStringLiteral("&Undo %1").arg(undo));
+    m_redo->setText(redo.isEmpty() ? QStringLiteral("&Redo") : QStringLiteral("&Redo %1").arg(redo));
+    m_undo->setEnabled(m_history->canUndo());
+    m_redo->setEnabled(m_history->canRedo());
+    if (m_saveMod != nullptr) {
+        m_saveMod->setEnabled(m_context.edits().dirty());
+    }
+}
+
+void MainWindow::syncTitle()
+{
+    // "[*]" is where Qt puts the mark of setWindowModified()
+    setWindowTitle(m_projectName.isEmpty()
+                       ? QString::fromLatin1(kProductName)
+                       : QStringLiteral("%1[*] - %2").arg(m_projectName, QString::fromLatin1(kProductName)));
+    setWindowModified(m_context.edits().dirty());
+}
+
+void MainWindow::applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo,
+                                   const QString& saveFolder)
+{
+    if (edits.isEmpty() && undo <= 0 && saveFolder.isEmpty()) {
+        return;
+    }
+    PendingEdits pending;
+    pending.target = target;
+    pending.edits = edits;
+    pending.undo = undo;
+    pending.saveFolder = saveFolder;
+    m_pendingEdits = std::move(pending);
+    // a map is ready once it is open, a record of a pack once the catalog
+    // that names it is
+    const auto start = [this]() {
+        if (m_pendingEdits && !m_pendingEdits->started) {
+            m_pendingEdits->started = true;
+            runPendingEdits();
+        }
+    };
+    if (file::extension(target.file) == "omp") {
+        connect(
+            &m_context, &AppContext::mapOpened, this, [start](const QString&) { start(); }, Qt::SingleShotConnection);
+    } else {
+        connect(&m_context, &AppContext::catalogReady, this, start, Qt::SingleShotConnection);
+    }
+}
+
+void MainWindow::runPendingEdits()
+{
+    if (!m_pendingEdits || !m_pendingEdits->started) {
+        return;
+    }
+    PendingEdits& pending = *m_pendingEdits;
+    if (pending.waiting > 0) {
+        --pending.waiting; // the step this call follows has landed
+    }
+    if (pending.waiting > 0) {
+        return;
+    }
+    if (!pending.edits.isEmpty()) {
+        const QString text = pending.edits.takeFirst();
+        Result<lab::EditRequest> request = lab::parseEditRequest(text.toStdString());
+        if (!request) {
+            log::error("app", "--edit \"{}\": {}", text.toStdString(), request.error().message);
+            m_pendingEdits.reset();
+            return;
+        }
+        // the file of the asset --open names: the map, or the pack of the record
+        pending.waiting = 1;
+        m_context.applyEdit(pending.target.file, std::move(*request));
+        return;
+    }
+    if (pending.undo > 0) {
+        if (!m_history->canUndo()) {
+            log::error("app", "--undo: the Edit menu has nothing to take back");
+            m_pendingEdits.reset();
+            return;
+        }
+        --pending.undo;
+        pending.waiting = 1;
+        m_undo->trigger();
+        return;
+    }
+    const QString folder = pending.saveFolder;
+    m_pendingEdits.reset();
+    if (!folder.isEmpty()) {
+        m_context.saveEditsAsMod(file::fromUtf8(folder.toStdString()));
+    }
 }
 
 } // namespace th::app

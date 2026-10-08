@@ -5,7 +5,9 @@
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 
+#include <functional>
 #include <span>
+#include <vector>
 
 namespace th::map {
 
@@ -35,6 +37,21 @@ struct MapFileLayout
 /// entries with their data copied, the tail copied. The layout must have been
 /// read from `file`.
 [[nodiscard]] Result<Bytes> writeMapFile(const MapFileLayout& layout, ByteSpan file);
+
+/// The object groups of a map as item 21 of its main list stores them:
+/// `21 -> list { 20 -> list { [n] -> list of group records } }`, and in each
+/// group record `32 -> list { [n] -> list of entity records }`. `group` is
+/// called with every group record, `entity` with every entity record of the
+/// group called before it and the entry that holds its bytes; a record that
+/// does not parse is passed over. False when item 21 is not a list.
+bool visitObjectGroups(
+    ByteSpan file, const container::Entry& groups, const std::function<void(const container::Record& record)>& group,
+    const std::function<void(const container::Record& record, const container::Entry& entry)>& entity);
+
+/// The bytes of every entity record of the object groups of the main list
+/// whose field 10, the id, holds `id`, in the order of the file. An id names
+/// one entity on every map of the game; the list lets a caller say so.
+[[nodiscard]] std::vector<Span> entitySpans(ByteSpan file, const container::List& main, u32 id);
 
 /// A map with one entry replaced (container::replaceEntry): the chain starts
 /// at the header list or the main list of `file`, that list is laid out again

@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 class QListWidget;
+class QModelIndex;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QLabel;
@@ -23,6 +24,13 @@ class AppContext;
 /// does the template row of an entity that draws a model. A template lists
 /// the effects and sound actions its links name and the target priority set
 /// of its chase behaviour; a sound action lists the sounds of its events.
+///
+/// The fields of a record (Structure) and of the picked entity (Fields) are
+/// edited in place: a field the schema types as a number, a vector, a
+/// quaternion, a string or a colour opens a line edit on a double click or F2,
+/// and Enter hands the value to the edit session of the file. The row shows
+/// the stored value until the session has applied the new one; a field the
+/// session holds an edit of is tinted. An edited file is read from its session.
 class Inspector : public QWidget
 {
     Q_OBJECT
@@ -56,6 +64,16 @@ private:
     void showMaterial();
     void showMaterialThumbnails();
     void openSlot(QTreeWidgetItem* item);
+    /// The value typed into the cell at `index` goes to the session of its
+    /// file; the cell itself keeps the stored value.
+    void commitField(const QModelIndex& index, const QString& text);
+    /// Opens the value cell of the current row of `tree` when it is editable.
+    void editCurrent(QTreeWidget* tree);
+    /// Shows the selected asset and the entity again after an edit of `file`.
+    void onEditsChanged(const QString& file);
+    /// Makes the row of the edit applied last the current one of `tree` and
+    /// scrolls to it, when the tree shows that field.
+    void revealLastEdit(QTreeWidget* tree);
 
     AppContext& m_context;
     QLabel* m_title = nullptr;
@@ -76,6 +94,10 @@ private:
     QTreeWidget* m_parts = nullptr;
     QLabel* m_materialTitle = nullptr;
     QTreeWidget* m_material = nullptr;
+    /// The place and the field of the edit applied last ("entity=33554756",
+    /// "20"), the row brought into view when its section is shown again.
+    QString m_lastEditLocator;
+    QString m_lastEditField;
 };
 
 } // namespace th::app

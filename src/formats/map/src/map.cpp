@@ -338,50 +338,18 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
 
 void parseGroups(ByteSpan d, const Entry& entry, Map& map)
 {
-    // 21 -> list { 20 -> list { [1] -> list of group records } }
-    std::optional<List> outer = container::parseList(d, entry);
-    if (!outer) {
+    const bool listed = visitObjectGroups(
+        d, entry,
+        [&](const Record& record) {
+            EntityGroup group;
+            group.name = stringField(d, record.list, 31);
+            map.groups.push_back(std::move(group));
+        },
+        [&](const Record& record, const Entry& e) {
+            map.groups.back().entities.push_back(parseEntity(d, record, e.data));
+        });
+    if (!listed) {
         map.warnings.push_back("object groups block is not a list");
-        return;
-    }
-    for (const Entry* item20 : outer->findAll(20)) {
-        std::optional<List> wrapper = container::parseList(d, *item20);
-        if (!wrapper) {
-            continue;
-        }
-        for (const Entry& w : wrapper->entries) {
-            std::optional<List> groups = container::parseList(d, w);
-            if (!groups) {
-                continue;
-            }
-            for (const Entry& g : groups->entries) {
-                std::optional<Record> record = container::parseRecord(d, g);
-                if (!record) {
-                    continue;
-                }
-                EntityGroup group;
-                group.name = stringField(d, record->list, 31);
-                if (const Entry* ents = record->list.find(32)) {
-                    std::optional<List> entWrapper = container::parseList(d, *ents);
-                    if (entWrapper) {
-                        for (const Entry& ew : entWrapper->entries) {
-                            std::optional<List> entities = container::parseList(d, ew);
-                            if (!entities) {
-                                continue;
-                            }
-                            group.entities.reserve(group.entities.size() + entities->size());
-                            for (const Entry& e : entities->entries) {
-                                std::optional<Record> er = container::parseRecord(d, e);
-                                if (er) {
-                                    group.entities.push_back(parseEntity(d, *er, e.data));
-                                }
-                            }
-                        }
-                    }
-                }
-                map.groups.push_back(std::move(group));
-            }
-        }
     }
 }
 

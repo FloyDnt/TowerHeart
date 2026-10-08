@@ -19,6 +19,8 @@ struct Args
 
     [[nodiscard]] bool has(const std::string& key) const;
     [[nodiscard]] std::string get(const std::string& key, const std::string& fallback = {}) const;
+    /// Every value of an option given more than once (--set), in order.
+    [[nodiscard]] std::vector<std::string> getAll(const std::string& key) const;
     [[nodiscard]] long long getInt(const std::string& key, long long fallback) const;
 };
 
@@ -46,6 +48,7 @@ int runAction(
     const Args& args); // action <pack|gameRoot> [<name|chunk>] [--root <gameRoot>] [--slots] [--priorities] [--json]
 int runLayout(const Args& args); // layout <pack|gameRoot> [<window>] [--root <gameRoot>] [--json]
 int runLab(const Args& args);    // lab tree|hex|stats|diff|find - the format research bench
+int runMod(const Args& args);    // mod apply|recipe - edited files and their recipes in a mod folder
 int runHelp(const Args& args);
 
 } // namespace th::cli

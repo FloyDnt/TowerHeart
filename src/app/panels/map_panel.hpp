@@ -49,6 +49,10 @@ public:
     /// is reported and ignored.
     void applyEnvironment(const QString& name);
 
+    /// The environment variant the combo box shows, a place in
+    /// MapScene::environments; -1 while no map is open.
+    [[nodiscard]] int environmentIndex() const;
+
 signals:
     /// The user moved a switch; the viewport fills its batches again.
     void filterChanged(const th::render::MapFilter& filter);

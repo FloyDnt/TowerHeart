@@ -144,6 +144,9 @@ int main(int argc, char** argv)
     if (args.command == "lab") {
         return runLab(args);
     }
+    if (args.command == "mod") {
+        return runMod(args);
+    }
     std::fprintf(stderr, "unknown command: %s\n", args.command.c_str());
     runHelp(args);
     return 2;

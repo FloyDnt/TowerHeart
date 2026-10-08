@@ -40,6 +40,19 @@ TEST_CASE("json rejects malformed text", "[core]")
     CHECK(json::parse("  {\"unicode\": \"\\u0041\"}  ")->get("unicode").asString() == "A");
 }
 
+TEST_CASE("json refuses text nested deeper than 256 levels instead of running out of stack", "[core]")
+{
+    const auto nested = [](size_t levels) { return std::string(levels, '[') + std::string(levels, ']'); };
+    CHECK(json::parse(nested(256)));
+    CHECK_FALSE(json::parse(nested(257)));
+    CHECK_FALSE(json::parse(std::string(200'000, '[')));
+    std::string objects;
+    for (int i = 0; i < 100'000; ++i) {
+        objects += "{\"a\":";
+    }
+    CHECK_FALSE(json::parse(objects));
+}
+
 TEST_CASE("json parses a large document in linear time", "[core]")
 {
     std::string text = "[";
