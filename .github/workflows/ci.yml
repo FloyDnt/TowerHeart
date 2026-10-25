@@ -1,12 +1,17 @@
 name: ci
 
+# One run per change: a branch is checked by its pull request, main by the push
+# of the merge; a push of a branch alone starts nothing.
 on:
   push:
+    branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
+# One group per branch: a new push to a pull request cancels the run it supersedes.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -51,7 +56,9 @@ jobs:
         run: build/ci/bin/Release/th_tests.exe
         shell: pwsh
 
+  # Windows minutes count double: the package is built for main and by hand only.
   package:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: windows-latest
     timeout-minutes: 60
     env:

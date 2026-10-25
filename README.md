@@ -116,8 +116,15 @@ Qt runtime put in place by `windeployqt`, the Microsoft C++ runtime, `LICENSE`, 
 a `licenses/` folder. The install rules are in `cmake/TowerHeartPackage.cmake`; `cmake --install` gives the
 same folder. After packing, the script unpacks the archive and starts `thcli.exe --help` and `TowerHeart.exe`
 with an empty `PATH` (`-SkipApp` leaves the window out, `-NoSmoke` the whole test). The archive needs
-Windows 10 version 1903 or later; the `package` job of the CI workflow builds one from every push and
-keeps it as an artifact.
+Windows 10 version 1903 or later; the `package` job of the CI workflow builds one and keeps it as an
+artifact.
+
+### CI
+
+`.github/workflows/ci.yml` runs once per change: on a pull request to `main` and on the push of a merge into
+`main`; a push of a branch alone starts nothing, and a new push to a pull request cancels the run it
+supersedes. `format` checks the tree with clang-format and `build` builds with warnings as errors and runs
+`th_tests`; `package` builds the archive on `main` only, or when the workflow is started by hand.
 
 ## Running
 
