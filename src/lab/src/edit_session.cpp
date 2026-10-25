@@ -2,6 +2,7 @@
 #include <th/core/strings.hpp>
 #include <th/lab/address.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/lab/entity_record.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
 #include <th/map/references.hpp>
@@ -20,6 +21,7 @@ namespace {
 constexpr std::string_view kRecordPrefix = "record=";
 constexpr std::string_view kEntityPrefix = "entity=";
 constexpr std::string_view kWalkPrefix = "walk=";
+constexpr std::string_view kGroupPrefix = "group=";
 
 /// Bytes of the original the recipe keeps at each end as its check.
 constexpr size_t kCheckBytes = 16;
@@ -131,60 +133,64 @@ Result<container::AssetRecord> recordIn(const EditableFile& file, std::string_vi
 }
 
 /// The request resolved on the bytes of `file` and the field set: the result
-/// holds the new bytes of the file in result.file.
+/// holds the new bytes of the file in result.file. A field a record or an
+/// entity lacks is put in at its place (insertField).
 Result<SessionEdit> setRequest(const EditableFile& file, const std::filesystem::path& relative,
                                const EditRequest& request)
 {
     SessionEdit out;
     out.request = request;
-    Result<FieldPlace> place = Error("no field");
-    switch (request.locator.kind) {
-    case EditLocator::Kind::Record: {
+    if (request.locator.kind == EditLocator::Kind::Walk) {
+        Result<FieldPlace> place = placeInFile(file, request.locator.path);
+        if (!place) {
+            return place.error();
+        }
+        Result<FieldEdit> edit = setField(file, *place, request.value);
+        if (!edit) {
+            return edit.error();
+        }
+        out.subject = fileNameOf(relative);
+        out.request.field.clear();
+        out.request.locator.path = place->path;
+        out.fieldName = std::string(place->field->name);
+        out.className = std::string(place->schema->name);
+        out.result = std::move(*edit);
+        return out;
+    }
+    Result<RecordPlace> found = Error("no record");
+    if (request.locator.kind == EditLocator::Kind::Record) {
         Result<container::AssetRecord> record = recordIn(file, request.locator.chunk);
         if (!record) {
             return record.error();
         }
-        Result<RecordPlace> found = findRecord(file, record->span, Scope::Pack);
-        if (!found) {
-            return found.error();
-        }
-        place = placeInRecord(file, *found, request.field);
+        found = findRecord(file, record->span, Scope::Pack);
         out.subject = record->name.empty() ? record->chunk : record->name;
-        break;
-    }
-    case EditLocator::Kind::Entity: {
+    } else if (request.locator.kind == EditLocator::Kind::Entity) {
         Result<Span> span = entitySpanIn(file, request.locator.entity);
         if (!span) {
             return span.error();
         }
-        Result<RecordPlace> found = findRecord(file, *span, Scope::Map);
-        if (!found) {
-            return found.error();
-        }
-        place = placeInRecord(file, *found, request.field);
+        found = findRecord(file, *span, Scope::Map);
         out.subject = entitySubject(file.bytes(), *span, request.locator.entity);
-        break;
+    } else {
+        return Error("a field is set on a record (record=<chunk>), an entity (entity=<id>) or the top list "
+                     "(walk=<path>)");
     }
-    case EditLocator::Kind::Walk:
-        place = placeInFile(file, request.locator.path);
-        out.subject = fileNameOf(relative);
-        out.request.field.clear();
-        break;
+    if (!found) {
+        return found.error();
     }
-    if (!place) {
-        return place.error();
+    Result<FieldLookup> lookup = lookupField(file, *found, request.field);
+    if (!lookup) {
+        return lookup.error();
     }
-    Result<FieldEdit> edit = setField(file, *place, request.value);
+    Result<FieldEdit> edit = lookup->place ? setField(file, *lookup->place, request.value)
+                                           : insertField(file, *found, *lookup, request.value);
     if (!edit) {
         return edit.error();
     }
-    if (request.locator.kind == EditLocator::Kind::Walk) {
-        out.request.locator.path = place->path;
-    } else {
-        out.request.field = place->path;
-    }
-    out.fieldName = std::string(place->field->name);
-    out.className = std::string(place->schema->name);
+    out.request.field = lookup->path;
+    out.fieldName = std::string(lookup->field->name);
+    out.className = std::string(lookup->schema->name);
     out.result = std::move(*edit);
     return out;
 }
@@ -196,6 +202,7 @@ std::string locatorText(const EditLocator& locator)
     switch (locator.kind) {
     case EditLocator::Kind::Record: return "record " + locator.chunk;
     case EditLocator::Kind::Entity: return str::format("entity {}", locator.entity);
+    case EditLocator::Kind::Group: return "group " + locator.group;
     case EditLocator::Kind::Walk: break;
     }
     return "field " + locator.path;
@@ -348,6 +355,94 @@ Result<SessionEdit> copyRequest(const EditableFile& file, const EditRequest& req
     return Error("a copy is made of an entity of a map (entity=<id>) or of a record of a pack (record=<chunk>)");
 }
 
+/// A new entity from a template put at the end of the entity list of a group
+/// of the map, its record built by the rule of its class (entityRecordBytes)
+/// with the id the rule gives when the request names none.
+Result<SessionEdit> addRequest(const EditableFile& file, const EditRequest& request, const TemplateLookup& templates)
+{
+    if (request.locator.kind != EditLocator::Kind::Group) {
+        return Error("a new entity goes into a group of a map (group=<name>)");
+    }
+    if (!templates) {
+        return Error("the session has no template index to find the template by its global id");
+    }
+    if (request.templateId == 0 || request.templateId == 0xFFFFFFFFu) {
+        return Error("add takes the global id of a template (template=<id>)");
+    }
+    const std::optional<TemplateFacts> facts = templates(request.templateId);
+    if (!facts) {
+        return Error(
+            str::format("no pack of the installation holds a template with the global id {}", request.templateId));
+    }
+    const std::optional<std::array<u8, 4>> flag = entityClassOfTemplate(facts->flag);
+    if (!flag) {
+        return Error(str::format("no entity of the 37 maps of the game was placed from a template of class "
+                                 "({},{},{},{}), so the class of the entity is not known",
+                                 static_cast<int>(facts->flag[0]), static_cast<int>(facts->flag[1]),
+                                 static_cast<int>(facts->flag[2]), static_cast<int>(facts->flag[3])));
+    }
+    Result<map::Map> parsed = parsedMap(file);
+    if (!parsed) {
+        return parsed.error();
+    }
+    NewEntity entity;
+    entity.templateId = request.templateId;
+    entity.flag = *flag;
+    entity.id = request.newId;
+    if (entity.id == 0) {
+        entity.id = map::nextFreeId(*parsed);
+    } else if (map::carriesId(*parsed, entity.id)) {
+        return Error(str::format("a record of the map already carries the id {}", entity.id));
+    }
+    if (request.position.empty()) {
+        return Error("add takes the position of the new entity (position=<x,y,z>)");
+    }
+    Result<Vec3> position = parsePosition(request.position);
+    if (!position) {
+        return position.error();
+    }
+    entity.position = *position;
+    if (!request.rotation.empty()) {
+        Result<Quat> rotation = parseRotation(request.rotation);
+        if (!rotation) {
+            return rotation.error();
+        }
+        entity.rotation = *rotation;
+    }
+    if (request.seed >= 0) {
+        if (request.seed > 255) {
+            return Error(str::format("the seed {} does not fit the byte of field 41 (0 to 255)", request.seed));
+        }
+        entity.seed = static_cast<u8>(request.seed);
+    }
+    Result<NewEntityRecord> record = entityRecordBytes(entity);
+    if (!record) {
+        return record.error();
+    }
+    Result<GroupPlace> group = entityListOfGroup(file, request.locator.group);
+    if (!group) {
+        return group.error();
+    }
+    Result<RecordEdit> inserted = appendEntityToGroup(file, *group, record->bytes);
+    if (!inserted) {
+        return inserted.error();
+    }
+    SessionEdit out;
+    out.request = request;
+    out.request.field.clear();
+    out.request.value = EditValue{};
+    out.request.newId = entity.id;
+    out.fieldName = "add";
+    out.subject = facts->name.empty() ? str::format("template {}", facts->id) : facts->name;
+    out.className = record->scope;
+    out.fields = record->fields;
+    for (const std::string& left : record->leftOut) {
+        out.fields.push_back("left out: " + left);
+    }
+    takeRecordEdit(out, *inserted, "none", str::format("entity {}", entity.id));
+    return out;
+}
+
 /// An entity of a map or a record of a pack taken out of its list; what
 /// referred to an entity is reported and left as it was.
 Result<SessionEdit> removeRequest(const EditableFile& file, const EditRequest& request)
@@ -415,12 +510,13 @@ Result<SessionEdit> removeRequest(const EditableFile& file, const EditRequest& r
 
 /// The request applied to the bytes of `file`, whatever its kind.
 Result<SessionEdit> applyRequest(const EditableFile& file, const std::filesystem::path& relative,
-                                 const EditRequest& request)
+                                 const EditRequest& request, const TemplateLookup& templates)
 {
     switch (request.kind) {
     case EditRequest::Kind::Set: return setRequest(file, relative, request);
     case EditRequest::Kind::Copy: return copyRequest(file, request);
     case EditRequest::Kind::Remove: return removeRequest(file, request);
+    case EditRequest::Kind::Add: return addRequest(file, request, templates);
     }
     return Error("the request is of no known kind");
 }
@@ -456,13 +552,15 @@ Result<u64> numberMember(const json::Value& object, std::string_view key, std::s
     return static_cast<u64>(number);
 }
 
-/// The locator as the key of an object: "record", "entity" or "walk".
+/// The locator as the key of an object: "record", "entity", "walk" or
+/// "group".
 void setLocator(json::Value& object, const EditLocator& locator)
 {
     switch (locator.kind) {
     case EditLocator::Kind::Record: object.set("record", locator.chunk); break;
     case EditLocator::Kind::Entity: object.set("entity", static_cast<unsigned>(locator.entity)); break;
     case EditLocator::Kind::Walk: object.set("walk", locator.path); break;
+    case EditLocator::Kind::Group: object.set("group", locator.group); break;
     }
 }
 
@@ -470,6 +568,23 @@ json::Value editJson(const SessionEdit& edit)
 {
     const EditRequest& request = edit.request;
     json::Value out = json::Value::object();
+    if (request.kind == EditRequest::Kind::Add) {
+        json::Value from = json::Value::object();
+        from.set("template", static_cast<unsigned>(request.templateId));
+        out.set("add", std::move(from));
+        json::Value to = json::Value::object();
+        to.set("group", request.locator.group);
+        to.set("position", request.position);
+        to.set("id", static_cast<unsigned>(request.newId));
+        if (!request.rotation.empty()) {
+            to.set("rotation", request.rotation);
+        }
+        if (request.seed >= 0) {
+            to.set("seed", request.seed);
+        }
+        out.set("to", std::move(to));
+        return out;
+    }
     if (request.kind != EditRequest::Kind::Set) {
         json::Value from = json::Value::object();
         setLocator(from, request.locator);
@@ -549,6 +664,52 @@ Result<EditRequest> requestOf(const json::Value& object, size_t number)
         return Error(what + " is not an object");
     }
     EditRequest request;
+    if (object.has("add")) {
+        if (object.has("copy") || object.has("remove")) {
+            return Error(what + " is an add and a copy or a removal at once");
+        }
+        request.kind = EditRequest::Kind::Add;
+        const json::Value& from = object.get("add");
+        if (!from.isObject()) {
+            return Error(what + ": \"add\" is not an object");
+        }
+        Result<u64> templateId = numberMember(from, "template", what, 0xFFFFFFFFu);
+        if (!templateId) {
+            return templateId.error();
+        }
+        request.templateId = static_cast<u32>(*templateId);
+        const json::Value& to = object.get("to");
+        if (!to.isObject()) {
+            return Error(what + ": \"to\" is not an object");
+        }
+        request.locator = EditLocator::ofGroup(to.has("group") ? std::string() : std::string(map::kBaseGroupName));
+        for (const auto& [key, member] :
+             {std::pair{"group", &request.locator.group}, std::pair{"position", &request.position},
+              std::pair{"rotation", &request.rotation}}) {
+            if (to.has(key)) {
+                Result<std::string> text = stringMember(to, key, what);
+                if (!text) {
+                    return text.error();
+                }
+                *member = std::move(*text);
+            }
+        }
+        if (to.has("id")) {
+            Result<u64> id = numberMember(to, "id", what, 0xFFFFFFFFu);
+            if (!id) {
+                return id.error();
+            }
+            request.newId = static_cast<u32>(*id);
+        }
+        if (to.has("seed")) {
+            Result<u64> seed = numberMember(to, "seed", what, 255);
+            if (!seed) {
+                return seed.error();
+            }
+            request.seed = static_cast<int>(*seed);
+        }
+        return request;
+    }
     if (object.has("copy") || object.has("remove")) {
         const bool copy = object.has("copy");
         if (copy && object.has("remove")) {
@@ -652,11 +813,20 @@ EditLocator EditLocator::walk(std::string path)
     return out;
 }
 
+EditLocator EditLocator::ofGroup(std::string group)
+{
+    EditLocator out;
+    out.kind = Kind::Group;
+    out.group = std::move(group);
+    return out;
+}
+
 std::string EditLocator::text() const
 {
     switch (kind) {
     case Kind::Record: return std::string(kRecordPrefix) + chunk;
     case Kind::Entity: return std::string(kEntityPrefix) + std::to_string(entity);
+    case Kind::Group: return std::string(kGroupPrefix) + group;
     case Kind::Walk: break;
     }
     return std::string(kWalkPrefix) + path;
@@ -666,6 +836,9 @@ Result<EditLocator> EditLocator::parse(std::string_view text)
 {
     if (str::startsWith(text, kRecordPrefix) && text.size() > kRecordPrefix.size()) {
         return record(std::string(text.substr(kRecordPrefix.size())));
+    }
+    if (str::startsWith(text, kGroupPrefix) && text.size() > kGroupPrefix.size()) {
+        return ofGroup(std::string(text.substr(kGroupPrefix.size())));
     }
     if (str::startsWith(text, kWalkPrefix) && text.size() > kWalkPrefix.size()) {
         return walk(std::string(text.substr(kWalkPrefix.size())));
@@ -680,7 +853,9 @@ Result<EditLocator> EditLocator::parse(std::string_view text)
         }
         return Error(str::format("{} names no entity: entity= takes the id of field 10 in decimal", text));
     }
-    return Error(str::format("{} is no place of a file: record=<chunk>, entity=<id> or walk=<field path>", text));
+    return Error(str::format("{} is no place of a file: record=<chunk>, entity=<id>, walk=<field path> or "
+                             "group=<name>",
+                             text));
 }
 
 Result<EditRequest> parseEditRequest(std::string_view text)
@@ -696,6 +871,59 @@ Result<EditRequest> parseEditRequest(std::string_view text)
     };
     EditRequest request;
     const std::string_view first = token();
+    if (first == "add") {
+        // "add template=<global id> position=<x,y,z> [group=<name>] [id=<id>]
+        // [rotation=<x,y,z,w>] [seed=<0..255>]": words without spaces
+        request.kind = EditRequest::Kind::Add;
+        request.locator = EditLocator::ofGroup(map::kBaseGroupName);
+        const auto number = [](std::string_view word, size_t prefix, u64 high, u64& out) {
+            const std::string_view digits = word.substr(prefix);
+            u64 value = 0;
+            const char* end = digits.data() + digits.size();
+            const std::from_chars_result parsed = std::from_chars(digits.data(), end, value);
+            if (digits.empty() || parsed.ec != std::errc() || parsed.ptr != end || value > high) {
+                return false;
+            }
+            out = value;
+            return true;
+        };
+        for (std::string_view word = token(); !word.empty(); word = token()) {
+            u64 value = 0;
+            if (str::startsWith(word, "template=")) {
+                if (!number(word, 9, 0xFFFFFFFFu, value) || value == 0) {
+                    return Error(str::format("{} is no global id: template= takes a number above zero", word));
+                }
+                request.templateId = static_cast<u32>(value);
+            } else if (str::startsWith(word, "position=")) {
+                request.position = std::string(word.substr(9));
+            } else if (str::startsWith(word, kGroupPrefix) && word.size() > kGroupPrefix.size()) {
+                request.locator.group = std::string(word.substr(kGroupPrefix.size()));
+            } else if (str::startsWith(word, "id=")) {
+                if (!number(word, 3, 0xFFFFFFFFu, value) || value == 0) {
+                    return Error(str::format("{} is no id: id= takes a number above zero", word));
+                }
+                request.newId = static_cast<u32>(value);
+            } else if (str::startsWith(word, "rotation=")) {
+                request.rotation = std::string(word.substr(9));
+            } else if (str::startsWith(word, "seed=")) {
+                if (!number(word, 5, 255, value)) {
+                    return Error(str::format("{} is no seed: seed= takes a number from 0 to 255", word));
+                }
+                request.seed = static_cast<int>(value);
+            } else {
+                return Error(str::format("{} is no part of an add: template=<global id>, position=<x,y,z>, "
+                                         "group=<name>, id=<id>, rotation=<x,y,z,w>, seed=<0..255>",
+                                         word));
+            }
+        }
+        if (request.templateId == 0) {
+            return Error("add names no template: template=<global id>");
+        }
+        if (request.position.empty()) {
+            return Error("add names no position: position=<x,y,z>");
+        }
+        return request;
+    }
     if (first == "copy" || first == "remove") {
         // "copy entity=<id> [position=<x,y,z>] [id=<new id>] [keep-name]",
         // "copy record=<chunk> [chunk=<new chunk>] [id=<global id>]",
@@ -772,6 +1000,9 @@ Result<EditRequest> parseEditRequest(std::string_view text)
 
 std::string SessionEdit::label() const
 {
+    if (request.kind == EditRequest::Kind::Add) {
+        return str::format("{} added", subject);
+    }
     const std::string field = !fieldName.empty()                                ? fieldName
                               : request.locator.kind == EditLocator::Kind::Walk ? request.locator.path
                                                                                 : request.field;
@@ -801,7 +1032,7 @@ Result<EditSession> EditSession::open(std::shared_ptr<const Bytes> original, std
 
 Result<SessionEdit> EditSession::apply(const EditRequest& request)
 {
-    Result<SessionEdit> edit = applyRequest(m_file, m_relative, request);
+    Result<SessionEdit> edit = applyRequest(m_file, m_relative, request, m_templates);
     if (!edit) {
         return edit.error();
     }
@@ -831,7 +1062,7 @@ Result<SessionEdit> EditSession::undo()
     // the original, then every request but the last once more, each resolved
     // on the bytes the one before it left, as it was the first time
     for (size_t i = 0; i + 1 < m_edits.size(); ++i) {
-        Result<SessionEdit> again = applyRequest(*file, m_relative, m_edits[i].request);
+        Result<SessionEdit> again = applyRequest(*file, m_relative, m_edits[i].request, m_templates);
         if (!again) {
             return Error(
                 str::format("edit {} ({}) does not apply again: {}", i + 1, m_edits[i].label(), again.error().message));
@@ -853,7 +1084,7 @@ Result<SessionEdit> EditSession::redo()
     if (m_undone.empty()) {
         return Error("the session holds no undone edit to redo");
     }
-    Result<SessionEdit> edit = applyRequest(m_file, m_relative, m_undone.back().request);
+    Result<SessionEdit> edit = applyRequest(m_file, m_relative, m_undone.back().request, m_templates);
     if (!edit) {
         return edit.error();
     }
@@ -891,7 +1122,8 @@ Result<json::Value> recipeOf(const EditSession& session)
         // typed text comes from the command line or a field of the window,
         // both UTF-8; anything else would not survive the JSON text
         if ((!edit.request.value.fromFile && !str::isUtf8(edit.request.value.text)) ||
-            !str::isUtf8(edit.request.position) || !str::isUtf8(edit.request.newChunk)) {
+            !str::isUtf8(edit.request.position) || !str::isUtf8(edit.request.newChunk) ||
+            !str::isUtf8(edit.request.locator.group) || !str::isUtf8(edit.request.rotation)) {
             return Error(str::format("the value of {} is not UTF-8 text", edit.label()));
         }
         edits.push(editJson(edit));
@@ -970,7 +1202,8 @@ Result<SavedMod> saveAsMod(const EditSession& session, const std::filesystem::pa
     return saved;
 }
 
-Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem::path& gameRoot)
+Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem::path& gameRoot,
+                                TemplateLookup templates)
 {
     if (!recipe.isObject()) {
         return Error("the recipe is not a JSON object");
@@ -1017,6 +1250,7 @@ Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem
     if (!session) {
         return session.error();
     }
+    session->setTemplateLookup(std::move(templates));
     size_t number = 0;
     for (const json::Value& object : edits.asArray()) {
         ++number;
@@ -1033,7 +1267,8 @@ Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem
     return session;
 }
 
-Result<EditSession> applyRecipeFile(const std::filesystem::path& recipe, const std::filesystem::path& gameRoot)
+Result<EditSession> applyRecipeFile(const std::filesystem::path& recipe, const std::filesystem::path& gameRoot,
+                                    TemplateLookup templates)
 {
     Result<Bytes> text = file::readAll(recipe);
     if (!text) {
@@ -1044,7 +1279,7 @@ Result<EditSession> applyRecipeFile(const std::filesystem::path& recipe, const s
     if (!parsed) {
         return Error(str::format("{} is not JSON: {}", file::toUtf8(recipe), parsed.error().message));
     }
-    return applyRecipe(*parsed, gameRoot);
+    return applyRecipe(*parsed, gameRoot, std::move(templates));
 }
 
 } // namespace th::lab

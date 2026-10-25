@@ -1,4 +1,4 @@
-#include "commands.hpp"
+﻿#include "commands.hpp"
 
 #include <th/audio/audio.hpp>
 #include <th/container/file_kind.hpp>
@@ -25,6 +25,7 @@
 #include <th/interface/layout.hpp>
 #include <th/lab/edit.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/lab/entity_record.hpp>
 #include <th/lab/report.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
@@ -44,6 +45,7 @@
 #include <th/video/video.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -141,7 +143,8 @@ constexpr const char* kValueOptions[] = {
     "preset",       "class",      "field",        "path",         "walk",
     "min-share",    "width",      "f32",          "i32",          "bytes",
     "limit",        "value",      "value-file",   "entity",       "game",
-    "position",     "id",         "chunk"};
+    "position",     "id",         "chunk",        "template",     "group",
+    "rotation",     "seed"};
 
 /// An option that may be given more than once, each value whole: cxxopts would
 /// split the value of a vector option at its commas, and a vector value of a
@@ -343,6 +346,10 @@ Args parseArgs(int argc, char** argv)
         "id", "lab copy: the id of the copy (an entity id, the global id of a record)", cxxopts::value<std::string>())(
         "chunk", "lab copy: the chunk of the copy of a record",
         cxxopts::value<std::string>())("keep-name", "lab copy: the copy of an entity keeps the script name")(
+        "template", "lab add: the global id or the name of the template", cxxopts::value<std::string>())(
+        "group", "lab add: the group of the map the entity goes into, BASE unless named",
+        cxxopts::value<std::string>())("rotation", "lab add: yaw,pitch,roll in degrees", cxxopts::value<std::string>())(
+        "seed", "lab add: the seed byte of field 41, 0 to 255", cxxopts::value<std::string>())(
         "game", "mod: the game root the edits are made to", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
@@ -549,13 +556,23 @@ int runHelp(const Args&)
     line("            --entity <id|name> --out <copy>      what refers to an entity by id or by name is listed and");
     line("  thcli lab remove <root> <file>|<chunk>       left as it is");
     line("            --out <copy>");
+    line("  thcli lab add <root> <map.omp>               a new entity from a template at the end of the list of a");
+    line("            --template <global id|name>          group (BASE unless named): the class bytes from the");
+    line("            --position <x,y,z> [--group <name>]  template's, the fields every entity of its class carries");
+    line("            [--rotation <yaw,pitch,roll>]        with the values most of them hold, the id, template,");
+    line("            [--seed <0..255>] [--id <id>]        position, navigation cell and rotation from the request;");
+    line("            --out <copy>                         a spawner, a logic entity or a point light is refused");
     line("");
     line("  mod folders - edited files in the layout of the game, outside it, each with a recipe of its edits:");
     line("  thcli mod recipe <file> --game <root>        edits of one file in one session, written under <folder>");
     line("            --set \"<locator> <field> <value>\"   as <file> and <file>.recipe.json; the locator is");
     line("            [--set ...] --out <folder>           record=<chunk>, entity=<id> or walk=<field path> (a walk");
     line("                                                is followed by the value alone), a value @<path> is the");
-    line("                                                bytes of a file; <folder> inside the game is refused");
+    line("                                                bytes of a file; a field the record lacks is put in at");
+    line("                                                its place; \"copy entity=<id> position=<x,y,z>\",");
+    line("                                                \"remove entity=<id>\" and \"add template=<global id>");
+    line("                                                position=<x,y,z> [group=<name>]\" are lines as well;");
+    line("                                                <folder> inside the game is refused");
     line("  thcli mod apply <recipe.json> --game <root>  the edits of a recipe replayed on the file of this");
     line("            --out <folder>                       installation, refused when its size or first and last");
     line("                                                bytes are not the ones the recipe was made for");
@@ -4777,6 +4794,10 @@ std::string valueLine(const std::string& value)
 /// lists laid out again, the derived fields set and the ones left as stored.
 void printFieldEdit(const lab::FieldEdit& edit)
 {
+    if (edit.inserted) {
+        line("put in     : the record lacked the field; it went in at place {}{}", edit.insertIndex + 1,
+             edit.insertAfter == 0 ? std::string(", first") : str::format(", behind field {}", edit.insertAfter));
+    }
     line("old value  : {}", valueLine(edit.oldValue));
     line("new value  : {}", valueLine(edit.newValue));
     line("file size  : {} -> {} bytes", str::groupDigits(edit.oldSize), str::groupDigits(edit.newSize));
@@ -4932,20 +4953,38 @@ int labSet(const Args& args)
     if (!editable) {
         return fail(editable.error().message);
     }
-    Result<lab::FieldPlace> place = Error("no field");
+    // the field of the schema, set where the record carries it and put in at
+    // its place where it does not
+    const lab::ClassSchema* schema = nullptr;
+    const lab::FieldEntry* field = nullptr;
+    std::string fieldPath;
+    std::array<u8, 4> flag{};
+    Result<lab::FieldEdit> edit = Error("no field");
     if (byWalk) {
-        place = lab::placeInFile(*editable, args.get("walk"));
+        Result<lab::FieldPlace> place = lab::placeInFile(*editable, args.get("walk"));
+        if (!place) {
+            return fail(place.error().message);
+        }
+        schema = place->schema;
+        field = place->field;
+        fieldPath = place->path;
+        edit = lab::setField(*editable, *place, value);
     } else {
         Result<lab::RecordPlace> found = lab::findRecord(*editable, record, scope);
         if (!found) {
             return fail(found.error().message);
         }
-        place = lab::placeInRecord(*editable, *found, args.get("field"));
+        Result<lab::FieldLookup> lookup = lab::lookupField(*editable, *found, args.get("field"));
+        if (!lookup) {
+            return fail(lookup.error().message);
+        }
+        schema = lookup->schema;
+        field = lookup->field;
+        fieldPath = lookup->path;
+        flag = found->flag;
+        edit = lookup->place ? lab::setField(*editable, *lookup->place, value)
+                             : lab::insertField(*editable, *found, *lookup, value);
     }
-    if (!place) {
-        return fail(place.error().message);
-    }
-    Result<lab::FieldEdit> edit = lab::setField(*editable, *place, value);
     if (!edit) {
         return fail(edit.error().message);
     }
@@ -4955,10 +4994,10 @@ int labSet(const Args& args)
 
     line("file       : {}", file::toUtf8(path));
     if (!recordText.empty()) {
-        line("record     : {}  {} ({},{},{},{})", recordText, place->schema->name, static_cast<int>(place->flag[0]),
-             static_cast<int>(place->flag[1]), static_cast<int>(place->flag[2]), static_cast<int>(place->flag[3]));
+        line("record     : {}  {} ({},{},{},{})", recordText, schema->name, static_cast<int>(flag[0]),
+             static_cast<int>(flag[1]), static_cast<int>(flag[2]), static_cast<int>(flag[3]));
     }
-    line("field      : {} {} ({})", place->path, place->field->name, lab::typeName(place->field->type));
+    line("field      : {} {} ({})", fieldPath, field->name, lab::typeName(field->type));
     printFieldEdit(*edit);
     line("written    : {}", file::toUtf8(out));
     line("read back  : the copy opens again and the field reads the new value");
@@ -4971,7 +5010,14 @@ int labSet(const Args& args)
 void printRecordEdit(const lab::SessionEdit& edit)
 {
     const lab::EditRequest& request = edit.request;
-    if (request.kind == lab::EditRequest::Kind::Copy) {
+    if (request.kind == lab::EditRequest::Kind::Add) {
+        line("added      : {} (template {}) as entity {} in group {}", edit.subject, request.templateId, request.newId,
+             request.locator.group);
+        line("rule       : the fields of the {}", edit.className);
+        for (const std::string& field : edit.fields) {
+            line("field      : {}", field);
+        }
+    } else if (request.kind == lab::EditRequest::Kind::Copy) {
         line("copy of    : {}  {} of {}", request.locator.text(), edit.subject, edit.className);
         if (request.locator.kind == lab::EditLocator::Kind::Entity) {
             line("new id     : {}", request.newId);
@@ -5120,6 +5166,53 @@ Result<LabPlace> resolveLabPlace(const Args& args, std::string_view usage)
     return place;
 }
 
+/// The template index of the installation, built (or read from the cache
+/// under the temp folder, as thcli map keeps it) the first time it is asked.
+std::shared_ptr<map::TemplateIndex> templateIndexOf(const std::filesystem::path& gameRoot, std::string& failure)
+{
+    static std::map<std::string, std::shared_ptr<map::TemplateIndex>> built;
+    const std::string key = file::toUtf8(gameRoot);
+    if (const auto found = built.find(key); found != built.end()) {
+        return found->second;
+    }
+    std::vector<ContentFile> packs;
+    for (const ContentFile& cf : ContentRoot{gameRoot}.scan()) {
+        if (cf.kind == ContentKind::ResourcePack) {
+            packs.push_back(cf);
+        }
+    }
+    const std::filesystem::path cacheFile = std::filesystem::temp_directory_path() / "th_cli" / "templates.bin";
+    Result<map::TemplateIndex> index = map::TemplateIndex::buildCached(packs, cacheFile);
+    if (!index) {
+        failure = index.error().message;
+        return nullptr;
+    }
+    auto shared = std::make_shared<map::TemplateIndex>(std::move(*index));
+    built[key] = shared;
+    return shared;
+}
+
+/// How a session of this installation finds a template by its global id.
+lab::TemplateLookup templateLookupOf(const std::filesystem::path& gameRoot)
+{
+    return [gameRoot](u32 id) -> std::optional<lab::TemplateFacts> {
+        std::string failure;
+        const std::shared_ptr<map::TemplateIndex> index = templateIndexOf(gameRoot, failure);
+        if (!index) {
+            return std::nullopt;
+        }
+        const map::ObjectTemplate* found = index->find(id);
+        if (found == nullptr) {
+            return std::nullopt;
+        }
+        lab::TemplateFacts facts;
+        facts.id = found->id;
+        facts.flag = found->flag;
+        facts.name = found->name;
+        return facts;
+    };
+}
+
 /// The request applied in a session over the file and the result written to
 /// --out, with the report of the edit.
 int runRecordRequest(const LabPlace& place, const lab::EditRequest& request, const Args& args)
@@ -5132,6 +5225,7 @@ int runRecordRequest(const LabPlace& place, const lab::EditRequest& request, con
     if (!session) {
         return fail(session.error().message);
     }
+    session->setTemplateLookup(templateLookupOf(place.gameRoot));
     Result<lab::SessionEdit> edit = session->apply(request);
     if (!edit) {
         return fail(edit.error().message);
@@ -5176,6 +5270,114 @@ int labCopy(const Args& args)
         request.newId = id;
     }
     return runRecordRequest(*place, request, args);
+}
+
+/// lab add: a new entity from a template put into a group of a map, written
+/// into a copy of the file.
+int labAdd(const Args& args)
+{
+    constexpr std::string_view kUsage =
+        "usage: thcli lab add <root> <map.omp> --template <global id|name> --position <x,y,z> [--group <name>] "
+        "[--rotation <yaw,pitch,roll>] [--seed <0..255>] [--id <id>] --out <copy>";
+    if (args.positional.size() < 3 || !args.has("out") || !args.has("template") || !args.has("position")) {
+        return fail(std::string(kUsage));
+    }
+    LabPlace place;
+    place.gameRoot = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
+    if (!ContentRoot{place.gameRoot}.valid()) {
+        return fail("not a game installation (Resources/ and Maps/ expected): " + args.positional[1]);
+    }
+    const std::filesystem::path given = file::fromUtf8(args.positional[2]);
+    place.path = given.is_absolute() ? given : place.gameRoot / given;
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (file::liesUnder(out, place.gameRoot)) {
+        return fail("--out lies inside the game folder " + file::toUtf8(place.gameRoot) +
+                    "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    }
+    if (file::samePath(out, place.path)) {
+        return fail("--out names the file being edited; the edit writes a copy");
+    }
+    place.relative = file::liesUnder(place.path, place.gameRoot) ? place.path.lexically_relative(place.gameRoot)
+                                                                 : place.path.filename();
+    // the template by its global id, or by its name through the index
+    std::string failure;
+    const std::shared_ptr<map::TemplateIndex> index = templateIndexOf(place.gameRoot, failure);
+    if (!index) {
+        return fail(failure);
+    }
+    const std::string wanted = args.get("template");
+    u32 templateId = 0;
+    const char* end = wanted.data() + wanted.size();
+    if (!wanted.empty() && std::from_chars(wanted.data(), end, templateId).ptr == end) {
+        if (index->find(templateId) == nullptr) {
+            return fail(str::format("no pack of the installation holds a template with the global id {}", templateId));
+        }
+    } else {
+        std::vector<const map::ObjectTemplate*> matches;
+        for (const auto& [id, tpl] : index->templates()) {
+            if (str::iequals(tpl.name, wanted)) {
+                matches.push_back(&tpl);
+            }
+        }
+        if (matches.empty()) {
+            return fail("no template of the installation is named " + wanted);
+        }
+        if (matches.size() > 1) {
+            std::string ids;
+            for (const map::ObjectTemplate* match : matches) {
+                ids += str::format(" {} ({})", match->id, file::toUtf8(match->sourceFile.filename()));
+            }
+            return fail(
+                str::format("{} templates are named {}; name one by its global id:{}", matches.size(), wanted, ids));
+        }
+        templateId = matches.front()->id;
+    }
+    const map::ObjectTemplate& tpl = *index->find(templateId);
+    place.description =
+        str::format("template {} {} ({},{},{},{}) of {}", tpl.id, tpl.name, static_cast<int>(tpl.flag[0]),
+                    static_cast<int>(tpl.flag[1]), static_cast<int>(tpl.flag[2]), static_cast<int>(tpl.flag[3]),
+                    file::toUtf8(tpl.sourceFile.filename()));
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Add;
+    request.locator =
+        lab::EditLocator::ofGroup(args.has("group") ? args.get("group") : std::string(map::kBaseGroupName));
+    request.templateId = templateId;
+    request.position = args.get("position");
+    if (args.has("rotation")) {
+        // yaw, pitch and roll in degrees, as the inspector shows them
+        const std::vector<std::string> parts = str::split(args.get("rotation"), ',');
+        std::array<f32, 3> angles{};
+        bool valid = parts.size() == 3;
+        for (size_t i = 0; valid && i < 3; ++i) {
+            const std::string number = str::trim(parts[i]);
+            const char* numberEnd = number.data() + number.size();
+            valid = !number.empty() && std::from_chars(number.data(), numberEnd, angles[i]).ptr == numberEnd;
+        }
+        if (!valid) {
+            return fail("--rotation takes yaw,pitch,roll in degrees");
+        }
+        request.rotation = lab::rotationText(lab::rotationFromAngles(angles[0], angles[1], angles[2]));
+    }
+    if (args.has("seed")) {
+        const std::string text = args.get("seed");
+        unsigned seed = 0;
+        const char* seedEnd = text.data() + text.size();
+        if (text.empty() || std::from_chars(text.data(), seedEnd, seed).ptr != seedEnd || seed > 255) {
+            return fail("--seed takes a number from 0 to 255");
+        }
+        request.seed = static_cast<int>(seed);
+    }
+    if (args.has("id")) {
+        const std::string text = args.get("id");
+        u32 id = 0;
+        const char* idEnd = text.data() + text.size();
+        const std::from_chars_result parsed = std::from_chars(text.data(), idEnd, id);
+        if (text.empty() || parsed.ec != std::errc() || parsed.ptr != idEnd || id == 0) {
+            return fail("--id takes a number above zero");
+        }
+        request.newId = id;
+    }
+    return runRecordRequest(place, request, args);
 }
 
 /// lab remove: an entity of a map or a record of a pack taken out, written
@@ -5256,6 +5458,7 @@ int modRecipe(const Args& args)
     if (!session) {
         return fail(session.error().message);
     }
+    session->setTemplateLookup(templateLookupOf(*root));
     for (size_t i = 0; i < sets.size(); ++i) {
         Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
         if (!request) {
@@ -5286,7 +5489,8 @@ int modApply(const Args& args)
     if (!root) {
         return fail(root.error().message);
     }
-    Result<lab::EditSession> session = lab::applyRecipeFile(file::fromUtf8(args.positional[1]), *root);
+    Result<lab::EditSession> session =
+        lab::applyRecipeFile(file::fromUtf8(args.positional[1]), *root, templateLookupOf(*root));
     if (!session) {
         return fail(session.error().message);
     }
@@ -5318,6 +5522,9 @@ int runLab(const Args& args)
     if (sub == "remove") {
         return labRemove(args);
     }
+    if (sub == "add") {
+        return labAdd(args);
+    }
     if (sub == "hex") {
         return labHex(args);
     }
@@ -5336,8 +5543,8 @@ int runLab(const Args& args)
     if (sub == "schema") {
         return labSchema(args);
     }
-    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set|copy|remove ...  (thcli help "
-                "lists the arguments)");
+    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set|copy|remove|add ...  (thcli "
+                "help lists the arguments)");
 }
 
 int runMod(const Args& args)

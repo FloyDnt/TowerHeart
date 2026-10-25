@@ -64,6 +64,10 @@ std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionE
             return std::nullopt;
         }
         return MapStep{MapStep::Kind::Remove, id, 0};
+    case lab::EditRequest::Kind::Add:
+        // a new entity names no entity to copy the instances of: the locator
+        // is a group, so the step is never reached here
+        return std::nullopt;
     }
     return std::nullopt;
 }

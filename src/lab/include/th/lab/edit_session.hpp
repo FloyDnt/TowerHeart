@@ -6,8 +6,11 @@
 #include <th/core/types.hpp>
 #include <th/lab/edit.hpp>
 
+#include <array>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,20 +28,23 @@ struct EditLocator
     {
         Record,
         Entity,
-        Walk
+        Walk,
+        Group // a group of a map by its name, where a new entity goes
     };
 
     Kind kind = Kind::Walk;
     std::string chunk; // Record: "[2196]0\0"
     u32 entity = 0;    // Entity: the id of the entity
     std::string path;  // Walk: the field path from the top list, "28/12"
+    std::string group; // Group: "BASE"
 
     [[nodiscard]] static EditLocator record(std::string chunk);
     [[nodiscard]] static EditLocator ofEntity(u32 id);
     [[nodiscard]] static EditLocator walk(std::string path);
+    [[nodiscard]] static EditLocator ofGroup(std::string group);
 
-    /// "record=[2196]0\0", "entity=33554756" or "walk=28/12": the form the
-    /// command line takes and parse() reads back.
+    /// "record=[2196]0\0", "entity=33554756", "walk=28/12" or "group=BASE":
+    /// the form the command line takes and parse() reads back.
     [[nodiscard]] std::string text() const;
     [[nodiscard]] static Result<EditLocator> parse(std::string_view text);
 
@@ -48,35 +54,43 @@ struct EditLocator
 /// One edit: a field to set (where, which field of the record or the entity,
 /// a path of the schema or the name it gives the field, and the value; a walk
 /// names the field by its own path and leaves `field` empty), a copy of a
-/// record or an entity, or its removal.
+/// record or an entity, its removal, or a new entity from a template.
 struct EditRequest
 {
     enum class Kind
     {
-        Set,   // the field of the record or the entity set to the value
-        Copy,  // a copy of the entity or the record put at the end of its list
-        Remove // the entity or the record taken out of its list
+        Set,    // the field of the record or the entity set to the value, put in when the record lacks it
+        Copy,   // a copy of the entity or the record put at the end of its list
+        Remove, // the entity or the record taken out of its list
+        Add     // a new entity from a template put at the end of the list of a group
     };
 
     EditLocator locator;
     std::string field;
     EditValue value;
     Kind kind = Kind::Set;
-    /// Copy: the id of the copy, field 10 of an entity or field 22 of a record
-    /// of a pack. Zero asks for the next id the rule gives (one above the
-    /// highest id of the map; item 19 of the pack), and the request a session
-    /// logs then carries the id it gave, so a replay gives the same one.
+    /// Copy and Add: the id of the new record, field 10 of an entity or field
+    /// 22 of a record of a pack. Zero asks for the next id the rule gives (one
+    /// above the highest id of the map; item 19 of the pack), and the request
+    /// a session logs then carries the id it gave, so a replay gives the same
+    /// one.
     u32 newId = 0;
     /// Copy of a record: the chunk of the copy; empty asks for the next index
     /// of the namespace and kind of the original.
     std::string newChunk;
     /// Copy of an entity: "x,y,z" for field 20; empty keeps the position of
-    /// the original.
+    /// the original. Add: where the new entity stands.
     std::string position;
     /// Copy of an entity: the copy keeps field 12, the script name. Off by
     /// default, since a second entity with the name of the first would answer
     /// to the scripts of the first.
     bool keepName = false;
+    /// Add: the global id of the template, and the rotation "x,y,z,w" as the
+    /// file stores field 21 (empty: the identity, or no field where the
+    /// family stores none) and the seed of field 41 (-1: none).
+    u32 templateId = 0;
+    std::string rotation;
+    int seed = -1;
 };
 
 /// One edit written on one line, as the command line and the automation of
@@ -87,8 +101,24 @@ struct EditRequest
 /// start for a text that starts with "@". A copy: "copy entity=<id>
 /// [position=<x,y,z>] [id=<new id>] [keep-name]" or "copy record=<chunk>
 /// [chunk=<new chunk>] [id=<global id>]". A removal: "remove entity=<id>" or
-/// "remove record=<chunk>".
+/// "remove record=<chunk>". A new entity: "add template=<global id>
+/// position=<x,y,z> [group=<name>] [id=<id>] [rotation=<x,y,z,w>]
+/// [seed=<0..255>]", the group BASE unless named.
 [[nodiscard]] Result<EditRequest> parseEditRequest(std::string_view text);
+
+/// What a session needs of a template to place an entity from it: its class
+/// bytes, which pick the class of the entity, and its name for the log.
+struct TemplateFacts
+{
+    u32 id = 0;
+    std::array<u8, 4> flag{};
+    std::string name;
+};
+
+/// Finds a template by its global id for the add requests of a session; the
+/// index of the installation behind it is the caller's (the session reads one
+/// file). A session without one refuses every add.
+using TemplateLookup = std::function<std::optional<TemplateFacts>(u32 globalId)>;
 
 /// A request a session applied.
 struct SessionEdit
@@ -112,9 +142,13 @@ struct SessionEdit
     /// A removal: what else in the file referred to the record by id or by
     /// name, which the removal leaves as it was (map::referencesTo).
     std::vector<std::string> references;
+    /// An add: the fields the record got and from where, one line each, and
+    /// the fields the rule left out.
+    std::vector<std::string> fields;
 
     /// "position of PQ_BLOCKER_01", "copy of PQ_BLOCKER_01", "removal of
-    /// PQ_BLOCKER_01": the name the Edit menu gives the edit.
+    /// PQ_BLOCKER_01", "Forge Torch added": the name the Edit menu gives the
+    /// edit.
     [[nodiscard]] std::string label() const;
 };
 
@@ -170,12 +204,17 @@ public:
     /// The bytes of the entity of a map with that id in the current bytes.
     [[nodiscard]] Result<Span> entity(u32 id) const;
 
+    /// How the add requests find their templates; copied with the session.
+    void setTemplateLookup(TemplateLookup lookup) { m_templates = std::move(lookup); }
+    [[nodiscard]] const TemplateLookup& templateLookup() const { return m_templates; }
+
 private:
     std::filesystem::path m_relative;
     std::shared_ptr<const Bytes> m_original;
     EditableFile m_file;
     std::vector<SessionEdit> m_edits;
     std::vector<SessionEdit> m_undone;
+    TemplateLookup m_templates;
     /// Number of edits the state last written out held; kNeverSaved once that
     /// state is gone (it lay among undone edits a new one dropped).
     size_t m_savedAt = 0;
@@ -193,7 +232,10 @@ private:
 /// "position": "x,y,z"}}` (with `"keepName": true` in "to" when the copy keeps
 /// the script name) or `{"copy": {"record": "<chunk>"}, "to": {"chunk": "<new
 /// chunk>", "id": <global id>}}`; a removal `{"remove": {"entity": <id>}}` or
-/// `{"remove": {"record": "<chunk>"}}`.
+/// `{"remove": {"record": "<chunk>"}}`; a new entity `{"add": {"template":
+/// <global id>}, "to": {"group": "BASE", "position": "x,y,z", "id": <id>}}`
+/// with `"rotation": "x,y,z,w"` and `"seed": <n>` in "to" when they were asked
+/// for.
 inline constexpr int kRecipeVersion = 1;
 
 [[nodiscard]] Result<json::Value> recipeOf(const EditSession& session);
@@ -217,10 +259,12 @@ struct SavedMod
 
 /// The session a recipe describes, rebuilt on the installation at `gameRoot`:
 /// the original read from there, refused when its size or its first or last
-/// bytes are not the ones the recipe was made for, then every edit replayed.
-[[nodiscard]] Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem::path& gameRoot);
+/// bytes are not the ones the recipe was made for, then every edit replayed;
+/// an add edit needs the template lookup.
+[[nodiscard]] Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem::path& gameRoot,
+                                              TemplateLookup templates = {});
 [[nodiscard]] Result<EditSession> applyRecipeFile(const std::filesystem::path& recipe,
-                                                  const std::filesystem::path& gameRoot);
+                                                  const std::filesystem::path& gameRoot, TemplateLookup templates = {});
 
 /// A path relative to a game root that stays below it: no root, no "..". The
 /// recipe carries it, so a recipe from elsewhere cannot point a write outside

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -86,6 +87,22 @@ struct RecordPlace
 [[nodiscard]] Result<FieldPlace> placeInRecord(const EditableFile& file, const RecordPlace& record,
                                                std::string_view path);
 
+/// A field of the schema looked up in a record: the class and the entry of
+/// the schema that name it, its concrete path, and its place when the record
+/// carries it.
+struct FieldLookup
+{
+    const ClassSchema* schema = nullptr;
+    const FieldEntry* field = nullptr;
+    std::string path;
+    std::optional<FieldPlace> place; // none when the record lacks the field
+};
+
+/// The field `path` of the record, whether the record carries it or not;
+/// refused when the schema of the record's class names no such field.
+[[nodiscard]] Result<FieldLookup> lookupField(const EditableFile& file, const RecordPlace& record,
+                                              std::string_view path);
+
 /// A field of the top list of the file: `path` from the top list of a pack,
 /// the main list of a map or the list of a bare file (28/12 of a pack).
 [[nodiscard]] Result<FieldPlace> placeInFile(const EditableFile& file, std::string_view path);
@@ -122,6 +139,24 @@ struct RecordEdit
 /// The record of `place` taken out of its list; the records behind it move
 /// up one place and take its number (container::removeEntry).
 [[nodiscard]] Result<RecordEdit> removeRecord(const EditableFile& file, const RecordPlace& place);
+
+/// The entity list of a group of a map: the lists from the main list down
+/// to the wrapped record list the entities of the group sit in (item 21,
+/// then 20, then the group record by its field 31, then its field 32), and
+/// how many it holds.
+struct GroupPlace
+{
+    std::vector<container::ChainStep> chain;
+    std::string name;
+    size_t entities = 0;
+    size_t index = 0; // the place of the group among the groups
+};
+
+[[nodiscard]] Result<GroupPlace> entityListOfGroup(const EditableFile& file, std::string_view group);
+
+/// `bytes` (four class bytes and a list) put at the end of the entity list
+/// of `group`, numbered as its last place; every list above laid out again.
+[[nodiscard]] Result<RecordEdit> appendEntityToGroup(const EditableFile& file, const GroupPlace& group, ByteSpan bytes);
 
 /// What a copy of an entity differs in from the original.
 struct EntityCopy
@@ -228,13 +263,30 @@ struct FieldEdit
     std::vector<container::ListChange> lists; // the chain of the field, the top list first
     std::vector<std::string> recomputed;      // derived fields the edit set, "28/11 519570 -> 519583"
     std::vector<std::string> warnings;
+    /// The record lacked the field and it was put in (insertField): at which
+    /// place of the record, and behind which field.
+    bool inserted = false;
+    size_t insertIndex = 0;
+    u32 insertAfter = 0; // 0 when it went first
 };
 
 /// Sets the field to `value`: the entry replaced, the lists above it laid out
 /// again, the payload size of a pack recomputed, the size field of a text
 /// block set to the new size, the navigation cell 22 and 23 of an entity set
-/// from a new position, then the result opened again and the field read back
-/// from it.
+/// from a new position (and the cell 60 of a structure piece), the quarter
+/// turns 61 of a structure piece set from a new rotation, then the result
+/// opened again and the field read back from it.
 [[nodiscard]] Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, const EditValue& value);
+
+/// Puts a field the record lacks into it with `value`, at the place the
+/// stored order of its class gives: for an entity the one sequence its
+/// family follows on every map of the game (entityFieldSequence), for a
+/// record of a pack the order the records of the same class in the same file
+/// keep; refused when neither names the field, and for a field below the
+/// record's own list. The size of a number comes from its type, a string
+/// takes the layout the records of the class store (the NUL counted when
+/// they count one). The derived fields follow as for setField().
+[[nodiscard]] Result<FieldEdit> insertField(const EditableFile& file, const RecordPlace& record,
+                                            const FieldLookup& lookup, const EditValue& value);
 
 } // namespace th::lab
