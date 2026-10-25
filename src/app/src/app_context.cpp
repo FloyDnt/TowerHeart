@@ -16,6 +16,7 @@
 #include <th/project/installation_packs.hpp>
 #include <th/project/pack_scripts.hpp>
 #include <th/render/map_edit.hpp>
+#include <th/render/map_gizmo.hpp>
 #include <th/render/map_objects.hpp>
 
 #include <QElapsedTimer>
@@ -1351,6 +1352,15 @@ void AppContext::moveMapEntity(u32 entityId, const Vec3& position)
     request.locator = lab::EditLocator::ofEntity(entityId);
     request.field = "20"; // fields 22 and 23 follow it in the session
     request.value.text = positionText(position);
+    applyMapEdit(std::move(request));
+}
+
+void AppContext::rotateMapEntity(u32 entityId, const Quat& rotation)
+{
+    lab::EditRequest request;
+    request.locator = lab::EditLocator::ofEntity(entityId);
+    request.field = "21";
+    request.value.text = render::rotationValueText(rotation);
     applyMapEdit(std::move(request));
 }
 

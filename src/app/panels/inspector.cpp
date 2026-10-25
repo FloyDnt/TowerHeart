@@ -15,6 +15,7 @@
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
 #include <th/map/script_calls.hpp>
+#include <th/render/map_gizmo.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/map_zones.hpp>
@@ -34,14 +35,13 @@
 #include <QPen>
 #include <QPixmap>
 #include <QRectF>
+#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QSize>
 #include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
-#include <glm/gtc/quaternion.hpp>
-#include <glm/trigonometric.hpp>
 
 #include <cmath>
 #include <functional>
@@ -103,16 +103,56 @@ QString vectorText(const Vec3& value)
     return QStringLiteral("%1, %2, %3").arg(value.x, 0, 'f', 2).arg(value.y, 0, 'f', 2).arg(value.z, 0, 'f', 2);
 }
 
-/// The rotation of an entity as the three angles a person reads, in degrees.
-/// The quaternion goes into glm the way instanceTransform() reads it, so this
-/// describes the turn the copy on screen actually has.
+/// One angle of the Angles row: a tenth of a degree, and no "-0.0" for a
+/// turn that rounds to nothing.
+QString angleText(float degrees)
+{
+    const double tenths = std::round(static_cast<double>(degrees) * 10.0) / 10.0;
+    return QString::number(tenths + 0.0, 'f', 1);
+}
+
+/// The rotation of an entity as the three angles a person reads, in degrees:
+/// yaw, pitch and roll of the quaternion the instance matrix is made of
+/// (render::eulerAnglesOf), so this describes the turn the copy on screen
+/// actually has.
 QString eulerText(const Quat& rotation)
 {
-    glm::quat quaternion(rotation.w, rotation.x, rotation.y, rotation.z);
-    const float length = glm::length(quaternion);
-    quaternion = length > 0.0f ? quaternion / length : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    const glm::vec3 angles = glm::degrees(glm::eulerAngles(quaternion));
-    return QStringLiteral("%1, %2, %3 deg").arg(angles.x, 0, 'f', 1).arg(angles.y, 0, 'f', 1).arg(angles.z, 0, 'f', 1);
+    const render::EulerAngles angles = render::eulerAnglesOf(rotation);
+    return QStringLiteral("yaw %1, pitch %2, roll %3 deg")
+        .arg(angleText(angles.yaw), angleText(angles.pitch), angleText(angles.roll));
+}
+
+/// The same angles as the line edit of the rotation opens with: three numbers,
+/// yaw, pitch, roll, to a thousandth of a degree.
+QString eulerEditText(const Quat& rotation)
+{
+    const render::EulerAngles angles = render::eulerAnglesOf(rotation);
+    const auto number = [](float degrees) {
+        return QString::number(std::round(static_cast<double>(degrees) * 1000.0) / 1000.0 + 0.0, 'g', 9);
+    };
+    return QStringLiteral("%1, %2, %3").arg(number(angles.yaw), number(angles.pitch), number(angles.roll));
+}
+
+/// The rotation typed as angles: the three numbers of `text` (any words and
+/// separators around them are let pass, so the text of the Angles row reads
+/// back as well), yaw, pitch and roll in degrees. None unless there are
+/// exactly three.
+std::optional<Quat> rotationFromText(const QString& text)
+{
+    static const QRegularExpression number(QStringLiteral("[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?"));
+    std::vector<float> values;
+    for (QRegularExpressionMatchIterator it = number.globalMatch(text); it.hasNext();) {
+        bool valid = false;
+        const float value = it.next().captured().toFloat(&valid);
+        if (!valid || !std::isfinite(value)) {
+            return std::nullopt;
+        }
+        values.push_back(value);
+    }
+    if (values.size() != 3) {
+        return std::nullopt;
+    }
+    return render::rotationFromEuler(render::EulerAngles{values[0], values[1], values[2]});
 }
 
 /// A global template id says which pack made the template and which slot of
@@ -134,6 +174,9 @@ constexpr int kEditTextRole = Qt::UserRole + 1;
 constexpr int kFieldPathRole = Qt::UserRole + 2;
 constexpr int kLocatorRole = Qt::UserRole + 3;
 constexpr int kFileRole = Qt::UserRole + 4;
+/// Set on the rows that take the rotation as yaw, pitch and roll: what is
+/// typed is turned into the quaternion of field 21 before it is sent.
+constexpr int kAnglesRole = Qt::UserRole + 5;
 
 /// Tint of a row whose field the session of its file holds an edit of.
 const QColor kEditedTint(230, 170, 40, 60);
@@ -311,6 +354,31 @@ void addFieldRows(QTreeWidgetItem* parent, ByteSpan bytes, Span record, const th
             row->setExpanded(true);
         }
     }
+}
+
+/// Makes a row of the Entity section edit field `field` of the entity through
+/// the line edit of its value cell, opened on `editText`; `angles` says the
+/// text is yaw, pitch and roll for field 21. The row is tinted like a field
+/// row once the session holds an edit of that field.
+void makeEntityRowEditable(QTreeWidgetItem* row, const QString& editText, const std::string& field, bool angles,
+                           const FieldTarget& target, const EditSessions& edits, QString tip)
+{
+    row->setData(1, kEditTextRole, editText);
+    row->setData(1, kFieldPathRole, QString::fromStdString(field));
+    row->setData(1, kLocatorRole, QString::fromStdString(target.locator.text()));
+    row->setData(1, kFileRole, QString::fromStdString(file::toUtf8(target.file)));
+    row->setData(1, kAnglesRole, angles);
+    row->setFlags(row->flags() | Qt::ItemIsEditable);
+    if (edits.edited(target.key, target.locator, field)) {
+        QFont font = row->font(0);
+        font.setBold(true);
+        row->setFont(0, font);
+        row->setFont(1, font);
+        row->setBackground(0, kEditedTint);
+        row->setBackground(1, kEditedTint);
+        tip += QStringLiteral("\nEdited in this session; Edit > Undo takes it back");
+    }
+    row->setToolTip(1, tip);
 }
 
 } // namespace
@@ -536,12 +604,25 @@ void Inspector::commitField(const QModelIndex& index, const QString& text)
     if (!locator) {
         return;
     }
+    std::string value = text.toStdString();
+    if (index.data(kAnglesRole).toBool()) {
+        // the angles become the quaternion of field 21, as the file stores it
+        const std::optional<Quat> rotation = rotationFromText(text);
+        if (!rotation) {
+            emit m_context.statusMessage(
+                QStringLiteral("The rotation takes three angles in degrees: yaw, pitch, roll (\"%1\" is not that)")
+                    .arg(text),
+                8000);
+            return;
+        }
+        value = render::rotationValueText(*rotation);
+    }
     lab::EditRequest request;
     request.locator = std::move(*locator);
     if (request.locator.kind != lab::EditLocator::Kind::Walk) {
         request.field = index.data(kFieldPathRole).toString().toStdString();
     }
-    request.value.text = text.toStdString();
+    request.value.text = std::move(value);
     m_context.applyEdit(file::fromUtf8(index.data(kFileRole).toString().toStdString()), std::move(request));
 }
 
@@ -672,28 +753,78 @@ void Inspector::showEntity()
                                      ? QString::fromStdString(file->groups[pick->group].name)
                                      : QString::number(pick->group));
     row(QStringLiteral("Position"), vectorText(entity->position));
-    row(QStringLiteral("Rotation"), QStringLiteral("%1, %2, %3, %4")
-                                        .arg(entity->rotation.x, 0, 'f', 4)
-                                        .arg(entity->rotation.y, 0, 'f', 4)
-                                        .arg(entity->rotation.z, 0, 'f', 4)
-                                        .arg(entity->rotation.w, 0, 'f', 4));
-    row(QStringLiteral("Angles"), eulerText(entity->rotation));
-    row(QStringLiteral("Seed"), entity->seedPresent ? QString::number(entity->seed) : QStringLiteral("none"));
-
-    QString scale = QStringLiteral("1.000");
-    if (pick->model >= 0 && static_cast<size_t>(pick->model) < built->objects.models.size()) {
-        const render::MapModel& model = built->objects.models[static_cast<size_t>(pick->model)];
-        if (pick->instance < model.instances.size()) {
-            const render::MapInstance& instance = model.instances[pick->instance];
-            scale = QString::number(instance.scale, 'f', 3);
-            if (instance.seeded) {
-                scale += QStringLiteral(" (from the seed)");
-            }
-        }
-    } else if (tpl != nullptr) {
-        scale = QString::number(render::instanceScale(*tpl, *entity), 'f', 3);
+    // the rotation and the seed are edited here as well, as one request on
+    // field 21 (typed as angles) and on field 41
+    const std::shared_ptr<const Bytes>& bytes = m_context.mapBytes();
+    const std::optional<AssetRef>& map = m_context.mapRef();
+    std::optional<FieldTarget> target;
+    if (bytes && map && entity->span.end <= bytes->size()) {
+        target = FieldTarget{map->file, m_context.editKey(map->file), lab::EditLocator::ofEntity(entity->id)};
     }
-    row(QStringLiteral("Scale"), scale);
+    QTreeWidgetItem* rotation =
+        row(QStringLiteral("Rotation"), entity->rotationPresent ? QStringLiteral("%1, %2, %3, %4")
+                                                                      .arg(entity->rotation.x, 0, 'f', 4)
+                                                                      .arg(entity->rotation.y, 0, 'f', 4)
+                                                                      .arg(entity->rotation.z, 0, 'f', 4)
+                                                                      .arg(entity->rotation.w, 0, 'f', 4)
+                                                                : QStringLiteral("none"));
+    QTreeWidgetItem* angles = row(QStringLiteral("Angles"), eulerText(entity->rotation));
+    const QString anglesMeaning =
+        QStringLiteral("Yaw about y, pitch about x, roll about z, in degrees: the stored quaternion turns the model by "
+                       "the roll first, then the pitch, then the yaw, each about the world axes");
+    angles->setToolTip(0, anglesMeaning);
+    if (target && entity->rotationPresent) {
+        const QString how = QStringLiteral("\nDouble click or F2: type yaw, pitch and roll in degrees; Enter applies "
+                                           "them as one edit of field 21");
+        makeEntityRowEditable(rotation, eulerEditText(entity->rotation), "21", true, *target, m_context.edits(),
+                              QStringLiteral("x, y, z, w as field 21 stores them") + how);
+        makeEntityRowEditable(angles, eulerEditText(entity->rotation), "21", true, *target, m_context.edits(),
+                              anglesMeaning + how);
+    } else if (!entity->rotationPresent) {
+        rotation->setToolTip(1, QStringLiteral("The record carries no field 21: the entity stands unturned, and there "
+                                               "is no rotation in it to edit"));
+    }
+    QTreeWidgetItem* seed =
+        row(QStringLiteral("Seed"), entity->seedPresent ? QString::number(entity->seed) : QStringLiteral("none"));
+    if (target && entity->seedPresent) {
+        makeEntityRowEditable(seed, QString::number(entity->seed), "41", false, *target, m_context.edits(),
+                              QStringLiteral("The seed byte of field 41, 0 to 255, which the scale below is read from "
+                                             "(hypothesis)\nDouble click or F2 to type another; the map is read again "
+                                             "with the new scale"));
+    } else if (!entity->seedPresent) {
+        seed->setToolTip(1, QStringLiteral("The record carries no field 41: there is no seed to edit, and the model "
+                                           "stands at its plain size"));
+    }
+
+    // the scale is not stored: the hypothesis reads it off the range of the
+    // template and the seed, which is what the scene was built with
+    QString scale = QStringLiteral("1.000");
+    QString scaleTip = QStringLiteral("No template: the model, or the marker, stands at its plain size");
+    if (tpl != nullptr && tpl->scaleMax > tpl->scaleMin) {
+        const float value = render::instanceScale(*tpl, *entity);
+        if (entity->seedPresent) {
+            scale = QStringLiteral("%1 = %2 + (%3 - %2) * %4 / 255, hypothesis")
+                        .arg(value, 0, 'f', 3)
+                        .arg(tpl->scaleMin, 0, 'g', 4)
+                        .arg(tpl->scaleMax, 0, 'g', 4)
+                        .arg(entity->seed);
+        } else {
+            scale = QStringLiteral("%1, no seed: the plain size within %2 .. %3, hypothesis")
+                        .arg(value, 0, 'f', 3)
+                        .arg(tpl->scaleMin, 0, 'g', 4)
+                        .arg(tpl->scaleMax, 0, 'g', 4);
+        }
+        scaleTip = QStringLiteral("The scale of an entity is not stored. Hypothesis: the template's range (fields "
+                                  "36 and 37) is sampled by the seed byte, min + (max - min) * seed / 255; an "
+                                  "entity without a seed stands at its plain size held within the range");
+    } else if (tpl != nullptr) {
+        scale = QStringLiteral("1.000 (the template stores no range)");
+        scaleTip = QStringLiteral("The template carries no scale range (fields 36 and 37 equal), so the seed changes "
+                                  "nothing (hypothesis)");
+    }
+    QTreeWidgetItem* scaleRow = row(QStringLiteral("Scale"), scale);
+    scaleRow->setToolTip(0, scaleTip);
+    scaleRow->setToolTip(1, scale + QLatin1Char('\n') + scaleTip);
     // the entity an id of this map names, written the way the map knows it:
     // a logic entity by its display name, a placed one by its script name,
     // and the bare id when it carries neither
@@ -772,17 +903,11 @@ void Inspector::showEntity()
 
     // the record itself, field by field: what the rows above are read from,
     // and where a value is edited
-    const std::shared_ptr<const Bytes>& bytes = m_context.mapBytes();
-    const std::optional<AssetRef>& map = m_context.mapRef();
-    if (bytes && map && entity->span.end <= bytes->size()) {
+    if (target) {
         auto* fields = new QTreeWidgetItem(m_entity, {QStringLiteral("Fields"), QString()});
         fields->setToolTip(0, QStringLiteral("The fields of the entity record; a value the schema types as a number, "
                                              "a vector, a string or a colour is edited with a double click or F2"));
-        FieldTarget target;
-        target.file = map->file;
-        target.key = m_context.editKey(map->file);
-        target.locator = lab::EditLocator::ofEntity(entity->id);
-        addFieldRows(fields, ByteSpan(*bytes), entity->span, lab::classSchema(entity->flag, lab::Scope::Map), &target,
+        addFieldRows(fields, ByteSpan(*bytes), entity->span, lab::classSchema(entity->flag, lab::Scope::Map), &*target,
                      m_context.edits());
         fields->setExpanded(true);
         revealLastEdit(m_entity);

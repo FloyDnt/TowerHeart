@@ -230,6 +230,9 @@ struct Entity
     bool hasTransform = false;
     Vec3 position;
     Quat rotation;
+    /// Whether the record carries field 21: an entity without one stands
+    /// unturned, and an edit has no rotation in it to change.
+    bool rotationPresent = false;
     i32 navX = 0, navZ = 0;
     u8 priority = 0;
     u8 seed = 0;

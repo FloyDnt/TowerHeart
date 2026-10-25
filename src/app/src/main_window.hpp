@@ -47,6 +47,15 @@ class LabDocument;
 class ToastStack;
 class EditHistory;
 
+/// One switch that moves or turns an entity of the open map through the code
+/// of the mouse or the keys: its name ("--drag", "--nudge", "--rotate",
+/// "--move-axis") and its value, kept in the order of the command line.
+struct EntitySwitch
+{
+    QString name;
+    QString value;
+};
+
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
 /// bar and status bar. The centre holds the viewport, the texture document and
@@ -171,19 +180,24 @@ public:
     /// owner set. A parse error is logged and nothing changes.
     void applySettingsSwitch(const QString& settings);
 
-    /// The --edit, --drag, --nudge, --undo and --save-mod switches: once the
-    /// asset `target` names is open (the map, or the record of a pack), each
-    /// edit is applied to its file in turn ("<locator> <field> <value>", as
-    /// thcli mod recipe takes them), then each drag ("<id> dx,dz") and each
-    /// nudge ("<id> dx,dy,dz") selects its entity and goes through the code a
-    /// drag with the mouse (ViewportWidget::dragSelectedEntityBy) or an arrow
-    /// key (nudgeSelectedEntity) runs, then Edit > Undo is pressed `undo`
-    /// times, then the dirty sessions are written into `saveFolder`; every
-    /// step waits for the one before it to land. They stand in for the mouse,
-    /// the inspector and the Save as dialog, which the GUI automation rules
-    /// keep off the owner's desktop.
+    /// The --edit, --drag, --nudge, --rotate, --move-axis, --undo, --hover and
+    /// --save-mod switches: once the asset `target` names is open (the map, or
+    /// the record of a pack), each edit is applied to its file in turn
+    /// ("<locator> <field> <value>", as thcli mod recipe takes them), then each
+    /// switch of `moves` in its order selects its entity and goes through the
+    /// code of the mouse or the keys: a drag ("<id> dx,dz",
+    /// ViewportWidget::dragSelectedEntityBy), a nudge ("<id> dx,dy,dz",
+    /// nudgeSelectedEntity), a turn by a ring of the gizmo ("<id> x|y|z
+    /// degrees", turnSelectedEntityBy) or a move along an arrow ("<id> x|y|z
+    /// units", moveSelectedEntityAlong); then Edit > Undo is pressed `undo`
+    /// times, then `hover` ("<id> <handle>", the names of gizmoHandleName())
+    /// puts the pointer over a handle of the gizmo of that entity and logs
+    /// where every handle can be taken, then the dirty sessions are written
+    /// into `saveFolder`; every step waits for the one before it to land. They
+    /// stand in for the mouse, the inspector and the Save as dialog, which the
+    /// GUI automation rules keep off the owner's desktop.
     void applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo, const QString& saveFolder,
-                           const QStringList& drags, const QStringList& nudges);
+                           const QList<EntitySwitch>& moves, const QString& hover);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -247,6 +261,9 @@ private:
     /// The next step of the --edit / --undo / --save-mod switches, once the
     /// edit before it has landed.
     void runPendingEdits();
+    /// --hover "<id> <handle>": selects and frames the entity, logs where the
+    /// pointer takes each handle of its gizmo, and puts it over the one named.
+    void hoverGizmoSwitch(const QString& value);
     /// Edit > Copy entity (Ctrl+D) and Copy here of the context menu: a copy
     /// of the selected entity at `place`, one unit along x from where it is
     /// shown when none is given.
@@ -337,8 +354,8 @@ private:
         QStringList edits;
         int undo = 0;
         QString saveFolder;
-        QStringList drags;
-        QStringList nudges;
+        QList<EntitySwitch> moves;
+        QString hover;
         bool started = false;
         int waiting = 0; // steps handed to the sessions and not landed yet
     };

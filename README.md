@@ -75,6 +75,15 @@ on the command line.
    ground there is the pieces themselves). Every drag, key press, copy and removal is one step of *Edit → Undo*
    ("position of PQ_BLOCKER_01"), and the scene follows it without reading the map again.
    *View → Frame selected entity* (`Shift+F`) brings the camera to the selection.
+   The selected object carries a gizmo (*View → Gizmo*, on by default): the red, green and blue arrows
+   move it along the world x, y and z axis (`Ctrl`: whole units), the rings of the same colours turn it
+   about that axis (`Ctrl`: steps of 15 degrees, `Shift`: 90; a structure piece turns by 90, the way the
+   game stands them), and the square in the middle drags it over the ground as above; `Esc` puts it back
+   and each release is one step of *Edit → Undo* ("rotation of PQ_BLOCKER_01"). The inspector takes the
+   rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
+   the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
+   one the template's range and the seed are thought to give. An object whose record stores no rotation
+   (half the structure pieces) has no rings.
 
 Anything the tool has no viewer for opens in the Format Lab: *Open in Format Lab* in the context
 menu of the table shows the bytes of the record, its structure tree, the names of the fields that
@@ -169,10 +178,14 @@ above.
 The edits can be made from the command line as well, once the asset of `--open` is open: `--edit
 "<locator> <field> <value>"` (the lines of `thcli mod recipe --set`), `--drag "<id> dx,dz"` (a drag of the
 entity over the ground, through the code of the mouse), `--nudge "<id> dx,dy,dz"` (a move of the arrow
-keys), `--undo` and `--save-mod "<folder>"`, each repeatable and run in that order:
+keys), `--rotate "<id> x|y|z degrees"` (a turn by a ring of the gizmo), `--move-axis "<id> x|y|z units"` (a
+move along an arrow), `--undo`, `--hover "<id> move-x|...|rotate-z|centre"` (the pointer over a handle of
+the gizmo; the log names where each handle is) and `--save-mod "<folder>"`, each repeatable and run in that
+order (the drags, nudges, turns and moves in the order given):
 
 ```powershell
 TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --map-select 33554756 --drag "33554756 2,0" --undo
+TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --rotate "33554756 y 90" --move-axis "33554756 x 2"
 ```
 
 ## Command line
