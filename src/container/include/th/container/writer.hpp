@@ -76,6 +76,15 @@ struct ListChange
     bool relaid = false;
     /// The type byte or the section of an entry differs from the stored one.
     bool formChanged = false;
+    /// Entries of the list before and after the edit; they differ by one on
+    /// the list an entry was put into or taken out of.
+    size_t oldCount = 0;
+    size_t newCount = 0;
+    /// Entries took new ids: the list numbered its entries in order (0, 1,
+    /// 2 ... or 1, 2, 3 ...) and an entry came or went in front of others,
+    /// which moved their numbers. An entry put at the end or taken from it
+    /// moves none.
+    bool renumbered = false;
 };
 
 /// The bytes an edit produced and the lists of its chain, the top list first.
@@ -84,6 +93,70 @@ struct EntryReplacement
     Bytes bytes;
     std::vector<ListChange> lists;
 };
+
+/// What an edit does to the last list of its chain.
+enum class EntryEditKind : u8
+{
+    Replace, // the entry the last step names takes new bytes
+    Insert,  // a new entry goes in at the index of the last step, the size of the list to append
+    Remove   // the entry the last step names goes out
+};
+
+struct EntryEdit
+{
+    EntryEditKind kind = EntryEditKind::Replace;
+    u32 id = 0;     // Insert: the id of the new entry
+    ByteSpan bytes; // Replace and Insert: the bytes of the entry
+};
+
+/// The top list of `chain` written with the edit applied to the last list.
+/// A replaced entry changes size and the entries behind it shift (replaceEntry
+/// below). An inserted or removed entry changes the count of the list, so that
+/// list is always laid out again by the game's rule, whatever form it had; the
+/// lists above are laid out again when their offsets move, as for a replaced
+/// entry. The ids of the other entries of that list: a list that numbers its
+/// entries in order from 0 or from 1 (every wrapped record list of the game's
+/// files does, without a gap) counts them again, and the id of an inserted
+/// entry has to be the number of its place; in any other list the ids stay
+/// and an id the list already holds is refused. Refused as well: a chain whose
+/// lists do not nest in `file`, an index past the entries, and a list that
+/// would need more than 127 byte pairs.
+[[nodiscard]] Result<EntryReplacement> editEntry(ByteSpan file, std::span<const ChainStep> chain,
+                                                 const EntryEdit& edit);
+[[nodiscard]] Result<EntryReplacement> editEntryInPack(ByteSpan pack, std::span<const ChainStep> chain,
+                                                       const EntryEdit& edit);
+[[nodiscard]] Result<EntryReplacement> editEntryInBareList(ByteSpan file, std::span<const ChainStep> chain,
+                                                           const EntryEdit& edit);
+
+/// A new entry with `id` and `bytes` at `index` of the last list of the chain
+/// (the end of the list when `index` equals its size); the entry of the last
+/// step is not read. See editEntry for the rules.
+[[nodiscard]] Result<EntryReplacement> insertEntry(ByteSpan file, std::span<const ChainStep> chain, size_t index,
+                                                   u32 id, ByteSpan bytes);
+[[nodiscard]] Result<EntryReplacement> insertEntryInPack(ByteSpan pack, std::span<const ChainStep> chain, size_t index,
+                                                         u32 id, ByteSpan bytes);
+[[nodiscard]] Result<EntryReplacement> insertEntryInBareList(ByteSpan file, std::span<const ChainStep> chain,
+                                                             size_t index, u32 id, ByteSpan bytes);
+
+/// The entry at `index` of the last list of the chain taken out; the entry of
+/// the last step is not read.
+[[nodiscard]] Result<EntryReplacement> removeEntry(ByteSpan file, std::span<const ChainStep> chain, size_t index);
+[[nodiscard]] Result<EntryReplacement> removeEntryInPack(ByteSpan pack, std::span<const ChainStep> chain, size_t index);
+[[nodiscard]] Result<EntryReplacement> removeEntryInBareList(ByteSpan file, std::span<const ChainStep> chain,
+                                                             size_t index);
+
+/// One entry of a list built from scratch.
+struct NewListEntry
+{
+    u32 id = 0;
+    ByteSpan bytes;
+};
+
+/// A list built from scratch by the game's rule (fitsBytePair): the entries in
+/// the order given, a byte pair for each one whose id is below 128 and whose
+/// offset below 256, the big header exactly when one entry is wide. Refused
+/// when more than 127 entries fit a byte pair or an offset does not fit an i32.
+[[nodiscard]] Result<Bytes> buildList(std::span<const NewListEntry> entries);
 
 /// The top list of `chain` written with the entry its last step names
 /// replaced by `entryBytes`. Entries behind a replaced one shift by the

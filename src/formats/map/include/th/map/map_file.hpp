@@ -60,4 +60,14 @@ bool visitObjectGroups(
 [[nodiscard]] Result<container::EntryReplacement>
 replaceEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain, ByteSpan entryBytes);
 
+/// A map with an entry replaced, put in or taken out (container::editEntry),
+/// the same way: the edited list is laid out again up from the entry, the
+/// other list written back as it was.
+[[nodiscard]] Result<container::EntryReplacement>
+editEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain, const container::EntryEdit& edit);
+[[nodiscard]] Result<container::EntryReplacement>
+insertEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain, size_t index, u32 id, ByteSpan bytes);
+[[nodiscard]] Result<container::EntryReplacement>
+removeEntryInMapFile(ByteSpan file, std::span<const container::ChainStep> chain, size_t index);
+
 } // namespace th::map

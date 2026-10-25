@@ -94,6 +94,87 @@ struct RecordPlace
 /// bytes no longer hold them.
 [[nodiscard]] Result<std::vector<container::ChainStep>> chainOf(const EditableFile& file, const FieldPlace& place);
 
+/// The lists from the top of the file down to the entry that holds the record
+/// of `place`: the last step is the wrapped record list the record sits in
+/// (the records of a group, of item 26, of a namespace) and the index of the
+/// record among them.
+[[nodiscard]] Result<std::vector<container::ChainStep>> chainOfRecord(const EditableFile& file,
+                                                                      const RecordPlace& place);
+
+/// A record put into a file or taken out of it, and what that did.
+struct RecordEdit
+{
+    Bytes file;
+    u64 oldSize = 0;
+    u64 newSize = 0;
+    size_t index = 0; // the place of the record in its list
+    u32 entryId = 0;  // the entry id it took, or had
+    std::vector<container::ListChange> lists;
+};
+
+/// `bytes` (four class bytes and a list) put at the end of the wrapped record
+/// list that holds the record of `sibling`, with the entry id the list gives
+/// its last place (the game's lists number their records 0, 1, 2 ...), every
+/// list above laid out again (container::insertEntry).
+[[nodiscard]] Result<RecordEdit> insertRecordBeside(const EditableFile& file, const RecordPlace& sibling,
+                                                    ByteSpan bytes);
+
+/// The record of `place` taken out of its list; the records behind it move
+/// up one place and take its number (container::removeEntry).
+[[nodiscard]] Result<RecordEdit> removeRecord(const EditableFile& file, const RecordPlace& place);
+
+/// What a copy of an entity differs in from the original.
+struct EntityCopy
+{
+    u32 id = 0;            // field 10 of the copy
+    std::string position;  // "x,y,z" for field 20; empty keeps the position of the original
+    bool keepName = false; // the copy keeps field 12, the script name; else the field is left out
+};
+
+/// The bytes of a copy of the entity record at `span` of `file`: field 10 set
+/// to the new id, field 20 to the position when one is given and fields 22
+/// and 23, the navigation cell, following it (twice x and z, rounded down),
+/// field 12 left out unless the copy keeps the name; every other field as
+/// stored and in the stored order, the list laid out by the game's rule.
+/// Refused when the record has no field 10 of four bytes, or a position is
+/// given for a record without one.
+[[nodiscard]] Result<Bytes> entityCopyBytes(const EditableFile& file, Span span, const EntityCopy& copy);
+
+/// What a copy of a record of a pack differs in from the original.
+struct RecordCopy
+{
+    std::string chunk;        // field 20 of the copy
+    bool hasGlobalId = false; // field 22 set to globalId; the record has to carry one then
+    u32 globalId = 0;
+};
+
+/// The bytes of a copy of the record at `span` of `file`: field 20 set to the
+/// chunk (with the NUL the stored chunk carries), field 22 to the global id
+/// when one is given, the rest as stored.
+[[nodiscard]] Result<Bytes> recordCopyBytes(const EditableFile& file, Span span, const RecordCopy& copy);
+
+/// The chunk a new record takes beside the record with `chunk` in a pack:
+/// the namespace and the kind (or group number) of that chunk with the
+/// highest index the pack holds for the pair plus one; the chunks of a pack
+/// are unique and gaps are left where records were deleted, so the index
+/// is never reused. Refused for a chunk without the `[namespace]kind\index`
+/// shape.
+[[nodiscard]] Result<std::string> nextChunkBeside(const EditableFile& file, std::string_view chunk);
+
+/// The global id a new record of a pack takes: item 19 of the pack is the
+/// next index the pack hands out, so the id is (pack id << 22) | item 19 and
+/// the item goes up by one (`fromCounter`); a pack without item 19 gives one
+/// above the highest index of its own ids (the records whose high bits are
+/// its pack id) and nothing is written.
+struct NewGlobalId
+{
+    u32 id = 0;
+    bool fromCounter = false;
+    i32 counter = 0; // the value of item 19 before, when fromCounter
+};
+
+[[nodiscard]] Result<NewGlobalId> nextGlobalId(const EditableFile& file);
+
 /// The bytes of the field.
 [[nodiscard]] Result<Bytes> fieldBytes(const EditableFile& file, const FieldPlace& place);
 
@@ -151,8 +232,9 @@ struct FieldEdit
 
 /// Sets the field to `value`: the entry replaced, the lists above it laid out
 /// again, the payload size of a pack recomputed, the size field of a text
-/// block set to the new size, then the result opened again and the field
-/// read back from it.
+/// block set to the new size, the navigation cell 22 and 23 of an entity set
+/// from a new position, then the result opened again and the field read back
+/// from it.
 [[nodiscard]] Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, const EditValue& value);
 
 } // namespace th::lab

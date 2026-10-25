@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <optional>
 
@@ -526,9 +527,6 @@ struct DerivedNote
 
 /// The fields of the schema other fields are counted, sized or bounded from.
 constexpr DerivedNote kDerivedNotes[] = {
-    {"entity", "20", "fields 22 and 23, the navigation cell (twice x and z, rounded down), keep the old cell"},
-    {"pointLight", "20", "fields 22 and 23, the navigation cell (twice x and z, rounded down), keep the old cell"},
-    {"environmentZone", "20", "fields 22 and 23, the navigation cell (twice x and z, rounded down), keep the old cell"},
     {"mesh", "1/10/22", "1/10/21, the index count, the boxes 1/14 and 1/16 and the BVH 1/15 keep their values"},
     {"mesh", "1/11/22",
      "1/11/21, the vertex count, the boxes 1/14 and 1/16, the BVH 1/15 and the box and sphere of the models that draw "
@@ -552,15 +550,99 @@ constexpr DerivedNote kDerivedNotes[] = {
     {"mapState", "21/23/23", "21/23/22, the count, keeps its value"},
 };
 
+/// The edit on the file of the kind at hand: a pack recomputes its payload
+/// size, a map goes through its two lists, a bare list is the file.
+Result<container::EntryReplacement> editIn(const EditableFile& file, std::span<const container::ChainStep> chain,
+                                           const container::EntryEdit& edit)
+{
+    switch (file.kind) {
+    case container::FileKind::ResourcePack: return container::editEntryInPack(file.bytes(), chain, edit);
+    case container::FileKind::MapFile: return map::editEntryInMapFile(file.bytes(), chain, edit);
+    case container::FileKind::BareList: return container::editEntryInBareList(file.bytes(), chain, edit);
+    default: return Error("no writer for this kind of file");
+    }
+}
+
 Result<container::EntryReplacement> replaceIn(const EditableFile& file, std::span<const container::ChainStep> chain,
                                               ByteSpan bytes)
 {
-    switch (file.kind) {
-    case container::FileKind::ResourcePack: return container::replaceEntryInPack(file.bytes(), chain, bytes);
-    case container::FileKind::MapFile: return map::replaceEntryInMapFile(file.bytes(), chain, bytes);
-    case container::FileKind::BareList: return container::replaceEntryInBareList(file.bytes(), chain, bytes);
-    default: return Error("no writer for this kind of file");
+    return editIn(file, chain, container::EntryEdit{container::EntryEditKind::Replace, 0, bytes});
+}
+
+/// The entry `id` of the list that holds the field of `place` replaced by
+/// `bytes`: the file after, and the bytes the entry held.
+struct SiblingEdit
+{
+    Bytes file;
+    Bytes before;
+};
+
+Result<SiblingEdit> replaceSibling(const EditableFile& file, const FieldPlace& place, u32 id, ByteSpan bytes)
+{
+    Result<std::vector<container::ChainStep>> chain = chainOf(file, place);
+    if (!chain) {
+        return chain.error();
     }
+    const List& holder = chain->back().list;
+    size_t index = holder.entries.size();
+    for (size_t i = 0; i < holder.entries.size(); ++i) {
+        if (holder.entries[i].id == id) {
+            index = i;
+            break;
+        }
+    }
+    if (index == holder.entries.size()) {
+        return Error(str::format("the list of the field has no entry {}", id));
+    }
+    chain->back().entry = index;
+    const Entry& entry = holder.entries[index];
+    SiblingEdit out;
+    out.before.assign(file.bytes().begin() + static_cast<std::ptrdiff_t>(entry.offset()),
+                      file.bytes().begin() + static_cast<std::ptrdiff_t>(entry.data.end));
+    Result<container::EntryReplacement> replaced = replaceIn(file, *chain, bytes);
+    if (!replaced) {
+        return replaced.error();
+    }
+    out.file = std::move(replaced->bytes);
+    return out;
+}
+
+/// The classes whose field 20 is the position of a placed entity and whose
+/// fields 22 and 23 are its navigation cell.
+bool isEntityClass(std::string_view className)
+{
+    return className == "entity" || className == "pointLight" || className == "environmentZone";
+}
+
+/// The navigation cell of a position: twice the coordinate, rounded down
+/// (55 009 of the 55 146 pairs of the game agree with it).
+i32 navigationCell(f32 coordinate)
+{
+    return static_cast<i32>(std::floor(2.0 * static_cast<double>(coordinate)));
+}
+
+/// The chunk `[namespace]kind\index` split into its prefix up to the
+/// backslash and its index.
+struct ChunkParts
+{
+    std::string prefix; // "[15]0\"
+    u32 index = 0;
+};
+
+std::optional<ChunkParts> splitChunk(std::string_view chunk)
+{
+    const size_t slash = chunk.rfind('\\');
+    if (chunk.empty() || chunk.front() != '[' || chunk.find(']') == std::string_view::npos ||
+        slash == std::string_view::npos || slash + 1 == chunk.size()) {
+        return std::nullopt;
+    }
+    const std::string_view digits = chunk.substr(slash + 1);
+    u32 index = 0;
+    const char* end = digits.data() + digits.size();
+    if (!isFieldId(digits) || std::from_chars(digits.data(), end, index).ptr != end) {
+        return std::nullopt;
+    }
+    return ChunkParts{std::string(chunk.substr(0, slash + 1)), index};
 }
 
 std::string spanText(Span span)
@@ -751,6 +833,300 @@ Result<std::vector<container::ChainStep>> chainOf(const EditableFile& file, cons
         }
     }
     return chain;
+}
+
+Result<std::vector<container::ChainStep>> chainOfRecord(const EditableFile& file, const RecordPlace& place)
+{
+    if (place.top >= file.tops.size() || place.route.empty()) {
+        return Error("the place names no record of the file");
+    }
+    FieldPlace asField;
+    asField.top = place.top;
+    asField.route = place.route;
+    // the route of a record ends on its own entry, which is what the chain
+    // of a field ends on too: the last step is not followed into a list
+    return chainOf(file, asField);
+}
+
+namespace {
+
+Result<RecordEdit> recordEditOf(const EditableFile& file, const RecordPlace& place, const container::EntryEdit& edit,
+                                size_t index)
+{
+    Result<std::vector<container::ChainStep>> chain = chainOfRecord(file, place);
+    if (!chain) {
+        return chain.error();
+    }
+    const List& holder = chain->back().list;
+    RecordEdit out;
+    out.oldSize = file.size();
+    out.index = index;
+    if (edit.kind == container::EntryEditKind::Insert) {
+        // the lists of the game number their records from 0; a list that does
+        // not is refused by the primitive unless the id is free, and an empty
+        // list takes 0
+        out.entryId = holder.entries.empty() ? 0 : holder.entries.front().id + static_cast<u32>(index);
+    } else {
+        out.entryId = holder.entries[index].id;
+    }
+    container::EntryEdit at = edit;
+    at.id = out.entryId;
+    chain->back().entry = edit.kind == container::EntryEditKind::Insert ? 0 : index;
+    Result<container::EntryReplacement> edited =
+        edit.kind == container::EntryEditKind::Insert
+            ? (file.kind == container::FileKind::ResourcePack
+                   ? container::insertEntryInPack(file.bytes(), *chain, index, at.id, at.bytes)
+               : file.kind == container::FileKind::MapFile
+                   ? map::insertEntryInMapFile(file.bytes(), *chain, index, at.id, at.bytes)
+                   : container::insertEntryInBareList(file.bytes(), *chain, index, at.id, at.bytes))
+            : (file.kind == container::FileKind::ResourcePack
+                   ? container::removeEntryInPack(file.bytes(), *chain, index)
+               : file.kind == container::FileKind::MapFile
+                   ? map::removeEntryInMapFile(file.bytes(), *chain, index)
+                   : container::removeEntryInBareList(file.bytes(), *chain, index));
+    if (!edited) {
+        return edited.error();
+    }
+    out.lists = std::move(edited->lists);
+    out.newSize = edited->bytes.size();
+    out.file = std::move(edited->bytes);
+    return out;
+}
+
+/// A counted string the way the stored one is laid out: the i32 length, the
+/// text, and the NUL when the stored string carried one.
+Bytes countedStringLike(ByteSpan stored, std::string_view text)
+{
+    const bool nul = stored.size() >= 5 && stored.back() == 0;
+    Bytes out;
+    store<i32>(out, static_cast<i32>(text.size() + (nul ? 1 : 0)));
+    out.insert(out.end(), text.begin(), text.end());
+    if (nul) {
+        out.push_back(0);
+    }
+    return out;
+}
+
+/// The record at `span` with some of its fields replaced or left out: the
+/// class bytes as stored, then the list built by the game's rule from the
+/// fields in their stored order. `rewrite` gives the new bytes of a field,
+/// an empty optional to drop it, or nothing to keep it.
+Result<Bytes> rewrittenRecord(const EditableFile& file, Span span,
+                              const std::function<std::optional<std::optional<Bytes>>(const Entry&)>& rewrite)
+{
+    const std::optional<container::Record> record = container::parseRecord(file.bytes(), span);
+    if (!record || record->list.empty()) {
+        return Error(str::format("the bytes {} are not a record", spanText(span)));
+    }
+    std::vector<Bytes> kept;
+    std::vector<container::NewListEntry> entries;
+    kept.reserve(record->list.entries.size());
+    for (const Entry& e : record->list.entries) {
+        std::optional<std::optional<Bytes>> changed = rewrite(e);
+        if (changed && !*changed) {
+            continue; // the field is left out of the copy
+        }
+        if (changed) {
+            kept.push_back(std::move(**changed));
+        } else {
+            kept.emplace_back(file.bytes().begin() + static_cast<std::ptrdiff_t>(e.offset()),
+                              file.bytes().begin() + static_cast<std::ptrdiff_t>(e.data.end));
+        }
+        entries.push_back({e.id, ByteSpan(kept.back())});
+    }
+    Result<Bytes> list = container::buildList(entries);
+    if (!list) {
+        return list.error();
+    }
+    Bytes out(record->flag.begin(), record->flag.end());
+    out.insert(out.end(), list->begin(), list->end());
+    return out;
+}
+
+} // namespace
+
+Result<RecordEdit> insertRecordBeside(const EditableFile& file, const RecordPlace& sibling, ByteSpan bytes)
+{
+    Result<std::vector<container::ChainStep>> chain = chainOfRecord(file, sibling);
+    if (!chain) {
+        return chain.error();
+    }
+    const size_t end = chain->back().list.entries.size();
+    return recordEditOf(file, sibling, container::EntryEdit{container::EntryEditKind::Insert, 0, bytes}, end);
+}
+
+Result<RecordEdit> removeRecord(const EditableFile& file, const RecordPlace& place)
+{
+    return recordEditOf(file, place, container::EntryEdit{container::EntryEditKind::Remove, 0, {}},
+                        place.route.back().entry);
+}
+
+Result<Bytes> entityCopyBytes(const EditableFile& file, Span span, const EntityCopy& copy)
+{
+    const std::optional<container::Record> record = container::parseRecord(file.bytes(), span);
+    if (!record) {
+        return Error(str::format("the bytes {} are not a record", spanText(span)));
+    }
+    const Entry* id = record->list.find(10);
+    if (id == nullptr || id->size() != 4) {
+        return Error("the entity has no four byte id in field 10");
+    }
+    Bytes position;
+    if (!copy.position.empty()) {
+        const Entry* stored = record->list.find(20);
+        if (stored == nullptr || stored->size() != 12) {
+            return Error("the entity has no position in field 20, so the copy cannot be placed");
+        }
+        FieldCodec codec;
+        codec.type = FieldType::Vec3;
+        Result<Bytes> encoded = encodeValue(codec, file.bytes().subspan(static_cast<size_t>(stored->offset()), 12),
+                                            EditValue{copy.position});
+        if (!encoded) {
+            return encoded.error();
+        }
+        position = std::move(*encoded);
+    }
+    Bytes idBytes;
+    store<u32>(idBytes, copy.id);
+    // the lambda answers with nothing to keep a field, with an empty inner
+    // optional to drop it, and with bytes to replace it
+    const std::optional<std::optional<Bytes>> keep;
+    const std::optional<std::optional<Bytes>> drop{std::in_place};
+    return rewrittenRecord(file, span, [&](const Entry& e) -> std::optional<std::optional<Bytes>> {
+        switch (e.id) {
+        case 10: return std::optional<Bytes>(idBytes);
+        case 12: return copy.keepName ? keep : drop;
+        case 20: return position.empty() ? keep : std::optional<std::optional<Bytes>>(std::optional<Bytes>(position));
+        case 22:
+        case 23: {
+            if (position.empty() || e.size() != 4) {
+                return keep;
+            }
+            Bytes cell;
+            store<i32>(cell, navigationCell(load<f32>(position, e.id == 22 ? 0 : 8)));
+            return std::optional<Bytes>(std::move(cell));
+        }
+        default: return keep;
+        }
+    });
+}
+
+Result<Bytes> recordCopyBytes(const EditableFile& file, Span span, const RecordCopy& copy)
+{
+    const std::optional<container::Record> record = container::parseRecord(file.bytes(), span);
+    if (!record) {
+        return Error(str::format("the bytes {} are not a record", spanText(span)));
+    }
+    const Entry* chunk = record->list.find(20);
+    if (chunk == nullptr || chunk->size() < 4) {
+        return Error("the record has no chunk in field 20");
+    }
+    if (copy.chunk.empty() || copy.chunk.find('\0') != std::string::npos) {
+        return Error("the copy needs a chunk without a NUL byte");
+    }
+    const Entry* globalId = record->list.find(22);
+    if (copy.hasGlobalId && (globalId == nullptr || globalId->size() != 4)) {
+        return Error("the record carries no four byte global id in field 22 to set");
+    }
+    const Bytes chunkBytes = countedStringLike(
+        file.bytes().subspan(static_cast<size_t>(chunk->offset()), static_cast<size_t>(chunk->size())), copy.chunk);
+    Bytes idBytes;
+    store<u32>(idBytes, copy.globalId);
+    return rewrittenRecord(file, span, [&](const Entry& e) -> std::optional<std::optional<Bytes>> {
+        if (e.id == 20) {
+            return std::optional<Bytes>(chunkBytes);
+        }
+        if (e.id == 22 && copy.hasGlobalId) {
+            return std::optional<Bytes>(idBytes);
+        }
+        return std::nullopt;
+    });
+}
+
+Result<std::string> nextChunkBeside(const EditableFile& file, std::string_view chunk)
+{
+    if (file.kind != container::FileKind::ResourcePack || file.tops.empty()) {
+        return Error("a chunk names a record of a pack; this file is no pack");
+    }
+    const std::optional<ChunkParts> parts = splitChunk(chunk);
+    if (!parts) {
+        return Error(str::format("{} is not a chunk of the shape [namespace]kind\\index", chunk));
+    }
+    // the highest index of the pair over every record of the pack: the main
+    // list and the namespaces, where the chunks are unique
+    std::optional<u32> highest;
+    for (const Entry& item : file.tops.front().entries) {
+        if (item.id == container::packItem::kTag || item.id == container::packItem::kPackId ||
+            item.id == container::packItem::kTitle || item.id == container::packItem::kEditorXml) {
+            continue;
+        }
+        for (const container::AssetRecord& record : container::recordsInItem(file.bytes(), item)) {
+            const std::optional<ChunkParts> other = splitChunk(record.chunk);
+            if (other && other->prefix == parts->prefix && (!highest || other->index > *highest)) {
+                highest = other->index;
+            }
+        }
+    }
+    if (!highest) {
+        return Error(str::format("no record of the pack carries a chunk {}<index>", parts->prefix));
+    }
+    if (*highest == std::numeric_limits<u32>::max()) {
+        return Error("the chunk indices of the pack are used up");
+    }
+    return parts->prefix + std::to_string(*highest + 1);
+}
+
+Result<NewGlobalId> nextGlobalId(const EditableFile& file)
+{
+    if (file.kind != container::FileKind::ResourcePack || file.tops.empty()) {
+        return Error("a global id is handed out by a pack; this file is no pack");
+    }
+    const List& top = file.tops.front();
+    const Entry* packId = top.find(container::packItem::kPackId);
+    if (packId == nullptr || packId->size() != 4) {
+        return Error("the pack has no four byte pack id in item 20");
+    }
+    const u32 pack = load<u32>(file.bytes(), static_cast<size_t>(packId->offset()));
+    if (pack > 0x3FFu) {
+        return Error(str::format("the pack id {} does not fit the ten high bits of a global id", pack));
+    }
+    NewGlobalId out;
+    if (const Entry* counter = top.find(container::packItem::kTag); counter != nullptr && counter->size() == 4) {
+        const i32 next = load<i32>(file.bytes(), static_cast<size_t>(counter->offset()));
+        if (next < 0 || next >= 0x400000) {
+            return Error(str::format("item 19 of the pack holds {}, which is no index of a global id", next));
+        }
+        out.fromCounter = true;
+        out.counter = next;
+        out.id = (pack << 22) | static_cast<u32>(next);
+        return out;
+    }
+    // no counter: one above the highest index among the ids the pack handed
+    // out itself, the records of its namespaces whose high bits are its id
+    std::optional<u32> highest;
+    for (const Entry& item : top.entries) {
+        if (item.id == container::packItem::kTag || item.id == container::packItem::kPackId ||
+            item.id == container::packItem::kTitle || item.id == container::packItem::kEditorXml ||
+            item.id == container::packItem::kRecords) {
+            continue;
+        }
+        for (const container::AssetRecord& record : container::recordsInItem(file.bytes(), item)) {
+            const Entry* globalId = record.record.list.find(22);
+            if (globalId == nullptr || globalId->size() != 4) {
+                continue;
+            }
+            const u32 id = load<u32>(file.bytes(), static_cast<size_t>(globalId->offset()));
+            if ((id >> 22) == pack && (!highest || (id & 0x3FFFFFu) > *highest)) {
+                highest = id & 0x3FFFFFu;
+            }
+        }
+    }
+    const u32 next = highest ? *highest + 1 : 0;
+    if (next >= 0x400000) {
+        return Error("the global ids of the pack are used up");
+    }
+    out.id = (pack << 22) | next;
+    return out;
 }
 
 Result<Bytes> fieldBytes(const EditableFile& file, const FieldPlace& place)
@@ -1003,21 +1379,47 @@ Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, co
         if (newSize < 0 || newSize > std::numeric_limits<i32>::max()) {
             return Error(str::format("the size field of the text block cannot hold {}", newSize));
         }
-        FieldPlace sizePlace = place;
-        sizePlace.route.back().entry = static_cast<size_t>(sizeEntry - holder.entries.begin());
-        Result<std::vector<container::ChainStep>> sizeChain = chainOf(*reopened, sizePlace);
-        if (!sizeChain) {
-            return sizeChain.error();
-        }
         Bytes sizeBytes;
         store<i32>(sizeBytes, static_cast<i32>(newSize));
-        Result<container::EntryReplacement> sized = replaceIn(*reopened, *sizeChain, sizeBytes);
+        Result<SiblingEdit> sized = replaceSibling(*reopened, place, block->sizeId, sizeBytes);
         if (!sized) {
             return sized.error();
         }
         const std::string sizePath = place.path.substr(0, place.path.rfind('/') + 1) + std::to_string(block->sizeId);
         edit.recomputed.push_back(str::format("{} {} -> {}", sizePath, storedSize, newSize));
-        result = std::move(sized->bytes);
+        result = std::move(sized->file);
+    }
+
+    // the navigation cell of a placed entity follows its position: field 22
+    // is twice the x and field 23 twice the z, rounded down; an entity that
+    // carries only one of the two gets that one
+    if (place.inRecord && place.path == "20" && isEntityClass(place.schema->name) && bytes->size() == 12) {
+        const f32 x = load<f32>(*bytes, 0);
+        const f32 z = load<f32>(*bytes, 8);
+        for (const auto& [id, cell] : {std::pair{u32{22}, navigationCell(x)}, std::pair{u32{23}, navigationCell(z)}}) {
+            Result<EditableFile> reopened = openEditable(std::move(result), file.extension);
+            if (!reopened) {
+                return Error("the edited file does not open again: " + reopened.error().message);
+            }
+            Result<std::vector<container::ChainStep>> cellChain = chainOf(*reopened, place);
+            if (!cellChain) {
+                return cellChain.error();
+            }
+            const List& holder = cellChain->back().list;
+            const Entry* cellEntry = holder.find(id);
+            result = Bytes(reopened->bytes().begin(), reopened->bytes().end());
+            if (cellEntry == nullptr || cellEntry->size() != 4) {
+                continue;
+            }
+            Bytes cellBytes;
+            store<i32>(cellBytes, cell);
+            Result<SiblingEdit> set = replaceSibling(*reopened, place, id, cellBytes);
+            if (!set) {
+                return set.error();
+            }
+            edit.recomputed.push_back(str::format("{} {} -> {}", id, load<i32>(set->before, 0), cell));
+            result = std::move(set->file);
+        }
     }
 
     // opened over a buffer this function still owns, so the bytes move into

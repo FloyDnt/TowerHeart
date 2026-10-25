@@ -2,7 +2,10 @@
 #include <th/core/strings.hpp>
 #include <th/lab/address.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
+#include <th/map/references.hpp>
+#include <th/map/script_index.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -186,6 +189,242 @@ Result<SessionEdit> setRequest(const EditableFile& file, const std::filesystem::
     return out;
 }
 
+/// The locator of a request as the subject of an error: "entity 33554756",
+/// "record [15]0\0".
+std::string locatorText(const EditLocator& locator)
+{
+    switch (locator.kind) {
+    case EditLocator::Kind::Record: return "record " + locator.chunk;
+    case EditLocator::Kind::Entity: return str::format("entity {}", locator.entity);
+    case EditLocator::Kind::Walk: break;
+    }
+    return "field " + locator.path;
+}
+
+Result<map::Map> parsedMap(const EditableFile& file)
+{
+    Result<map::Map> parsed = map::parseMap(file.bytes());
+    if (!parsed) {
+        return Error("the map does not parse: " + parsed.error().message);
+    }
+    return parsed;
+}
+
+/// What a record edit did, in the shape of a field edit: the sizes, the lists
+/// laid out again, the values naming the record that came or went.
+void takeRecordEdit(SessionEdit& out, RecordEdit& edit, std::string oldValue, std::string newValue)
+{
+    out.result.file = std::move(edit.file);
+    out.result.oldSize = edit.oldSize;
+    out.result.newSize = edit.newSize;
+    out.result.lists = std::move(edit.lists);
+    out.result.oldValue = std::move(oldValue);
+    out.result.newValue = std::move(newValue);
+}
+
+/// A copy of an entity of a map or of a record of a pack put at the end of the
+/// list of the original, with the id and the chunk the rule gives when the
+/// request names none.
+Result<SessionEdit> copyRequest(const EditableFile& file, const EditRequest& request)
+{
+    SessionEdit out;
+    out.request = request;
+    out.request.field.clear();
+    out.request.value = EditValue{};
+    out.fieldName = "copy";
+    if (request.locator.kind == EditLocator::Kind::Entity) {
+        Result<Span> span = entitySpanIn(file, request.locator.entity);
+        if (!span) {
+            return span.error();
+        }
+        Result<map::Map> parsed = parsedMap(file);
+        if (!parsed) {
+            return parsed.error();
+        }
+        u32 id = request.newId;
+        if (id == 0) {
+            id = map::nextFreeId(*parsed);
+        } else if (map::carriesId(*parsed, id)) {
+            return Error(str::format("a record of the map already carries the id {}", id));
+        }
+        EntityCopy copy;
+        copy.id = id;
+        copy.position = request.position;
+        copy.keepName = request.keepName;
+        Result<Bytes> bytes = entityCopyBytes(file, *span, copy);
+        if (!bytes) {
+            return bytes.error();
+        }
+        Result<RecordPlace> found = findRecord(file, *span, Scope::Map);
+        if (!found) {
+            return found.error();
+        }
+        Result<RecordEdit> inserted = insertRecordBeside(file, *found, *bytes);
+        if (!inserted) {
+            return inserted.error();
+        }
+        out.request.newId = id;
+        out.subject = entitySubject(file.bytes(), *span, request.locator.entity);
+        out.className = std::string(found->classes.front()->name);
+        takeRecordEdit(out, *inserted, str::format("entity {}", request.locator.entity), str::format("entity {}", id));
+        if (request.keepName) {
+            out.result.warnings.push_back(str::format(
+                "the copy keeps the script name {}, so the scripts that name the original address both", out.subject));
+        }
+        return out;
+    }
+    if (request.locator.kind == EditLocator::Kind::Record) {
+        Result<container::AssetRecord> record = recordIn(file, request.locator.chunk);
+        if (!record) {
+            return record.error();
+        }
+        std::string chunk = request.newChunk;
+        if (chunk.empty()) {
+            Result<std::string> next = nextChunkBeside(file, request.locator.chunk);
+            if (!next) {
+                return next.error();
+            }
+            chunk = std::move(*next);
+        } else if (recordByChunk(file.bytes(), file.tops.front(), chunk)) {
+            return Error(str::format("the pack already holds a record with the chunk {}", chunk));
+        }
+        RecordCopy copy;
+        copy.chunk = chunk;
+        std::optional<NewGlobalId> counter;
+        const container::Entry* globalId = record->record.list.find(22);
+        if (globalId != nullptr && globalId->size() == 4) {
+            copy.hasGlobalId = true;
+            Result<NewGlobalId> next = nextGlobalId(file);
+            if (!next) {
+                return next.error();
+            }
+            // the id the pack would hand out next, asked for or given by hand
+            // (a replay gives the id the first run took), moves the counter;
+            // any other id leaves it
+            copy.globalId = request.newId != 0 ? request.newId : next->id;
+            if (copy.globalId == next->id) {
+                counter = *next;
+            }
+        } else if (request.newId != 0) {
+            return Error(str::format("the record {} carries no global id in field 22 to set", request.locator.chunk));
+        }
+        Result<Bytes> bytes = recordCopyBytes(file, record->span, copy);
+        if (!bytes) {
+            return bytes.error();
+        }
+        Result<RecordPlace> found = findRecord(file, record->span, Scope::Pack);
+        if (!found) {
+            return found.error();
+        }
+        Result<RecordEdit> inserted = insertRecordBeside(file, *found, *bytes);
+        if (!inserted) {
+            return inserted.error();
+        }
+        // the pack counts the ids it hands out in item 19: the next one goes up
+        if (counter && counter->fromCounter) {
+            Result<EditableFile> bumped = openEditable(std::move(inserted->file), file.extension);
+            if (!bumped) {
+                return Error("the edited file does not open again: " + bumped.error().message);
+            }
+            Result<FieldPlace> place = placeInFile(*bumped, "19");
+            if (!place) {
+                return place.error();
+            }
+            Result<FieldEdit> set = setField(*bumped, *place, EditValue{std::to_string(counter->counter + 1)});
+            if (!set) {
+                return set.error();
+            }
+            inserted->file = std::move(set->file);
+            inserted->newSize = inserted->file.size();
+            out.result.recomputed.push_back(str::format("19 {} -> {}", counter->counter, counter->counter + 1));
+        }
+        out.request.newChunk = chunk;
+        out.request.newId = copy.hasGlobalId ? copy.globalId : 0;
+        out.subject = record->name.empty() ? record->chunk : record->name;
+        out.className = std::string(found->classes.front()->name);
+        takeRecordEdit(out, *inserted, record->chunk, chunk);
+        return out;
+    }
+    return Error("a copy is made of an entity of a map (entity=<id>) or of a record of a pack (record=<chunk>)");
+}
+
+/// An entity of a map or a record of a pack taken out of its list; what
+/// referred to an entity is reported and left as it was.
+Result<SessionEdit> removeRequest(const EditableFile& file, const EditRequest& request)
+{
+    SessionEdit out;
+    out.request = request;
+    out.request.field.clear();
+    out.request.value = EditValue{};
+    out.fieldName = "removal";
+    if (request.locator.kind == EditLocator::Kind::Entity) {
+        Result<Span> span = entitySpanIn(file, request.locator.entity);
+        if (!span) {
+            return span.error();
+        }
+        Result<map::Map> parsed = parsedMap(file);
+        if (!parsed) {
+            return parsed.error();
+        }
+        for (const map::EntityReference& reference :
+             map::referencesTo(*parsed, map::MapScriptIndex::build(*parsed), request.locator.entity)) {
+            out.references.push_back(str::format("{}: {}", map::referenceKindName(reference.kind), reference.what));
+        }
+        Result<RecordPlace> found = findRecord(file, *span, Scope::Map);
+        if (!found) {
+            return found.error();
+        }
+        Result<RecordEdit> removed = removeRecord(file, *found);
+        if (!removed) {
+            return removed.error();
+        }
+        out.subject = entitySubject(file.bytes(), *span, request.locator.entity);
+        out.className = std::string(found->classes.front()->name);
+        takeRecordEdit(out, *removed, str::format("entity {}", request.locator.entity), "none");
+        if (!out.references.empty()) {
+            out.result.warnings.push_back(
+                str::format("{} of the map {} to the entity by id or by name and {} doing so: {}",
+                            out.references.size() == 1 ? "1 record" : str::format("{} records", out.references.size()),
+                            out.references.size() == 1 ? "refers" : "refer",
+                            out.references.size() == 1 ? "keeps" : "keep", out.references.front()));
+        }
+        return out;
+    }
+    if (request.locator.kind == EditLocator::Kind::Record) {
+        Result<container::AssetRecord> record = recordIn(file, request.locator.chunk);
+        if (!record) {
+            return record.error();
+        }
+        Result<RecordPlace> found = findRecord(file, record->span, Scope::Pack);
+        if (!found) {
+            return found.error();
+        }
+        Result<RecordEdit> removed = removeRecord(file, *found);
+        if (!removed) {
+            return removed.error();
+        }
+        out.subject = record->name.empty() ? record->chunk : record->name;
+        out.className = std::string(found->classes.front()->name);
+        takeRecordEdit(out, *removed, record->chunk, "none");
+        out.result.warnings.push_back("what refers to the record (entities of the maps by its global id, records by "
+                                      "its chunk) is not searched and keeps doing so");
+        return out;
+    }
+    return Error("a removal takes an entity of a map (entity=<id>) or a record of a pack (record=<chunk>)");
+}
+
+/// The request applied to the bytes of `file`, whatever its kind.
+Result<SessionEdit> applyRequest(const EditableFile& file, const std::filesystem::path& relative,
+                                 const EditRequest& request)
+{
+    switch (request.kind) {
+    case EditRequest::Kind::Set: return setRequest(file, relative, request);
+    case EditRequest::Kind::Copy: return copyRequest(file, request);
+    case EditRequest::Kind::Remove: return removeRequest(file, request);
+    }
+    return Error("the request is of no known kind");
+}
+
 /// The file the bytes of a request's result make, the bytes moved out of it.
 Result<EditableFile> reopened(SessionEdit& edit, std::string_view extension)
 {
@@ -217,15 +456,43 @@ Result<u64> numberMember(const json::Value& object, std::string_view key, std::s
     return static_cast<u64>(number);
 }
 
+/// The locator as the key of an object: "record", "entity" or "walk".
+void setLocator(json::Value& object, const EditLocator& locator)
+{
+    switch (locator.kind) {
+    case EditLocator::Kind::Record: object.set("record", locator.chunk); break;
+    case EditLocator::Kind::Entity: object.set("entity", static_cast<unsigned>(locator.entity)); break;
+    case EditLocator::Kind::Walk: object.set("walk", locator.path); break;
+    }
+}
+
 json::Value editJson(const SessionEdit& edit)
 {
     const EditRequest& request = edit.request;
     json::Value out = json::Value::object();
-    switch (request.locator.kind) {
-    case EditLocator::Kind::Record: out.set("record", request.locator.chunk); break;
-    case EditLocator::Kind::Entity: out.set("entity", static_cast<unsigned>(request.locator.entity)); break;
-    case EditLocator::Kind::Walk: out.set("walk", request.locator.path); break;
+    if (request.kind != EditRequest::Kind::Set) {
+        json::Value from = json::Value::object();
+        setLocator(from, request.locator);
+        out.set(request.kind == EditRequest::Kind::Copy ? "copy" : "remove", std::move(from));
+        if (request.kind == EditRequest::Kind::Copy) {
+            json::Value to = json::Value::object();
+            if (request.locator.kind == EditLocator::Kind::Record) {
+                to.set("chunk", request.newChunk);
+            }
+            if (request.newId != 0 || request.locator.kind == EditLocator::Kind::Entity) {
+                to.set("id", static_cast<unsigned>(request.newId));
+            }
+            if (!request.position.empty()) {
+                to.set("position", request.position);
+            }
+            if (request.keepName) {
+                to.set("keepName", true);
+            }
+            out.set("to", std::move(to));
+        }
+        return out;
     }
+    setLocator(out, request.locator);
     if (request.locator.kind != EditLocator::Kind::Walk) {
         out.set("field", request.field);
     }
@@ -240,36 +507,95 @@ json::Value editJson(const SessionEdit& edit)
     return out;
 }
 
+/// The one locator an object names: "record", "entity" or, when a field is
+/// set, "walk".
+Result<EditLocator> locatorOf(const json::Value& object, const std::string& what, bool withWalk)
+{
+    if (!object.isObject()) {
+        return Error(what + " is not an object");
+    }
+    const int locators =
+        (object.has("record") ? 1 : 0) + (object.has("entity") ? 1 : 0) + (withWalk && object.has("walk") ? 1 : 0);
+    if (locators != 1) {
+        return Error(what + (withWalk ? " names no place, or more than one: give one of \"record\", \"entity\" and "
+                                        "\"walk\""
+                                      : " names no record or entity, or both: give one of \"record\" and \"entity\""));
+    }
+    if (object.has("record")) {
+        Result<std::string> chunk = stringMember(object, "record", what);
+        if (!chunk) {
+            return chunk.error();
+        }
+        return EditLocator::record(std::move(*chunk));
+    }
+    if (object.has("entity")) {
+        Result<u64> id = numberMember(object, "entity", what, 0xFFFFFFFFu);
+        if (!id) {
+            return id.error();
+        }
+        return EditLocator::ofEntity(static_cast<u32>(*id));
+    }
+    Result<std::string> path = stringMember(object, "walk", what);
+    if (!path) {
+        return path.error();
+    }
+    return EditLocator::walk(std::move(*path));
+}
+
 Result<EditRequest> requestOf(const json::Value& object, size_t number)
 {
     const std::string what = str::format("edit {} of the recipe", number);
     if (!object.isObject()) {
         return Error(what + " is not an object");
     }
-    const int locators = (object.has("record") ? 1 : 0) + (object.has("entity") ? 1 : 0) + (object.has("walk") ? 1 : 0);
-    if (locators != 1) {
-        return Error(what + " names no place, or more than one: give one of \"record\", \"entity\" and \"walk\"");
-    }
     EditRequest request;
-    if (object.has("record")) {
-        Result<std::string> chunk = stringMember(object, "record", what);
-        if (!chunk) {
-            return chunk.error();
+    if (object.has("copy") || object.has("remove")) {
+        const bool copy = object.has("copy");
+        if (copy && object.has("remove")) {
+            return Error(what + " is a copy and a removal at once");
         }
-        request.locator = EditLocator::record(std::move(*chunk));
-    } else if (object.has("entity")) {
-        Result<u64> id = numberMember(object, "entity", what, 0xFFFFFFFFu);
-        if (!id) {
-            return id.error();
+        request.kind = copy ? EditRequest::Kind::Copy : EditRequest::Kind::Remove;
+        Result<EditLocator> locator = locatorOf(object.get(copy ? "copy" : "remove"), what, false);
+        if (!locator) {
+            return locator.error();
         }
-        request.locator = EditLocator::ofEntity(static_cast<u32>(*id));
-    } else {
-        Result<std::string> path = stringMember(object, "walk", what);
-        if (!path) {
-            return path.error();
+        request.locator = std::move(*locator);
+        const json::Value& to = object.get("to");
+        if (copy && !to.isNull()) {
+            if (!to.isObject()) {
+                return Error(what + ": \"to\" is not an object");
+            }
+            if (to.has("id")) {
+                Result<u64> id = numberMember(to, "id", what, 0xFFFFFFFFu);
+                if (!id) {
+                    return id.error();
+                }
+                request.newId = static_cast<u32>(*id);
+            }
+            for (const auto& [key, member] :
+                 {std::pair{"chunk", &request.newChunk}, std::pair{"position", &request.position}}) {
+                if (to.has(key)) {
+                    Result<std::string> text = stringMember(to, key, what);
+                    if (!text) {
+                        return text.error();
+                    }
+                    *member = std::move(*text);
+                }
+            }
+            if (to.has("keepName")) {
+                if (!to.get("keepName").isBool()) {
+                    return Error(what + ": \"keepName\" is true or false");
+                }
+                request.keepName = to.get("keepName").asBool();
+            }
         }
-        request.locator = EditLocator::walk(std::move(*path));
+        return request;
     }
+    Result<EditLocator> locator = locatorOf(object, what, true);
+    if (!locator) {
+        return locator.error();
+    }
+    request.locator = std::move(*locator);
     if (request.locator.kind != EditLocator::Kind::Walk) {
         Result<std::string> field = stringMember(object, "field", what);
         if (!field) {
@@ -369,7 +695,52 @@ Result<EditRequest> parseEditRequest(std::string_view text)
         return out;
     };
     EditRequest request;
-    Result<EditLocator> locator = EditLocator::parse(token());
+    const std::string_view first = token();
+    if (first == "copy" || first == "remove") {
+        // "copy entity=<id> [position=<x,y,z>] [id=<new id>] [keep-name]",
+        // "copy record=<chunk> [chunk=<new chunk>] [id=<global id>]",
+        // "remove entity=<id>", "remove record=<chunk>": words without spaces
+        request.kind = first == "copy" ? EditRequest::Kind::Copy : EditRequest::Kind::Remove;
+        bool located = false;
+        for (std::string_view word = token(); !word.empty(); word = token()) {
+            if (str::startsWith(word, kEntityPrefix) || str::startsWith(word, kRecordPrefix)) {
+                Result<EditLocator> locator = EditLocator::parse(word);
+                if (!locator) {
+                    return locator.error();
+                }
+                if (located) {
+                    return Error(str::format("{} names a second place: {}", first, word));
+                }
+                request.locator = std::move(*locator);
+                located = true;
+            } else if (request.kind == EditRequest::Kind::Copy && str::startsWith(word, "position=")) {
+                request.position = std::string(word.substr(9));
+            } else if (request.kind == EditRequest::Kind::Copy && str::startsWith(word, "chunk=")) {
+                request.newChunk = std::string(word.substr(6));
+            } else if (request.kind == EditRequest::Kind::Copy && str::startsWith(word, "id=")) {
+                const std::string_view digits = word.substr(3);
+                u32 id = 0;
+                const char* end = digits.data() + digits.size();
+                const std::from_chars_result parsed = std::from_chars(digits.data(), end, id);
+                if (digits.empty() || parsed.ec != std::errc() || parsed.ptr != end || id == 0) {
+                    return Error(str::format("{} is no id: id= takes a number above zero", word));
+                }
+                request.newId = id;
+            } else if (request.kind == EditRequest::Kind::Copy && word == "keep-name") {
+                request.keepName = true;
+            } else {
+                return Error(str::format("{} is no part of a {}: entity=<id> or record=<chunk>{}", word, first,
+                                         request.kind == EditRequest::Kind::Copy
+                                             ? ", position=<x,y,z>, chunk=<chunk>, id=<id>, keep-name"
+                                             : ""));
+            }
+        }
+        if (!located) {
+            return Error(str::format("{} names no entity or record: entity=<id> or record=<chunk>", first));
+        }
+        return request;
+    }
+    Result<EditLocator> locator = EditLocator::parse(first);
     if (!locator) {
         return locator.error();
     }
@@ -430,7 +801,7 @@ Result<EditSession> EditSession::open(std::shared_ptr<const Bytes> original, std
 
 Result<SessionEdit> EditSession::apply(const EditRequest& request)
 {
-    Result<SessionEdit> edit = setRequest(m_file, m_relative, request);
+    Result<SessionEdit> edit = applyRequest(m_file, m_relative, request);
     if (!edit) {
         return edit.error();
     }
@@ -460,7 +831,7 @@ Result<SessionEdit> EditSession::undo()
     // the original, then every request but the last once more, each resolved
     // on the bytes the one before it left, as it was the first time
     for (size_t i = 0; i + 1 < m_edits.size(); ++i) {
-        Result<SessionEdit> again = setRequest(*file, m_relative, m_edits[i].request);
+        Result<SessionEdit> again = applyRequest(*file, m_relative, m_edits[i].request);
         if (!again) {
             return Error(
                 str::format("edit {} ({}) does not apply again: {}", i + 1, m_edits[i].label(), again.error().message));
@@ -482,7 +853,7 @@ Result<SessionEdit> EditSession::redo()
     if (m_undone.empty()) {
         return Error("the session holds no undone edit to redo");
     }
-    Result<SessionEdit> edit = setRequest(m_file, m_relative, m_undone.back().request);
+    Result<SessionEdit> edit = applyRequest(m_file, m_relative, m_undone.back().request);
     if (!edit) {
         return edit.error();
     }
@@ -519,7 +890,8 @@ Result<json::Value> recipeOf(const EditSession& session)
     for (const SessionEdit& edit : session.edits()) {
         // typed text comes from the command line or a field of the window,
         // both UTF-8; anything else would not survive the JSON text
-        if (!edit.request.value.fromFile && !str::isUtf8(edit.request.value.text)) {
+        if ((!edit.request.value.fromFile && !str::isUtf8(edit.request.value.text)) ||
+            !str::isUtf8(edit.request.position) || !str::isUtf8(edit.request.newChunk)) {
             return Error(str::format("the value of {} is not UTF-8 text", edit.label()));
         }
         edits.push(editJson(edit));
