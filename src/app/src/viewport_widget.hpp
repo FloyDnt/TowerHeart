@@ -3,6 +3,7 @@
 #include <th/render/camera.hpp>
 #include <th/render/map_drag.hpp>
 #include <th/render/map_filter.hpp>
+#include <th/render/map_gizmo.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/renderer.hpp>
@@ -179,6 +180,32 @@ public:
     /// last move asked for while the session has not applied it yet, else the
     /// position of the file. None when nothing placed is selected.
     [[nodiscard]] std::optional<glm::vec3> shownEntityPosition() const;
+
+    /// The handles of the gizmo on the selected entity of a map (View >
+    /// Gizmo): arrows that move it along one world axis, rings that turn it
+    /// about one, the centre square that drags it over the ground.
+    void setGizmoVisible(bool on);
+    [[nodiscard]] bool gizmoVisible() const { return m_gizmoWanted; }
+    /// Turns the selected entity by `degrees` about world axis `axis` (0 to 2
+    /// for x, y, z) through the code a drag of its ring runs: the ring taken
+    /// where the gizmo offers it, the pointer carried round the centre in
+    /// steps of at most thirty degrees, let go. A multiple of 90 degrees goes
+    /// with Shift held and one of 15 with Ctrl, so the snap lands on the
+    /// angle asked for. False when no request was sent: nothing turnable is
+    /// selected, the ring cannot be taken from this view, or the snap left
+    /// the entity as it was.
+    bool turnSelectedEntityBy(int axis, float degrees);
+    /// Moves the selected entity by `units` along world axis `axis` through
+    /// the code a drag of its arrow runs; whole units go with Ctrl held.
+    bool moveSelectedEntityAlong(int axis, float units);
+    /// A point of the viewport, in logical pixels, where the pointer takes
+    /// that handle of the gizmo of the selected entity; none when the gizmo is
+    /// hidden or the handle cannot be taken from this view.
+    [[nodiscard]] std::optional<QPointF> gizmoHandlePoint(render::GizmoHandle handle) const;
+    /// What a mouse move to `local` does to the gizmo: the handle under it is
+    /// drawn bright.
+    void hoverGizmo(const QPointF& local);
+    [[nodiscard]] render::GizmoHandle hoveredGizmoHandle() const { return m_gizmoHover; }
     /// The point of the ground under the pointer where the context menu was
     /// asked for, by the rule a drag of the selected entity runs over (the
     /// terrain, or the plane at its height); none when the pointer met none.
@@ -214,6 +241,9 @@ signals:
     /// A right click without a drag landed on an entity of the open map, which
     /// is now selected; the window opens its context menu at `global`.
     void entityMenuAsked(const QPoint& global);
+    /// A handle of the gizmo is being dragged: what it does to the entity so
+    /// far ("Turn 45.0 deg about y, snap 15"), for the status bar.
+    void gizmoDragged(const QString& text);
 
 protected:
     void initializeGL() override;
@@ -309,9 +339,37 @@ private:
     /// Ends the drag: one move request when the entity left its place and
     /// `commit` says so, else the entity shown where it was taken.
     void endEntityDrag(bool commit);
-    /// Shows the selected entity at `position` (no request): its instance, its
-    /// markers, its zone and links move; the selection frame follows.
+    /// Shows the selected entity at `position` (no request), turned as
+    /// shownRotationOf() says: its instance, its markers, its zone and links
+    /// move; the selection frame follows.
     void previewEntity(u32 entityId, const glm::vec3& position);
+    /// Where `entity` is shown and how it is turned: what a drag, a nudge or
+    /// a turn under way shows, else the last move or turn sent while the
+    /// session has not applied it yet, else the file.
+    [[nodiscard]] glm::vec3 shownPositionOf(const map::Entity& entity) const;
+    [[nodiscard]] Quat shownRotationOf(const map::Entity& entity) const;
+    /// The gizmo of the selected entity for the frame the camera sees now;
+    /// none while it is switched off, nothing placed is selected, or the
+    /// camera flies.
+    [[nodiscard]] std::optional<render::Gizmo> currentGizmo() const;
+    /// The lines of the gizmo, built again for every frame, since its handles
+    /// keep their size on screen whatever the camera does.
+    void refreshGizmo();
+    /// Takes the handle of the gizmo under `local`: an arrow or a ring starts
+    /// a move or a turn, the centre square the drag over the ground. False
+    /// when no handle is there or it cannot be taken (the press goes on to
+    /// the entity and the camera).
+    bool beginGizmoDrag(const QPointF& local, Qt::KeyboardModifiers modifiers);
+    /// The pointer of the move or turn at `local`. Ctrl snaps a move to whole
+    /// units and a turn to 15 degrees, Shift a turn to 90; a structure piece
+    /// turns by 90 without either.
+    void moveGizmoDrag(const QPointF& local, Qt::KeyboardModifiers modifiers);
+    /// Ends the move or turn: one request when the entity changed and
+    /// `commit` says so (true), else the entity shown as it was (false).
+    bool endGizmoDrag(bool commit);
+    /// Sends the turn a ring ended in, and remembers it as the rotation the
+    /// entity is shown with until the session has it.
+    void commitEntityTurn(u32 entityId, const Quat& rotation);
     /// The arrow and page keys of a nudge; true when the event was one.
     bool nudgeKey(const QKeyEvent& event, bool down);
     /// Sends the move a drag or a nudge ended in, and remembers it as the
@@ -419,6 +477,38 @@ private:
     u32 m_sentEntity = 0;
     glm::vec3 m_sentPosition{0.0f};
     std::optional<glm::vec3> m_menuPlace;
+
+    /// View > Gizmo.
+    bool m_gizmoWanted = true;
+    /// The handle under the pointer, drawn bright, and the entity whose
+    /// gizmo it is.
+    render::GizmoHandle m_gizmoHover = render::GizmoHandle::None;
+    u32 m_gizmoHoverEntity = 0;
+    /// Place of the gizmo in Scene::lines, -1 while there is none; every
+    /// paint rewrites that one entry.
+    int m_gizmoLine = -1;
+    /// The move along an arrow or the turn by a ring under way: which entity
+    /// and handle, how it was taken, where it stood and how it was turned
+    /// then, and what is shown now.
+    struct GizmoDragState
+    {
+        u32 entity = 0;
+        render::GizmoHandle handle = render::GizmoHandle::None;
+        render::AxisMove move;
+        render::RingTurn turn;
+        glm::vec3 position{0.0f};
+        Quat rotation;
+        glm::vec3 shown{0.0f};
+        Quat shownRotation;
+        /// The angle the pointer went round so far, before the snap.
+        float angle = 0.0f;
+        /// A structure piece: its turns snap to 90 degrees.
+        bool structure = false;
+    };
+    std::optional<GizmoDragState> m_gizmoDrag;
+    /// The last turn sent, shown until the session has applied it.
+    u32 m_sentTurnEntity = 0;
+    Quat m_sentRotation;
 };
 
 } // namespace th::app

@@ -180,10 +180,12 @@ public:
 
     /// Edits of the open map by entity, each one request of its session and
     /// one step of the Edit menu: field 20 set to `position` ("position of
-    /// <name>"), a copy standing at `position` (the copy is selected once it
-    /// is in), the entity taken out. The scene follows in place
-    /// (updateMapScene) where it can.
+    /// <name>"), field 21 set to `rotation` as the file stores it, x, y, z, w
+    /// ("rotation of <name>"), a copy standing at `position` (the copy is
+    /// selected once it is in), the entity taken out. The scene follows in
+    /// place (updateMapScene) where it can.
     void moveMapEntity(u32 entityId, const Vec3& position);
+    void rotateMapEntity(u32 entityId, const Quat& rotation);
     void copyMapEntity(u32 entityId, const Vec3& position);
     void removeMapEntity(u32 entityId);
     /// What in the open map refers to that entity, by id or by name: what a

@@ -34,6 +34,7 @@ th_add_library(th_render
         include/th/render/map_drag.hpp
         include/th/render/map_edit.hpp
         include/th/render/map_filter.hpp
+        include/th/render/map_gizmo.hpp
         include/th/render/map_links.hpp
         include/th/render/map_markers.hpp
         include/th/render/map_objects.hpp
@@ -53,6 +54,7 @@ th_add_library(th_render
         src/map_drag.cpp
         src/map_edit.cpp
         src/map_filter.cpp
+        src/map_gizmo.cpp
         src/map_links.cpp
         src/map_markers.cpp
         src/map_objects.cpp

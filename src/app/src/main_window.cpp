@@ -39,6 +39,7 @@
 #include <th/map/map.hpp>
 #include <th/map/references.hpp>
 #include <th/render/map_drag.hpp>
+#include <th/render/map_gizmo.hpp>
 
 #include <QAction>
 #include <QActionGroup>
@@ -1045,6 +1046,15 @@ void MainWindow::buildMenus()
     frameSelected->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     m_viewport->addAction(frameSelected);
     connect(frameSelected, &QAction::triggered, this, [this]() { m_viewport->frameSelectedEntity(); });
+    QAction* gizmo = view->addAction(QStringLiteral("&Gizmo"));
+    gizmo->setCheckable(true);
+    gizmo->setChecked(m_viewport->gizmoVisible());
+    gizmo->setToolTip(QStringLiteral("Handles on the selected entity of a map: the arrows move it along one world axis "
+                                     "(Ctrl: whole units), the rings turn it about one (Ctrl: 15 degrees, Shift: 90; a "
+                                     "structure piece turns by 90), the centre square drags it over the ground"));
+    connect(gizmo, &QAction::toggled, this, [this](bool on) { m_viewport->setGizmoVisible(on); });
+    connect(m_viewport, &ViewportWidget::gizmoDragged, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 2000); });
 
     QMenu* cameraMenu = view->addMenu(QStringLiteral("&Camera"));
     const auto addCameraPreset = [this, cameraMenu](const QString& label, Shortcut shortcut,
@@ -1854,16 +1864,16 @@ void MainWindow::syncTitle()
 }
 
 void MainWindow::applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo,
-                                   const QString& saveFolder, const QStringList& drags, const QStringList& nudges)
+                                   const QString& saveFolder, const QList<EntitySwitch>& moves, const QString& hover)
 {
-    if (edits.isEmpty() && undo <= 0 && saveFolder.isEmpty() && drags.isEmpty() && nudges.isEmpty()) {
+    if (edits.isEmpty() && undo <= 0 && saveFolder.isEmpty() && moves.isEmpty() && hover.isEmpty()) {
         return;
     }
     PendingEdits pending;
     pending.target = target;
     pending.edits = edits;
-    pending.drags = drags;
-    pending.nudges = nudges;
+    pending.moves = moves;
+    pending.hover = hover;
     pending.undo = undo;
     pending.saveFolder = saveFolder;
     m_pendingEdits = std::move(pending);
@@ -1908,34 +1918,67 @@ void MainWindow::runPendingEdits()
         m_context.applyEdit(pending.target.file, std::move(*request));
         return;
     }
-    if (!pending.drags.isEmpty() || !pending.nudges.isEmpty()) {
-        const bool drag = !pending.drags.isEmpty();
-        const QString text = drag ? pending.drags.takeFirst() : pending.nudges.takeFirst();
-        const QString name = drag ? QStringLiteral("--drag") : QStringLiteral("--nudge");
-        // "<id> dx,dz" or "<id> dx,dy,dz"
-        const QStringList words = text.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        const QStringList numbers =
-            words.size() == 2 ? words[1].split(QLatin1Char(','), Qt::SkipEmptyParts) : QStringList();
-        bool valid = words.size() == 2 && numbers.size() == (drag ? 2 : 3);
+    if (!pending.moves.isEmpty()) {
+        const EntitySwitch move = pending.moves.takeFirst();
+        const std::string name = move.name.toStdString();
+        const std::string text = move.value.toStdString();
+        const bool drag = move.name == QStringLiteral("--drag");
+        const bool nudge = move.name == QStringLiteral("--nudge");
+        const bool rotate = move.name == QStringLiteral("--rotate");
+        // "<id> dx,dz", "<id> dx,dy,dz", or "<id> x|y|z <degrees or units>"
+        const QStringList words = move.value.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        bool valid = !words.isEmpty();
         const uint id = valid ? words[0].toUInt(&valid) : 0;
         std::array<float, 3> values{};
-        for (int i = 0; valid && i < numbers.size(); ++i) {
-            values[static_cast<size_t>(i)] = numbers[i].toFloat(&valid);
+        int axis = -1;
+        if (drag || nudge) {
+            const QStringList numbers =
+                words.size() == 2 ? words[1].split(QLatin1Char(','), Qt::SkipEmptyParts) : QStringList();
+            valid = valid && words.size() == 2 && numbers.size() == (drag ? 2 : 3);
+            for (int i = 0; valid && i < numbers.size(); ++i) {
+                values[static_cast<size_t>(i)] = numbers[i].toFloat(&valid);
+            }
+        } else {
+            valid = valid && words.size() == 3 && words[1].size() == 1;
+            axis = valid ? static_cast<int>(QStringLiteral("xyz").indexOf(words[1].toLower())) : -1;
+            valid = valid && axis >= 0;
+            values[0] = valid ? words[2].toFloat(&valid) : 0.0f;
         }
         if (!valid) {
-            log::error("app", "{} \"{}\": expected {}", name.toStdString(), text.toStdString(),
-                       drag ? "\"<id> dx,dz\"" : "\"<id> dx,dy,dz\"");
+            const char* expected = drag     ? "\"<id> dx,dz\""
+                                   : nudge  ? "\"<id> dx,dy,dz\""
+                                   : rotate ? "\"<id> x|y|z degrees\""
+                                            : "\"<id> x|y|z units\"";
+            log::error("app", "{} \"{}\": expected {}", name, text, expected);
             m_pendingEdits.reset();
             return;
         }
         m_context.selectMapEntityById(id);
         // the pointer has to see the entity: the camera frames it first
         m_viewport->frameSelectedEntity();
-        const bool sent = drag ? m_viewport->dragSelectedEntityBy(values[0], values[1])
-                               : m_viewport->nudgeSelectedEntity(glm::vec3(values[0], values[1], values[2]));
+        bool sent = false;
+        if (drag) {
+            sent = m_viewport->dragSelectedEntityBy(values[0], values[1]);
+        } else if (nudge) {
+            sent = m_viewport->nudgeSelectedEntity(glm::vec3(values[0], values[1], values[2]));
+        } else if (rotate) {
+            sent = m_viewport->turnSelectedEntityBy(axis, values[0]);
+        } else {
+            sent = m_viewport->moveSelectedEntityAlong(axis, values[0]);
+        }
         if (!sent) {
-            log::error("app", "{} \"{}\": no placed entity {} to move, or no ground under the pointer",
-                       name.toStdString(), text.toStdString(), id);
+            if (drag || nudge) {
+                log::error("app", "{} \"{}\": no placed entity {} to move, or no ground under the pointer", name, text,
+                           id);
+            } else if (rotate) {
+                log::error("app",
+                           "{} \"{}\": no entity {} with a rotation to turn, its ring edge on from this view, or a "
+                           "snap that leaves the turn at nothing",
+                           name, text, id);
+            } else {
+                log::error("app", "{} \"{}\": no placed entity {} to move, or its arrow along the line of sight", name,
+                           text, id);
+            }
             m_pendingEdits.reset();
             return;
         }
@@ -1953,11 +1996,54 @@ void MainWindow::runPendingEdits()
         m_undo->trigger();
         return;
     }
+    if (!pending.hover.isEmpty()) {
+        hoverGizmoSwitch(std::exchange(pending.hover, QString()));
+    }
     const QString folder = pending.saveFolder;
     m_pendingEdits.reset();
     if (!folder.isEmpty()) {
         m_context.saveEditsAsMod(file::fromUtf8(folder.toStdString()));
     }
+}
+
+void MainWindow::hoverGizmoSwitch(const QString& value)
+{
+    // "<id> <handle>"
+    const QStringList words = value.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    bool valid = words.size() == 2;
+    const uint id = valid ? words[0].toUInt(&valid) : 0;
+    const std::optional<render::GizmoHandle> handle =
+        valid ? render::gizmoHandleOf(words[1].toStdString()) : std::nullopt;
+    if (!valid || !handle || *handle == render::GizmoHandle::None) {
+        log::error("app", "--hover \"{}\": expected \"<id> move-x|move-y|move-z|rotate-x|rotate-y|rotate-z|centre\"",
+                   value.toStdString());
+        return;
+    }
+    m_context.selectMapEntityById(id);
+    m_viewport->frameSelectedEntity();
+    // where the pointer takes each handle, in the logical pixels of the
+    // viewport and of the client area of the window, for a click from outside
+    for (const render::GizmoHandle each :
+         {render::GizmoHandle::MoveX, render::GizmoHandle::MoveY, render::GizmoHandle::MoveZ,
+          render::GizmoHandle::RotateX, render::GizmoHandle::RotateY, render::GizmoHandle::RotateZ,
+          render::GizmoHandle::Centre}) {
+        const std::string label(render::gizmoHandleName(each));
+        if (const std::optional<QPointF> point = m_viewport->gizmoHandlePoint(each)) {
+            const QPoint client = m_viewport->mapTo(this, point->toPoint());
+            log::info("app", "gizmo of entity {}: {} at {}, {} of the viewport, {}, {} of the window (scale {})", id,
+                      label, qRound(point->x()), qRound(point->y()), client.x(), client.y(), devicePixelRatioF());
+        } else {
+            log::info("app", "gizmo of entity {}: {} cannot be taken from this view", id, label);
+        }
+    }
+    const std::optional<QPointF> point = m_viewport->gizmoHandlePoint(*handle);
+    if (!point) {
+        log::error("app",
+                   "--hover \"{}\": the handle cannot be taken from this view, or no placed entity {} is selected",
+                   value.toStdString(), id);
+        return;
+    }
+    m_viewport->hoverGizmo(*point);
 }
 
 } // namespace th::app

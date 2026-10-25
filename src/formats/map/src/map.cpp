@@ -280,6 +280,7 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
         if (const Entry* e = f.find(21); e && e->size() >= 16) {
             ByteReader r = container::readerFor(d, *e);
             en.rotation = r.quat();
+            en.rotationPresent = true;
         }
         if (const Entry* e = f.find(22); e && e->size() >= 4) {
             en.navX = container::readI32(d, *e);

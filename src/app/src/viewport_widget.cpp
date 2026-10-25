@@ -21,6 +21,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace th::app {
@@ -98,6 +99,12 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
     connect(&m_context, &AppContext::animationSelected, this, [this](int) { applyPose(); });
     connect(&m_context, &AppContext::playbackChanged, this, &ViewportWidget::syncFrameTimer);
     connect(&m_context, &AppContext::mapEntitySelected, this, [this](unsigned) {
+        // a handle under the pointer belonged to the gizmo of the entity
+        // before; the same entity selected again keeps it
+        const map::Entity* entity = m_context.mapEntity();
+        if (entity == nullptr || entity->id != m_gizmoHoverEntity) {
+            m_gizmoHover = render::GizmoHandle::None;
+        }
         refreshSelection();
         update();
     });
@@ -407,6 +414,7 @@ void ViewportWidget::rebuildOverlays()
     m_callsLine = -1;
     m_zonesLine = -1;
     m_cutsceneLine = -1;
+    m_gizmoLine = -1;
     // the landscape is the floor of a map, and a reference grid the size of a
     // model would sit inside it saying nothing
     m_scene.showGrid = !m_map && m_gridWanted;
@@ -659,6 +667,8 @@ void ViewportWidget::refreshMapScene()
         previewEntity(m_entityDrag->entity, m_entityDrag->shown);
     } else if (m_nudge) {
         previewEntity(m_nudge->entity, m_nudge->shown);
+    } else if (m_gizmoDrag) {
+        previewEntity(m_gizmoDrag->entity, m_gizmoDrag->shown);
     }
     update();
 }
@@ -669,17 +679,37 @@ std::optional<glm::vec3> ViewportWidget::shownEntityPosition() const
     if (entity == nullptr || !entity->hasTransform) {
         return std::nullopt;
     }
-    if (m_entityDrag && m_entityDrag->entity == entity->id) {
+    return shownPositionOf(*entity);
+}
+
+glm::vec3 ViewportWidget::shownPositionOf(const map::Entity& entity) const
+{
+    if (m_entityDrag && m_entityDrag->entity == entity.id) {
         return m_entityDrag->shown;
     }
-    if (m_nudge && m_nudge->entity == entity->id) {
+    if (m_nudge && m_nudge->entity == entity.id) {
         return m_nudge->shown;
     }
+    if (m_gizmoDrag && m_gizmoDrag->entity == entity.id) {
+        return m_gizmoDrag->shown;
+    }
     // a move sent and not applied yet: the file still has the place before it
-    if (m_sentEntity == entity->id && m_context.editBusy()) {
+    if (m_sentEntity == entity.id && m_context.editBusy()) {
         return m_sentPosition;
     }
-    return glm::vec3(entity->position.x, entity->position.y, entity->position.z);
+    return glm::vec3(entity.position.x, entity.position.y, entity.position.z);
+}
+
+Quat ViewportWidget::shownRotationOf(const map::Entity& entity) const
+{
+    if (m_gizmoDrag && m_gizmoDrag->entity == entity.id) {
+        return m_gizmoDrag->shownRotation;
+    }
+    // a turn sent and not applied yet: the file still has the rotation before it
+    if (m_sentTurnEntity == entity.id && m_context.editBusy()) {
+        return m_sentRotation;
+    }
+    return entity.rotation;
 }
 
 unsigned ViewportWidget::pickAt(const QPointF& local)
@@ -773,6 +803,7 @@ void ViewportWidget::previewEntity(u32 entityId, const glm::vec3& position)
     }
     map::Entity shown = *entity;
     shown.position = Vec3{position.x, position.y, position.z};
+    shown.rotation = shownRotationOf(*entity);
     const render::PlacedCopies placed = render::placeMapEntity(*m_map, shown);
     // the instance goes up with the next cull; a marker needs its batch
     // filled again, which brings the lines along
@@ -796,6 +827,260 @@ void ViewportWidget::commitEntityMove(u32 entityId, const glm::vec3& position)
     m_sentPosition = position;
     previewEntity(entityId, position);
     m_context.moveMapEntity(entityId, Vec3{position.x, position.y, position.z});
+}
+
+void ViewportWidget::commitEntityTurn(u32 entityId, const Quat& rotation)
+{
+    m_sentTurnEntity = entityId;
+    m_sentRotation = rotation;
+    if (const map::Entity* entity = m_context.mapEntityById(entityId)) {
+        previewEntity(entityId, shownPositionOf(*entity));
+    }
+    m_context.rotateMapEntity(entityId, rotation);
+}
+
+void ViewportWidget::setGizmoVisible(bool on)
+{
+    m_gizmoWanted = on;
+    if (!on) {
+        m_gizmoHover = render::GizmoHandle::None;
+    }
+    update();
+}
+
+std::optional<render::Gizmo> ViewportWidget::currentGizmo() const
+{
+    // a flight hides it: the handles would sweep across the picture
+    if (!m_map || !m_gizmoWanted || flying() || m_context.mapPick() == nullptr) {
+        return std::nullopt;
+    }
+    const map::Entity* entity = m_context.mapEntity();
+    const std::optional<glm::vec3> position = shownEntityPosition();
+    if (entity == nullptr || !position) {
+        return std::nullopt;
+    }
+    // the world axes: the request is a turn about a world axis, and a move
+    // along one
+    std::optional<render::Gizmo> gizmo =
+        render::makeGizmo(*position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), viewProjection(), viewSize());
+    if (gizmo) {
+        gizmo->rings = entity->rotationPresent;
+    }
+    return gizmo;
+}
+
+void ViewportWidget::refreshGizmo()
+{
+    if (!m_map) {
+        return;
+    }
+    if (m_gizmoLine < 0) {
+        m_gizmoLine = static_cast<int>(m_scene.lines.size());
+        m_scene.lines.emplace_back();
+    }
+    // the handle being dragged stays bright, whatever the pointer passes over
+    render::GizmoHandle bright = m_gizmoHover;
+    if (m_gizmoDrag) {
+        bright = m_gizmoDrag->handle;
+    } else if (m_entityDrag) {
+        bright = render::GizmoHandle::Centre;
+    }
+    const std::optional<render::Gizmo> gizmo = currentGizmo();
+    m_scene.lines[static_cast<size_t>(m_gizmoLine)] = gizmo ? render::gizmoLines(*gizmo, bright) : render::LineBatch{};
+}
+
+void ViewportWidget::hoverGizmo(const QPointF& local)
+{
+    render::GizmoHandle handle = render::GizmoHandle::None;
+    if (const std::optional<render::Gizmo> gizmo = currentGizmo()) {
+        handle = render::pickGizmo(*gizmo, viewProjection(),
+                                   glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
+    }
+    if (handle == m_gizmoHover) {
+        return;
+    }
+    m_gizmoHover = handle;
+    const map::Entity* entity = m_context.mapEntity();
+    m_gizmoHoverEntity = entity != nullptr ? entity->id : 0;
+    if (handle == render::GizmoHandle::None) {
+        unsetCursor();
+    } else {
+        setCursor(Qt::PointingHandCursor);
+    }
+    update();
+}
+
+std::optional<QPointF> ViewportWidget::gizmoHandlePoint(render::GizmoHandle handle) const
+{
+    const std::optional<render::Gizmo> gizmo = currentGizmo();
+    if (!gizmo) {
+        return std::nullopt;
+    }
+    const std::optional<glm::vec2> pixel = render::gizmoHandlePixel(*gizmo, handle, viewProjection(), viewSize());
+    if (!pixel) {
+        return std::nullopt;
+    }
+    return QPointF(pixel->x, pixel->y);
+}
+
+bool ViewportWidget::beginGizmoDrag(const QPointF& local, Qt::KeyboardModifiers modifiers)
+{
+    const std::optional<render::Gizmo> gizmo = currentGizmo();
+    const map::Entity* entity = m_context.mapEntity();
+    if (!gizmo || entity == nullptr) {
+        return false;
+    }
+    const glm::vec2 pixel(static_cast<float>(local.x()), static_cast<float>(local.y()));
+    const render::GizmoHandle handle = render::pickGizmo(*gizmo, viewProjection(), pixel, viewSize());
+    if (handle == render::GizmoHandle::None) {
+        return false;
+    }
+    if (handle == render::GizmoHandle::Centre) {
+        // the drag of the entity itself, over the ground or upright with Shift
+        return beginEntityDrag(local, modifiers.testFlag(Qt::ShiftModifier));
+    }
+    const render::Ray ray = render::pixelRay(viewProjection(), pixel, viewSize());
+    const glm::vec3 axis = gizmo->axis(render::gizmoAxisIndex(handle));
+    GizmoDragState state;
+    state.entity = entity->id;
+    state.handle = handle;
+    state.position = gizmo->position;
+    state.shown = gizmo->position;
+    state.rotation = shownRotationOf(*entity);
+    state.shownRotation = state.rotation;
+    state.structure = entity->family() == map::EntityFamily::Structure;
+    if (render::isMoveHandle(handle)) {
+        const std::optional<render::AxisMove> move = render::beginAxisMove(gizmo->position, axis, ray);
+        if (!move) {
+            return false;
+        }
+        state.move = *move;
+    } else {
+        const std::optional<render::RingTurn> turn = render::beginRingTurn(gizmo->position, axis, ray);
+        if (!turn) {
+            return false;
+        }
+        state.turn = *turn;
+    }
+    m_gizmoDrag = state;
+    update();
+    return true;
+}
+
+void ViewportWidget::moveGizmoDrag(const QPointF& local, Qt::KeyboardModifiers modifiers)
+{
+    if (!m_gizmoDrag) {
+        return;
+    }
+    GizmoDragState& state = *m_gizmoDrag;
+    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+    const render::Ray ray = render::pixelRay(
+        viewProjection(), glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
+    static const char* const kAxisNames[3] = {"x", "y", "z"};
+    const QLatin1String axis(kAxisNames[std::clamp(render::gizmoAxisIndex(state.handle), 0, 2)]);
+    if (render::isMoveHandle(state.handle)) {
+        const std::optional<glm::vec3> position = render::axisMovePosition(state.move, ray, ctrl);
+        if (!position) {
+            return; // the pointer left the plane: the entity stays where it was shown last
+        }
+        state.shown = *position;
+        previewEntity(state.entity, *position);
+        emit gizmoDragged(QStringLiteral("Move %1 along %2%3")
+                              .arg(glm::dot(*position - state.position, state.move.axis), 0, 'f', 3)
+                              .arg(axis)
+                              .arg(ctrl ? QStringLiteral(", whole units") : QString()));
+        return;
+    }
+    const std::optional<float> raw = render::ringTurnAngle(state.turn, ray);
+    if (!raw) {
+        return;
+    }
+    state.angle = render::unwrapAngle(state.angle, *raw);
+    const float step = render::rotationSnapDegrees(ctrl, shift, state.structure);
+    const float angle = render::snapAngle(state.angle, step);
+    state.shownRotation = render::turnedRotation(state.rotation, state.turn.axis, angle);
+    previewEntity(state.entity, state.shown);
+    emit gizmoDragged(QStringLiteral("Turn %1 deg about %2%3")
+                          .arg(glm::degrees(angle), 0, 'f', 1)
+                          .arg(axis)
+                          .arg(step > 0.0f ? QStringLiteral(", snap %1").arg(step) : QString()));
+}
+
+bool ViewportWidget::endGizmoDrag(bool commit)
+{
+    if (!m_gizmoDrag) {
+        return false;
+    }
+    const GizmoDragState state = *m_gizmoDrag;
+    m_gizmoDrag.reset();
+    if (commit && render::isMoveHandle(state.handle) && state.shown != state.position) {
+        commitEntityMove(state.entity, state.shown);
+        return true;
+    }
+    const auto same = [](const Quat& a, const Quat& b) { return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w; };
+    if (commit && render::isRotateHandle(state.handle) && !same(state.shownRotation, state.rotation)) {
+        commitEntityTurn(state.entity, state.shownRotation);
+        return true;
+    }
+    previewEntity(state.entity, state.position);
+    return false;
+}
+
+bool ViewportWidget::turnSelectedEntityBy(int axis, float degrees)
+{
+    const std::optional<QPointF> grab = gizmoHandlePoint(render::rotateHandle(axis));
+    if (!grab || m_gizmoDrag || m_entityDrag || m_nudge) {
+        return false;
+    }
+    // the snap a hand would hold for this angle, so the request carries it exactly
+    Qt::KeyboardModifiers modifiers = Qt::NoModifier;
+    if (std::fmod(degrees, 90.0f) == 0.0f) {
+        modifiers = Qt::ShiftModifier;
+    } else if (std::fmod(degrees, 15.0f) == 0.0f) {
+        modifiers = Qt::ControlModifier;
+    }
+    if (!beginGizmoDrag(*grab, modifiers) || !m_gizmoDrag) {
+        return false;
+    }
+    const render::RingTurn turn = m_gizmoDrag->turn;
+    const glm::mat4 viewProj = viewProjection();
+    const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(degrees) / 30.0f)));
+    for (int k = 1; k <= steps; ++k) {
+        const glm::quat round =
+            glm::angleAxis(glm::radians(degrees * static_cast<float>(k) / static_cast<float>(steps)), turn.axis);
+        const glm::vec3 pointer = turn.centre + round * (turn.grabPoint - turn.centre);
+        const std::optional<glm::vec2> at = render::projectToPixel(viewProj, pointer, viewSize());
+        if (!at) {
+            endGizmoDrag(false);
+            return false;
+        }
+        moveGizmoDrag(QPointF(at->x, at->y), modifiers);
+    }
+    return endGizmoDrag(true);
+}
+
+bool ViewportWidget::moveSelectedEntityAlong(int axis, float units)
+{
+    const std::optional<QPointF> grab = gizmoHandlePoint(render::moveHandle(axis));
+    if (!grab || m_gizmoDrag || m_entityDrag || m_nudge) {
+        return false;
+    }
+    const Qt::KeyboardModifiers modifiers =
+        std::round(units) == units ? Qt::KeyboardModifiers(Qt::ControlModifier) : Qt::KeyboardModifiers(Qt::NoModifier);
+    if (!beginGizmoDrag(*grab, modifiers) || !m_gizmoDrag) {
+        return false;
+    }
+    // the pointer goes where the point it took lands once moved
+    const render::AxisMove move = m_gizmoDrag->move;
+    const std::optional<glm::vec2> to =
+        render::projectToPixel(viewProjection(), move.grab + move.axis * units, viewSize());
+    if (!to) {
+        endGizmoDrag(false);
+        return false;
+    }
+    moveGizmoDrag(QPointF(to->x, to->y), modifiers);
+    return endGizmoDrag(true);
 }
 
 bool ViewportWidget::dragSelectedEntityBy(float dx, float dz, bool vertical)
@@ -1076,6 +1361,8 @@ void ViewportWidget::paintGL()
             m_cullDirty = false;
         }
     }
+    // the handles keep their size on screen, so they follow every frame
+    refreshGizmo();
     render::RenderTarget::bindDefault(defaultFramebufferObject());
     m_renderer.reloadChangedShaders(); // debug builds only; throttled internally
     const int msaa = m_renderer.settings().msaaSamples;
@@ -1234,9 +1521,12 @@ void ViewportWidget::mousePressEvent(QMouseEvent* event)
     m_dragged = false;
     m_dragCancelled = false;
     setFocus();
-    // the left button on the selected entity of a map takes it for a drag
-    // instead of turning the camera
-    if (event->button() == Qt::LeftButton && m_map && !m_nudge && !m_entityDrag) {
+    // the left button on a handle of the gizmo, or on the selected entity of
+    // a map, takes it for a move, a turn or a drag instead of turning the camera
+    if (event->button() == Qt::LeftButton && m_map && !m_nudge && !m_entityDrag && !m_gizmoDrag) {
+        if (beginGizmoDrag(event->position(), event->modifiers())) {
+            return;
+        }
         const map::Entity* selected = m_context.mapEntity();
         if (selected != nullptr && selected->hasTransform) {
             const render::MapPick* pick = render::mapPickOf(*m_map, pickAt(event->position()));
@@ -1251,6 +1541,7 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 {
     if (m_buttons == Qt::NoButton) {
         showBoneName(event->position(), event->globalPosition().toPoint());
+        hoverGizmo(event->position());
         return;
     }
     const QPoint delta = event->pos() - m_lastMouse;
@@ -1258,12 +1549,14 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
     if (delta.manhattanLength() > 2) {
         m_dragged = true;
     }
-    if (m_entityDrag || m_dragCancelled) {
+    if (m_entityDrag || m_gizmoDrag || m_dragCancelled) {
         if ((event->pos() - m_pressMouse).manhattanLength() > 2) {
             m_dragged = true;
         }
         if (m_entityDrag && m_dragged) {
             moveEntityDrag(event->position(), event->modifiers());
+        } else if (m_gizmoDrag && m_dragged) {
+            moveGizmoDrag(event->position(), event->modifiers());
         }
         return;
     }
@@ -1290,6 +1583,14 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 
 void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && m_gizmoDrag) {
+        // one request for the place or the turn the button let go at; a click
+        // on a handle without a move asks nothing and picks nothing
+        m_dragCancelled = false;
+        endGizmoDrag(m_dragged);
+        m_buttons = Qt::NoButton;
+        return;
+    }
     if (event->button() == Qt::LeftButton && (m_entityDrag || m_dragCancelled)) {
         const bool cancelled = std::exchange(m_dragCancelled, false);
         if (m_entityDrag && m_dragged) {
@@ -1357,10 +1658,13 @@ void ViewportWidget::wheelEvent(QWheelEvent* event)
 
 void ViewportWidget::keyPressEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_Escape && (m_entityDrag || m_nudge)) {
+    if (event->key() == Qt::Key_Escape && (m_entityDrag || m_gizmoDrag || m_nudge)) {
         // the entity goes back to where it was taken, and nothing is asked
         if (m_entityDrag) {
             endEntityDrag(false);
+            m_dragCancelled = true;
+        } else if (m_gizmoDrag) {
+            endGizmoDrag(false);
             m_dragCancelled = true;
         } else {
             const NudgeState state = *m_nudge;
@@ -1391,6 +1695,7 @@ void ViewportWidget::keyReleaseEvent(QKeyEvent* event)
         return;
     }
     syncFrameTimer();
+    update(); // the gizmo the flight hid comes back
 }
 
 void ViewportWidget::focusOutEvent(QFocusEvent* event)

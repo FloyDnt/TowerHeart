@@ -121,12 +121,16 @@ int main(int argc, char** argv)
     // "record=<chunk> 36 1.8" on a record of a pack, "walk=<path> <value>",
     // "copy entity=<id> position=<x,y,z>", "remove entity=<id>"),
     // --drag "<id> dx,dz" drags that entity of the map by dx, dz units over the
-    // ground and --nudge "<id> dx,dy,dz" moves it the way the arrow keys do,
-    // both through the code of the mouse and the keys (repeatable, after the
-    // --edit lines),
-    // --undo presses Edit > Undo once the edits have landed (repeatable), and
-    // --save-mod "<folder>" then writes the edited files into that folder the
-    // way File > Save as mod folder does
+    // ground, --nudge "<id> dx,dy,dz" moves it the way the arrow keys do,
+    // --rotate "<id> x|y|z degrees" turns it by a ring of the gizmo and
+    // --move-axis "<id> x|y|z units" moves it along an arrow, all through the
+    // code of the mouse and the keys (repeatable, in the order given, after
+    // the --edit lines),
+    // --undo presses Edit > Undo once the edits have landed (repeatable),
+    // --hover "<id> move-x|...|rotate-z|centre" then puts the pointer over a
+    // handle of the gizmo of that entity and logs where each handle is taken,
+    // and --save-mod "<folder>" then writes the edited files into that folder
+    // the way File > Save as mod folder does
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
@@ -148,8 +152,8 @@ int main(int argc, char** argv)
     QString exportSwitch;
     QString audit;
     QStringList edits;
-    QStringList drags;
-    QStringList nudges;
+    QList<th::app::EntitySwitch> moves;
+    QString hover;
     int undo = 0;
     QString saveMod;
     int part = -1;
@@ -201,10 +205,11 @@ int main(int argc, char** argv)
             audit = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--edit")) {
             edits << arguments.at(i + 1);
-        } else if (arguments.at(i) == QStringLiteral("--drag")) {
-            drags << arguments.at(i + 1);
-        } else if (arguments.at(i) == QStringLiteral("--nudge")) {
-            nudges << arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--drag") || arguments.at(i) == QStringLiteral("--nudge") ||
+                   arguments.at(i) == QStringLiteral("--rotate") || arguments.at(i) == QStringLiteral("--move-axis")) {
+            moves.append(th::app::EntitySwitch{arguments.at(i), arguments.at(i + 1)});
+        } else if (arguments.at(i) == QStringLiteral("--hover")) {
+            hover = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--save-mod")) {
             saveMod = arguments.at(i + 1);
         }
@@ -295,9 +300,9 @@ int main(int argc, char** argv)
             }
             const th::AssetRef ref = th::AssetRef::fromString(std::exchange(openKey, QString()).toStdString());
             // before the asset opens, so the switches see it arrive
-            mainWindow->applyEditSwitches(ref, std::exchange(edits, QStringList()), std::exchange(undo, 0),
-                                          std::exchange(saveMod, QString()), std::exchange(drags, QStringList()),
-                                          std::exchange(nudges, QStringList()));
+            mainWindow->applyEditSwitches(
+                ref, std::exchange(edits, QStringList()), std::exchange(undo, 0), std::exchange(saveMod, QString()),
+                std::exchange(moves, QList<th::app::EntitySwitch>()), std::exchange(hover, QString()));
             if (!exportSwitch.isEmpty()) {
                 const th::Result<th::app::ExportSwitch> parsed =
                     th::app::parseExportSwitch(std::exchange(exportSwitch, QString()).toStdString());
@@ -326,9 +331,9 @@ int main(int argc, char** argv)
         } else if (!exportSwitch.isEmpty()) {
             th::log::error("app", "--export needs --open to name what it exports");
         }
-        if (!edits.isEmpty() || undo > 0 || !saveMod.isEmpty() || !drags.isEmpty() || !nudges.isEmpty()) {
-            th::log::error("app",
-                           "--edit, --drag, --nudge, --undo and --save-mod need --open to name the file they edit");
+        if (!edits.isEmpty() || undo > 0 || !saveMod.isEmpty() || !moves.isEmpty() || !hover.isEmpty()) {
+            th::log::error("app", "--edit, --drag, --nudge, --rotate, --move-axis, --undo, --hover and --save-mod need "
+                                  "--open to name the file they edit");
         }
     };
 

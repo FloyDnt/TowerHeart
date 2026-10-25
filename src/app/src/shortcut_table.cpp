@@ -33,7 +33,11 @@ constexpr std::array<ShortcutEntry, kShortcutCount> kShortcuts = {{
      "Map"},
     {Shortcut::NudgeEntity, "Arrows", "Move the selected entity one unit (Shift: a tenth)", "Map"},
     {Shortcut::NudgeHeight, "PgUp, PgDown", "Raise or lower the selected entity one unit", "Map"},
-    {Shortcut::CancelEntityMove, "Esc", "Put an entity being dragged or nudged back", "Map"},
+    {Shortcut::MoveEntityAlong, "Arrow drag", "Move the selected entity along one world axis (Ctrl: whole units)",
+     "Map"},
+    {Shortcut::TurnEntity, "Ring drag",
+     "Turn the selected entity about one world axis (Ctrl: 15 degrees, Shift: 90; a structure piece: 90)", "Map"},
+    {Shortcut::CancelEntityMove, "Esc", "Put an entity being dragged, nudged or turned back", "Map"},
 }};
 
 } // namespace
