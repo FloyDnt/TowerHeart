@@ -64,6 +64,17 @@ on the command line.
    into a folder of your choice in the layout of the game, each with a `.recipe.json` of its edits
    that `thcli mod apply` replays on another installation; a folder inside the game is refused, and
    the files are carried into the game by hand.
+8. **Edit a map with the mouse.** Click an object of a map to select it, then drag it with the left
+   button: it follows the ground under the pointer (an object standing on a floor above the terrain
+   keeps its height), `Shift` changes the height alone and `Ctrl` moves it by whole units; `Esc`
+   puts it back. The arrow keys move it by one unit (`Shift`: a tenth) along the axis nearest the
+   view, `PgUp` and `PgDown` raise and lower it. `Ctrl+D` copies it one unit along x and selects the
+   copy, `Del` takes it out; a right click offers *Copy here*, *Delete...* and *Move to...*. Before
+   a removal the window lists the scripts, chunks and entities of the map that name the object and
+   still will; for a structure piece it adds that the spot may have no floor left in the game (the
+   ground there is the pieces themselves). Every drag, key press, copy and removal is one step of *Edit → Undo*
+   ("position of PQ_BLOCKER_01"), and the scene follows it without reading the map again.
+   *View → Frame selected entity* (`Shift+F`) brings the camera to the selection.
 
 Anything the tool has no viewer for opens in the Format Lab: *Open in Format Lab* in the context
 menu of the table shows the bytes of the record, its structure tree, the names of the fields that
@@ -152,7 +163,17 @@ TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.
 
 `--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
 and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
-lighting preset and `--map-select "<name|id>"` selects one object.
+lighting preset and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
+above.
+
+The edits can be made from the command line as well, once the asset of `--open` is open: `--edit
+"<locator> <field> <value>"` (the lines of `thcli mod recipe --set`), `--drag "<id> dx,dz"` (a drag of the
+entity over the ground, through the code of the mouse), `--nudge "<id> dx,dy,dz"` (a move of the arrow
+keys), `--undo` and `--save-mod "<folder>"`, each repeatable and run in that order:
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --map-select 33554756 --drag "33554756 2,0" --undo
+```
 
 ## Command line
 
@@ -451,10 +472,12 @@ could play.
   to the folder you name; the installation is never modified, patched or repacked.
 - It does not contain the game. No model, picture, sound, map or text of *Overlord* is shipped in the
   archive or the repository; the tool needs an installation you own and reads it in place.
-- It edits values, not structures. One field of a record or of a map entity is set at a time; records
-  are not added or removed, objects are not moved in the viewport, scripts are not compiled, and an
-  edited file is written into a mod folder outside the game, never over a file of the installation.
-  The Format Lab shows bytes and names fields; it does not change them.
+- It edits values and places, not structures. One field of a record or of a map entity is set at a
+  time; an entity of a map is moved, copied or taken out in the viewport, a record of a pack only on
+  the command line (`thcli lab copy`, `thcli lab remove`); new kinds of records are not made, scripts
+  are not compiled, what refers to a removed entity is left as it is, and an edited file is written
+  into a mod folder outside the game, never over a file of the installation. The Format Lab shows
+  bytes and names fields; it does not change them.
 - It does not export every format it can read back: a record of a kind no exporter handles is written
   as the bytes the pack stores, and the report says so.
 - It does not run the game's logic. Scripts are decompiled and listed, never executed; cutscenes are

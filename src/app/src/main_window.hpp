@@ -171,14 +171,19 @@ public:
     /// owner set. A parse error is logged and nothing changes.
     void applySettingsSwitch(const QString& settings);
 
-    /// The --edit, --undo and --save-mod switches: once the asset `target`
-    /// names is open (the map, or the record of a pack), each edit is applied
-    /// to its file in turn ("<locator> <field> <value>", as thcli mod recipe
-    /// takes them), then Edit > Undo is pressed `undo` times, then the dirty
-    /// sessions are written into `saveFolder`. They stand in for typing into
+    /// The --edit, --drag, --nudge, --undo and --save-mod switches: once the
+    /// asset `target` names is open (the map, or the record of a pack), each
+    /// edit is applied to its file in turn ("<locator> <field> <value>", as
+    /// thcli mod recipe takes them), then each drag ("<id> dx,dz") and each
+    /// nudge ("<id> dx,dy,dz") selects its entity and goes through the code a
+    /// drag with the mouse (ViewportWidget::dragSelectedEntityBy) or an arrow
+    /// key (nudgeSelectedEntity) runs, then Edit > Undo is pressed `undo`
+    /// times, then the dirty sessions are written into `saveFolder`; every
+    /// step waits for the one before it to land. They stand in for the mouse,
     /// the inspector and the Save as dialog, which the GUI automation rules
     /// keep off the owner's desktop.
-    void applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo, const QString& saveFolder);
+    void applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo, const QString& saveFolder,
+                           const QStringList& drags, const QStringList& nudges);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -242,6 +247,17 @@ private:
     /// The next step of the --edit / --undo / --save-mod switches, once the
     /// edit before it has landed.
     void runPendingEdits();
+    /// Edit > Copy entity (Ctrl+D) and Copy here of the context menu: a copy
+    /// of the selected entity at `place`, one unit along x from where it is
+    /// shown when none is given.
+    void copySelectedEntity(const std::optional<glm::vec3>& place);
+    /// Edit > Delete entity (Del): asks first, naming what refers to the
+    /// entity, when anything does or when it is a structure piece.
+    void deleteSelectedEntity();
+    /// Edit > Move entity to...: a position typed as x, y, z.
+    void moveSelectedEntityTo();
+    /// The entity items follow the selection of the open map.
+    void syncEntityActions();
 
     AppContext& m_context;
     QStackedWidget* m_centre = nullptr;
@@ -282,6 +298,8 @@ private:
     QActionGroup* m_msaaGroup = nullptr;
     /// Camera view named by --view, waiting for the document it frames to open.
     QString m_pendingCameraView;
+    /// --view named "selected": the entity --map-select names is framed once selected.
+    bool m_frameSelectedPending = false;
     /// Switches named by --map-show, waiting for a map to open.
     QString m_pendingMapShow;
     /// Environment variant named by --map-env, waiting the same way.
@@ -306,6 +324,9 @@ private:
     QAction* m_undo = nullptr;
     QAction* m_redo = nullptr;
     QAction* m_saveMod = nullptr;
+    QAction* m_copyEntity = nullptr;
+    QAction* m_deleteEntity = nullptr;
+    QAction* m_moveEntity = nullptr;
     /// What runs once a save started by a dialog has written its files: the
     /// close, the quit or the map open that was waiting for it.
     std::function<void()> m_afterSave;
@@ -316,6 +337,8 @@ private:
         QStringList edits;
         int undo = 0;
         QString saveFolder;
+        QStringList drags;
+        QStringList nudges;
         bool started = false;
         int waiting = 0; // steps handed to the sessions and not landed yet
     };

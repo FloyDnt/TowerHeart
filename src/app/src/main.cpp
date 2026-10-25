@@ -70,7 +70,8 @@ int main(int argc, char** argv)
     // inspector follows that highlight), --overlays "skeleton,bounds" switches
     // viewer overlays on beforehand, --texture "channel=a,face=3" says how the
     // picture is to be shown, --view front|side|top points the camera at a
-    // preset once the model of --open finishes loading, --map-show
+    // preset once the model of --open finishes loading ("top,selected" then
+    // frames the entity --map-select names), --map-show
     // "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
     // once a map is open, families by their labels plus helpers, spawns,
     // cameras, links, calls, lights and zones, --map-env "<name part>" picks the environment variant of the
@@ -119,6 +120,10 @@ int main(int argc, char** argv)
     // applied in order: "entity=<id> position 1,2,3" on a map,
     // "record=<chunk> 36 1.8" on a record of a pack, "walk=<path> <value>",
     // "copy entity=<id> position=<x,y,z>", "remove entity=<id>"),
+    // --drag "<id> dx,dz" drags that entity of the map by dx, dz units over the
+    // ground and --nudge "<id> dx,dy,dz" moves it the way the arrow keys do,
+    // both through the code of the mouse and the keys (repeatable, after the
+    // --edit lines),
     // --undo presses Edit > Undo once the edits have landed (repeatable), and
     // --save-mod "<folder>" then writes the edited files into that folder the
     // way File > Save as mod folder does
@@ -143,6 +148,8 @@ int main(int argc, char** argv)
     QString exportSwitch;
     QString audit;
     QStringList edits;
+    QStringList drags;
+    QStringList nudges;
     int undo = 0;
     QString saveMod;
     int part = -1;
@@ -194,6 +201,10 @@ int main(int argc, char** argv)
             audit = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--edit")) {
             edits << arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--drag")) {
+            drags << arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--nudge")) {
+            nudges << arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--save-mod")) {
             saveMod = arguments.at(i + 1);
         }
@@ -285,7 +296,8 @@ int main(int argc, char** argv)
             const th::AssetRef ref = th::AssetRef::fromString(std::exchange(openKey, QString()).toStdString());
             // before the asset opens, so the switches see it arrive
             mainWindow->applyEditSwitches(ref, std::exchange(edits, QStringList()), std::exchange(undo, 0),
-                                          std::exchange(saveMod, QString()));
+                                          std::exchange(saveMod, QString()), std::exchange(drags, QStringList()),
+                                          std::exchange(nudges, QStringList()));
             if (!exportSwitch.isEmpty()) {
                 const th::Result<th::app::ExportSwitch> parsed =
                     th::app::parseExportSwitch(std::exchange(exportSwitch, QString()).toStdString());
@@ -314,8 +326,9 @@ int main(int argc, char** argv)
         } else if (!exportSwitch.isEmpty()) {
             th::log::error("app", "--export needs --open to name what it exports");
         }
-        if (!edits.isEmpty() || undo > 0 || !saveMod.isEmpty()) {
-            th::log::error("app", "--edit, --undo and --save-mod need --open to name the file they edit");
+        if (!edits.isEmpty() || undo > 0 || !saveMod.isEmpty() || !drags.isEmpty() || !nudges.isEmpty()) {
+            th::log::error("app",
+                           "--edit, --drag, --nudge, --undo and --save-mod need --open to name the file they edit");
         }
     };
 

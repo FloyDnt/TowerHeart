@@ -36,6 +36,38 @@ Result<EditSessions::StepResult> EditSessions::step(const Session& base, const s
     return StepResult{std::move(*session), std::move(*edit)};
 }
 
+std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionEdit& edit, StepKind kind)
+{
+    const lab::EditRequest& request = edit.request;
+    if (request.locator.kind != lab::EditLocator::Kind::Entity) {
+        return std::nullopt;
+    }
+    const u32 id = request.locator.entity;
+    switch (request.kind) {
+    case lab::EditRequest::Kind::Set:
+        // the logged field is the schema path it resolved to; the position and
+        // the rotation are all an instance matrix is made of besides the scale
+        if (request.field == "20" || request.field == "21") {
+            return MapStep{MapStep::Kind::Move, id, 0};
+        }
+        return std::nullopt;
+    case lab::EditRequest::Kind::Copy:
+        if (request.newId == 0) {
+            return std::nullopt; // a logged copy always names the id it gave
+        }
+        if (kind == StepKind::Undo) {
+            return MapStep{MapStep::Kind::Remove, request.newId, 0};
+        }
+        return MapStep{MapStep::Kind::Add, request.newId, id};
+    case lab::EditRequest::Kind::Remove:
+        if (kind == StepKind::Undo) {
+            return std::nullopt;
+        }
+        return MapStep{MapStep::Kind::Remove, id, 0};
+    }
+    return std::nullopt;
+}
+
 void EditSessions::adopt(const std::string& file, Session session, StepKind kind)
 {
     m_sessions[file] = std::move(session);

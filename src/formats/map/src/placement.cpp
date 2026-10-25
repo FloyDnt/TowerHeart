@@ -59,6 +59,28 @@ f32 instanceScale(const ObjectTemplate& tpl, const Entity& entity)
     return min + (max - min) * static_cast<f32>(entity.seed) / 255.0f;
 }
 
+f32 groundHeight(const Terrain& terrain, f32 x, f32 z)
+{
+    if (terrain.width == 0 || terrain.height == 0 ||
+        terrain.cells.size() < static_cast<size_t>(terrain.width) * terrain.height) {
+        return 0.0f;
+    }
+    const f32 maxX = static_cast<f32>(terrain.width - 1);
+    const f32 maxZ = static_cast<f32>(terrain.height - 1);
+    // a NaN would slip through std::clamp and index anywhere
+    const f32 cx = std::isfinite(x) ? std::clamp(x, 0.0f, maxX) : 0.0f;
+    const f32 cz = std::isfinite(z) ? std::clamp(z, 0.0f, maxZ) : 0.0f;
+    const u32 x0 = static_cast<u32>(cx);
+    const u32 z0 = static_cast<u32>(cz);
+    const u32 x1 = std::min(x0 + 1, terrain.width - 1);
+    const u32 z1 = std::min(z0 + 1, terrain.height - 1);
+    const f32 fx = cx - static_cast<f32>(x0);
+    const f32 fz = cz - static_cast<f32>(z0);
+    const f32 front = terrain.at(x0, z0).height() * (1.0f - fx) + terrain.at(x1, z0).height() * fx;
+    const f32 back = terrain.at(x0, z1).height() * (1.0f - fx) + terrain.at(x1, z1).height() * fx;
+    return front * (1.0f - fz) + back * fz;
+}
+
 Mat4 instanceMatrix(const Entity& entity, f32 scale)
 {
     Quat q = entity.rotation;
