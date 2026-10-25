@@ -188,6 +188,18 @@ public:
     void rotateMapEntity(u32 entityId, const Quat& rotation);
     void copyMapEntity(u32 entityId, const Vec3& position);
     void removeMapEntity(u32 entityId);
+    /// A new entity from the template with that global id standing at
+    /// `position` in the group named (BASE when empty): one add request of the
+    /// session of the map; the new entity is selected once it is in. The scene
+    /// copies the instances of an entity of the same template that stands at
+    /// its plain scale, else the map is read again with the model.
+    void addMapEntity(u32 templateId, const Vec3& position, const std::string& group);
+    /// The name of the group of the selected entity of the open map; BASE
+    /// when nothing is selected.
+    [[nodiscard]] std::string selectedEntityGroup() const;
+    /// The template index of the open project, built with the first map; null
+    /// before that.
+    [[nodiscard]] std::shared_ptr<const map::TemplateIndex> templateIndex() const;
     /// What in the open map refers to that entity, by id or by name: what a
     /// removal leaves dangling (map::referencesTo).
     [[nodiscard]] std::vector<map::EntityReference> mapReferencesTo(u32 entityId) const;
@@ -813,6 +825,13 @@ private:
     /// that file runs.
     void queueEdit(const std::string& file, EditOp op);
     void startNextEdit(const std::string& file);
+    /// How the sessions find a template by its global id: through the index
+    /// the project holds now (none before the first map is open).
+    [[nodiscard]] lab::TemplateLookup templateLookup() const;
+    /// An entity of the open map drawn from that template at its plain scale
+    /// (no seed), whose instances a new entity of the template can copy; 0
+    /// when there is none.
+    [[nodiscard]] u32 unseededSourceOf(u32 templateId) const;
     /// Reads the open map again from the bytes of its session; the entity
     /// with the id `select` is selected once it is in (0: none), the one
     /// selected now when no id is given.

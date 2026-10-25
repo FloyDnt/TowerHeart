@@ -5,6 +5,7 @@
 #include "key_layout.hpp"
 
 #include <th/core/log.hpp>
+#include <th/lab/entity_record.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
 #include <th/render/map_calls.hpp>
@@ -864,9 +865,49 @@ std::optional<render::Gizmo> ViewportWidget::currentGizmo() const
     std::optional<render::Gizmo> gizmo =
         render::makeGizmo(*position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), viewProjection(), viewSize());
     if (gizmo) {
-        gizmo->rings = entity->rotationPresent;
+        // a record without field 21 takes one from a ring: the request puts
+        // the field in where the records of the family store it
+        gizmo->rings = entity->rotationPresent ||
+                       lab::fieldInsertIndex(lab::entityFieldSequence(entity->flag[1]), {}, 21).has_value();
     }
     return gizmo;
+}
+
+std::optional<glm::vec3> ViewportWidget::groundPointAt(const QPointF& local)
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (!m_map || !file) {
+        return std::nullopt;
+    }
+    // the surface a drag of the selected entity runs over; with nothing
+    // selected the terrain under the camera's target stands in for it
+    glm::vec3 reference;
+    if (const std::optional<glm::vec3> shown = shownEntityPosition()) {
+        reference = *shown;
+    } else {
+        reference = m_camera.target();
+        reference.y = map::groundHeight(file->terrain, reference.x, reference.z);
+    }
+    const render::Ray ray = render::pixelRay(
+        viewProjection(), glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
+    const std::optional<render::EntityDrag> place =
+        render::beginEntityDrag(file->terrain, reference, ray, m_camera.forward(), false);
+    if (!place) {
+        return std::nullopt;
+    }
+    return place->grab;
+}
+
+glm::vec3 ViewportWidget::viewCentreOnGround()
+{
+    if (const std::optional<glm::vec3> ground = groundPointAt(QPointF(width() / 2.0, height() / 2.0))) {
+        return *ground;
+    }
+    glm::vec3 at = m_camera.target();
+    if (const std::shared_ptr<const map::Map>& file = m_context.mapFile()) {
+        at.y = map::groundHeight(file->terrain, at.x, at.z);
+    }
+    return at;
 }
 
 void ViewportWidget::refreshGizmo()

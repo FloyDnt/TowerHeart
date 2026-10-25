@@ -17,6 +17,10 @@
 
 class QAction;
 class QActionGroup;
+class QDragEnterEvent;
+class QDragMoveEvent;
+class QDropEvent;
+class QMimeData;
 class QDockWidget;
 class QProgressBar;
 class QLabel;
@@ -201,6 +205,9 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
 
 private:
     void buildMenus();
@@ -273,6 +280,14 @@ private:
     void deleteSelectedEntity();
     /// Edit > Move entity to...: a position typed as x, y, z.
     void moveSelectedEntityTo();
+    /// Edit > Add entity...: a template by name, a group and a position, then
+    /// one add request of the session of the map.
+    void addEntityFromTemplate();
+    /// A template of the Assets panel dragged over the viewport of the open
+    /// map: the window takes the drop, since the viewport (an OpenGL widget)
+    /// cannot without turning into a native window, and puts the entity where
+    /// the pointer meets the ground.
+    [[nodiscard]] bool templateDragOverViewport(const QMimeData* mime, const QPointF& at) const;
     /// The entity items follow the selection of the open map.
     void syncEntityActions();
 
@@ -344,6 +359,7 @@ private:
     QAction* m_copyEntity = nullptr;
     QAction* m_deleteEntity = nullptr;
     QAction* m_moveEntity = nullptr;
+    QAction* m_addEntity = nullptr;
     /// What runs once a save started by a dialog has written its files: the
     /// close, the quit or the map open that was waiting for it.
     std::function<void()> m_afterSave;

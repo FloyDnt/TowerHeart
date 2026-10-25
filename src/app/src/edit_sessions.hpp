@@ -48,13 +48,15 @@ public:
     /// Touches nothing but its arguments, so it runs on a worker.
     [[nodiscard]] static Result<StepResult> step(const Session& base, const std::filesystem::path& path,
                                                  const std::filesystem::path& relative, StepKind kind,
-                                                 const lab::EditRequest& request);
+                                                 const lab::EditRequest& request,
+                                                 const lab::TemplateLookup& templates = {});
 
     /// How the scene of an open map follows one step of the session of that
     /// map without reading the map from scratch: an entity moved or turned
     /// (field 20 or 21 set), an entity added (a copy applied or applied again)
-    /// or one taken out (a removal applied or applied again, a copy taken
-    /// back).
+    /// or one taken out (a removal applied or applied again, a copy or a new
+    /// entity taken back). A new entity put in names no entity to copy: the
+    /// context finds one of the same template, or reads the map again.
     struct MapStep
     {
         enum class Kind

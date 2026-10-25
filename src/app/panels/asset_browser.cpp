@@ -3,6 +3,7 @@
 #include "src/app_context.hpp"
 #include "src/export_action.hpp"
 #include "src/icons.hpp"
+#include "src/template_drag.hpp"
 #include "src/thumbnail_provider.hpp"
 
 #include <th/core/strings.hpp>
@@ -14,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
 #include <QSize>
 #include <QTableView>
 #include <QVBoxLayout>
@@ -62,6 +64,43 @@ const project::AssetEntry* AssetModel::at(int row) const
 int AssetModel::rowCount(const QModelIndex& parent) const
 {
     return parent.isValid() ? 0 : static_cast<int>(m_entries.size());
+}
+
+Qt::ItemFlags AssetModel::flags(const QModelIndex& index) const
+{
+    Qt::ItemFlags flags = QAbstractTableModel::flags(index);
+    const project::AssetEntry* e = at(index.row());
+    if (e != nullptr && e->kind == AssetKind::Template) {
+        flags |= Qt::ItemIsDragEnabled;
+    }
+    return flags;
+}
+
+QStringList AssetModel::mimeTypes() const
+{
+    return {QString::fromLatin1(kTemplateMimeType)};
+}
+
+QMimeData* AssetModel::mimeData(const QModelIndexList& indexes) const
+{
+    // the first template among the rows: its global id as the data, its name
+    // as the text
+    for (const QModelIndex& index : indexes) {
+        const project::AssetEntry* e = at(index.row());
+        if (e == nullptr || e->kind != AssetKind::Template || e->globalId == 0) {
+            continue;
+        }
+        auto* mime = new QMimeData;
+        mime->setData(QString::fromLatin1(kTemplateMimeType), QByteArray::number(e->globalId));
+        mime->setText(QString::fromStdString(e->name));
+        return mime;
+    }
+    return nullptr;
+}
+
+Qt::DropActions AssetModel::supportedDragActions() const
+{
+    return Qt::CopyAction;
 }
 
 int AssetModel::columnCount(const QModelIndex& parent) const
@@ -157,6 +196,9 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     m_view->setColumnWidth(1, 90);
     m_view->setColumnWidth(2, 260);
     m_view->setShowGrid(false);
+    // a template row is dragged onto the viewport of the open map
+    m_view->setDragEnabled(true);
+    m_view->setDragDropMode(QAbstractItemView::DragOnly);
 
     m_count = new QLabel;
     m_count->setObjectName(QStringLiteral("hint"));

@@ -120,6 +120,8 @@ int main(int argc, char** argv)
     // applied in order: "entity=<id> position 1,2,3" on a map,
     // "record=<chunk> 36 1.8" on a record of a pack, "walk=<path> <value>",
     // "copy entity=<id> position=<x,y,z>", "remove entity=<id>"),
+    // --add "template=<global id> position=<x,y,z> [group=<name>]" adds an
+    // entity from a template the same way (the --edit line "add ..."),
     // --drag "<id> dx,dz" drags that entity of the map by dx, dz units over the
     // ground, --nudge "<id> dx,dy,dz" moves it the way the arrow keys do,
     // --rotate "<id> x|y|z degrees" turns it by a ring of the gizmo and
@@ -205,6 +207,8 @@ int main(int argc, char** argv)
             audit = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--edit")) {
             edits << arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--add")) {
+            edits << QStringLiteral("add ") + arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--drag") || arguments.at(i) == QStringLiteral("--nudge") ||
                    arguments.at(i) == QStringLiteral("--rotate") || arguments.at(i) == QStringLiteral("--move-axis")) {
             moves.append(th::app::EntitySwitch{arguments.at(i), arguments.at(i + 1)});
@@ -332,8 +336,8 @@ int main(int argc, char** argv)
             th::log::error("app", "--export needs --open to name what it exports");
         }
         if (!edits.isEmpty() || undo > 0 || !saveMod.isEmpty() || !moves.isEmpty() || !hover.isEmpty()) {
-            th::log::error("app", "--edit, --drag, --nudge, --rotate, --move-axis, --undo, --hover and --save-mod need "
-                                  "--open to name the file they edit");
+            th::log::error("app", "--edit, --add, --drag, --nudge, --rotate, --move-axis, --undo, --hover and "
+                                  "--save-mod need --open to name the file they edit");
         }
     };
 

@@ -1381,6 +1381,66 @@ void AppContext::removeMapEntity(u32 entityId)
     applyMapEdit(std::move(request));
 }
 
+void AppContext::addMapEntity(u32 templateId, const Vec3& position, const std::string& group)
+{
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Add;
+    request.locator = lab::EditLocator::ofGroup(group.empty() ? std::string(map::kBaseGroupName) : group);
+    request.templateId = templateId;
+    request.position = positionText(position);
+    applyMapEdit(std::move(request));
+}
+
+std::string AppContext::selectedEntityGroup() const
+{
+    const render::MapPick* pick = mapPick();
+    if (pick == nullptr || !m_map || pick->group >= m_map->groups.size()) {
+        return map::kBaseGroupName;
+    }
+    return m_map->groups[pick->group].name;
+}
+
+std::shared_ptr<const map::TemplateIndex> AppContext::templateIndex() const
+{
+    const std::lock_guard lock(m_templateIndexMutex);
+    return m_templateIndex;
+}
+
+lab::TemplateLookup AppContext::templateLookup() const
+{
+    // the index is immutable once built, so the worker reads it without the lock
+    const std::shared_ptr<const map::TemplateIndex> index = templateIndex();
+    if (!index) {
+        return {};
+    }
+    return [index](u32 id) -> std::optional<lab::TemplateFacts> {
+        const map::ObjectTemplate* found = index->find(id);
+        if (found == nullptr) {
+            return std::nullopt;
+        }
+        lab::TemplateFacts facts;
+        facts.id = found->id;
+        facts.flag = found->flag;
+        facts.name = found->name;
+        return facts;
+    };
+}
+
+u32 AppContext::unseededSourceOf(u32 templateId) const
+{
+    if (!m_mapScene) {
+        return 0;
+    }
+    for (const render::MapModel& model : m_mapScene->objects.models) {
+        for (const render::MapInstance& instance : model.instances) {
+            if (instance.templateId == templateId && !instance.seeded) {
+                return instance.entityId;
+            }
+        }
+    }
+    return 0;
+}
+
 std::vector<map::EntityReference> AppContext::mapReferencesTo(u32 entityId) const
 {
     if (!m_map || !m_mapScripts) {
@@ -2573,6 +2633,7 @@ void AppContext::startNextEdit(const std::string& file)
     const EditSessions::Session base = m_edits.find(file);
     const std::filesystem::path relative = file::fromUtf8(file);
     const std::filesystem::path path = m_project->gameRoot / relative;
+    const lab::TemplateLookup lookup = templateLookup();
     const QString verb = op.kind == EditSessions::StepKind::Apply  ? QStringLiteral("Editing")
                          : op.kind == EditSessions::StepKind::Undo ? QStringLiteral("Undoing an edit of")
                                                                    : QStringLiteral("Redoing an edit of");
@@ -2580,13 +2641,17 @@ void AppContext::startNextEdit(const std::string& file)
     // step runs here and not on the interface thread
     queue.job = runTracked(
         QStringLiteral("%1 %2").arg(verb, QString::fromStdString(file::toUtf8(relative.filename()))),
-        [base, path, relative, op, slot, openMap](const JobProgress& progress, const CancelToken&) {
+        [base, path, relative, op, slot, openMap, lookup](const JobProgress& progress, const CancelToken&) {
             progress(0.1f, "setting the field");
-            Result<EditSessions::StepResult> result = EditSessions::step(base, path, relative, op.kind, op.request);
+            Result<EditSessions::StepResult> result =
+                EditSessions::step(base, path, relative, op.kind, op.request, lookup);
             if (!result) {
                 return Status(result.error());
             }
-            if (openMap && EditSessions::mapStepOf(result->edit, op.kind)) {
+            // a new entity is parsed as well: the scene follows it in place
+            // when it holds the model already
+            if (openMap &&
+                (EditSessions::mapStepOf(result->edit, op.kind) || op.request.kind == lab::EditRequest::Kind::Add)) {
                 progress(0.6f, "reading the map");
                 const std::shared_ptr<const Bytes>& bytes = result->session.sharedBytes();
                 // a map that does not parse is read again
@@ -2645,7 +2710,7 @@ void AppContext::adoptEdit(const std::string& file, quint64 id)
     }
     EditSessions::StepResult& result = *slot->result;
     const QString label = QString::fromStdString(result.edit.label());
-    const std::optional<EditSessions::MapStep> mapStep = EditSessions::mapStepOf(result.edit, slot->kind);
+    std::optional<EditSessions::MapStep> mapStep = EditSessions::mapStepOf(result.edit, slot->kind);
     m_edits.adopt(file, std::make_shared<const lab::EditSession>(std::move(result.session)), slot->kind);
     switch (slot->kind) {
     case EditSessions::StepKind::Apply:
@@ -2668,12 +2733,24 @@ void AppContext::adoptEdit(const std::string& file, quint64 id)
     }
     emit editsChanged(key);
     if (m_mapRef && editKey(m_mapRef->file) == file) {
-        // the selection stays by id; a copy asked for the selected entity
-        // takes the selection over, an entity taken out gives it up
+        const lab::EditRequest& request = result.edit.request;
+        const bool added = request.kind == lab::EditRequest::Kind::Add && slot->kind != EditSessions::StepKind::Undo;
+        // a new entity from a template: the scene copies the instances of an
+        // entity of the same template standing at its plain scale; without
+        // one the map is read again, which loads the model
+        if (added && !mapStep) {
+            if (const u32 source = unseededSourceOf(request.templateId); source != 0) {
+                mapStep = EditSessions::MapStep{EditSessions::MapStep::Kind::Add, request.newId, source};
+            }
+        }
+        // the selection stays by id; a copy asked for the selected entity and
+        // a new entity take the selection over, an entity taken out gives it up
         const map::Entity* selected = mapEntity();
         u32 select = selected != nullptr ? selected->id : 0;
-        if (mapStep && mapStep->kind == EditSessions::MapStep::Kind::Add && select == mapStep->source &&
-            slot->kind == EditSessions::StepKind::Apply) {
+        if (added) {
+            select = request.newId;
+        } else if (mapStep && mapStep->kind == EditSessions::MapStep::Kind::Add && select == mapStep->source &&
+                   slot->kind == EditSessions::StepKind::Apply) {
             select = mapStep->entity;
         } else if (mapStep && mapStep->kind == EditSessions::MapStep::Kind::Remove && select == mapStep->entity) {
             select = 0;

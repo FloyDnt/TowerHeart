@@ -46,6 +46,10 @@ th_add_executable(th_app
         src/app_settings.cpp
         src/settings_dialog.hpp
         src/settings_dialog.cpp
+        src/add_entity_dialog.hpp
+        src/add_entity_dialog.cpp
+        src/template_drag.hpp
+        src/template_drag.cpp
         src/shortcut_layout.hpp
         src/shortcut_layout.cpp
         src/shortcut_table.hpp

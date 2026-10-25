@@ -1,5 +1,6 @@
 #include "main_window.hpp"
 
+#include "add_entity_dialog.hpp"
 #include "app_context.hpp"
 #include "edit_history.hpp"
 #include "export_action.hpp"
@@ -22,6 +23,7 @@
 #include "shortcut_table.hpp"
 #include "shortcuts_dialog.hpp"
 #include "sound_document.hpp"
+#include "template_drag.hpp"
 #include "texture_document.hpp"
 #include "toast_stack.hpp"
 #include "video_document.hpp"
@@ -51,6 +53,9 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -60,6 +65,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -257,12 +263,14 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         m_viewport->setMapFilter(m_map->filter());
         applyPendingCameraView();
         applyPendingMapShow();
+        syncEntityActions();
     });
     connect(&m_context, &AppContext::mapClosed, this, [this]() {
         m_viewport->setMap(nullptr);
         m_mapStatusHead.clear();
     });
     connect(&m_context, &AppContext::mapPatched, m_viewport, &ViewportWidget::refreshMapScene);
+    setAcceptDrops(true); // a template of the Assets panel dropped on the viewport
     connect(m_viewport, &ViewportWidget::entityMenuAsked, this, [this](const QPoint& global) {
         const map::Entity* entity = m_context.mapEntity();
         if (entity == nullptr) {
@@ -1023,6 +1031,10 @@ void MainWindow::buildMenus()
     m_moveEntity = edit->addAction(QStringLiteral("&Move entity to..."));
     m_moveEntity->setToolTip(QStringLiteral("Type the position the selected entity is moved to"));
     connect(m_moveEntity, &QAction::triggered, this, &MainWindow::moveSelectedEntityTo);
+    m_addEntity = edit->addAction(QStringLiteral("&Add entity..."));
+    m_addEntity->setShortcut(keysOf(Shortcut::AddEntity));
+    m_addEntity->setToolTip(QStringLiteral("A new entity from a template, at the centre of the view"));
+    connect(m_addEntity, &QAction::triggered, this, &MainWindow::addEntityFromTemplate);
     syncEntityActions();
 
     QMenu* project = menuBar()->addMenu(QStringLiteral("&Project"));
@@ -1705,6 +1717,9 @@ void MainWindow::syncEntityActions()
     m_copyEntity->setEnabled(placed);
     m_deleteEntity->setEnabled(entity != nullptr);
     m_moveEntity->setEnabled(placed);
+    if (m_addEntity != nullptr) {
+        m_addEntity->setEnabled(m_context.mapFile() != nullptr);
+    }
 }
 
 namespace {
@@ -1852,6 +1867,73 @@ void MainWindow::moveSelectedEntityTo()
         return;
     }
     m_context.moveMapEntity(id, Vec3{values[0], values[1], values[2]});
+}
+
+bool MainWindow::templateDragOverViewport(const QMimeData* mime, const QPointF& at) const
+{
+    if (m_viewport == nullptr || !m_viewport->isVisible() || !m_context.mapFile() || !templateIdOf(mime)) {
+        return false;
+    }
+    return m_viewport->rect().contains(m_viewport->mapFrom(this, at.toPoint()));
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* event)
+{
+    if (templateDragOverViewport(event->mimeData(), event->position())) {
+        event->acceptProposedAction();
+    }
+}
+
+void MainWindow::dragMoveEvent(QDragMoveEvent* event)
+{
+    if (templateDragOverViewport(event->mimeData(), event->position())) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
+
+void MainWindow::dropEvent(QDropEvent* event)
+{
+    if (!templateDragOverViewport(event->mimeData(), event->position())) {
+        return;
+    }
+    const std::optional<u32> templateId = templateIdOf(event->mimeData());
+    const std::optional<glm::vec3> place =
+        m_viewport->groundPointAt(m_viewport->mapFrom(this, event->position().toPoint()));
+    if (!templateId || !place) {
+        m_toasts->push(ToastKind::Error, QStringLiteral("Add entity"),
+                       QStringLiteral("The template was dropped where the pointer meets no ground"));
+        return;
+    }
+    event->acceptProposedAction();
+    // into the group of the selected entity, or BASE
+    m_context.addMapEntity(*templateId, Vec3{place->x, place->y, place->z}, m_context.selectedEntityGroup());
+}
+
+void MainWindow::addEntityFromTemplate()
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (!file) {
+        return;
+    }
+    const std::shared_ptr<const map::TemplateIndex> templates = m_context.templateIndex();
+    if (!templates) {
+        m_toasts->push(ToastKind::Error, QStringLiteral("Add entity"),
+                       QStringLiteral("The template index of the installation is not built yet"));
+        return;
+    }
+    std::vector<std::string> groups;
+    for (const map::EntityGroup& group : file->groups) {
+        groups.push_back(group.name);
+    }
+    const glm::vec3 at = m_viewport->viewCentreOnGround();
+    AddEntityDialog dialog(*templates, groups, m_context.selectedEntityGroup(), Vec3{at.x, at.y, at.z}, this);
+    if (dialog.exec() != QDialog::Accepted || !dialog.choice()) {
+        return;
+    }
+    const AddEntityDialog::Choice& choice = *dialog.choice();
+    m_context.addMapEntity(choice.templateId, choice.position, choice.group);
 }
 
 void MainWindow::syncTitle()

@@ -83,7 +83,17 @@ on the command line.
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation
-   (half the structure pieces) has no rings.
+   (half the structure pieces) gets the field from the first turn of a ring or the first angles typed, put
+   into the record where the game stores it; the quarter turns a structure piece keeps beside it follow.
+9. **Place a new object.** Drag a row of the kind *template* out of the Assets table onto the map: the
+   object stands where the pointer meets the ground (the terrain, or the floor of the selected object on
+   an interior map), in the group of the selected object or `BASE`, and is selected. *Edit → Add entity...*
+   (`Ctrl+Shift+A`) does the same by name: a search over the templates of the installation, the group and
+   the position, which starts at the centre of the view on the ground. The record is built from what the
+   game's own maps store for the class of the template (`thcli lab add` below); a spawner, a logic entity,
+   a point light and a few rare classes are refused with the reason in a toast. The step is one *Edit →
+   Undo* ("Forge Torch added"), and the scene shows the object at once when the map already draws one of
+   that template, else it is read again.
 
 Anything the tool has no viewer for opens in the Format Lab: *Open in Format Lab* in the context
 menu of the table shows the bytes of the record, its structure tree, the names of the fields that
@@ -176,12 +186,13 @@ lighting preset and `--map-select "<name|id>"` selects one object; `--view top,s
 above.
 
 The edits can be made from the command line as well, once the asset of `--open` is open: `--edit
-"<locator> <field> <value>"` (the lines of `thcli mod recipe --set`), `--drag "<id> dx,dz"` (a drag of the
-entity over the ground, through the code of the mouse), `--nudge "<id> dx,dy,dz"` (a move of the arrow
-keys), `--rotate "<id> x|y|z degrees"` (a turn by a ring of the gizmo), `--move-axis "<id> x|y|z units"` (a
-move along an arrow), `--undo`, `--hover "<id> move-x|...|rotate-z|centre"` (the pointer over a handle of
-the gizmo; the log names where each handle is) and `--save-mod "<folder>"`, each repeatable and run in that
-order (the drags, nudges, turns and moves in the order given):
+"<locator> <field> <value>"` (the lines of `thcli mod recipe --set`), `--add "template=<global id>
+position=<x,y,z> [group=<name>]"` (a new entity from a template, the add line of a recipe), `--drag "<id>
+dx,dz"` (a drag of the entity over the ground, through the code of the mouse), `--nudge "<id> dx,dy,dz"` (a
+move of the arrow keys), `--rotate "<id> x|y|z degrees"` (a turn by a ring of the gizmo), `--move-axis "<id>
+x|y|z units"` (a move along an arrow), `--undo`, `--hover "<id> move-x|...|rotate-z|centre"` (the pointer
+over a handle of the gizmo; the log names where each handle is) and `--save-mod "<folder>"`, each repeatable
+and run in that order (the drags, nudges, turns and moves in the order given):
 
 ```powershell
 TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --map-select 33554756 --drag "33554756 2,0" --undo
