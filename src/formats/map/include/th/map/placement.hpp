@@ -49,6 +49,13 @@ enum class EntityPlacement : u8
 /// the plain size of the model, clamped into the range of the template.
 [[nodiscard]] f32 instanceScale(const ObjectTemplate& tpl, const Entity& entity);
 
+/// Height of the ground of `terrain` under the point (x, z): the heights of
+/// the four cells around it blended bilinearly, which is where the game puts
+/// an entity standing on the terrain (one cell is one unit on both axes, cell
+/// (i, j) stands at x = i, z = j). A point off the grid takes the height of
+/// the nearest edge; a map without a usable grid answers zero.
+[[nodiscard]] f32 groundHeight(const Terrain& terrain, f32 x, f32 z);
+
 /// Instance matrix of one entity: its position and rotation with `scale` on
 /// top, T * R * S, in the row-vector form of the project (translation in the
 /// last row). The quaternion of the file is read the way the bone records are

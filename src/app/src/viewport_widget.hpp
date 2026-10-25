@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/render/camera.hpp>
+#include <th/render/map_drag.hpp>
 #include <th/render/map_filter.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
@@ -13,6 +14,8 @@
 #include <QPointF>
 
 #include <memory>
+#include <optional>
+#include <set>
 #include <vector>
 
 class QColor;
@@ -131,6 +134,9 @@ public:
     [[nodiscard]] const glm::vec4& background() const { return m_backgroundWanted; }
 
     void frameScene();
+    /// Frames the selected entity of the open map, with room around it; false
+    /// when nothing is selected.
+    bool frameSelectedEntity();
     /// Points the camera at one of the axis presets, framing the same box
     /// frameScene() would.
     void applyCameraPreset(render::Camera::Preset preset);
@@ -152,6 +158,31 @@ public:
     /// being spoken over the picture; a cover of zero and no line take the
     /// overlay down.
     void setCutsceneOverlay(float cover, const QColor& color, const QString& line);
+
+    /// The scene of the open map changed in place (AppContext::mapPatched):
+    /// the buffers are filled again from it, and a drag under way shows its
+    /// entity where the pointer has it once more.
+    void refreshMapScene();
+
+    /// Drags the selected entity of the open map by (dx, dz) units over the
+    /// ground through the code a drag with the mouse runs: taken where it is
+    /// shown, the pointer moved to where the ground point it was taken at
+    /// lands once moved, let go. With `vertical` the height alone changes by
+    /// dz (a drag with Shift). False when nothing is selected or the pointer
+    /// meets no ground there.
+    bool dragSelectedEntityBy(float dx, float dz, bool vertical = false);
+    /// Moves the selected entity by `delta` the way the arrow keys do: one
+    /// request, an entity on the terrain kept on the ground when it moves
+    /// sideways only.
+    bool nudgeSelectedEntity(const glm::vec3& delta);
+    /// Where the selected entity of the open map is shown: the place of the
+    /// last move asked for while the session has not applied it yet, else the
+    /// position of the file. None when nothing placed is selected.
+    [[nodiscard]] std::optional<glm::vec3> shownEntityPosition() const;
+    /// The point of the ground under the pointer where the context menu was
+    /// asked for, by the rule a drag of the selected entity runs over (the
+    /// terrain, or the plane at its height); none when the pointer met none.
+    [[nodiscard]] const std::optional<glm::vec3>& menuPlace() const { return m_menuPlace; }
 
     /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
     /// F5 shortcut); a no-op, with no signal, when the camera is there already.
@@ -180,6 +211,9 @@ signals:
     /// The mouse wheel picked a new base fly speed; the status bar names it
     /// for a moment the way a DCC viewport's own overlay would.
     void flySpeedChanged(double unitsPerSecond);
+    /// A right click without a drag landed on an entity of the open map, which
+    /// is now selected; the window opens its context menu at `global`.
+    void entityMenuAsked(const QPoint& global);
 
 protected:
     void initializeGL() override;
@@ -260,6 +294,30 @@ private:
     /// Names the joint under the cursor, or takes the tip down.
     void showBoneName(const QPointF& local, const QPoint& global);
 
+    /// The pick id under a point of the widget, in logical pixels.
+    [[nodiscard]] unsigned pickAt(const QPointF& local);
+    /// The view-projection matrix of the frame and the widget size it was
+    /// made for, in logical pixels.
+    [[nodiscard]] glm::mat4 viewProjection() const;
+    [[nodiscard]] glm::vec2 viewSize() const;
+    /// Takes the selected entity at `local` for a drag; false when nothing
+    /// placed is selected or the pointer meets no surface to drag it over.
+    bool beginEntityDrag(const QPointF& local, bool vertical);
+    /// The pointer of the drag at `local`: the entity is shown where it puts
+    /// it. Shift turns the drag vertical, Ctrl snaps the move to whole units.
+    void moveEntityDrag(const QPointF& local, Qt::KeyboardModifiers modifiers);
+    /// Ends the drag: one move request when the entity left its place and
+    /// `commit` says so, else the entity shown where it was taken.
+    void endEntityDrag(bool commit);
+    /// Shows the selected entity at `position` (no request): its instance, its
+    /// markers, its zone and links move; the selection frame follows.
+    void previewEntity(u32 entityId, const glm::vec3& position);
+    /// The arrow and page keys of a nudge; true when the event was one.
+    bool nudgeKey(const QKeyEvent& event, bool down);
+    /// Sends the move a drag or a nudge ended in, and remembers it as the
+    /// place the entity is shown at until the session has it.
+    void commitEntityMove(u32 entityId, const glm::vec3& position);
+
     AppContext& m_context;
     render::Renderer m_renderer;
     std::shared_ptr<render::ModelScene> m_model;
@@ -277,6 +335,9 @@ private:
     render::Scene m_scene;
     render::Camera m_camera;
     QPoint m_lastMouse;
+    /// Where the button went down: a drag of an entity starts once the pointer
+    /// has left this spot, however slowly it moves.
+    QPoint m_pressMouse;
     Qt::MouseButtons m_buttons;
     bool m_dragged = false;
     /// Held WASD/Q/E/Shift keys of Fly mode; sampled by the frame timer, which
@@ -329,6 +390,35 @@ private:
     u32 m_standingCamera = 0;
     /// Bone the tool tip is showing, -1 when none is.
     int m_hoverBone = -1;
+
+    /// The drag of an entity of the open map under way: which entity, how it
+    /// was taken, where it stood and where it is shown now.
+    struct EntityDragState
+    {
+        u32 entity = 0;
+        render::EntityDrag drag;
+        glm::vec3 original{0.0f};
+        glm::vec3 shown{0.0f};
+        bool vertical = false;
+    };
+    std::optional<EntityDragState> m_entityDrag;
+    /// Esc ended the drag; the release of the button that follows is no click.
+    bool m_dragCancelled = false;
+    /// The nudge under way: the keys held, the entity, where it stood and the
+    /// sum of the presses so far; one request once the last key is let go.
+    struct NudgeState
+    {
+        u32 entity = 0;
+        glm::vec3 original{0.0f};
+        glm::vec3 delta{0.0f};
+        glm::vec3 shown{0.0f};
+        std::set<int> held;
+    };
+    std::optional<NudgeState> m_nudge;
+    /// The last move sent, shown until the session has applied it.
+    u32 m_sentEntity = 0;
+    glm::vec3 m_sentPosition{0.0f};
+    std::optional<glm::vec3> m_menuPlace;
 };
 
 } // namespace th::app

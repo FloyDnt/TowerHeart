@@ -26,6 +26,14 @@ constexpr std::array<ShortcutEntry, kShortcutCount> kShortcuts = {{
     {Shortcut::FlyUp, "E", "Move up", "Fly camera"},
     {Shortcut::FlyDown, "Q", "Move down", "Fly camera"},
     {Shortcut::FlyBoost, "Shift", "Move faster while held", "Fly camera"},
+    {Shortcut::FrameSelected, "Shift+F", "Frame the selected entity of the map", "Viewport"},
+    {Shortcut::CopyEntity, "Ctrl+D", "Copy the selected entity one unit along x", "Map"},
+    {Shortcut::DeleteEntity, "Del", "Delete the selected entity", "Map"},
+    {Shortcut::DragEntity, "Left drag", "Move the selected entity over the ground (Shift: height, Ctrl: whole units)",
+     "Map"},
+    {Shortcut::NudgeEntity, "Arrows", "Move the selected entity one unit (Shift: a tenth)", "Map"},
+    {Shortcut::NudgeHeight, "PgUp, PgDown", "Raise or lower the selected entity one unit", "Map"},
+    {Shortcut::CancelEntityMove, "Esc", "Put an entity being dragged or nudged back", "Map"},
 }};
 
 } // namespace

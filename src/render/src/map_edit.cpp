@@ -1,0 +1,258 @@
+#include <th/render/map_edit.hpp>
+#include <th/render/map_markers.hpp>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <unordered_map>
+#include <utility>
+
+namespace th::render {
+namespace {
+
+glm::vec3 toGlm(const Vec3& v)
+{
+    return glm::vec3(v.x, v.y, v.z);
+}
+
+/// Where every entity of a map stands in its groups, by id.
+struct EntityPlace
+{
+    u32 group = 0;
+    u32 entity = 0;
+    const map::Entity* record = nullptr;
+};
+
+std::unordered_map<u32, EntityPlace> placesOf(const map::Map& map)
+{
+    std::unordered_map<u32, EntityPlace> places;
+    places.reserve(map.entityCount());
+    for (size_t g = 0; g < map.groups.size(); ++g) {
+        const std::vector<map::Entity>& entities = map.groups[g].entities;
+        for (size_t e = 0; e < entities.size(); ++e) {
+            places.emplace(entities[e].id, EntityPlace{static_cast<u32>(g), static_cast<u32>(e), &entities[e]});
+        }
+    }
+    return places;
+}
+
+void placeInstance(MapModel& model, size_t index, const map::Entity& entity)
+{
+    model.transforms[index] = instanceTransform(entity, model.instances[index].scale);
+    transformBounds(model.transforms[index], model.boundsMin, model.boundsMax, model.instanceMin[index],
+                    model.instanceMax[index]);
+}
+
+/// The two marker batches stand for the same thing: one family, or one layer.
+bool sameBatch(const MapMarkerBatch& a, const MapMarkerBatch& b)
+{
+    return a.kind == b.kind && (a.kind != MarkerKind::Family || a.family == b.family);
+}
+
+} // namespace
+
+std::vector<MapPointLight> buildMapLights(const map::Map& map)
+{
+    std::vector<MapPointLight> lights;
+    for (size_t g = 0; g < map.groups.size(); ++g) {
+        const map::EntityGroup& group = map.groups[g];
+        for (size_t e = 0; e < group.entities.size(); ++e) {
+            const map::Entity& entity = group.entities[e];
+            if (!entity.hasLight || !entity.hasTransform) {
+                continue;
+            }
+            MapPointLight light;
+            light.light = pointLightLook(entity);
+            light.entityId = entity.id;
+            light.group = static_cast<u32>(g);
+            light.entity = static_cast<u32>(e);
+            lights.push_back(light);
+        }
+    }
+    return lights;
+}
+
+PlacedCopies placeMapEntity(MapScene& built, const map::Entity& entity)
+{
+    PlacedCopies placed;
+    for (MapModel& model : built.objects.models) {
+        for (size_t i = 0; i < model.instances.size(); ++i) {
+            if (model.instances[i].entityId == entity.id) {
+                placeInstance(model, i, entity);
+                placed.instance = true;
+            }
+        }
+    }
+    const glm::vec3 position = toGlm(entity.position);
+    for (MapMarkerBatch& batch : built.markers.batches) {
+        if (batch.kind == MarkerKind::CutsceneCamera) {
+            continue; // a camera is no entity
+        }
+        // a light marker floats where the light shines from, every other one
+        // stands where the entity does
+        const glm::vec3 at = batch.kind == MarkerKind::PointLight ? toGlm(entity.lightPosition()) : position;
+        for (size_t i = 0; i < batch.markers.size(); ++i) {
+            if (batch.markers[i].entityId == entity.id) {
+                batch.transforms[i] = glm::translate(glm::mat4(1.0f), at);
+                placed.marker = true;
+            }
+        }
+    }
+    for (MapPointLight& light : built.lights) {
+        if (light.entityId == entity.id && entity.hasLight) {
+            light.light = pointLightLook(entity);
+        }
+    }
+    for (MapZone& zone : built.zones) {
+        if (zone.zone.entityId == entity.id) {
+            zone.zone.position = entity.position;
+        }
+    }
+    for (MapLink& link : built.links.links) {
+        if (link.fromId == entity.id) {
+            link.from = position;
+        }
+        if (link.toId == entity.id) {
+            link.to = position;
+        }
+    }
+    for (map::ScriptArrow& arrow : built.calls.arrows) {
+        if (arrow.fromId == entity.id) {
+            arrow.from = entity.position;
+        }
+        if (arrow.toId == entity.id) {
+            arrow.to = entity.position;
+        }
+    }
+    return placed;
+}
+
+bool updateMapScene(MapScene& built, const map::Map& map, MapEntityChange change, u32 entityId, u32 sourceId)
+{
+    const std::unordered_map<u32, EntityPlace> places = placesOf(map);
+    const auto found = places.find(entityId);
+    if ((change == MapEntityChange::Removed) != (found == places.end())) {
+        return false; // the file and the change disagree: a moved or added entity is gone, a removed one is there
+    }
+    // the work is done on copies, so a refusal halfway leaves the scene whole
+    MapObjects objects = built.objects;
+    std::vector<MapZone> zones = built.zones;
+    switch (change) {
+    case MapEntityChange::Moved: break; // placed below, on the scene itself
+    case MapEntityChange::Added: {
+        const map::Entity& entity = *found->second.record;
+        size_t added = 0;
+        for (MapModel& model : objects.models) {
+            const size_t count = model.instances.size();
+            for (size_t i = 0; i < count; ++i) {
+                if (model.instances[i].entityId != sourceId) {
+                    continue;
+                }
+                MapInstance instance = model.instances[i];
+                instance.entityId = entityId;
+                model.instances.push_back(instance);
+                model.transforms.emplace_back(1.0f);
+                model.instanceMin.emplace_back(0.0f);
+                model.instanceMax.emplace_back(0.0f);
+                placeInstance(model, model.instances.size() - 1, entity);
+                ++added;
+            }
+        }
+        const size_t zoneCount = zones.size();
+        for (size_t i = 0; i < zoneCount; ++i) {
+            if (zones[i].zone.entityId == sourceId) {
+                MapZone zone = zones[i];
+                zone.zone.entityId = entityId;
+                zone.zone.position = entity.position;
+                zone.zone.scriptName = entity.scriptName;
+                zones.push_back(std::move(zone));
+            }
+        }
+        ++objects.stats.entities;
+        objects.stats.placed += added;
+        break;
+    }
+    case MapEntityChange::Removed: {
+        size_t removed = 0;
+        for (MapModel& model : objects.models) {
+            for (size_t i = model.instances.size(); i-- > 0;) {
+                if (model.instances[i].entityId != entityId) {
+                    continue;
+                }
+                const auto at = static_cast<std::ptrdiff_t>(i);
+                model.instances.erase(model.instances.begin() + at);
+                model.transforms.erase(model.transforms.begin() + at);
+                model.instanceMin.erase(model.instanceMin.begin() + at);
+                model.instanceMax.erase(model.instanceMax.begin() + at);
+                ++removed;
+            }
+        }
+        std::erase_if(zones, [entityId](const MapZone& zone) { return zone.zone.entityId == entityId; });
+        objects.stats.entities -= objects.stats.entities > 0 ? 1 : 0;
+        objects.stats.placed -= std::min(objects.stats.placed, removed);
+        break;
+    }
+    }
+
+    // the places of the entities after the edit, read off the file
+    for (MapModel& model : objects.models) {
+        for (MapInstance& instance : model.instances) {
+            const auto place = places.find(instance.entityId);
+            if (place == places.end()) {
+                return false;
+            }
+            instance.group = place->second.group;
+            instance.entity = place->second.entity;
+        }
+    }
+    for (MapZone& zone : zones) {
+        const auto place = places.find(zone.zone.entityId);
+        if (place == places.end()) {
+            return false;
+        }
+        zone.zone.group = place->second.group;
+        zone.zone.entity = place->second.entity;
+    }
+
+    // the markers follow from the file and the instances; each batch draws
+    // through the item it was uploaded into, so a batch the scene never had
+    // would need an upload
+    MapMarkers markers = buildMapMarkers(map, objects);
+    std::vector<bool> kept(built.markers.batches.size(), false);
+    for (MapMarkerBatch& batch : markers.batches) {
+        bool matched = false;
+        for (size_t i = 0; i < built.markers.batches.size(); ++i) {
+            if (!kept[i] && sameBatch(batch, built.markers.batches[i])) {
+                batch.item = built.markers.batches[i].item;
+                kept[i] = true;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched && !batch.markers.empty()) {
+            return false;
+        }
+    }
+    // a batch left with nothing stays, empty, so the filter clears its buffer
+    for (size_t i = 0; i < built.markers.batches.size(); ++i) {
+        if (!kept[i]) {
+            MapMarkerBatch empty = std::move(built.markers.batches[i]);
+            empty.transforms.clear();
+            empty.markers.clear();
+            markers.batches.push_back(std::move(empty));
+        }
+    }
+
+    built.objects = std::move(objects);
+    built.zones = std::move(zones);
+    built.markers = std::move(markers);
+    built.links = buildMapLinks(map);
+    built.lights = buildMapLights(map);
+    if (change == MapEntityChange::Moved) {
+        placeMapEntity(built, *found->second.record);
+    }
+    numberMapPicks(built);
+    return true;
+}
+
+} // namespace th::render

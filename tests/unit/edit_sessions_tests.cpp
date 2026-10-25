@@ -219,3 +219,67 @@ TEST_CASE("a step that fails leaves the sessions as they were", "[app][edit][ses
     CHECK(Bytes(undone->session.bytes().begin(), undone->session.bytes().end()) == testMap());
     CHECK(base->edits().size() == 1);
 }
+
+TEST_CASE("a move, a copy and a removal are steps the map scene follows in place", "[app][edit][session]")
+{
+    const std::filesystem::path root = testGame();
+    EditSessions sessions;
+    const auto step = [&](EditSessions::StepKind kind, const std::string& line) {
+        lab::EditRequest asked;
+        if (!line.empty()) {
+            Result<lab::EditRequest> parsed = lab::parseEditRequest(line);
+            REQUIRE(parsed);
+            asked = std::move(*parsed);
+        }
+        Result<EditSessions::StepResult> result =
+            EditSessions::step(sessions.find(kMap), root / kMap, kMap, kind, asked);
+        REQUIRE(result);
+        sessions.adopt(kMap, std::make_shared<const lab::EditSession>(result->session), kind);
+        return EditSessions::mapStepOf(result->edit, kind);
+    };
+    using Kind = EditSessions::MapStep::Kind;
+    using Step = EditSessions::StepKind;
+
+    // the position by its name and the rotation: a move, whichever way it goes
+    std::optional<EditSessions::MapStep> moved = step(Step::Apply, "entity=11 position 4,5,6");
+    REQUIRE(moved);
+    CHECK(moved->kind == Kind::Move);
+    CHECK(moved->entity == 11);
+    moved = step(Step::Undo, "");
+    REQUIRE(moved);
+    CHECK(moved->kind == Kind::Move);
+    CHECK(step(Step::Redo, "")->kind == Kind::Move);
+    lab::SessionEdit turned;
+    turned.request.locator = lab::EditLocator::ofEntity(13);
+    turned.request.field = "21";
+    REQUIRE(EditSessions::mapStepOf(turned, Step::Apply));
+    CHECK(EditSessions::mapStepOf(turned, Step::Apply)->kind == Kind::Move);
+
+    // a copy adds the entity it gave an id to; taken back, that entity goes
+    const std::optional<EditSessions::MapStep> copied = step(Step::Apply, "copy entity=11 position=1,1,1");
+    REQUIRE(copied);
+    CHECK(copied->kind == Kind::Add);
+    CHECK(copied->entity == 14);
+    CHECK(copied->source == 11);
+    const std::optional<EditSessions::MapStep> uncopied = step(Step::Undo, "");
+    REQUIRE(uncopied);
+    CHECK(uncopied->kind == Kind::Remove);
+    CHECK(uncopied->entity == 14);
+    CHECK(step(Step::Redo, "")->kind == Kind::Add);
+
+    // a removal, applied or applied again; taken back, the map is read again
+    const std::optional<EditSessions::MapStep> removed = step(Step::Apply, "remove entity=13");
+    REQUIRE(removed);
+    CHECK(removed->kind == Kind::Remove);
+    CHECK(removed->entity == 13);
+    CHECK_FALSE(step(Step::Undo, ""));
+    CHECK(step(Step::Redo, "")->kind == Kind::Remove);
+
+    // any other field of an entity, a field of a pack record: no
+    CHECK_FALSE(step(Step::Apply, "entity=12 12 PQ_RENAMED"));
+    lab::SessionEdit record;
+    record.request.kind = lab::EditRequest::Kind::Copy;
+    record.request.locator = lab::EditLocator::record("[TEST]MESH\\1");
+    record.request.newId = 71303368;
+    CHECK_FALSE(EditSessions::mapStepOf(record, Step::Apply));
+}

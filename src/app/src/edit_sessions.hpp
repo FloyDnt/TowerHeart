@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,31 @@ public:
     [[nodiscard]] static Result<StepResult> step(const Session& base, const std::filesystem::path& path,
                                                  const std::filesystem::path& relative, StepKind kind,
                                                  const lab::EditRequest& request);
+
+    /// How the scene of an open map follows one step of the session of that
+    /// map without reading the map from scratch: an entity moved or turned
+    /// (field 20 or 21 set), an entity added (a copy applied or applied again)
+    /// or one taken out (a removal applied or applied again, a copy taken
+    /// back).
+    struct MapStep
+    {
+        enum class Kind
+        {
+            Move,
+            Add,
+            Remove
+        };
+
+        Kind kind = Kind::Move;
+        u32 entity = 0; // the entity moved, added or taken out
+        u32 source = 0; // Add: the entity the new one is a copy of
+    };
+
+    /// The step `edit` took (applied, taken back or applied again) as the scene
+    /// of its map can follow it, or none when the map has to be read again:
+    /// any other field, an edit of a pack or of the top list, a removal taken
+    /// back (the scene no longer holds what the entity drew).
+    [[nodiscard]] static std::optional<MapStep> mapStepOf(const lab::SessionEdit& edit, StepKind kind);
 
     /// Takes the session a step of that kind produced for the file.
     void adopt(const std::string& file, Session session, StepKind kind);

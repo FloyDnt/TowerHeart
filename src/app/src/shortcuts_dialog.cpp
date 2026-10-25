@@ -18,7 +18,7 @@ namespace {
 
 // the order the groups are listed in; a where the table never uses would
 // just add an empty group nobody sees below
-constexpr std::array<const char*, 5> kGroupOrder = {"Window", "Viewport", "Assets", "Inspector", "Fly camera"};
+constexpr std::array<const char*, 6> kGroupOrder = {"Window", "Viewport", "Map", "Assets", "Inspector", "Fly camera"};
 
 } // namespace
 

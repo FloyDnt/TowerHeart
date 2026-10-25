@@ -1,5 +1,6 @@
 #include <th/core/log.hpp>
 #include <th/image/loader.hpp>
+#include <th/render/map_edit.hpp>
 #include <th/render/map_scene.hpp>
 
 #include <algorithm>
@@ -217,21 +218,7 @@ MapScene buildMapScene(const map::Map& source)
     built.waterLevel = terrain.waterLevel;
     built.palette = terrainPalette();
     built.links = buildMapLinks(source);
-    for (size_t g = 0; g < source.groups.size(); ++g) {
-        const map::EntityGroup& group = source.groups[g];
-        for (size_t e = 0; e < group.entities.size(); ++e) {
-            const map::Entity& entity = group.entities[e];
-            if (!entity.hasLight || !entity.hasTransform) {
-                continue;
-            }
-            MapPointLight light;
-            light.light = pointLightLook(entity);
-            light.entityId = entity.id;
-            light.group = static_cast<u32>(g);
-            light.entity = static_cast<u32>(e);
-            built.lights.push_back(light);
-        }
-    }
+    built.lights = buildMapLights(source);
     if (terrain.width < 2 || terrain.height < 2 ||
         terrain.cells.size() < static_cast<size_t>(terrain.width) * terrain.height) {
         log::warning(kLog, "map {} carries no usable height grid", source.mapId);

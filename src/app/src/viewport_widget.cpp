@@ -6,7 +6,9 @@
 
 #include <th/core/log.hpp>
 #include <th/map/map.hpp>
+#include <th/map/placement.hpp>
 #include <th/render/map_calls.hpp>
+#include <th/render/map_edit.hpp>
 #include <th/render/map_zones.hpp>
 
 #include <QElapsedTimer>
@@ -640,6 +642,266 @@ void ViewportWidget::refreshZones()
     m_scene.lines[static_cast<size_t>(m_zonesLine)] = render::zoneLines(m_map->zones, m_mapFilter);
 }
 
+void ViewportWidget::refreshMapScene()
+{
+    if (!m_map) {
+        return;
+    }
+    if (m_renderer.ready()) {
+        makeCurrent();
+        applyMapFilter();
+        doneCurrent();
+    }
+    m_cullDirty = true;
+    refreshSelection();
+    // the step that just landed may be one behind what the pointer shows
+    if (m_entityDrag) {
+        previewEntity(m_entityDrag->entity, m_entityDrag->shown);
+    } else if (m_nudge) {
+        previewEntity(m_nudge->entity, m_nudge->shown);
+    }
+    update();
+}
+
+std::optional<glm::vec3> ViewportWidget::shownEntityPosition() const
+{
+    const map::Entity* entity = m_context.mapEntity();
+    if (entity == nullptr || !entity->hasTransform) {
+        return std::nullopt;
+    }
+    if (m_entityDrag && m_entityDrag->entity == entity->id) {
+        return m_entityDrag->shown;
+    }
+    if (m_nudge && m_nudge->entity == entity->id) {
+        return m_nudge->shown;
+    }
+    // a move sent and not applied yet: the file still has the place before it
+    if (m_sentEntity == entity->id && m_context.editBusy()) {
+        return m_sentPosition;
+    }
+    return glm::vec3(entity->position.x, entity->position.y, entity->position.z);
+}
+
+unsigned ViewportWidget::pickAt(const QPointF& local)
+{
+    if (!m_renderer.ready()) {
+        return 0;
+    }
+    makeCurrent();
+    const qreal dpr = devicePixelRatioF();
+    const unsigned id =
+        m_renderer.pick(m_scene, m_camera, static_cast<u32>(width() * dpr), static_cast<u32>(height() * dpr),
+                        static_cast<u32>(local.x() * dpr), static_cast<u32>(local.y() * dpr));
+    doneCurrent();
+    return id;
+}
+
+glm::vec2 ViewportWidget::viewSize() const
+{
+    return glm::vec2(static_cast<float>(std::max(width(), 1)), static_cast<float>(std::max(height(), 1)));
+}
+
+glm::mat4 ViewportWidget::viewProjection() const
+{
+    const glm::vec2 size = viewSize();
+    return m_camera.projection(size.x / size.y) * m_camera.view();
+}
+
+bool ViewportWidget::beginEntityDrag(const QPointF& local, bool vertical)
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const map::Entity* entity = m_context.mapEntity();
+    const std::optional<glm::vec3> position = shownEntityPosition();
+    if (!m_map || !file || entity == nullptr || !position) {
+        return false;
+    }
+    const render::Ray ray = render::pixelRay(
+        viewProjection(), glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
+    const std::optional<render::EntityDrag> drag =
+        render::beginEntityDrag(file->terrain, *position, ray, m_camera.forward(), vertical);
+    if (!drag) {
+        return false;
+    }
+    m_entityDrag = EntityDragState{entity->id, *drag, *position, *position, vertical};
+    return true;
+}
+
+void ViewportWidget::moveEntityDrag(const QPointF& local, Qt::KeyboardModifiers modifiers)
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (!m_entityDrag || !file) {
+        return;
+    }
+    const bool vertical = modifiers.testFlag(Qt::ShiftModifier);
+    const bool snap = modifiers.testFlag(Qt::ControlModifier);
+    const render::Ray ray = render::pixelRay(
+        viewProjection(), glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
+    if (vertical != m_entityDrag->vertical) {
+        // Shift pressed or let go: a new drag from where the entity is shown
+        if (const std::optional<render::EntityDrag> again =
+                render::beginEntityDrag(file->terrain, m_entityDrag->shown, ray, m_camera.forward(), vertical)) {
+            m_entityDrag->drag = *again;
+            m_entityDrag->vertical = vertical;
+        }
+        return;
+    }
+    if (const std::optional<glm::vec3> position = render::dragPosition(file->terrain, m_entityDrag->drag, ray, snap)) {
+        m_entityDrag->shown = *position;
+        previewEntity(m_entityDrag->entity, *position);
+    }
+}
+
+void ViewportWidget::endEntityDrag(bool commit)
+{
+    if (!m_entityDrag) {
+        return;
+    }
+    const EntityDragState state = *m_entityDrag;
+    m_entityDrag.reset();
+    if (commit && state.shown != state.original) {
+        commitEntityMove(state.entity, state.shown);
+        return;
+    }
+    previewEntity(state.entity, state.original);
+}
+
+void ViewportWidget::previewEntity(u32 entityId, const glm::vec3& position)
+{
+    const map::Entity* entity = m_context.mapEntityById(entityId);
+    if (entity == nullptr || !m_map) {
+        return;
+    }
+    map::Entity shown = *entity;
+    shown.position = Vec3{position.x, position.y, position.z};
+    const render::PlacedCopies placed = render::placeMapEntity(*m_map, shown);
+    // the instance goes up with the next cull; a marker needs its batch
+    // filled again, which brings the lines along
+    m_cullDirty = true;
+    if (placed.marker && m_renderer.ready()) {
+        makeCurrent();
+        applyMapFilter();
+        doneCurrent();
+    } else {
+        refreshLinks();
+        refreshCalls();
+        refreshZones();
+    }
+    refreshSelection();
+    update();
+}
+
+void ViewportWidget::commitEntityMove(u32 entityId, const glm::vec3& position)
+{
+    m_sentEntity = entityId;
+    m_sentPosition = position;
+    previewEntity(entityId, position);
+    m_context.moveMapEntity(entityId, Vec3{position.x, position.y, position.z});
+}
+
+bool ViewportWidget::dragSelectedEntityBy(float dx, float dz, bool vertical)
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const std::optional<glm::vec3> position = shownEntityPosition();
+    if (!file || !position || m_entityDrag) {
+        return false;
+    }
+    const glm::mat4 viewProj = viewProjection();
+    const glm::vec2 size = viewSize();
+    const std::optional<glm::vec2> from = render::projectToPixel(viewProj, *position, size);
+    if (!from || !beginEntityDrag(QPointF(from->x, from->y), vertical)) {
+        return false;
+    }
+    // the pointer goes where the ground point it took lands once moved
+    const render::EntityDrag& drag = m_entityDrag->drag;
+    glm::vec3 target = drag.grab;
+    if (vertical) {
+        target.y += dz;
+    } else {
+        target.x += dx;
+        target.z += dz;
+        if (drag.ground == render::DragGround::Terrain) {
+            target.y = map::groundHeight(file->terrain, target.x, target.z);
+        }
+    }
+    const std::optional<glm::vec2> to = render::projectToPixel(viewProj, target, size);
+    if (!to) {
+        endEntityDrag(false);
+        return false;
+    }
+    moveEntityDrag(QPointF(to->x, to->y), vertical ? Qt::ShiftModifier : Qt::NoModifier);
+    endEntityDrag(true);
+    return true;
+}
+
+bool ViewportWidget::nudgeSelectedEntity(const glm::vec3& delta)
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const map::Entity* entity = m_context.mapEntity();
+    const std::optional<glm::vec3> position = shownEntityPosition();
+    if (!file || entity == nullptr || !position || m_entityDrag || m_nudge) {
+        return false;
+    }
+    commitEntityMove(entity->id, render::nudgedPosition(file->terrain, *position, delta));
+    return true;
+}
+
+bool ViewportWidget::nudgeKey(const QKeyEvent& event, bool down)
+{
+    const int key = event.key();
+    if (key != Qt::Key_Left && key != Qt::Key_Right && key != Qt::Key_Up && key != Qt::Key_Down &&
+        key != Qt::Key_PageUp && key != Qt::Key_PageDown) {
+        return false;
+    }
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (!down) {
+        if (!m_nudge || m_nudge->held.erase(key) == 0) {
+            return false;
+        }
+        if (!m_nudge->held.empty()) {
+            return true;
+        }
+        // the last key of the chord let go: the presses are one request
+        const NudgeState state = *m_nudge;
+        m_nudge.reset();
+        if (state.delta != glm::vec3(0.0f)) {
+            commitEntityMove(state.entity, state.shown);
+        } else {
+            previewEntity(state.entity, state.original);
+        }
+        return true;
+    }
+    const map::Entity* entity = m_context.mapEntity();
+    if (!file || entity == nullptr || m_entityDrag) {
+        return false;
+    }
+    if (!m_nudge) {
+        const std::optional<glm::vec3> position = shownEntityPosition();
+        if (!position) {
+            return false;
+        }
+        m_nudge = NudgeState{entity->id, *position, glm::vec3(0.0f), *position, {}};
+    }
+    if (event.isAutoRepeat() || m_nudge->entity != entity->id) {
+        return true; // a held key is one press, not a stream of them
+    }
+    const float step = event.modifiers().testFlag(Qt::ShiftModifier) ? 0.1f : 1.0f;
+    glm::vec3 axis(0.0f);
+    switch (key) {
+    case Qt::Key_Up: axis = render::nudgeAxis(render::NudgeKey::Up, m_camera.forward()); break;
+    case Qt::Key_Down: axis = render::nudgeAxis(render::NudgeKey::Down, m_camera.forward()); break;
+    case Qt::Key_Left: axis = render::nudgeAxis(render::NudgeKey::Left, m_camera.forward()); break;
+    case Qt::Key_Right: axis = render::nudgeAxis(render::NudgeKey::Right, m_camera.forward()); break;
+    case Qt::Key_PageUp: axis = glm::vec3(0.0f, 1.0f, 0.0f); break;
+    case Qt::Key_PageDown: axis = glm::vec3(0.0f, -1.0f, 0.0f); break;
+    default: break;
+    }
+    m_nudge->held.insert(key);
+    m_nudge->delta += axis * step;
+    m_nudge->shown = render::nudgedPosition(file->terrain, m_nudge->original, m_nudge->delta);
+    previewEntity(m_nudge->entity, m_nudge->shown);
+    return true;
+}
+
 const std::vector<Mat4>& ViewportWidget::overlayWorlds() const
 {
     // the player holds the rest pose too, but only once it has been given the
@@ -880,6 +1142,24 @@ void ViewportWidget::frameScene()
     update();
 }
 
+bool ViewportWidget::frameSelectedEntity()
+{
+    const render::MapPick* pick = m_context.mapPick();
+    if (!m_map || pick == nullptr) {
+        return false;
+    }
+    const geometry::Obb box = render::mapPickBounds(*m_map, *pick);
+    const glm::vec3 centre(box.center.x, box.center.y, box.center.z);
+    // a pebble framed alone would fill the picture: the frame takes in the
+    // ground a few units around it as well
+    constexpr float kMinimumReach = 6.0f;
+    const float reach = std::max(glm::length(glm::vec3(box.halfSize.x, box.halfSize.y, box.halfSize.z)), kMinimumReach);
+    m_camera.frame(centre - glm::vec3(reach), centre + glm::vec3(reach));
+    m_cullDirty = true;
+    update();
+    return true;
+}
+
 void ViewportWidget::applyCameraPreset(render::Camera::Preset preset)
 {
     glm::vec3 lo, hi;
@@ -949,9 +1229,22 @@ void ViewportWidget::applyDocumentCamera()
 void ViewportWidget::mousePressEvent(QMouseEvent* event)
 {
     m_lastMouse = event->pos();
+    m_pressMouse = event->pos();
     m_buttons = event->buttons();
     m_dragged = false;
+    m_dragCancelled = false;
     setFocus();
+    // the left button on the selected entity of a map takes it for a drag
+    // instead of turning the camera
+    if (event->button() == Qt::LeftButton && m_map && !m_nudge && !m_entityDrag) {
+        const map::Entity* selected = m_context.mapEntity();
+        if (selected != nullptr && selected->hasTransform) {
+            const render::MapPick* pick = render::mapPickOf(*m_map, pickAt(event->position()));
+            if (pick != nullptr && pick->entityId == selected->id) {
+                beginEntityDrag(event->position(), event->modifiers().testFlag(Qt::ShiftModifier));
+            }
+        }
+    }
 }
 
 void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
@@ -964,6 +1257,15 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
     m_lastMouse = event->pos();
     if (delta.manhattanLength() > 2) {
         m_dragged = true;
+    }
+    if (m_entityDrag || m_dragCancelled) {
+        if ((event->pos() - m_pressMouse).manhattanLength() > 2) {
+            m_dragged = true;
+        }
+        if (m_entityDrag && m_dragged) {
+            moveEntityDrag(event->position(), event->modifiers());
+        }
+        return;
     }
     const float sensitivity = 0.008f;
     if (m_camera.mode() == render::Camera::Mode::Fly) {
@@ -988,6 +1290,42 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 
 void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && (m_entityDrag || m_dragCancelled)) {
+        const bool cancelled = std::exchange(m_dragCancelled, false);
+        if (m_entityDrag && m_dragged) {
+            endEntityDrag(true); // one request: the place the button let go at
+            m_buttons = Qt::NoButton;
+            return;
+        }
+        endEntityDrag(false); // a click on the selected entity, which picks it again below
+        if (cancelled) {
+            m_buttons = Qt::NoButton;
+            return;
+        }
+    }
+    if (!m_dragged && (event->pos() - m_pressMouse).manhattanLength() <= 2 && event->button() == Qt::RightButton &&
+        m_map) {
+        // a right click on an entity selects it and asks for its menu
+        const unsigned id = pickAt(event->position());
+        if (render::mapPickOf(*m_map, id) != nullptr) {
+            emit picked(id);
+            m_menuPlace.reset();
+            const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+            if (const std::optional<glm::vec3> position = shownEntityPosition(); position && file) {
+                const render::Ray ray = render::pixelRay(
+                    viewProjection(),
+                    glm::vec2(static_cast<float>(event->position().x()), static_cast<float>(event->position().y())),
+                    viewSize());
+                if (const std::optional<render::EntityDrag> place =
+                        render::beginEntityDrag(file->terrain, *position, ray, m_camera.forward(), false)) {
+                    m_menuPlace = place->grab;
+                }
+            }
+            m_buttons = Qt::NoButton;
+            emit entityMenuAsked(event->globalPosition().toPoint());
+            return;
+        }
+    }
     if (!m_dragged && event->button() == Qt::LeftButton && m_renderer.ready()) {
         makeCurrent();
         const qreal dpr = devicePixelRatioF();
@@ -1019,6 +1357,21 @@ void ViewportWidget::wheelEvent(QWheelEvent* event)
 
 void ViewportWidget::keyPressEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Escape && (m_entityDrag || m_nudge)) {
+        // the entity goes back to where it was taken, and nothing is asked
+        if (m_entityDrag) {
+            endEntityDrag(false);
+            m_dragCancelled = true;
+        } else {
+            const NudgeState state = *m_nudge;
+            m_nudge.reset();
+            previewEntity(state.entity, state.original);
+        }
+        return;
+    }
+    if (nudgeKey(*event, true)) {
+        return;
+    }
     // auto-repeat would otherwise refire this same key over and over while it
     // is held, which is not a new press; the flag it would set is already set
     if (event->isAutoRepeat() || !setFlyKey(*event, true)) {
@@ -1030,6 +1383,9 @@ void ViewportWidget::keyPressEvent(QKeyEvent* event)
 
 void ViewportWidget::keyReleaseEvent(QKeyEvent* event)
 {
+    if (!event->isAutoRepeat() && nudgeKey(*event, false)) {
+        return;
+    }
     if (event->isAutoRepeat() || !setFlyKey(*event, false)) {
         QOpenGLWidget::keyReleaseEvent(event);
         return;
@@ -1044,6 +1400,16 @@ void ViewportWidget::focusOutEvent(QFocusEvent* event)
     // forever and the camera would drift off on its own
     m_flyInput = render::FlyInput{};
     syncFrameTimer();
+    // a nudge whose keys were let go elsewhere ends with what it had
+    if (m_nudge) {
+        const NudgeState state = *m_nudge;
+        m_nudge.reset();
+        if (state.delta != glm::vec3(0.0f)) {
+            commitEntityMove(state.entity, state.shown);
+        } else {
+            previewEntity(state.entity, state.original);
+        }
+    }
     QOpenGLWidget::focusOutEvent(event);
 }
 

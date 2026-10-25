@@ -13,6 +13,7 @@
 #include <th/export/cutscene_view.hpp>
 #include <th/export/export_job.hpp>
 #include <th/image/image.hpp>
+#include <th/map/references.hpp>
 #include <th/map/script_calls.hpp>
 #include <th/map/script_index.hpp>
 #include <th/map/template_index.hpp>
@@ -173,6 +174,21 @@ public:
     /// click in the viewport selects the one it hit. An id the map does not
     /// carry, or one no copy on screen stands for, selects nothing.
     void selectMapEntityById(u32 entityId);
+
+    /// The record of the open map with that entity id, or null.
+    [[nodiscard]] const map::Entity* mapEntityById(u32 entityId) const;
+
+    /// Edits of the open map by entity, each one request of its session and
+    /// one step of the Edit menu: field 20 set to `position` ("position of
+    /// <name>"), a copy standing at `position` (the copy is selected once it
+    /// is in), the entity taken out. The scene follows in place
+    /// (updateMapScene) where it can.
+    void moveMapEntity(u32 entityId, const Vec3& position);
+    void copyMapEntity(u32 entityId, const Vec3& position);
+    void removeMapEntity(u32 entityId);
+    /// What in the open map refers to that entity, by id or by name: what a
+    /// removal leaves dangling (map::referencesTo).
+    [[nodiscard]] std::vector<map::EntityReference> mapReferencesTo(u32 entityId) const;
 
     /// What the Cutscenes panel has picked of the open map: a body of item
     /// 120, one of its tracks, and one event on that track. -1 stands for
@@ -620,6 +636,11 @@ signals:
     /// edit: the scene is new, the camera and the switches of the window stay,
     /// and the selected entity is selected again by its id.
     void mapReloaded();
+    /// The scene of the open map followed a step of its session in place
+    /// (render::updateMapScene): the same scene object with a few matrices
+    /// and lists changed, the parsed file and its bytes new. The viewport
+    /// fills its buffers again; the selection follows as mapEntitySelected().
+    void mapPatched();
 
     /// Emitted on the UI thread, whichever thread reported the change.
     void jobStarted(quint64 id);
@@ -668,6 +689,13 @@ private:
     {
         std::optional<EditSessions::StepResult> result;
         EditSessions::StepKind kind = EditSessions::StepKind::Apply;
+        lab::EditRequest request;
+        /// The open map parsed from the bytes after the step, when the step is
+        /// one its scene follows in place (EditSessions::mapStepOf).
+        std::shared_ptr<const map::Map> map;
+        std::shared_ptr<const map::MapScriptIndex> scripts;
+        std::shared_ptr<const Bytes> bytes;
+        map::MapScriptCalls calls;
     };
 
     /// The steps of one file: the one running, the ones waiting behind it.
@@ -783,10 +811,18 @@ private:
     /// that file runs.
     void queueEdit(const std::string& file, EditOp op);
     void startNextEdit(const std::string& file);
-    /// Reads the open map again from the bytes of its session.
-    void reloadMap();
+    /// Reads the open map again from the bytes of its session; the entity
+    /// with the id `select` is selected once it is in (0: none), the one
+    /// selected now when no id is given.
+    void reloadMap(std::optional<u32> select = std::nullopt);
+    /// Brings the scene of the open map up to a step of its session in place;
+    /// false when it cannot, and the map is to be read again.
+    bool patchMap(EditSlot& slot, const EditSessions::MapStep& step, u32 select);
+    /// The request of an edit of the open map, applied to its file.
+    void applyMapEdit(lab::EditRequest request);
     /// The map job over `bytes` (the file when null), shared by openMap() and reloadMap().
-    void startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload);
+    void startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload,
+                     std::optional<u32> select = std::nullopt);
 
     /// Points the Material section at whatever the UI selected: a material
     /// asset picked in the browser wins, otherwise the material of the
