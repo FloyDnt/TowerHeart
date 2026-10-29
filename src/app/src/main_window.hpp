@@ -51,9 +51,10 @@ class LabDocument;
 class ToastStack;
 class EditHistory;
 
-/// One switch that moves or turns an entity of the open map through the code
-/// of the mouse or the keys: its name ("--drag", "--nudge", "--rotate",
-/// "--move-axis") and its value, kept in the order of the command line.
+/// One switch that selects entities of the open map or moves or turns them
+/// through the code of the mouse or the keys: its name ("--select", "--box",
+/// "--drag", "--nudge", "--rotate", "--move-axis") and its value, kept in the
+/// order of the command line.
 struct EntitySwitch
 {
     QString name;
@@ -184,12 +185,17 @@ public:
     /// owner set. A parse error is logged and nothing changes.
     void applySettingsSwitch(const QString& settings);
 
-    /// The --edit, --drag, --nudge, --rotate, --move-axis, --undo, --hover and
-    /// --save-mod switches: once the asset `target` names is open (the map, or
-    /// the record of a pack), each edit is applied to its file in turn
-    /// ("<locator> <field> <value>", as thcli mod recipe takes them), then each
-    /// switch of `moves` in its order selects its entity and goes through the
-    /// code of the mouse or the keys: a drag ("<id> dx,dz",
+    /// The --edit, --select, --box, --drag, --nudge, --rotate, --move-axis,
+    /// --undo, --hover and --save-mod switches: once the asset `target` names
+    /// is open (the map, or the record of a pack), each edit is applied to its
+    /// file in turn ("<locator> <field> <value>", as thcli mod recipe takes
+    /// them), then each switch of `moves` in its order: a selection of several
+    /// entities ("<id>,<id>,...", AppContext::selectMapEntities) or of the ones
+    /// a box takes ("x0,y0,x1,y1" in logical pixels of the viewport,
+    /// ViewportWidget::selectByBox), or a move that makes its entity the
+    /// current one (of the selection when it is in it, else alone) and goes
+    /// through the code of the mouse or the keys for the whole selection: a
+    /// drag ("<id> dx,dz",
     /// ViewportWidget::dragSelectedEntityBy), a nudge ("<id> dx,dy,dz",
     /// nudgeSelectedEntity), a turn by a ring of the gizmo ("<id> x|y|z
     /// degrees", turnSelectedEntityBy) or a move along an arrow ("<id> x|y|z
@@ -314,6 +320,8 @@ private:
     CutscenePanel* m_cutscenes = nullptr;
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
+    /// "3 entities selected" while a map has a selection.
+    QLabel* m_selectionStatus = nullptr;
     QLabel* m_stats = nullptr;
     QLabel* m_frameTime = nullptr;
     // overlay switches of the View menu, kept so --overlays moves the same

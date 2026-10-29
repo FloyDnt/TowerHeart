@@ -283,3 +283,97 @@ TEST_CASE("a move, a copy and a removal are steps the map scene follows in place
     record.request.newId = 71303368;
     CHECK_FALSE(EditSessions::mapStepOf(record, Step::Apply));
 }
+
+TEST_CASE("a batch is one step of the sessions, and the scene and the selection follow its parts",
+          "[app][edit][session][batch]")
+{
+    const std::filesystem::path root = testGame();
+    EditSessions sessions;
+    const auto batchStep = [&](EditSessions::StepKind kind, std::vector<std::string> lines) {
+        std::vector<lab::EditRequest> requests;
+        for (const std::string& line : lines) {
+            Result<lab::EditRequest> parsed = lab::parseEditRequest(line);
+            REQUIRE(parsed);
+            requests.push_back(std::move(*parsed));
+        }
+        Result<EditSessions::StepResult> result =
+            EditSessions::step(sessions.find(kMap), root / kMap, kMap, kind, {}, {}, "move of 2 entities", requests);
+        INFO((result ? std::string() : result.error().message));
+        REQUIRE(result);
+        sessions.adopt(kMap, std::make_shared<const lab::EditSession>(result->session), kind);
+        return result->edit;
+    };
+    using Kind = EditSessions::MapStep::Kind;
+    using Step = EditSessions::StepKind;
+
+    // a batch of two moves: one step of the history, one entry of the session,
+    // two moves of the scene
+    const lab::SessionEdit moved = batchStep(Step::Apply, {"entity=11 20 4,5,6", "entity=12 20 7,8,9"});
+    CHECK(moved.isBatch());
+    CHECK(sessions.history().size() == 1);
+    CHECK(sessions.history()[0].label == "move of 2 entities");
+    CHECK(sessions.find(kMap)->edits().size() == 1);
+    CHECK(sessions.edited(kMap, lab::EditLocator::ofEntity(12), "20"));
+    std::optional<std::vector<EditSessions::MapStep>> steps = EditSessions::mapStepsOf(moved, Step::Apply);
+    REQUIRE(steps);
+    REQUIRE(steps->size() == 2);
+    CHECK((*steps)[0].kind == Kind::Move);
+    CHECK((*steps)[1].entity == 12);
+
+    // taken back as one: the parts the other way round
+    Result<EditSessions::StepResult> undone =
+        EditSessions::step(sessions.find(kMap), root / kMap, kMap, Step::Undo, {});
+    REQUIRE(undone);
+    CHECK(undone->edit.isBatch());
+    CHECK(Bytes(undone->session.bytes().begin(), undone->session.bytes().end()) == testMap());
+    steps = EditSessions::mapStepsOf(undone->edit, Step::Undo);
+    REQUIRE(steps);
+    CHECK((*steps)[0].entity == 12);
+    CHECK((*steps)[1].entity == 11);
+    sessions.adopt(kMap, std::make_shared<const lab::EditSession>(undone->session), Step::Undo);
+    CHECK(sessions.history().empty());
+
+    // copies and removals: added and taken out in place, the copies selected
+    const lab::SessionEdit copied =
+        batchStep(Step::Apply, {"copy entity=11 position=1,1,1", "copy entity=12 position=2,2,2"});
+    steps = EditSessions::mapStepsOf(copied, Step::Apply);
+    REQUIRE(steps);
+    CHECK((*steps)[0].kind == Kind::Add);
+    CHECK((*steps)[0].entity == 14);
+    CHECK((*steps)[0].source == 11);
+    CHECK((*steps)[1].entity == 15);
+    const EditSessions::MapSelection both{{11, 12}, 12};
+    EditSessions::MapSelection after = EditSessions::selectionAfter(copied, Step::Apply, both);
+    CHECK(after.ids == std::vector<u32>{14, 15});
+    CHECK(after.current == 15);
+    // the copies taken back: the originals come back
+    after = EditSessions::selectionAfter(copied, Step::Undo, after);
+    CHECK(after == both);
+    // a selection that holds none of the originals stays
+    const EditSessions::MapSelection other{{13}, 13};
+    CHECK(EditSessions::selectionAfter(copied, Step::Apply, other) == other);
+    // a removal of two: they leave the selection, the current one passes on
+    lab::SessionEdit removal;
+    removal.batch = "removal of 2 entities";
+    for (const u32 id : {11u, 13u}) {
+        lab::SessionEdit part;
+        part.request.kind = lab::EditRequest::Kind::Remove;
+        part.request.locator = lab::EditLocator::ofEntity(id);
+        removal.parts.push_back(part);
+    }
+    after = EditSessions::selectionAfter(removal, Step::Apply, EditSessions::MapSelection{{11, 12, 13}, 11});
+    CHECK(after.ids == std::vector<u32>{12});
+    CHECK(after.current == 12);
+    steps = EditSessions::mapStepsOf(removal, Step::Apply);
+    REQUIRE(steps);
+    CHECK((*steps)[1].kind == Kind::Remove);
+    // a removal taken back reads the map again, and so does a batch with any
+    // part the scene cannot follow
+    CHECK_FALSE(EditSessions::mapStepsOf(removal, Step::Undo));
+    lab::SessionEdit renamed = removal;
+    renamed.parts[1].request.kind = lab::EditRequest::Kind::Set;
+    renamed.parts[1].request.field = "12";
+    CHECK_FALSE(EditSessions::mapStepsOf(renamed, Step::Apply));
+    // a move keeps the selection as it is
+    CHECK(EditSessions::selectionAfter(moved, Step::Apply, both) == both);
+}

@@ -1088,7 +1088,7 @@ void AppContext::openMap(const AssetRef& ref)
     startMapJob(*entry, session ? session->sharedBytes() : nullptr, false);
 }
 
-void AppContext::reloadMap(std::optional<u32> select)
+void AppContext::reloadMap(std::optional<EditSessions::MapSelection> selection)
 {
     if (!m_mapRef || !m_catalog) {
         return;
@@ -1098,11 +1098,11 @@ void AppContext::reloadMap(std::optional<u32> select)
     if (entry == nullptr) {
         return;
     }
-    startMapJob(*entry, session ? session->sharedBytes() : nullptr, true, select);
+    startMapJob(*entry, session ? session->sharedBytes() : nullptr, true, std::move(selection));
 }
 
 void AppContext::startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload,
-                             std::optional<u32> select)
+                             std::optional<EditSessions::MapSelection> selection)
 {
     const std::shared_ptr<const project::Catalog> catalog = m_catalog;
     if (!m_project || !catalog) {
@@ -1115,10 +1115,11 @@ void AppContext::startMapJob(const project::AssetEntry& entry, std::shared_ptr<c
     auto slot = std::make_shared<MapSlot>();
     slot->ref = catalog->refOf(entry);
     slot->reload = reload;
-    if (select) {
-        slot->selectedEntity = *select;
-    } else if (const map::Entity* selected = reload ? mapEntity() : nullptr) {
-        slot->selectedEntity = selected->id;
+    if (selection) {
+        slot->selection = std::move(*selection);
+    } else if (reload) {
+        const map::Entity* current = mapEntity();
+        slot->selection = EditSessions::MapSelection{m_selection, current != nullptr ? current->id : 0};
     }
     m_mapSlot = slot;
     const std::filesystem::path path = entry.file;
@@ -1244,11 +1245,117 @@ void AppContext::selectMapEntity(u32 pickId)
 {
     // an id no longer in the table is the same as none: the map behind it was
     // replaced while the click was in flight
-    const u32 wanted = m_mapScene && render::mapPickOf(*m_mapScene, pickId) != nullptr ? pickId : 0;
-    if (m_mapPick == wanted) {
+    const render::MapPick* pick = m_mapScene ? render::mapPickOf(*m_mapScene, pickId) : nullptr;
+    const u32 wanted = pick != nullptr ? pickId : 0;
+    std::vector<u32> selection;
+    if (pick != nullptr) {
+        selection.push_back(pick->entityId);
+    }
+    if (m_mapPick == wanted && m_selection == selection) {
         return;
     }
     m_mapPick = wanted;
+    m_selection = std::move(selection);
+    emit mapEntitySelected(m_mapPick);
+}
+
+u32 AppContext::pickOfEntity(u32 entityId) const
+{
+    if (!m_mapScene || entityId == 0) {
+        return 0;
+    }
+    for (size_t i = 0; i < m_mapScene->picks.size(); ++i) {
+        if (m_mapScene->picks[i].entityId == entityId) {
+            return static_cast<u32>(i) + 1;
+        }
+    }
+    return 0;
+}
+
+std::vector<const map::Entity*> AppContext::mapSelectionEntities() const
+{
+    std::vector<const map::Entity*> out;
+    for (const u32 id : m_selection) {
+        if (const map::Entity* entity = mapEntityById(id)) {
+            out.push_back(entity);
+        }
+    }
+    return out;
+}
+
+void AppContext::toggleMapSelection(u32 pickId)
+{
+    const render::MapPick* pick = m_mapScene ? render::mapPickOf(*m_mapScene, pickId) : nullptr;
+    if (pick == nullptr) {
+        return;
+    }
+    const auto found = std::find(m_selection.begin(), m_selection.end(), pick->entityId);
+    if (found == m_selection.end()) {
+        m_selection.push_back(pick->entityId);
+        m_mapPick = pickId;
+    } else {
+        m_selection.erase(found);
+        // the one added last becomes the current one
+        const render::MapPick* current = mapPick();
+        if (current == nullptr || current->entityId == pick->entityId) {
+            m_mapPick = m_selection.empty() ? 0 : pickOfEntity(m_selection.back());
+        }
+    }
+    emit mapEntitySelected(m_mapPick);
+}
+
+void AppContext::extendMapSelection(u32 pickId)
+{
+    const render::MapPick* pick = m_mapScene ? render::mapPickOf(*m_mapScene, pickId) : nullptr;
+    if (pick == nullptr) {
+        return;
+    }
+    if (std::find(m_selection.begin(), m_selection.end(), pick->entityId) == m_selection.end()) {
+        m_selection.push_back(pick->entityId);
+    }
+    m_mapPick = pickId;
+    emit mapEntitySelected(m_mapPick);
+}
+
+void AppContext::selectMapEntities(const std::vector<u32>& ids, bool add, u32 current)
+{
+    if (!m_mapScene) {
+        return;
+    }
+    const render::MapPick* before = mapPick();
+    const u32 beforeId = before != nullptr ? before->entityId : 0;
+    std::vector<u32> selection = add ? m_selection : std::vector<u32>{};
+    for (const u32 id : ids) {
+        if (pickOfEntity(id) != 0 && std::find(selection.begin(), selection.end(), id) == selection.end()) {
+            selection.push_back(id);
+        }
+    }
+    const auto holds = [&selection](u32 id) {
+        return id != 0 && std::find(selection.begin(), selection.end(), id) != selection.end();
+    };
+    const u32 wanted = holds(current)      ? current
+                       : holds(beforeId)   ? beforeId
+                       : selection.empty() ? 0
+                                           : selection.front();
+    m_selection = std::move(selection);
+    m_mapPick = pickOfEntity(wanted);
+    emit mapEntitySelected(m_mapPick);
+}
+
+void AppContext::restoreMapSelection(const EditSessions::MapSelection& selection)
+{
+    std::vector<u32> kept;
+    for (const u32 id : selection.ids) {
+        if (pickOfEntity(id) != 0 && std::find(kept.begin(), kept.end(), id) == kept.end()) {
+            kept.push_back(id);
+        }
+    }
+    u32 current = selection.current;
+    if (std::find(kept.begin(), kept.end(), current) == kept.end()) {
+        current = kept.empty() ? 0 : kept.front();
+    }
+    m_selection = std::move(kept);
+    m_mapPick = pickOfEntity(current);
     emit mapEntitySelected(m_mapPick);
 }
 
@@ -1300,11 +1407,9 @@ void AppContext::selectMapEntityById(u32 entityId)
     }
     // a pick id is a copy on screen, so the first copy of that record is the
     // one a name resolves to
-    for (size_t i = 0; i < m_mapScene->picks.size(); ++i) {
-        if (m_mapScene->picks[i].entityId == entityId) {
-            selectMapEntity(static_cast<u32>(i) + 1);
-            return;
-        }
+    if (const u32 pick = pickOfEntity(entityId); pick != 0) {
+        selectMapEntity(pick);
+        return;
     }
     emit statusMessage(QStringLiteral("entity %1 stands nowhere on this map").arg(entityId), 5000);
 }
@@ -1379,6 +1484,98 @@ void AppContext::removeMapEntity(u32 entityId)
     request.kind = lab::EditRequest::Kind::Remove;
     request.locator = lab::EditLocator::ofEntity(entityId);
     applyMapEdit(std::move(request));
+}
+
+namespace {
+
+/// "3 entities", "1 entity".
+std::string entityCount(size_t count)
+{
+    return count == 1 ? std::string("1 entity") : str::format("{} entities", count);
+}
+
+} // namespace
+
+void AppContext::applyMapBatch(std::string label, std::vector<lab::EditRequest> requests)
+{
+    if (!m_mapRef || requests.empty()) {
+        return;
+    }
+    applyEditBatch(m_mapRef->file, std::move(label), std::move(requests));
+}
+
+void AppContext::moveMapEntities(const std::vector<std::pair<u32, Vec3>>& moves)
+{
+    if (moves.size() == 1) {
+        moveMapEntity(moves.front().first, moves.front().second);
+        return;
+    }
+    std::vector<lab::EditRequest> requests;
+    for (const auto& [id, position] : moves) {
+        lab::EditRequest request;
+        request.locator = lab::EditLocator::ofEntity(id);
+        request.field = "20";
+        request.value.text = positionText(position);
+        requests.push_back(std::move(request));
+    }
+    applyMapBatch("move of " + entityCount(moves.size()), std::move(requests));
+}
+
+void AppContext::copyMapEntities(const std::vector<std::pair<u32, Vec3>>& copies)
+{
+    if (copies.size() == 1) {
+        copyMapEntity(copies.front().first, copies.front().second);
+        return;
+    }
+    std::vector<lab::EditRequest> requests;
+    for (const auto& [id, position] : copies) {
+        lab::EditRequest request;
+        request.kind = lab::EditRequest::Kind::Copy;
+        request.locator = lab::EditLocator::ofEntity(id);
+        request.position = positionText(position);
+        requests.push_back(std::move(request));
+    }
+    applyMapBatch("copy of " + entityCount(copies.size()), std::move(requests));
+}
+
+void AppContext::removeMapEntities(const std::vector<u32>& entityIds)
+{
+    if (entityIds.size() == 1) {
+        removeMapEntity(entityIds.front());
+        return;
+    }
+    std::vector<lab::EditRequest> requests;
+    for (const u32 id : entityIds) {
+        lab::EditRequest request;
+        request.kind = lab::EditRequest::Kind::Remove;
+        request.locator = lab::EditLocator::ofEntity(id);
+        requests.push_back(std::move(request));
+    }
+    applyMapBatch("removal of " + entityCount(entityIds.size()), std::move(requests));
+}
+
+void AppContext::turnMapEntities(const std::vector<EntityTurn>& turns, const std::string& label)
+{
+    std::vector<lab::EditRequest> requests;
+    for (const EntityTurn& turn : turns) {
+        if (turn.position) {
+            lab::EditRequest move;
+            move.locator = lab::EditLocator::ofEntity(turn.entity);
+            move.field = "20";
+            move.value.text = positionText(*turn.position);
+            requests.push_back(std::move(move));
+        }
+        lab::EditRequest rotate;
+        rotate.locator = lab::EditLocator::ofEntity(turn.entity);
+        rotate.field = "21";
+        rotate.value.text = render::rotationValueText(turn.rotation);
+        requests.push_back(std::move(rotate));
+    }
+    if (requests.size() == 1) {
+        applyMapEdit(std::move(requests.front()));
+        return;
+    }
+    applyMapBatch(label, std::move(requests));
 }
 
 void AppContext::addMapEntity(u32 templateId, const Vec3& position, const std::string& group)
@@ -1733,16 +1930,12 @@ void AppContext::adoptMap(quint64 id)
     m_mapRef = slot->ref;
     m_mapPick = 0; // the ids of the map before name nothing here
     if (slot->reload) {
-        // the same file read again after an edit: the entity selected before
-        // is found by its id, which the edit left where it was
+        // the same file read again after an edit: the entities selected before
+        // are found by their ids, which the edit left where they were
         emit mapReloaded();
-        if (slot->selectedEntity != 0) {
-            selectMapEntityById(slot->selectedEntity);
-        }
-        if (m_mapPick == 0) {
-            emit mapEntitySelected(0);
-        }
+        restoreMapSelection(slot->selection);
     } else {
+        m_selection.clear();
         emit mapOpened(QString::fromStdString(m_mapRef->name));
         emit mapEntitySelected(0);
     }
@@ -2592,6 +2785,19 @@ void AppContext::applyEdit(const std::filesystem::path& file, lab::EditRequest r
     queueEdit(editKey(file), EditOp{EditSessions::StepKind::Apply, std::move(request)});
 }
 
+void AppContext::applyEditBatch(const std::filesystem::path& file, std::string label,
+                                std::vector<lab::EditRequest> requests)
+{
+    if (!m_project || requests.empty()) {
+        return;
+    }
+    EditOp op;
+    op.kind = EditSessions::StepKind::Apply;
+    op.label = std::move(label);
+    op.batch = std::move(requests);
+    queueEdit(editKey(file), std::move(op));
+}
+
 void AppContext::undoEdit(const std::string& file)
 {
     queueEdit(file, EditOp{EditSessions::StepKind::Undo, {}});
@@ -2625,6 +2831,7 @@ void AppContext::startNextEdit(const std::string& file)
     auto slot = std::make_shared<EditSlot>();
     slot->kind = op.kind;
     slot->request = op.request;
+    slot->batch = op.batch;
     queue.slot = slot;
     // a step of the open map is parsed here as well, so the scene can follow
     // it in place: the parse is a few milliseconds, the build of a scene reads
@@ -2644,14 +2851,14 @@ void AppContext::startNextEdit(const std::string& file)
         [base, path, relative, op, slot, openMap, lookup](const JobProgress& progress, const CancelToken&) {
             progress(0.1f, "setting the field");
             Result<EditSessions::StepResult> result =
-                EditSessions::step(base, path, relative, op.kind, op.request, lookup);
+                EditSessions::step(base, path, relative, op.kind, op.request, lookup, op.label, op.batch);
             if (!result) {
                 return Status(result.error());
             }
             // a new entity is parsed as well: the scene follows it in place
             // when it holds the model already
-            if (openMap &&
-                (EditSessions::mapStepOf(result->edit, op.kind) || op.request.kind == lab::EditRequest::Kind::Add)) {
+            const bool added = !result->edit.isBatch() && result->edit.request.kind == lab::EditRequest::Kind::Add;
+            if (openMap && (EditSessions::mapStepsOf(result->edit, op.kind) || added)) {
                 progress(0.6f, "reading the map");
                 const std::shared_ptr<const Bytes>& bytes = result->session.sharedBytes();
                 // a map that does not parse is read again
@@ -2691,11 +2898,20 @@ void AppContext::adoptEdit(const std::string& file, quint64 id)
             info->message.empty() ? QStringLiteral("the edit produced nothing") : QString::fromStdString(info->message);
         log::error("edit", "{}: {}", file, message.toStdString());
         // a move the viewport showed ahead of the session goes back to where
-        // the file has the entity
-        if (slot && m_mapScene && m_mapRef && editKey(m_mapRef->file) == file &&
-            slot->request.locator.kind == lab::EditLocator::Kind::Entity) {
-            if (const map::Entity* entity = mapEntityById(slot->request.locator.entity)) {
-                render::placeMapEntity(*m_mapScene, *entity);
+        // the file has the entity, every entity of a batch
+        if (slot && m_mapScene && m_mapRef && editKey(m_mapRef->file) == file) {
+            bool placed = false;
+            for (const lab::EditRequest& request :
+                 slot->batch.empty() ? std::vector<lab::EditRequest>{slot->request} : slot->batch) {
+                if (request.locator.kind != lab::EditLocator::Kind::Entity) {
+                    continue;
+                }
+                if (const map::Entity* entity = mapEntityById(request.locator.entity)) {
+                    render::placeMapEntity(*m_mapScene, *entity);
+                    placed = true;
+                }
+            }
+            if (placed) {
                 emit mapPatched();
             }
         }
@@ -2710,12 +2926,19 @@ void AppContext::adoptEdit(const std::string& file, quint64 id)
     }
     EditSessions::StepResult& result = *slot->result;
     const QString label = QString::fromStdString(result.edit.label());
-    std::optional<EditSessions::MapStep> mapStep = EditSessions::mapStepOf(result.edit, slot->kind);
+    std::optional<std::vector<EditSessions::MapStep>> mapSteps = EditSessions::mapStepsOf(result.edit, slot->kind);
     m_edits.adopt(file, std::make_shared<const lab::EditSession>(std::move(result.session)), slot->kind);
     switch (slot->kind) {
     case EditSessions::StepKind::Apply:
-        log::info("edit", "{}: {} {} -> {}", file, result.edit.label(), result.edit.result.oldValue,
-                  result.edit.result.newValue);
+        if (result.edit.isBatch()) {
+            log::info("edit", "{}: {}, {} requests", file, result.edit.label(), result.edit.parts.size());
+            for (const lab::SessionEdit& part : result.edit.parts) {
+                log::info("edit", "{}:   {} {} -> {}", file, part.label(), part.result.oldValue, part.result.newValue);
+            }
+        } else {
+            log::info("edit", "{}: {} {} -> {}", file, result.edit.label(), result.edit.result.oldValue,
+                      result.edit.result.newValue);
+        }
         // the derived fields the edit left as stored go to the Console
         for (const std::string& warning : result.edit.result.warnings) {
             log::warning("edit", "{}: {}", file, warning);
@@ -2734,50 +2957,51 @@ void AppContext::adoptEdit(const std::string& file, quint64 id)
     emit editsChanged(key);
     if (m_mapRef && editKey(m_mapRef->file) == file) {
         const lab::EditRequest& request = result.edit.request;
-        const bool added = request.kind == lab::EditRequest::Kind::Add && slot->kind != EditSessions::StepKind::Undo;
+        const bool added = !result.edit.isBatch() && request.kind == lab::EditRequest::Kind::Add &&
+                           slot->kind != EditSessions::StepKind::Undo;
         // a new entity from a template: the scene copies the instances of an
         // entity of the same template standing at its plain scale; without
         // one the map is read again, which loads the model
-        if (added && !mapStep) {
+        if (added && !mapSteps) {
             if (const u32 source = unseededSourceOf(request.templateId); source != 0) {
-                mapStep = EditSessions::MapStep{EditSessions::MapStep::Kind::Add, request.newId, source};
+                mapSteps = std::vector<EditSessions::MapStep>{
+                    EditSessions::MapStep{EditSessions::MapStep::Kind::Add, request.newId, source}};
             }
         }
-        // the selection stays by id; a copy asked for the selected entity and
-        // a new entity take the selection over, an entity taken out gives it up
-        const map::Entity* selected = mapEntity();
-        u32 select = selected != nullptr ? selected->id : 0;
-        if (added) {
-            select = request.newId;
-        } else if (mapStep && mapStep->kind == EditSessions::MapStep::Kind::Add && select == mapStep->source &&
-                   slot->kind == EditSessions::StepKind::Apply) {
-            select = mapStep->entity;
-        } else if (mapStep && mapStep->kind == EditSessions::MapStep::Kind::Remove && select == mapStep->entity) {
-            select = 0;
-        }
-        if (!mapStep || !patchMap(*slot, *mapStep, select)) {
-            reloadMap(select);
+        // the selection stays by ids; the copies of selected entities and a
+        // new entity take it over, an entity taken out gives it up
+        const map::Entity* current = mapEntity();
+        const EditSessions::MapSelection selection = EditSessions::selectionAfter(
+            result.edit, slot->kind, EditSessions::MapSelection{m_selection, current != nullptr ? current->id : 0});
+        if (!mapSteps || !patchMap(*slot, *mapSteps, selection)) {
+            reloadMap(selection);
         }
     }
     startNextEdit(file);
 }
 
-bool AppContext::patchMap(EditSlot& slot, const EditSessions::MapStep& step, u32 select)
+bool AppContext::patchMap(EditSlot& slot, const std::vector<EditSessions::MapStep>& steps,
+                          const EditSessions::MapSelection& selection)
 {
     // a map job on its way reads bytes older than this step, so the scene it
     // brings has to be read again anyway
-    if (!slot.map || !m_mapScene || !m_map || m_mapJob != 0) {
+    if (!slot.map || !m_mapScene || !m_map || m_mapJob != 0 || steps.empty()) {
         return false;
     }
-    render::MapEntityChange change = render::MapEntityChange::Moved;
-    switch (step.kind) {
-    case EditSessions::MapStep::Kind::Move: change = render::MapEntityChange::Moved; break;
-    case EditSessions::MapStep::Kind::Add: change = render::MapEntityChange::Added; break;
-    case EditSessions::MapStep::Kind::Remove: change = render::MapEntityChange::Removed; break;
+    std::vector<render::MapEntityUpdate> updates;
+    updates.reserve(steps.size());
+    for (const EditSessions::MapStep& step : steps) {
+        render::MapEntityChange change = render::MapEntityChange::Moved;
+        switch (step.kind) {
+        case EditSessions::MapStep::Kind::Move: change = render::MapEntityChange::Moved; break;
+        case EditSessions::MapStep::Kind::Add: change = render::MapEntityChange::Added; break;
+        case EditSessions::MapStep::Kind::Remove: change = render::MapEntityChange::Removed; break;
+        }
+        updates.push_back(render::MapEntityUpdate{change, step.entity, step.source});
     }
     QElapsedTimer clock;
     clock.start();
-    if (!render::updateMapScene(*m_mapScene, *slot.map, change, step.entity, step.source)) {
+    if (!render::updateMapScene(*m_mapScene, *slot.map, updates)) {
         log::info("edit", "the scene of the map cannot follow the step in place; reading it again");
         return false;
     }
@@ -2785,15 +3009,11 @@ bool AppContext::patchMap(EditSlot& slot, const EditSessions::MapStep& step, u32
     m_map = std::move(slot.map);
     m_mapBytes = std::move(slot.bytes);
     m_mapScripts = std::move(slot.scripts);
-    log::info("edit", "scene updated in place in {} ms", clock.elapsed());
+    log::info("edit", "scene updated in place in {} ms ({} {})", clock.elapsed(), updates.size(),
+              updates.size() == 1 ? "change" : "changes");
     m_mapPick = 0; // the pick ids were numbered again
     emit mapPatched();
-    if (select != 0) {
-        selectMapEntityById(select);
-    }
-    if (m_mapPick == 0) {
-        emit mapEntitySelected(0);
-    }
+    restoreMapSelection(selection);
     return true;
 }
 

@@ -719,6 +719,14 @@ void Inspector::showEntity()
     m_entityTitle->setText(name.isEmpty() ? QStringLiteral("Entity %1").arg(entity->id)
                                           : QStringLiteral("Entity %1 - %2").arg(entity->id).arg(name));
 
+    // the inspector shows the current entity of a selection of several
+    if (const size_t selected = m_context.mapSelection().size(); selected > 1) {
+        QTreeWidgetItem* more = row(QStringLiteral("Selection"), QStringLiteral("and %1 more").arg(selected - 1));
+        more->setToolTip(1, QStringLiteral("%1 entities are selected; a drag, a nudge, an arrow or a ring of the "
+                                           "gizmo, Ctrl+D, Delete and Move to... take them all, the rows below are "
+                                           "the current one's")
+                                .arg(selected));
+    }
     row(QStringLiteral("Id"), QString::number(entity->id));
     const map::ObjectTemplate* tpl = m_context.mapTemplate();
     if (pick->templateId == render::kNoTemplateId) {
@@ -753,6 +761,26 @@ void Inspector::showEntity()
                                      ? QString::fromStdString(file->groups[pick->group].name)
                                      : QString::number(pick->group));
     row(QStringLiteral("Position"), vectorText(entity->position));
+    // an entity turns about its position: how far that lies from the middle
+    // of what it draws says how far a turn swings the model
+    {
+        const geometry::Obb box = render::mapPickBounds(*built, *pick);
+        const double dx = static_cast<double>(box.center.x) - entity->position.x;
+        const double dy = static_cast<double>(box.center.y) - entity->position.y;
+        const double dz = static_cast<double>(box.center.z) - entity->position.z;
+        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        QTreeWidgetItem* pivot =
+            row(QStringLiteral("Pivot"),
+                QStringLiteral("%1 units from the centre of %2")
+                    .arg(distance, 0, 'f', 2)
+                    .arg(pick->model >= 0 ? QStringLiteral("its model") : QStringLiteral("its marker")));
+        pivot->setToolTip(
+            1, QStringLiteral("The entity turns about its position, which lies %1 units from the centre of the box of "
+                              "its model (%2). A ring of the gizmo turns it about its position, as the game does; with "
+                              "Alt held it turns in place, about that centre, its position carried round it")
+                   .arg(distance, 0, 'f', 2)
+                   .arg(vectorText(Vec3{box.center.x, box.center.y, box.center.z})));
+    }
     // the rotation and the seed are edited here as well, as one request on
     // field 21 (typed as angles) and on field 41
     const std::shared_ptr<const Bytes>& bytes = m_context.mapBytes();

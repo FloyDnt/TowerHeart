@@ -45,11 +45,13 @@ public:
 
     /// The work of one step: `base` is the session of the file, or null while
     /// the file is as installed, and the original is then read from `path`.
-    /// Touches nothing but its arguments, so it runs on a worker.
-    [[nodiscard]] static Result<StepResult> step(const Session& base, const std::filesystem::path& path,
-                                                 const std::filesystem::path& relative, StepKind kind,
-                                                 const lab::EditRequest& request,
-                                                 const lab::TemplateLookup& templates = {});
+    /// An apply with `batch` requests applies them as one batch named `label`
+    /// (lab::EditSession::applyBatch()) and leaves `request` aside. Touches
+    /// nothing but its arguments, so it runs on a worker.
+    [[nodiscard]] static Result<StepResult>
+    step(const Session& base, const std::filesystem::path& path, const std::filesystem::path& relative, StepKind kind,
+         const lab::EditRequest& request, const lab::TemplateLookup& templates = {}, const std::string& label = {},
+         const std::vector<lab::EditRequest>& batch = {});
 
     /// How the scene of an open map follows one step of the session of that
     /// map without reading the map from scratch: an entity moved or turned
@@ -76,6 +78,32 @@ public:
     /// any other field, an edit of a pack or of the top list, a removal taken
     /// back (the scene no longer holds what the entity drew).
     [[nodiscard]] static std::optional<MapStep> mapStepOf(const lab::SessionEdit& edit, StepKind kind);
+
+    /// The steps the scene follows for `edit`: the one mapStepOf() gives for a
+    /// single request; for a batch what its parts answer, in the order they
+    /// were applied, the last first when the batch is taken back. None when
+    /// any of them has none (the map is read again): a batch of moves, copies
+    /// and removals is followed in place part by part, anything else reloads.
+    [[nodiscard]] static std::optional<std::vector<MapStep>> mapStepsOf(const lab::SessionEdit& edit, StepKind kind);
+
+    /// The selection of an open map: the ids of the entities selected, in the
+    /// order they were added, and the current one among them (0: none).
+    struct MapSelection
+    {
+        std::vector<u32> ids;
+        u32 current = 0;
+
+        [[nodiscard]] bool operator==(const MapSelection& other) const = default;
+    };
+
+    /// The selection after `edit` took a step of `kind`, by ids: an entity
+    /// taken out leaves it; the copies of selected entities take it over (a
+    /// copy applied or applied again), the current one passing to the copy of
+    /// the current one; a new entity from a template takes it alone; when every
+    /// selected entity was a copy taken back, the originals come back. The
+    /// current one is the first left when it went.
+    [[nodiscard]] static MapSelection selectionAfter(const lab::SessionEdit& edit, StepKind kind,
+                                                     MapSelection selection);
 
     /// Takes the session a step of that kind produced for the file.
     void adopt(const std::string& file, Session session, StepKind kind);

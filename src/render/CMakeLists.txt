@@ -39,6 +39,7 @@ th_add_library(th_render
         include/th/render/map_markers.hpp
         include/th/render/map_objects.hpp
         include/th/render/map_scene.hpp
+        include/th/render/map_select.hpp
         include/th/render/map_zones.hpp
         include/th/render/model_scene.hpp
         include/th/render/offscreen.hpp
@@ -58,6 +59,7 @@ th_add_library(th_render
         src/map_links.cpp
         src/map_markers.cpp
         src/map_objects.cpp
+        src/map_select.cpp
         src/map_scene.cpp
         src/map_zones.cpp
         src/model_scene.cpp

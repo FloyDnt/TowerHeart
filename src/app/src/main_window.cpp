@@ -42,6 +42,7 @@
 #include <th/map/references.hpp>
 #include <th/render/map_drag.hpp>
 #include <th/render/map_gizmo.hpp>
+#include <th/render/map_select.hpp>
 
 #include <QAction>
 #include <QActionGroup>
@@ -291,7 +292,16 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
         connect(move, &QAction::triggered, this, &MainWindow::moveSelectedEntityTo);
         menu.exec(global);
     });
-    connect(&m_context, &AppContext::mapEntitySelected, this, [this](unsigned) { syncEntityActions(); });
+    connect(&m_context, &AppContext::mapEntitySelected, this, [this](unsigned) {
+        syncEntityActions();
+        const size_t count = m_context.mapSelection().size();
+        if (m_selectionStatus == nullptr) {
+            return;
+        }
+        m_selectionStatus->setText(count == 0   ? QString()
+                                   : count == 1 ? QStringLiteral("1 entity selected")
+                                                : QStringLiteral("%1 entities selected").arg(count));
+    });
     connect(&m_context, &AppContext::mapClosed, this, &MainWindow::syncEntityActions);
     connect(&m_context, &AppContext::mapReloaded, this, [this]() {
         // the edited map read again: the camera, the switches and the
@@ -424,10 +434,18 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
             [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
     connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
-    connect(m_viewport, &ViewportWidget::picked, this, [this](unsigned id) {
-        // the ids of a map name entities, the ids of a model name its parts
+    connect(m_viewport, &ViewportWidget::picked, this, [this](unsigned id, Qt::KeyboardModifiers modifiers) {
+        // the ids of a map name entities, the ids of a model name its parts;
+        // Ctrl adds an entity to the selection of a map or takes it out, Shift
+        // adds it, a click on the ground with either leaves the selection be
         if (m_context.mapScene()) {
-            m_context.selectMapEntity(id);
+            if (modifiers.testFlag(Qt::ControlModifier)) {
+                m_context.toggleMapSelection(id);
+            } else if (modifiers.testFlag(Qt::ShiftModifier)) {
+                m_context.extendMapSelection(id);
+            } else {
+                m_context.selectMapEntity(id);
+            }
             return;
         }
         m_context.selectPart(id == 0 ? -1 : static_cast<int>(id) - 1);
@@ -1022,14 +1040,16 @@ void MainWindow::buildMenus()
     edit->addSeparator();
     m_copyEntity = edit->addAction(QStringLiteral("&Copy entity"));
     m_copyEntity->setShortcut(keysOf(Shortcut::CopyEntity));
-    m_copyEntity->setToolTip(QStringLiteral("Copy the selected entity of the map one unit along x"));
+    m_copyEntity->setToolTip(QStringLiteral("Copy the selected entities of the map one unit along x; the copies are "
+                                            "selected"));
     connect(m_copyEntity, &QAction::triggered, this, [this]() { copySelectedEntity(std::nullopt); });
     m_deleteEntity = edit->addAction(QStringLiteral("&Delete entity..."));
     m_deleteEntity->setShortcut(keysOf(Shortcut::DeleteEntity));
-    m_deleteEntity->setToolTip(QStringLiteral("Take the selected entity out of the map"));
+    m_deleteEntity->setToolTip(QStringLiteral("Take the selected entities out of the map"));
     connect(m_deleteEntity, &QAction::triggered, this, &MainWindow::deleteSelectedEntity);
     m_moveEntity = edit->addAction(QStringLiteral("&Move entity to..."));
-    m_moveEntity->setToolTip(QStringLiteral("Type the position the selected entity is moved to"));
+    m_moveEntity->setToolTip(QStringLiteral("Type the position the current entity is moved to; the other selected "
+                                            "entities move by the same delta"));
     connect(m_moveEntity, &QAction::triggered, this, &MainWindow::moveSelectedEntityTo);
     m_addEntity = edit->addAction(QStringLiteral("&Add entity..."));
     m_addEntity->setShortcut(keysOf(Shortcut::AddEntity));
@@ -1412,11 +1432,15 @@ void MainWindow::buildStatusBar()
     m_status = new QLabel(QStringLiteral("Ready"));
     m_stats = new QLabel;
     m_frameTime = new QLabel;
+    m_selectionStatus = new QLabel;
+    m_selectionStatus->setToolTip(QStringLiteral("The entities selected on the map: Ctrl+click adds or takes one out, "
+                                                 "Shift+click adds, a box over empty ground selects, Esc clears"));
     m_progress = new QProgressBar;
     m_progress->setRange(0, 100);
     m_progress->setMaximumWidth(220);
     m_progress->setVisible(false);
     statusBar()->addWidget(m_status, 1);
+    statusBar()->addPermanentWidget(m_selectionStatus);
     statusBar()->addPermanentWidget(m_progress);
     statusBar()->addPermanentWidget(m_frameTime);
     statusBar()->addPermanentWidget(m_stats);
@@ -1715,7 +1739,7 @@ void MainWindow::syncEntityActions()
     const map::Entity* entity = m_context.mapEntity();
     const bool placed = entity != nullptr && entity->hasTransform;
     m_copyEntity->setEnabled(placed);
-    m_deleteEntity->setEnabled(entity != nullptr);
+    m_deleteEntity->setEnabled(!m_context.mapSelection().empty());
     m_moveEntity->setEnabled(placed);
     if (m_addEntity != nullptr) {
         m_addEntity->setEnabled(m_context.mapFile() != nullptr);
@@ -1774,46 +1798,83 @@ constexpr size_t kListedReferences = 14;
 
 void MainWindow::copySelectedEntity(const std::optional<glm::vec3>& place)
 {
-    const map::Entity* entity = m_context.mapEntity();
+    const map::Entity* current = m_context.mapEntity();
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
     const std::optional<glm::vec3> shown = m_viewport->shownEntityPosition();
-    if (entity == nullptr || !file || !shown) {
+    if (current == nullptr || !file || !shown) {
         return;
     }
-    // beside itself: one unit along x, on the ground when it stands on it
-    const glm::vec3 position = place ? *place : render::nudgedPosition(file->terrain, *shown, glm::vec3(1, 0, 0));
-    m_context.copyMapEntity(entity->id, Vec3{position.x, position.y, position.z});
+    // each beside itself, one unit along x, on the ground when it stands on
+    // it; at a place of the menu the current one there and the others by the
+    // same offset over their own ground
+    std::vector<std::pair<u32, Vec3>> copies;
+    for (const map::Entity* entity : m_context.mapSelectionEntities()) {
+        if (!entity->hasTransform) {
+            continue;
+        }
+        const glm::vec3 from = m_viewport->shownPositionOf(*entity);
+        const glm::vec3 position =
+            place ? (entity->id == current->id ? *place
+                                               : render::groupMovedPosition(file->terrain, from, *place - *shown, true))
+                  : render::nudgedPosition(file->terrain, from, glm::vec3(1, 0, 0));
+        copies.emplace_back(entity->id, Vec3{position.x, position.y, position.z});
+    }
+    m_context.copyMapEntities(copies);
 }
 
 void MainWindow::deleteSelectedEntity()
 {
-    const map::Entity* entity = m_context.mapEntity();
-    if (entity == nullptr) {
+    const std::vector<const map::Entity*> entities = m_context.mapSelectionEntities();
+    if (entities.empty()) {
         return;
     }
-    const u32 id = entity->id;
-    const std::vector<map::EntityReference> references = m_context.mapReferencesTo(id);
+    std::vector<u32> ids;
+    // the references of every entity, under its name when there are several
+    std::vector<std::pair<const map::Entity*, std::vector<map::EntityReference>>> named;
+    std::vector<map::EntityReference> references;
     // the game walks on the meshes of the pieces present, so a piece taken
     // out leaves no floor; worth a word even when nothing names the piece
-    const bool structure = entity->family() == map::EntityFamily::Structure;
+    bool structure = false;
+    for (const map::Entity* entity : entities) {
+        ids.push_back(entity->id);
+        std::vector<map::EntityReference> own = m_context.mapReferencesTo(entity->id);
+        references.insert(references.end(), own.begin(), own.end());
+        if (!own.empty()) {
+            named.emplace_back(entity, std::move(own));
+        }
+        structure = structure || entity->family() == map::EntityFamily::Structure;
+    }
     if (references.empty() && !structure) {
-        m_context.removeMapEntity(id);
+        m_context.removeMapEntities(ids);
         return;
     }
-    const QString title = entityTitle(*entity);
+    const map::Entity& first = *entities.front();
     QMessageBox box(QMessageBox::Warning, QStringLiteral("Delete entity"),
-                    QStringLiteral("Remove %1 (entity %2) from the map?").arg(title).arg(id), QMessageBox::NoButton,
-                    this);
+                    entities.size() == 1
+                        ? QStringLiteral("Remove %1 (entity %2) from the map?").arg(entityTitle(first)).arg(first.id)
+                        : QStringLiteral("Remove the %1 selected entities from the map?").arg(entities.size()),
+                    QMessageBox::NoButton, this);
     QStringList lines;
     if (!references.empty()) {
         lines << QStringLiteral("Referred to by %1. The removal leaves these references as they are:")
                      .arg(referenceCounts(references));
         QStringList all;
-        for (size_t i = 0; i < references.size(); ++i) {
-            const QString line = QStringLiteral("- %1").arg(QString::fromStdString(references[i].what));
-            all << line;
-            if (i < kListedReferences) {
-                lines << line;
+        size_t listed = 0;
+        for (const auto& [entity, own] : named) {
+            if (entities.size() > 1) {
+                const QString head = QStringLiteral("%1 (entity %2):").arg(entityTitle(*entity)).arg(entity->id);
+                all << head;
+                if (listed < kListedReferences) {
+                    lines << head;
+                }
+            }
+            for (const map::EntityReference& reference : own) {
+                const QString line = QStringLiteral("- %1").arg(QString::fromStdString(reference.what));
+                all << line;
+                if (listed < kListedReferences) {
+                    lines << line;
+                }
+                ++listed;
             }
         }
         if (references.size() > kListedReferences) {
@@ -1821,7 +1882,8 @@ void MainWindow::deleteSelectedEntity()
         }
         box.setDetailedText(all.join(QLatin1Char('\n')));
     } else {
-        lines << QStringLiteral("Nothing in the map refers to it.");
+        lines << (entities.size() == 1 ? QStringLiteral("Nothing in the map refers to it.")
+                                       : QStringLiteral("Nothing in the map refers to them."));
     }
     if (structure) {
         lines << QString()
@@ -1835,7 +1897,7 @@ void MainWindow::deleteSelectedEntity()
     box.setEscapeButton(cancel);
     box.exec();
     if (box.clickedButton() == remove) {
-        m_context.removeMapEntity(id);
+        m_context.removeMapEntities(ids);
     }
 }
 
@@ -1866,7 +1928,16 @@ void MainWindow::moveSelectedEntityTo()
                        QStringLiteral("\"%1\" is not three numbers x, y, z").arg(text));
         return;
     }
-    m_context.moveMapEntity(id, Vec3{values[0], values[1], values[2]});
+    // the other selected entities by the same delta
+    const glm::vec3 delta = glm::vec3(values[0], values[1], values[2]) - *shown;
+    std::vector<std::pair<u32, Vec3>> moves{{id, Vec3{values[0], values[1], values[2]}}};
+    for (const map::Entity* other : m_context.mapSelectionEntities()) {
+        if (other->id != id && other->hasTransform) {
+            const glm::vec3 to = m_viewport->shownPositionOf(*other) + delta;
+            moves.emplace_back(other->id, Vec3{to.x, to.y, to.z});
+        }
+    }
+    m_context.moveMapEntities(moves);
 }
 
 bool MainWindow::templateDragOverViewport(const QMimeData* mime, const QPointF& at) const
@@ -2000,6 +2071,41 @@ void MainWindow::runPendingEdits()
         m_context.applyEdit(pending.target.file, std::move(*request));
         return;
     }
+    if (!pending.moves.isEmpty() && (pending.moves.front().name == QStringLiteral("--select") ||
+                                     pending.moves.front().name == QStringLiteral("--box"))) {
+        // a selection: no step of the sessions, so the next switch follows at once
+        const EntitySwitch select = pending.moves.takeFirst();
+        const QStringList parts = select.value.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        bool valid = !parts.isEmpty();
+        if (select.name == QStringLiteral("--select")) {
+            std::vector<u32> ids;
+            for (int i = 0; valid && i < parts.size(); ++i) {
+                ids.push_back(parts[i].trimmed().toUInt(&valid));
+            }
+            if (valid) {
+                m_context.selectMapEntities(ids, false, ids.front());
+                log::info("app", "--select: {} of {} entities selected", m_context.mapSelection().size(), ids.size());
+            }
+        } else {
+            std::array<qreal, 4> corners{};
+            valid = parts.size() == 4;
+            for (int i = 0; valid && i < 4; ++i) {
+                corners[static_cast<size_t>(i)] = parts[i].trimmed().toDouble(&valid);
+            }
+            if (valid) {
+                m_viewport->selectByBox(QPointF(corners[0], corners[1]), QPointF(corners[2], corners[3]), false);
+                log::info("app", "--box: {} entities selected", m_context.mapSelection().size());
+            }
+        }
+        if (!valid) {
+            log::error("app", "{} \"{}\": expected {}", select.name.toStdString(), select.value.toStdString(),
+                       select.name == QStringLiteral("--select") ? "\"<id>,<id>,...\"" : "\"x0,y0,x1,y1\"");
+            m_pendingEdits.reset();
+            return;
+        }
+        runPendingEdits();
+        return;
+    }
     if (!pending.moves.isEmpty()) {
         const EntitySwitch move = pending.moves.takeFirst();
         const std::string name = move.name.toStdString();
@@ -2035,7 +2141,14 @@ void MainWindow::runPendingEdits()
             m_pendingEdits.reset();
             return;
         }
-        m_context.selectMapEntityById(id);
+        // an entity of the selection becomes its current one and the move
+        // takes the whole selection; any other is selected alone
+        const std::vector<u32> selection = m_context.mapSelection();
+        if (std::find(selection.begin(), selection.end(), id) != selection.end()) {
+            m_context.selectMapEntities(selection, false, id);
+        } else {
+            m_context.selectMapEntityById(id);
+        }
         // the pointer has to see the entity: the camera frames it first
         m_viewport->frameSelectedEntity();
         bool sent = false;

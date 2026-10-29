@@ -145,10 +145,20 @@ struct SessionEdit
     /// An add: the fields the record got and from where, one line each, and
     /// the fields the rule left out.
     std::vector<std::string> fields;
+    /// A batch (EditSession::applyBatch()): its name and the requests it
+    /// applied as one edit, each as it was logged, in order. Empty for a
+    /// single request, which the members above describe. A batch leaves
+    /// `request` empty, sizes `result` from the file before its first part to
+    /// the file after its last, and gathers the recomputed fields, the
+    /// warnings and the references of its parts.
+    std::string batch;
+    std::vector<SessionEdit> parts;
+
+    [[nodiscard]] bool isBatch() const { return !parts.empty(); }
 
     /// "position of PQ_BLOCKER_01", "copy of PQ_BLOCKER_01", "removal of
-    /// PQ_BLOCKER_01", "Forge Torch added": the name the Edit menu gives the
-    /// edit.
+    /// PQ_BLOCKER_01", "Forge Torch added", the name of a batch ("move of 3
+    /// entities"): the name the Edit menu gives the edit.
     [[nodiscard]] std::string label() const;
 };
 
@@ -173,6 +183,13 @@ public:
     /// Applies the request to the current bytes and adds it to the log; the
     /// edits undone before it can no longer be redone.
     [[nodiscard]] Result<SessionEdit> apply(const EditRequest& request);
+    /// Applies the requests in order, each on the bytes the one before it
+    /// left, as one edit: the log takes one SessionEdit that holds them all
+    /// under `label` ("move of 3 entities"), undo takes them back as one and
+    /// redo applies them again as one. A part that is refused leaves the
+    /// session as it was, the parts before it with it: the parts run on bytes
+    /// of their own, which the session takes once the last one applied.
+    [[nodiscard]] Result<SessionEdit> applyBatch(const std::string& label, const std::vector<EditRequest>& requests);
     /// Takes the last edit back and returns it.
     [[nodiscard]] Result<SessionEdit> undo();
     /// Applies the edit undone last again and returns it.
@@ -187,7 +204,8 @@ public:
     /// The current state is written out (a mod folder holds it).
     void markSaved() { m_savedAt = m_edits.size(); }
 
-    /// The edits the bytes hold, in the order they were applied.
+    /// The edits the bytes hold, in the order they were applied; a batch is
+    /// one of them, its requests in its parts.
     [[nodiscard]] const std::vector<SessionEdit>& edits() const { return m_edits; }
     /// The edits undone and not yet redone, the next redo last.
     [[nodiscard]] const std::vector<SessionEdit>& undone() const { return m_undone; }
@@ -209,6 +227,9 @@ public:
     [[nodiscard]] const TemplateLookup& templateLookup() const { return m_templates; }
 
 private:
+    /// Takes the bytes and the logged edit of an apply.
+    void commit(SessionEdit edit, EditableFile file);
+
     std::filesystem::path m_relative;
     std::shared_ptr<const Bytes> m_original;
     EditableFile m_file;
@@ -235,7 +256,9 @@ private:
 /// `{"remove": {"record": "<chunk>"}}`; a new entity `{"add": {"template":
 /// <global id>}, "to": {"group": "BASE", "position": "x,y,z", "id": <id>}}`
 /// with `"rotation": "x,y,z,w"` and `"seed": <n>` in "to" when they were asked
-/// for.
+/// for. A batch is `{"batch": "<label>", "edits": [ ... ]}` with the same edit
+/// objects inside (no batch within a batch), replayed as one edit; a recipe
+/// without batches reads as before.
 inline constexpr int kRecipeVersion = 1;
 
 [[nodiscard]] Result<json::Value> recipeOf(const EditSession& session);

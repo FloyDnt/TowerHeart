@@ -9,7 +9,8 @@ namespace th::app {
 Result<EditSessions::StepResult> EditSessions::step(const Session& base, const std::filesystem::path& path,
                                                     const std::filesystem::path& relative, StepKind kind,
                                                     const lab::EditRequest& request,
-                                                    const lab::TemplateLookup& templates)
+                                                    const lab::TemplateLookup& templates, const std::string& label,
+                                                    const std::vector<lab::EditRequest>& batch)
 {
     std::optional<lab::EditSession> session;
     if (base) {
@@ -29,9 +30,10 @@ Result<EditSessions::StepResult> EditSessions::step(const Session& base, const s
         session = std::move(*opened);
     }
     session->setTemplateLookup(templates);
-    Result<lab::SessionEdit> edit = kind == StepKind::Apply  ? session->apply(request)
-                                    : kind == StepKind::Undo ? session->undo()
-                                                             : session->redo();
+    Result<lab::SessionEdit> edit = kind == StepKind::Apply && !batch.empty() ? session->applyBatch(label, batch)
+                                    : kind == StepKind::Apply                 ? session->apply(request)
+                                    : kind == StepKind::Undo                  ? session->undo()
+                                                                              : session->redo();
     if (!edit) {
         return edit.error();
     }
@@ -78,6 +80,121 @@ std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionE
     case lab::EditRequest::Kind::Add: return std::nullopt; // handled above
     }
     return std::nullopt;
+}
+
+std::optional<std::vector<EditSessions::MapStep>> EditSessions::mapStepsOf(const lab::SessionEdit& edit, StepKind kind)
+{
+    if (!edit.isBatch()) {
+        std::optional<MapStep> one = mapStepOf(edit, kind);
+        if (!one) {
+            return std::nullopt;
+        }
+        return std::vector<MapStep>{*one};
+    }
+    std::vector<MapStep> steps;
+    steps.reserve(edit.parts.size());
+    for (const lab::SessionEdit& part : edit.parts) {
+        std::optional<MapStep> one = mapStepOf(part, kind);
+        if (!one) {
+            return std::nullopt;
+        }
+        steps.push_back(*one);
+    }
+    // a batch taken back takes its last part back first
+    if (kind == StepKind::Undo) {
+        std::reverse(steps.begin(), steps.end());
+    }
+    return steps;
+}
+
+EditSessions::MapSelection EditSessions::selectionAfter(const lab::SessionEdit& edit, StepKind kind,
+                                                        MapSelection selection)
+{
+    const std::vector<lab::SessionEdit> single{edit};
+    const std::vector<lab::SessionEdit>& parts = edit.isBatch() ? edit.parts : single;
+    const auto selected = [&selection](u32 id) {
+        return std::find(selection.ids.begin(), selection.ids.end(), id) != selection.ids.end();
+    };
+    const bool undo = kind == StepKind::Undo;
+    std::vector<u32> gone;
+    std::vector<std::pair<u32, u32>> copies; // the copy, its original
+    for (const lab::SessionEdit& part : parts) {
+        const lab::EditRequest& request = part.request;
+        const bool entity = request.locator.kind == lab::EditLocator::Kind::Entity;
+        switch (request.kind) {
+        case lab::EditRequest::Kind::Add:
+            if (request.newId == 0) {
+                break;
+            }
+            if (undo) {
+                gone.push_back(request.newId);
+            } else if (!edit.isBatch()) {
+                // a new entity from a template takes the selection alone
+                return MapSelection{{request.newId}, request.newId};
+            }
+            break;
+        case lab::EditRequest::Kind::Copy:
+            if (entity && request.newId != 0) {
+                if (undo) {
+                    gone.push_back(request.newId);
+                } else {
+                    copies.emplace_back(request.newId, request.locator.entity);
+                }
+            }
+            break;
+        case lab::EditRequest::Kind::Remove:
+            if (entity && !undo) {
+                gone.push_back(request.locator.entity);
+            }
+            break;
+        case lab::EditRequest::Kind::Set: break;
+        }
+    }
+    // the copies of selected entities take the selection over
+    if (std::any_of(copies.begin(), copies.end(), [&](const auto& copy) { return selected(copy.second); })) {
+        MapSelection out;
+        for (const auto& [copy, original] : copies) {
+            out.ids.push_back(copy);
+            if (original == selection.current) {
+                out.current = copy;
+            }
+        }
+        if (out.current == 0) {
+            out.current = out.ids.front();
+        }
+        return out;
+    }
+    if (gone.empty()) {
+        return selection;
+    }
+    const auto went = [&gone](u32 id) { return std::find(gone.begin(), gone.end(), id) != gone.end(); };
+    // every selected entity a copy taken back: the originals come back
+    if (undo && !selection.ids.empty() && std::all_of(selection.ids.begin(), selection.ids.end(), went)) {
+        MapSelection out;
+        for (const lab::SessionEdit& part : parts) {
+            const lab::EditRequest& request = part.request;
+            if (request.kind != lab::EditRequest::Kind::Copy ||
+                request.locator.kind != lab::EditLocator::Kind::Entity ||
+                std::find(selection.ids.begin(), selection.ids.end(), request.newId) == selection.ids.end()) {
+                continue;
+            }
+            out.ids.push_back(request.locator.entity);
+            if (request.newId == selection.current) {
+                out.current = request.locator.entity;
+            }
+        }
+        if (!out.ids.empty()) {
+            if (out.current == 0) {
+                out.current = out.ids.front();
+            }
+            return out;
+        }
+    }
+    std::erase_if(selection.ids, went);
+    if (went(selection.current)) {
+        selection.current = selection.ids.empty() ? 0 : selection.ids.front();
+    }
+    return selection;
 }
 
 void EditSessions::adopt(const std::string& file, Session session, StepKind kind)
@@ -132,11 +249,15 @@ bool EditSessions::edited(std::string_view file, const lab::EditLocator& locator
     if (!session) {
         return false;
     }
-    return std::any_of(session->edits().begin(), session->edits().end(), [&](const lab::SessionEdit& edit) {
-        if (edit.request.kind != lab::EditRequest::Kind::Set || !(edit.request.locator == locator)) {
+    const auto sets = [&](const lab::SessionEdit& edit) {
+        if (edit.isBatch() || edit.request.kind != lab::EditRequest::Kind::Set || !(edit.request.locator == locator)) {
             return false;
         }
         return locator.kind == lab::EditLocator::Kind::Walk || edit.request.field == field;
+    };
+    // a batch counts by its parts
+    return std::any_of(session->edits().begin(), session->edits().end(), [&](const lab::SessionEdit& edit) {
+        return sets(edit) || std::any_of(edit.parts.begin(), edit.parts.end(), sets);
     });
 }
 

@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -3191,4 +3192,279 @@ TEST_CASE("the two files of the third gate: a torch of the tower placed from its
     CHECK(bytesOf(turnSession) == *tower);
     WARN("gate files: " << file::toUtf8(savedTorch->file) << " (" << bytesOf(*torchAgain).size() << " bytes), "
                         << file::toUtf8(savedThrone->file) << " (" << bytesOf(*throneAgain).size() << " bytes)");
+}
+
+TEST_CASE("an edit session applies a batch of requests as one edit, undone and redone as one",
+          "[lab][edit][session][batch]")
+{
+    const Bytes map = templateMap();
+    lab::EditSession session = sessionOf(map, "Maps/Test/Batch.omp");
+    applied(session, request(lab::EditLocator::ofEntity(11), "20", "10,1,21"));
+    const Bytes afterFirst = bytesOf(session);
+
+    // three moves, the last by the name of its field, as one edit
+    const std::vector<lab::EditRequest> moves{request(lab::EditLocator::ofEntity(11), "20", "12,1,21"),
+                                              request(lab::EditLocator::ofEntity(12), "20", "32,2,40"),
+                                              request(lab::EditLocator::ofEntity(14), "position", "52.5,3,60.25")};
+    Result<lab::SessionEdit> batch = session.applyBatch("move of 3 entities", moves);
+    INFO((batch ? std::string() : batch.error().message));
+    REQUIRE(batch);
+    CHECK(batch->isBatch());
+    CHECK(batch->label() == "move of 3 entities");
+    REQUIRE(batch->parts.size() == 3);
+    CHECK(batch->parts[0].label() == "position of entity 11");
+    CHECK(batch->parts[1].label() == "position of PQ_BLOCKER_01");
+    CHECK(batch->parts[2].request.field == "20"); // logged as the schema path it resolved to
+    CHECK(batch->result.oldSize == afterFirst.size());
+    CHECK(batch->result.newSize == afterFirst.size());
+    // the fields the parts recomputed, gathered in their order
+    std::vector<std::string> recomputed;
+    for (const lab::SessionEdit& part : batch->parts) {
+        recomputed.insert(recomputed.end(), part.result.recomputed.begin(), part.result.recomputed.end());
+    }
+    CHECK(batch->result.recomputed == recomputed);
+    REQUIRE(session.edits().size() == 2);
+    CHECK(session.edits().back().parts.size() == 3);
+    const Bytes afterBatch = bytesOf(session);
+    Result<map::Map> moved = map::parseMap(afterBatch);
+    REQUIRE(moved);
+    CHECK(entityOf(*moved, 11)->position.x == 12.0f);
+    CHECK(entityOf(*moved, 12)->position.x == 32.0f);
+    CHECK(entityOf(*moved, 14)->position.x == 52.5f);
+    // the same requests one by one give the same bytes
+    lab::EditSession single = sessionOf(afterFirst, "Maps/Test/Batch.omp");
+    for (const lab::EditRequest& one : moves) {
+        applied(single, one);
+    }
+    CHECK(bytesOf(single) == afterBatch);
+
+    // a part that is refused refuses the batch and leaves the session as it
+    // was, the parts in front of it with it
+    const std::vector<lab::EditRequest> failing{request(lab::EditLocator::ofEntity(11), "20", "99,1,99"),
+                                                request(lab::EditLocator::ofEntity(999), "20", "1,1,1")};
+    Result<lab::SessionEdit> refused = session.applyBatch("move of 2 entities", failing);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message.find("part 2 of move of 2 entities (entity=999 20)") != std::string::npos);
+    CHECK(bytesOf(session) == afterBatch);
+    CHECK(session.edits().size() == 2);
+    CHECK_FALSE(session.canRedo());
+    CHECK_FALSE(session.applyBatch("nothing", {}));
+
+    // undo takes the batch back as one, redo applies it again as one
+    Result<lab::SessionEdit> undone = session.undo();
+    REQUIRE(undone);
+    CHECK(undone->isBatch());
+    CHECK(undone->label() == "move of 3 entities");
+    CHECK(bytesOf(session) == afterFirst);
+    REQUIRE(session.undone().size() == 1);
+    CHECK(session.undone().back().parts.size() == 3);
+    Result<lab::SessionEdit> redone = session.redo();
+    REQUIRE(redone);
+    CHECK(redone->parts.size() == 3);
+    CHECK(bytesOf(session) == afterBatch);
+
+    // a copy, a removal and a move as one batch: the copy logs the id it gave
+    lab::EditRequest copy;
+    copy.kind = lab::EditRequest::Kind::Copy;
+    copy.locator = lab::EditLocator::ofEntity(11);
+    copy.position = "13,1,22";
+    lab::EditRequest removal;
+    removal.kind = lab::EditRequest::Kind::Remove;
+    removal.locator = lab::EditLocator::ofEntity(13);
+    Result<lab::SessionEdit> mixed = session.applyBatch(
+        "edit of 3 entities", {copy, removal, request(lab::EditLocator::ofEntity(14), "20", "53,3,60")});
+    INFO((mixed ? std::string() : mixed.error().message));
+    REQUIRE(mixed);
+    const u32 copyId = mixed->parts[0].request.newId;
+    CHECK(copyId == 17);
+    CHECK(entityIds(bytesOf(session)) == std::vector<std::vector<u32>>{{11, 12, 14, 16, 17}, {}, {}});
+    const Bytes afterMixed = bytesOf(session);
+    // undo replays the first edit and the move batch on the original
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == afterBatch);
+    REQUIRE(session.redo());
+    CHECK(bytesOf(session) == afterMixed);
+
+    // the recipe: one object per edit, a batch with its parts inside
+    Result<json::Value> recipe = lab::recipeOf(session);
+    REQUIRE(recipe);
+    const json::Value::Array& edits = recipe->get("edits").asArray();
+    REQUIRE(edits.size() == 3);
+    CHECK_FALSE(edits[0].has("batch"));
+    CHECK(edits[1].get("batch").asString() == "move of 3 entities");
+    REQUIRE(edits[1].get("edits").asArray().size() == 3);
+    CHECK(edits[1].get("edits").asArray()[2].get("field").asString() == "20");
+    CHECK(edits[2].get("batch").asString() == "edit of 3 entities");
+    const json::Value::Array& mixedParts = edits[2].get("edits").asArray();
+    REQUIRE(mixedParts.size() == 3);
+    CHECK(mixedParts[0].get("to").get("id").asInt() == 17);
+    CHECK(mixedParts[1].get("remove").get("entity").asInt() == 13);
+
+    // the round trip: saved, replayed on an installation that holds the
+    // original, the same bytes and the same three edits
+    const std::filesystem::path scratch = scratchFolder("th_edit_batch");
+    const std::filesystem::path game = gameWith(scratch / "game", "Maps/Test/Batch.omp", map);
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", game);
+    REQUIRE(saved);
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, game);
+    INFO((replayed ? std::string() : replayed.error().message));
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == afterMixed);
+    REQUIRE(replayed->edits().size() == 3);
+    CHECK(replayed->edits()[1].isBatch());
+    CHECK(replayed->edits()[2].parts[0].request.newId == 17);
+    // undone as one there too
+    REQUIRE(replayed->undo());
+    CHECK(bytesOf(*replayed) == afterBatch);
+
+    // a recipe of single edits alone, as 13.3 to 13.6 wrote them, reads as before
+    lab::EditSession plain = sessionOf(map, "Maps/Test/Batch.omp");
+    applied(plain, request(lab::EditLocator::ofEntity(11), "20", "10,1,21"));
+    applied(plain, copy);
+    Result<json::Value> plainRecipe = lab::recipeOf(plain);
+    REQUIRE(plainRecipe);
+    for (const json::Value& edit : plainRecipe->get("edits").asArray()) {
+        CHECK_FALSE(edit.has("batch"));
+    }
+    Result<lab::EditSession> plainAgain = lab::applyRecipe(*plainRecipe, game);
+    REQUIRE(plainAgain);
+    CHECK(bytesOf(*plainAgain) == bytesOf(plain));
+    CHECK(plainAgain->edits().size() == 2);
+    CHECK_FALSE(plainAgain->edits()[0].isBatch());
+
+    // a batch within a batch, and a batch with no edits, are refused
+    const auto recipeWith = [&](json::Value edit) {
+        json::Value out = json::Value::object();
+        for (const char* key : {"version", "file", "size", "head", "tail"}) {
+            out.set(key, recipe->get(key));
+        }
+        json::Value list = json::Value::array();
+        list.push(std::move(edit));
+        out.set("edits", std::move(list));
+        return out;
+    };
+    json::Value inner = json::Value::object();
+    inner.set("batch", "inner");
+    json::Value innerEdits = json::Value::array();
+    innerEdits.push(edits[0]);
+    inner.set("edits", std::move(innerEdits));
+    json::Value outer = json::Value::object();
+    outer.set("batch", "outer");
+    json::Value outerEdits = json::Value::array();
+    outerEdits.push(std::move(inner));
+    outer.set("edits", std::move(outerEdits));
+    Result<lab::EditSession> nested = lab::applyRecipe(recipeWith(std::move(outer)), game);
+    REQUIRE_FALSE(nested);
+    CHECK(nested.error().message.find("a batch within a batch") != std::string::npos);
+    json::Value empty = json::Value::object();
+    empty.set("batch", "nothing");
+    empty.set("edits", json::Value::array());
+    CHECK_FALSE(lab::applyRecipe(recipeWith(std::move(empty)), game));
+}
+
+TEST_CASE("the --set lines of thcli mod recipe --batch are one batch of the session and of the recipe",
+          "[lab][edit][session][batch][cli]")
+{
+    // what modRecipe does with --batch: every line parsed, then one batch
+    const Bytes map = templateMap();
+    lab::EditSession session = sessionOf(map, "Maps/Test/Batch.omp");
+    std::vector<lab::EditRequest> requests;
+    for (const char* line :
+         {"entity=11 position 11,1,20", "copy entity=14 position=51.5,3,60.25", "remove entity=13"}) {
+        Result<lab::EditRequest> parsed = lab::parseEditRequest(line);
+        REQUIRE(parsed);
+        requests.push_back(std::move(*parsed));
+    }
+    Result<lab::SessionEdit> batch = session.applyBatch("lines of the tool", requests);
+    REQUIRE(batch);
+    CHECK(session.edits().size() == 1);
+    CHECK(batch->parts.size() == 3);
+    const std::filesystem::path scratch = scratchFolder("th_edit_batch_cli");
+    const std::filesystem::path game = gameWith(scratch / "game", "Maps/Test/Batch.omp", map);
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", game);
+    REQUIRE(saved);
+    Result<Bytes> text = file::readAll(saved->recipe);
+    REQUIRE(text);
+    Result<json::Value> recipe =
+        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    REQUIRE(recipe);
+    REQUIRE(recipe->get("edits").asArray().size() == 1);
+    CHECK(recipe->get("edits").asArray()[0].get("batch").asString() == "lines of the tool");
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, game);
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == bytesOf(session));
+    // a refused line refuses them all: nothing written to the log
+    lab::EditSession other = sessionOf(map, "Maps/Test/Batch.omp");
+    Result<lab::EditRequest> bad = lab::parseEditRequest("remove entity=4242");
+    REQUIRE(bad);
+    CHECK_FALSE(other.applyBatch("lines of the tool", {requests[0], *bad}));
+    CHECK(other.edits().empty());
+    CHECK(bytesOf(other) == map);
+}
+
+TEST_CASE("three props of the tower moved as one batch, replayed from the recipe", "[lab][edit][batch][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Bytes tower = readGame(root, kTower);
+    Result<map::Map> before = map::parseMap(tower);
+    REQUIRE(before);
+    // the stair rubble and the next two destructible props of BASE
+    std::vector<const map::Entity*> props{entityOf(*before, kRubbleId)};
+    REQUIRE(props.front() != nullptr);
+    for (const map::Entity& entity : before->groups[0].entities) {
+        if (props.size() < 3 && entity.id != kRubbleId && entity.hasTransform &&
+            entity.family() == map::EntityFamily::DestructibleProp) {
+            props.push_back(&entity);
+        }
+    }
+    REQUIRE(props.size() == 3);
+    std::vector<lab::EditRequest> moves;
+    for (const map::Entity* prop : props) {
+        char text[96];
+        std::snprintf(text, sizeof text, "%.9g,%.9g,%.9g", static_cast<double>(prop->position.x) + 2.0,
+                      static_cast<double>(prop->position.y), static_cast<double>(prop->position.z));
+        moves.push_back(request(lab::EditLocator::ofEntity(prop->id), "20", text));
+    }
+    lab::EditSession session = sessionOf(tower, kTower);
+    Result<lab::SessionEdit> batch = session.applyBatch("move of 3 entities", moves);
+    INFO((batch ? std::string() : batch.error().message));
+    REQUIRE(batch);
+    CHECK(batch->result.newSize == tower.size());
+    Result<map::Map> after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    size_t kept = 0;
+    size_t movedCount = 0;
+    for (size_t g = 0; g < before->groups.size(); ++g) {
+        REQUIRE(after->groups[g].entities.size() == before->groups[g].entities.size());
+        for (size_t e = 0; e < before->groups[g].entities.size(); ++e) {
+            const map::Entity& was = before->groups[g].entities[e];
+            const map::Entity& now = after->groups[g].entities[e];
+            if (std::find(props.begin(), props.end(), &was) != props.end()) {
+                CHECK(now.position.x == static_cast<f32>(static_cast<double>(was.position.x) + 2.0));
+                CHECK(now.position.y == was.position.y);
+                CHECK(now.position.z == was.position.z);
+                ++movedCount;
+                continue;
+            }
+            kept += sameBytes(bytesOf(tower, container::Entry{0, was.span}),
+                              bytesOf(session.bytes(), container::Entry{0, now.span}))
+                        ? 1
+                        : 0;
+        }
+    }
+    CHECK(movedCount == 3);
+    CHECK(kept == 1039);
+    const std::filesystem::path scratch = scratchFolder("th_edit_batch_tower");
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch, root);
+    REQUIRE(saved);
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, root);
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == bytesOf(session));
+    REQUIRE(replayed->edits().size() == 1);
+    CHECK(replayed->edits()[0].parts.size() == 3);
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == tower);
 }
