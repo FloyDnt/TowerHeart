@@ -8,7 +8,8 @@ namespace th::app {
 
 Result<EditSessions::StepResult> EditSessions::step(const Session& base, const std::filesystem::path& path,
                                                     const std::filesystem::path& relative, StepKind kind,
-                                                    const lab::EditRequest& request)
+                                                    const lab::EditRequest& request,
+                                                    const lab::TemplateLookup& templates)
 {
     std::optional<lab::EditSession> session;
     if (base) {
@@ -27,6 +28,7 @@ Result<EditSessions::StepResult> EditSessions::step(const Session& base, const s
         }
         session = std::move(*opened);
     }
+    session->setTemplateLookup(templates);
     Result<lab::SessionEdit> edit = kind == StepKind::Apply  ? session->apply(request)
                                     : kind == StepKind::Undo ? session->undo()
                                                              : session->redo();
@@ -39,6 +41,15 @@ Result<EditSessions::StepResult> EditSessions::step(const Session& base, const s
 std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionEdit& edit, StepKind kind)
 {
     const lab::EditRequest& request = edit.request;
+    if (request.kind == lab::EditRequest::Kind::Add) {
+        // taken back, the new entity's instances go; put in, the scene needs
+        // its model, which the context finds among the instances or reads
+        // the map again for
+        if (kind == StepKind::Undo && request.newId != 0) {
+            return MapStep{MapStep::Kind::Remove, request.newId, 0};
+        }
+        return std::nullopt;
+    }
     if (request.locator.kind != lab::EditLocator::Kind::Entity) {
         return std::nullopt;
     }
@@ -64,6 +75,7 @@ std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionE
             return std::nullopt;
         }
         return MapStep{MapStep::Kind::Remove, id, 0};
+    case lab::EditRequest::Kind::Add: return std::nullopt; // handled above
     }
     return std::nullopt;
 }

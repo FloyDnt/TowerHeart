@@ -29,6 +29,7 @@ constexpr std::array<ShortcutEntry, kShortcutCount> kShortcuts = {{
     {Shortcut::FrameSelected, "Shift+F", "Frame the selected entity of the map", "Viewport"},
     {Shortcut::CopyEntity, "Ctrl+D", "Copy the selected entity one unit along x", "Map"},
     {Shortcut::DeleteEntity, "Del", "Delete the selected entity", "Map"},
+    {Shortcut::AddEntity, "Ctrl+Shift+A", "Add an entity from a template at the centre of the view", "Map"},
     {Shortcut::DragEntity, "Left drag", "Move the selected entity over the ground (Shift: height, Ctrl: whole units)",
      "Map"},
     {Shortcut::NudgeEntity, "Arrows", "Move the selected entity one unit (Shift: a tenth)", "Map"},

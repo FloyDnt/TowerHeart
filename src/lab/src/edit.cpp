@@ -2,6 +2,8 @@
 #include <th/container/packed_pack.hpp>
 #include <th/core/strings.hpp>
 #include <th/lab/edit.hpp>
+#include <th/lab/entity_record.hpp>
+#include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
 
 #include <algorithm>
@@ -746,12 +748,14 @@ Result<RecordPlace> findRecord(const EditableFile& file, Span record, Scope scop
     return place;
 }
 
-Result<FieldPlace> placeInRecord(const EditableFile& file, const RecordPlace& record, std::string_view path)
+namespace {
+
+/// The list of a record: its route followed to its end, past the class bytes.
+Result<List> recordList(const EditableFile& file, const RecordPlace& record)
 {
     if (record.top >= file.tops.size() || record.route.empty() || record.classes.empty()) {
         return Error("the record place names no record of the file");
     }
-    // the list of the record: the route followed to its end, past the class bytes
     List list = file.tops[record.top];
     for (const RouteStep& step : record.route) {
         if (step.entry >= list.entries.size()) {
@@ -764,6 +768,17 @@ Result<FieldPlace> placeInRecord(const EditableFile& file, const RecordPlace& re
         }
         list = std::move(*inner);
     }
+    return list;
+}
+
+} // namespace
+
+Result<FieldPlace> placeInRecord(const EditableFile& file, const RecordPlace& record, std::string_view path)
+{
+    Result<List> list = recordList(file, record);
+    if (!list) {
+        return list.error();
+    }
     FieldPlace place;
     place.top = record.top;
     place.route = record.route;
@@ -775,10 +790,49 @@ Result<FieldPlace> placeInRecord(const EditableFile& file, const RecordPlace& re
     }
     place.schema = field->first;
     place.field = field->second;
-    if (Status status = walkPath(file.bytes(), std::move(list), place.path, "the record", place.route); !status) {
+    if (Status status = walkPath(file.bytes(), std::move(*list), place.path, "the record", place.route); !status) {
         return status.error();
     }
     return place;
+}
+
+Result<FieldLookup> lookupField(const EditableFile& file, const RecordPlace& record, std::string_view path)
+{
+    Result<List> list = recordList(file, record);
+    if (!list) {
+        return list.error();
+    }
+    FieldLookup lookup;
+    Result<std::pair<const ClassSchema*, const FieldEntry*>> field = resolveField(record.classes, path, lookup.path);
+    if (!field) {
+        return field.error();
+    }
+    lookup.schema = field->first;
+    lookup.field = field->second;
+    FieldPlace place;
+    place.top = record.top;
+    place.route = record.route;
+    place.inRecord = true;
+    place.flag = record.flag;
+    place.path = lookup.path;
+    place.schema = lookup.schema;
+    place.field = lookup.field;
+    // a field below the record's own list is looked for the long way; one of
+    // the list itself is there or not
+    if (lookup.path.find('/') == std::string::npos) {
+        const std::optional<u32> id = fieldId(lookup.path);
+        if (id && list->findAll(*id).size() > 1) {
+            return Error(str::format("the record holds field {} twice, so the path does not name one", lookup.path));
+        }
+        if (!id || !list->has(*id)) {
+            return lookup;
+        }
+    }
+    if (Status status = walkPath(file.bytes(), std::move(*list), place.path, "the record", place.route); !status) {
+        return lookup;
+    }
+    lookup.place = std::move(place);
+    return lookup;
 }
 
 Result<FieldPlace> placeInFile(const EditableFile& file, std::string_view path)
@@ -961,6 +1015,114 @@ Result<RecordEdit> removeRecord(const EditableFile& file, const RecordPlace& pla
                         place.route.back().entry);
 }
 
+Result<GroupPlace> entityListOfGroup(const EditableFile& file, std::string_view group)
+{
+    if (file.kind != container::FileKind::MapFile || file.tops.size() < 2) {
+        return Error("a group names a layer of a map; this file is no map");
+    }
+    const ByteSpan bytes = file.bytes();
+    // main list -> 21 -> 20 -> 1 -> the group records; a group record ->
+    // 32 -> 1 -> the entity records
+    GroupPlace place;
+    List list = file.tops[1];
+    const auto step = [&](u32 id, std::string_view what, u64 prefix) -> Status {
+        size_t index = list.entries.size();
+        for (size_t i = 0; i < list.entries.size(); ++i) {
+            if (list.entries[i].id == id) {
+                index = i;
+                break;
+            }
+        }
+        if (index == list.entries.size()) {
+            return Error(str::format("{} holds no entry {}", what, id));
+        }
+        std::optional<List> inner = listIn(bytes, list, RouteStep{index, prefix});
+        if (!inner && prefix == 0) {
+            // the wrapped lists of a group with no entity are an empty list
+            // (one byte) inside a list of four, which listIn() takes for a
+            // number; here the shape of the entry is known
+            inner = container::parseList(bytes, list.entries[index].data);
+        }
+        if (!inner) {
+            return Error(str::format("entry {} of {} holds no list", id, what));
+        }
+        place.chain.push_back(container::ChainStep{list, index});
+        list = std::move(*inner);
+        return Status::success();
+    };
+    if (Status s = step(map::mapItem::kObjectGroups, "the main list", 0); !s) {
+        return s.error();
+    }
+    if (Status s = step(20, "item 21", 0); !s) {
+        return s.error();
+    }
+    if (Status s = step(1, "item 21/20", 0); !s) {
+        return s.error();
+    }
+    // the group by its name, field 31
+    size_t groupIndex = list.entries.size();
+    for (size_t i = 0; i < list.entries.size(); ++i) {
+        const std::optional<container::Record> record = container::parseRecord(bytes, list.entries[i]);
+        if (!record) {
+            continue;
+        }
+        const Entry* name = record->list.find(31);
+        if (name == nullptr || name->size() < 4) {
+            continue;
+        }
+        try {
+            if (container::readLengthString(bytes, *name) == group) {
+                groupIndex = i;
+                break;
+            }
+        } catch (const ReadError&) {
+            continue;
+        }
+    }
+    if (groupIndex == list.entries.size()) {
+        return Error(str::format("the map has no group named {}", group));
+    }
+    place.name = std::string(group);
+    place.index = groupIndex;
+    std::optional<List> fields = listIn(bytes, list, RouteStep{groupIndex, kRecordPrefix});
+    if (!fields) {
+        return Error("the group record holds no list");
+    }
+    place.chain.push_back(container::ChainStep{list, groupIndex});
+    list = std::move(*fields);
+    if (Status s = step(32, "the group record", 0); !s) {
+        return s.error();
+    }
+    if (Status s = step(1, "field 32 of the group", 0); !s) {
+        return s.error();
+    }
+    place.entities = list.entries.size();
+    place.chain.push_back(container::ChainStep{std::move(list), 0});
+    return place;
+}
+
+Result<RecordEdit> appendEntityToGroup(const EditableFile& file, const GroupPlace& group, ByteSpan bytes)
+{
+    if (group.chain.empty()) {
+        return Error("the group place names no list of the file");
+    }
+    const List& holder = group.chain.back().list;
+    RecordEdit out;
+    out.oldSize = file.size();
+    out.index = holder.entries.size();
+    // the entity lists number their records from 0
+    out.entryId = holder.entries.empty() ? 0 : holder.entries.front().id + static_cast<u32>(out.index);
+    Result<container::EntryReplacement> edited =
+        map::insertEntryInMapFile(file.bytes(), group.chain, out.index, out.entryId, bytes);
+    if (!edited) {
+        return edited.error();
+    }
+    out.lists = std::move(edited->lists);
+    out.newSize = edited->bytes.size();
+    out.file = std::move(edited->bytes);
+    return out;
+}
+
 Result<Bytes> entityCopyBytes(const EditableFile& file, Span span, const EntityCopy& copy)
 {
     const std::optional<container::Record> record = container::parseRecord(file.bytes(), span);
@@ -988,6 +1150,7 @@ Result<Bytes> entityCopyBytes(const EditableFile& file, Span span, const EntityC
     }
     Bytes idBytes;
     store<u32>(idBytes, copy.id);
+    const bool structure = record->flag[1] == 80 && record->flag[2] == 70 && record->flag[3] == 0;
     // the lambda answers with nothing to keep a field, with an empty inner
     // optional to drop it, and with bytes to replace it
     const std::optional<std::optional<Bytes>> keep;
@@ -1005,6 +1168,19 @@ Result<Bytes> entityCopyBytes(const EditableFile& file, Span span, const EntityC
             Bytes cell;
             store<i32>(cell, navigationCell(load<f32>(position, e.id == 22 ? 0 : 8)));
             return std::optional<Bytes>(std::move(cell));
+        }
+        case 60: {
+            // the cell of a structure piece follows its position
+            if (position.empty() || e.size() != 12 || !structure) {
+                return keep;
+            }
+            const std::array<i32, 3> cell =
+                structureCell(Vec3{load<f32>(position, 0), load<f32>(position, 4), load<f32>(position, 8)});
+            Bytes bytes;
+            for (const i32 part : cell) {
+                store<i32>(bytes, part);
+            }
+            return std::optional<Bytes>(std::move(bytes));
         }
         default: return keep;
         }
@@ -1325,6 +1501,183 @@ std::vector<std::string> derivedFieldNotes(const FieldPlace& place)
     return out;
 }
 
+namespace {
+
+/// The derived fields that follow an edit of the field at `place` in
+/// `result`, and the field read back: the size of a text block, the
+/// navigation cell 22 and 23 of a placed entity, the cell 60 and the quarter
+/// turns 61 of a structure piece. `stored` is what the field held before
+/// (empty for a field just put in).
+Result<FieldEdit> finishFieldEdit(const EditableFile& file, const FieldPlace& place, const FieldCodec& codec,
+                                  const Bytes& bytes, ByteSpan stored, Bytes result, FieldEdit edit)
+{
+    // the size of a text block follows the text: the new size, plus whatever
+    // the stored size field held beyond the stored text
+    if (const TextBlockField* block = textBlockOf(*place.schema, place.path)) {
+        Result<EditableFile> reopened = openEditable(std::move(result), file.extension);
+        if (!reopened) {
+            return Error("the edited file does not open again: " + reopened.error().message);
+        }
+        Result<std::vector<container::ChainStep>> textChain = chainOf(*reopened, place);
+        if (!textChain) {
+            return textChain.error();
+        }
+        const List& holder = textChain->back().list;
+        const auto sizeEntry = std::find_if(holder.entries.begin(), holder.entries.end(),
+                                            [block](const Entry& e) { return e.id == block->sizeId; });
+        if (sizeEntry == holder.entries.end() || sizeEntry->size() != 4) {
+            return Error(str::format("the text block has no four byte size field {}", block->sizeId));
+        }
+        // the edited file still holds the size as stored: only the text changed
+        const i64 storedSize = load<i32>(reopened->bytes(), static_cast<size_t>(sizeEntry->offset()));
+        const i64 newSize = storedSize + static_cast<i64>(bytes.size()) - static_cast<i64>(stored.size());
+        if (newSize < 0 || newSize > std::numeric_limits<i32>::max()) {
+            return Error(str::format("the size field of the text block cannot hold {}", newSize));
+        }
+        Bytes sizeBytes;
+        store<i32>(sizeBytes, static_cast<i32>(newSize));
+        Result<SiblingEdit> sized = replaceSibling(*reopened, place, block->sizeId, sizeBytes);
+        if (!sized) {
+            return sized.error();
+        }
+        const std::string sizePath = place.path.substr(0, place.path.rfind('/') + 1) + std::to_string(block->sizeId);
+        edit.recomputed.push_back(str::format("{} {} -> {}", sizePath, storedSize, newSize));
+        result = std::move(sized->file);
+    }
+
+    // a sibling field of the record set to new bytes when the record carries
+    // it with that size; the note names the old and the new value
+    const auto setSibling = [&](u32 id, size_t size, const Bytes& value, const std::string& newText,
+                                const std::function<std::string(ByteSpan)>& oldText) -> Status {
+        Result<EditableFile> reopened = openEditable(std::move(result), file.extension);
+        if (!reopened) {
+            return Error("the edited file does not open again: " + reopened.error().message);
+        }
+        Result<std::vector<container::ChainStep>> chain = chainOf(*reopened, place);
+        if (!chain) {
+            return chain.error();
+        }
+        const Entry* sibling = chain->back().list.find(id);
+        result = Bytes(reopened->bytes().begin(), reopened->bytes().end());
+        if (sibling == nullptr || sibling->size() != size) {
+            return Status::success();
+        }
+        Result<SiblingEdit> set = replaceSibling(*reopened, place, id, value);
+        if (!set) {
+            return set.error();
+        }
+        edit.recomputed.push_back(str::format("{} {} -> {}", id, oldText(set->before), newText));
+        result = std::move(set->file);
+        return Status::success();
+    };
+    const bool entity = place.inRecord && isEntityClass(place.schema->name);
+    const bool structure = entity && place.flag[1] == 80;
+
+    // the navigation cell of a placed entity follows its position: field 22
+    // is twice the x and field 23 twice the z, rounded down; an entity that
+    // carries only one of the two gets that one. A structure piece keeps its
+    // cell in field 60: x / 4, z / 4 and y / 3, rounded down
+    if (entity && place.path == "20" && bytes.size() == 12) {
+        const Vec3 position{load<f32>(bytes, 0), load<f32>(bytes, 4), load<f32>(bytes, 8)};
+        const auto i32Text = [](ByteSpan before) { return std::to_string(load<i32>(before, 0)); };
+        for (const auto& [id, cell] :
+             {std::pair{u32{22}, navigationCell(position.x)}, std::pair{u32{23}, navigationCell(position.z)}}) {
+            Bytes cellBytes;
+            store<i32>(cellBytes, cell);
+            if (Status status = setSibling(id, 4, cellBytes, std::to_string(cell), i32Text); !status) {
+                return status.error();
+            }
+        }
+        if (structure) {
+            const std::array<i32, 3> cell = structureCell(position);
+            Bytes cellBytes;
+            for (const i32 part : cell) {
+                store<i32>(cellBytes, part);
+            }
+            const auto cellText = [](ByteSpan before) {
+                return str::format("{},{},{}", load<i32>(before, 0), load<i32>(before, 4), load<i32>(before, 8));
+            };
+            if (Status status = setSibling(60, 12, cellBytes, cellText(cellBytes), cellText); !status) {
+                return status.error();
+            }
+        }
+    }
+    // the quarter turns of a structure piece, field 61, follow its rotation
+    if (structure && place.path == "21" && bytes.size() == 16) {
+        const Quat rotation{load<f32>(bytes, 0), load<f32>(bytes, 4), load<f32>(bytes, 8), load<f32>(bytes, 12)};
+        const u32 turns = quarterTurns(rotation);
+        Bytes turnBytes;
+        store<u32>(turnBytes, turns);
+        if (Status status = setSibling(61, 4, turnBytes, std::to_string(turns),
+                                       [](ByteSpan before) { return std::to_string(load<u32>(before, 0)); });
+            !status) {
+            return status.error();
+        }
+    }
+
+    // opened over a buffer this function still owns, so the bytes move into
+    // the result once they are read back
+    const auto own = std::make_shared<Bytes>(std::move(result));
+    {
+        Result<EditableFile> written = openEditable(std::shared_ptr<const Bytes>(own), file.extension);
+        if (!written) {
+            return Error("the edited file does not open again: " + written.error().message);
+        }
+        Result<Bytes> back = fieldBytes(*written, place);
+        if (!back || *back != bytes) {
+            return Error("the edited file does not read the new value back from the field");
+        }
+        Result<std::string> newValue = valueText(codec, *back);
+        if (!newValue) {
+            return newValue.error();
+        }
+        edit.newValue = std::move(*newValue);
+    }
+    edit.newSize = own->size();
+    edit.file = std::move(*own);
+    edit.warnings = derivedFieldNotes(place);
+    return edit;
+}
+
+/// The records of the class of `record` in `file` besides it, each as its
+/// list: the records of the maps by their family, the records of a pack by
+/// their four class bytes.
+std::vector<List> siblingRecords(const EditableFile& file, const RecordPlace& record)
+{
+    std::vector<List> out;
+    const ByteSpan bytes = file.bytes();
+    if (file.kind == container::FileKind::MapFile && file.tops.size() >= 2) {
+        for (const Entry* groups : file.tops[1].findAll(map::mapItem::kObjectGroups)) {
+            map::visitObjectGroups(
+                bytes, *groups, [](const container::Record&) {},
+                [&](const container::Record& other, const Entry&) {
+                    if (other.flag[1] == record.flag[1] && other.flag[2] == record.flag[2] &&
+                        other.flag[3] == record.flag[3]) {
+                        out.push_back(other.list);
+                    }
+                });
+        }
+        return out;
+    }
+    if (file.kind != container::FileKind::ResourcePack || file.tops.empty()) {
+        return out;
+    }
+    for (const Entry& item : file.tops.front().entries) {
+        if (item.id == container::packItem::kTag || item.id == container::packItem::kPackId ||
+            item.id == container::packItem::kTitle || item.id == container::packItem::kEditorXml) {
+            continue;
+        }
+        for (const container::AssetRecord& other : container::recordsInItem(bytes, item)) {
+            if (other.record.flag == record.flag) {
+                out.push_back(other.record.list);
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, const EditValue& value)
 {
     if (place.schema == nullptr || place.field == nullptr) {
@@ -1354,96 +1707,144 @@ Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, co
     edit.oldValue = std::move(*oldValue);
     edit.oldSize = file.size();
     edit.lists = std::move(replaced->lists);
-    Bytes result = std::move(replaced->bytes);
+    return finishFieldEdit(file, place, codec, *bytes, stored, std::move(replaced->bytes), std::move(edit));
+}
 
-    // the size of a text block follows the text: the new size, plus whatever
-    // the stored size field held beyond the stored text
-    if (const TextBlockField* block = textBlockOf(*place.schema, place.path)) {
-        Result<EditableFile> reopened = openEditable(std::move(result), file.extension);
-        if (!reopened) {
-            return Error("the edited file does not open again: " + reopened.error().message);
-        }
-        Result<std::vector<container::ChainStep>> textChain = chainOf(*reopened, place);
-        if (!textChain) {
-            return textChain.error();
-        }
-        const List& holder = textChain->back().list;
-        const auto sizeEntry = std::find_if(holder.entries.begin(), holder.entries.end(),
-                                            [block](const Entry& e) { return e.id == block->sizeId; });
-        if (sizeEntry == holder.entries.end() || sizeEntry->size() != 4) {
-            return Error(str::format("the text block has no four byte size field {}", block->sizeId));
-        }
-        // the edited file still holds the size as stored: only the text changed
-        const i64 storedSize = load<i32>(reopened->bytes(), static_cast<size_t>(sizeEntry->offset()));
-        const i64 newSize = storedSize + static_cast<i64>(bytes->size()) - static_cast<i64>(stored.size());
-        if (newSize < 0 || newSize > std::numeric_limits<i32>::max()) {
-            return Error(str::format("the size field of the text block cannot hold {}", newSize));
-        }
-        Bytes sizeBytes;
-        store<i32>(sizeBytes, static_cast<i32>(newSize));
-        Result<SiblingEdit> sized = replaceSibling(*reopened, place, block->sizeId, sizeBytes);
-        if (!sized) {
-            return sized.error();
-        }
-        const std::string sizePath = place.path.substr(0, place.path.rfind('/') + 1) + std::to_string(block->sizeId);
-        edit.recomputed.push_back(str::format("{} {} -> {}", sizePath, storedSize, newSize));
-        result = std::move(sized->file);
+Result<FieldEdit> insertField(const EditableFile& file, const RecordPlace& record, const FieldLookup& lookup,
+                              const EditValue& value)
+{
+    if (lookup.schema == nullptr || lookup.field == nullptr) {
+        return Error("the lookup names no field of the schema");
     }
-
-    // the navigation cell of a placed entity follows its position: field 22
-    // is twice the x and field 23 twice the z, rounded down; an entity that
-    // carries only one of the two gets that one
-    if (place.inRecord && place.path == "20" && isEntityClass(place.schema->name) && bytes->size() == 12) {
-        const f32 x = load<f32>(*bytes, 0);
-        const f32 z = load<f32>(*bytes, 8);
-        for (const auto& [id, cell] : {std::pair{u32{22}, navigationCell(x)}, std::pair{u32{23}, navigationCell(z)}}) {
-            Result<EditableFile> reopened = openEditable(std::move(result), file.extension);
-            if (!reopened) {
-                return Error("the edited file does not open again: " + reopened.error().message);
-            }
-            Result<std::vector<container::ChainStep>> cellChain = chainOf(*reopened, place);
-            if (!cellChain) {
-                return cellChain.error();
-            }
-            const List& holder = cellChain->back().list;
-            const Entry* cellEntry = holder.find(id);
-            result = Bytes(reopened->bytes().begin(), reopened->bytes().end());
-            if (cellEntry == nullptr || cellEntry->size() != 4) {
+    if (lookup.place) {
+        return Error(str::format("the record carries field {} already", lookup.path));
+    }
+    if (lookup.path.find('/') != std::string::npos) {
+        return Error(str::format("field {} lies below the record's own list; only a field of the list itself is "
+                                 "put in",
+                                 lookup.path));
+    }
+    const std::optional<u32> id = fieldId(lookup.path);
+    if (!id) {
+        return Error(str::format("{} is not a field path", lookup.path));
+    }
+    const FieldCodec codec = codecOf(*lookup.schema, *lookup.field);
+    if (isListType(codec.type) || codec.textBlock) {
+        return Error(str::format("field {} is a {}, which is not put in whole", lookup.path, typeName(codec.type)));
+    }
+    Result<List> list = recordList(file, record);
+    if (!list) {
+        return list.error();
+    }
+    // where the field goes: for an entity the sequence its family follows on
+    // every map, else the order the records of the class in this file keep
+    std::vector<u32> present;
+    for (const Entry& e : list->entries) {
+        present.push_back(e.id);
+    }
+    const bool entity = record.flag[2] == 70 && record.flag[3] == 0 && file.kind == container::FileKind::MapFile &&
+                        isEntityClass(record.classes.front()->name);
+    std::optional<size_t> index;
+    const Entry* layoutWitness = nullptr; // a sibling's entry of the field: the layout of a string
+    List witnessList;
+    if (entity) {
+        index = fieldInsertIndex(entityFieldSequence(record.flag[1]), present, *id);
+        if (!index) {
+            return Error(str::format("no entity of the family {} on the 37 maps of the game carries field {}, so "
+                                     "nothing says where it goes",
+                                     static_cast<int>(record.flag[1]), *id));
+        }
+    }
+    const std::vector<List> siblings = siblingRecords(file, record);
+    if (!entity) {
+        // the field goes in front of the first present field a sibling
+        // stores behind it; the records of one class keep one order
+        size_t at = present.size();
+        bool witnessed = false;
+        for (const List& sibling : siblings) {
+            const Entry* own = sibling.find(*id);
+            if (own == nullptr) {
                 continue;
             }
-            Bytes cellBytes;
-            store<i32>(cellBytes, cell);
-            Result<SiblingEdit> set = replaceSibling(*reopened, place, id, cellBytes);
-            if (!set) {
-                return set.error();
+            witnessed = true;
+            const size_t ownIndex = static_cast<size_t>(own - sibling.entries.data());
+            for (size_t i = 0; i < present.size() && i < at; ++i) {
+                const Entry* other = sibling.find(present[i]);
+                if (other != nullptr && static_cast<size_t>(other - sibling.entries.data()) > ownIndex) {
+                    at = i;
+                    break;
+                }
             }
-            edit.recomputed.push_back(str::format("{} {} -> {}", id, load<i32>(set->before, 0), cell));
-            result = std::move(set->file);
+            if (layoutWitness == nullptr) {
+                witnessList = sibling;
+                layoutWitness = witnessList.find(*id);
+            }
+        }
+        if (!witnessed) {
+            return Error(str::format("no record of the class {} in the file carries field {}, so nothing says "
+                                     "where it goes",
+                                     container::Record{record.flag, {}}.flagText(), *id));
+        }
+        index = at;
+    } else {
+        for (const List& sibling : siblings) {
+            if (const Entry* own = sibling.find(*id); own != nullptr) {
+                witnessList = sibling;
+                layoutWitness = witnessList.find(*id);
+                break;
+            }
         }
     }
-
-    // opened over a buffer this function still owns, so the bytes move into
-    // the result once they are read back
-    const auto own = std::make_shared<Bytes>(std::move(result));
-    {
-        Result<EditableFile> written = openEditable(std::shared_ptr<const Bytes>(own), file.extension);
-        if (!written) {
-            return Error("the edited file does not open again: " + written.error().message);
+    // the bytes: a number by its size, a string laid out as the siblings
+    // store it (the NUL counted when they count one; none on the entities of
+    // the maps, one on the records of the packs when no sibling says)
+    Bytes shape;
+    if (const size_t size = fixedSize(codec.type); size != 0) {
+        shape.assign(size, 0);
+    } else if (codec.type == FieldType::String) {
+        bool nul = file.kind == container::FileKind::ResourcePack;
+        if (layoutWitness != nullptr && layoutWitness->size() >= 5) {
+            nul = file.bytes()[static_cast<size_t>(layoutWitness->data.end) - 1] == 0;
         }
-        Result<Bytes> back = fieldBytes(*written, place);
-        if (!back || *back != *bytes) {
-            return Error("the edited file does not read the new value back from the field");
+        store<i32>(shape, nul ? 1 : 0);
+        if (nul) {
+            shape.push_back(0);
         }
-        Result<std::string> newValue = valueText(codec, *back);
-        if (!newValue) {
-            return newValue.error();
-        }
-        edit.newValue = std::move(*newValue);
     }
-    edit.newSize = own->size();
-    edit.file = std::move(*own);
-    edit.warnings = derivedFieldNotes(place);
-    return edit;
+    Result<Bytes> bytes = encodeValue(codec, shape, value);
+    if (!bytes) {
+        return bytes.error();
+    }
+    // the chain: the lists down to the record, then the record's own list
+    Result<std::vector<container::ChainStep>> chain = chainOfRecord(file, record);
+    if (!chain) {
+        return chain.error();
+    }
+    chain->push_back(container::ChainStep{*list, *index});
+    Result<container::EntryReplacement> edited =
+        editIn(file, *chain, container::EntryEdit{container::EntryEditKind::Insert, *id, ByteSpan(*bytes)});
+    if (!edited) {
+        return edited.error();
+    }
+    FieldEdit edit;
+    edit.oldValue = "none";
+    edit.oldSize = file.size();
+    edit.lists = std::move(edited->lists);
+    edit.inserted = true;
+    edit.insertIndex = *index;
+    edit.insertAfter = *index == 0 ? 0 : present[*index - 1];
+    // the place of the field in the edited file: the record keeps its route,
+    // the field is at the index it was put in
+    FieldPlace place;
+    place.top = record.top;
+    place.route = record.route;
+    place.route.push_back(RouteStep{*index, 0});
+    place.schema = lookup.schema;
+    place.field = lookup.field;
+    place.path = lookup.path;
+    place.inRecord = true;
+    place.flag = record.flag;
+    return finishFieldEdit(file, place, codec, *bytes, ByteSpan(), std::move(edited->bytes), std::move(edit));
 }
 
 } // namespace th::lab

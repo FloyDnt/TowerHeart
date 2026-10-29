@@ -83,7 +83,17 @@ on the command line.
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation
-   (half the structure pieces) has no rings.
+   (half the structure pieces) gets the field from the first turn of a ring or the first angles typed, put
+   into the record where the game stores it; the quarter turns a structure piece keeps beside it follow.
+9. **Place a new object.** Drag a row of the kind *template* out of the Assets table onto the map: the
+   object stands where the pointer meets the ground (the terrain, or the floor of the selected object on
+   an interior map), in the group of the selected object or `BASE`, and is selected. *Edit → Add entity...*
+   (`Ctrl+Shift+A`) does the same by name: a search over the templates of the installation, the group and
+   the position, which starts at the centre of the view on the ground. The record is built from what the
+   game's own maps store for the class of the template (`thcli lab add` below); a spawner, a logic entity,
+   a point light and a few rare classes are refused with the reason in a toast. The step is one *Edit →
+   Undo* ("Forge Torch added"), and the scene shows the object at once when the map already draws one of
+   that template, else it is read again.
 
 Anything the tool has no viewer for opens in the Format Lab: *Open in Format Lab* in the context
 menu of the table shows the bytes of the record, its structure tree, the names of the fields that
@@ -176,12 +186,13 @@ lighting preset and `--map-select "<name|id>"` selects one object; `--view top,s
 above.
 
 The edits can be made from the command line as well, once the asset of `--open` is open: `--edit
-"<locator> <field> <value>"` (the lines of `thcli mod recipe --set`), `--drag "<id> dx,dz"` (a drag of the
-entity over the ground, through the code of the mouse), `--nudge "<id> dx,dy,dz"` (a move of the arrow
-keys), `--rotate "<id> x|y|z degrees"` (a turn by a ring of the gizmo), `--move-axis "<id> x|y|z units"` (a
-move along an arrow), `--undo`, `--hover "<id> move-x|...|rotate-z|centre"` (the pointer over a handle of
-the gizmo; the log names where each handle is) and `--save-mod "<folder>"`, each repeatable and run in that
-order (the drags, nudges, turns and moves in the order given):
+"<locator> <field> <value>"` (the lines of `thcli mod recipe --set`), `--add "template=<global id>
+position=<x,y,z> [group=<name>]"` (a new entity from a template, the add line of a recipe), `--drag "<id>
+dx,dz"` (a drag of the entity over the ground, through the code of the mouse), `--nudge "<id> dx,dy,dz"` (a
+move of the arrow keys), `--rotate "<id> x|y|z degrees"` (a turn by a ring of the gizmo), `--move-axis "<id>
+x|y|z units"` (a move along an arrow), `--undo`, `--hover "<id> move-x|...|rotate-z|centre"` (the pointer
+over a handle of the gizmo; the log names where each handle is) and `--save-mod "<folder>"`, each repeatable
+and run in that order (the drags, nudges, turns and moves in the order given):
 
 ```powershell
 TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --map-select 33554756 --drag "33554756 2,0" --undo
@@ -367,6 +378,7 @@ thcli lab set $pack --walk 28/12 --value-file sheet.xml --out copy.prp   # a fie
 thcli lab copy $game Maps/Tower/Tower.omp --entity 33554756 --position "306.54,168.08,255.35" --out copy.omp   # a copy of an entity
 thcli lab copy $game "Resources/Env Halfling.prp|[2196]0\0" --out copy.prp   # a copy of a record of a pack
 thcli lab remove $game Maps/Tower/Tower.omp --entity PILLAR_BASE --out copy.omp   # an entity taken out
+thcli lab add $game Maps/Tower/Tower.omp --template "Forge Torch" --position "310.5,168,262" --out copy.omp   # a new entity
 ```
 
 `lab set` finds the field by the path or the name the schema gives it and reads the value by the
@@ -384,11 +396,22 @@ its namespace and kind and the next global id of item 19, which goes up by one. 
 entity or a record out of its list; what refers to an entity by id or by name is listed and left as it is.
 Both write a copy of the file, as `lab set` does.
 
+`lab add` puts a new entity from a template (by its global id or its name) at the end of the list of a group
+(`BASE` unless `--group` names one). The record is built from what the entities of the game carry: the class
+bytes from the template's class, the fields every entity of that class carries with the values most of them
+hold, and the id, template, position, navigation cell and rotation (`--rotation yaw,pitch,roll` in degrees,
+no turn otherwise) from the command line; `--seed` adds the seed byte where the family stores one. A spawner,
+a logic entity, a point light and a few rare classes are refused, since every one of them carries a field
+nothing in the request fills. `lab set` on a field the record lacks puts it in at the place the records of
+its class store it, and says so: the rotation of a structure piece goes in behind its position and the
+quarter turns of field 61 follow it.
+
 `thcli mod recipe <file> --game $game --set "<locator> <field> <value>" ... --out mod` makes several
 edits of one file in one go (the locator `record=<chunk>`, `entity=<id>` or `walk=<field path>`, a value
 `@<path>` read from a file; a line `copy entity=<id> [position=<x,y,z>] [id=<id>] [keep-name]`, `copy
 record=<chunk> [chunk=<chunk>] [id=<id>]`, `remove entity=<id>` or `remove record=<chunk>` copies or removes
-a record) and writes the result into the mod folder in the layout of the game, beside it
+a record, `add template=<global id> position=<x,y,z> [group=<name>] [id=<id>] [rotation=<x,y,z,w>] [seed=<n>]`
+adds an entity) and writes the result into the mod folder in the layout of the game, beside it
 `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order.
 `thcli mod apply <recipe.json> --game $game --out mod` replays a recipe on the file of another
 installation and refuses one made for other bytes; a mod folder inside the game folder is refused.

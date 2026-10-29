@@ -210,6 +210,16 @@ public:
     /// asked for, by the rule a drag of the selected entity runs over (the
     /// terrain, or the plane at its height); none when the pointer met none.
     [[nodiscard]] const std::optional<glm::vec3>& menuPlace() const { return m_menuPlace; }
+    /// The point of the ground under `local` (logical pixels) by the rule a
+    /// drag of the selected entity runs over: the terrain, or the plane at the
+    /// height of the selected entity on an interior map; with nothing selected
+    /// the terrain under the camera's target decides. None when the pointer
+    /// meets no ground, or no map is open.
+    [[nodiscard]] std::optional<glm::vec3> groundPointAt(const QPointF& local);
+    /// The centre of the view on the ground, or the camera's target brought
+    /// down to the terrain when the centre meets none: where Edit > Add
+    /// entity... starts its position.
+    [[nodiscard]] glm::vec3 viewCentreOnGround();
 
     /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
     /// F5 shortcut); a no-op, with no signal, when the camera is there already.

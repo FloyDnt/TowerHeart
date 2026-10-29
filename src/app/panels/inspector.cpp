@@ -773,16 +773,21 @@ void Inspector::showEntity()
         QStringLiteral("Yaw about y, pitch about x, roll about z, in degrees: the stored quaternion turns the model by "
                        "the roll first, then the pitch, then the yaw, each about the world axes");
     angles->setToolTip(0, anglesMeaning);
-    if (target && entity->rotationPresent) {
-        const QString how = QStringLiteral("\nDouble click or F2: type yaw, pitch and roll in degrees; Enter applies "
-                                           "them as one edit of field 21");
+    if (target) {
+        // a record without field 21 gets one from the edit, put in where the
+        // records of its family store it
+        const QString how =
+            entity->rotationPresent
+                ? QStringLiteral("\nDouble click or F2: type yaw, pitch and roll in degrees; Enter applies them as "
+                                 "one edit of field 21")
+                : QStringLiteral("\nThe record carries no field 21 and stands unturned. Double click or F2: type "
+                                 "yaw, pitch and roll in degrees; Enter puts field 21 into the record as one edit");
         makeEntityRowEditable(rotation, eulerEditText(entity->rotation), "21", true, *target, m_context.edits(),
                               QStringLiteral("x, y, z, w as field 21 stores them") + how);
         makeEntityRowEditable(angles, eulerEditText(entity->rotation), "21", true, *target, m_context.edits(),
                               anglesMeaning + how);
     } else if (!entity->rotationPresent) {
-        rotation->setToolTip(1, QStringLiteral("The record carries no field 21: the entity stands unturned, and there "
-                                               "is no rotation in it to edit"));
+        rotation->setToolTip(1, QStringLiteral("The record carries no field 21: the entity stands unturned"));
     }
     QTreeWidgetItem* seed =
         row(QStringLiteral("Seed"), entity->seedPresent ? QString::number(entity->seed) : QStringLiteral("none"));

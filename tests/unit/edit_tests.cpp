@@ -23,6 +23,7 @@
 #include <th/geometry/loader.hpp>
 #include <th/lab/edit.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/lab/entity_record.hpp>
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
@@ -2549,4 +2550,571 @@ TEST_CASE("the two files of the second gate: a prop of the tower copied beside i
         CHECK(named.references == std::vector<std::string>{"map chunk: the chunk of item 36 of the map"});
         CHECK(named.result.warnings.size() == 1);
     }
+}
+
+// --- a new entity from a template, and a field put into a record ---
+
+namespace {
+
+/// A structure piece the way the maps store one: fields 10, 11, 20, 60 (the
+/// cell of the position), 61 (no turn) and 62 (an empty list), no rotation.
+Bytes structureRecord(u32 id, const Vec3& position)
+{
+    const std::array<i32, 3> cell = lab::structureCell(position);
+    ByteWriter cellBytes;
+    cellBytes.i32v(cell[0]);
+    cellBytes.i32v(cell[1]);
+    cellBytes.i32v(cell[2]);
+    ListBuilder fields;
+    fields.add(10, maps::u32Bytes(id));
+    fields.add(11, maps::u32Bytes(0x00400001u));
+    fields.add(20, maps::vec3Bytes(position.x, position.y, position.z));
+    fields.add(60, cellBytes.buffer());
+    fields.add(61, i32Bytes(0));
+    fields.add(62, Bytes{0});
+    return maps::record(4, 80, fields);
+}
+
+/// The map of ruleMap() with a structure piece more in BASE (id 16) and an
+/// empty third group.
+Bytes templateMap()
+{
+    RuleList main;
+    main.add(20, maps::terrainBlock());
+    main.add(21, maps::groupsBlock({{"BASE",
+                                     {maps::entityRecord(70, 11, Vec3{10.0f, 1.0f, 20.0f}, 0),
+                                      maps::zoneRecord(12, 0x04400083u, "PQ_BLOCKER_01", Vec3{30.0f, 2.0f, 40.0f}),
+                                      placedRecord(14, Vec3{50.5f, 3.0f, 60.25f}, 101, 120),
+                                      structureRecord(16, Vec3{254.0f, 168.0f, 238.0f})}},
+                                    {"CS1_ON", {maps::entityRecord(70, 13, Vec3{5.0f, 1.0f, 5.0f}, 0)}},
+                                    {"EMPTY", {}}}));
+    main.add(22, maps::vec3Bytes(1.0f, 2.0f, 3.0f));
+    main.add(23, maps::vec3Bytes(0.0f, 0.0f, 1.0f));
+    main.add(24, maps::vec3Bytes(0.0f, 1.0f, 0.0f));
+    ByteWriter w;
+    w.bytes(ByteSpan(reinterpret_cast<const u8*>("OMP\0"), 4));
+    w.i32v(0x24);
+    w.i32v(0);
+    w.i32v(20);
+    w.u8v(3);
+    w.u8v(0);
+    w.u8v(70);
+    w.u8v(0);
+    while (w.buffer().size() < 0x2B) {
+        w.u8v(0);
+    }
+    w.bytes(ListBuilder()
+                .add(20, maps::u32Bytes(8))
+                .add(21, maps::u32Bytes(8))
+                .add(30, std::string_view("Test Map"))
+                .build());
+    w.bytes(main.build());
+    w.bytes(kTail);
+    return w.take();
+}
+
+/// The templates of editPack() as a session finds them: two oaks of class
+/// (11,70,70,0).
+std::optional<lab::TemplateFacts> syntheticTemplate(u32 id)
+{
+    if (id != 0x00400000u && id != 0x00400001u) {
+        return std::nullopt;
+    }
+    lab::TemplateFacts facts;
+    facts.id = id;
+    facts.flag = {11, 70, 70, 0};
+    facts.name = id == 0x00400000u ? "Oak A - Brown" : "Oak B - Brown";
+    return facts;
+}
+
+/// The ids of the fields of an entity record in stored order.
+std::vector<u32> fieldIds(ByteSpan file, Span span)
+{
+    std::vector<u32> out;
+    const std::optional<container::Record> record = container::parseRecord(file, span);
+    REQUIRE(record);
+    for (const container::Entry& e : record->list.entries) {
+        out.push_back(e.id);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("the record of a new entity carries the fields of its class in their stored order", "[lab][edit][record]")
+{
+    // an oak of the synthetic pack: template class (11,70) places entities of
+    // class (8,70), whose records carry two empty hook slots in field 30
+    lab::NewEntity entity;
+    entity.id = 17;
+    entity.templateId = 0x00400000u;
+    entity.flag = *lab::entityClassOfTemplate({11, 70, 70, 0});
+    entity.position = Vec3{12.5f, 3.0f, -2.25f};
+    CHECK(entity.flag == std::array<u8, 4>{8, 70, 70, 0});
+    Result<lab::NewEntityRecord> made = lab::entityRecordBytes(entity);
+    REQUIRE(made);
+    CHECK(made->scope == "class (8,70,70,0)");
+    CHECK(made->leftOut.empty());
+    CHECK(fieldIds(made->bytes, Span{0, made->bytes.size()}) ==
+          std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 42, 30});
+    std::optional<container::Record> record = container::parseRecord(made->bytes, Span{0, made->bytes.size()});
+    REQUIRE(record);
+    CHECK(record->flag == entity.flag);
+    CHECK(container::readU32(made->bytes, *record->list.find(10)) == 17);
+    CHECK(container::readU32(made->bytes, *record->list.find(11)) == 0x00400000u);
+    CHECK(container::readI32(made->bytes, *record->list.find(22)) == 25);
+    CHECK(container::readI32(made->bytes, *record->list.find(23)) == -5);
+    CHECK(container::readI32(made->bytes, *record->list.find(24)) == 127);
+    CHECK(record->list.find(40)->size() == 1);
+    CHECK(made->bytes[static_cast<size_t>(record->list.find(42)->offset())] == 1);
+    // the hook block {30 -> {10 -> 257}, 31 -> {10 -> 257}}
+    const container::Entry* hooks = record->list.find(30);
+    REQUIRE(hooks != nullptr);
+    CHECK(hooks->size() == 19);
+    std::optional<container::List> slots = container::parseList(made->bytes, *hooks);
+    REQUIRE(slots);
+    REQUIRE(slots->size() == 2);
+    CHECK(slots->entries[0].id == 30);
+    CHECK(slots->entries[1].id == 31);
+    std::optional<container::List> slot = container::parseList(made->bytes, slots->entries[0]);
+    REQUIRE(slot);
+    CHECK(container::readI32(made->bytes, *slot->find(10)) == 257);
+    // the identity rotation unless one is asked for, and a seed where the
+    // family stores one
+    const container::Entry* rotation = record->list.find(21);
+    REQUIRE(rotation != nullptr);
+    CHECK(container::readF32Array(made->bytes, *rotation) == std::vector<f32>{0.0f, 0.0f, 0.0f, 1.0f});
+    entity.rotation = Quat{0.0f, 0.707106781f, 0.0f, 0.707106781f};
+    entity.seed = 200;
+    Result<lab::NewEntityRecord> turned = lab::entityRecordBytes(entity);
+    REQUIRE(turned);
+    CHECK(fieldIds(turned->bytes, Span{0, turned->bytes.size()}) ==
+          std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 41, 42, 30});
+    record = container::parseRecord(turned->bytes, Span{0, turned->bytes.size()});
+    REQUIRE(record);
+    CHECK(container::readF32Array(turned->bytes, *record->list.find(21))[1] == 0.707106781f);
+    CHECK(turned->bytes[static_cast<size_t>(record->list.find(41)->offset())] == 200);
+    CHECK(turned->fields.size() == 11);
+
+    // a structure piece: the cell and the quarter turns from the request, a
+    // rotation put in where the family stores it, no seed anywhere
+    lab::NewEntity piece;
+    piece.id = 18;
+    piece.templateId = 0x00400001u;
+    piece.flag = *lab::entityClassOfTemplate({5, 80, 70, 0});
+    piece.position = Vec3{254.0f, 168.0f, 238.0f};
+    CHECK(piece.flag == std::array<u8, 4>{4, 80, 70, 0});
+    Result<lab::NewEntityRecord> structure = lab::entityRecordBytes(piece);
+    REQUIRE(structure);
+    CHECK(fieldIds(structure->bytes, Span{0, structure->bytes.size()}) == std::vector<u32>{10, 11, 20, 60, 61, 62});
+    record = container::parseRecord(structure->bytes, Span{0, structure->bytes.size()});
+    REQUIRE(record);
+    CHECK(container::readF32Array(structure->bytes, *record->list.find(60)).size() == 3);
+    CHECK(lab::structureCell(piece.position) == std::array<i32, 3>{63, 59, 56});
+    CHECK(container::readI32(structure->bytes, *record->list.find(60)) == 63);
+    CHECK(container::readU32(structure->bytes, *record->list.find(61)) == 0);
+    CHECK(record->list.find(62)->size() == 1);
+    piece.rotation = lab::rotationFromAngles(90.0f, 0.0f, 0.0f);
+    Result<lab::NewEntityRecord> turnedPiece = lab::entityRecordBytes(piece);
+    REQUIRE(turnedPiece);
+    CHECK(fieldIds(turnedPiece->bytes, Span{0, turnedPiece->bytes.size()}) ==
+          std::vector<u32>{10, 11, 20, 21, 60, 61, 62});
+    record = container::parseRecord(turnedPiece->bytes, Span{0, turnedPiece->bytes.size()});
+    REQUIRE(record);
+    CHECK(container::readU32(turnedPiece->bytes, *record->list.find(61)) == 1);
+    piece.seed = 3;
+    CHECK_FALSE(lab::entityRecordBytes(piece));
+
+    // the families the rule refuses, and a template class it does not know
+    lab::NewEntity spawner = entity;
+    spawner.flag = {22, 64, 70, 0};
+    CHECK_FALSE(lab::entityRecordBytes(spawner));
+    lab::NewEntity logic = entity;
+    logic.flag = {19, 0, 70, 0};
+    CHECK_FALSE(lab::entityRecordBytes(logic));
+    lab::NewEntity light = entity;
+    light.flag = {4, 33, 70, 0};
+    CHECK_FALSE(lab::entityRecordBytes(light));
+    CHECK_FALSE(lab::entityClassOfTemplate({99, 48, 70, 0}));
+
+    // the place of a new field by the sequence of a family
+    const std::span<const u32> objects = lab::entityFieldSequence(70);
+    const std::vector<u32> present{10, 11, 20, 22, 23, 24, 40, 42, 30};
+    CHECK(lab::fieldInsertIndex(objects, present, 21) == 3);
+    CHECK(lab::fieldInsertIndex(objects, present, 41) == 7);
+    CHECK(lab::fieldInsertIndex(objects, present, 12) == 2);
+    CHECK(lab::fieldInsertIndex(objects, present, 70) == 9);
+    CHECK_FALSE(lab::fieldInsertIndex(objects, present, 3080));
+    CHECK_FALSE(lab::fieldInsertIndex(lab::entityFieldSequence(80), {}, 41));
+    CHECK(lab::entityFieldSequence(5).empty());
+
+    // the angles: a quarter turn about y, read back as the file stores it
+    const Quat quarter = lab::rotationFromAngles(90.0f, 0.0f, 0.0f);
+    CHECK(std::abs(quarter.y - 0.707106781f) < 1e-6f);
+    CHECK(std::abs(quarter.w - 0.707106781f) < 1e-6f);
+    CHECK(lab::quarterTurns(quarter) == 1);
+    CHECK(lab::quarterTurns(lab::rotationFromAngles(180.0f, 0.0f, 0.0f)) == 2);
+    CHECK(lab::quarterTurns(lab::rotationFromAngles(-90.0f, 0.0f, 0.0f)) == 3);
+    CHECK(lab::quarterTurns(lab::rotationFromAngles(-40.0f, 0.0f, 0.0f)) == 0);
+    CHECK(lab::quarterTurns(Quat{0.0f, 0.0f, 0.0f, 0.0f}) == 0);
+    Result<Quat> back = lab::parseRotation(lab::rotationText(quarter));
+    REQUIRE(back);
+    CHECK(back->y == quarter.y);
+    CHECK_FALSE(lab::parseRotation("1,2,3"));
+    CHECK_FALSE(lab::parsePosition("1,2"));
+    CHECK_FALSE(lab::parsePosition("1,2,x"));
+}
+
+TEST_CASE("an edit session adds an entity from a template, undoes it and replays it from the recipe",
+          "[lab][edit][session][record]")
+{
+    const std::filesystem::path scratch = scratchFolder("th_edit_session_add");
+    const Bytes map = templateMap();
+    const std::filesystem::path game = gameWith(scratch / "game", "Maps/Test/Add.omp", map);
+    const std::filesystem::path mod = scratch / "mod";
+    Result<map::Map> before = map::parseMap(map);
+    REQUIRE(before);
+    REQUIRE(before->groups.size() == 3);
+    REQUIRE(before->groups[0].entities.size() == 4);
+    CHECK(before->groups[2].entities.empty());
+
+    lab::EditSession session = sessionOf(map, "Maps/Test/Add.omp");
+    Result<lab::EditRequest> parsed = lab::parseEditRequest("add template=4194304 position=12.5,3,-2.25");
+    REQUIRE(parsed);
+    CHECK(parsed->kind == lab::EditRequest::Kind::Add);
+    CHECK(parsed->locator == lab::EditLocator::ofGroup("BASE"));
+    CHECK(parsed->templateId == 0x00400000u);
+    CHECK(parsed->position == "12.5,3,-2.25");
+    CHECK(parsed->seed == -1);
+    // no template index: refused without a change
+    CHECK_FALSE(session.apply(*parsed));
+    CHECK(bytesOf(session) == map);
+    session.setTemplateLookup(syntheticTemplate);
+    const lab::SessionEdit added = applied(session, *parsed);
+    CHECK(added.label() == "Oak A - Brown added");
+    CHECK(added.request.newId == 17);
+    CHECK(added.request.locator.group == "BASE");
+    CHECK(added.className == "class (8,70,70,0)");
+    CHECK(added.result.oldValue == "none");
+    CHECK(added.result.newValue == "entity 17");
+    CHECK(added.fields.size() == 10);
+    CHECK(added.result.lists.back().newCount == 5);
+    CHECK_FALSE(added.result.lists.back().renumbered);
+    Result<map::Map> after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    REQUIRE(after->groups[0].entities.size() == 5);
+    const map::Entity& made = after->groups[0].entities[4];
+    CHECK(made.id == 17);
+    CHECK(made.templateId == 0x00400000u);
+    CHECK(made.flag == std::array<u8, 4>{8, 70, 70, 0});
+    CHECK(made.position.x == 12.5f);
+    CHECK(made.position.z == -2.25f);
+    CHECK(made.navX == 25);
+    CHECK(made.navZ == -5);
+    CHECK(made.priority == 127);
+    CHECK(made.rotationPresent);
+    CHECK_FALSE(made.seedPresent);
+    CHECK(made.scriptName.empty());
+    CHECK(fieldIds(session.bytes(), made.span) == std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 42, 30});
+    // every other entity byte for byte
+    for (size_t g = 0; g < 2; ++g) {
+        for (size_t e = 0; e < before->groups[g].entities.size(); ++e) {
+            CHECK(sameBytes(bytesOf(map, container::Entry{0, before->groups[g].entities[e].span}),
+                            bytesOf(session.bytes(), container::Entry{0, after->groups[g].entities[e].span})));
+        }
+    }
+    CHECK(entityIds(bytesOf(session)) == std::vector<std::vector<u32>>{{11, 12, 14, 16, 17}, {13}, {}});
+
+    // a second one into the empty group with a rotation, a seed and an id of
+    // its own; a group the map lacks, an id in use, an unknown template and a
+    // bad position are refused
+    Result<lab::EditRequest> second =
+        lab::parseEditRequest("add template=4194305 position=1,2,3 group=EMPTY id=40 rotation=0,1,0,0 seed=9");
+    REQUIRE(second);
+    const lab::SessionEdit addedSecond = applied(session, *second);
+    CHECK(addedSecond.request.newId == 40);
+    CHECK(addedSecond.subject == "Oak B - Brown");
+    after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    REQUIRE(after->groups[2].entities.size() == 1);
+    CHECK(after->groups[2].entities[0].id == 40);
+    CHECK(after->groups[2].entities[0].seed == 9);
+    CHECK(after->groups[2].entities[0].rotation.y == 1.0f);
+    CHECK(fieldIds(session.bytes(), after->groups[2].entities[0].span) ==
+          std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 41, 42, 30});
+    const Bytes twice = bytesOf(session);
+    lab::EditRequest wrong = *parsed;
+    wrong.locator = lab::EditLocator::ofGroup("NOWHERE");
+    CHECK_FALSE(session.apply(wrong));
+    wrong = *parsed;
+    wrong.newId = 12;
+    CHECK_FALSE(session.apply(wrong));
+    wrong = *parsed;
+    wrong.templateId = 0x00400009u;
+    CHECK_FALSE(session.apply(wrong));
+    wrong = *parsed;
+    wrong.position = "1,2";
+    CHECK_FALSE(session.apply(wrong));
+    wrong = *parsed;
+    wrong.seed = 300;
+    CHECK_FALSE(session.apply(wrong));
+    CHECK(bytesOf(session) == twice);
+    CHECK_FALSE(lab::parseEditRequest("add position=1,2,3"));
+    CHECK_FALSE(lab::parseEditRequest("add template=5"));
+    CHECK_FALSE(lab::parseEditRequest("add template=5 position=1,2,3 seed=256"));
+    CHECK_FALSE(lab::parseEditRequest("add template=5 position=1,2,3 keep-name"));
+
+    // the recipe: the add lines with the ids given, replayed to the same bytes
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, mod, game);
+    REQUIRE(saved);
+    Result<json::Value> recipe = lab::recipeOf(session);
+    REQUIRE(recipe);
+    REQUIRE(recipe->get("edits").size() == 2);
+    const json::Value& first = recipe->get("edits").asArray()[0];
+    CHECK(first.get("add").get("template").asInt() == 0x00400000);
+    CHECK(first.get("to").get("group").asString() == "BASE");
+    CHECK(first.get("to").get("position").asString() == "12.5,3,-2.25");
+    CHECK(first.get("to").get("id").asInt() == 17);
+    CHECK_FALSE(first.get("to").has("rotation"));
+    CHECK_FALSE(first.get("to").has("seed"));
+    const json::Value& next = recipe->get("edits").asArray()[1];
+    CHECK(next.get("to").get("group").asString() == "EMPTY");
+    CHECK(next.get("to").get("rotation").asString() == "0,1,0,0");
+    CHECK(next.get("to").get("seed").asInt() == 9);
+    CHECK_FALSE(lab::applyRecipeFile(saved->recipe, game)); // no template index
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, game, syntheticTemplate);
+    INFO((replayed ? std::string() : replayed.error().message));
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == twice);
+    CHECK(replayed->edits()[0].request.newId == 17);
+
+    // undo gives the file back, redo the entity
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == map);
+    REQUIRE(session.redo());
+    CHECK(entityIds(bytesOf(session)) == std::vector<std::vector<u32>>{{11, 12, 14, 16, 17}, {13}, {}});
+}
+
+TEST_CASE("a field a record lacks is put in at the place the stored order gives", "[lab][edit][record]")
+{
+    const Bytes map = templateMap();
+    lab::EditSession session = sessionOf(map, "Maps/Test/Add.omp");
+    Result<map::Map> before = map::parseMap(map);
+    REQUIRE(before);
+    const map::Entity& piece = before->groups[0].entities[3];
+    REQUIRE(piece.id == 16);
+    REQUIRE_FALSE(piece.rotationPresent);
+    CHECK(fieldIds(map, piece.span) == std::vector<u32>{10, 11, 20, 60, 61, 62});
+
+    // the rotation of the structure piece goes in behind the position, and
+    // the quarter turns follow it
+    const lab::SessionEdit turned =
+        applied(session, request(lab::EditLocator::ofEntity(16), "21", "0,0.707106781,0,0.707106781"));
+    CHECK(turned.label() == "rotation of entity 16");
+    CHECK(turned.result.inserted);
+    CHECK(turned.result.insertIndex == 3);
+    CHECK(turned.result.insertAfter == 20);
+    CHECK(turned.result.oldValue == "none");
+    CHECK(turned.result.newValue == "0,0.707106769,0,0.707106769");
+    CHECK(turned.result.recomputed == std::vector<std::string>{"61 0 -> 1"});
+    Result<map::Map> after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    const map::Entity& turnedPiece = after->groups[0].entities[3];
+    CHECK(turnedPiece.rotationPresent);
+    CHECK(std::abs(turnedPiece.rotation.y - 0.707106781f) < 1e-6f);
+    CHECK(fieldIds(session.bytes(), turnedPiece.span) == std::vector<u32>{10, 11, 20, 21, 60, 61, 62});
+    for (size_t e = 0; e < 3; ++e) {
+        CHECK(sameBytes(bytesOf(map, container::Entry{0, before->groups[0].entities[e].span}),
+                        bytesOf(session.bytes(), container::Entry{0, after->groups[0].entities[e].span})));
+    }
+    // set again, the field is there now and the turns follow; moved, the cell follows
+    const lab::SessionEdit turnedAgain = applied(session, request(lab::EditLocator::ofEntity(16), "21", "0,1,0,0"));
+    CHECK_FALSE(turnedAgain.result.inserted);
+    CHECK(turnedAgain.result.recomputed == std::vector<std::string>{"61 1 -> 2"});
+    const lab::SessionEdit moved = applied(session, request(lab::EditLocator::ofEntity(16), "20", "100,30,7"));
+    CHECK(moved.result.recomputed == std::vector<std::string>{"60 63,59,56 -> 25,1,10"});
+    // a seed on a structure piece: no structure of the game carries one
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "41", "5")));
+    // the script name of a placed object goes in behind the template id,
+    // without the NUL the entities of the maps leave out
+    const lab::SessionEdit named = applied(session, request(lab::EditLocator::ofEntity(14), "12", "NEW_NAME"));
+    CHECK(named.result.inserted);
+    CHECK(named.result.insertAfter == 11);
+    after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    CHECK(after->groups[0].entities[2].scriptName == "NEW_NAME");
+    CHECK(fieldIds(session.bytes(), after->groups[0].entities[2].span) == std::vector<u32>{10, 11, 12, 20, 22, 23, 24});
+    // undo takes every put-in field out again
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == map);
+
+    // a record of a pack: a template without 36 and 37 gets 36 where the other
+    // templates of its class store it, with the NUL of a string as they count
+    // one; a field no record of the class carries is refused
+    RuleList model;
+    model.add(20, nulString("[]OBJ\\0"));
+    model.add(21, nulString("Oak"));
+    RuleList fields;
+    fields.add(20, nulString("[15]0\\2"));
+    fields.add(21, nulString("Oak C - Brown"));
+    fields.add(22, i32Bytes(0x00400002));
+    fields.addList(31, model);
+    fields.add(33, f32Of(200.0f));
+    fields.add(19, i32Bytes(-1));
+    fields.add(1, Bytes{0});
+    const Bytes bare = recordOf({11, 70, 70, 0}, fields);
+    lab::EditSession packSession = sessionOf(editPack(), "Resources/Edit Pack.prp");
+    {
+        const lab::EditableFile file = open(bytesOf(packSession), "prp");
+        const lab::RecordPlace sibling =
+            recordAt(file, spanOfChunk(bytesOf(packSession), "[15]0\\1"), lab::Scope::Pack);
+        Result<lab::RecordEdit> put = lab::insertRecordBeside(file, sibling, bare);
+        REQUIRE(put);
+        packSession = sessionOf(put->file, "Resources/Edit Pack.prp");
+    }
+    const lab::SessionEdit scaled = applied(packSession, request(lab::EditLocator::record("[15]0\\2"), "36", "0.5"));
+    CHECK(scaled.result.inserted);
+    CHECK(scaled.result.insertAfter == 33);
+    CHECK(scaled.result.newValue == "0.5");
+    Result<container::Pack> grown = container::Pack::fromMemory(bytesOf(packSession));
+    REQUIRE(grown);
+    const container::AssetRecord* third = recordByChunk(*grown, "[15]0\\2");
+    REQUIRE(third != nullptr);
+    CHECK(fieldIds(grown->bytes(), third->span) == std::vector<u32>{20, 21, 22, 31, 33, 36, 19, 1});
+    CHECK(container::readF32(grown->bytes(), *third->record.list.find(36)) == 0.5f);
+    const lab::SessionEdit scaledUp = applied(packSession, request(lab::EditLocator::record("[15]0\\2"), "37", "1.5"));
+    CHECK(scaledUp.result.insertAfter == 36);
+    CHECK_FALSE(packSession.apply(request(lab::EditLocator::record("[15]0\\2"), "34", "1")));
+    REQUIRE(packSession.undo());
+    REQUIRE(packSession.undo());
+    // the one-line form says the same
+    Result<lab::EditRequest> line = lab::parseEditRequest("entity=16 21 0,0.707106781,0,0.707106781");
+    REQUIRE(line);
+    CHECK(line->kind == lab::EditRequest::Kind::Set);
+    Result<lab::EditLocator> group = lab::EditLocator::parse("group=BASE");
+    REQUIRE(group);
+    CHECK(*group == lab::EditLocator::ofGroup("BASE"));
+    CHECK(lab::EditLocator::ofGroup("BASE").text() == "group=BASE");
+}
+
+TEST_CASE("the two files of the third gate: a torch of the tower placed from its template and the throne turned",
+          "[lab][edit][record][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const std::filesystem::path scratch = scratchFolder("th_edit_gate_3");
+    const std::filesystem::path towerPath = root / "Maps" / "Tower" / "Tower.omp";
+    Result<Bytes> tower = file::readAll(towerPath);
+    REQUIRE(tower);
+    Result<map::Map> before = map::parseMap(*tower);
+    REQUIRE(before);
+    const map::Entity* torch = entityOf(*before, 33554478);
+    REQUIRE(torch != nullptr);
+    REQUIRE(torch->templateId == 163579186);
+    const std::array<u8, 4> torchClass = torch->flag;
+    CHECK(torchClass == std::array<u8, 4>{32, 70, 70, 0});
+
+    // the torch: the template of the torches of the forge (class (33,70))
+    // placed beside the fire statues of the throne walkway
+    const lab::TemplateLookup lookup = [](u32 id) -> std::optional<lab::TemplateFacts> {
+        if (id != 163579186) {
+            return std::nullopt;
+        }
+        return lab::TemplateFacts{id, {33, 70, 70, 0}, "Forge Torch"};
+    };
+    lab::EditSession session = sessionOf(*tower, "Maps/Tower/Tower.omp");
+    session.setTemplateLookup(lookup);
+    Result<lab::EditRequest> add = lab::parseEditRequest("add template=163579186 position=310.5,168,262");
+    REQUIRE(add);
+    const lab::SessionEdit added = applied(session, *add);
+    CHECK(added.request.newId == 33560316);
+    CHECK(added.className == "class (32,70,70,0)");
+    CHECK(added.result.oldSize == 2165278);
+    CHECK(added.result.newSize == 2165359);
+    Result<map::Map> after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    const map::Entity* made = entityOf(*after, 33560316);
+    REQUIRE(made != nullptr);
+    CHECK(made->flag == torchClass);
+    CHECK(made->templateId == 163579186);
+    CHECK(made->position.x == 310.5f);
+    CHECK(made->position.y == 168.0f);
+    CHECK(made->navX == 621);
+    CHECK(made->navZ == 524);
+    CHECK(made->priority == 127);
+    CHECK(made->rotationPresent);
+    CHECK(fieldIds(session.bytes(), made->span) == std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 42});
+    // the same fields as the torches of the forge carry, in the same order
+    CHECK(fieldIds(*tower, torch->span) == std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 42});
+    CHECK(after->groups[0].entities.size() == before->groups[0].entities.size() + 1);
+    CHECK(after->groups[0].entities.back().id == 33560316);
+    size_t kept = 0;
+    for (size_t g = 0; g < before->groups.size(); ++g) {
+        for (size_t e = 0; e < before->groups[g].entities.size(); ++e) {
+            kept += sameBytes(bytesOf(*tower, container::Entry{0, before->groups[g].entities[e].span}),
+                              bytesOf(session.bytes(), container::Entry{0, after->groups[g].entities[e].span}))
+                        ? 1
+                        : 0;
+        }
+    }
+    CHECK(kept == 1042);
+    Result<lab::SavedMod> savedTorch = lab::saveAsMod(session, scratch / "torch", root);
+    REQUIRE(savedTorch);
+    Result<lab::EditSession> torchAgain = lab::applyRecipeFile(savedTorch->recipe, root, lookup);
+    REQUIRE(torchAgain);
+    CHECK(bytesOf(*torchAgain) == bytesOf(session));
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == *tower);
+
+    // the throne, a structure piece without a rotation, turned 90 degrees
+    // about y: field 21 put in behind 20, field 61 set to one quarter
+    const map::Entity* throne = entityOf(*before, 33554446);
+    REQUIRE(throne != nullptr);
+    REQUIRE_FALSE(throne->rotationPresent);
+    CHECK(fieldIds(*tower, throne->span) ==
+          std::vector<u32>{10, 11, 12, 20, 60, 61, 62, 110, 111, 112, 113, 114, 115, 116, 117});
+    lab::EditSession turnSession = sessionOf(*tower, "Maps/Tower/Tower.omp");
+    const lab::SessionEdit turned =
+        applied(turnSession, request(lab::EditLocator::ofEntity(33554446), "21",
+                                     lab::rotationText(lab::rotationFromAngles(90.0f, 0.0f, 0.0f))));
+    CHECK(turned.result.inserted);
+    CHECK(turned.result.insertAfter == 20);
+    CHECK(turned.result.recomputed == std::vector<std::string>{"61 0 -> 1"});
+    CHECK(turned.result.newSize == 2165296);
+    after = map::parseMap(turnSession.bytes());
+    REQUIRE(after);
+    const map::Entity* turnedThrone = entityOf(*after, 33554446);
+    REQUIRE(turnedThrone != nullptr);
+    CHECK(turnedThrone->rotationPresent);
+    CHECK(lab::quarterTurns(turnedThrone->rotation) == 1);
+    CHECK(fieldIds(turnSession.bytes(), turnedThrone->span) ==
+          std::vector<u32>{10, 11, 12, 20, 21, 60, 61, 62, 110, 111, 112, 113, 114, 115, 116, 117});
+    kept = 0;
+    for (size_t g = 0; g < before->groups.size(); ++g) {
+        for (size_t e = 0; e < before->groups[g].entities.size(); ++e) {
+            if (before->groups[g].entities[e].id == 33554446) {
+                continue;
+            }
+            kept += sameBytes(bytesOf(*tower, container::Entry{0, before->groups[g].entities[e].span}),
+                              bytesOf(turnSession.bytes(), container::Entry{0, after->groups[g].entities[e].span}))
+                        ? 1
+                        : 0;
+        }
+    }
+    CHECK(kept == 1041);
+    Result<lab::SavedMod> savedThrone = lab::saveAsMod(turnSession, scratch / "throne", root);
+    REQUIRE(savedThrone);
+    Result<lab::EditSession> throneAgain = lab::applyRecipeFile(savedThrone->recipe, root);
+    REQUIRE(throneAgain);
+    CHECK(bytesOf(*throneAgain) == bytesOf(turnSession));
+    REQUIRE(turnSession.undo());
+    CHECK(bytesOf(turnSession) == *tower);
+    WARN("gate files: " << file::toUtf8(savedTorch->file) << " (" << bytesOf(*torchAgain).size() << " bytes), "
+                        << file::toUtf8(savedThrone->file) << " (" << bytesOf(*throneAgain).size() << " bytes)");
 }

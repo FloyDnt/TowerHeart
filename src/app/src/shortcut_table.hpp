@@ -37,6 +37,7 @@ enum class Shortcut
     FrameSelected,
     CopyEntity,
     DeleteEntity,
+    AddEntity,
     DragEntity,
     NudgeEntity,
     NudgeHeight,
@@ -49,7 +50,7 @@ enum class Shortcut
 /// instead of a repeated literal. The static_assert ties it to
 /// CancelEntityMove, the last value, so a Shortcut appended without a row
 /// fails to build here rather than quietly leaving the table short.
-inline constexpr std::size_t kShortcutCount = 28;
+inline constexpr std::size_t kShortcutCount = 29;
 static_assert(kShortcutCount == static_cast<std::size_t>(Shortcut::CancelEntityMove) + 1,
               "kShortcutCount must count every Shortcut value - update it with the enum");
 

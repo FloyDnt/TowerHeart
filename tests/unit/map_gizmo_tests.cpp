@@ -10,6 +10,7 @@
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/lab/entity_record.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
 #include <th/render/camera.hpp>
@@ -566,10 +567,26 @@ TEST_CASE("a turn by the gizmo and the file agree on the quaternion", "[map][giz
     range.scaleMin = 0.9f;
     range.scaleMax = 1.1f;
     CHECK(map::instanceScale(range, *withSeed) == Approx(0.9f + 0.2f * 200.0f / 255.0f));
-    // out of the byte, and an entity that carries no field 41 or 21: refused
+    // out of the byte: refused; an entity that carries no field 41 or 21 gets
+    // the field put in where the objects of the game store it (behind 20,
+    // and the seed behind the rotation once both are there)
     CHECK(refused(*session, "entity=21 41 256"));
-    CHECK(refused(*session, "entity=22 41 5"));
-    CHECK(refused(*session, "entity=22 21 0,0,0,1"));
+    const Result<lab::EditRequest> putSeed = lab::parseEditRequest("entity=22 41 5");
+    REQUIRE(putSeed);
+    const Result<lab::SessionEdit> seedIn = session->apply(*putSeed);
+    REQUIRE(seedIn);
+    CHECK(seedIn->result.inserted);
+    CHECK(seedIn->result.insertAfter == 20);
+    const Result<lab::EditRequest> putTurn = lab::parseEditRequest("entity=22 21 0,0,0,1");
+    REQUIRE(putTurn);
+    const Result<lab::SessionEdit> turnIn = session->apply(*putTurn);
+    REQUIRE(turnIn);
+    CHECK(turnIn->result.inserted);
+    CHECK(turnIn->result.insertAfter == 20);
+    Result<map::Map> filled = map::parseMap(session->bytes(), "Turn.omp");
+    REQUIRE(filled);
+    CHECK(entityOf(*filled, 22)->rotationPresent);
+    CHECK(entityOf(*filled, 22)->seed == 5);
 }
 
 namespace {
@@ -728,4 +745,38 @@ TEST_CASE("which placed entities of the maps store a rotation and a seed", "[map
     // every structure piece that stores a turn stands at a right angle about
     // the upright axis; half of them store none and stand unturned
     CHECK(families[80].rightAngles == families[80].rotation);
+}
+
+TEST_CASE("the angles of the command line and the ones of the inspector give one rotation", "[map][gizmo]")
+{
+    // lab::rotationFromAngles (the --rotation of thcli lab add, free of glm)
+    // and render::rotationFromEuler (the inspector) are the same turn: yaw
+    // about y, pitch about x, roll about z, the roll applied first
+    const std::array<std::array<f32, 3>, 7> triples{{{90.0f, 0.0f, 0.0f},
+                                                     {0.0f, 90.0f, 0.0f},
+                                                     {0.0f, 0.0f, 37.0f},
+                                                     {11.64f, 0.0f, 0.0f},
+                                                     {45.0f, 30.0f, -60.0f},
+                                                     {-120.0f, 80.0f, 15.0f},
+                                                     {180.0f, 0.0f, 180.0f}}};
+    for (const std::array<f32, 3>& t : triples) {
+        const Quat lab = lab::rotationFromAngles(t[0], t[1], t[2]);
+        const Quat inspector = render::rotationFromEuler(render::EulerAngles{t[0], t[1], t[2]});
+        INFO(t[0] << ", " << t[1] << ", " << t[2]);
+        // the two unit quaternions agree up to the sign of all four parts
+        const f32 sign =
+            lab.w * inspector.w + lab.x * inspector.x + lab.y * inspector.y + lab.z * inspector.z < 0.0f ? -1.0f : 1.0f;
+        CHECK(std::abs(lab.x - sign * inspector.x) < 1e-5f);
+        CHECK(std::abs(lab.y - sign * inspector.y) < 1e-5f);
+        CHECK(std::abs(lab.z - sign * inspector.z) < 1e-5f);
+        CHECK(std::abs(lab.w - sign * inspector.w) < 1e-5f);
+        // and the text of the request is the one the gizmo writes
+        CHECK(lab::rotationText(inspector) == render::rotationValueText(inspector));
+        // the quarter turns of a turn about y are its yaw in right angles
+        if (t[1] == 0.0f && t[2] == 0.0f) {
+            const render::EulerAngles back = render::eulerAnglesOf(lab);
+            CHECK(std::abs(back.yaw - t[0]) < 1e-3f);
+            CHECK(lab::quarterTurns(lab) == static_cast<u32>(((std::lround(t[0] / 90.0f) % 4) + 4) % 4));
+        }
+    }
 }
