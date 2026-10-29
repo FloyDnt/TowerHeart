@@ -869,6 +869,8 @@ std::optional<render::Gizmo> ViewportWidget::currentGizmo() const
         // the field in where the records of the family store it
         gizmo->rings = entity->rotationPresent ||
                        lab::fieldInsertIndex(lab::entityFieldSequence(entity->flag[1]), {}, 21).has_value();
+        // a structure piece turns by its quarter turns about y alone (field 61)
+        gizmo->uprightOnly = entity->family() == map::EntityFamily::Structure;
     }
     return gizmo;
 }

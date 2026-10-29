@@ -550,6 +550,7 @@ constexpr DerivedNote kDerivedNotes[] = {
      "values"},
     {"mapState", "21/22/23", "21/22/22, the count, keeps its value"},
     {"mapState", "21/23/23", "21/23/22, the count, keeps its value"},
+    {"structurePiece", "60", "set by hand, it may disagree with the position, which sets it again when it moves"},
 };
 
 /// The edit on the file of the kind at hand: a pack recomputes its payload
@@ -613,7 +614,8 @@ Result<SiblingEdit> replaceSibling(const EditableFile& file, const FieldPlace& p
 /// fields 22 and 23 are its navigation cell.
 bool isEntityClass(std::string_view className)
 {
-    return className == "entity" || className == "pointLight" || className == "environmentZone";
+    return className == "entity" || className == "pointLight" || className == "environmentZone" ||
+           className == "structurePiece";
 }
 
 /// The navigation cell of a position: twice the coordinate, rounded down
@@ -1503,6 +1505,75 @@ std::vector<std::string> derivedFieldNotes(const FieldPlace& place)
 
 namespace {
 
+/// A structure piece of a map: the game turns it by field 61, its quarter
+/// turns about y, so field 21 takes such a turn and nothing else, and field
+/// 61 takes 0 to 3.
+Status checkPieceTurn(const FieldPlace& place, ByteSpan bytes)
+{
+    if (!place.inRecord || place.schema == nullptr || !isEntityClass(place.schema->name) || place.flag[1] != 80) {
+        return Status::success();
+    }
+    if (place.path == "21" && bytes.size() == 16) {
+        const Quat rotation{load<f32>(bytes, 0), load<f32>(bytes, 4), load<f32>(bytes, 8), load<f32>(bytes, 12)};
+        if (!isQuarterTurn(rotation)) {
+            return Error(str::format("a structure piece turns by whole quarter turns about y alone (field 61); {} is "
+                                     "no such turn",
+                                     rotationText(rotation)));
+        }
+    }
+    if (place.path == "61" && bytes.size() == 4 && (load<i32>(bytes, 0) < 0 || load<i32>(bytes, 0) > 3)) {
+        return Error(
+            str::format("field 61 of a structure piece holds 0 to 3 quarter turns, not {}", load<i32>(bytes, 0)));
+    }
+    return Status::success();
+}
+
+/// A rotation asked of a structure piece that carries no field 21: the game
+/// turns a piece by field 61, so the turn is written there and field 21 is not
+/// put in. The values of the edit are the rotations the quarter turns before
+/// and after stand for; 61 is among the recomputed fields.
+Result<FieldEdit> turnPiece(const EditableFile& file, const RecordPlace& record, const FieldLookup& lookup,
+                            const FieldCodec& codec, const EditValue& value)
+{
+    Result<Bytes> bytes = encodeValue(codec, Bytes(16, 0), value);
+    if (!bytes) {
+        return bytes.error();
+    }
+    const Quat rotation{load<f32>(*bytes, 0), load<f32>(*bytes, 4), load<f32>(*bytes, 8), load<f32>(*bytes, 12)};
+    FieldPlace asked;
+    asked.inRecord = true;
+    asked.schema = lookup.schema;
+    asked.field = lookup.field;
+    asked.path = lookup.path;
+    asked.flag = record.flag;
+    if (Status status = checkPieceTurn(asked, *bytes); !status) {
+        return status.error();
+    }
+    Result<FieldLookup> turns = lookupField(file, record, "61");
+    if (!turns) {
+        return turns.error();
+    }
+    if (!turns->place) {
+        return Error("the structure piece carries no field 61 to hold its quarter turns");
+    }
+    const u32 quarter = quarterTurns(rotation);
+    Result<FieldEdit> set = setField(file, *turns->place, EditValue{std::to_string(quarter)});
+    if (!set) {
+        return set.error();
+    }
+    i32 before = 0;
+    const std::from_chars_result read =
+        std::from_chars(set->oldValue.data(), set->oldValue.data() + set->oldValue.size(), before);
+    if (read.ec != std::errc()) {
+        before = 0;
+    }
+    set->recomputed.insert(set->recomputed.begin(), str::format("61 {} -> {}", set->oldValue, quarter));
+    set->writtenAs = 61;
+    set->oldValue = rotationText(map::quarterTurnRotation(before));
+    set->newValue = rotationText(map::quarterTurnRotation(static_cast<i32>(quarter)));
+    return set;
+}
+
 /// The derived fields that follow an edit of the field at `place` in
 /// `result`, and the field read back: the size of a text block, the
 /// navigation cell 22 and 23 of a placed entity, the cell 60 and the quarter
@@ -1614,6 +1685,22 @@ Result<FieldEdit> finishFieldEdit(const EditableFile& file, const FieldPlace& pl
             return status.error();
         }
     }
+    // and the other way round: the rotation of a piece that carries one
+    // follows its quarter turns
+    if (structure && place.path == "61" && bytes.size() == 4) {
+        const Quat rotation = map::quarterTurnRotation(load<i32>(bytes, 0));
+        Bytes rotationBytes;
+        for (const f32 part : {rotation.x, rotation.y, rotation.z, rotation.w}) {
+            store<f32>(rotationBytes, part);
+        }
+        const auto quatText = [](ByteSpan before) {
+            return rotationText(
+                Quat{load<f32>(before, 0), load<f32>(before, 4), load<f32>(before, 8), load<f32>(before, 12)});
+        };
+        if (Status status = setSibling(21, 16, rotationBytes, rotationText(rotation), quatText); !status) {
+            return status.error();
+        }
+    }
 
     // opened over a buffer this function still owns, so the bytes move into
     // the result once they are read back
@@ -1699,6 +1786,9 @@ Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, co
     if (!bytes) {
         return bytes.error();
     }
+    if (Status status = checkPieceTurn(place, *bytes); !status) {
+        return status.error();
+    }
     Result<container::EntryReplacement> replaced = replaceIn(file, *chain, *bytes);
     if (!replaced) {
         return replaced.error();
@@ -1744,6 +1834,9 @@ Result<FieldEdit> insertField(const EditableFile& file, const RecordPlace& recor
     }
     const bool entity = record.flag[2] == 70 && record.flag[3] == 0 && file.kind == container::FileKind::MapFile &&
                         isEntityClass(record.classes.front()->name);
+    if (entity && record.flag[1] == 80 && *id == 21) {
+        return turnPiece(file, record, lookup, codec, value);
+    }
     std::optional<size_t> index;
     const Entry* layoutWitness = nullptr; // a sibling's entry of the field: the layout of a string
     List witnessList;

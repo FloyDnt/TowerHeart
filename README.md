@@ -77,14 +77,17 @@ on the command line.
    *View → Frame selected entity* (`Shift+F`) brings the camera to the selection.
    The selected object carries a gizmo (*View → Gizmo*, on by default): the red, green and blue arrows
    move it along the world x, y and z axis (`Ctrl`: whole units), the rings of the same colours turn it
-   about that axis (`Ctrl`: steps of 15 degrees, `Shift`: 90; a structure piece turns by 90, the way the
-   game stands them), and the square in the middle drags it over the ground as above; `Esc` puts it back
+   about that axis (`Ctrl`: steps of 15 degrees, `Shift`: 90), and the square in the middle drags it over
+   the ground as above; `Esc` puts it back
    and each release is one step of *Edit → Undo* ("rotation of PQ_BLOCKER_01"). The inspector takes the
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation
-   (half the structure pieces) gets the field from the first turn of a ring or the first angles typed, put
-   into the record where the game stores it; the quarter turns a structure piece keeps beside it follow.
+   gets the field from the first turn of a ring or the first angles typed, put into the record where the
+   game stores it. A structure piece is the exception: the game turns it by its quarter turns about y
+   (field 61), about its position, the corner of its block, so it carries the ring about y alone, turns in
+   steps of 90 degrees, and a turn is written as field 61 (and as field 21 too where the piece carries one);
+   *Quarter turns* in the inspector shows and takes the field.
 9. **Place a new object.** Drag a row of the kind *template* out of the Assets table onto the map: the
    object stands where the pointer meets the ground (the terrain, or the floor of the selected object on
    an interior map), in the group of the selected object or `BASE`, and is selected. *Edit → Add entity...*
@@ -403,8 +406,9 @@ hold, and the id, template, position, navigation cell and rotation (`--rotation 
 no turn otherwise) from the command line; `--seed` adds the seed byte where the family stores one. A spawner,
 a logic entity, a point light and a few rare classes are refused, since every one of them carries a field
 nothing in the request fills. `lab set` on a field the record lacks puts it in at the place the records of
-its class store it, and says so: the rotation of a structure piece goes in behind its position and the
-quarter turns of field 61 follow it.
+its class store it, and says so. A structure piece is turned by its quarter turns, field 61: a rotation set on
+one that carries no field 21 is written there ("written as : field 61"), one that carries it gets both, and
+a turn that is no whole quarter turn about y is refused.
 
 `thcli mod recipe <file> --game $game --set "<locator> <field> <value>" ... --out mod` makes several
 edits of one file in one go (the locator `record=<chunk>`, `entity=<id>` or `walk=<field path>`, a value

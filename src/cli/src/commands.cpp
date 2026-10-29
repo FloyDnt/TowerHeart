@@ -4798,6 +4798,11 @@ void printFieldEdit(const lab::FieldEdit& edit)
         line("put in     : the record lacked the field; it went in at place {}{}", edit.insertIndex + 1,
              edit.insertAfter == 0 ? std::string(", first") : str::format(", behind field {}", edit.insertAfter));
     }
+    if (edit.writtenAs != 0) {
+        line("written as : field {}: a structure piece turns by its quarter turns about y, and this one carries no "
+             "field 21",
+             edit.writtenAs);
+    }
     line("old value  : {}", valueLine(edit.oldValue));
     line("new value  : {}", valueLine(edit.newValue));
     line("file size  : {} -> {} bytes", str::groupDigits(edit.oldSize), str::groupDigits(edit.newSize));

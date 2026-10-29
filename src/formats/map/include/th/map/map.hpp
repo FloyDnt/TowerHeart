@@ -233,6 +233,12 @@ struct Entity
     /// Whether the record carries field 21: an entity without one stands
     /// unturned, and an edit has no rotation in it to change.
     bool rotationPresent = false;
+    /// Field 61 of a structure piece (kind 80): the quarter turns about y the
+    /// game turns it by, 0 to 3; -1 on every other entity. A piece without
+    /// field 21 takes its rotation from it (rotationFromTurns), 0 on all
+    /// 15 603 such pieces of the game.
+    i32 quarterTurns = -1;
+    bool rotationFromTurns = false;
     i32 navX = 0, navZ = 0;
     u8 priority = 0;
     u8 seed = 0;
@@ -285,6 +291,11 @@ struct Entity
     [[nodiscard]] EntityFamily family() const { return static_cast<EntityFamily>(flag[1]); }
     [[nodiscard]] u8 entityClass() const { return flag[0]; }
 };
+
+/// The rotation of `turns` quarter turns about y as field 21 stores it, x, y,
+/// z, w: what field 61 of a structure piece turns it by. Any whole number,
+/// taken modulo 4.
+[[nodiscard]] Quat quarterTurnRotation(i32 turns);
 
 /// The group holding the static part of the level. Every map of the game has
 /// exactly one group of this name and it is the first of the file, so it is

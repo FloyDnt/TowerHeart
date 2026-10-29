@@ -263,6 +263,20 @@ TEST_CASE("the pointer takes the handle it passes nearest", "[map][gizmo]")
     const glm::vec4 lifted = hovered.colors.front();
     CHECK(lifted.r + lifted.g + lifted.b > rest.r + rest.g + rest.b + 0.5f);
     CHECK(render::gizmoLines(bare, render::GizmoHandle::None).points.size() == 2 * (3 * arrowLines + 4));
+    // a structure piece turns about y alone: the ring about y is there, the
+    // other two are neither drawn nor taken
+    render::Gizmo piece = gizmo;
+    piece.uprightOnly = true;
+    CHECK(piece.usable(render::GizmoHandle::RotateY));
+    CHECK_FALSE(piece.usable(render::GizmoHandle::RotateX));
+    CHECK_FALSE(piece.usable(render::GizmoHandle::RotateZ));
+    CHECK_FALSE(render::gizmoHandlePixel(piece, render::GizmoHandle::RotateX, view.viewProj, kViewSize));
+    const std::optional<glm::vec2> upright =
+        render::gizmoHandlePixel(piece, render::GizmoHandle::RotateY, view.viewProj, kViewSize);
+    REQUIRE(upright);
+    CHECK(render::pickGizmo(piece, view.viewProj, *upright, kViewSize) == render::GizmoHandle::RotateY);
+    CHECK(render::gizmoLines(piece, render::GizmoHandle::None).points.size() ==
+          2 * (3 * arrowLines + render::kGizmoRingSegments + 4));
 }
 
 TEST_CASE("an arrow moves the entity by the pointer's travel along its axis", "[map][gizmo]")
@@ -320,14 +334,15 @@ TEST_CASE("a ring turns by the angle between the grab and the pointer", "[map][g
         CHECK(turnThroughGizmo(view, centre, axis, 22.0f, true, false, false) == glm::radians(15.0f));
         CHECK(turnThroughGizmo(view, centre, axis, 50.0f, false, false, true) == glm::radians(90.0f));
         CHECK(turnThroughGizmo(view, centre, axis, 40.0f, false, false, true) == 0.0f);
-        CHECK(turnThroughGizmo(view, centre, axis, 40.0f, true, false, true) == Approx(glm::radians(45.0f)));
+        CHECK(turnThroughGizmo(view, centre, axis, 40.0f, true, false, true) == 0.0f);
     }
     CHECK(render::rotationSnapDegrees(false, false, false) == 0.0f);
     CHECK(render::rotationSnapDegrees(true, false, false) == 15.0f);
     CHECK(render::rotationSnapDegrees(false, true, false) == 90.0f);
     CHECK(render::rotationSnapDegrees(true, true, false) == 90.0f);
     CHECK(render::rotationSnapDegrees(false, false, true) == 90.0f);
-    CHECK(render::rotationSnapDegrees(true, false, true) == 15.0f);
+    // a structure piece turns by quarter turns alone: Ctrl does not bring 15
+    CHECK(render::rotationSnapDegrees(true, false, true) == 90.0f);
     CHECK(render::snapAngle(0.3f, 0.0f) == 0.3f);
     CHECK(render::unwrapAngle(3.0f, -3.0f) == Approx(-3.0f + 2.0f * glm::pi<f32>()));
     CHECK(render::unwrapAngle(-3.0f, 3.0f) == Approx(3.0f - 2.0f * glm::pi<f32>()));
@@ -692,6 +707,8 @@ TEST_CASE("which placed entities of the maps store a rotation and a seed", "[map
         size_t seed = 0;
         size_t identity = 0;    // field 21 there, and no turn in it
         size_t rightAngles = 0; // a turn about y alone by a multiple of 90 degrees
+        size_t fromTurns = 0;   // no field 21: the rotation read off field 61
+        size_t turned = 0;      // of those, turned at all
     };
     std::map<int, Count> families;
     size_t maps = 0;
@@ -711,6 +728,12 @@ TEST_CASE("which placed entities of the maps store a rotation and a seed", "[map
                 Count& count = families[static_cast<int>(entity.family())];
                 ++count.placed;
                 count.seed += entity.seedPresent ? 1 : 0;
+                if (entity.rotationFromTurns) {
+                    ++count.fromTurns;
+                    const bool identity = entity.rotation.x == 0.0f && entity.rotation.y == 0.0f &&
+                                          entity.rotation.z == 0.0f && entity.rotation.w == 1.0f;
+                    count.turned += entity.quarterTurns != 0 || !identity ? 1 : 0;
+                }
                 if (!entity.rotationPresent) {
                     continue;
                 }
@@ -743,8 +766,18 @@ TEST_CASE("which placed entities of the maps store a rotation and a seed", "[map
         CHECK(count.seed == numbers[4]);
     }
     // every structure piece that stores a turn stands at a right angle about
-    // the upright axis; half of them store none and stand unturned
+    // the upright axis; half of them store none and stand as field 61 turns
+    // them, which is no turn on every one of the game, so reading the turn of
+    // a piece off field 61 changes no installed map
     CHECK(families[80].rightAngles == families[80].rotation);
+    CHECK(families[80].fromTurns == 15603);
+    CHECK(families[80].fromTurns + families[80].rotation == families[80].placed);
+    CHECK(families[80].turned == 0);
+    for (const auto& [family, count] : families) {
+        if (family != 80) {
+            CHECK(count.fromTurns == 0);
+        }
+    }
 }
 
 TEST_CASE("the angles of the command line and the ones of the inspector give one rotation", "[map][gizmo]")

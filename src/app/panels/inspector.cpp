@@ -761,23 +761,40 @@ void Inspector::showEntity()
     if (bytes && map && entity->span.end <= bytes->size()) {
         target = FieldTarget{map->file, m_context.editKey(map->file), lab::EditLocator::ofEntity(entity->id)};
     }
-    QTreeWidgetItem* rotation =
-        row(QStringLiteral("Rotation"), entity->rotationPresent ? QStringLiteral("%1, %2, %3, %4")
-                                                                      .arg(entity->rotation.x, 0, 'f', 4)
-                                                                      .arg(entity->rotation.y, 0, 'f', 4)
-                                                                      .arg(entity->rotation.z, 0, 'f', 4)
-                                                                      .arg(entity->rotation.w, 0, 'f', 4)
+    const QString quaternion = QStringLiteral("%1, %2, %3, %4")
+                                   .arg(entity->rotation.x, 0, 'f', 4)
+                                   .arg(entity->rotation.y, 0, 'f', 4)
+                                   .arg(entity->rotation.z, 0, 'f', 4)
+                                   .arg(entity->rotation.w, 0, 'f', 4);
+    // a structure piece turns in the game by its quarter turns about y, field
+    // 61; one without field 21 is shown turned as 61 says
+    const bool piece = entity->family() == map::EntityFamily::Structure && entity->quarterTurns >= 0;
+    QTreeWidgetItem* rotation = row(QStringLiteral("Rotation"),
+                                    entity->rotationPresent     ? quaternion
+                                    : entity->rotationFromTurns ? QStringLiteral("%1 (from field 61)").arg(quaternion)
                                                                 : QStringLiteral("none"));
     QTreeWidgetItem* angles = row(QStringLiteral("Angles"), eulerText(entity->rotation));
     const QString anglesMeaning =
         QStringLiteral("Yaw about y, pitch about x, roll about z, in degrees: the stored quaternion turns the model by "
                        "the roll first, then the pitch, then the yaw, each about the world axes");
     angles->setToolTip(0, anglesMeaning);
+    QTreeWidgetItem* turns = nullptr;
+    if (piece) {
+        turns = row(QStringLiteral("Quarter turns"), QStringLiteral("%1 (field 61, %2 degrees about y)")
+                                                         .arg(entity->quarterTurns)
+                                                         .arg(entity->quarterTurns * 90));
+        turns->setToolTip(0, QStringLiteral("The quarter turns about y the game turns a structure piece by, about its "
+                                            "position, the corner of its block"));
+    }
     if (target) {
         // a record without field 21 gets one from the edit, put in where the
-        // records of its family store it
+        // records of its family store it; a structure piece gets its quarter
+        // turns instead
         const QString how =
-            entity->rotationPresent
+            piece ? QStringLiteral("\nA structure piece turns by whole quarter turns about y alone. Double click or "
+                                   "F2: type the yaw in degrees, a multiple of 90; Enter writes it as field 61%1")
+                        .arg(entity->rotationPresent ? QStringLiteral(" and field 21") : QString())
+            : entity->rotationPresent
                 ? QStringLiteral("\nDouble click or F2: type yaw, pitch and roll in degrees; Enter applies them as "
                                  "one edit of field 21")
                 : QStringLiteral("\nThe record carries no field 21 and stands unturned. Double click or F2: type "
@@ -786,8 +803,16 @@ void Inspector::showEntity()
                               QStringLiteral("x, y, z, w as field 21 stores them") + how);
         makeEntityRowEditable(angles, eulerEditText(entity->rotation), "21", true, *target, m_context.edits(),
                               anglesMeaning + how);
+        if (turns != nullptr) {
+            makeEntityRowEditable(turns, QString::number(entity->quarterTurns), "61", false, *target, m_context.edits(),
+                                  QStringLiteral("Field 61, 0 to 3\nDouble click or F2 to type another; field 21 "
+                                                 "follows where the piece carries it"));
+        }
     } else if (!entity->rotationPresent) {
-        rotation->setToolTip(1, QStringLiteral("The record carries no field 21: the entity stands unturned"));
+        rotation->setToolTip(1, entity->rotationFromTurns
+                                    ? QStringLiteral("The record carries no field 21: the piece stands turned by the "
+                                                     "quarter turns of field 61")
+                                    : QStringLiteral("The record carries no field 21: the entity stands unturned"));
     }
     QTreeWidgetItem* seed =
         row(QStringLiteral("Seed"), entity->seedPresent ? QString::number(entity->seed) : QStringLiteral("none"));

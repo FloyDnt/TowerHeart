@@ -646,7 +646,10 @@ TEST_CASE("census of the strings of the installation that are not ASCII", "[enco
             report << "misshapen " << key << ": " << count << "\n";
         }
     }
-    CHECK(total.strings == 513933);
+    // field 60 of a structure piece is its cell, three int32, which the
+    // schema names since the pieces have a class of their own: 20 of the
+    // 29 814 cells happened to read as a counted string and are no string
+    CHECK(total.strings == 513913);
     CHECK(total.high == 74);
     CHECK(total.utf8 == 50);
     CHECK(total.cp1252 == 24);
@@ -668,9 +671,10 @@ TEST_CASE("census of the strings of the installation that are not ASCII", "[enco
     CHECK(tallies.at("map mapScript.source (30/21)").cp1252 == 20);
     CHECK(tallies.at("map lua.constants").cp1252 == 1);
     CHECK(tallies.at("pack lua.source").cp1252 == 1);
-    // field 60 of an entity holds a vector unless the entity is a logic one
     // all of them for one character, the right single quote
     CHECK(census.windows1252Bytes() == std::set<u8>{0x92});
+    // field 60 of an entity holds a vector unless the entity is a logic one;
+    // the 29 794 other cells of the structure pieces left this count
     CHECK(census.misshapen().size() == 1);
-    CHECK(census.misshapen().at("map entity.displayName (60)") == 35270);
+    CHECK(census.misshapen().at("map entity.displayName (60)") == 5476);
 }

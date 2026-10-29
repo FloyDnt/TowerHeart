@@ -2696,8 +2696,9 @@ TEST_CASE("the record of a new entity carries the fields of its class in their s
     CHECK(turned->bytes[static_cast<size_t>(record->list.find(41)->offset())] == 200);
     CHECK(turned->fields.size() == 11);
 
-    // a structure piece: the cell and the quarter turns from the request, a
-    // rotation put in where the family stores it, no seed anywhere
+    // a structure piece: the cell and the quarter turns from the request; a
+    // rotation is its quarter turns alone and goes into no field 21, and no
+    // seed anywhere
     lab::NewEntity piece;
     piece.id = 18;
     piece.templateId = 0x00400001u;
@@ -2717,11 +2718,15 @@ TEST_CASE("the record of a new entity carries the fields of its class in their s
     piece.rotation = lab::rotationFromAngles(90.0f, 0.0f, 0.0f);
     Result<lab::NewEntityRecord> turnedPiece = lab::entityRecordBytes(piece);
     REQUIRE(turnedPiece);
-    CHECK(fieldIds(turnedPiece->bytes, Span{0, turnedPiece->bytes.size()}) ==
-          std::vector<u32>{10, 11, 20, 21, 60, 61, 62});
+    CHECK(fieldIds(turnedPiece->bytes, Span{0, turnedPiece->bytes.size()}) == std::vector<u32>{10, 11, 20, 60, 61, 62});
     record = container::parseRecord(turnedPiece->bytes, Span{0, turnedPiece->bytes.size()});
     REQUIRE(record);
     CHECK(container::readU32(turnedPiece->bytes, *record->list.find(61)) == 1);
+    piece.rotation = lab::rotationFromAngles(45.0f, 0.0f, 0.0f);
+    CHECK_FALSE(lab::entityRecordBytes(piece)); // no quarter turn
+    piece.rotation = lab::rotationFromAngles(90.0f, 30.0f, 0.0f);
+    CHECK_FALSE(lab::entityRecordBytes(piece)); // not about y alone
+    piece.rotation = lab::rotationFromAngles(-90.0f, 0.0f, 0.0f);
     piece.seed = 3;
     CHECK_FALSE(lab::entityRecordBytes(piece));
 
@@ -2757,6 +2762,17 @@ TEST_CASE("the record of a new entity carries the fields of its class in their s
     CHECK(lab::quarterTurns(lab::rotationFromAngles(-90.0f, 0.0f, 0.0f)) == 3);
     CHECK(lab::quarterTurns(lab::rotationFromAngles(-40.0f, 0.0f, 0.0f)) == 0);
     CHECK(lab::quarterTurns(Quat{0.0f, 0.0f, 0.0f, 0.0f}) == 0);
+    // the turns a structure piece takes, and the rotation 61 stands for
+    for (const i32 turns : {0, 1, 2, 3, 5, -1}) {
+        const Quat stood = map::quarterTurnRotation(turns);
+        CHECK(lab::quarterTurns(stood) == static_cast<u32>(((turns % 4) + 4) % 4));
+        CHECK(lab::isQuarterTurn(stood));
+    }
+    CHECK(lab::isQuarterTurn(quarter));
+    CHECK(lab::isQuarterTurn(Quat{0.0f, -1.0f, 0.0f, 0.0f}));
+    CHECK_FALSE(lab::isQuarterTurn(lab::rotationFromAngles(-40.0f, 0.0f, 0.0f)));
+    CHECK_FALSE(lab::isQuarterTurn(lab::rotationFromAngles(90.0f, 0.0f, 90.0f)));
+    CHECK_FALSE(lab::isQuarterTurn(Quat{0.0f, 0.0f, 0.0f, 0.0f}));
     Result<Quat> back = lab::parseRotation(lab::rotationText(quarter));
     REQUIRE(back);
     CHECK(back->y == quarter.y);
@@ -2907,31 +2923,50 @@ TEST_CASE("a field a record lacks is put in at the place the stored order gives"
     REQUIRE_FALSE(piece.rotationPresent);
     CHECK(fieldIds(map, piece.span) == std::vector<u32>{10, 11, 20, 60, 61, 62});
 
-    // the rotation of the structure piece goes in behind the position, and
-    // the quarter turns follow it
+    // a structure piece turns by its quarter turns about y, field 61: the
+    // rotation asked of a piece without field 21 is written there, and field
+    // 21 is not put in
+    CHECK(piece.quarterTurns == 0);
+    CHECK(piece.rotationFromTurns);
     const lab::SessionEdit turned =
         applied(session, request(lab::EditLocator::ofEntity(16), "21", "0,0.707106781,0,0.707106781"));
     CHECK(turned.label() == "rotation of entity 16");
-    CHECK(turned.result.inserted);
-    CHECK(turned.result.insertIndex == 3);
-    CHECK(turned.result.insertAfter == 20);
-    CHECK(turned.result.oldValue == "none");
+    CHECK_FALSE(turned.result.inserted);
+    CHECK(turned.result.writtenAs == 61);
+    CHECK(turned.result.oldValue == "0,0,0,1");
     CHECK(turned.result.newValue == "0,0.707106769,0,0.707106769");
     CHECK(turned.result.recomputed == std::vector<std::string>{"61 0 -> 1"});
+    CHECK(turned.result.newSize == turned.result.oldSize);
     Result<map::Map> after = map::parseMap(session.bytes());
     REQUIRE(after);
     const map::Entity& turnedPiece = after->groups[0].entities[3];
-    CHECK(turnedPiece.rotationPresent);
+    CHECK_FALSE(turnedPiece.rotationPresent);
+    CHECK(turnedPiece.rotationFromTurns);
+    CHECK(turnedPiece.quarterTurns == 1);
     CHECK(std::abs(turnedPiece.rotation.y - 0.707106781f) < 1e-6f);
-    CHECK(fieldIds(session.bytes(), turnedPiece.span) == std::vector<u32>{10, 11, 20, 21, 60, 61, 62});
+    CHECK(fieldIds(session.bytes(), turnedPiece.span) == std::vector<u32>{10, 11, 20, 60, 61, 62});
     for (size_t e = 0; e < 3; ++e) {
         CHECK(sameBytes(bytesOf(map, container::Entry{0, before->groups[0].entities[e].span}),
                         bytesOf(session.bytes(), container::Entry{0, after->groups[0].entities[e].span})));
     }
-    // set again, the field is there now and the turns follow; moved, the cell follows
+    // a piece turns by quarter turns about y alone, and 61 holds 0 to 3
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "21", "0,0.382683426,0,0.923879533")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "21", "0.707106781,0,0,0.707106781")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "61", "4")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "quarterTurns", "-1")));
+    // set again, the turns follow; set by name, field 61 itself; moved, the cell follows
     const lab::SessionEdit turnedAgain = applied(session, request(lab::EditLocator::ofEntity(16), "21", "0,1,0,0"));
     CHECK_FALSE(turnedAgain.result.inserted);
     CHECK(turnedAgain.result.recomputed == std::vector<std::string>{"61 1 -> 2"});
+    const lab::SessionEdit byTurns = applied(session, request(lab::EditLocator::ofEntity(16), "quarterTurns", "3"));
+    CHECK(byTurns.label() == "quarterTurns of entity 16");
+    CHECK(byTurns.result.oldValue == "2");
+    CHECK(byTurns.result.recomputed.empty()); // no field 21 to follow
+    CHECK(byTurns.result.writtenAs == 0);
+    after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    CHECK(after->groups[0].entities[3].quarterTurns == 3);
+    CHECK(std::abs(after->groups[0].entities[3].rotation.w + 0.707106781f) < 1e-6f);
     const lab::SessionEdit moved = applied(session, request(lab::EditLocator::ofEntity(16), "20", "100,30,7"));
     CHECK(moved.result.recomputed == std::vector<std::string>{"60 63,59,56 -> 25,1,10"});
     // a seed on a structure piece: no structure of the game carries one
@@ -2945,7 +2980,8 @@ TEST_CASE("a field a record lacks is put in at the place the stored order gives"
     REQUIRE(after);
     CHECK(after->groups[0].entities[2].scriptName == "NEW_NAME");
     CHECK(fieldIds(session.bytes(), after->groups[0].entities[2].span) == std::vector<u32>{10, 11, 12, 20, 22, 23, 24});
-    // undo takes every put-in field out again
+    // undo takes every edit back
+    REQUIRE(session.undo());
     REQUIRE(session.undo());
     REQUIRE(session.undo());
     REQUIRE(session.undo());
@@ -3073,7 +3109,8 @@ TEST_CASE("the two files of the third gate: a torch of the tower placed from its
     CHECK(bytesOf(session) == *tower);
 
     // the throne, a structure piece without a rotation, turned 90 degrees
-    // about y: field 21 put in behind 20, field 61 set to one quarter
+    // about y: field 61 set to one quarter, which the game turns it by (row
+    // 13-29), and no field 21 put in
     const map::Entity* throne = entityOf(*before, 33554446);
     REQUIRE(throne != nullptr);
     REQUIRE_FALSE(throne->rotationPresent);
@@ -3083,18 +3120,25 @@ TEST_CASE("the two files of the third gate: a torch of the tower placed from its
     const lab::SessionEdit turned =
         applied(turnSession, request(lab::EditLocator::ofEntity(33554446), "21",
                                      lab::rotationText(lab::rotationFromAngles(90.0f, 0.0f, 0.0f))));
-    CHECK(turned.result.inserted);
-    CHECK(turned.result.insertAfter == 20);
+    CHECK_FALSE(turned.result.inserted);
     CHECK(turned.result.recomputed == std::vector<std::string>{"61 0 -> 1"});
-    CHECK(turned.result.newSize == 2165296);
+    CHECK(turned.result.newSize == 2165278);
     after = map::parseMap(turnSession.bytes());
     REQUIRE(after);
     const map::Entity* turnedThrone = entityOf(*after, 33554446);
     REQUIRE(turnedThrone != nullptr);
-    CHECK(turnedThrone->rotationPresent);
+    CHECK_FALSE(turnedThrone->rotationPresent);
+    CHECK(turnedThrone->rotationFromTurns);
+    CHECK(turnedThrone->quarterTurns == 1);
     CHECK(lab::quarterTurns(turnedThrone->rotation) == 1);
     CHECK(fieldIds(turnSession.bytes(), turnedThrone->span) ==
-          std::vector<u32>{10, 11, 12, 20, 21, 60, 61, 62, 110, 111, 112, 113, 114, 115, 116, 117});
+          std::vector<u32>{10, 11, 12, 20, 60, 61, 62, 110, 111, 112, 113, 114, 115, 116, 117});
+    // one byte of the file changed: the low byte of field 61
+    size_t changed = 0;
+    for (size_t i = 0; i < tower->size(); ++i) {
+        changed += (*tower)[i] != turnSession.bytes()[i] ? 1 : 0;
+    }
+    CHECK(changed == 1);
     kept = 0;
     for (size_t g = 0; g < before->groups.size(); ++g) {
         for (size_t e = 0; e < before->groups[g].entities.size(); ++e) {
@@ -3113,6 +3157,36 @@ TEST_CASE("the two files of the third gate: a torch of the tower placed from its
     Result<lab::EditSession> throneAgain = lab::applyRecipeFile(savedThrone->recipe, root);
     REQUIRE(throneAgain);
     CHECK(bytesOf(*throneAgain) == bytesOf(turnSession));
+    REQUIRE(turnSession.undo());
+    CHECK(bytesOf(turnSession) == *tower);
+
+    // a piece that carries field 21: a turn sets both, and so does its quarter
+    // turns set alone
+    const map::Entity* carrier = nullptr;
+    for (const map::Entity& entity : before->groups[0].entities) {
+        if (entity.family() == map::EntityFamily::Structure && entity.rotationPresent && entity.quarterTurns == 1) {
+            carrier = &entity;
+            break;
+        }
+    }
+    REQUIRE(carrier != nullptr);
+    const lab::SessionEdit both =
+        applied(turnSession, request(lab::EditLocator::ofEntity(carrier->id), "quarterTurns", "3"));
+    REQUIRE(both.result.recomputed.size() == 1);
+    CHECK(both.result.recomputed[0].starts_with("21 "));
+    CHECK(both.result.recomputed[0].ends_with(" -> 0,0.707106769,0,-0.707106769"));
+    after = map::parseMap(turnSession.bytes());
+    REQUIRE(after);
+    const map::Entity* bothTurned = entityOf(*after, carrier->id);
+    REQUIRE(bothTurned != nullptr);
+    CHECK(bothTurned->rotationPresent);
+    CHECK(bothTurned->quarterTurns == 3);
+    CHECK(lab::quarterTurns(bothTurned->rotation) == 3);
+    const lab::SessionEdit again =
+        applied(turnSession, request(lab::EditLocator::ofEntity(carrier->id), "21", "0,1,0,0"));
+    CHECK(again.result.recomputed == std::vector<std::string>{"61 3 -> 2"});
+    CHECK(again.result.writtenAs == 0);
+    REQUIRE(turnSession.undo());
     REQUIRE(turnSession.undo());
     CHECK(bytesOf(turnSession) == *tower);
     WARN("gate files: " << file::toUtf8(savedTorch->file) << " (" << bytesOf(*torchAgain).size() << " bytes), "

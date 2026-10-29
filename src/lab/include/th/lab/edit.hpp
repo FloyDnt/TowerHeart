@@ -268,6 +268,9 @@ struct FieldEdit
     bool inserted = false;
     size_t insertIndex = 0;
     u32 insertAfter = 0; // 0 when it went first
+    /// The field the value went into when it is not the one named: a turn of
+    /// a structure piece without field 21 goes into its quarter turns, 61.
+    u32 writtenAs = 0;
 };
 
 /// Sets the field to `value`: the entry replaced, the lists above it laid out

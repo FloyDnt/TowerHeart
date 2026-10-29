@@ -112,6 +112,12 @@ struct NewEntityRecord
 /// the 15 603 that store none).
 [[nodiscard]] u32 quarterTurns(const Quat& rotation);
 
+/// Whether the rotation is a whole number of quarter turns about y, each part
+/// within 1e-4 of the rotation quarterTurns() gives (the sign of all four
+/// aside): the only turn a structure piece takes, since the game turns it by
+/// field 61 alone.
+[[nodiscard]] bool isQuarterTurn(const Quat& rotation);
+
 /// A rotation from yaw (about y), pitch (about x) and roll (about z) in
 /// degrees, the roll applied first, as the inspector shows them.
 [[nodiscard]] Quat rotationFromAngles(f32 yaw, f32 pitch, f32 roll);

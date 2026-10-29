@@ -282,6 +282,15 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
             en.rotation = r.quat();
             en.rotationPresent = true;
         }
+        // a structure piece turns in the game by its quarter turns about y;
+        // one without field 21 stands as field 61 turns it
+        if (const Entry* e = f.find(61); e && e->size() == 4 && en.family() == EntityFamily::Structure) {
+            en.quarterTurns = container::readI32(d, *e);
+            if (!en.rotationPresent) {
+                en.rotation = quarterTurnRotation(en.quarterTurns);
+                en.rotationFromTurns = true;
+            }
+        }
         if (const Entry* e = f.find(22); e && e->size() >= 4) {
             en.navX = container::readI32(d, *e);
         }
@@ -1074,6 +1083,15 @@ Result<Map> loadMap(const std::filesystem::path& path)
         return data.error();
     }
     return parseMap(*data, path);
+}
+
+Quat quarterTurnRotation(i32 turns)
+{
+    // half the angle of each turn about y: 0, 45, 90 and 135 degrees
+    static constexpr f32 kHalfSine[4] = {0.0f, 0.707106769f, 1.0f, 0.707106769f};
+    static constexpr f32 kHalfCosine[4] = {1.0f, 0.707106769f, 0.0f, -0.707106769f};
+    const size_t quarter = static_cast<size_t>(((turns % 4) + 4) % 4);
+    return Quat{0.0f, kHalfSine[quarter], 0.0f, kHalfCosine[quarter]};
 }
 
 Result<Map> parseMap(ByteSpan d, std::filesystem::path path)

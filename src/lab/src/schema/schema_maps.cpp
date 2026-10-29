@@ -115,6 +115,29 @@ constexpr FieldEntry kEntity[] = {fEntityId,       fEntityTemplateId, fEntityScr
                                   fEntityRotation, fEntityNavCellX,   fEntityNavCellZ,    fEntityCullGroup,
                                   fEntitySeed,     fEntityTargetId,   fEntityDisplayName, fEntityReference};
 
+// A structure piece (13.6, owner's check of 2026-10-29): the entities of kind
+// 80, 29 814 on the 37 maps. The game turns a piece by its quarter turns in
+// field 61; field 21 is carried by 14 211 of them and is not needed for it.
+constexpr FieldEntry kStructurePiece[] = {
+    fEntityId,
+    fEntityTemplateId,
+    fEntityScriptName,
+    fEntityPosition,
+    {"21", "rotation", FieldType::Quaternion,
+     "Turn of the piece about y by a multiple of 90 degrees, on 14 211 of the 29 814 pieces; the game turns a piece "
+     "by field 61, so a piece without this field stands turned as 61 says.",
+     Confidence::Fact},
+    {"60", "structureCell", FieldType::Ints,
+     "The cell of the position as three int32: x / 4, z / 4 and y / 3, rounded down; 29 814 of the 29 814 pieces.",
+     Confidence::Fact, true},
+    {"61", "quarterTurns", FieldType::Int32,
+     "The quarter turns about y the game turns the piece by, 0 to 3, about its position (the corner of its block); "
+     "the yaw of field 21 over 90 on 14 201 of the 14 211 pieces that carry it, 0 on all 15 603 that do not.",
+     Confidence::Fact, true},
+    {"62", "hookSlots", FieldType::List,
+     "An empty list on 22 588 of the 29 814 pieces, a list of script hook slots on the rest.", Confidence::Fact, true},
+};
+
 // The point lights of a map (11.9): the entities of class (4,33,70,0), 3 704
 // on the 37 maps, every one with the light block of field 3080. The game
 // lights its terrain with the five nearest in a pass of its own and the PL4
@@ -654,6 +677,10 @@ constexpr ClassSchema kClasses[] = {
      "A point light of a map: an entity of the lights family carrying the light block in field 3080, the copy "
      "of the block its template keeps in field 70; 3 704 on the 37 maps, 62 on SlaveCamp.",
      kPointLight, "objectGroup", "32/1/*"},
+    {"structurePiece", ClassFlag(ClassFlag::kAny, 80, 70, 0), true, Scope::Map,
+     "A structure piece of a map: an entity of kind 80, which keeps the cell of its position in field 60 and the "
+     "quarter turns about y the game turns it by in field 61; 29 814 on the 37 maps.",
+     kStructurePiece, "objectGroup", "32/1/*"},
     {"environmentZone", ClassFlag(0, 33, 70, 0), true, Scope::Map,
      "An environment zone: an entity placed with an Environment Influencer template (3,33,70,0), whose field 50 "
      "names the preset the zone switches the map to; 128 on the 37 maps, 16 on the Mellow Hills. The radii are "
