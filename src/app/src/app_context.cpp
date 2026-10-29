@@ -1246,6 +1246,10 @@ void AppContext::selectMapEntity(u32 pickId)
     // an id no longer in the table is the same as none: the map behind it was
     // replaced while the click was in flight
     const render::MapPick* pick = m_mapScene ? render::mapPickOf(*m_mapScene, pickId) : nullptr;
+    if (pick != nullptr && !mapEntityShown(pick->entityId)) {
+        reportHiddenEntity(pick->entityId);
+        pick = nullptr;
+    }
     const u32 wanted = pick != nullptr ? pickId : 0;
     std::vector<u32> selection;
     if (pick != nullptr) {
@@ -1289,6 +1293,10 @@ void AppContext::toggleMapSelection(u32 pickId)
     if (pick == nullptr) {
         return;
     }
+    if (!mapEntityShown(pick->entityId)) {
+        reportHiddenEntity(pick->entityId);
+        return;
+    }
     const auto found = std::find(m_selection.begin(), m_selection.end(), pick->entityId);
     if (found == m_selection.end()) {
         m_selection.push_back(pick->entityId);
@@ -1308,6 +1316,10 @@ void AppContext::extendMapSelection(u32 pickId)
 {
     const render::MapPick* pick = m_mapScene ? render::mapPickOf(*m_mapScene, pickId) : nullptr;
     if (pick == nullptr) {
+        return;
+    }
+    if (!mapEntityShown(pick->entityId)) {
+        reportHiddenEntity(pick->entityId);
         return;
     }
     if (std::find(m_selection.begin(), m_selection.end(), pick->entityId) == m_selection.end()) {
@@ -1333,7 +1345,9 @@ void AppContext::selectMapEntities(const std::vector<u32>& ids, bool add, u32 cu
         onScreen.insert(pick.entityId);
     }
     std::unordered_set<u32> taken(selection.begin(), selection.end());
-    for (const u32 id : ids) {
+    const render::ShownSelection shown =
+        m_map ? render::shownSelection(*m_map, m_mapFilter, ids) : render::ShownSelection{};
+    for (const u32 id : shown.ids) {
         if (id != 0 && onScreen.contains(id) && taken.insert(id).second) {
             selection.push_back(id);
         }
@@ -1352,19 +1366,48 @@ void AppContext::selectMapEntities(const std::vector<u32>& ids, bool add, u32 cu
 
 void AppContext::restoreMapSelection(const EditSessions::MapSelection& selection)
 {
-    std::vector<u32> kept;
+    std::vector<u32> onScreen;
     for (const u32 id : selection.ids) {
-        if (pickOfEntity(id) != 0 && std::find(kept.begin(), kept.end(), id) == kept.end()) {
-            kept.push_back(id);
+        if (pickOfEntity(id) != 0 && std::find(onScreen.begin(), onScreen.end(), id) == onScreen.end()) {
+            onScreen.push_back(id);
         }
     }
-    u32 current = selection.current;
-    if (std::find(kept.begin(), kept.end(), current) == kept.end()) {
-        current = kept.empty() ? 0 : kept.front();
-    }
-    m_selection = std::move(kept);
-    m_mapPick = pickOfEntity(current);
+    render::ShownSelection kept =
+        m_map ? render::shownSelection(*m_map, m_mapFilter, onScreen, selection.current) : render::ShownSelection{};
+    m_selection = std::move(kept.ids);
+    m_mapPick = pickOfEntity(kept.current);
     emit mapEntitySelected(m_mapPick);
+}
+
+void AppContext::setMapFilter(const render::MapFilter& filter)
+{
+    m_mapFilter = filter;
+    if (!m_map || m_selection.empty()) {
+        return;
+    }
+    const render::MapPick* pick = mapPick();
+    const u32 current = pick != nullptr ? pick->entityId : 0;
+    render::ShownSelection kept = render::shownSelection(*m_map, m_mapFilter, m_selection, current);
+    if (kept.ids == m_selection) {
+        return;
+    }
+    m_selection = std::move(kept.ids);
+    if (kept.current != current) {
+        m_mapPick = pickOfEntity(kept.current);
+    }
+    emit mapEntitySelected(m_mapPick);
+}
+
+bool AppContext::mapEntityShown(u32 entityId) const
+{
+    const u32 one[] = {entityId};
+    return m_map && !render::shownSelection(*m_map, m_mapFilter, one).ids.empty();
+}
+
+void AppContext::reportHiddenEntity(u32 entityId)
+{
+    emit statusMessage(QStringLiteral("entity %1 is hidden in the viewport and cannot be selected").arg(entityId),
+                       5000);
 }
 
 const render::MapPick* AppContext::mapPick() const
@@ -1944,6 +1987,10 @@ void AppContext::adoptMap(quint64 id)
         restoreMapSelection(slot->selection);
     } else {
         m_selection.clear();
+        // the group switches and the hidden ids belong to the map before; the
+        // Map panel hands over the ones of this map when it has read them
+        m_mapFilter.groups.clear();
+        m_mapFilter.hiddenEntities.clear();
         emit mapOpened(QString::fromStdString(m_mapRef->name));
         emit mapEntitySelected(0);
     }

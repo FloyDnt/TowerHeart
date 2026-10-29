@@ -123,7 +123,9 @@ on the command line.
     offers *Frame*, *Copy beside*, *Move to...*, *Delete...*, *Hide*, *Hide others* and *Show all*; what is
     selected in the viewport is selected in the tree and its group opened. The check box of a group is the
     switch of the *Map* panel (one setting, shown in both), the check box of an object hides that one from
-    the viewport for as long as the window is open; neither is an edit of the map. The search field narrows
+    the viewport for as long as the window is open; neither is an edit of the map, and a click on a box
+    hides or shows without selecting. What is hidden is never selected: hiding a selected object takes it
+    out of the selection, and a group row selects only the objects shown. The search field narrows
     the tree to the names, templates and ids that hold the text, *Families* to the families of the *Map*
     panel, *Selected only* to the selection. A copy, a new object and a removal change the rows in place.
 

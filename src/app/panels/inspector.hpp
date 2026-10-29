@@ -39,6 +39,10 @@ public:
 
 private:
     void show(const project::AssetEntry* asset);
+    /// The title over the asset part while no asset is shown: "No asset
+    /// selected" beside an entity or a cutscene event, "Nothing selected"
+    /// when neither is shown either.
+    void showEmptyTitle();
     /// The Structure section of a record: one row per field, named after the
     /// schema of its class wherever the schema knows the name.
     void showStructure(const project::AssetEntry& asset);

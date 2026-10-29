@@ -262,6 +262,7 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         // the switches are rebuilt from the file before the viewport is told
         // about it, so the first frame already goes through the right filter
         m_map->refresh();
+        m_context.setMapFilter(m_map->filter());
         m_outliner->setFilter(m_map->filter());
         m_viewport->setMap(built);
         m_viewport->setMapFilter(m_map->filter());
@@ -458,6 +459,9 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         showMapStatus(counts);
     });
     connect(m_map, &MapPanel::filterChanged, this, [this](const render::MapFilter& filter) {
+        // the selection first: an entity the switch hides leaves it before
+        // the viewport and the Outliner draw the switch
+        m_context.setMapFilter(filter);
         m_viewport->setMapFilter(filter);
         m_outliner->setFilter(filter);
     });

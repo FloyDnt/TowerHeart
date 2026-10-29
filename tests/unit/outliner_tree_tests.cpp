@@ -1,12 +1,15 @@
 // The rows of the outliner without a window: the groups and entities of a map
 // in the order of the file, the layers after them, the search, the families
 // and the selection that narrow the tree, the entities a row selects, the set
-// of hidden entities and the changes an edit makes to the rows.
+// of hidden entities, the selection a filter leaves and the changes an edit
+// makes to the rows.
 
 #include "outliner_tree.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/map/map.hpp>
+#include <th/render/map_filter.hpp>
+#include <th/render/map_markers.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -277,6 +280,65 @@ TEST_CASE("the hidden entities of the outliner are a sorted set of ids", "[outli
 
     // ids the map no longer carries drop out of the set
     CHECK(hiddenOnTree({101, 4242}, tree) == std::vector<u32>{101});
+}
+
+TEST_CASE("the selection of a map holds the entities the filter shows", "[outliner]")
+{
+    const map::Map m = syntheticMap();
+    const std::vector<u32> picked{200, 100, 101};
+
+    // nothing hidden: the selection and its current one as they were
+    render::MapFilter filter;
+    render::ShownSelection shown = render::shownSelection(m, filter, picked, 100);
+    CHECK(shown.ids == picked);
+    CHECK(shown.current == 100);
+
+    // the Structures switched off take the wall out; the current one with it
+    // passes to the first one left
+    filter.families[render::familyIndex(map::EntityFamily::Structure)] = false;
+    shown = render::shownSelection(m, filter, picked, 101);
+    CHECK(shown.ids == std::vector<u32>{200, 100});
+    CHECK(shown.current == 200);
+
+    // a group switched off takes its entities out
+    filter = render::MapFilter{};
+    filter.resizeGroups(m.groups.size());
+    filter.groups[1] = false;
+    shown = render::shownSelection(m, filter, picked, 200);
+    CHECK(shown.ids == std::vector<u32>{100, 101});
+    CHECK(shown.current == 100);
+
+    // an entity hidden one by one leaves; an id the map does not carry too
+    filter = render::MapFilter{};
+    filter.hiddenEntities = {100};
+    const std::vector<u32> withUnknown{100, 4242, 101};
+    shown = render::shownSelection(m, filter, withUnknown, 101);
+    CHECK(shown.ids == std::vector<u32>{101});
+    CHECK(shown.current == 101);
+
+    // everything hidden: nothing selected and no current one
+    filter.hiddenEntities = {100, 101, 200};
+    shown = render::shownSelection(m, filter, picked, 100);
+    CHECK(shown.ids.empty());
+    CHECK(shown.current == 0);
+}
+
+TEST_CASE("the hidden set of a map follows an edit and a reload", "[outliner]")
+{
+    map::Map m = syntheticMap();
+    OutlinerTree tree = buildOutlinerTree(m, templateNames, {});
+    const std::vector<u32> hidden{101, 200};
+    CHECK(hiddenOnTree(hidden, tree) == hidden);
+
+    // the wall taken out by an edit: its id leaves the set, in place and after
+    // the tree is made again
+    m.groups[0].entities.erase(m.groups[0].entities.begin() + 1);
+    const std::optional<std::vector<OutlinerGroupChange>> changes = outlinerGroupChanges(tree, m, templateNames);
+    REQUIRE(changes);
+    applyOutlinerChanges(tree, *changes);
+    CHECK(hiddenOnTree(hidden, tree) == std::vector<u32>{200});
+    const OutlinerTree rebuilt = buildOutlinerTree(m, templateNames, {});
+    CHECK(hiddenOnTree(hidden, rebuilt) == std::vector<u32>{200});
 }
 
 TEST_CASE("an edit changes the rows of the outliner in place", "[outliner]")

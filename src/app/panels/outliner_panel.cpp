@@ -12,6 +12,7 @@
 #include <th/render/map_zones.hpp>
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QElapsedTimer>
 #include <QGuiApplication>
@@ -21,8 +22,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPalette>
 #include <QSet>
+#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
@@ -103,6 +107,26 @@ QString milliseconds(qint64 nanoseconds)
     return QString::number(static_cast<double>(nanoseconds) / 1.0e6, 'f', 1);
 }
 
+/// The delegate of the rows, which says where it draws the check box of one.
+class OutlinerDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    /// Whether `point` falls on the check box of `index` laid out in
+    /// `option`: the rect by which the delegate switches the box.
+    [[nodiscard]] bool onCheckBox(QStyleOptionViewItem option, const QModelIndex& index, const QPoint& point) const
+    {
+        initStyleOption(&option, index);
+        if (!option.features.testFlag(QStyleOptionViewItem::HasCheckIndicator)) {
+            return false;
+        }
+        const QWidget* widget = option.widget;
+        const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
+        return style->subElementRect(QStyle::SE_ItemViewItemCheckIndicator, &option, widget).contains(point);
+    }
+};
+
 /// The tree under it moves the current row with the keys and the mouse as
 /// any tree does, but never its selection: the selection of the map is the
 /// one the rows show, set from the context, and a click asks the context
@@ -110,10 +134,32 @@ QString milliseconds(qint64 nanoseconds)
 class OutlinerTreeView final : public QTreeView
 {
 public:
+    OutlinerTreeView() : m_delegate(new OutlinerDelegate(this)) { setItemDelegate(m_delegate); }
+
     /// The current row moved by a key that walks the rows.
     std::function<void(const QModelIndex&)> keyMoved;
 
+    /// Whether the mouse event the view is handling fell on the check box of
+    /// a row: the click and the double click it makes belong to the box.
+    [[nodiscard]] bool onCheckBox() const { return m_onCheckBox; }
+
 protected:
+    // QAbstractItemView emits clicked() after the delegate has switched the
+    // box in the same release, and doubleClicked() for a double click on it
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        m_onCheckBox = hitsCheckBox(event->position().toPoint());
+        QTreeView::mouseReleaseEvent(event);
+        m_onCheckBox = false;
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent* event) override
+    {
+        m_onCheckBox = hitsCheckBox(event->position().toPoint());
+        QTreeView::mouseDoubleClickEvent(event);
+        m_onCheckBox = false;
+    }
+
     QItemSelectionModel::SelectionFlags selectionCommand(const QModelIndex&, const QEvent*) const override
     {
         return QItemSelectionModel::NoUpdate;
@@ -130,6 +176,24 @@ protected:
             keyMoved(currentIndex());
         }
     }
+
+private:
+    /// Whether `point` falls on the check box of the row under it, laid out
+    /// with the option the view hands the delegate a mouse event with.
+    [[nodiscard]] bool hitsCheckBox(const QPoint& point) const
+    {
+        const QModelIndex index = indexAt(point);
+        if (!index.isValid()) {
+            return false;
+        }
+        QStyleOptionViewItem option;
+        initViewItemOption(&option);
+        option.rect = visualRect(index);
+        return m_delegate->onCheckBox(option, index, point);
+    }
+
+    OutlinerDelegate* m_delegate = nullptr;
+    bool m_onCheckBox = false;
 };
 
 } // namespace
@@ -688,12 +752,21 @@ OutlinerPanel::OutlinerPanel(AppContext& context, QWidget* parent) : QWidget(par
         refilter();
     });
     connect(m_selectedOnly, &QCheckBox::toggled, this, [this](bool) { refilter(); });
-    connect(m_view, &QAbstractItemView::clicked, this, [this](const QModelIndex& index) {
+    // a click on a check box hides or shows and nothing else: the selection
+    // stays as it is
+    connect(m_view, &QAbstractItemView::clicked, this, [this, view](const QModelIndex& index) {
+        if (view->onCheckBox()) {
+            return;
+        }
         if (const OutlinerRow* row = m_model->rowAt(index)) {
             activateRow(*row, QGuiApplication::keyboardModifiers());
         }
     });
-    connect(m_view, &QAbstractItemView::doubleClicked, this, &OutlinerPanel::onDoubleClicked);
+    connect(m_view, &QAbstractItemView::doubleClicked, this, [this, view](const QModelIndex& index) {
+        if (!view->onCheckBox()) {
+            onDoubleClicked(index);
+        }
+    });
     connect(m_view, &QWidget::customContextMenuRequested, this, &OutlinerPanel::showContextMenu);
     view->keyMoved = [this](const QModelIndex& index) {
         const OutlinerRow* row = m_model->rowAt(index);
@@ -797,6 +870,22 @@ void OutlinerPanel::rebuild(bool keepState)
     log::info("app", "outliner: {} entities in {} groups and {} layers, rows made in {} ms, tree filled in {} ms",
               str::groupDigits(entities), groups, layers, milliseconds(rowsMade).toStdString(),
               milliseconds(timer.nsecsElapsed()).toStdString());
+    // the same map read again; a map just opened has not had its own
+    // switches handed over yet, and its set is cut by its next edit
+    if (keepState) {
+        pruneHidden();
+    }
+}
+
+void OutlinerPanel::pruneHidden()
+{
+    std::vector<u32> kept = hiddenOnTree(m_filter.hiddenEntities, m_model->tree());
+    if (kept.size() == m_filter.hiddenEntities.size()) {
+        return;
+    }
+    log::info("app", "outliner: {} of {} entities hidden one by one are no longer on the map",
+              m_filter.hiddenEntities.size() - kept.size(), m_filter.hiddenEntities.size());
+    setHidden(std::move(kept));
 }
 
 void OutlinerPanel::onMapPatched()
@@ -828,6 +917,7 @@ void OutlinerPanel::onMapPatched()
         log::info("app", "outliner: {} rows added, {} taken out in place", added, removed);
     }
     updateCounts();
+    pruneHidden();
 }
 
 void OutlinerPanel::refilter()
@@ -1003,16 +1093,20 @@ void OutlinerPanel::showContextMenu(const QPoint& where)
         return;
     }
     const std::vector<u32>& selection = m_context.mapSelection();
-    if (row->kind == OutlinerKind::Entity && row->placed &&
+    // a hidden entity is never selected: its menu leaves the selection be and
+    // hides or keeps the entity alone
+    const bool hiddenEntity = row->kind == OutlinerKind::Entity && m_model->entityHidden(*row);
+    if (row->kind == OutlinerKind::Entity && row->placed && !hiddenEntity &&
         std::find(selection.begin(), selection.end(), row->id) == selection.end()) {
         activateRow(*row, Qt::NoModifier);
     }
     // the menu of an entity acts on the selection it is in; the one of a
     // group, a spawn group or a layer hides or keeps what the row stands for
-    const std::vector<u32> targets =
-        row->kind == OutlinerKind::Entity ? m_context.mapSelection() : outlinerSelectionOf(*row);
+    const std::vector<u32> targets = row->kind != OutlinerKind::Entity ? outlinerSelectionOf(*row)
+                                     : hiddenEntity                    ? std::vector<u32>{row->id}
+                                                                       : m_context.mapSelection();
     const map::Entity* current = m_context.mapEntity();
-    const bool placed = current != nullptr && current->hasTransform;
+    const bool placed = !hiddenEntity && current != nullptr && current->hasTransform;
 
     QMenu menu(this);
     QAction* frame = menu.addAction(QStringLiteral("Frame"));
@@ -1029,7 +1123,7 @@ void OutlinerPanel::showContextMenu(const QPoint& where)
     connect(move, &QAction::triggered, this, &OutlinerPanel::moveRequested);
     QAction* remove = menu.addAction(QStringLiteral("Delete..."));
     remove->setToolTip(QStringLiteral("Take the selected entities out of the map"));
-    remove->setEnabled(!selection.empty());
+    remove->setEnabled(!hiddenEntity && !selection.empty());
     connect(remove, &QAction::triggered, this, &OutlinerPanel::deleteRequested);
     menu.addSeparator();
     QAction* hide = menu.addAction(QStringLiteral("Hide"));
@@ -1168,8 +1262,8 @@ void OutlinerPanel::applySwitch(const QString& settings)
                 continue;
             }
             emit groupShownChanged(row->index, key == QLatin1String("show"));
-            log::info("app", "--outliner {}={}: {} entities of the group", key.toStdString(), value.toStdString(),
-                      row->children.size());
+            log::info("app", "--outliner {}={}: {} entities of the group, {} selected", key.toStdString(),
+                      value.toStdString(), row->children.size(), m_context.mapSelection().size());
         } else if (key == QLatin1String("hide-entity") || key == QLatin1String("show-entity")) {
             if (!numeric) {
                 log::warning("app", "--outliner {}: \"{}\" is no entity id", key.toStdString(), value.toStdString());
@@ -1177,9 +1271,12 @@ void OutlinerPanel::applySwitch(const QString& settings)
             }
             const std::vector<u32> one{id};
             setHidden(withHidden(m_filter.hiddenEntities, one, key == QLatin1String("hide-entity")));
+            log::info("app", "--outliner {}={}: {} hidden one by one, {} selected", key.toStdString(), id,
+                      m_filter.hiddenEntities.size(), m_context.mapSelection().size());
         } else if (key == QLatin1String("hide-others")) {
             setHidden(hiddenAllBut(tree, m_context.mapSelection()));
-            log::info("app", "--outliner hide-others: {} entities hidden", m_filter.hiddenEntities.size());
+            log::info("app", "--outliner hide-others: {} entities hidden, {} selected", m_filter.hiddenEntities.size(),
+                      m_context.mapSelection().size());
         } else if (key == QLatin1String("show-all")) {
             setHidden({});
         } else if (key == QLatin1String("selected-only")) {

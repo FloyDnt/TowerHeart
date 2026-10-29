@@ -644,6 +644,7 @@ void Inspector::showCutsceneEvent()
     const bool shown = event != nullptr && body != nullptr;
     m_cutsceneTitle->setVisible(shown);
     m_cutscene->setVisible(shown);
+    showEmptyTitle();
     if (!shown) {
         return;
     }
@@ -705,6 +706,7 @@ void Inspector::showEntity()
     const bool shown = entity != nullptr && pick != nullptr && built && file;
     m_entityTitle->setVisible(shown);
     m_entity->setVisible(shown);
+    showEmptyTitle();
     if (!shown) {
         showEntityScripts();
         return;
@@ -1179,13 +1181,23 @@ QTreeWidgetItem* Inspector::addRow(const QString& key, const QString& value, con
     return item;
 }
 
+void Inspector::showEmptyTitle()
+{
+    // the tree of the asset part is hidden exactly while no asset is shown
+    if (!m_tree->isHidden()) {
+        return;
+    }
+    const bool other = !m_entity->isHidden() || !m_cutscene->isHidden();
+    m_title->setText(other ? QStringLiteral("No asset selected") : QStringLiteral("Nothing selected"));
+}
+
 void Inspector::show(const project::AssetEntry* asset)
 {
     m_tree->clear();
     // an empty tree would only take the room of the entity below it
     m_tree->setVisible(asset != nullptr);
     if (!asset) {
-        m_title->setText(QStringLiteral("Nothing selected"));
+        showEmptyTitle();
         return;
     }
     m_title->setText(QString::fromStdString(asset->name));

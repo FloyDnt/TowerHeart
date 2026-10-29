@@ -158,6 +158,10 @@ private:
     void onDoubleClicked(const QModelIndex& index);
     void showContextMenu(const QPoint& where);
     void setHidden(std::vector<u32> ids);
+    /// The entities hidden one by one cut down to the ones the tree carries
+    /// (hiddenOnTree()), so the set kept for a map does not hold the ids of
+    /// entities an edit took out, nor counts them.
+    void pruneHidden();
     [[nodiscard]] TemplateNames templateNames() const;
     [[nodiscard]] std::vector<u32> zoneEntities() const;
     /// The keys of the expanded rows ("g:BASE", "s:3", "p:HALFLING_THROWER")
