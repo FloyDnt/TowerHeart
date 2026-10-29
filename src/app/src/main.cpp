@@ -93,9 +93,10 @@ int main(int argc, char** argv)
     // transport of the sound document ("variant" or "all" presses that button
     // of a sound action --open names, once its events are listed) and --video "play,seek=20,volume=40,
     // step=2" that of the video document, --layout-preset
-    // "default|models|map|text" applies a Window > Layout preset over the
-    // restored user layout, case-insensitively, before the switches above
-    // (an unknown name is logged and the layout is left alone), --console
+    // "default|models|map|text" applies a Window > Layout preset in place of
+    // the saved panel layout (the saved window geometry stays),
+    // case-insensitively, before the switches above (an unknown name is logged
+    // and the saved layout is restored), --console
     // "show,level=warning,category=app,find=layout" raises the Console dock
     // ("show") and sets its filter from the rest (see parseConsoleFilter; a
     // bad field is logged and the filter is left as it was), --settings
@@ -122,12 +123,15 @@ int main(int argc, char** argv)
     // "copy entity=<id> position=<x,y,z>", "remove entity=<id>"),
     // --add "template=<global id> position=<x,y,z> [group=<name>]" adds an
     // entity from a template the same way (the --edit line "add ..."),
-    // --drag "<id> dx,dz" drags that entity of the map by dx, dz units over the
-    // ground, --nudge "<id> dx,dy,dz" moves it the way the arrow keys do,
-    // --rotate "<id> x|y|z degrees" turns it by a ring of the gizmo and
-    // --move-axis "<id> x|y|z units" moves it along an arrow, all through the
-    // code of the mouse and the keys (repeatable, in the order given, after
-    // the --edit lines),
+    // --select "<id>,<id>,..." selects those entities of the map (the first
+    // the current one) and --box "x0,y0,x1,y1" the ones whose position a box
+    // of the viewport holds (logical pixels), --drag "<id> dx,dz" drags that
+    // entity of the map by dx, dz units over the ground, --nudge "<id>
+    // dx,dy,dz" moves it the way the arrow keys do, --rotate "<id> x|y|z
+    // degrees" turns it by a ring of the gizmo and --move-axis "<id> x|y|z
+    // units" moves it along an arrow, all through the code of the mouse and
+    // the keys and with the whole selection when the entity is in it
+    // (repeatable, in the order given, after the --edit lines),
     // --undo presses Edit > Undo once the edits have landed (repeatable),
     // --hover "<id> move-x|...|rotate-z|centre" then puts the pointer over a
     // handle of the gizmo of that entity and logs where each handle is taken,
@@ -210,7 +214,8 @@ int main(int argc, char** argv)
         } else if (arguments.at(i) == QStringLiteral("--add")) {
             edits << QStringLiteral("add ") + arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--drag") || arguments.at(i) == QStringLiteral("--nudge") ||
-                   arguments.at(i) == QStringLiteral("--rotate") || arguments.at(i) == QStringLiteral("--move-axis")) {
+                   arguments.at(i) == QStringLiteral("--rotate") || arguments.at(i) == QStringLiteral("--move-axis") ||
+                   arguments.at(i) == QStringLiteral("--select") || arguments.at(i) == QStringLiteral("--box")) {
             moves.append(th::app::EntitySwitch{arguments.at(i), arguments.at(i + 1)});
         } else if (arguments.at(i) == QStringLiteral("--hover")) {
             hover = arguments.at(i + 1);
@@ -232,7 +237,17 @@ int main(int argc, char** argv)
     // project reaches it: the launcher opens the same window, and a switch
     // dropped there is a switch the run silently ignores
     auto openMainWindow = [&](const th::project::ProjectFile& project) {
-        mainWindow = std::make_unique<th::app::MainWindow>(context);
+        // looked up ahead of the window, which restores the saved panel
+        // layout only when no preset is going to replace it
+        std::optional<th::app::LayoutPreset> preset;
+        if (!layoutPreset.isEmpty()) {
+            const QString name = std::exchange(layoutPreset, QString());
+            preset = th::app::findLayoutPreset(name.toStdString());
+            if (!preset) {
+                th::log::error("app", "unknown layout preset: {}", name.toStdString());
+            }
+        }
+        mainWindow = std::make_unique<th::app::MainWindow>(context, preset);
         if (perfAudit != nullptr) {
             perfAudit->attach(*mainWindow);
         }
@@ -243,13 +258,8 @@ int main(int argc, char** argv)
         if (!appSettings.isEmpty()) {
             mainWindow->applySettingsSwitch(std::exchange(appSettings, QString()));
         }
-        if (!layoutPreset.isEmpty()) {
-            const QString name = std::exchange(layoutPreset, QString());
-            if (const auto preset = th::app::findLayoutPreset(name.toStdString())) {
-                mainWindow->applyLayoutPreset(*preset);
-            } else {
-                th::log::error("app", "unknown layout preset: {}", name.toStdString());
-            }
+        if (preset) {
+            mainWindow->applyLayoutPreset(*preset);
         }
         if (!consoleSettings.isEmpty()) {
             mainWindow->applyConsole(std::exchange(consoleSettings, QString()));
@@ -336,8 +346,8 @@ int main(int argc, char** argv)
             th::log::error("app", "--export needs --open to name what it exports");
         }
         if (!edits.isEmpty() || undo > 0 || !saveMod.isEmpty() || !moves.isEmpty() || !hover.isEmpty()) {
-            th::log::error("app", "--edit, --add, --drag, --nudge, --rotate, --move-axis, --undo, --hover and "
-                                  "--save-mod need --open to name the file they edit");
+            th::log::error("app", "--edit, --add, --select, --box, --drag, --nudge, --rotate, --move-axis, --undo, "
+                                  "--hover and --save-mod need --open to name the file they edit");
         }
     };
 

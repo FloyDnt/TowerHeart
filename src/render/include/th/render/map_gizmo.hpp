@@ -83,6 +83,9 @@ struct Gizmo
     /// Whether the rings are there: an entity that stores no rotation has
     /// none to turn.
     bool rings = true;
+    /// The ring about y alone: a structure piece, which the game turns by its
+    /// quarter turns about y (field 61) and by nothing else.
+    bool uprightOnly = false;
 
     /// The world direction of axis 0 to 2 of the handles.
     [[nodiscard]] glm::vec3 axis(int index) const;
@@ -167,9 +170,9 @@ struct RingTurn
 /// pointer going round and round adds up, rather than jumping back at -pi.
 [[nodiscard]] f32 unwrapAngle(f32 previous, f32 angle);
 
-/// The step a turn snaps to, in degrees: 90 with Shift, 15 with Ctrl, else 90
-/// for a structure piece (kind 80, which the game stands in multiples of 90
-/// degrees) and 0 (no snap) for anything else.
+/// The step a turn snaps to, in degrees: 90 for a structure piece (kind 80,
+/// which the game turns by whole quarter turns, Ctrl or not), else 90 with
+/// Shift, 15 with Ctrl and 0 (no snap) without either.
 [[nodiscard]] f32 rotationSnapDegrees(bool ctrl, bool shift, bool structure);
 
 /// `radians` rounded to the nearest multiple of `stepDegrees`; unchanged for

@@ -222,7 +222,7 @@ bool Gizmo::usable(GizmoHandle handle) const
         // the sine of the angle between the arrow and the line of sight
         return std::sqrt(std::max(0.0f, 1.0f - along * along)) >= kGizmoEdgeOn;
     }
-    return rings && std::abs(along) >= kGizmoEdgeOn;
+    return rings && (!uprightOnly || index == 1) && std::abs(along) >= kGizmoEdgeOn;
 }
 
 std::optional<Gizmo> makeGizmo(const glm::vec3& position, const glm::quat& orientation, const glm::mat4& viewProj,
@@ -300,6 +300,9 @@ LineBatch gizmoLines(const Gizmo& gizmo, GizmoHandle hovered)
     }
     if (gizmo.rings) {
         for (int index = 0; index < 3; ++index) {
+            if (gizmo.uprightOnly && index != 1) {
+                continue;
+            }
             const GizmoHandle handle = rotateHandle(index);
             const glm::vec4 color = handleColor(gizmo, handle, hovered);
             const std::vector<glm::vec3> circle = handleOutline(gizmo, handle);
@@ -478,13 +481,11 @@ f32 unwrapAngle(f32 previous, f32 angle)
 
 f32 rotationSnapDegrees(bool ctrl, bool shift, bool structure)
 {
-    if (shift) {
+    // a structure piece turns by whole quarter turns or not at all
+    if (structure || shift) {
         return 90.0f;
     }
-    if (ctrl) {
-        return 15.0f;
-    }
-    return structure ? 90.0f : 0.0f;
+    return ctrl ? 15.0f : 0.0f;
 }
 
 f32 snapAngle(f32 radians, f32 stepDegrees)

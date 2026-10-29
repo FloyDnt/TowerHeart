@@ -88,6 +88,8 @@ private:
     QComboBox* m_states = nullptr;
     QListWidget* m_groups = nullptr;
     QLabel* m_counts = nullptr;
+    /// "3 entities selected" while the map has a selection.
+    QLabel* m_selection = nullptr;
     /// refresh() moves every switch, and each move would publish a filter the
     /// user never asked for.
     bool m_loading = false;

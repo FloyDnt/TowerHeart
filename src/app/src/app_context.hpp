@@ -148,11 +148,32 @@ public:
     [[nodiscard]] const std::shared_ptr<render::MapScene>& mapScene() const { return m_mapScene; }
     [[nodiscard]] const std::optional<AssetRef>& mapRef() const { return m_mapRef; }
 
-    /// Selects the entity a pick id of the open map names; zero, or an id the
-    /// map does not carry, selects nothing. Clicking the ground of a map ends
-    /// up here with zero and takes the selection down.
+    /// Selects the entity a pick id of the open map names, and it alone; zero,
+    /// or an id the map does not carry, selects nothing. Clicking the ground of
+    /// a map ends up here with zero and takes the selection down.
     void selectMapEntity(u32 pickId);
     [[nodiscard]] u32 selectedMapEntity() const { return m_mapPick; }
+
+    /// The selection of the open map: the ids of the entities selected, in the
+    /// order they were added, and among them the current one, the one a pick
+    /// id names (selectedMapEntity(): what the inspector shows and the gizmo
+    /// stands on). Empty when nothing is selected. Every change of it is
+    /// reported by mapEntitySelected().
+    [[nodiscard]] const std::vector<u32>& mapSelection() const { return m_selection; }
+    /// The records of the selection in the open map, in its order.
+    [[nodiscard]] std::vector<const map::Entity*> mapSelectionEntities() const;
+    /// Ctrl+click: the entity a pick id names joins the selection as the
+    /// current one, or leaves it when it was in it (the current one then
+    /// passes to the one added last). Zero changes nothing.
+    void toggleMapSelection(u32 pickId);
+    /// Shift+click: the entity joins the selection, or stays in it, as the
+    /// current one. Zero changes nothing.
+    void extendMapSelection(u32 pickId);
+    /// The selection set to the entities with these ids that stand on the map
+    /// (`add` keeps the ones selected before), `current` the current one when
+    /// it is among them, else the current one before, else the first. A box on
+    /// the viewport and --select end up here.
+    void selectMapEntities(const std::vector<u32>& ids, bool add, u32 current = 0);
     /// Where the selected entity stands among the batches, or null when
     /// nothing is selected.
     [[nodiscard]] const render::MapPick* mapPick() const;
@@ -188,6 +209,30 @@ public:
     void rotateMapEntity(u32 entityId, const Quat& rotation);
     void copyMapEntity(u32 entityId, const Vec3& position);
     void removeMapEntity(u32 entityId);
+
+    /// The same for several entities at once, each one batch of the session of
+    /// the map (lab::EditSession::applyBatch()) and one step of the Edit menu:
+    /// "move of 3 entities", "copy of 3 entities", "removal of 3 entities". One
+    /// entity alone is the single request above. The copies are selected once
+    /// they are in.
+    void moveMapEntities(const std::vector<std::pair<u32, Vec3>>& moves);
+    void copyMapEntities(const std::vector<std::pair<u32, Vec3>>& copies);
+    void removeMapEntities(const std::vector<u32>& entityIds);
+    /// One entity of a turn: its new rotation, and its new position when the
+    /// turn carried it round a pivot.
+    struct EntityTurn
+    {
+        u32 entity = 0;
+        std::optional<Vec3> position;
+        Quat rotation;
+    };
+    /// A turn of several entities, or of one about a pivot of its own: the
+    /// positions on field 20 and the rotations on field 21, entity by entity,
+    /// as one batch named `label` ("turn of 3 entities"); a single request
+    /// when only one rotation changes.
+    void turnMapEntities(const std::vector<EntityTurn>& turns, const std::string& label);
+    /// Requests of the session of the open map as one batch named `label`.
+    void applyMapBatch(std::string label, std::vector<lab::EditRequest> requests);
     /// A new entity from the template with that global id standing at
     /// `position` in the group named (BASE when empty): one add request of the
     /// session of the map; the new entity is selected once it is in. The scene
@@ -520,6 +565,9 @@ public:
     /// then. Steps of one file run one after another in the order asked; the
     /// outcome comes back as editApplied() or editFailed().
     void applyEdit(const std::filesystem::path& file, lab::EditRequest request);
+    /// The requests applied to the file as one batch named `label`, one step
+    /// of the Edit menu (lab::EditSession::applyBatch()).
+    void applyEditBatch(const std::filesystem::path& file, std::string label, std::vector<lab::EditRequest> requests);
     /// Takes the last edit of the file back, or applies the one undone last
     /// again, the same way: editUndone() / editRedone() or editFailed().
     void undoEdit(const std::string& file);
@@ -597,7 +645,8 @@ signals:
     void mapOpened(const QString& name);
     void mapClosed();
     void mapFailed(const QString& message);
-    /// The entity selected on the map changed; zero means none is.
+    /// The selection of the map changed (mapSelection()); `pickId` names the
+    /// current entity, zero when nothing is selected.
     void mapEntitySelected(unsigned pickId);
 
     /// The Cutscenes panel picked another body, track or event of the open
@@ -685,17 +734,20 @@ private:
         std::shared_ptr<const map::MapScriptIndex> scripts;
         std::shared_ptr<const Bytes> bytes;
         AssetRef ref;
-        /// The map parsed again after an edit, the entity with that id to be
-        /// selected again; 0 when none was.
+        /// The map parsed again after an edit, and the selection to be made
+        /// again by ids.
         bool reload = false;
-        u32 selectedEntity = 0;
+        EditSessions::MapSelection selection;
     };
 
-    /// One step of the edits of a file, waiting for the one before it.
+    /// One step of the edits of a file, waiting for the one before it: one
+    /// request, or the requests of a batch under its name.
     struct EditOp
     {
         EditSessions::StepKind kind = EditSessions::StepKind::Apply;
         lab::EditRequest request;
+        std::string label;
+        std::vector<lab::EditRequest> batch;
     };
 
     /// Result slot of an edit job, read on the UI thread the same way.
@@ -704,8 +756,9 @@ private:
         std::optional<EditSessions::StepResult> result;
         EditSessions::StepKind kind = EditSessions::StepKind::Apply;
         lab::EditRequest request;
+        std::vector<lab::EditRequest> batch;
         /// The open map parsed from the bytes after the step, when the step is
-        /// one its scene follows in place (EditSessions::mapStepOf).
+        /// one its scene follows in place (EditSessions::mapStepsOf).
         std::shared_ptr<const map::Map> map;
         std::shared_ptr<const map::MapScriptIndex> scripts;
         std::shared_ptr<const Bytes> bytes;
@@ -832,18 +885,24 @@ private:
     /// (no seed), whose instances a new entity of the template can copy; 0
     /// when there is none.
     [[nodiscard]] u32 unseededSourceOf(u32 templateId) const;
-    /// Reads the open map again from the bytes of its session; the entity
-    /// with the id `select` is selected once it is in (0: none), the one
-    /// selected now when no id is given.
-    void reloadMap(std::optional<u32> select = std::nullopt);
-    /// Brings the scene of the open map up to a step of its session in place;
-    /// false when it cannot, and the map is to be read again.
-    bool patchMap(EditSlot& slot, const EditSessions::MapStep& step, u32 select);
+    /// Reads the open map again from the bytes of its session; `selection` is
+    /// made once it is in, the selection of now when none is given.
+    void reloadMap(std::optional<EditSessions::MapSelection> selection = std::nullopt);
+    /// Brings the scene of the open map up to a step of its session in place,
+    /// one change per part of a batch, and makes `selection`; false when it
+    /// cannot, and the map is to be read again.
+    bool patchMap(EditSlot& slot, const std::vector<EditSessions::MapStep>& steps,
+                  const EditSessions::MapSelection& selection);
+    /// Makes the selection by ids on the scene there is now: the ids the
+    /// map draws, the current one by the first pick that stands for it.
+    void restoreMapSelection(const EditSessions::MapSelection& selection);
+    /// The pick id of the first copy on screen of that entity, 0 for none.
+    [[nodiscard]] u32 pickOfEntity(u32 entityId) const;
     /// The request of an edit of the open map, applied to its file.
     void applyMapEdit(lab::EditRequest request);
     /// The map job over `bytes` (the file when null), shared by openMap() and reloadMap().
     void startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload,
-                     std::optional<u32> select = std::nullopt);
+                     std::optional<EditSessions::MapSelection> selection = std::nullopt);
 
     /// Points the Material section at whatever the UI selected: a material
     /// asset picked in the browser wins, otherwise the material of the
@@ -912,8 +971,10 @@ private:
     /// A script ref of openAsset() whose file is the map itself, waiting for
     /// the map job it raised to land before the chunk opens over it.
     std::optional<AssetRef> m_pendingScriptRef;
-    /// Pick id of the selected entity of the open map, 0 for none.
+    /// Pick id of the current entity of the selection of the open map, 0 for
+    /// none, and the ids of every selected entity, the current one among them.
     u32 m_mapPick = 0;
+    std::vector<u32> m_selection;
     /// What the Cutscenes panel has picked of the open map.
     CutsceneSelection m_cutscene;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;

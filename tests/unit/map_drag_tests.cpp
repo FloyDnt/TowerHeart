@@ -385,3 +385,69 @@ TEST_CASE("a marker batch the scene never uploaded asks for a build", "[map][dra
     CHECK_FALSE(render::updateMapScene(bare, again, render::MapEntityChange::Moved, 12));
     CHECK(bare.markers.markerCount() == 2);
 }
+
+TEST_CASE("the scene follows a batch of moves, copies and removals part by part", "[map][drag][edit][batch]")
+{
+    const Bytes original = sceneMap();
+    Result<map::Map> parsed = map::parseMap(original, "Edit.omp");
+    REQUIRE(parsed);
+    render::MapScene built = sceneOf(*parsed);
+    Result<lab::EditSession> session = lab::EditSession::open(original, "Maps/Test/Edit.omp");
+    REQUIRE(session);
+    const auto batchOf = [&session](std::vector<std::string> lines) {
+        std::vector<lab::EditRequest> requests;
+        for (const std::string& line : lines) {
+            Result<lab::EditRequest> request = lab::parseEditRequest(line);
+            REQUIRE(request);
+            requests.push_back(std::move(*request));
+        }
+        const Result<lab::SessionEdit> applied = session->applyBatch("batch", requests);
+        REQUIRE(applied);
+        Result<map::Map> after = map::parseMap(session->bytes(), "Edit.omp");
+        REQUIRE(after);
+        return std::move(*after);
+    };
+    using Change = render::MapEntityChange;
+
+    // three moves: the two instances and the marker, each where the file has it
+    const map::Map moved = batchOf({"entity=11 20 2,0,3", "entity=12 20 4,0,5", "entity=13 20 6,0,7"});
+    const std::vector<render::MapEntityUpdate> moves{
+        {Change::Moved, 11, 0}, {Change::Moved, 12, 0}, {Change::Moved, 13, 0}};
+    REQUIRE(render::updateMapScene(built, moved, moves));
+    CHECK(placeOf(built.objects.models[0].transforms[0]) == glm::vec3(2.0f, 0.0f, 3.0f));
+    CHECK(placeOf(built.objects.models[0].transforms[1]) == glm::vec3(4.0f, 0.0f, 5.0f));
+    CHECK(placeOf(built.markers.batches[0].transforms[0]) == glm::vec3(6.0f, 0.0f, 7.0f));
+
+    // two copies at once: two instances more, numbered after the group
+    const map::Map copied = batchOf({"copy entity=11 position=8,0,8", "copy entity=12 position=9,0,9"});
+    REQUIRE(copied.groups[0].entities.size() == 4);
+    const std::vector<render::MapEntityUpdate> copies{{Change::Added, 14, 11}, {Change::Added, 15, 12}};
+    REQUIRE(render::updateMapScene(built, copied, copies));
+    REQUIRE(built.objects.models[0].instances.size() == 4);
+    CHECK(built.objects.models[0].instances[2].entityId == 14);
+    CHECK(built.objects.models[0].instances[3].entityId == 15);
+    CHECK(built.objects.models[0].instances[3].entity == 3);
+    CHECK(placeOf(built.objects.models[0].transforms[3]) == glm::vec3(9.0f, 0.0f, 9.0f));
+    CHECK(built.picks.size() == 5);
+
+    // two removals at once: one change at a time would find the other entity
+    // gone from the file, so they are read off the file once, at the end
+    const map::Map removed = batchOf({"remove entity=11", "remove entity=14"});
+    const std::vector<render::MapEntityUpdate> removals{{Change::Removed, 11, 0}, {Change::Removed, 14, 0}};
+    render::MapScene oneAtATime = built;
+    CHECK_FALSE(render::updateMapScene(oneAtATime, removed, Change::Removed, 11));
+    REQUIRE(render::updateMapScene(built, removed, removals));
+    REQUIRE(built.objects.models[0].instances.size() == 2);
+    CHECK(built.objects.models[0].instances[0].entityId == 12);
+    CHECK(built.objects.models[0].instances[0].entity == 0);
+    CHECK(built.objects.models[0].instances[1].entityId == 15);
+    CHECK(built.objects.models[0].instances[1].entity == 1);
+    CHECK(built.picks.size() == 3);
+
+    // a part the file contradicts refuses them all and leaves the scene whole
+    const render::MapScene before = built;
+    const std::vector<render::MapEntityUpdate> wrong{{Change::Moved, 12, 0}, {Change::Removed, 15, 0}};
+    CHECK_FALSE(render::updateMapScene(built, removed, wrong));
+    CHECK(built.objects.models[0].instances.size() == before.objects.models[0].instances.size());
+    CHECK(built.picks.size() == before.picks.size());
+}

@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -2696,8 +2697,9 @@ TEST_CASE("the record of a new entity carries the fields of its class in their s
     CHECK(turned->bytes[static_cast<size_t>(record->list.find(41)->offset())] == 200);
     CHECK(turned->fields.size() == 11);
 
-    // a structure piece: the cell and the quarter turns from the request, a
-    // rotation put in where the family stores it, no seed anywhere
+    // a structure piece: the cell and the quarter turns from the request; a
+    // rotation is its quarter turns alone and goes into no field 21, and no
+    // seed anywhere
     lab::NewEntity piece;
     piece.id = 18;
     piece.templateId = 0x00400001u;
@@ -2717,11 +2719,15 @@ TEST_CASE("the record of a new entity carries the fields of its class in their s
     piece.rotation = lab::rotationFromAngles(90.0f, 0.0f, 0.0f);
     Result<lab::NewEntityRecord> turnedPiece = lab::entityRecordBytes(piece);
     REQUIRE(turnedPiece);
-    CHECK(fieldIds(turnedPiece->bytes, Span{0, turnedPiece->bytes.size()}) ==
-          std::vector<u32>{10, 11, 20, 21, 60, 61, 62});
+    CHECK(fieldIds(turnedPiece->bytes, Span{0, turnedPiece->bytes.size()}) == std::vector<u32>{10, 11, 20, 60, 61, 62});
     record = container::parseRecord(turnedPiece->bytes, Span{0, turnedPiece->bytes.size()});
     REQUIRE(record);
     CHECK(container::readU32(turnedPiece->bytes, *record->list.find(61)) == 1);
+    piece.rotation = lab::rotationFromAngles(45.0f, 0.0f, 0.0f);
+    CHECK_FALSE(lab::entityRecordBytes(piece)); // no quarter turn
+    piece.rotation = lab::rotationFromAngles(90.0f, 30.0f, 0.0f);
+    CHECK_FALSE(lab::entityRecordBytes(piece)); // not about y alone
+    piece.rotation = lab::rotationFromAngles(-90.0f, 0.0f, 0.0f);
     piece.seed = 3;
     CHECK_FALSE(lab::entityRecordBytes(piece));
 
@@ -2757,6 +2763,17 @@ TEST_CASE("the record of a new entity carries the fields of its class in their s
     CHECK(lab::quarterTurns(lab::rotationFromAngles(-90.0f, 0.0f, 0.0f)) == 3);
     CHECK(lab::quarterTurns(lab::rotationFromAngles(-40.0f, 0.0f, 0.0f)) == 0);
     CHECK(lab::quarterTurns(Quat{0.0f, 0.0f, 0.0f, 0.0f}) == 0);
+    // the turns a structure piece takes, and the rotation 61 stands for
+    for (const i32 turns : {0, 1, 2, 3, 5, -1}) {
+        const Quat stood = map::quarterTurnRotation(turns);
+        CHECK(lab::quarterTurns(stood) == static_cast<u32>(((turns % 4) + 4) % 4));
+        CHECK(lab::isQuarterTurn(stood));
+    }
+    CHECK(lab::isQuarterTurn(quarter));
+    CHECK(lab::isQuarterTurn(Quat{0.0f, -1.0f, 0.0f, 0.0f}));
+    CHECK_FALSE(lab::isQuarterTurn(lab::rotationFromAngles(-40.0f, 0.0f, 0.0f)));
+    CHECK_FALSE(lab::isQuarterTurn(lab::rotationFromAngles(90.0f, 0.0f, 90.0f)));
+    CHECK_FALSE(lab::isQuarterTurn(Quat{0.0f, 0.0f, 0.0f, 0.0f}));
     Result<Quat> back = lab::parseRotation(lab::rotationText(quarter));
     REQUIRE(back);
     CHECK(back->y == quarter.y);
@@ -2907,31 +2924,50 @@ TEST_CASE("a field a record lacks is put in at the place the stored order gives"
     REQUIRE_FALSE(piece.rotationPresent);
     CHECK(fieldIds(map, piece.span) == std::vector<u32>{10, 11, 20, 60, 61, 62});
 
-    // the rotation of the structure piece goes in behind the position, and
-    // the quarter turns follow it
+    // a structure piece turns by its quarter turns about y, field 61: the
+    // rotation asked of a piece without field 21 is written there, and field
+    // 21 is not put in
+    CHECK(piece.quarterTurns == 0);
+    CHECK(piece.rotationFromTurns);
     const lab::SessionEdit turned =
         applied(session, request(lab::EditLocator::ofEntity(16), "21", "0,0.707106781,0,0.707106781"));
     CHECK(turned.label() == "rotation of entity 16");
-    CHECK(turned.result.inserted);
-    CHECK(turned.result.insertIndex == 3);
-    CHECK(turned.result.insertAfter == 20);
-    CHECK(turned.result.oldValue == "none");
+    CHECK_FALSE(turned.result.inserted);
+    CHECK(turned.result.writtenAs == 61);
+    CHECK(turned.result.oldValue == "0,0,0,1");
     CHECK(turned.result.newValue == "0,0.707106769,0,0.707106769");
     CHECK(turned.result.recomputed == std::vector<std::string>{"61 0 -> 1"});
+    CHECK(turned.result.newSize == turned.result.oldSize);
     Result<map::Map> after = map::parseMap(session.bytes());
     REQUIRE(after);
     const map::Entity& turnedPiece = after->groups[0].entities[3];
-    CHECK(turnedPiece.rotationPresent);
+    CHECK_FALSE(turnedPiece.rotationPresent);
+    CHECK(turnedPiece.rotationFromTurns);
+    CHECK(turnedPiece.quarterTurns == 1);
     CHECK(std::abs(turnedPiece.rotation.y - 0.707106781f) < 1e-6f);
-    CHECK(fieldIds(session.bytes(), turnedPiece.span) == std::vector<u32>{10, 11, 20, 21, 60, 61, 62});
+    CHECK(fieldIds(session.bytes(), turnedPiece.span) == std::vector<u32>{10, 11, 20, 60, 61, 62});
     for (size_t e = 0; e < 3; ++e) {
         CHECK(sameBytes(bytesOf(map, container::Entry{0, before->groups[0].entities[e].span}),
                         bytesOf(session.bytes(), container::Entry{0, after->groups[0].entities[e].span})));
     }
-    // set again, the field is there now and the turns follow; moved, the cell follows
+    // a piece turns by quarter turns about y alone, and 61 holds 0 to 3
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "21", "0,0.382683426,0,0.923879533")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "21", "0.707106781,0,0,0.707106781")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "61", "4")));
+    CHECK_FALSE(session.apply(request(lab::EditLocator::ofEntity(16), "quarterTurns", "-1")));
+    // set again, the turns follow; set by name, field 61 itself; moved, the cell follows
     const lab::SessionEdit turnedAgain = applied(session, request(lab::EditLocator::ofEntity(16), "21", "0,1,0,0"));
     CHECK_FALSE(turnedAgain.result.inserted);
     CHECK(turnedAgain.result.recomputed == std::vector<std::string>{"61 1 -> 2"});
+    const lab::SessionEdit byTurns = applied(session, request(lab::EditLocator::ofEntity(16), "quarterTurns", "3"));
+    CHECK(byTurns.label() == "quarterTurns of entity 16");
+    CHECK(byTurns.result.oldValue == "2");
+    CHECK(byTurns.result.recomputed.empty()); // no field 21 to follow
+    CHECK(byTurns.result.writtenAs == 0);
+    after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    CHECK(after->groups[0].entities[3].quarterTurns == 3);
+    CHECK(std::abs(after->groups[0].entities[3].rotation.w + 0.707106781f) < 1e-6f);
     const lab::SessionEdit moved = applied(session, request(lab::EditLocator::ofEntity(16), "20", "100,30,7"));
     CHECK(moved.result.recomputed == std::vector<std::string>{"60 63,59,56 -> 25,1,10"});
     // a seed on a structure piece: no structure of the game carries one
@@ -2945,7 +2981,8 @@ TEST_CASE("a field a record lacks is put in at the place the stored order gives"
     REQUIRE(after);
     CHECK(after->groups[0].entities[2].scriptName == "NEW_NAME");
     CHECK(fieldIds(session.bytes(), after->groups[0].entities[2].span) == std::vector<u32>{10, 11, 12, 20, 22, 23, 24});
-    // undo takes every put-in field out again
+    // undo takes every edit back
+    REQUIRE(session.undo());
     REQUIRE(session.undo());
     REQUIRE(session.undo());
     REQUIRE(session.undo());
@@ -3073,7 +3110,8 @@ TEST_CASE("the two files of the third gate: a torch of the tower placed from its
     CHECK(bytesOf(session) == *tower);
 
     // the throne, a structure piece without a rotation, turned 90 degrees
-    // about y: field 21 put in behind 20, field 61 set to one quarter
+    // about y: field 61 set to one quarter, which the game turns it by (row
+    // 13-29), and no field 21 put in
     const map::Entity* throne = entityOf(*before, 33554446);
     REQUIRE(throne != nullptr);
     REQUIRE_FALSE(throne->rotationPresent);
@@ -3083,18 +3121,25 @@ TEST_CASE("the two files of the third gate: a torch of the tower placed from its
     const lab::SessionEdit turned =
         applied(turnSession, request(lab::EditLocator::ofEntity(33554446), "21",
                                      lab::rotationText(lab::rotationFromAngles(90.0f, 0.0f, 0.0f))));
-    CHECK(turned.result.inserted);
-    CHECK(turned.result.insertAfter == 20);
+    CHECK_FALSE(turned.result.inserted);
     CHECK(turned.result.recomputed == std::vector<std::string>{"61 0 -> 1"});
-    CHECK(turned.result.newSize == 2165296);
+    CHECK(turned.result.newSize == 2165278);
     after = map::parseMap(turnSession.bytes());
     REQUIRE(after);
     const map::Entity* turnedThrone = entityOf(*after, 33554446);
     REQUIRE(turnedThrone != nullptr);
-    CHECK(turnedThrone->rotationPresent);
+    CHECK_FALSE(turnedThrone->rotationPresent);
+    CHECK(turnedThrone->rotationFromTurns);
+    CHECK(turnedThrone->quarterTurns == 1);
     CHECK(lab::quarterTurns(turnedThrone->rotation) == 1);
     CHECK(fieldIds(turnSession.bytes(), turnedThrone->span) ==
-          std::vector<u32>{10, 11, 12, 20, 21, 60, 61, 62, 110, 111, 112, 113, 114, 115, 116, 117});
+          std::vector<u32>{10, 11, 12, 20, 60, 61, 62, 110, 111, 112, 113, 114, 115, 116, 117});
+    // one byte of the file changed: the low byte of field 61
+    size_t changed = 0;
+    for (size_t i = 0; i < tower->size(); ++i) {
+        changed += (*tower)[i] != turnSession.bytes()[i] ? 1 : 0;
+    }
+    CHECK(changed == 1);
     kept = 0;
     for (size_t g = 0; g < before->groups.size(); ++g) {
         for (size_t e = 0; e < before->groups[g].entities.size(); ++e) {
@@ -3115,6 +3160,311 @@ TEST_CASE("the two files of the third gate: a torch of the tower placed from its
     CHECK(bytesOf(*throneAgain) == bytesOf(turnSession));
     REQUIRE(turnSession.undo());
     CHECK(bytesOf(turnSession) == *tower);
+
+    // a piece that carries field 21: a turn sets both, and so does its quarter
+    // turns set alone
+    const map::Entity* carrier = nullptr;
+    for (const map::Entity& entity : before->groups[0].entities) {
+        if (entity.family() == map::EntityFamily::Structure && entity.rotationPresent && entity.quarterTurns == 1) {
+            carrier = &entity;
+            break;
+        }
+    }
+    REQUIRE(carrier != nullptr);
+    const lab::SessionEdit both =
+        applied(turnSession, request(lab::EditLocator::ofEntity(carrier->id), "quarterTurns", "3"));
+    REQUIRE(both.result.recomputed.size() == 1);
+    CHECK(both.result.recomputed[0].starts_with("21 "));
+    CHECK(both.result.recomputed[0].ends_with(" -> 0,0.707106769,0,-0.707106769"));
+    after = map::parseMap(turnSession.bytes());
+    REQUIRE(after);
+    const map::Entity* bothTurned = entityOf(*after, carrier->id);
+    REQUIRE(bothTurned != nullptr);
+    CHECK(bothTurned->rotationPresent);
+    CHECK(bothTurned->quarterTurns == 3);
+    CHECK(lab::quarterTurns(bothTurned->rotation) == 3);
+    const lab::SessionEdit again =
+        applied(turnSession, request(lab::EditLocator::ofEntity(carrier->id), "21", "0,1,0,0"));
+    CHECK(again.result.recomputed == std::vector<std::string>{"61 3 -> 2"});
+    CHECK(again.result.writtenAs == 0);
+    REQUIRE(turnSession.undo());
+    REQUIRE(turnSession.undo());
+    CHECK(bytesOf(turnSession) == *tower);
     WARN("gate files: " << file::toUtf8(savedTorch->file) << " (" << bytesOf(*torchAgain).size() << " bytes), "
                         << file::toUtf8(savedThrone->file) << " (" << bytesOf(*throneAgain).size() << " bytes)");
+}
+
+TEST_CASE("an edit session applies a batch of requests as one edit, undone and redone as one",
+          "[lab][edit][session][batch]")
+{
+    const Bytes map = templateMap();
+    lab::EditSession session = sessionOf(map, "Maps/Test/Batch.omp");
+    applied(session, request(lab::EditLocator::ofEntity(11), "20", "10,1,21"));
+    const Bytes afterFirst = bytesOf(session);
+
+    // three moves, the last by the name of its field, as one edit
+    const std::vector<lab::EditRequest> moves{request(lab::EditLocator::ofEntity(11), "20", "12,1,21"),
+                                              request(lab::EditLocator::ofEntity(12), "20", "32,2,40"),
+                                              request(lab::EditLocator::ofEntity(14), "position", "52.5,3,60.25")};
+    Result<lab::SessionEdit> batch = session.applyBatch("move of 3 entities", moves);
+    INFO((batch ? std::string() : batch.error().message));
+    REQUIRE(batch);
+    CHECK(batch->isBatch());
+    CHECK(batch->label() == "move of 3 entities");
+    REQUIRE(batch->parts.size() == 3);
+    CHECK(batch->parts[0].label() == "position of entity 11");
+    CHECK(batch->parts[1].label() == "position of PQ_BLOCKER_01");
+    CHECK(batch->parts[2].request.field == "20"); // logged as the schema path it resolved to
+    CHECK(batch->result.oldSize == afterFirst.size());
+    CHECK(batch->result.newSize == afterFirst.size());
+    // the fields the parts recomputed, gathered in their order
+    std::vector<std::string> recomputed;
+    for (const lab::SessionEdit& part : batch->parts) {
+        recomputed.insert(recomputed.end(), part.result.recomputed.begin(), part.result.recomputed.end());
+    }
+    CHECK(batch->result.recomputed == recomputed);
+    REQUIRE(session.edits().size() == 2);
+    CHECK(session.edits().back().parts.size() == 3);
+    const Bytes afterBatch = bytesOf(session);
+    Result<map::Map> moved = map::parseMap(afterBatch);
+    REQUIRE(moved);
+    CHECK(entityOf(*moved, 11)->position.x == 12.0f);
+    CHECK(entityOf(*moved, 12)->position.x == 32.0f);
+    CHECK(entityOf(*moved, 14)->position.x == 52.5f);
+    // the same requests one by one give the same bytes
+    lab::EditSession single = sessionOf(afterFirst, "Maps/Test/Batch.omp");
+    for (const lab::EditRequest& one : moves) {
+        applied(single, one);
+    }
+    CHECK(bytesOf(single) == afterBatch);
+
+    // a part that is refused refuses the batch and leaves the session as it
+    // was, the parts in front of it with it
+    const std::vector<lab::EditRequest> failing{request(lab::EditLocator::ofEntity(11), "20", "99,1,99"),
+                                                request(lab::EditLocator::ofEntity(999), "20", "1,1,1")};
+    Result<lab::SessionEdit> refused = session.applyBatch("move of 2 entities", failing);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message.find("part 2 of move of 2 entities (entity=999 20)") != std::string::npos);
+    CHECK(bytesOf(session) == afterBatch);
+    CHECK(session.edits().size() == 2);
+    CHECK_FALSE(session.canRedo());
+    CHECK_FALSE(session.applyBatch("nothing", {}));
+
+    // undo takes the batch back as one, redo applies it again as one
+    Result<lab::SessionEdit> undone = session.undo();
+    REQUIRE(undone);
+    CHECK(undone->isBatch());
+    CHECK(undone->label() == "move of 3 entities");
+    CHECK(bytesOf(session) == afterFirst);
+    REQUIRE(session.undone().size() == 1);
+    CHECK(session.undone().back().parts.size() == 3);
+    Result<lab::SessionEdit> redone = session.redo();
+    REQUIRE(redone);
+    CHECK(redone->parts.size() == 3);
+    CHECK(bytesOf(session) == afterBatch);
+
+    // a copy, a removal and a move as one batch: the copy logs the id it gave
+    lab::EditRequest copy;
+    copy.kind = lab::EditRequest::Kind::Copy;
+    copy.locator = lab::EditLocator::ofEntity(11);
+    copy.position = "13,1,22";
+    lab::EditRequest removal;
+    removal.kind = lab::EditRequest::Kind::Remove;
+    removal.locator = lab::EditLocator::ofEntity(13);
+    Result<lab::SessionEdit> mixed = session.applyBatch(
+        "edit of 3 entities", {copy, removal, request(lab::EditLocator::ofEntity(14), "20", "53,3,60")});
+    INFO((mixed ? std::string() : mixed.error().message));
+    REQUIRE(mixed);
+    const u32 copyId = mixed->parts[0].request.newId;
+    CHECK(copyId == 17);
+    CHECK(entityIds(bytesOf(session)) == std::vector<std::vector<u32>>{{11, 12, 14, 16, 17}, {}, {}});
+    const Bytes afterMixed = bytesOf(session);
+    // undo replays the first edit and the move batch on the original
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == afterBatch);
+    REQUIRE(session.redo());
+    CHECK(bytesOf(session) == afterMixed);
+
+    // the recipe: one object per edit, a batch with its parts inside
+    Result<json::Value> recipe = lab::recipeOf(session);
+    REQUIRE(recipe);
+    const json::Value::Array& edits = recipe->get("edits").asArray();
+    REQUIRE(edits.size() == 3);
+    CHECK_FALSE(edits[0].has("batch"));
+    CHECK(edits[1].get("batch").asString() == "move of 3 entities");
+    REQUIRE(edits[1].get("edits").asArray().size() == 3);
+    CHECK(edits[1].get("edits").asArray()[2].get("field").asString() == "20");
+    CHECK(edits[2].get("batch").asString() == "edit of 3 entities");
+    const json::Value::Array& mixedParts = edits[2].get("edits").asArray();
+    REQUIRE(mixedParts.size() == 3);
+    CHECK(mixedParts[0].get("to").get("id").asInt() == 17);
+    CHECK(mixedParts[1].get("remove").get("entity").asInt() == 13);
+
+    // the round trip: saved, replayed on an installation that holds the
+    // original, the same bytes and the same three edits
+    const std::filesystem::path scratch = scratchFolder("th_edit_batch");
+    const std::filesystem::path game = gameWith(scratch / "game", "Maps/Test/Batch.omp", map);
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", game);
+    REQUIRE(saved);
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, game);
+    INFO((replayed ? std::string() : replayed.error().message));
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == afterMixed);
+    REQUIRE(replayed->edits().size() == 3);
+    CHECK(replayed->edits()[1].isBatch());
+    CHECK(replayed->edits()[2].parts[0].request.newId == 17);
+    // undone as one there too
+    REQUIRE(replayed->undo());
+    CHECK(bytesOf(*replayed) == afterBatch);
+
+    // a recipe of single edits alone, as 13.3 to 13.6 wrote them, reads as before
+    lab::EditSession plain = sessionOf(map, "Maps/Test/Batch.omp");
+    applied(plain, request(lab::EditLocator::ofEntity(11), "20", "10,1,21"));
+    applied(plain, copy);
+    Result<json::Value> plainRecipe = lab::recipeOf(plain);
+    REQUIRE(plainRecipe);
+    for (const json::Value& edit : plainRecipe->get("edits").asArray()) {
+        CHECK_FALSE(edit.has("batch"));
+    }
+    Result<lab::EditSession> plainAgain = lab::applyRecipe(*plainRecipe, game);
+    REQUIRE(plainAgain);
+    CHECK(bytesOf(*plainAgain) == bytesOf(plain));
+    CHECK(plainAgain->edits().size() == 2);
+    CHECK_FALSE(plainAgain->edits()[0].isBatch());
+
+    // a batch within a batch, and a batch with no edits, are refused
+    const auto recipeWith = [&](json::Value edit) {
+        json::Value out = json::Value::object();
+        for (const char* key : {"version", "file", "size", "head", "tail"}) {
+            out.set(key, recipe->get(key));
+        }
+        json::Value list = json::Value::array();
+        list.push(std::move(edit));
+        out.set("edits", std::move(list));
+        return out;
+    };
+    json::Value inner = json::Value::object();
+    inner.set("batch", "inner");
+    json::Value innerEdits = json::Value::array();
+    innerEdits.push(edits[0]);
+    inner.set("edits", std::move(innerEdits));
+    json::Value outer = json::Value::object();
+    outer.set("batch", "outer");
+    json::Value outerEdits = json::Value::array();
+    outerEdits.push(std::move(inner));
+    outer.set("edits", std::move(outerEdits));
+    Result<lab::EditSession> nested = lab::applyRecipe(recipeWith(std::move(outer)), game);
+    REQUIRE_FALSE(nested);
+    CHECK(nested.error().message.find("a batch within a batch") != std::string::npos);
+    json::Value empty = json::Value::object();
+    empty.set("batch", "nothing");
+    empty.set("edits", json::Value::array());
+    CHECK_FALSE(lab::applyRecipe(recipeWith(std::move(empty)), game));
+}
+
+TEST_CASE("the --set lines of thcli mod recipe --batch are one batch of the session and of the recipe",
+          "[lab][edit][session][batch][cli]")
+{
+    // what modRecipe does with --batch: every line parsed, then one batch
+    const Bytes map = templateMap();
+    lab::EditSession session = sessionOf(map, "Maps/Test/Batch.omp");
+    std::vector<lab::EditRequest> requests;
+    for (const char* line :
+         {"entity=11 position 11,1,20", "copy entity=14 position=51.5,3,60.25", "remove entity=13"}) {
+        Result<lab::EditRequest> parsed = lab::parseEditRequest(line);
+        REQUIRE(parsed);
+        requests.push_back(std::move(*parsed));
+    }
+    Result<lab::SessionEdit> batch = session.applyBatch("lines of the tool", requests);
+    REQUIRE(batch);
+    CHECK(session.edits().size() == 1);
+    CHECK(batch->parts.size() == 3);
+    const std::filesystem::path scratch = scratchFolder("th_edit_batch_cli");
+    const std::filesystem::path game = gameWith(scratch / "game", "Maps/Test/Batch.omp", map);
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", game);
+    REQUIRE(saved);
+    Result<Bytes> text = file::readAll(saved->recipe);
+    REQUIRE(text);
+    Result<json::Value> recipe =
+        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    REQUIRE(recipe);
+    REQUIRE(recipe->get("edits").asArray().size() == 1);
+    CHECK(recipe->get("edits").asArray()[0].get("batch").asString() == "lines of the tool");
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, game);
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == bytesOf(session));
+    // a refused line refuses them all: nothing written to the log
+    lab::EditSession other = sessionOf(map, "Maps/Test/Batch.omp");
+    Result<lab::EditRequest> bad = lab::parseEditRequest("remove entity=4242");
+    REQUIRE(bad);
+    CHECK_FALSE(other.applyBatch("lines of the tool", {requests[0], *bad}));
+    CHECK(other.edits().empty());
+    CHECK(bytesOf(other) == map);
+}
+
+TEST_CASE("three props of the tower moved as one batch, replayed from the recipe", "[lab][edit][batch][game]")
+{
+    const std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    const Bytes tower = readGame(root, kTower);
+    Result<map::Map> before = map::parseMap(tower);
+    REQUIRE(before);
+    // the stair rubble and the next two destructible props of BASE
+    std::vector<const map::Entity*> props{entityOf(*before, kRubbleId)};
+    REQUIRE(props.front() != nullptr);
+    for (const map::Entity& entity : before->groups[0].entities) {
+        if (props.size() < 3 && entity.id != kRubbleId && entity.hasTransform &&
+            entity.family() == map::EntityFamily::DestructibleProp) {
+            props.push_back(&entity);
+        }
+    }
+    REQUIRE(props.size() == 3);
+    std::vector<lab::EditRequest> moves;
+    for (const map::Entity* prop : props) {
+        char text[96];
+        std::snprintf(text, sizeof text, "%.9g,%.9g,%.9g", static_cast<double>(prop->position.x) + 2.0,
+                      static_cast<double>(prop->position.y), static_cast<double>(prop->position.z));
+        moves.push_back(request(lab::EditLocator::ofEntity(prop->id), "20", text));
+    }
+    lab::EditSession session = sessionOf(tower, kTower);
+    Result<lab::SessionEdit> batch = session.applyBatch("move of 3 entities", moves);
+    INFO((batch ? std::string() : batch.error().message));
+    REQUIRE(batch);
+    CHECK(batch->result.newSize == tower.size());
+    Result<map::Map> after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    size_t kept = 0;
+    size_t movedCount = 0;
+    for (size_t g = 0; g < before->groups.size(); ++g) {
+        REQUIRE(after->groups[g].entities.size() == before->groups[g].entities.size());
+        for (size_t e = 0; e < before->groups[g].entities.size(); ++e) {
+            const map::Entity& was = before->groups[g].entities[e];
+            const map::Entity& now = after->groups[g].entities[e];
+            if (std::find(props.begin(), props.end(), &was) != props.end()) {
+                CHECK(now.position.x == static_cast<f32>(static_cast<double>(was.position.x) + 2.0));
+                CHECK(now.position.y == was.position.y);
+                CHECK(now.position.z == was.position.z);
+                ++movedCount;
+                continue;
+            }
+            kept += sameBytes(bytesOf(tower, container::Entry{0, was.span}),
+                              bytesOf(session.bytes(), container::Entry{0, now.span}))
+                        ? 1
+                        : 0;
+        }
+    }
+    CHECK(movedCount == 3);
+    CHECK(kept == 1039);
+    const std::filesystem::path scratch = scratchFolder("th_edit_batch_tower");
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch, root);
+    REQUIRE(saved);
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, root);
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == bytesOf(session));
+    REQUIRE(replayed->edits().size() == 1);
+    CHECK(replayed->edits()[0].parts.size() == 3);
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == tower);
 }

@@ -1,6 +1,7 @@
 #include <th/container/writer.hpp>
 #include <th/core/strings.hpp>
 #include <th/lab/entity_record.hpp>
+#include <th/map/map.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -511,6 +512,24 @@ u32 quarterTurns(const Quat& rotation)
     return static_cast<u32>(((steps % 4) + 4) % 4);
 }
 
+bool isQuarterTurn(const Quat& rotation)
+{
+    const double length =
+        std::sqrt(static_cast<double>(rotation.x) * rotation.x + static_cast<double>(rotation.y) * rotation.y +
+                  static_cast<double>(rotation.z) * rotation.z + static_cast<double>(rotation.w) * rotation.w);
+    if (!(length > 1e-6)) {
+        return false;
+    }
+    const Quat turn = map::quarterTurnRotation(static_cast<i32>(quarterTurns(rotation)));
+    const double dot = (rotation.x * turn.x + rotation.y * turn.y + rotation.z * turn.z + rotation.w * turn.w) / length;
+    const double sign = dot < 0.0 ? -1.0 : 1.0;
+    constexpr double kTolerance = 1e-4;
+    return std::abs(rotation.x / length - sign * turn.x) < kTolerance &&
+           std::abs(rotation.y / length - sign * turn.y) < kTolerance &&
+           std::abs(rotation.z / length - sign * turn.z) < kTolerance &&
+           std::abs(rotation.w / length - sign * turn.w) < kTolerance;
+}
+
 Quat rotationFromAngles(f32 yaw, f32 pitch, f32 roll)
 {
     const auto half = [](f32 degrees) { return static_cast<double>(degrees) * kPi / 360.0; };
@@ -679,7 +698,15 @@ Result<NewEntityRecord> entityRecordBytes(const NewEntity& entity)
                       Field{id, std::move(bytes), std::move(line)});
         return Status::success();
     };
-    if (entity.rotation && !hasRotation) {
+    // a structure piece turns by its quarter turns (field 61) alone, so its
+    // rotation is one of them and goes into no field 21 the rule leaves out
+    const bool structure = entity.flag[1] == 80;
+    if (structure && entity.rotation && !isQuarterTurn(rotation)) {
+        return Error(str::format("a structure piece turns by whole quarter turns about y alone (field 61); {} is no "
+                                 "such turn",
+                                 rotationText(rotation)));
+    }
+    if (entity.rotation && !hasRotation && !structure) {
         Bytes bytes = bytesOf<f32>(rotation.x);
         for (const f32 part : {rotation.y, rotation.z, rotation.w}) {
             const Bytes more = bytesOf<f32>(part);

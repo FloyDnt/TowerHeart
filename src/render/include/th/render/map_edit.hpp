@@ -4,6 +4,7 @@
 #include <th/map/map.hpp>
 #include <th/render/map_scene.hpp>
 
+#include <span>
 #include <vector>
 
 // The scene of an open map following an edit of its file without being built
@@ -63,5 +64,21 @@ enum class MapEntityChange : u8
 /// of the map again.
 [[nodiscard]] bool updateMapScene(MapScene& built, const map::Map& map, MapEntityChange change, u32 entityId,
                                   u32 sourceId = 0);
+
+/// One change of one entity among several.
+struct MapEntityUpdate
+{
+    MapEntityChange change = MapEntityChange::Moved;
+    u32 entityId = 0;
+    u32 sourceId = 0; // Added: the entity the new one is a copy of
+};
+
+/// The same for several changes at once, the parts of a batch of the session
+/// in the order they were applied (or taken back): each copy, removal and
+/// move made on the scene in turn, and `map`, the file after all of them, read
+/// once at the end. The checks are those of one change, against the file
+/// after the last one: a moved or added entity is in it, a removed one is not.
+/// False, with `built` left as it was, on any refusal.
+[[nodiscard]] bool updateMapScene(MapScene& built, const map::Map& map, std::span<const MapEntityUpdate> updates);
 
 } // namespace th::render

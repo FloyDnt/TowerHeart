@@ -194,6 +194,11 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     m_counts->setObjectName(QStringLiteral("hint"));
     m_counts->setWordWrap(true);
 
+    m_selection = new QLabel;
+    m_selection->setToolTip(QStringLiteral("The entities selected on the map: Ctrl+click adds or takes one out, "
+                                           "Shift+click adds, a box over empty ground selects, Esc clears"));
+    m_selection->setVisible(false);
+
     auto* bodyLayout = new QVBoxLayout;
     bodyLayout->setContentsMargins(0, 0, 0, 0);
     bodyLayout->setSpacing(4);
@@ -201,6 +206,7 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     bodyLayout->addLayout(groupHeader);
     bodyLayout->addWidget(m_groups, 1);
     bodyLayout->addWidget(m_counts);
+    bodyLayout->addWidget(m_selection);
     m_body = new QWidget;
     m_body->setLayout(bodyLayout);
 
@@ -236,6 +242,12 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
 
     connect(&m_context, &AppContext::mapClosed, this, &MapPanel::refresh);
     connect(&m_context, &AppContext::projectClosed, this, &MapPanel::refresh);
+    connect(&m_context, &AppContext::mapEntitySelected, this, [this](unsigned) {
+        const size_t count = m_context.mapSelection().size();
+        m_selection->setText(count == 1 ? QStringLiteral("1 entity selected")
+                                        : QStringLiteral("%1 entities selected").arg(count));
+        m_selection->setVisible(count > 0);
+    });
 
     refresh();
 }

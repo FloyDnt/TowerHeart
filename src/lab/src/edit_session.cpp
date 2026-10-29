@@ -13,6 +13,7 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <span>
 
 namespace th::lab {
 
@@ -533,6 +534,78 @@ Result<EditableFile> reopened(SessionEdit& edit, std::string_view extension)
     return file;
 }
 
+/// An edit and the file it left.
+struct Applied
+{
+    SessionEdit edit;
+    EditableFile file;
+};
+
+/// One request applied to `file`.
+Result<Applied> applyOne(const EditableFile& file, const std::filesystem::path& relative, const EditRequest& request,
+                         const TemplateLookup& templates)
+{
+    Result<SessionEdit> edit = applyRequest(file, relative, request, templates);
+    if (!edit) {
+        return edit.error();
+    }
+    Result<EditableFile> next = reopened(*edit, file.extension);
+    if (!next) {
+        return next.error();
+    }
+    return Applied{std::move(*edit), std::move(*next)};
+}
+
+/// The requests of a batch applied to `file` one after another, each on the
+/// bytes the one before it left; the first that is refused refuses the batch.
+Result<Applied> applyParts(const EditableFile& file, const std::filesystem::path& relative, const std::string& label,
+                           std::span<const EditRequest> requests, const TemplateLookup& templates)
+{
+    if (requests.empty()) {
+        return Error("a batch holds at least one request");
+    }
+    Applied out;
+    out.edit.batch = label.empty() ? str::format("{} edits", requests.size()) : label;
+    out.edit.fieldName = "batch";
+    out.edit.subject = out.edit.batch;
+    out.edit.result.oldSize = file.size();
+    for (size_t i = 0; i < requests.size(); ++i) {
+        Result<Applied> part = applyOne(i == 0 ? file : out.file, relative, requests[i], templates);
+        if (!part) {
+            return Error(str::format("part {} of {} ({} {}) is refused: {}", i + 1, out.edit.batch,
+                                     requests[i].locator.text(), requests[i].field, part.error().message));
+        }
+        out.file = std::move(part->file);
+        FieldEdit& result = out.edit.result;
+        const FieldEdit& one = part->edit.result;
+        result.lists.insert(result.lists.end(), one.lists.begin(), one.lists.end());
+        result.recomputed.insert(result.recomputed.end(), one.recomputed.begin(), one.recomputed.end());
+        result.warnings.insert(result.warnings.end(), one.warnings.begin(), one.warnings.end());
+        out.edit.references.insert(out.edit.references.end(), part->edit.references.begin(),
+                                   part->edit.references.end());
+        out.edit.parts.push_back(std::move(part->edit));
+    }
+    out.edit.result.newSize = out.file.size();
+    out.edit.result.oldValue = out.edit.parts.front().result.oldValue;
+    out.edit.result.newValue = out.edit.parts.back().result.newValue;
+    return out;
+}
+
+/// A logged edit applied again: its request, or the requests of its parts.
+Result<Applied> applyAgain(const EditableFile& file, const std::filesystem::path& relative, const SessionEdit& edit,
+                           const TemplateLookup& templates)
+{
+    if (!edit.isBatch()) {
+        return applyOne(file, relative, edit.request, templates);
+    }
+    std::vector<EditRequest> requests;
+    requests.reserve(edit.parts.size());
+    for (const SessionEdit& part : edit.parts) {
+        requests.push_back(part.request);
+    }
+    return applyParts(file, relative, edit.batch, requests, templates);
+}
+
 Result<std::string> stringMember(const json::Value& object, std::string_view key, std::string_view what)
 {
     const json::Value& value = object.get(key);
@@ -568,6 +641,15 @@ json::Value editJson(const SessionEdit& edit)
 {
     const EditRequest& request = edit.request;
     json::Value out = json::Value::object();
+    if (edit.isBatch()) {
+        out.set("batch", edit.batch);
+        json::Value parts = json::Value::array();
+        for (const SessionEdit& part : edit.parts) {
+            parts.push(editJson(part));
+        }
+        out.set("edits", std::move(parts));
+        return out;
+    }
     if (request.kind == EditRequest::Kind::Add) {
         json::Value from = json::Value::object();
         from.set("template", static_cast<unsigned>(request.templateId));
@@ -657,9 +739,8 @@ Result<EditLocator> locatorOf(const json::Value& object, const std::string& what
     return EditLocator::walk(std::move(*path));
 }
 
-Result<EditRequest> requestOf(const json::Value& object, size_t number)
+Result<EditRequest> requestOf(const json::Value& object, const std::string& what)
 {
-    const std::string what = str::format("edit {} of the recipe", number);
     if (!object.isObject()) {
         return Error(what + " is not an object");
     }
@@ -1000,6 +1081,9 @@ Result<EditRequest> parseEditRequest(std::string_view text)
 
 std::string SessionEdit::label() const
 {
+    if (isBatch()) {
+        return batch;
+    }
     if (request.kind == EditRequest::Kind::Add) {
         return str::format("{} added", subject);
     }
@@ -1030,23 +1114,36 @@ Result<EditSession> EditSession::open(std::shared_ptr<const Bytes> original, std
     return session;
 }
 
-Result<SessionEdit> EditSession::apply(const EditRequest& request)
+void EditSession::commit(SessionEdit edit, EditableFile file)
 {
-    Result<SessionEdit> edit = applyRequest(m_file, m_relative, request, m_templates);
-    if (!edit) {
-        return edit.error();
-    }
-    Result<EditableFile> next = reopened(*edit, m_file.extension);
-    if (!next) {
-        return next.error();
-    }
-    m_file = std::move(*next);
+    m_file = std::move(file);
     // the state last written out lay among the undone edits, which go now
     if (m_savedAt != kNeverSaved && m_savedAt > m_edits.size()) {
         m_savedAt = kNeverSaved;
     }
     m_undone.clear();
-    m_edits.push_back(*edit);
+    m_edits.push_back(std::move(edit));
+}
+
+Result<SessionEdit> EditSession::apply(const EditRequest& request)
+{
+    Result<Applied> applied = applyOne(m_file, m_relative, request, m_templates);
+    if (!applied) {
+        return applied.error();
+    }
+    SessionEdit edit = applied->edit;
+    commit(std::move(applied->edit), std::move(applied->file));
+    return edit;
+}
+
+Result<SessionEdit> EditSession::applyBatch(const std::string& label, const std::vector<EditRequest>& requests)
+{
+    Result<Applied> applied = applyParts(m_file, m_relative, label, requests, m_templates);
+    if (!applied) {
+        return applied.error();
+    }
+    SessionEdit edit = applied->edit;
+    commit(std::move(applied->edit), std::move(applied->file));
     return edit;
 }
 
@@ -1059,18 +1156,16 @@ Result<SessionEdit> EditSession::undo()
     if (!file) {
         return file.error();
     }
-    // the original, then every request but the last once more, each resolved
-    // on the bytes the one before it left, as it was the first time
+    // the original, then every edit but the last once more (a batch with all
+    // its parts), each resolved on the bytes the one before it left, as it
+    // was the first time
     for (size_t i = 0; i + 1 < m_edits.size(); ++i) {
-        Result<SessionEdit> again = applyRequest(*file, m_relative, m_edits[i].request, m_templates);
+        Result<Applied> again = applyAgain(*file, m_relative, m_edits[i], m_templates);
         if (!again) {
             return Error(
                 str::format("edit {} ({}) does not apply again: {}", i + 1, m_edits[i].label(), again.error().message));
         }
-        file = reopened(*again, m_file.extension);
-        if (!file) {
-            return file.error();
-        }
+        file = std::move(again->file);
     }
     m_file = std::move(*file);
     SessionEdit taken = std::move(m_edits.back());
@@ -1084,18 +1179,14 @@ Result<SessionEdit> EditSession::redo()
     if (m_undone.empty()) {
         return Error("the session holds no undone edit to redo");
     }
-    Result<SessionEdit> edit = applyRequest(m_file, m_relative, m_undone.back().request, m_templates);
-    if (!edit) {
-        return edit.error();
+    Result<Applied> again = applyAgain(m_file, m_relative, m_undone.back(), m_templates);
+    if (!again) {
+        return again.error();
     }
-    Result<EditableFile> next = reopened(*edit, m_file.extension);
-    if (!next) {
-        return next.error();
-    }
-    m_file = std::move(*next);
+    m_file = std::move(again->file);
     m_undone.pop_back();
-    m_edits.push_back(*edit);
-    return edit;
+    m_edits.push_back(again->edit);
+    return std::move(again->edit);
 }
 
 Result<container::AssetRecord> EditSession::record(std::string_view chunk) const
@@ -1117,14 +1208,22 @@ Result<json::Value> recipeOf(const EditSession& session)
     recipe.set("size", static_cast<unsigned long long>(original.size()));
     recipe.set("head", hexOf(headOf(original)));
     recipe.set("tail", hexOf(tailOf(original)));
+    // typed text comes from the command line or a field of the window, both
+    // UTF-8; anything else would not survive the JSON text
+    const auto utf8 = [](const SessionEdit& edit) {
+        const EditRequest& request = edit.request;
+        return (request.value.fromFile || str::isUtf8(request.value.text)) && str::isUtf8(request.position) &&
+               str::isUtf8(request.newChunk) && str::isUtf8(request.locator.group) && str::isUtf8(request.rotation);
+    };
     json::Value edits = json::Value::array();
     for (const SessionEdit& edit : session.edits()) {
-        // typed text comes from the command line or a field of the window,
-        // both UTF-8; anything else would not survive the JSON text
-        if ((!edit.request.value.fromFile && !str::isUtf8(edit.request.value.text)) ||
-            !str::isUtf8(edit.request.position) || !str::isUtf8(edit.request.newChunk) ||
-            !str::isUtf8(edit.request.locator.group) || !str::isUtf8(edit.request.rotation)) {
-            return Error(str::format("the value of {} is not UTF-8 text", edit.label()));
+        if (!str::isUtf8(edit.batch)) {
+            return Error("the name of a batch is not UTF-8 text");
+        }
+        for (const SessionEdit& part : edit.isBatch() ? edit.parts : std::vector<SessionEdit>{edit}) {
+            if (!utf8(part)) {
+                return Error(str::format("the value of {} is not UTF-8 text", part.label()));
+            }
         }
         edits.push(editJson(edit));
     }
@@ -1254,7 +1353,36 @@ Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem
     size_t number = 0;
     for (const json::Value& object : edits.asArray()) {
         ++number;
-        Result<EditRequest> request = requestOf(object, number);
+        const std::string what = str::format("edit {} of the recipe", number);
+        if (object.isObject() && object.has("batch")) {
+            // a batch: its edits replayed as one, as the session logged them
+            Result<std::string> label = stringMember(object, "batch", what);
+            if (!label) {
+                return label.error();
+            }
+            const json::Value& inner = object.get("edits");
+            if (!inner.isArray() || inner.asArray().empty()) {
+                return Error(what + " is a batch with no list of edits");
+            }
+            std::vector<EditRequest> requests;
+            for (const json::Value& part : inner.asArray()) {
+                const std::string partWhat = str::format("part {} of {}", requests.size() + 1, what);
+                if (part.isObject() && part.has("batch")) {
+                    return Error(partWhat + " is a batch within a batch");
+                }
+                Result<EditRequest> request = requestOf(part, partWhat);
+                if (!request) {
+                    return request.error();
+                }
+                requests.push_back(std::move(*request));
+            }
+            Result<SessionEdit> applied = session->applyBatch(*label, requests);
+            if (!applied) {
+                return Error(str::format("{} ({}) does not apply: {}", what, *label, applied.error().message));
+            }
+            continue;
+        }
+        Result<EditRequest> request = requestOf(object, what);
         if (!request) {
             return request.error();
         }

@@ -144,7 +144,7 @@ constexpr const char* kValueOptions[] = {
     "min-share",    "width",      "f32",          "i32",          "bytes",
     "limit",        "value",      "value-file",   "entity",       "game",
     "position",     "id",         "chunk",        "template",     "group",
-    "rotation",     "seed"};
+    "rotation",     "seed",       "batch"};
 
 /// An option that may be given more than once, each value whole: cxxopts would
 /// split the value of a vector option at its commas, and a vector value of a
@@ -351,6 +351,7 @@ Args parseArgs(int argc, char** argv)
         cxxopts::value<std::string>())("rotation", "lab add: yaw,pitch,roll in degrees", cxxopts::value<std::string>())(
         "seed", "lab add: the seed byte of field 41, 0 to 255", cxxopts::value<std::string>())(
         "game", "mod: the game root the edits are made to", cxxopts::value<std::string>())(
+        "batch", "mod recipe: every --set line as one batch of that name", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     if (isLabCommand(argc, argv)) {
@@ -572,7 +573,9 @@ int runHelp(const Args&)
     line("                                                its place; \"copy entity=<id> position=<x,y,z>\",");
     line("                                                \"remove entity=<id>\" and \"add template=<global id>");
     line("                                                position=<x,y,z> [group=<name>]\" are lines as well;");
-    line("                                                <folder> inside the game is refused");
+    line("            [--batch \"<label>\"]                  every --set line as one batch: one edit of the");
+    line("                                                session, written to the recipe as one; a refused line");
+    line("                                                refuses them all; <folder> inside the game is refused");
     line("  thcli mod apply <recipe.json> --game <root>  the edits of a recipe replayed on the file of this");
     line("            --out <folder>                       installation, refused when its size or first and last");
     line("                                                bytes are not the ones the recipe was made for");
@@ -4798,6 +4801,11 @@ void printFieldEdit(const lab::FieldEdit& edit)
         line("put in     : the record lacked the field; it went in at place {}{}", edit.insertIndex + 1,
              edit.insertAfter == 0 ? std::string(", first") : str::format(", behind field {}", edit.insertAfter));
     }
+    if (edit.writtenAs != 0) {
+        line("written as : field {}: a structure piece turns by its quarter turns about y, and this one carries no "
+             "field 21",
+             edit.writtenAs);
+    }
     line("old value  : {}", valueLine(edit.oldValue));
     line("new value  : {}", valueLine(edit.newValue));
     line("file size  : {} -> {} bytes", str::groupDigits(edit.oldSize), str::groupDigits(edit.newSize));
@@ -5057,6 +5065,28 @@ void printRecordEdit(const lab::SessionEdit& edit)
 /// An edit of a session the way lab set reports one.
 void printSessionEdit(size_t number, const lab::SessionEdit& edit)
 {
+    if (edit.isBatch()) {
+        // one edit of the session, undone as one, its parts as each was applied
+        line("{}: batch \"{}\" of {} requests, one edit", pad("edit " + std::to_string(number), 11), edit.batch,
+             edit.parts.size());
+        line("file size  : {} -> {} bytes", str::groupDigits(edit.result.oldSize),
+             str::groupDigits(edit.result.newSize));
+        for (size_t i = 0; i < edit.parts.size(); ++i) {
+            line("{}: {}  {}", pad(str::format("part {}.{}", number, i + 1), 11), edit.parts[i].request.locator.text(),
+                 edit.parts[i].label());
+            if (!edit.parts[i].result.oldValue.empty() || !edit.parts[i].result.newValue.empty()) {
+                line("value      : {} -> {}", valueLine(edit.parts[i].result.oldValue),
+                     valueLine(edit.parts[i].result.newValue));
+            }
+            for (const std::string& recomputed : edit.parts[i].result.recomputed) {
+                line("recomputed : {}", recomputed);
+            }
+            for (const std::string& warning : edit.parts[i].result.warnings) {
+                line("warning    : {}", warning);
+            }
+        }
+        return;
+    }
     line("{}: {}  {}", pad("edit " + std::to_string(number), 11), edit.request.locator.text(), edit.subject);
     if (edit.request.kind != lab::EditRequest::Kind::Set) {
         printRecordEdit(edit);
@@ -5425,14 +5455,15 @@ int printSavedMod(const lab::EditSession& session, const lab::SavedMod& saved)
 }
 
 /// mod recipe <file> --game <root> --set "<locator> <field> <value>" ...
-/// --out <folder>: the edits applied in one session, the file and its recipe
+/// [--batch "<label>"] --out <folder>: the edits applied in one session (with
+/// --batch all of them as one batch of that name), the file and its recipe
 /// written into the mod folder in the layout of the game.
 int modRecipe(const Args& args)
 {
     const std::vector<std::string> sets = args.getAll("set");
     if (args.positional.size() < 2 || sets.empty() || !args.has("out")) {
         return fail("usage: thcli mod recipe <file> --game <root> --set \"<locator> <field> <value>\" ... "
-                    "--out <folder>");
+                    "[--batch \"<label>\"] --out <folder>");
     }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
@@ -5459,7 +5490,22 @@ int modRecipe(const Args& args)
         return fail(session.error().message);
     }
     session->setTemplateLookup(templateLookupOf(*root));
-    for (size_t i = 0; i < sets.size(); ++i) {
+    if (args.has("batch")) {
+        std::vector<lab::EditRequest> requests;
+        for (size_t i = 0; i < sets.size(); ++i) {
+            Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
+            if (!request) {
+                return fail(str::format("--set {}: {}", i + 1, request.error().message));
+            }
+            requests.push_back(std::move(*request));
+        }
+        Result<lab::SessionEdit> edit = session->applyBatch(args.get("batch"), requests);
+        if (!edit) {
+            return fail(str::format("--batch \"{}\": {}", args.get("batch"), edit.error().message));
+        }
+        printSessionEdit(1, *edit);
+    }
+    for (size_t i = 0; i < sets.size() && !args.has("batch"); ++i) {
         Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
         if (!request) {
             return fail(str::format("--set {}: {}", i + 1, request.error().message));

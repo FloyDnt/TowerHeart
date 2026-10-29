@@ -77,14 +77,34 @@ on the command line.
    *View → Frame selected entity* (`Shift+F`) brings the camera to the selection.
    The selected object carries a gizmo (*View → Gizmo*, on by default): the red, green and blue arrows
    move it along the world x, y and z axis (`Ctrl`: whole units), the rings of the same colours turn it
-   about that axis (`Ctrl`: steps of 15 degrees, `Shift`: 90; a structure piece turns by 90, the way the
-   game stands them), and the square in the middle drags it over the ground as above; `Esc` puts it back
+   about that axis (`Ctrl`: steps of 15 degrees, `Shift`: 90), and the square in the middle drags it over
+   the ground as above; `Esc` puts it back
    and each release is one step of *Edit → Undo* ("rotation of PQ_BLOCKER_01"). The inspector takes the
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation
-   (half the structure pieces) gets the field from the first turn of a ring or the first angles typed, put
-   into the record where the game stores it; the quarter turns a structure piece keeps beside it follow.
+   gets the field from the first turn of a ring or the first angles typed, put into the record where the
+   game stores it. A structure piece is the exception: the game turns it by its quarter turns about y
+   (field 61), about its position, the corner of its block, so it carries the ring about y alone, turns in
+   steps of 90 degrees, and a turn is written as field 61 (and as field 21 too where the piece carries one);
+   *Quarter turns* in the inspector shows and takes the field.
+
+   Several objects are selected at once: `Ctrl`+click adds an object to the selection or takes it out,
+   `Shift`+click adds it, a drag of the left button over empty ground (in the Fly camera of a map) draws
+   a box and selects every object whose position it holds (`Ctrl` adds them to the selection), a click on
+   the ground or `Esc` clears it. Every selected object carries a frame, the current one, which the
+   inspector shows ("and 2 more" beneath) and the gizmo stands on, a brighter one; the *Map* panel and
+   the status bar say "3 entities selected". A drag of any selected object, the arrow keys and an arrow
+   of the gizmo move them all by the same amount, each object on the terrain kept on the ground and any
+   other at its height; a ring turns them all about the current one, their positions carried round it
+   and their own turns turned with it (a selection that holds a structure piece turns by quarter turns
+   about y alone); `Ctrl+D` copies them all, the copies becoming the selection; `Del` removes them after
+   one dialog that lists what refers to each; *Move to...* moves the current one to the position typed
+   and the others by the same amount. Each of these is one step of *Edit → Undo* ("move of 3 entities",
+   "turn of 3 entities", "copy of 3 entities", "removal of 3 entities"). A structure piece turns about
+   its position, the corner of its block, as the game turns it; with `Alt` held a ring turns it in place,
+   about the centre of its model, its position carried round that centre. The inspector's *Pivot* row
+   says how far the position of an object lies from the centre of its model.
 9. **Place a new object.** Drag a row of the kind *template* out of the Assets table onto the map: the
    object stands where the pointer meets the ground (the terrain, or the floor of the selected object on
    an interior map), in the group of the selected object or `BASE`, and is selected. *Edit → Add entity...*
@@ -183,7 +203,10 @@ TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.
 `--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
 and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
 lighting preset and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
-above.
+above. `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
+"x0,y0,x1,y1"` the ones whose position a box of the viewport holds (logical pixels), the way the mouse
+does; a `--drag`, `--nudge`, `--rotate` or `--move-axis` of an object of the selection then takes the whole
+selection.
 
 The edits can be made from the command line as well, once the asset of `--open` is open: `--edit
 "<locator> <field> <value>"` (the lines of `thcli mod recipe --set`), `--add "template=<global id>
@@ -403,8 +426,9 @@ hold, and the id, template, position, navigation cell and rotation (`--rotation 
 no turn otherwise) from the command line; `--seed` adds the seed byte where the family stores one. A spawner,
 a logic entity, a point light and a few rare classes are refused, since every one of them carries a field
 nothing in the request fills. `lab set` on a field the record lacks puts it in at the place the records of
-its class store it, and says so: the rotation of a structure piece goes in behind its position and the
-quarter turns of field 61 follow it.
+its class store it, and says so. A structure piece is turned by its quarter turns, field 61: a rotation set on
+one that carries no field 21 is written there ("written as : field 61"), one that carries it gets both, and
+a turn that is no whole quarter turn about y is refused.
 
 `thcli mod recipe <file> --game $game --set "<locator> <field> <value>" ... --out mod` makes several
 edits of one file in one go (the locator `record=<chunk>`, `entity=<id>` or `walk=<field path>`, a value
@@ -413,6 +437,8 @@ record=<chunk> [chunk=<chunk>] [id=<id>]`, `remove entity=<id>` or `remove recor
 a record, `add template=<global id> position=<x,y,z> [group=<name>] [id=<id>] [rotation=<x,y,z,w>] [seed=<n>]`
 adds an entity) and writes the result into the mod folder in the layout of the game, beside it
 `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order.
+With `--batch "<label>"` every `--set` line goes into one batch: one edit of the session, written to the
+recipe as `{"batch": "<label>", "edits": [ ... ]}` and replayed as one; a refused line refuses them all.
 `thcli mod apply <recipe.json> --game $game --out mod` replays a recipe on the file of another
 installation and refuses one made for other bytes; a mod folder inside the game folder is refused.
 
