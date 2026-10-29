@@ -121,7 +121,8 @@ QKeySequence keysOf(Shortcut id)
 static_assert(render::RenderSettings{}.msaaSamples == kMsaaSamplesDefault,
               "the default sample count of the settings is the renderer's own default");
 
-MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(parent), m_context(context)
+MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPreset, QWidget* parent)
+    : QMainWindow(parent), m_context(context)
 {
     setWindowTitle(QString::fromLatin1(kProductName));
     resize(1500, 900);
@@ -588,7 +589,7 @@ MainWindow::MainWindow(AppContext& context, QWidget* parent) : QMainWindow(paren
     // docks it finds by name, and the default layout kept here has to carry
     // every panel for Reset layout to put them all back
     m_defaultState = saveState();
-    restoreLayout();
+    restoreLayout(startPreset);
 }
 
 MainWindow::~MainWindow() = default;
@@ -1446,10 +1447,20 @@ void MainWindow::buildStatusBar()
     statusBar()->addPermanentWidget(m_stats);
 }
 
-void MainWindow::restoreLayout()
+void MainWindow::restoreLayout(std::optional<LayoutPreset> startPreset)
 {
     QSettings settings;
     restoreGeometry(settings.value(QStringLiteral("mainWindow/geometry")).toByteArray());
+    // one restoreState per start-up: Qt keeps a state restored into a hidden
+    // window that opens maximized as a copy, to lay it out again on a later
+    // resize, and the preset's restoreState right after show() frees the
+    // layout items that copy still points at, so the next layout of the window
+    // ends in a pure virtual call. The preset replaces every panel of the
+    // saved state anyway, so the saved state is not read.
+    if (startPreset) {
+        log::info("app", "layout preset {} in place of the saved panel layout", presetName(*startPreset));
+        return;
+    }
     const QByteArray state = settings.value(QStringLiteral("mainWindow/state")).toByteArray();
     const QString fingerprint = settings.value(QStringLiteral("mainWindow/layout")).toString();
     // a blob of another set of panels restores as a window nobody laid out, so
