@@ -25,7 +25,7 @@ void addLine(LineBatch& batch, const glm::vec3& from, const glm::vec3& to, const
 
 bool shown(const MapZone& entry, const MapFilter& filter)
 {
-    return filter.zones && filter.showsGroup(entry.zone.group);
+    return filter.zones && filter.showsGroup(entry.zone.group) && filter.showsEntity(entry.zone.entityId);
 }
 
 } // namespace

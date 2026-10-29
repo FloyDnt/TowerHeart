@@ -18,7 +18,7 @@ using namespace th::app;
 TEST_CASE("every dock of the window carries a unique name", "[app][layout]")
 {
     const std::span<const DockPanel> panels = dockPanels();
-    REQUIRE(panels.size() == 9);
+    REQUIRE(panels.size() == 10);
 
     std::set<std::string> names;
     for (const DockPanel& panel : panels) {
@@ -29,12 +29,14 @@ TEST_CASE("every dock of the window carries a unique name", "[app][layout]")
         CHECK(names.insert(panel.objectName).second);
     }
     CHECK(names == std::set<std::string>{"dockAssets", "dockConsole", "dockContent", "dockCutscenes", "dockDialogue",
-                                         "dockInspector", "dockJobs", "dockMap", "dockTimeline"});
+                                         "dockInspector", "dockJobs", "dockMap", "dockOutliner", "dockTimeline"});
 
     // the enum and the table name the same panels
     CHECK(std::string(dockPanel(Dock::Content).objectName) == "dockContent");
     CHECK(std::string(dockPanel(Dock::Map).objectName) == "dockMap");
     CHECK(std::string(dockPanel(Dock::Cutscenes).objectName) == "dockCutscenes");
+    CHECK(std::string(dockPanel(Dock::Outliner).objectName) == "dockOutliner");
+    CHECK(dockPanel(Dock::Outliner).side == DockSide::Left);
     CHECK(dockPanel(Dock::Content).side == DockSide::Left);
     CHECK(dockPanel(Dock::Assets).side == DockSide::Bottom);
     CHECK(dockPanel(Dock::Inspector).side == DockSide::Right);
@@ -65,7 +67,7 @@ TEST_CASE("the fingerprint of a layout follows the set of panels", "[app][layout
     const std::string olderSet = layoutFingerprint(without);
     CHECK(olderSet != current);
     std::vector<std::string> with = layoutStateNames();
-    with.emplace_back("dockOutliner");
+    with.emplace_back("dockHistory");
     CHECK(layoutFingerprint(with) != current);
     CHECK(layoutFingerprint(with) != olderSet);
     std::vector<std::string> renamed = without;
@@ -185,6 +187,9 @@ TEST_CASE("Models and Map show opposite panels of the model/map pair", "[app][la
     // of them
     CHECK(map[static_cast<size_t>(Dock::Cutscenes)] == DockVisibility::Visible);
     CHECK(models[static_cast<size_t>(Dock::Cutscenes)] == DockVisibility::Hidden);
+    // the outliner of the open map stands beside its filters
+    CHECK(map[static_cast<size_t>(Dock::Outliner)] == DockVisibility::Visible);
+    CHECK(models[static_cast<size_t>(Dock::Outliner)] == DockVisibility::Hidden);
 
     const std::span<const DockVisibility> text = presetDocks(LayoutPreset::Text);
     CHECK(text[static_cast<size_t>(Dock::Dialogue)] == DockVisibility::Raised);

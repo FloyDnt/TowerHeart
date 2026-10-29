@@ -37,6 +37,7 @@ class Inspector;
 class ConsolePanel;
 class JobsPanel;
 class MapPanel;
+class OutlinerPanel;
 class TimelinePanel;
 class CutscenePanel;
 struct CutsceneFrame;
@@ -136,6 +137,9 @@ public:
     /// in for the click in the viewport the GUI automation rules keep off the
     /// owner's desktop.
     void applyMapSelect(const QString& name);
+    /// Hands the Outliner the steps of the --outliner switch once a map is
+    /// open; see OutlinerPanel::applySwitch.
+    void applyOutliner(const QString& settings);
 
     /// Sets the clock of the cutscene --document picks to the seconds of the
     /// --play switch and shows that frame, paused. Held back until the scene
@@ -323,6 +327,7 @@ private:
     MapPanel* m_map = nullptr;
     TimelinePanel* m_timeline = nullptr;
     CutscenePanel* m_cutscenes = nullptr;
+    OutlinerPanel* m_outliner = nullptr;
     QProgressBar* m_progress = nullptr;
     QLabel* m_status = nullptr;
     /// "3 entities selected" while a map has a selection.
@@ -351,6 +356,8 @@ private:
     QString m_pendingMapEnvironment;
     /// Entity named by --map-select, waiting the same way.
     QString m_pendingMapSelect;
+    /// Steps of --outliner, waiting the same way.
+    QString m_pendingOutliner;
     /// Settings of --script, waiting for the map and then for the script.
     QString m_pendingScript;
     /// Settings of --xml, waiting for the block it names to open.

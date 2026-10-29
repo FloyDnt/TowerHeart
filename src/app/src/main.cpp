@@ -76,6 +76,9 @@ int main(int argc, char** argv)
     // once a map is open, families by their labels plus helpers, spawns,
     // cameras, links, calls, lights and zones, --map-env "<name part>" picks the environment variant of the
     // map by preset name, --map-select "<name|id>" selects one entity of it,
+    // --outliner "search=<text>,select=<id>,ctrl=<id>,hide=<group>,..." runs
+    // steps of the Outliner panel on the open map in order (see
+    // OutlinerPanel::applySwitch),
     // --script "<record>[,view=source|listing|stored][,find=<text>]
     // [,mention=<name>]" opens one script of the open map and says how to show
     // it, --lab "<file>|<chunk>[,view=hex|tree|stats|find][,select=<field
@@ -149,6 +152,7 @@ int main(int argc, char** argv)
     QString videoPlayback;
     QString document;
     QString mapSelect;
+    QString outliner;
     QString scriptView;
     QString xmlView;
     QString labSwitch;
@@ -191,6 +195,8 @@ int main(int argc, char** argv)
             videoPlayback = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--map-select")) {
             mapSelect = arguments.at(i + 1);
+        } else if (arguments.at(i) == QStringLiteral("--outliner")) {
+            outliner = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--script")) {
             scriptView = arguments.at(i + 1);
         } else if (arguments.at(i) == QStringLiteral("--xml")) {
@@ -281,6 +287,9 @@ int main(int argc, char** argv)
         }
         if (!mapSelect.isEmpty()) {
             mainWindow->applyMapSelect(std::exchange(mapSelect, QString()));
+        }
+        if (!outliner.isEmpty()) {
+            mainWindow->applyOutliner(std::exchange(outliner, QString()));
         }
         if (!scriptView.isEmpty()) {
             mainWindow->applyScript(std::exchange(scriptView, QString()));

@@ -4,6 +4,7 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <limits>
 
 namespace th::render {
@@ -62,6 +63,12 @@ bool MapFilter::showsGroup(u32 group) const
     return groups.empty() || group >= groups.size() || groups[group];
 }
 
+bool MapFilter::showsEntity(u32 entityId) const
+{
+    return entityId == 0 || hiddenEntities.empty() ||
+           !std::binary_search(hiddenEntities.begin(), hiddenEntities.end(), entityId);
+}
+
 bool MapFilter::showsKind(MarkerKind kind) const
 {
     switch (kind) {
@@ -91,7 +98,8 @@ Result<MapCullCounts> cullMapInstances(MapScene& built, Scene& scene, const MapF
         glm::vec3 hi(std::numeric_limits<float>::lowest());
         for (size_t i = 0; i < model.instances.size(); ++i) {
             const MapInstance& instance = model.instances[i];
-            if (!filter.shows(instance.family, instance.group) || (instance.editorHelper && !filter.editorHelpers)) {
+            if (!filter.shows(instance.family, instance.group) || (instance.editorHelper && !filter.editorHelpers) ||
+                !filter.showsEntity(instance.entityId)) {
                 ++counts.filtered;
                 continue;
             }
@@ -160,7 +168,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
     // the layer is off
     scene.pointLights.clear();
     for (const MapPointLight& light : built.lights) {
-        if (filter.lights && filter.showsGroup(light.group)) {
+        if (filter.lights && filter.showsGroup(light.group) && filter.showsEntity(light.entityId)) {
             scene.pointLights.push_back(light.light);
         }
     }
@@ -187,6 +195,9 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
             if (instance.editorHelper && !filter.editorHelpers) {
                 continue;
             }
+            if (!filter.showsEntity(instance.entityId)) {
+                continue;
+            }
             keep(model.transforms[i], model.pickBase, i);
         }
         counts.models += kept.size();
@@ -211,7 +222,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
         const bool grouped = batch.kind != MarkerKind::CutsceneCamera;
         for (size_t i = 0; i < batch.markers.size() && filter.showsKind(batch.kind); ++i) {
             const MapMarker& marker = batch.markers[i];
-            if (grouped && !filter.showsGroup(marker.group)) {
+            if (grouped && (!filter.showsGroup(marker.group) || !filter.showsEntity(marker.entityId))) {
                 continue;
             }
             if (family && !filter.showsFamily(batch.family)) {

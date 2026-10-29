@@ -195,6 +195,8 @@ public:
     /// click in the viewport selects the one it hit. An id the map does not
     /// carry, or one no copy on screen stands for, selects nothing.
     void selectMapEntityById(u32 entityId);
+    /// The pick id of the first copy on screen of that entity, 0 for none.
+    [[nodiscard]] u32 pickOfEntity(u32 entityId) const;
 
     /// The record of the open map with that entity id, or null.
     [[nodiscard]] const map::Entity* mapEntityById(u32 entityId) const;
@@ -896,8 +898,6 @@ private:
     /// Makes the selection by ids on the scene there is now: the ids the
     /// map draws, the current one by the first pick that stands for it.
     void restoreMapSelection(const EditSessions::MapSelection& selection);
-    /// The pick id of the first copy on screen of that entity, 0 for none.
-    [[nodiscard]] u32 pickOfEntity(u32 entityId) const;
     /// The request of an edit of the open map, applied to its file.
     void applyMapEdit(lab::EditRequest request);
     /// The map job over `bytes` (the file when null), shared by openMap() and reloadMap().

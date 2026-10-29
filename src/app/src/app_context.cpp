@@ -1325,8 +1325,16 @@ void AppContext::selectMapEntities(const std::vector<u32>& ids, bool add, u32 cu
     const render::MapPick* before = mapPick();
     const u32 beforeId = before != nullptr ? before->entityId : 0;
     std::vector<u32> selection = add ? m_selection : std::vector<u32>{};
+    // a group of the Outliner selects thousands at once: the ids on screen
+    // and the ones taken are looked up by hash, not by a walk per id
+    std::unordered_set<u32> onScreen;
+    onScreen.reserve(m_mapScene->picks.size());
+    for (const render::MapPick& pick : m_mapScene->picks) {
+        onScreen.insert(pick.entityId);
+    }
+    std::unordered_set<u32> taken(selection.begin(), selection.end());
     for (const u32 id : ids) {
-        if (pickOfEntity(id) != 0 && std::find(selection.begin(), selection.end(), id) == selection.end()) {
+        if (id != 0 && onScreen.contains(id) && taken.insert(id).second) {
             selection.push_back(id);
         }
     }

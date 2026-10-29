@@ -21,7 +21,8 @@ glm::vec3 toGlm(const Vec3& v)
 
 bool shown(const map::ScriptArrow& arrow, const MapFilter& filter)
 {
-    return filter.calls && filter.showsGroup(arrow.group);
+    return filter.calls && filter.showsGroup(arrow.group) && filter.showsEntity(arrow.fromId) &&
+           filter.showsEntity(arrow.toId);
 }
 
 } // namespace

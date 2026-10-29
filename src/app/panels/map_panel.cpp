@@ -46,20 +46,9 @@ QColor screenColor(const glm::vec4& color)
     return QColor(channel(color.r), channel(color.g), channel(color.b));
 }
 
-/// Swatch in front of a family switch: the same diamond, in the same colour,
-/// that the viewport draws for that family.
 QIcon swatch(const glm::vec4& color)
 {
-    QPixmap pixmap(kSwatchSize, kSwatchSize);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(screenColor(color));
-    const qreal half = kSwatchSize / 2.0;
-    const QPointF diamond[4] = {{half, 0.5}, {kSwatchSize - 0.5, half}, {half, kSwatchSize - 0.5}, {0.5, half}};
-    painter.drawPolygon(diamond, 4);
-    return QIcon(pixmap);
+    return colorSwatch(color);
 }
 
 /// "1 marker", "208 markers".
@@ -82,6 +71,20 @@ QString environmentLabel(const render::MapEnvironmentChoice& choice)
 }
 
 } // namespace
+
+QIcon colorSwatch(const glm::vec4& color)
+{
+    QPixmap pixmap(kSwatchSize, kSwatchSize);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(screenColor(color));
+    const qreal half = kSwatchSize / 2.0;
+    const QPointF diamond[4] = {{half, 0.5}, {kSwatchSize - 0.5, half}, {half, kSwatchSize - 0.5}, {0.5, half}};
+    painter.drawPolygon(diamond, 4);
+    return QIcon(pixmap);
+}
 
 MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_context(context)
 {
@@ -258,6 +261,14 @@ void MapPanel::refresh()
     const bool open = file != nullptr;
     m_placeholder->setVisible(!open);
     m_body->setVisible(open);
+
+    // the entities hidden one by one belong to their map: another map brings
+    // its own set, the same one opened again the set it was left with
+    const QString key = open ? QString::fromStdWString(file->path.wstring()) : QString();
+    if (key != m_mapKey) {
+        m_mapKey = key;
+        m_filter.hiddenEntities = open ? m_hiddenByMap.value(key) : std::vector<u32>();
+    }
 
     m_loading = true;
     std::array<size_t, render::kFamilyCount> perFamily{};
@@ -575,6 +586,38 @@ void MapPanel::applyEnvironment(const QString& name)
 int MapPanel::environmentIndex() const
 {
     return m_environment->currentIndex();
+}
+
+void MapPanel::setGroupShown(size_t index, bool on)
+{
+    if (index >= static_cast<size_t>(m_groups->count())) {
+        return;
+    }
+    QListWidgetItem* item = m_groups->item(static_cast<int>(index));
+    if ((item->flags() & Qt::ItemIsUserCheckable) == 0) {
+        return; // BASE
+    }
+    // the check box publishes the filter through itemChanged
+    item->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+}
+
+void MapPanel::setFamilyShown(size_t index, bool on)
+{
+    if (index < m_families.size()) {
+        m_families[index]->setChecked(on);
+    }
+}
+
+void MapPanel::setHiddenEntities(std::vector<u32> ids)
+{
+    if (ids == m_filter.hiddenEntities) {
+        return;
+    }
+    if (!m_mapKey.isEmpty()) {
+        m_hiddenByMap.insert(m_mapKey, ids);
+    }
+    m_filter.hiddenEntities = std::move(ids);
+    emit filterChanged(m_filter);
 }
 
 } // namespace th::app

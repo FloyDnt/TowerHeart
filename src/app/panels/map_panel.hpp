@@ -2,7 +2,10 @@
 
 #include <th/render/map_filter.hpp>
 
+#include <QHash>
+#include <QIcon>
 #include <QWidget>
+#include <glm/glm.hpp>
 
 #include <vector>
 
@@ -14,6 +17,10 @@ class QListWidget;
 namespace th::app {
 
 class AppContext;
+
+/// The diamond the viewport draws for a family or a layer, in its colour, as
+/// a small icon: the swatch in front of a switch and of an outliner row.
+[[nodiscard]] QIcon colorSwatch(const glm::vec4& color);
 
 /// "Map": what the viewport draws of the open map. One switch per entity
 /// family, one for the stand-in models the map editor draws for itself, one
@@ -52,6 +59,17 @@ public:
     /// The environment variant the combo box shows, a place in
     /// MapScene::environments; -1 while no map is open.
     [[nodiscard]] int environmentIndex() const;
+
+    /// Moves the switch of group `index` of the open map the way its check
+    /// box would: the Outliner shows the same switches, one setting in two
+    /// places. BASE stays on.
+    void setGroupShown(size_t index, bool on);
+    /// Moves the switch of the family at `index` of render::kEntityFamilies.
+    void setFamilyShown(size_t index, bool on);
+    /// The entities hidden one by one (sorted, each once), a setting of the
+    /// view kept for each map file while the window lives; never written to
+    /// the file and no edit.
+    void setHiddenEntities(std::vector<u32> ids);
 
 signals:
     /// The user moved a switch; the viewport fills its batches again.
@@ -93,6 +111,10 @@ private:
     /// refresh() moves every switch, and each move would publish a filter the
     /// user never asked for.
     bool m_loading = false;
+    /// The entities hidden on each map opened in this window, by the path of
+    /// its file, and the path of the open one.
+    QHash<QString, std::vector<u32>> m_hiddenByMap;
+    QString m_mapKey;
 };
 
 } // namespace th::app

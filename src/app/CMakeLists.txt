@@ -24,6 +24,8 @@ th_add_executable(th_app
         src/app_context.cpp
         src/edit_sessions.hpp
         src/edit_sessions.cpp
+        src/outliner_tree.hpp
+        src/outliner_tree.cpp
         src/edit_history.hpp
         src/edit_history.cpp
         src/export_action.hpp
@@ -132,6 +134,8 @@ th_add_executable(th_app
         panels/jobs_panel.cpp
         panels/map_panel.hpp
         panels/map_panel.cpp
+        panels/outliner_panel.hpp
+        panels/outliner_panel.cpp
         panels/cutscene_panel.hpp
         panels/cutscene_panel.cpp
         panels/timeline_panel.hpp
