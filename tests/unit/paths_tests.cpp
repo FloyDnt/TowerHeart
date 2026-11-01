@@ -1,3 +1,5 @@
+#include "test_env.hpp"
+
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 
@@ -5,17 +7,7 @@
 #include <filesystem>
 #include <fstream>
 
-namespace {
-
-std::filesystem::path makeTempDir(const std::filesystem::path& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-} // namespace
+using namespace th::test;
 
 // \u escapes so no non-ASCII bytes land in the repo file itself.
 constexpr const char8_t* kNonAsciiFolder = u8"\u0422\u0435\u0441\u0442\u0020\u043f\u0440\u043f"; // "Test prp"
@@ -32,9 +24,7 @@ TEST_CASE("toUtf8/fromUtf8 round-trip a path with non-ASCII text and spaces", "[
 
 TEST_CASE("ContentRoot scans a game folder with a non-ASCII name", "[paths]")
 {
-    const std::filesystem::path root = makeTempDir(std::filesystem::path(kNonAsciiRoot));
-    std::filesystem::create_directories(root / "Resources");
-    std::filesystem::create_directories(root / "Maps");
+    const std::filesystem::path root = scratchInstallation(std::filesystem::path(kNonAsciiRoot));
     {
         std::ofstream stream(root / "Resources" / "Character Beetle.prp", std::ios::binary);
         stream << "x";
@@ -52,7 +42,7 @@ TEST_CASE("ContentRoot scans a game folder with a non-ASCII name", "[paths]")
 
 TEST_CASE("ContentRoot marks files under Expansion/ and leaves the rest alone", "[paths]")
 {
-    const std::filesystem::path root = makeTempDir("th_expansion_flag");
+    const std::filesystem::path root = scratchFolder("th_expansion_flag");
     std::filesystem::create_directories(root / "Resources");
     std::filesystem::create_directories(root / "Maps");
     std::filesystem::create_directories(root / "Expansion" / "Resources");

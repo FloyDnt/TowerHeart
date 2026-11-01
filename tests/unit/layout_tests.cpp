@@ -6,6 +6,7 @@
 
 #include "geometry_builders.hpp"
 #include "layout_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
@@ -31,24 +32,6 @@ using namespace th;
 using namespace th::test;
 using namespace th::test::layouts;
 using Catch::Approx;
-
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(std::string_view name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-} // namespace
 
 TEST_CASE("a window layout parses into its tree of controls", "[layout]")
 {
@@ -309,7 +292,7 @@ TEST_CASE("the json of a layout names the fields after the schema and resolves t
 
 TEST_CASE("the layout exporter writes one json file per window", "[layout][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_layout_export");
+    const std::filesystem::path dir = scratchFolder("th_layout_export");
     const std::filesystem::path packPath = dir / "Resources" / "Interface.prp";
     REQUIRE(file::ensureDirectory(packPath.parent_path()));
     REQUIRE(file::writeAll(packPath, interfacePack({testWindow()})));
@@ -339,8 +322,7 @@ TEST_CASE("the layout exporter writes one json file per window", "[layout][expor
     CHECK(output->written[0].filename() == "TestWin.json");
     const Result<Bytes> written = file::readAll(output->written[0]);
     REQUIRE(written);
-    const Result<json::Value> doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(written->data()), written->size()));
+    const Result<json::Value> doc = json::parse(asText(*written));
     REQUIRE(doc);
     CHECK(doc->get("name").asString() == "TestWin");
     CHECK(doc->get("roots").asArray()[0].get("fields").get("frame").get("resolved").asBool());
@@ -360,10 +342,7 @@ TEST_CASE("the layout exporter writes one json file per window", "[layout][expor
 
 TEST_CASE("every window of the two interface packs parses and the survey numbers hold", "[layout][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<container::Pack> base = container::Pack::open(root / "Resources" / "Interface.prp");
     const Result<container::Pack> patch = container::Pack::open(root / "Resources" / "Interface Patch.prp");
     REQUIRE(base);

@@ -450,11 +450,6 @@ Result<CountedString> countedString(ByteSpan stored)
     return out;
 }
 
-std::string_view asText(ByteSpan bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
 /// The text of a string field without its closing NUL.
 Result<ByteSpan> storedText(const FieldCodec& codec, ByteSpan stored)
 {

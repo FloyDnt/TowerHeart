@@ -3,6 +3,8 @@
 // numbers the format notes were written from; the [.sweep] one takes the
 // census of a field over every class of a kind.
 
+#include "test_env.hpp"
+
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
 #include <th/lab/address.hpp>
@@ -31,6 +33,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
@@ -53,12 +56,6 @@ Bytes floatBytes(f32 value)
     ByteWriter writer;
     writer.f32v(value);
     return writer.take();
-}
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
 /// One catalog for every [game] case of this file: building it costs seconds
@@ -572,10 +569,7 @@ TEST_CASE("the sound effect class holds 6383 records outside the expansion", "[l
 
 TEST_CASE("the water level of a map is the float of terrain field 36", "[lab][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path slaveCamp = root / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp";
     const std::filesystem::path halfling = root / "Maps/domain_01/Main Domain/HalflingMain.omp";
     if (!std::filesystem::exists(slaveCamp) || !std::filesystem::exists(halfling)) {
@@ -618,7 +612,7 @@ TEST_CASE("the cursor readings name what the bytes under it could be", "[lab]")
     ByteWriter writer;
     writer.f32v(16.0f); // 0
     writer.i32v(5);     // 4: an int32 length and five characters make a string
-    writer.bytes(ByteSpan(reinterpret_cast<const u8*>("Alpha"), 5));
+    writer.bytes(asBytes("Alpha"));
     writer.f32v(0.0f); // 13: a unit quaternion, x y z w
     writer.f32v(0.0f);
     writer.f32v(0.0f);

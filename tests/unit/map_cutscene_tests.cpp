@@ -2,6 +2,8 @@
 // body, its timeline and the events on it. The synthetic case builds a map by
 // hand; the [game] one pins the census of the installation.
 
+#include "test_env.hpp"
+
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
 #include <th/map/map.hpp>
@@ -18,15 +20,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 Bytes u32Bytes(u32 value)
 {
@@ -117,7 +114,7 @@ ListBuilder chunkFields(std::string_view sourceLine)
     ByteWriter source;
     source.i32v(1);
     source.i32v(static_cast<i32>(sourceLine.size()));
-    source.bytes(ByteSpan(reinterpret_cast<const u8*>(sourceLine.data()), sourceLine.size()));
+    source.bytes(asBytes(sourceLine));
     const Bytes code = {0x1b, 'L', 'u', 'a', 0x50};
     ListBuilder fields;
     fields.add(21, source.buffer()).add(22, u32Bytes(static_cast<u32>(code.size()))).add(23, code);
@@ -383,10 +380,7 @@ TEST_CASE("a cutscene body reads its hooks, its tracks and the events on them", 
 
 TEST_CASE("the cutscene bodies of the installation add up", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t maps = 0;
     size_t mapsWithBodies = 0;
     size_t bodies = 0;

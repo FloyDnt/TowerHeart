@@ -1,6 +1,8 @@
 // Tests that run against a real installation. They are skipped unless the
 // environment variable TH_GAME_ROOT points at the game folder.
 
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/strings.hpp>
@@ -16,24 +18,12 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
-
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-} // namespace
 
 TEST_CASE("every resource pack of the installation opens", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     ContentRoot content(root);
     REQUIRE(content.valid());
     size_t packs = 0;
@@ -75,10 +65,7 @@ TEST_CASE("the height of a terrain cell is its raw value over a thirty-second", 
 
 TEST_CASE("every map of the installation parses", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     ContentRoot content(root);
     size_t maps = 0;
     size_t entities = 0;
@@ -154,10 +141,7 @@ TEST_CASE("every map of the installation parses", "[game]")
 
 TEST_CASE("the catalog covers the installation", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
     const auto histogram = catalog->kindHistogram();
@@ -170,10 +154,7 @@ TEST_CASE("the catalog covers the installation", "[game]")
 
 TEST_CASE("the catalog lists the namespace records of the installation", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
     const auto histogram = catalog->kindHistogram();
@@ -235,10 +216,7 @@ TEST_CASE("the catalog lists the namespace records of the installation", "[game]
 
 TEST_CASE("the catalog marks the content of the expansion pack", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const ContentRoot content(root);
     size_t expansionFiles = 0;
     for (const ContentFile& f : content.scan()) {

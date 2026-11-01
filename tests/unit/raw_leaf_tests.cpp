@@ -7,6 +7,7 @@
 // one map, the [.sweep] case every environment pack of the installation.
 
 #include "gl_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/container/list.hpp>
 #include <th/container/pack.hpp>
@@ -185,10 +186,7 @@ void checkEnvironmentPack(const std::filesystem::path& pack, size_t& streams)
 
 TEST_CASE("a large raw leaf of the environment pack of SlaveCamp is a known stream", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t streams = 0;
     checkEnvironmentPack(root / "Resources/Env Halfling - Work Camp.prp", streams);
     CHECK(streams > 100);
@@ -196,10 +194,7 @@ TEST_CASE("a large raw leaf of the environment pack of SlaveCamp is a known stre
 
 TEST_CASE("every large raw leaf of every environment pack is a known stream", "[.sweep][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t packs = 0;
     size_t streams = 0;
     for (const ContentFile& content : ContentRoot(root).scan()) {

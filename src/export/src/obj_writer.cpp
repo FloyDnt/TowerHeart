@@ -140,9 +140,7 @@ Result<ObjOutput> writeObj(const GltfScene& scene, const std::filesystem::path& 
                     return status.error();
                 }
             }
-            if (const Status status =
-                    file::writeAll(mtlPath, ByteSpan(reinterpret_cast<const u8*>(mtl.data()), mtl.size()));
-                !status) {
+            if (const Status status = file::writeAll(mtlPath, asBytes(mtl)); !status) {
                 return status.error();
             }
             output.files.push_back(mtlPath);
@@ -226,8 +224,7 @@ Result<ObjOutput> writeObj(const GltfScene& scene, const std::filesystem::path& 
             return status.error();
         }
     }
-    if (const Status status = file::writeAll(outputPath, ByteSpan(reinterpret_cast<const u8*>(obj.data()), obj.size()));
-        !status) {
+    if (const Status status = file::writeAll(outputPath, asBytes(obj)); !status) {
         return status.error();
     }
     output.files.push_back(outputPath);

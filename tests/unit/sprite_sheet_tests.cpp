@@ -7,6 +7,7 @@
 // the element.
 
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
@@ -27,12 +28,6 @@ using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// A pack of one main list record, the shape the mesh tests use.
 Bytes packWith(const Bytes& record)
@@ -163,10 +158,7 @@ TEST_CASE("GeometryLoader reads the anchors of a sprite sheet beside its corner 
 
 TEST_CASE("every sprite sheet of the installation is quads around anchors inside its box", "[geometry][sprite][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const ContentRoot content(root);
     REQUIRE(content.valid());
 

@@ -73,11 +73,6 @@ struct Record
     std::array<u8, 4> flag{};
     List list;
 
-    [[nodiscard]] u32 flagValue() const
-    {
-        return static_cast<u32>(flag[0]) | (static_cast<u32>(flag[1]) << 8) | (static_cast<u32>(flag[2]) << 16) |
-               (static_cast<u32>(flag[3]) << 24);
-    }
     [[nodiscard]] std::string flagText() const; // "(53,0,65,0)"
 };
 

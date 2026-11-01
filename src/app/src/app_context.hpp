@@ -155,13 +155,12 @@ public:
     /// nothing. Clicking the ground of a map ends up here with zero and takes
     /// the selection down.
     void selectMapEntity(u32 pickId);
-    [[nodiscard]] u32 selectedMapEntity() const { return m_mapPick; }
 
     /// The selection of the open map: the ids of the entities selected, in the
     /// order they were added, and among them the current one, the one a pick
-    /// id names (selectedMapEntity(): what the inspector shows and the gizmo
-    /// stands on). Empty when nothing is selected. Every change of it is
-    /// reported by mapEntitySelected().
+    /// id names (what the inspector shows and the gizmo stands on). Empty when
+    /// nothing is selected. Every change of it is reported by
+    /// mapEntitySelected() with the pick id of the current one.
     [[nodiscard]] const std::vector<u32>& mapSelection() const { return m_selection; }
     /// The records of the selection in the open map, in its order.
     [[nodiscard]] std::vector<const map::Entity*> mapSelectionEntities() const;
@@ -213,12 +212,10 @@ public:
 
     /// Edits of the open map by entity, each one request of its session and
     /// one step of the Edit menu: field 20 set to `position` ("position of
-    /// <name>"), field 21 set to `rotation` as the file stores it, x, y, z, w
-    /// ("rotation of <name>"), a copy standing at `position` (the copy is
-    /// selected once it is in), the entity taken out. The scene follows in
-    /// place (updateMapScene) where it can.
+    /// <name>"), a copy standing at `position` (the copy is selected once it
+    /// is in), the entity taken out. The scene follows in place
+    /// (updateMapScene) where it can.
     void moveMapEntity(u32 entityId, const Vec3& position);
-    void rotateMapEntity(u32 entityId, const Quat& rotation);
     void copyMapEntity(u32 entityId, const Vec3& position);
     void removeMapEntity(u32 entityId);
 

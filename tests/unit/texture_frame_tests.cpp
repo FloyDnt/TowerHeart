@@ -2,6 +2,8 @@
 // without Qt: the composer is a plain function over RGBA8, so the channel
 // views, the transparency board and the choice of level are checked here and
 // the widget is left with nothing but zoom and pan.
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -21,6 +23,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using app::composeTextureFrame;
 using app::TextureChannels;
 using app::TextureFrame;
@@ -86,12 +89,6 @@ Texel frameTexel(const TextureFrame& frame, u32 x, u32 y)
 u8 board(u32 x, u32 y)
 {
     return ((x / app::kCheckerSquare) + (y / app::kCheckerSquare)) % 2 == 0 ? app::kCheckerLight : app::kCheckerDark;
-}
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
 } // namespace
@@ -269,10 +266,7 @@ TEST_CASE("fitting picks the largest step that shows the whole picture", "[textu
 
 TEST_CASE("pictures of every class compose into frames of the document", "[texture][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     ContentRoot content(root);
     REQUIRE(content.valid());
 

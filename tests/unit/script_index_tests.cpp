@@ -4,6 +4,8 @@
 // what it finds on a map of the installation, plus the chunk numbering the
 // Quests document addresses a quest script by.
 
+#include "test_env.hpp"
+
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/map/map.hpp>
@@ -19,15 +21,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::map;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// One instruction word in the layout of Lua 5.0: OP (6 bits), C (9), B (9),
 /// A (8) from the low bit up, with Bx spanning C and B.

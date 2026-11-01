@@ -2,6 +2,8 @@
 // material record into lines is a plain function over geometry::Material, so
 // the labels, the numbers and the slots that are not there are checked here
 // and the widget is left with nothing but icons and a click.
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/geometry/loader.hpp>
@@ -19,6 +21,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using app::materialNumberLabel;
 using app::MaterialRow;
 using app::MaterialRowKind;
@@ -46,12 +49,6 @@ const MaterialRow* rowOf(const std::vector<MaterialRow>& rows, const std::string
         }
     }
     return nullptr;
-}
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
 } // namespace
@@ -208,10 +205,7 @@ TEST_CASE("a thumbnail is the top level scaled down", "[material]")
 
 TEST_CASE("the material of a beetle part reaches the section", "[material][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     ContentRoot content(root);
     REQUIRE(content.valid());
 

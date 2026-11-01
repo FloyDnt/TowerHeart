@@ -28,11 +28,6 @@ struct Chunk
     script::LuaChunk code; // the parsed chunk, listed and decompiled from here
 };
 
-std::string_view asText(ByteSpan bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
 /// Every chunk of a buffer, numbered the way `thcli script <file> <number>`
 /// addresses the ones that carry no name of their own. A span of findChunks()
 /// runs to the next signature and may hold slack behind the chunk, so the

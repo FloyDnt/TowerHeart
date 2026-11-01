@@ -39,11 +39,6 @@ const std::string& emptyText()
     return empty;
 }
 
-std::string_view asText(ByteSpan bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
 std::vector<std::filesystem::path> encryptedTextFiles(const std::filesystem::path& root)
 {
     std::vector<std::filesystem::path> files;

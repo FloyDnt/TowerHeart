@@ -107,8 +107,7 @@ struct Scanner
             hit.asI32 = asI32;
             hit.asF32 = asF32;
             if (!numeric) {
-                hit.text = str::utf8FromFileBytes(
-                    std::string_view(reinterpret_cast<const char*>(file.data() + at), static_cast<size_t>(length)));
+                hit.text = str::utf8FromFileBytes(asText(file.subspan(at, static_cast<size_t>(length))));
             }
             takeContext(at, hit);
             result.hits.push_back(std::move(hit));

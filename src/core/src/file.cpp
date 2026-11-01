@@ -82,7 +82,7 @@ Status writeAll(const std::filesystem::path& path, ByteSpan data)
 
 Status writeText(const std::filesystem::path& path, std::string_view text)
 {
-    return writeAll(path, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
+    return writeAll(path, asBytes(text));
 }
 
 Status ensureDirectory(const std::filesystem::path& path)

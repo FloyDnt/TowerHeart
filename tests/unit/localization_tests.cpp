@@ -5,6 +5,8 @@
 // names address a row as TAG@SCENE ID@TEXT ID. The parsing here is inline on
 // purpose: these tests pin the structure before a parser exists.
 
+#include "test_env.hpp"
+
 #include <th/container/list.hpp>
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -26,26 +28,11 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
 constexpr size_t npos = std::string_view::npos;
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::string_view asText(ByteSpan bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
-std::string_view asText(const Bytes& bytes)
-{
-    return asText(ByteSpan(bytes.data(), bytes.size()));
-}
 
 Bytes readFile(const std::filesystem::path& path)
 {
@@ -458,10 +445,7 @@ std::string nameKey(std::string_view name)
 
 TEST_CASE("Language.dat holds the language name and nothing else", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     CHECK(asText(readFile(root / "Language.dat")) == "ENGLISH\r\n");
     for (const char* language : {"ENGLISH", "FRENCH", "GERMAN", "ITALIAN", "SPANISH"}) {
         const Bytes data =
@@ -472,9 +456,7 @@ TEST_CASE("Language.dat holds the language name and nothing else", "[game]")
 
 TEST_CASE("the editor XML of the packs is a SpreadsheetML string table", "[game]")
 {
-    if (gameRoot().empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    gameRootOrSkip();
     const std::vector<XmlBlock>& blocks = xmlBlocks();
     CHECK(blocks.size() == 123);
     size_t packBlocks = 0;
@@ -588,10 +570,7 @@ TEST_CASE("the editor XML of the packs is a SpreadsheetML string table", "[game]
 
 TEST_CASE("the Language 8ld files are the same tables under a seven byte XOR", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // known plaintext: the messages table lies in the clear in the system pack
     const Bytes messages = decrypt8ld(readFile(root / "Language" / "Tower_GeneralMessages.8ld"));
     CHECK(asText(messages) == xmlOf(systemBlock(83)));
@@ -667,10 +646,7 @@ TEST_CASE("the Language 8ld files are the same tables under a seven byte XOR", "
 
 TEST_CASE("every dialogue file is named by the key of its line", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::map<std::string, std::filesystem::path> ldByName;
     for (const std::filesystem::path& path : languageLdFiles(root)) {
         ldByName[nameKey(file::toUtf8(path.stem()))] = path;
@@ -709,10 +685,7 @@ TEST_CASE("every dialogue file is named by the key of its line", "[game]")
 
 TEST_CASE("the quests name their strings by key", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Bytes data = readFile(root / "Resources" / "System_Quests.spf");
     const ByteSpan bytes(data.data(), data.size());
     const std::optional<container::List> top = container::parseList(bytes, Span{0, bytes.size()});
@@ -838,10 +811,7 @@ TEST_CASE("the quests name their strings by key", "[game]")
 
 TEST_CASE("a script line resolves to its text and its voice", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path mapPath = root / "Maps" / "domain_01" / "Main Domain" / "HalflingMain.omp";
     Result<map::Map> halfling = map::loadMap(mapPath);
     REQUIRE(halfling);

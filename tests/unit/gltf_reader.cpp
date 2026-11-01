@@ -881,7 +881,7 @@ GltfDocument readGltf(const std::filesystem::path& path)
                 if (type != kGlbJsonChunk) {
                     reader.fail("the first GLB chunk is not the JSON one");
                 }
-                text.assign(reinterpret_cast<const char*>(raw->data() + at), length);
+                text.assign(asText(ByteSpan(*raw).subspan(at, length)));
             } else if (type == kGlbBinChunk) {
                 doc.buffer.assign(raw->begin() + static_cast<long long>(at),
                                   raw->begin() + static_cast<long long>(at + length));
@@ -893,7 +893,7 @@ GltfDocument readGltf(const std::filesystem::path& path)
             reader.fail("the GLB chunks do not fill the file");
         }
     } else {
-        text.assign(reinterpret_cast<const char*>(raw->data()), raw->size());
+        text.assign(asText(*raw));
     }
 
     Result<json::Value> parsed = json::parse(text);

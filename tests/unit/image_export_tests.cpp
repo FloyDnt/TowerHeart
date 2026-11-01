@@ -7,6 +7,7 @@
 // and the wider sample, and are left out of a plain run.
 
 #include "game_sample.hpp"
+#include "test_env.hpp"
 
 #include <th/core/file.hpp>
 #include <th/export/export_job.hpp>
@@ -29,23 +30,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 /// The pipeline hands an exporter a callback that is always callable.
 const ProgressCallback kQuiet = [](const JobProgress&) {};
@@ -328,7 +316,7 @@ TEST_CASE("the faces of a cube map are named the way DDS orders them", "[image][
 
 TEST_CASE("the exporter writes a loose picture in the format it was asked for", "[image][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_image_export_loose");
+    const std::filesystem::path dir = scratchFolder("th_image_export_loose");
     const image::Image picture = makePicture(image::PixelFormat::Bgra8, 8, 8, 4);
     const Result<Bytes> stored = image::encodeDds(picture);
     REQUIRE(stored);
@@ -447,7 +435,7 @@ namespace {
 void checkDdsExport(const project::Catalog& catalog, const std::filesystem::path& root,
                     const std::vector<AssetRef>& assets, const std::string& outName)
 {
-    const std::filesystem::path out = makeOutputDir(outName);
+    const std::filesystem::path out = scratchFolder(outName);
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -469,10 +457,7 @@ void checkDdsExport(const project::Catalog& catalog, const std::filesystem::path
 
 TEST_CASE("twenty pictures of every picture class go out as DDS", "[image][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -487,10 +472,7 @@ TEST_CASE("twenty pictures of every picture class go out as DDS", "[image][expor
 
 TEST_CASE("every picture of the installation goes out as DDS", "[.sweep][image][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -558,7 +540,7 @@ void checkPngReadBack(const project::Catalog& catalog, const std::filesystem::pa
                       const std::vector<AssetRef>& assets, const std::string& outName)
 {
     const size_t files = assets.size() + 5;
-    const std::filesystem::path out = makeOutputDir(outName);
+    const std::filesystem::path out = scratchFolder(outName);
     ExportContext context;
     context.gameRoot = root;
     context.packs = &packs;
@@ -598,10 +580,7 @@ void checkPngReadBack(const project::Catalog& catalog, const std::filesystem::pa
 
 TEST_CASE("ten pictures of every stored format come back through a reader", "[image][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -620,10 +599,7 @@ TEST_CASE("ten pictures of every stored format come back through a reader", "[im
 
 TEST_CASE("two hundred pictures of every stored format come back through a reader", "[.sweep][image][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -642,10 +618,7 @@ TEST_CASE("two hundred pictures of every stored format come back through a reade
 
 TEST_CASE("every picture of the installation goes out as PNG", "[.sweep][image][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -657,7 +630,7 @@ TEST_CASE("every picture of the installation goes out as PNG", "[.sweep][image][
     }
     REQUIRE(assets.size() == 7290);
 
-    const std::filesystem::path out = makeOutputDir("th_image_export_game_png_all");
+    const std::filesystem::path out = scratchFolder("th_image_export_game_png_all");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;

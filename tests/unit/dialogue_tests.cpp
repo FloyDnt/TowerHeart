@@ -4,6 +4,7 @@
 // all; the [game] ones are skipped unless TH_GAME_ROOT points at the game.
 
 #include "dialogue_index.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/project/catalog.hpp>
@@ -15,15 +16,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::app;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 project::AssetEntry makeEntry(const std::string& file, u64 size)
 {
@@ -140,10 +136,7 @@ TEST_CASE("buildDialogueTree leaves a scene without a companion unmarked", "[dia
 
 TEST_CASE("the installation holds exactly the surveyed free dialogue lines", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
 
@@ -160,10 +153,7 @@ TEST_CASE("the installation holds exactly the surveyed free dialogue lines", "[g
 
 TEST_CASE("every free dialogue file name parses and the scene/companion counts hold", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
 

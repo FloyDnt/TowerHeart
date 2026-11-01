@@ -1,3 +1,5 @@
+#include "test_env.hpp"
+
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 
@@ -6,15 +8,9 @@
 #include <fstream>
 #include <sstream>
 
-namespace {
+using namespace th::test;
 
-std::filesystem::path makeTempDir(const char* name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
+namespace {
 
 std::string readFile(const std::filesystem::path& path)
 {
@@ -28,7 +24,7 @@ std::string readFile(const std::filesystem::path& path)
 
 TEST_CASE("log file sink writes lines", "[log]")
 {
-    const std::filesystem::path dir = makeTempDir("th_log_tests_basic");
+    const std::filesystem::path dir = scratchFolder("th_log_tests_basic");
     const th::log::Level previous = th::log::minimumLevel();
     th::log::setMinimumLevel(th::log::Level::Info);
     const int id = th::log::addFileSink(dir, "towerheart");
@@ -43,7 +39,7 @@ TEST_CASE("log file sink writes lines", "[log]")
 
 TEST_CASE("log file sink respects minimum level", "[log]")
 {
-    const std::filesystem::path dir = makeTempDir("th_log_tests_level");
+    const std::filesystem::path dir = scratchFolder("th_log_tests_level");
     const th::log::Level previous = th::log::minimumLevel();
     th::log::setMinimumLevel(th::log::Level::Info);
     const int id = th::log::addFileSink(dir, "towerheart");
@@ -60,7 +56,7 @@ TEST_CASE("log file sink respects minimum level", "[log]")
 
 TEST_CASE("log file sink rotates once the file grows past the limit", "[log]")
 {
-    const std::filesystem::path dir = makeTempDir("th_log_tests_rotate");
+    const std::filesystem::path dir = scratchFolder("th_log_tests_rotate");
     const th::log::Level previous = th::log::minimumLevel();
     th::log::setMinimumLevel(th::log::Level::Info);
     const int id = th::log::addFileSink(dir, "towerheart", 200, 3);

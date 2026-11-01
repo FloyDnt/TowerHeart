@@ -3,6 +3,8 @@
 // what it turns down; the [game] ones pin the counts of the installation and
 // use the maps that do store a level as the control.
 
+#include "test_env.hpp"
+
 #include <th/core/content_root.hpp>
 #include <th/map/map.hpp>
 
@@ -14,15 +16,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 constexpr u32 kGrid = 48;
 constexpr u16 kLand = 640; // raw height 20.0
@@ -161,10 +158,7 @@ TEST_CASE("a grid too small to hold a basin answers with none", "[map]")
 
 TEST_CASE("the maps of the installation split into stored and inferred water", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t maps = 0;
     size_t stored = 0;     // maps that carry field 36
     size_t inferred = 0;   // maps that do not

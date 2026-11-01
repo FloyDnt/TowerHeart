@@ -7,6 +7,7 @@
 // small PC packs and six mangled copies of the console particle map.
 
 #include "lzx_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/file_kind.hpp>
 #include <th/container/list.hpp>
@@ -29,16 +30,6 @@
 
 using namespace th;
 using namespace th::test;
-
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-} // namespace
 
 TEST_CASE("an uncompressed LZX block hands its bytes back", "[container]")
 {
@@ -141,10 +132,7 @@ TEST_CASE("a pack cut into compressed blocks opens as the pack inside", "[contai
 
 TEST_CASE("the seven packed files of the root are packs of the console build", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     struct Expected
     {
         const char* file;
@@ -199,10 +187,7 @@ TEST_CASE("the seven packed files of the root are packs of the console build", "
 
 TEST_CASE("the other five colour files of the root are small PC packs of an older build", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     struct Expected
     {
         const char* file;
@@ -261,10 +246,7 @@ TEST_CASE("the other five colour files of the root are small PC packs of an olde
 
 TEST_CASE("the texture set maps are the console particle map with its zero bytes spaced out", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // item 87 of the system pack: {10 size, 11 the table behind the magic CPTX}
     Result<container::Pack> system = container::Pack::open(root / "Resources" / "System.psp");
     REQUIRE(system);

@@ -5,6 +5,7 @@
 // makes to the rows.
 
 #include "outliner_tree.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/map/map.hpp>
@@ -19,15 +20,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::app;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 map::Entity entityOf(u32 id, map::EntityFamily family, u32 templateId, std::string scriptName = {}, bool placed = true)
 {
@@ -394,10 +390,7 @@ TEST_CASE("an edit changes the rows of the outliner in place", "[outliner]")
 
 TEST_CASE("the outliner of PaladinMain lists its 5 866 entities", "[game][outliner]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::filesystem::path path;
     for (const ContentFile& f : ContentRoot(root).scan()) {
         if (f.kind == ContentKind::Map && f.path.filename() == "PaladinMain.omp") {

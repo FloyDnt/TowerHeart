@@ -6,6 +6,8 @@
 // it; the [game] cases run over the installation and are skipped unless
 // TH_GAME_ROOT is set.
 
+#include "test_env.hpp"
+
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
@@ -26,24 +28,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::error_code error;
-    std::filesystem::remove_all(dir, error);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 void removeTree(const std::filesystem::path& dir)
 {
@@ -55,7 +43,7 @@ std::string textOf(const std::filesystem::path& file)
 {
     const Result<Bytes> bytes = file::readAll(file);
     REQUIRE(bytes);
-    return std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    return std::string(asText(*bytes));
 }
 
 /// Reads a comma separated file back the way RFC 4180 spells it, which is
@@ -227,10 +215,7 @@ TEST_CASE("a written table comes back through the JSON reader row for row", "[te
 
 TEST_CASE("the text of the installation goes out as tables, blocks and quests", "[text][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -242,7 +227,7 @@ TEST_CASE("the text of the installation goes out as tables, blocks and quests", 
     // items of the system pack), 42 enciphered Language files, and the quests
     REQUIRE(assets->size() == 165 + 1);
 
-    const std::filesystem::path out = makeOutputDir("th_text_all");
+    const std::filesystem::path out = scratchFolder("th_text_all");
     ExportRequest request;
     request.assets = *assets;
     request.options.outputDir = out;
@@ -332,10 +317,7 @@ TEST_CASE("the text of the installation goes out as tables, blocks and quests", 
 
 TEST_CASE("the two blocks of one tag land on two files of their own", "[text][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     ExportContext context;
     context.gameRoot = root;
     const Result<std::vector<AssetRef>> assets = textAssets(context);

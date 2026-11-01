@@ -4,6 +4,7 @@
 // counts the calls of the scripts of a map of the installation.
 
 #include "lua_oracle.hpp"
+#include "test_env.hpp"
 
 #include <th/map/map.hpp>
 #include <th/script/call_sites.hpp>
@@ -18,6 +19,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
@@ -62,12 +64,6 @@ script::LuaFunction functionOf(std::vector<script::LuaConstant> constants, std::
     f.constants = std::move(constants);
     f.code = std::move(code);
     return f;
-}
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
 } // namespace

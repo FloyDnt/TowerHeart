@@ -3,6 +3,8 @@
 // is whether they bound the model once its parts are posed the way the viewer
 // draws them: a rigid part hangs on a bone and its vertices are stored in the
 // space of that bone.
+#include "test_env.hpp"
+
 #include <th/core/content_root.hpp>
 #include <th/geometry/material_class.hpp>
 #include <th/project/catalog.hpp>
@@ -19,14 +21,9 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// Is the point inside the box, with a tolerance of a thousandth of the half
 /// size plus a millimetre of the game unit?
@@ -80,10 +77,7 @@ std::vector<glm::vec3> posedVertices(const render::ModelPart& part)
 
 TEST_CASE("the boxes of field 50 against the posed models that carry them", "[.sweep][model][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const ContentRoot content(root);
     REQUIRE(content.valid());
     const Result<project::Catalog> catalog = project::Catalog::build(content);

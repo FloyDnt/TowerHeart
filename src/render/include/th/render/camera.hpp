@@ -79,11 +79,9 @@ public:
     void framePreset(Preset preset, const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
     void setProjectionMode(Projection projection) { m_projection = projection; }
-    [[nodiscard]] Projection projectionMode() const { return m_projection; }
     /// World units the frame covers vertically in the orthographic mode;
     /// frame() and framePreset() set it from the box they are given.
     void setOrthoHeight(float height);
-    [[nodiscard]] float orthoHeight() const { return m_orthoHeight; }
 
     void setFov(float degrees) { m_fovDegrees = degrees; }
     void setClip(float near, float far)
@@ -91,8 +89,6 @@ public:
         m_near = near;
         m_far = far;
     }
-    [[nodiscard]] float nearPlane() const { return m_near; }
-    [[nodiscard]] float farPlane() const { return m_far; }
 
     [[nodiscard]] float yaw() const { return m_yaw; }
     [[nodiscard]] float pitch() const { return m_pitch; }

@@ -206,12 +206,6 @@ void HexView::highlight(Span span)
     viewport()->update();
 }
 
-void HexView::clearHighlight()
-{
-    m_highlight = Span{};
-    viewport()->update();
-}
-
 u64 HexView::offsetAt(const QPoint& point) const
 {
     if (m_layout.span.empty()) {

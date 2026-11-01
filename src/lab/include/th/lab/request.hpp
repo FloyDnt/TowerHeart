@@ -21,8 +21,6 @@ enum class LabView
     Find
 };
 
-[[nodiscard]] const char* labViewName(LabView view);
-
 /// What to open in the bench and what to show of it.
 struct LabRequest
 {

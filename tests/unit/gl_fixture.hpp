@@ -5,12 +5,13 @@
 // an anonymous namespace so that two test files share one context instead of
 // creating one each.
 
+#include "test_env.hpp"
+
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/render/offscreen.hpp>
 #include <th/render/renderer.hpp>
 
-#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -81,13 +82,6 @@ inline Status writeTga(const std::filesystem::path& path, u32 width, u32 height,
         w.u8v(rgba[i + 3]);
     }
     return file::writeAll(path, w.buffer());
-}
-
-/// Installation the [game] tests read; empty when the variable is not set.
-inline std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
 /// Where the rendered frames of a run are left behind.

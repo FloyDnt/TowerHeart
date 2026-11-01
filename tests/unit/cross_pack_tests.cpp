@@ -1,4 +1,5 @@
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -22,6 +23,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
@@ -480,20 +482,11 @@ bool geometryKind(AssetKind kind)
            kind == AssetKind::Animation || kind == AssetKind::Texture;
 }
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 } // namespace
 
 TEST_CASE("every geometry reference of the installation resolves", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     const ContentRoot content(root);
     REQUIRE(content.valid());

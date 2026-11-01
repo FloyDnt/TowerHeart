@@ -1,4 +1,5 @@
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -16,6 +17,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
@@ -50,15 +52,6 @@ geometry::Skeleton namedSkeleton(const std::vector<std::string>& names)
         skeleton.bones.push_back(bone);
     }
     return skeleton;
-}
-
-std::filesystem::path makeRoot(const std::string& name)
-{
-    const std::filesystem::path root = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root / "Resources");
-    std::filesystem::create_directories(root / "Maps");
-    return root;
 }
 
 /// The four clips of the synthetic pack: one fully on skeleton A, one mostly
@@ -99,12 +92,6 @@ void checkSameIndex(const project::AnimationIndex& a, const project::AnimationIn
     CHECK(firstClip.empty());
 }
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 /// The skeleton of one model record of the installation, found by pack file
 /// name and chunk so the test does not depend on catalog order.
 geometry::Skeleton skeletonOf(const project::Catalog& catalog, project::PackCache& packs, const std::string& fileName,
@@ -128,7 +115,7 @@ geometry::Skeleton skeletonOf(const project::Catalog& catalog, project::PackCach
 
 TEST_CASE("a clip scores by the share of its tracks that find a bone", "[animations]")
 {
-    const std::filesystem::path root = makeRoot("th_anim_index_score");
+    const std::filesystem::path root = scratchInstallation("th_anim_index_score");
     REQUIRE(file::writeAll(root / "Resources" / "Clips.prp", clipsPack()));
     const project::Catalog catalog = catalogOf(root);
     project::PackCache packs;
@@ -178,7 +165,7 @@ TEST_CASE("a clip scores by the share of its tracks that find a bone", "[animati
 
 TEST_CASE("the animation index cache is written once and reused on the next build", "[animations]")
 {
-    const std::filesystem::path root = makeRoot("th_anim_index_cache");
+    const std::filesystem::path root = scratchInstallation("th_anim_index_cache");
     const std::filesystem::path packFile = root / "Resources" / "Clips.prp";
     REQUIRE(file::writeAll(packFile, clipsPack()));
     const std::filesystem::path cacheFile = root / "cache" / "animations.bin";
@@ -227,7 +214,7 @@ TEST_CASE("the animation index cache is written once and reused on the next buil
 
 TEST_CASE("a damaged animation index cache falls back to a full pass", "[animations]")
 {
-    const std::filesystem::path root = makeRoot("th_anim_index_damaged");
+    const std::filesystem::path root = scratchInstallation("th_anim_index_damaged");
     REQUIRE(file::writeAll(root / "Resources" / "Clips.prp", clipsPack()));
     const std::filesystem::path cacheFile = root / "cache" / "animations.bin";
     project::PackCache packs;
@@ -270,10 +257,7 @@ TEST_CASE("a damaged animation index cache falls back to a full pass", "[animati
 
 TEST_CASE("shared animations of the installation match the plan skeletons", "[animations][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path cacheFile =
         std::filesystem::temp_directory_path() / "th_anim_index_game" / "animations.bin";
     std::filesystem::remove_all(cacheFile.parent_path());

@@ -5,6 +5,7 @@
 // with and without the expansion, and the hidden [.shots] case writes the
 // frames of the oak and the pine for the eyes of the owner.
 #include "gl_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -172,10 +173,7 @@ TEST_CASE("the oak of the halfling set grows a crown out of its sprite sheet", "
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     // the oak keeps its meshes, materials and maps in its own pack
@@ -224,10 +222,7 @@ TEST_CASE("frames of two trees with and without their sprite crowns", "[.shots][
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     struct Wanted

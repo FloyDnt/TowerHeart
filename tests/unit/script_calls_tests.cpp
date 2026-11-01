@@ -5,6 +5,7 @@
 // numbers of SlaveCamp and, hidden behind [.sweep], of every map.
 
 #include "lua_oracle.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/map/map.hpp>
@@ -21,15 +22,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 map::Entity placedEntity(u32 id, const std::string& scriptName, const Vec3& position)
 {

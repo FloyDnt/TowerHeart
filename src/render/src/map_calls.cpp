@@ -55,15 +55,9 @@ void addCallArrow(LineBatch& batch, const glm::vec3& from, const glm::vec3& to, 
     glm::vec3 side = glm::cross(back, glm::vec3(0.0f, 1.0f, 0.0f));
     side = glm::dot(side, side) < 1e-6f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::normalize(side);
     const float head = std::min(kCallHeadLength, length / 3.0f);
-    const auto line = [&batch, &color](const glm::vec3& p, const glm::vec3& q) {
-        batch.points.push_back(p);
-        batch.points.push_back(q);
-        batch.colors.push_back(color);
-        batch.colors.push_back(color);
-    };
-    line(a, b);
-    line(b, b + (back + side * kCallHeadSpread) * head);
-    line(b, b + (back - side * kCallHeadSpread) * head);
+    batch.addLine(a, b, color);
+    batch.addLine(b, b + (back + side * kCallHeadSpread) * head, color);
+    batch.addLine(b, b + (back - side * kCallHeadSpread) * head, color);
 }
 
 LineBatch callLines(const map::MapScriptCalls& calls, const MapFilter& filter)

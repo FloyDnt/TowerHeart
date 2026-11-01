@@ -7,6 +7,7 @@
 #include "edit_sessions.hpp"
 #include "map_builders.hpp"
 #include "mini_pack.hpp"
+#include "test_env.hpp"
 #include "text_builders.hpp"
 
 #include <th/core/byte_writer.hpp>
@@ -118,12 +119,6 @@ std::vector<std::string> filesOf(const std::vector<EditSessions::HistoryStep>& h
         out.push_back(step.file);
     }
     return out;
-}
-
-Bytes bytesOf(const EditSessions::Session& session)
-{
-    REQUIRE(session);
-    return Bytes(session->bytes().begin(), session->bytes().end());
 }
 
 } // namespace

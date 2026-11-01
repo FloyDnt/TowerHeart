@@ -35,7 +35,8 @@ inline constexpr u32 kPayloadData = 31;
 /// two (id, offset) pairs of the payload list, then the four size bytes.
 inline constexpr u64 kDataAtPayloadOffset = 9;
 
-inline ByteSpan asBytes(const void* data, size_t count)
+/// The bytes of values as they lie in memory, for samples and junk.
+inline ByteSpan memoryBytes(const void* data, size_t count)
 {
     return ByteSpan(static_cast<const u8*>(data), count);
 }
@@ -180,7 +181,7 @@ inline Bytes tinyWave()
     static constexpr std::array<i16, 4> kSamples{5, -5, 10, -10};
     ByteWriter chunks;
     putChunk(chunks, "fmt ", pcmFormat(1, 8000));
-    putChunk(chunks, "data", asBytes(kSamples.data(), sizeof(kSamples)));
+    putChunk(chunks, "data", memoryBytes(kSamples.data(), sizeof(kSamples)));
     return riffWave(chunks.buffer());
 }
 

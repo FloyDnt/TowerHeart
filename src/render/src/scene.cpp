@@ -25,14 +25,25 @@ void appendBoxEdges(LineBatch& batch, const glm::vec3 (&corners)[8], const glm::
     const int edges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
                               {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
     for (const auto& e : edges) {
-        batch.points.push_back(corners[e[0]]);
-        batch.points.push_back(corners[e[1]]);
-        batch.colors.push_back(color);
-        batch.colors.push_back(color);
+        batch.addLine(corners[e[0]], corners[e[1]], color);
     }
 }
 
 } // namespace
+
+void LineBatch::addLine(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color)
+{
+    points.push_back(from);
+    points.push_back(to);
+    colors.push_back(color);
+    colors.push_back(color);
+}
+
+void LineBatch::append(const LineBatch& other)
+{
+    points.insert(points.end(), other.points.begin(), other.points.end());
+    colors.insert(colors.end(), other.colors.begin(), other.colors.end());
+}
 
 void Scene::clear()
 {
@@ -80,14 +91,8 @@ LineBatch makeGrid(float extent, float step, const glm::vec4& color, const glm::
     for (int i = -n; i <= n; ++i) {
         const float t = static_cast<float>(i) * step;
         const glm::vec4 c = i == 0 ? axisColor : color;
-        batch.points.emplace_back(t, 0.0f, -extent);
-        batch.points.emplace_back(t, 0.0f, extent);
-        batch.colors.push_back(c);
-        batch.colors.push_back(c);
-        batch.points.emplace_back(-extent, 0.0f, t);
-        batch.points.emplace_back(extent, 0.0f, t);
-        batch.colors.push_back(c);
-        batch.colors.push_back(c);
+        batch.addLine(glm::vec3(t, 0.0f, -extent), glm::vec3(t, 0.0f, extent), c);
+        batch.addLine(glm::vec3(-extent, 0.0f, t), glm::vec3(extent, 0.0f, t), c);
     }
     return batch;
 }
@@ -239,10 +244,7 @@ LineBatch makeSkeleton(const geometry::Skeleton& skeleton, const std::vector<Mat
         const glm::vec3 joint = positionOf(i);
         const i32 parent = skeleton.bones[i].parent;
         if (parent >= 0 && static_cast<size_t>(parent) < count) {
-            batch.points.push_back(positionOf(static_cast<size_t>(parent)));
-            batch.points.push_back(joint);
-            batch.colors.push_back(boneColor);
-            batch.colors.push_back(boneColor);
+            batch.addLine(positionOf(static_cast<size_t>(parent)), joint, boneColor);
         }
         if (jointSize <= 0.0f) {
             continue;
@@ -250,10 +252,7 @@ LineBatch makeSkeleton(const geometry::Skeleton& skeleton, const std::vector<Mat
         for (int axis = 0; axis < 3; ++axis) {
             glm::vec3 arm(0.0f);
             arm[axis] = jointSize;
-            batch.points.push_back(joint - arm);
-            batch.points.push_back(joint + arm);
-            batch.colors.push_back(jointColor);
-            batch.colors.push_back(jointColor);
+            batch.addLine(joint - arm, joint + arm, jointColor);
         }
     }
     return batch;

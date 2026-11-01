@@ -6,6 +6,8 @@
 // the files; the rule the editor takes from them (lab::entityRecordRule, the
 // sequences of lab::entityFieldSequence) is checked against them here.
 
+#include "test_env.hpp"
+
 #include <th/container/list.hpp>
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -34,14 +36,9 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 std::vector<ContentFile> filesOf(const std::filesystem::path& root, ContentKind kind)
 {
@@ -365,10 +362,7 @@ TEST_CASE("the class bytes of an entity are the ones of its template but the cla
           "class picks",
           "[map][record][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const map::TemplateIndex* templates = templateIndex(root);
     REQUIRE(templates != nullptr);
     size_t entities = 0;
@@ -461,10 +455,7 @@ TEST_CASE("the class bytes of an entity are the ones of its template but the cla
 
 TEST_CASE("the fields every entity of a class carries settle the record of a new one", "[map][record][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::map<u8, ClassStat> families;               // by kind, the second class byte
     std::map<std::array<u8, 4>, ClassStat> classes; // by the four class bytes
     size_t maps = 0;
@@ -617,10 +608,7 @@ TEST_CASE("the fields every entity of a class carries settle the record of a new
 
 TEST_CASE("the fields of a record lie in one sequence per class, on the maps and in the packs", "[map][record][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::map<std::string, OrderStat> orders; // "entity", "entity kind 70", "map (100,0,70,0)", "pack (..)"
     for (const ContentFile& f : filesOf(root, ContentKind::Map)) {
         Result<Bytes> data = file::readAll(f.path);

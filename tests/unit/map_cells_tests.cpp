@@ -3,6 +3,8 @@
 // (task 7.2a); bits 0, 2 and 3 are rare, and the census here is what the
 // files say about them: where they sit and how steep the cells under them
 // are. Nothing of it names a meaning; the numbers are pinned as facts.
+#include "test_env.hpp"
+
 #include <th/core/content_root.hpp>
 #include <th/map/map.hpp>
 
@@ -16,14 +18,9 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// Largest height difference to a four-neighbour, in units per cell.
 f32 slopeAt(const map::Terrain& t, u32 x, u32 z)
@@ -49,10 +46,7 @@ f32 slopeAt(const map::Terrain& t, u32 x, u32 z)
 
 TEST_CASE("the rare flag bits and the sector grid of every map", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t maps = 0;
     size_t cellsWithBit[4] = {0, 0, 0, 0};
     size_t mapsWithBit[4] = {0, 0, 0, 0};

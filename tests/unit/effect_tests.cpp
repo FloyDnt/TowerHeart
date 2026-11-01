@@ -6,6 +6,7 @@
 
 #include "effect_builders.hpp"
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
@@ -25,16 +26,6 @@ using namespace th;
 using namespace th::test;
 using namespace th::test::fx;
 using Catch::Approx;
-
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-} // namespace
 
 TEST_CASE("an effect record parses into its particle types and their events", "[effect]")
 {
@@ -189,10 +180,7 @@ TEST_CASE("the links of a template name an effect by global id and name", "[effe
 
 TEST_CASE("every effect of the installation parses and the survey numbers hold", "[effect][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const ContentRoot content(root);
     REQUIRE(content.valid());
 

@@ -13,6 +13,7 @@
 #include "gltf_reader.hpp"
 #include "map_fixture.hpp"
 #include "mini_pack.hpp"
+#include "test_env.hpp"
 
 #include <th/core/file.hpp>
 #include <th/export/export_job.hpp>
@@ -34,21 +35,13 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 using Catch::Approx;
 
 namespace {
 
 const ProgressCallback kQuiet = [](const JobProgress&) {};
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::error_code code;
-    std::filesystem::remove_all(dir, code);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 /// A grid of `width` by `height` cells, every one of them ground (flags bit 1)
 /// on palette tile 0 at height zero.
@@ -388,7 +381,7 @@ MiniInstallation makeInstallation(const std::string& name, const map::Terrain& t
                                   const std::vector<GroupSpec>& groups, u32 templateId)
 {
     MiniInstallation out;
-    out.root = makeOutputDir(name);
+    out.root = scratchFolder(name);
     std::filesystem::create_directories(out.root / "Resources");
     std::filesystem::create_directories(out.root / "Maps");
     REQUIRE(file::writeAll(out.root / "Resources" / "Mini.prp", ByteSpan(modelPack(templateId))));
@@ -469,7 +462,7 @@ TEST_CASE("the height grid becomes one mesh with the winding of the records", "[
 
 TEST_CASE("the landscape comes back counter clockwise from the document", "[map][export]")
 {
-    const std::filesystem::path out = makeOutputDir("th_map_export_terrain");
+    const std::filesystem::path out = scratchFolder("th_map_export_terrain");
     GltfScene scene;
     scene.name = "terrain only";
     GltfPart part;
@@ -637,7 +630,7 @@ TEST_CASE("the cell data and the cover mask go out as pictures", "[map][export]"
 
 TEST_CASE("a model is written once and placed by a node per copy", "[map][export]")
 {
-    const std::filesystem::path out = makeOutputDir("th_map_export_instances");
+    const std::filesystem::path out = scratchFolder("th_map_export_instances");
     GltfScene scene;
     scene.name = "two copies";
     GltfPart body;
@@ -704,7 +697,7 @@ TEST_CASE("the transform of a node is the instance matrix of the renderer", "[ma
         entities.push_back(entity);
     }
 
-    const std::filesystem::path out = makeOutputDir("th_map_export_transform");
+    const std::filesystem::path out = scratchFolder("th_map_export_transform");
     GltfScene scene;
     scene.name = "placed";
     GltfPart part;
@@ -820,7 +813,7 @@ TEST_CASE("a synthetic map goes out as its landscape and its objects", "[map][ex
 
     SECTION("the whole run writes the scene, the report and the entity table")
     {
-        const std::filesystem::path out = makeOutputDir("th_map_export_mini_out");
+        const std::filesystem::path out = scratchFolder("th_map_export_mini_out");
         ExporterRegistry registry;
         registry.add(std::make_unique<MapExporter>());
         ExportRequest request;
@@ -853,13 +846,12 @@ TEST_CASE("a synthetic map goes out as its landscape and its objects", "[map][ex
         }
         const Result<Bytes> csv = file::readAll(directory / "Test.entities.csv");
         REQUIRE(csv);
-        const std::string text(reinterpret_cast<const char*>(csv->data()), csv->size());
+        const std::string text(asText(*csv));
         CHECK(text == buildEntityCsv(*parsed, *mini.templates));
 
         const Result<Bytes> json = file::readAll(directory / "Test.map.json");
         REQUIRE(json);
-        const Result<json::Value> report2 =
-            json::parse(std::string_view(reinterpret_cast<const char*>(json->data()), json->size()));
+        const Result<json::Value> report2 = json::parse(asText(*json));
         REQUIRE(report2);
         CHECK(report2->get("counts").get("placed").asInt() == 3);
         CHECK(report2->get("water").get("source").asString() == "inferred");
@@ -873,7 +865,7 @@ TEST_CASE("a synthetic map goes out as its landscape and its objects", "[map][ex
         const Result<MapGltfScene> nodes = buildMapGltfScene(*parsed, *mini.templates, context, options, more);
         REQUIRE(nodes);
         CHECK(nodes->counts.emptyNodes == 1);
-        const std::filesystem::path out = makeOutputDir("th_map_export_mini_nodes");
+        const std::filesystem::path out = scratchFolder("th_map_export_mini_nodes");
         const thtest::GltfDocument doc = writeAndRead(nodes->scene, out, "Test");
         INFO(doc.report());
         REQUIRE(doc.valid());
@@ -899,10 +891,7 @@ TEST_CASE("a synthetic map goes out as its landscape and its objects", "[map][ex
 
 TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
 {
-    const std::filesystem::path root = th::test::gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = th::test::gameRootOrSkip();
     const map::TemplateIndex* index = th::test::TemplateFixture::instance().index();
     if (index == nullptr) {
         SKIP(th::test::TemplateFixture::instance().failure());
@@ -951,7 +940,7 @@ TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
     CHECK(built->counts.fromEnvironmentPack == objects.stats.fromEnvironmentPack);
     REQUIRE(built->terrainAlbedo != nullptr);
 
-    const std::filesystem::path out = makeOutputDir("th_map_export_slavecamp");
+    const std::filesystem::path out = scratchFolder("th_map_export_slavecamp");
     ExporterRegistry registry;
     registry.add(std::make_unique<MapExporter>());
     ExportRequest request;
@@ -1000,13 +989,12 @@ TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
     // prints, character for character
     const Result<Bytes> csv = file::readAll(directory / "SlaveCamp.entities.csv");
     REQUIRE(csv);
-    const std::string text(reinterpret_cast<const char*>(csv->data()), csv->size());
+    const std::string text(asText(*csv));
     CHECK(text == buildEntityCsv(*parsed, *index));
 
     const Result<Bytes> json = file::readAll(directory / "SlaveCamp.map.json");
     REQUIRE(json);
-    const Result<json::Value> parsedJson =
-        json::parse(std::string_view(reinterpret_cast<const char*>(json->data()), json->size()));
+    const Result<json::Value> parsedJson = json::parse(asText(*json));
     REQUIRE(parsedJson);
     CHECK(parsedJson->get("counts").get("placed").asInt() == 1465);
     CHECK(parsedJson->get("environment").get("resolved").asBool());
@@ -1016,10 +1004,7 @@ TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
 
 TEST_CASE("the bake of SlaveCamp paints the cells it is meant to", "[map][export][game]")
 {
-    const std::filesystem::path root = th::test::gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = th::test::gameRootOrSkip();
     const map::TemplateIndex* index = th::test::TemplateFixture::instance().index();
     if (index == nullptr) {
         SKIP(th::test::TemplateFixture::instance().failure());
@@ -1150,10 +1135,7 @@ TEST_CASE("the bake of SlaveCamp paints the cells it is meant to", "[map][export
 
 TEST_CASE("every map of the installation goes out as a scene", "[.sweep][map][export][game]")
 {
-    const std::filesystem::path root = th::test::gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = th::test::gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     std::vector<AssetRef> maps;
@@ -1164,7 +1146,7 @@ TEST_CASE("every map of the installation goes out as a scene", "[.sweep][map][ex
     }
     REQUIRE(maps.size() == 37);
 
-    const std::filesystem::path out = makeOutputDir("th_map_export_all");
+    const std::filesystem::path out = scratchFolder("th_map_export_all");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;

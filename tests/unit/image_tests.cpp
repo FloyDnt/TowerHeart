@@ -1,4 +1,5 @@
 #include "image_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -18,6 +19,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
@@ -712,12 +714,6 @@ TEST_CASE("a DDS file with a broken header fails instead of crashing", "[image]"
 
 namespace {
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 bool powerOfTwo(u32 value)
 {
     return value != 0 && (value & (value - 1)) == 0;
@@ -753,10 +749,7 @@ Status writeTga(const std::filesystem::path& path, u32 width, u32 height, const 
 
 TEST_CASE("every picture record of the installation decodes", "[image][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     ContentRoot content(root);
     REQUIRE(content.valid());
 
@@ -855,10 +848,7 @@ TEST_CASE("every picture record of the installation decodes", "[image][game]")
 
 TEST_CASE("every loose DDS file of the installation decodes", "[image][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     ContentRoot content(root);
     size_t files = 0;
     for (const ContentFile& f : content.scan()) {
@@ -880,10 +870,7 @@ TEST_CASE("every loose DDS file of the installation decodes", "[image][game]")
 
 TEST_CASE("write a spread of decoded textures for a look by eye", "[image][game][.dump]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     struct Wanted
     {
         const char* pack;

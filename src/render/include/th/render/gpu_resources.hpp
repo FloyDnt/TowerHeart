@@ -214,8 +214,6 @@ public:
     [[nodiscard]] bool valid() const { return m_fbo != 0; }
     [[nodiscard]] u32 width() const { return m_width; }
     [[nodiscard]] u32 height() const { return m_height; }
-    /// Colour texture of a single sampled target; 0 when multisampled.
-    [[nodiscard]] unsigned colorTexture() const { return m_colorTexture; }
 
 private:
     unsigned m_fbo = 0;

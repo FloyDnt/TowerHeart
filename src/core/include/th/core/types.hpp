@@ -23,6 +23,18 @@ using f64 = double;
 using Bytes = std::vector<u8>;
 using ByteSpan = std::span<const u8>;
 
+/// Bytes read as characters one for one, and characters read back as bytes:
+/// no copy, no change of encoding; the view lives as long as its source.
+[[nodiscard]] inline std::string_view asText(ByteSpan bytes)
+{
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+[[nodiscard]] inline ByteSpan asBytes(std::string_view text)
+{
+    return {reinterpret_cast<const u8*>(text.data()), text.size()};
+}
+
 /// Byte range inside a file or buffer: [offset, end).
 struct Span
 {

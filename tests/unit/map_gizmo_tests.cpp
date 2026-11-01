@@ -6,6 +6,7 @@
 // gives the instance matrix of the preview. No window and no context.
 
 #include "map_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -606,22 +607,13 @@ TEST_CASE("a turn by the gizmo and the file agree on the quaternion", "[map][giz
 
 namespace {
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 constexpr u32 kRubbleId = 33554756; // Stair Rubble PQ_BLOCKER_01 of BASE, in front of the throne
 
 } // namespace
 
 TEST_CASE("the stair rubble of the tower turned by the gizmo is the file's turn", "[map][gizmo][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<Bytes> original = file::readAll(root / "Maps" / "Tower" / "Tower.omp");
     REQUIRE(original);
     Result<map::Map> parsed = map::parseMap(*original);
@@ -696,10 +688,7 @@ TEST_CASE("the stair rubble of the tower turned by the gizmo is the file's turn"
 
 TEST_CASE("which placed entities of the maps store a rotation and a seed", "[map][gizmo][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     struct Count
     {
         size_t placed = 0;

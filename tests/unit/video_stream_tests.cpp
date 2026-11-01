@@ -4,6 +4,8 @@
 // samples, so no test here opens a file or a sound device; the [game] case at
 // the end is the one that puts a real decoder behind the same queue.
 
+#include "test_env.hpp"
+
 #include <th/video/video.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -15,6 +17,7 @@
 #include <video_stream.hpp>
 
 using namespace th;
+using namespace th::test;
 using app::audioClockSeconds;
 using app::AudioRing;
 using app::frameIndexOfSeconds;
@@ -25,12 +28,6 @@ using app::VideoFrameSlot;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// A picture of the size the player would hand about, filled with one value so
 /// that a test can tell one buffer from another.
@@ -299,10 +296,7 @@ TEST_CASE("the first pictures of the attract video go through the queue in order
     if (!video::videoSupportAvailable()) {
         SKIP("this binary was built without TH_WITH_FFMPEG");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path path = root / "Video" / "Attract.bik";
     REQUIRE(std::filesystem::is_regular_file(path));
 

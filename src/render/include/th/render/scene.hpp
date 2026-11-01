@@ -115,6 +115,12 @@ struct LineBatch
     glm::mat4 transform{1.0f};
     bool depthTest = true;
     bool visible = true;
+
+    /// One segment in one colour.
+    void addLine(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color);
+    /// The segments of another batch in their colours; its transform and
+    /// switches stay behind.
+    void append(const LineBatch& other);
 };
 
 struct Light

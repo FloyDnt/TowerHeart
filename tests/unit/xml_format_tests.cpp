@@ -6,6 +6,7 @@
 // extra text items the way th_text's LocalizationIndex does, but independent
 // of it, so the block count of the format note stays pinned on its own.
 
+#include "test_env.hpp"
 #include "xml_block.hpp"
 #include "xml_format.hpp"
 
@@ -21,15 +22,10 @@
 #include <string_view>
 
 using namespace th;
+using namespace th::test;
 using namespace th::app;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// The text of a block without the NUL field 11 counts along with it.
 std::string_view xmlOf(const XmlBlock& block)
@@ -77,10 +73,7 @@ TEST_CASE("formatXml shows invalid XML unchanged rather than guessing", "[xml]")
 
 TEST_CASE("every XML block of the installation formats without falling back", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t packBlocks = 0;
     size_t emptyTemplates = 0;
     size_t systemBlocks = 0;

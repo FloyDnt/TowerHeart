@@ -1,3 +1,5 @@
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
@@ -15,6 +17,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
@@ -202,12 +205,6 @@ TEST_CASE("skinVertices matches hand computed answers", "[geometry]")
 
 namespace {
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 /// Largest difference between the stored world matrices and the computed
 /// ones, bones matched by name.
 f64 maxBoneDifference(const json::Value& golden, const geometry::Skeleton& skeleton, const std::vector<Mat4>& worlds)
@@ -233,15 +230,11 @@ f64 maxBoneDifference(const json::Value& golden, const geometry::Skeleton& skele
 
 TEST_CASE("the Beetle Run frame 5 matches the golden numbers", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     const Result<Bytes> text = file::readAll(std::filesystem::path(TH_TEST_DATA_DIR) / "beetle_run_frame5.json");
     REQUIRE(text);
-    const Result<json::Value> doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    const Result<json::Value> doc = json::parse(asText(*text));
     REQUIRE(doc);
 
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Beetle.prp");

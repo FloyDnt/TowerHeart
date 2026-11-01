@@ -21,8 +21,6 @@ enum class JobState
     Failed
 };
 
-[[nodiscard]] const char* jobStateName(JobState state);
-
 /// Snapshot of one tracked job, copied out of the registry so a reader never
 /// holds the lock while it builds widgets.
 struct JobInfo

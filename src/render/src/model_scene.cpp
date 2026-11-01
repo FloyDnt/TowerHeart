@@ -98,6 +98,10 @@ struct MaterialMaps
     return out;
 }
 
+/// Reads the look of a material record: the blend byte and the highlight off
+/// the record, the pictures of its class roles out of the packs, the cutout
+/// off the byte and the colour map handed in. A slot no reachable pack holds,
+/// or a cube map where a plane picture is wanted, leaves its picture null.
 [[nodiscard]] MaterialLook lookOf(const geometry::Material& material, const container::Pack& pack,
                                   const geometry::PackSource* source, const image::Image* diffuse, PictureCache* cache);
 
@@ -164,12 +168,6 @@ void PictureCache::put(const container::Pack& pack, const std::string& chunk,
                        std::shared_ptr<const image::Image> picture)
 {
     m_pictures[pictureKey(pack, chunk)] = std::move(picture);
-}
-
-MaterialLook materialLookOf(const geometry::Material& material, const container::Pack& pack,
-                            const geometry::PackSource* source, const image::Image* diffuse)
-{
-    return lookOf(material, pack, source, diffuse, nullptr);
 }
 
 namespace {

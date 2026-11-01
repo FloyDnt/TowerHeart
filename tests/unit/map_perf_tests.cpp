@@ -8,6 +8,7 @@
 // OpenGL 4.5.
 
 #include "map_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/map/map.hpp>
 #include <th/render/camera.hpp>
@@ -117,10 +118,7 @@ TEST_CASE("Heaven's Peak flies inside the frame budget from its heavy views", "[
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = test::gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = test::gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -286,10 +284,7 @@ TEST_CASE("two identical map frames disagree only by MSAA noise", "[render][gl][
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = test::gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = test::gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());

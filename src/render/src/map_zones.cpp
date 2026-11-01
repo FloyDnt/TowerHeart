@@ -15,14 +15,6 @@ glm::vec3 toGlm(const Vec3& v)
     return glm::vec3(v.x, v.y, v.z);
 }
 
-void addLine(LineBatch& batch, const glm::vec3& from, const glm::vec3& to, const glm::vec4& color)
-{
-    batch.points.push_back(from);
-    batch.points.push_back(to);
-    batch.colors.push_back(color);
-    batch.colors.push_back(color);
-}
-
 bool shown(const MapZone& entry, const MapFilter& filter)
 {
     return filter.zones && filter.showsGroup(entry.zone.group) && filter.showsEntity(entry.zone.entityId);
@@ -45,7 +37,7 @@ void addZoneRing(LineBatch& batch, const glm::vec3& centre, f32 radius, const gl
     for (u32 i = 1; i <= kZoneSegments; ++i) {
         const f32 angle = kTwoPi * static_cast<f32>(i) / static_cast<f32>(kZoneSegments);
         const glm::vec3 next = centre + glm::vec3(radius * std::cos(angle), 0.0f, radius * std::sin(angle));
-        addLine(batch, previous, next, color);
+        batch.addLine(previous, next, color);
         previous = next;
     }
 }
@@ -53,8 +45,8 @@ void addZoneRing(LineBatch& batch, const glm::vec3& centre, f32 radius, const gl
 void addZone(LineBatch& batch, const map::EnvironmentZone& zone, const glm::vec4& color)
 {
     const glm::vec3 centre = toGlm(zone.position) + glm::vec3(0.0f, kZoneLift, 0.0f);
-    addLine(batch, centre - glm::vec3(kZoneCross, 0.0f, 0.0f), centre + glm::vec3(kZoneCross, 0.0f, 0.0f), color);
-    addLine(batch, centre - glm::vec3(0.0f, 0.0f, kZoneCross), centre + glm::vec3(0.0f, 0.0f, kZoneCross), color);
+    batch.addLine(centre - glm::vec3(kZoneCross, 0.0f, 0.0f), centre + glm::vec3(kZoneCross, 0.0f, 0.0f), color);
+    batch.addLine(centre - glm::vec3(0.0f, 0.0f, kZoneCross), centre + glm::vec3(0.0f, 0.0f, kZoneCross), color);
     addZoneRing(batch, centre, zone.rangeEnd, color);
     if (zone.rangeStart > 0.0f && zone.rangeStart != zone.rangeEnd) {
         addZoneRing(batch, centre, zone.rangeStart, glm::vec4(glm::vec3(color), color.a * kInnerRingShade));

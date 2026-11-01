@@ -220,12 +220,6 @@ void visitFields(ByteSpan file, const ClassSchema& root, const container::List& 
     sweep.visit(root, file, list, 0);
 }
 
-void visitLists(ByteSpan file, const ClassSchema& root, const container::List& list, const ListVisit& visit)
-{
-    Sweep sweep({}, visit);
-    sweep.visit(root, file, list, 0);
-}
-
 void visitSchema(ByteSpan file, const ClassSchema& root, const container::List& list, const FieldVisit& fieldVisit,
                  const ListVisit& listVisit)
 {

@@ -105,7 +105,7 @@ ObjDocument readObj(const std::filesystem::path& path)
         doc.problems.push_back("cannot read the file: " + raw.error().message);
         return doc;
     }
-    const std::string text(reinterpret_cast<const char*>(raw->data()), raw->size());
+    const std::string text(asText(*raw));
 
     ObjObject* current = nullptr;
     std::string activeMaterial;
@@ -206,7 +206,7 @@ ObjDocument readObj(const std::filesystem::path& path)
         if (!mtlRaw) {
             doc.problems.push_back("mtllib " + doc.mtllib + " cannot be read: " + mtlRaw.error().message);
         } else {
-            const std::string mtlText(reinterpret_cast<const char*>(mtlRaw->data()), mtlRaw->size());
+            const std::string mtlText(asText(*mtlRaw));
             std::istringstream mtlStream(mtlText);
             std::string mtlRawLine;
             ObjMaterial* material = nullptr;

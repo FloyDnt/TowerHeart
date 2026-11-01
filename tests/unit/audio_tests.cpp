@@ -6,6 +6,7 @@
 // points at the game folder; the synthetic ones need no files at all.
 
 #include "audio_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/audio/audio.hpp>
 #include <th/container/list.hpp>
@@ -29,15 +30,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::test::sounds;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 std::string lowered(std::string_view text)
 {
@@ -345,10 +341,7 @@ size_t count(const std::vector<Sound>& sounds, Predicate predicate)
 
 TEST_CASE("the installation holds one sound record per sound effect and voice line", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     CHECK(sounds.size() == 6515);
@@ -372,10 +365,7 @@ TEST_CASE("the installation holds one sound record per sound effect and voice li
 
 TEST_CASE("every sound record stores the same fields in the same order", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     // the list of a sound record never needs the i32 section: 5 or 6 fields,
@@ -418,10 +408,7 @@ TEST_CASE("every sound record stores the same fields in the same order", "[game]
 
 TEST_CASE("the payload field of a sound record wraps the audio file whole", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     // field 1 = list { 30 i32 size, 31 the file }, and nothing follows it
@@ -445,10 +432,7 @@ TEST_CASE("the payload field of a sound record wraps the audio file whole", "[ga
 
 TEST_CASE("the wave files of the sound records are plain PCM or IMA ADPCM", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     CHECK(count(sounds, [](const Sound& s) { return s.wave && s.wave->sizeMatchesPayload; }) == 6513);
@@ -473,10 +457,7 @@ TEST_CASE("the wave files of the sound records are plain PCM or IMA ADPCM", "[ga
 
 TEST_CASE("looping is marked in the wave file, not in the sound record", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     // 81 waves carry "smpl", the standard sampler chunk with the loop points.
@@ -489,10 +470,7 @@ TEST_CASE("looping is marked in the wave file, not in the sound record", "[game]
 
 TEST_CASE("the voice packs hold the same sound records as the resource packs", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     CHECK(survey(root).soundsPerVoicePack == std::map<std::string, size_t>{{"MinionVoiceData_ENGLISH.pvp", 163},
@@ -523,7 +501,7 @@ TEST_CASE("decodeWav reads 16 bit PCM", "[audio]")
     static constexpr std::array<i16, 6> kSamples{0, 1000, -1000, 32767, -32768, 500};
     ByteWriter chunks;
     putChunk(chunks, "fmt ", pcmFormat(1, 8000));
-    putChunk(chunks, "data", asBytes(kSamples.data(), sizeof(kSamples)));
+    putChunk(chunks, "data", memoryBytes(kSamples.data(), sizeof(kSamples)));
     const Bytes wave = riffWave(chunks.buffer());
 
     Result<audio::AudioInfo> info = audio::probe(wave, "tiny");
@@ -559,7 +537,7 @@ TEST_CASE("decodeWav keeps the channels interleaved and reads the sampler loop",
     static constexpr std::array<i16, 8> kSamples{1, -1, 2, -2, 3, -3, 4, -4};
     ByteWriter chunks;
     putChunk(chunks, "fmt ", pcmFormat(2, 44100));
-    putChunk(chunks, "data", asBytes(kSamples.data(), sizeof(kSamples)));
+    putChunk(chunks, "data", memoryBytes(kSamples.data(), sizeof(kSamples)));
     putChunk(chunks, "smpl", samplerChunk(1, 3));
     const Bytes wave = riffWave(chunks.buffer());
 
@@ -717,20 +695,17 @@ TEST_CASE("listVoicePack reads the sound records of a pack", "[audio]")
 TEST_CASE("probe names the container of a blob it cannot decode", "[audio]")
 {
     static constexpr std::array<u8, 8> kJunk{1, 2, 3, 4, 5, 6, 7, 8};
-    Result<audio::AudioInfo> info = audio::probe(asBytes(kJunk.data(), kJunk.size()), "junk");
+    Result<audio::AudioInfo> info = audio::probe(memoryBytes(kJunk.data(), kJunk.size()), "junk");
     REQUIRE(info);
     CHECK(info->container == audio::Container::Unknown);
     CHECK(info->codec == audio::Codec::Unknown);
     CHECK(info->byteSize == 8);
-    CHECK_FALSE(audio::decode(asBytes(kJunk.data(), kJunk.size()), "junk"));
+    CHECK_FALSE(audio::decode(memoryBytes(kJunk.data(), kJunk.size()), "junk"));
 }
 
 TEST_CASE("every sound record of the installation decodes whole", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     for (const Sound& s : sounds) {
@@ -783,10 +758,7 @@ TEST_CASE("every sound record of the installation decodes whole", "[game]")
 
 TEST_CASE("the loop points come from the sampler chunk", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     // 81 waves carry "smpl", but 13 of those chunks are empty: 36 bytes, no
@@ -808,10 +780,7 @@ TEST_CASE("the loop points come from the sampler chunk", "[game]")
 
 TEST_CASE("the voice lines decode as 24 kHz mono PCM", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<Sound>& sounds = survey(root).sounds;
 
     CHECK(count(sounds, [](const Sound& s) {
@@ -833,10 +802,7 @@ TEST_CASE("the voice lines decode as 24 kHz mono PCM", "[game]")
 
 TEST_CASE("the loose dialogue files decode", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Dialogue& speech = survey(root).dialogue;
 
     INFO(speech.error);

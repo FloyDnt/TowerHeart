@@ -424,14 +424,10 @@ LineBatch cutsceneCameraLines(const map::Map& map, const std::vector<u32>& camer
             // readable inside it
             const float half = kMarkerRadius * 1.5f;
             const LineBatch box = makeBox(position - glm::vec3(half), position + glm::vec3(half), color);
-            batch.points.insert(batch.points.end(), box.points.begin(), box.points.end());
-            batch.colors.insert(batch.colors.end(), box.colors.begin(), box.colors.end());
+            batch.append(box);
             const glm::vec3 forward(camera.forward.x, camera.forward.y, camera.forward.z);
             if (glm::length(forward) > 1e-4f) {
-                batch.points.push_back(position);
-                batch.points.push_back(position + glm::normalize(forward) * (kMarkerRadius * kCameraNeedle));
-                batch.colors.push_back(color);
-                batch.colors.push_back(color);
+                batch.addLine(position, position + glm::normalize(forward) * (kMarkerRadius * kCameraNeedle), color);
             }
             break;
         }

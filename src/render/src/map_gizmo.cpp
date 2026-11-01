@@ -176,11 +176,6 @@ bool isMoveHandle(GizmoHandle handle)
     return handle == GizmoHandle::MoveX || handle == GizmoHandle::MoveY || handle == GizmoHandle::MoveZ;
 }
 
-bool isRotateHandle(GizmoHandle handle)
-{
-    return handle == GizmoHandle::RotateX || handle == GizmoHandle::RotateY || handle == GizmoHandle::RotateZ;
-}
-
 GizmoHandle moveHandle(int axis)
 {
     switch (axis) {
@@ -269,10 +264,7 @@ LineBatch gizmoLines(const Gizmo& gizmo, GizmoHandle hovered)
     const auto add = [&batch, &gizmo](const glm::vec3& a, const glm::vec3& b, const glm::vec4& color, bool bold) {
         const glm::vec3 offsets[3] = {glm::vec3(0.0f), gizmo.right, gizmo.up};
         for (int i = 0; i < (bold ? 3 : 1); ++i) {
-            batch.points.push_back(a + offsets[i]);
-            batch.points.push_back(b + offsets[i]);
-            batch.colors.push_back(color);
-            batch.colors.push_back(color);
+            batch.addLine(a + offsets[i], b + offsets[i], color);
         }
     };
     for (int index = 0; index < 3; ++index) {

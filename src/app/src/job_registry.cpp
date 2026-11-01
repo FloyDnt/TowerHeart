@@ -18,17 +18,6 @@ namespace {
 
 } // namespace
 
-const char* jobStateName(JobState state)
-{
-    switch (state) {
-    case JobState::Running: return "running";
-    case JobState::Finished: return "finished";
-    case JobState::Cancelled: return "cancelled";
-    case JobState::Failed: return "failed";
-    }
-    return "running";
-}
-
 void JobRegistry::setListener(Listener listener)
 {
     std::lock_guard lock(m_mutex);

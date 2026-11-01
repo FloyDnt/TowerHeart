@@ -36,8 +36,6 @@ public:
 
     /// Tints the bytes of a field and scrolls to its first line.
     void highlight(Span span);
-    void clearHighlight();
-    [[nodiscard]] Span highlighted() const { return m_highlight; }
 
     [[nodiscard]] QString selectedHex() const;
     [[nodiscard]] QString selectedAscii() const;

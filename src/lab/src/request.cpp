@@ -79,17 +79,6 @@ Status parseOffset(std::string_view value, LabRequest& request)
 
 } // namespace
 
-const char* labViewName(LabView view)
-{
-    switch (view) {
-    case LabView::Tree: return "tree";
-    case LabView::Hex: return "hex";
-    case LabView::Stats: return "stats";
-    case LabView::Find: return "find";
-    }
-    return "?";
-}
-
 Result<LabRequest> parseLabSwitch(std::string_view text)
 {
     const std::vector<std::string> parts = str::split(text, ',');

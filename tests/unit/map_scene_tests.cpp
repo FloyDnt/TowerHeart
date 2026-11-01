@@ -4,6 +4,7 @@
 
 #include "gl_fixture.hpp"
 #include "map_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/image/image.hpp>
 #include <th/map/map.hpp>
@@ -321,10 +322,7 @@ TEST_CASE("the landscape of SlaveCamp matches its height grid", "[render][gl][ga
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> loaded = map::loadMap(slaveCamp(root));
     REQUIRE(loaded);
     const map::Terrain& terrain = loaded->terrain;
@@ -432,10 +430,7 @@ TEST_CASE("the landscape of SlaveCamp matches its height grid", "[render][gl][ga
 
 TEST_CASE("SlaveCamp's own camera is not the one that would frame its box", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> loaded = map::loadMap(slaveCamp(root));
     REQUIRE(loaded);
     const render::MapScene built = render::buildMapScene(*loaded);
@@ -550,10 +545,7 @@ TEST_CASE("the cell plane of a map scene carries the raw texture bytes", "[rende
 
 TEST_CASE("the texture fields of SlaveCamp match the survey", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> loaded = map::loadMap(slaveCamp(root));
     REQUIRE(loaded);
     const map::Terrain& terrain = loaded->terrain;
@@ -597,10 +589,7 @@ TEST_CASE("the texture fields of SlaveCamp match the survey", "[map][game]")
 
 TEST_CASE("the terrain texture set of an environment pack parses", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Env Halfling - Work Camp.prp");
     REQUIRE(pack);
     const Result<map::TerrainTextureSet> set = map::parseTerrainTextureSet(*pack);
@@ -691,10 +680,7 @@ TEST_CASE("the terrain of SlaveCamp paints its texture set", "[render][gl][game]
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -860,10 +846,7 @@ TEST_CASE("the water of SlaveCamp fills the hollow of its valley", "[render][gl]
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> loaded = map::loadMap(slaveCamp(root));
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
@@ -922,10 +905,7 @@ TEST_CASE("the inferred pond of the Mellow Hills draws over its bed", "[render][
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_01/Main Domain", "HalflingMain.omp"));
     REQUIRE(loaded);
     CHECK_FALSE(loaded->terrain.hasWaterLevel);
@@ -983,10 +963,7 @@ TEST_CASE("the inferred pond of the Mellow Hills draws over its bed", "[render][
 
 TEST_CASE("the ground cover of every texture set and the cells that ask for it", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::unique_ptr<Installation> installation = openInstallation(root);
     REQUIRE(installation);
 

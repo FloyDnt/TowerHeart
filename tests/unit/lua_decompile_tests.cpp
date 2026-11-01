@@ -4,6 +4,7 @@
 // stored source has to give back the stored bytes, one for one.
 
 #include "lua_oracle.hpp"
+#include "test_env.hpp"
 
 #include <th/core/file.hpp>
 #include <th/map/map.hpp>
@@ -20,14 +21,9 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 std::vector<std::filesystem::path> mapFiles()
 {

@@ -3,6 +3,8 @@
 // must answer; the [game] ones parse every chunk of every map, pack and loose
 // file of the installation and pin the counts.
 
+#include "test_env.hpp"
+
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/map/map.hpp>
@@ -20,15 +22,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// Writes the twelve header bytes and the test number of a Lua 5.0 chunk.
 void writeHeader(ByteWriter& w)

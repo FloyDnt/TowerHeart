@@ -3,6 +3,8 @@
 // nodes of element 13, the box array of field 50 and the sphere of field 51.
 // Each number here is a fact of the files measured by the bench scripts of
 // the task and pinned by this test.
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/geometry/loader.hpp>
@@ -19,14 +21,9 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// Largest distance a point of `points` sits outside the box, in game units;
 /// zero or below when every point is inside.
@@ -105,10 +102,7 @@ TEST_CASE("the hierarchy, the local nodes and the boxes of every mesh of the ins
           "say",
           "[geometry][bvh][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     // element 15
     size_t meshes = 0;

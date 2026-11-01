@@ -1,4 +1,5 @@
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -14,6 +15,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
@@ -249,22 +251,9 @@ TEST_CASE("bind matches tracks to bones by name", "[geometry]")
 
 // ------------------------------------------------------------ the whole game
 
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-} // namespace
-
 TEST_CASE("every animation of the installation parses", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     size_t animations = 0;
     size_t noFps = 0; // records without field 30
@@ -419,10 +408,7 @@ TEST_CASE("every animation of the installation parses", "[geometry][game]")
 
 TEST_CASE("a clip whose track scale disagrees with its fps counts frames by the fps", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Dwarf MP.prp");
     REQUIRE(pack);
     const geometry::GeometryLoader loader(*pack);
@@ -469,10 +455,7 @@ TEST_CASE("a clip whose track scale disagrees with its fps counts frames by the 
 
 TEST_CASE("a clip without the fps field is read on the scale of its tracks", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Bobo Bird.prp");
     REQUIRE(pack);
     const geometry::GeometryLoader loader(*pack);
@@ -499,10 +482,7 @@ TEST_CASE("a clip without the fps field is read on the scale of its tracks", "[g
 
 TEST_CASE("the Run animation of the Beetle binds to its skeleton", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Beetle.prp");
     REQUIRE(pack);

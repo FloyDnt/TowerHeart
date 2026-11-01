@@ -4,6 +4,8 @@
 // fact of the files; the rule the editor takes from them (the next id, the
 // chunk that comes next) rests on them.
 
+#include "test_env.hpp"
+
 #include <th/container/list.hpp>
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -27,14 +29,9 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 std::vector<ContentFile> mapsOf(const std::filesystem::path& root)
 {
@@ -141,10 +138,7 @@ bool splitChunk(const std::string& chunk, std::string& pair, u32& index)
 TEST_CASE("the records of every map draw their ids from one sequence that no field of the file counts",
           "[map][ids][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t maps = 0;
     size_t entities = 0;
     size_t records = 0;
@@ -273,10 +267,7 @@ TEST_CASE("the records of every map draw their ids from one sequence that no fie
 TEST_CASE("every wrapped record list of the maps numbers its entries from 0, the event lists from 1",
           "[map][ids][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     NumberingCount groups;
     NumberingCount entities;
     NumberingCount layers; // items 100, 102, 103, 120 and 25
@@ -377,10 +368,7 @@ TEST_CASE("every wrapped record list of the maps numbers its entries from 0, the
 TEST_CASE("the chunk indices of the packs count per namespace and kind, and item 19 counts the global ids",
           "[map][ids][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     NumberingCount mainLists;
     NumberingCount namespaceLists;
     NumberingCount groupLists;
@@ -546,10 +534,7 @@ TEST_CASE("the chunk indices of the packs count per namespace and kind, and item
 
 TEST_CASE("what refers to the entities of the maps, by id and by name", "[map][ids][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t entities = 0;
     size_t byId = 0;
     size_t byName = 0;

@@ -1,4 +1,5 @@
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -16,6 +17,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
@@ -367,12 +369,6 @@ TEST_CASE("GeometryLoader reports a chunk that is not a mesh", "[geometry]")
 
 namespace {
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 /// Do the vertices sit inside the box? The tolerance covers the rounding of
 /// the stored box, not a wrong reading of it.
 bool holds(const geometry::Obb& box, const std::vector<geometry::Vertex>& vertices)
@@ -427,10 +423,7 @@ bool holdsPlaced(const geometry::Obb& box, const geometry::Mesh& mesh)
 
 TEST_CASE("every mesh of the installation parses", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     size_t meshes = 0;
     size_t skinned = 0;

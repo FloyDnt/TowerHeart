@@ -1,0 +1,70 @@
+#pragma once
+
+// What the test files share of their surroundings: the installation the
+// [game] cases read (TH_GAME_ROOT), the folders a case writes into, and the
+// bytes an edit session holds.
+
+#include <th/core/types.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <system_error>
+
+namespace th::test {
+
+/// The installation the [game] cases read; empty when TH_GAME_ROOT is not set.
+inline std::filesystem::path gameRoot()
+{
+    const char* env = std::getenv("TH_GAME_ROOT");
+    return env ? std::filesystem::path(env) : std::filesystem::path();
+}
+
+/// The same, and the case skipped when TH_GAME_ROOT is not set.
+inline std::filesystem::path gameRootOrSkip()
+{
+    std::filesystem::path root = gameRoot();
+    if (root.empty()) {
+        SKIP("TH_GAME_ROOT is not set");
+    }
+    return root;
+}
+
+/// A folder of that name in the temporary directory, emptied: what was left
+/// there by an earlier run is removed first.
+inline std::filesystem::path scratchFolder(const std::filesystem::path& name)
+{
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / name;
+    std::error_code ignored;
+    std::filesystem::remove_all(folder, ignored);
+    std::filesystem::create_directories(folder);
+    return folder;
+}
+
+/// A scratch folder laid out as an installation: Resources and Maps, empty.
+inline std::filesystem::path scratchInstallation(const std::filesystem::path& name)
+{
+    const std::filesystem::path root = scratchFolder(name);
+    std::filesystem::create_directories(root / "Resources");
+    std::filesystem::create_directories(root / "Maps");
+    return root;
+}
+
+/// The bytes an edit session holds now, copied out.
+template <class Session>
+Bytes bytesOf(const Session& session)
+{
+    const ByteSpan bytes = session.bytes();
+    return Bytes(bytes.begin(), bytes.end());
+}
+
+/// The same through a handle, which has to hold a session.
+template <class Session>
+Bytes bytesOf(const std::shared_ptr<Session>& session)
+{
+    REQUIRE(session);
+    return bytesOf(*session);
+}
+
+} // namespace th::test

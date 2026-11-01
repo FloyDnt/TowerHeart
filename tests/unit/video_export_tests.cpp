@@ -8,6 +8,8 @@
 // what decoding it does, so the plain run decodes those two clips and leaves
 // the writing of a whole sequence to the sweep.
 
+#include "test_env.hpp"
+
 #include <th/audio/audio.hpp>
 #include <th/core/file.hpp>
 #include <th/export/export_job.hpp>
@@ -29,24 +31,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::error_code error;
-    std::filesystem::remove_all(dir, error);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 /// Clearing up after a case must not fail it: the next run starts by clearing
 /// the folder anyway, and a file the platform still holds open is nothing the
@@ -175,10 +163,7 @@ TEST_CASE("the shortest clip decodes into the frames and the sound its sequence 
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<std::unique_ptr<video::VideoDecoder>> decoder = video::open(root / "Video" / kShortest);
     REQUIRE(decoder);
     const video::VideoInfo& info = (*decoder)->info();
@@ -215,10 +200,7 @@ TEST_CASE("the one clip without a sound track hands out pictures and no sound", 
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<std::unique_ptr<video::VideoDecoder>> decoder = video::open(root / "Video" / kSilent);
     REQUIRE(decoder);
     const video::VideoInfo& info = (*decoder)->info();
@@ -248,10 +230,7 @@ TEST_CASE("the shortest clip goes out as every one of its frames", "[.sweep][vid
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> videos = videoAssets(*catalog);
@@ -259,7 +238,7 @@ TEST_CASE("the shortest clip goes out as every one of its frames", "[.sweep][vid
     const std::optional<AssetRef> clip = named(videos, kShortest);
     REQUIRE(clip.has_value());
 
-    const std::filesystem::path out = makeOutputDir("th_video_sequence");
+    const std::filesystem::path out = scratchFolder("th_video_sequence");
     const Result<ExportReport> report = exportVideos({*clip}, out, "png-sequence", *catalog, root);
     REQUIRE(report);
     CHECK(report->totals.failed == 0);
@@ -304,17 +283,14 @@ TEST_CASE("the one clip without a sound track says so instead of writing silence
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> videos = videoAssets(*catalog);
     const std::optional<AssetRef> clip = named(videos, kSilent);
     REQUIRE(clip.has_value());
 
-    const std::filesystem::path out = makeOutputDir("th_video_silent");
+    const std::filesystem::path out = scratchFolder("th_video_silent");
     const Result<ExportReport> report = exportVideos({*clip}, out, "png-sequence", *catalog, root);
     REQUIRE(report);
     CHECK(report->totals.failed == 0);
@@ -331,17 +307,14 @@ TEST_CASE("a run stopped in the middle of a clip keeps the frames it wrote", "[v
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> videos = videoAssets(*catalog);
     const std::optional<AssetRef> clip = named(videos, kLongest);
     REQUIRE(clip.has_value());
 
-    const std::filesystem::path out = makeOutputDir("th_video_cancel");
+    const std::filesystem::path out = scratchFolder("th_video_cancel");
     // the token is flagged once the sixtieth frame has been reported, the way
     // a user pressing the cancel button would
     CancelToken cancel;
@@ -379,17 +352,14 @@ TEST_CASE("an MP4 is written where this build carries the encoders, refused wher
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> videos = videoAssets(*catalog);
     const std::optional<AssetRef> clip = named(videos, kShortest);
     REQUIRE(clip.has_value());
 
-    const std::filesystem::path out = makeOutputDir("th_video_mp4");
+    const std::filesystem::path out = scratchFolder("th_video_mp4");
     const Result<ExportReport> report = exportVideos({*clip}, out, "mp4", *catalog, root);
     REQUIRE(report);
     REQUIRE(report->entries.size() == 1);
@@ -429,16 +399,13 @@ TEST_CASE("every frame of every clip goes out as a picture", "[.sweep][video][ex
     if (!video::videoSupportAvailable()) {
         SKIP("video decoding is not built into this binary");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> videos = videoAssets(*catalog);
     REQUIRE(videos.size() == 17);
 
-    const std::filesystem::path out = makeOutputDir("th_video_sweep");
+    const std::filesystem::path out = scratchFolder("th_video_sweep");
     const auto started = std::chrono::steady_clock::now();
     const Result<ExportReport> report = exportVideos(videos, out, "png-sequence", *catalog, root);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();

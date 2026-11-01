@@ -4,6 +4,7 @@
 // that carry a byte above 0x7F, field by field, from the raw bytes.
 
 #include "lua_oracle.hpp"
+#include "test_env.hpp"
 
 #include <th/container/file_kind.hpp>
 #include <th/container/list.hpp>
@@ -37,21 +38,7 @@
 #include <vector>
 
 using namespace th;
-
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::string_view asText(ByteSpan bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
-} // namespace
+using namespace th::test;
 
 TEST_CASE("valid UTF-8 passes unchanged and anything else is read as Windows-1252", "[core][strings]")
 {
@@ -205,10 +192,7 @@ TEST_CASE("a record with a Windows-1252 name is found by the same name read else
 
 TEST_CASE("the cutscene labels with a right single quote reach JSON as UTF-8", "[encoding][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::pair<const char*, const char*> scenes[] = {
         {"Maps/domain_02/Main Domain/ElfMain.omp", "B2_CS1_OBERON_INTRO"},
         {"Maps/domain_05/Main Domain/WarriorMain.omp", "F2_CS1_JEWELSTATUE"},
@@ -487,10 +471,7 @@ void addRecordScripts(Census& census, ByteSpan record)
 
 TEST_CASE("census of the strings of the installation that are not ASCII", "[encoding][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
     std::map<std::filesystem::path, std::vector<const project::AssetEntry*>> recordsByFile;

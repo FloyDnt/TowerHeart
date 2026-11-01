@@ -92,7 +92,6 @@ public:
     /// open, so a switch survives the next document. The camera the viewport
     /// stands in is not part of what the panel decides and is carried over.
     void setMapFilter(const render::MapFilter& filter);
-    [[nodiscard]] const render::MapFilter& mapFilter() const { return m_mapFilter; }
 
     /// Lights the open map with one of its environment variants (a place in
     /// MapScene::environments): light, fog and background move, the geometry
@@ -109,14 +108,11 @@ public:
     [[nodiscard]] SkeletonOverlay skeletonOverlay() const { return m_skeletonOverlay; }
     /// The oriented box the model record carries.
     void setBoundsOverlay(bool on);
-    [[nodiscard]] bool boundsOverlay() const { return m_boundsOverlay; }
     /// The leaves of the triangle hierarchy of every part, where the part is
     /// drawn.
     void setBvhOverlay(bool on);
-    [[nodiscard]] bool bvhOverlay() const { return m_bvhOverlay; }
     /// The volumes of field 50 of the mesh records, as the records store them.
     void setBoxesOverlay(bool on);
-    [[nodiscard]] bool boxesOverlay() const { return m_boxesOverlay; }
 
     /// Reference grid switch of the View menu. A map hides the grid whatever
     /// this says; the wish is remembered and applies again to the next model.
@@ -218,7 +214,6 @@ public:
     /// What a mouse move to `local` does to the gizmo: the handle under it is
     /// drawn bright.
     void hoverGizmo(const QPointF& local);
-    [[nodiscard]] render::GizmoHandle hoveredGizmoHandle() const { return m_gizmoHover; }
     /// The point of the ground under the pointer where the context menu was
     /// asked for, by the rule a drag of the selected entity runs over (the
     /// terrain, or the plane at its height); none when the pointer met none.
@@ -237,7 +232,6 @@ public:
     /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
     /// F5 shortcut); a no-op, with no signal, when the camera is there already.
     void setCameraMode(render::Camera::Mode mode);
-    [[nodiscard]] render::Camera::Mode cameraMode() const { return m_camera.mode(); }
 
 signals:
     /// A click without a drag: what is under the pointer (zero for nothing or

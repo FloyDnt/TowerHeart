@@ -7,6 +7,7 @@
 
 #include "effect_builders.hpp"
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
@@ -33,24 +34,6 @@ using namespace th;
 using namespace th::test;
 using namespace th::test::fx;
 using Catch::Approx;
-
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(std::string_view name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-} // namespace
 
 TEST_CASE("a sound action parses into its events and their sounds", "[action]")
 {
@@ -126,7 +109,7 @@ TEST_CASE("an action without events and a broken one are told apart", "[action]"
 
 TEST_CASE("the actions, priority sets and slots of a system pack load", "[action]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_action_system");
+    const std::filesystem::path dir = scratchFolder("th_action_system");
     const std::filesystem::path packPath = dir / "Resources" / "System.psp";
     REQUIRE(file::ensureDirectory(packPath.parent_path()));
     REQUIRE(file::writeAll(
@@ -278,7 +261,7 @@ TEST_CASE("the schema and the catalog know the sound actions", "[action][lab]")
 
 TEST_CASE("the action json names the sounds and the exporter writes it", "[action][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_action_export");
+    const std::filesystem::path dir = scratchFolder("th_action_export");
     const std::filesystem::path packPath = dir / "Resources" / "System.psp";
     REQUIRE(file::ensureDirectory(packPath.parent_path()));
     REQUIRE(file::writeAll(packPath, systemPack({sendMinionVoice()})));
@@ -333,8 +316,7 @@ TEST_CASE("the action json names the sounds and the exporter writes it", "[actio
     CHECK(output->written[0].filename() == "[23]0_0.json");
     const Result<Bytes> written = file::readAll(output->written[0]);
     REQUIRE(written);
-    const Result<json::Value> doc =
-        json::parse(std::string_view(reinterpret_cast<const char*>(written->data()), written->size()));
+    const Result<json::Value> doc = json::parse(asText(*written));
     REQUIRE(doc);
     CHECK(doc->get("events").asArray().size() == 2);
 
@@ -349,10 +331,7 @@ TEST_CASE("the action json names the sounds and the exporter writes it", "[actio
 
 TEST_CASE("every sound action of the installation parses and the survey numbers hold", "[action][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const ContentRoot content(root);
     REQUIRE(content.valid());
 
@@ -729,10 +708,7 @@ TEST_CASE("play all walks the events in order with the pause of the record", "[a
 
 TEST_CASE("the sounds of Send Minion Voice lie in the English voice pack", "[action][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const project::ChunkIndex chunks = project::ChunkIndex::build(*catalog);

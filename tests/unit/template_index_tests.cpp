@@ -1,4 +1,5 @@
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -14,6 +15,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
@@ -105,15 +107,6 @@ Bytes templatePack(u32 packId, std::string_view title, const std::vector<Bytes>&
     return w.take();
 }
 
-std::filesystem::path makeRoot(const std::string& name)
-{
-    const std::filesystem::path root = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root / "Resources");
-    std::filesystem::create_directories(root / "Maps");
-    return root;
-}
-
 std::vector<ContentFile> packsOf(const std::filesystem::path& root)
 {
     std::vector<ContentFile> out;
@@ -178,17 +171,11 @@ void checkSameIndex(const map::TemplateIndex& a, const map::TemplateIndex& b)
     CHECK_FALSE(different);
 }
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 } // namespace
 
 TEST_CASE("the model of a template is read from the field its family uses", "[templates]")
 {
-    const std::filesystem::path root = makeRoot("th_template_index_fields");
+    const std::filesystem::path root = scratchInstallation("th_template_index_fields");
 
     TemplateSpec pine;
     pine.id = 100;
@@ -320,7 +307,7 @@ TEST_CASE("the model of a template is read from the field its family uses", "[te
 
 TEST_CASE("a template copied into another pack keeps the first pack by path", "[templates]")
 {
-    const std::filesystem::path root = makeRoot("th_template_index_copies");
+    const std::filesystem::path root = scratchInstallation("th_template_index_copies");
 
     TemplateSpec fern;
     fern.id = 67;
@@ -381,7 +368,7 @@ TEST_CASE("a template copied into another pack keeps the first pack by path", "[
 
 TEST_CASE("damaged packs and records cost their own templates and nothing else", "[templates]")
 {
-    const std::filesystem::path root = makeRoot("th_template_index_damaged");
+    const std::filesystem::path root = scratchInstallation("th_template_index_damaged");
 
     TemplateSpec good;
     good.id = 10;
@@ -439,7 +426,7 @@ TEST_CASE("damaged packs and records cost their own templates and nothing else",
 
 TEST_CASE("the template index cache is written once and reused on the next build", "[templates]")
 {
-    const std::filesystem::path root = makeRoot("th_template_index_cache");
+    const std::filesystem::path root = scratchInstallation("th_template_index_cache");
     const std::filesystem::path packFile = root / "Resources" / "Clips.prp";
     REQUIRE(file::writeAll(packFile, templatePack(1, "Cache", twoTemplates(), {"[TEST]OBJ\\1"})));
     const std::filesystem::path cacheFile = root / "cache" / "templates.bin";
@@ -489,7 +476,7 @@ TEST_CASE("the template index cache is written once and reused on the next build
 
 TEST_CASE("a damaged template index cache falls back to a full pass", "[templates]")
 {
-    const std::filesystem::path root = makeRoot("th_template_index_cache_damaged");
+    const std::filesystem::path root = scratchInstallation("th_template_index_cache_damaged");
     REQUIRE(
         file::writeAll(root / "Resources" / "Cache.prp", templatePack(1, "Cache", twoTemplates(), {"[TEST]OBJ\\1"})));
     const std::filesystem::path cacheFile = root / "cache" / "templates.bin";
@@ -531,10 +518,7 @@ TEST_CASE("a damaged template index cache falls back to a full pass", "[template
 
 TEST_CASE("the template index of the installation resolves the map references", "[templates][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::vector<ContentFile> packs;
     std::vector<ContentFile> maps;
     for (const ContentFile& cf : ContentRoot(root).scan()) {
