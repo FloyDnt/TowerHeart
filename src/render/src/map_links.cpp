@@ -26,13 +26,11 @@ glm::vec3 toGlm(const Vec3& v)
     return glm::vec3(v.x, v.y, v.z);
 }
 
-void addLine(LineBatch& batch, const glm::vec3& from, const glm::vec3& to, const glm::vec4& color)
+/// A link lifted off the ground, so the terrain under it does not hide it.
+void addLink(LineBatch& batch, const glm::vec3& from, const glm::vec3& to, const glm::vec4& color)
 {
     const glm::vec3 lift(0.0f, kLinkLift, 0.0f);
-    batch.points.push_back(from + lift);
-    batch.points.push_back(to + lift);
-    batch.colors.push_back(color);
-    batch.colors.push_back(color);
+    batch.addLine(from + lift, to + lift, color);
 }
 
 bool shown(const MapLink& link, const MapFilter& filter)
@@ -123,7 +121,7 @@ LineBatch linkLines(const MapLinks& links, const MapFilter& filter)
         if (!shown(link, filter)) {
             continue;
         }
-        addLine(batch, link.from, link.to,
+        addLink(batch, link.from, link.to,
                 link.kind == MapLinkKind::SpawnerTarget ? kSpawnerLinkColor : kReferenceLinkColor);
     }
     return batch;
@@ -150,9 +148,9 @@ LineBatch selectionLinks(const map::Map& map, const MapLinks& links, const map::
     const glm::vec3 here = toGlm(selected.position);
     for (const MapLink& link : links.links) {
         if (link.fromId == selected.id) {
-            addLine(batch, here, link.to, color);
+            addLink(batch, here, link.to, color);
         } else if (link.toId == selected.id) {
-            addLine(batch, here, link.from, color);
+            addLink(batch, here, link.from, color);
         }
     }
     if (selected.linkId == 0) {
@@ -164,7 +162,7 @@ LineBatch selectionLinks(const map::Map& map, const MapLinks& links, const map::
         }
         for (const map::SpawnPoint& point : group.points) {
             if (point.entityId != selected.id) {
-                addLine(batch, here, toGlm(point.position), color);
+                addLink(batch, here, toGlm(point.position), color);
             }
         }
         break;

@@ -4,6 +4,7 @@
 // themselves when the machine cannot create an OpenGL 4.5 context.
 
 #include "map_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/map/map.hpp>
 #include <th/render/map_filter.hpp>
@@ -554,10 +555,7 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());

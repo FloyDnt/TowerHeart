@@ -1140,9 +1140,7 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
     }
 
     const std::string text = json::stringify(document, true);
-    if (const Status status =
-            writeFile(outputPath, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()), options, output);
-        !status) {
+    if (const Status status = writeFile(outputPath, asBytes(text), options, output); !status) {
         return status.error();
     }
     if (!buffer.empty()) {

@@ -4,6 +4,7 @@
 // the machine cannot create an OpenGL 4.5 context.
 
 #include "map_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/geometry/model.hpp>
 #include <th/map/map.hpp>
@@ -250,10 +251,7 @@ TEST_CASE("the objects of SlaveCamp become instanced batches on the landscape", 
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -326,10 +324,7 @@ TEST_CASE("Heaven's Peak places its world entities as models", "[render][gl][gam
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -441,10 +436,7 @@ TEST_CASE("the foliage of the Mellow Hills is cut out where its maps are clear",
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -570,10 +562,7 @@ TEST_CASE("the oaks of the Mellow Hills wear their crowns on the map", "[render]
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -650,10 +639,7 @@ TEST_CASE("the models of SlaveCamp go up the same in slices as in one call", "[r
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());

@@ -3,6 +3,7 @@
 // build a map by hand; the [game] ones pin the counts of the installation.
 
 #include "map_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
@@ -20,16 +21,11 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::test::maps;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 const map::SpawnGroup* spawnGroupNamed(const map::Map& m, const std::string& name)
 {
@@ -175,10 +171,7 @@ TEST_CASE("a map without the layer blocks parses and carries none", "[map]")
 
 TEST_CASE("every map of the installation carries the same layer counts", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t maps = 0;
     size_t groups = 0;
     size_t placedGroups = 0;
@@ -333,10 +326,7 @@ TEST_CASE("every map of the installation carries the same layer counts", "[game]
 
 TEST_CASE("the map states of SlaveCamp read as the file holds them", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> m = map::loadMap(root / "Maps" / "domain_01" / "Sub 01 - Slave Camp" / "SlaveCamp.omp");
     REQUIRE(m);
     // three states: Default switches the six challenge layers off and leaves
@@ -396,10 +386,7 @@ TEST_CASE("the map states of SlaveCamp read as the file holds them", "[game]")
 
 TEST_CASE("field 42 of a spawner names another entity of the same map", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // The note used to read field 42 as an "enabled" flag. Over the whole
     // installation its one byte form is 1 on every entity that carries it, so
     // nothing of the game is switched off; the four byte form belongs to the
@@ -438,10 +425,7 @@ TEST_CASE("field 42 of a spawner names another entity of the same map", "[game]"
 
 TEST_CASE("the layers of SlaveCamp and Heaven's Peak read as the files hold them", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     struct Expected
     {
         const char* file;
@@ -621,10 +605,7 @@ TEST_CASE("a point light entity carries its block and the others carry none", "[
 
 TEST_CASE("the point lights of SlaveCamp read as the file holds them", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> m = map::loadMap(root / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp");
     REQUIRE(m);
     // every light of the map is an entity of class (4,33,70,0), and every

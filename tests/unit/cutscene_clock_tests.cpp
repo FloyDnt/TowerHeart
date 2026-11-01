@@ -3,6 +3,8 @@
 // synthetic case builds a track in memory; the [game] one plays the troll of
 // the Slave Camp against its cameras and its spoken line.
 
+#include "test_env.hpp"
+
 #include <th/export/cutscene_clock.hpp>
 #include <th/export/cutscene_view.hpp>
 #include <th/map/map.hpp>
@@ -17,15 +19,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 map::CutsceneEvent timed(u8 recordClass, f32 time, std::string name)
 {
@@ -229,10 +226,7 @@ TEST_CASE("a track without an end point runs to the end of its last active event
 
 TEST_CASE("the troll of the Slave Camp plays its cuts and its line by time", "[export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> m = map::loadMap(root / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp");
     REQUIRE(m);
     const map::CutsceneBody* body = exporter::findCutsceneBody(*m, "FATTY");

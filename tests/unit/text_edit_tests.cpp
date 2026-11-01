@@ -5,6 +5,7 @@
 // its own text, encipher the 110 .8ld files again, and set the strings of the
 // fourth in-game check.
 
+#include "test_env.hpp"
 #include "text_builders.hpp"
 
 #include <th/container/pack.hpp>
@@ -27,35 +28,6 @@ using namespace th;
 using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path scratchFolder(std::string_view name)
-{
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / std::string(name);
-    std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
-    return folder;
-}
-
-std::string_view asText(ByteSpan bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
-ByteSpan asBytes(std::string_view text)
-{
-    return {reinterpret_cast<const u8*>(text.data()), text.size()};
-}
-
-Bytes bytesOf(const lab::EditSession& session)
-{
-    return Bytes(session.bytes().begin(), session.bytes().end());
-}
 
 /// A table laid out the way the scene tables of the game are: one cell per
 /// line, four spaces in, a row index, a formula in ORDER, a styled empty
@@ -384,10 +356,7 @@ TEST_CASE("a session over a .8ld file sets a string, undoes it and replays its r
 TEST_CASE("every language cell of every string table is rewritten with its own text to the same bytes",
           "[text][edit][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // the raw texts, as a session reads them: the blocks of the packs and the
     // deciphered .8ld files
     std::vector<std::pair<std::string, std::string>> texts;
@@ -466,10 +435,7 @@ TEST_CASE("every language cell of every string table is rewritten with its own t
 
 TEST_CASE("all 110 .8ld files of the installation decipher and encipher back to their bytes", "[text][edit][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t files = 0;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
         if (!entry.is_regular_file() || entry.path().extension() != ".8ld") {
@@ -491,10 +457,7 @@ TEST_CASE("all 110 .8ld files of the installation decipher and encipher back to 
 TEST_CASE("the first subtitle of the intro set in Language/D1_MAIN.8ld, read back, replayed and undone",
           "[text][edit][lab][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path relative = "Language/D1_MAIN.8ld";
     Result<Bytes> original = file::readAll(root / relative);
     REQUIRE(original);
@@ -529,10 +492,7 @@ TEST_CASE("the first subtitle of the intro set in Language/D1_MAIN.8ld, read bac
 TEST_CASE("a tower message set in System.psp item 83, its size recomputed, read back and replayed",
           "[text][edit][lab][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path relative = "Resources/System.psp";
     Result<Bytes> original = file::readAll(root / relative);
     REQUIRE(original);

@@ -4,6 +4,7 @@
 // hold the module to the numbers of the installation, which the inline tests
 // of localization_tests.cpp pin independently of it.
 
+#include "test_env.hpp"
 #include "text_builders.hpp"
 
 #include <th/container/pack.hpp>
@@ -28,24 +29,14 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::test::texts;
 
 namespace {
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 std::vector<std::string> cellsOf(const text::Sheet& sheet, size_t index)
 {
     return index < sheet.rows.size() ? sheet.rows[index] : std::vector<std::string>();
-}
-
-std::string_view asText(const Bytes& bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
 // --- the quest file, built by hand ---
@@ -332,10 +323,7 @@ TEST_CASE("a quest record is read field by field", "[text]")
 
 TEST_CASE("the installation names its language", "[text][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<text::Language> language = text::languageOf(root / "Language.dat");
     REQUIRE(language);
     CHECK(*language == text::Language::English);
@@ -351,9 +339,7 @@ TEST_CASE("the installation names its language", "[text][game]")
 
 TEST_CASE("every string table of the installation is read through the module", "[text][game]")
 {
-    if (gameRoot().empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    gameRootOrSkip();
     const text::LocalizationIndex& tables = index();
     CHECK(tables.language() == text::Language::English);
 
@@ -425,10 +411,7 @@ TEST_CASE("every string table of the installation is read through the module", "
 
 TEST_CASE("every quest names strings the tables answer", "[text][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<std::vector<quest::Quest>> quests = quest::loadQuests(root / "Resources" / "System_Quests.spf");
     REQUIRE(quests);
     CHECK(quests->size() == 82);
@@ -542,10 +525,7 @@ std::vector<std::vector<std::string>> subMapPaths(const std::filesystem::path& r
 
 TEST_CASE("the domain, sub map, counter and corruption fields of the quests hold what their names say", "[text][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<Bytes> data = file::readAll(root / "Resources" / "System_Quests.spf");
     REQUIRE(data);
     const ByteSpan bytes(data->data(), data->size());
@@ -645,10 +625,7 @@ TEST_CASE("the domain, sub map, counter and corruption fields of the quests hold
 
 TEST_CASE("the keys the scripts speak resolve through the module", "[text][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::vector<std::filesystem::path> files = filesUnder(root, {"omp", "prp", "psp", "pvp", "debug-vpk", "luac"});
     files.push_back(root / "Resources" / "System_Quests.spf");
 
@@ -682,10 +659,7 @@ TEST_CASE("the keys the scripts speak resolve through the module", "[text][game]
 
 TEST_CASE("every dialogue file is named by a key the module resolves", "[text][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const text::LocalizationIndex& tables = index();
     std::set<std::string> spoken; // keys of the tables of the scene folders
     std::set<std::string> recorded;
@@ -720,10 +694,7 @@ TEST_CASE("every dialogue file is named by a key the module resolves", "[text][g
 
 TEST_CASE("the lines and faces of the cutscene bodies name keys the tables answer", "[text][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const text::LocalizationIndex& tables = index();
     size_t lines = 0;
     size_t linesResolved = 0;

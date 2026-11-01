@@ -3,6 +3,8 @@
 // unless TH_GAME_ROOT points at the game folder, and the decoding ones also
 // unless the binary was built with TH_WITH_FFMPEG.
 
+#include "test_env.hpp"
+
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
 #include <th/video/video.hpp>
@@ -18,15 +20,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// The .bik files of an installation, sorted by name.
 std::vector<std::filesystem::path> videoFiles(const std::filesystem::path& root)
@@ -125,10 +122,7 @@ TEST_CASE("opening a video that is not there fails with a message", "[video]")
 
 TEST_CASE("the header of every video of the installation reads", "[video][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<std::filesystem::path> files = videoFiles(root);
     REQUIRE(files.size() == 17);
 
@@ -182,10 +176,7 @@ TEST_CASE("every video of the installation opens and hands out its first frame",
     if (!video::videoSupportAvailable()) {
         SKIP("this binary was built without TH_WITH_FFMPEG");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::vector<std::filesystem::path> files = videoFiles(root);
     REQUIRE(files.size() == 17);
 
@@ -228,10 +219,7 @@ TEST_CASE("the attract mode video decodes every one of its frames", "[video][gam
     if (!video::videoSupportAvailable()) {
         SKIP("this binary was built without TH_WITH_FFMPEG");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path path = root / "Video" / "Attract.bik";
     REQUIRE(std::filesystem::is_regular_file(path));
 
@@ -296,10 +284,7 @@ TEST_CASE("the first frames of a cutscene are pictures, not a flat colour", "[vi
     if (!video::videoSupportAvailable()) {
         SKIP("this binary was built without TH_WITH_FFMPEG");
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path path = root / "Video" / "Ending_Jester.bik";
     REQUIRE(std::filesystem::is_regular_file(path));
 

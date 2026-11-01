@@ -511,16 +511,6 @@ Result<SessionEdit> removeRequest(const EditableFile& file, const EditRequest& r
     return Error("a removal takes an entity of a map (entity=<id>) or a record of a pack (record=<chunk>)");
 }
 
-std::string_view asText(ByteSpan bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
-ByteSpan asBytes(std::string_view text)
-{
-    return {reinterpret_cast<const u8*>(text.data()), text.size()};
-}
-
 /// What a text request did to its cell, for the log: the table, the row and
 /// the column, the change.
 std::string cellLine(const text::StringChange& change, std::string_view where, text::Language language)
@@ -831,7 +821,7 @@ json::Value editJson(const SessionEdit& edit)
     if (request.value.fromFile) {
         const bool text = str::isUtf8(request.value.text);
         out.set("file", text ? "text" : "hex");
-        const ByteSpan raw(reinterpret_cast<const u8*>(request.value.text.data()), request.value.text.size());
+        const ByteSpan raw = asBytes(request.value.text);
         out.set("value", text ? request.value.text : hexOf(raw));
     } else {
         out.set("value", request.value.text);
@@ -1577,8 +1567,7 @@ Result<EditSession> applyRecipeFile(const std::filesystem::path& recipe, const s
     if (!text) {
         return text.error();
     }
-    Result<json::Value> parsed =
-        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    Result<json::Value> parsed = json::parse(asText(*text));
     if (!parsed) {
         return Error(str::format("{} is not JSON: {}", file::toUtf8(recipe), parsed.error().message));
     }

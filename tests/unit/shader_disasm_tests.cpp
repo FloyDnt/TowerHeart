@@ -2,6 +2,8 @@
 // shape a token can take, the programs of the game for the facts their
 // structure carries, and - where the machine has the D3DX runtime - the
 // listing of that runtime as an independent reading of the same bytes.
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/shader/shader.hpp>
@@ -20,15 +22,10 @@
 #endif
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 constexpr u32 kVertexVersion = 0xFFFE0200;
 constexpr u32 kPixelVersion = 0xFFFF0200;
@@ -341,10 +338,7 @@ TEST_CASE("a stream that is not a shader or runs past its end is refused by the 
 
 TEST_CASE("the listings of the material programs carry the facts their classes stand on", "[shader][disasm][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> pack = container::Pack::open(root / "Resources/System.psp");
     REQUIRE(pack);
     const std::map<std::string, shader::Program> programs = programsOf(*pack);
@@ -497,10 +491,7 @@ TEST_CASE("the listings of the material programs carry the facts their classes s
 
 TEST_CASE("every program of the system pack disassembles", "[shader][disasm][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> pack = container::Pack::open(root / "Resources/System.psp");
     REQUIRE(pack);
     const shader::ShaderLoader loader(*pack);
@@ -604,10 +595,7 @@ std::vector<std::string> meaningfulLines(const std::string& text)
 
 TEST_CASE("the listing of every program matches the one the D3DX runtime writes", "[shader][disasm][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const HMODULE library = LoadLibraryW(L"d3dx9_43.dll");
     if (library == nullptr) {
         SKIP("d3dx9_43.dll is not on this machine, so there is nothing to compare against");

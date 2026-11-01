@@ -1,3 +1,5 @@
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
 
@@ -12,6 +14,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::container;
 
 namespace {
@@ -126,22 +129,9 @@ TEST_CASE("Pack lookups are safe to run concurrently", "[container]")
     REQUIRE(misses.load() == 0);
 }
 
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-} // namespace
-
 TEST_CASE("Pack::findRecord on a real pack matches a known chunk", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<Pack> pack = Pack::open(root / "Resources" / "Character Beetle.prp");
     REQUIRE(pack);
 

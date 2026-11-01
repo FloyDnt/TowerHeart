@@ -224,13 +224,11 @@ void visitFields(ByteSpan file, const ClassSchema& root, const container::List& 
 /// than one path is handed out once per path.
 using ListVisit = std::function<void(const ClassSchema& schema, const container::List& list)>;
 
-/// Calls `visit` on every list the walk of visitFields() steps through, so a
-/// caller sees the whole structure the schema knows below `list` without a
-/// heuristic of its own. The entries of the named fields themselves are not
-/// read as lists here: their type says what they hold.
-void visitLists(ByteSpan file, const ClassSchema& root, const container::List& list, const ListVisit& visit);
-
-/// Both visits in one walk.
+/// Both visits in one walk: `fieldVisit` as visitFields() calls it, and
+/// `listVisit` on every list that walk steps through, so a caller sees the
+/// whole structure the schema knows below `list` without a heuristic of its
+/// own. The entries of the named fields themselves are not read as lists:
+/// their type says what they hold.
 void visitSchema(ByteSpan file, const ClassSchema& root, const container::List& list, const FieldVisit& fieldVisit,
                  const ListVisit& listVisit);
 

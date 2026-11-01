@@ -7,6 +7,7 @@
 
 #include "gl_fixture.hpp"
 #include "map_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/core/file.hpp>
 #include <th/map/environment.hpp>
@@ -211,10 +212,7 @@ TEST_CASE("an environment preset turns into scene lighting", "[render][map]")
 
 TEST_CASE("the environment presets of the installation parse", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     // the two references of the Mellow Hills: item 27 keeps the editor's
     // selection, item 28 the preset of the map itself
@@ -334,10 +332,7 @@ TEST_CASE("the environment presets of the installation parse", "[map][game]")
 
 TEST_CASE("a map lists its environment variants", "[render][map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -405,10 +400,7 @@ TEST_CASE("a map lists its environment variants", "[render][map][game]")
 
 TEST_CASE("every map resolves an environment preset", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -456,10 +448,7 @@ TEST_CASE("a day map lights warm and a cave map lights dark", "[render][gl][game
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -544,10 +533,7 @@ TEST_CASE("a day map lights warm and a cave map lights dark", "[render][gl][game
 
 TEST_CASE("the environment zones of the Mellow Hills carry their radii", "[render][map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     TemplateFixture& templates = TemplateFixture::instance();
     if (templates.index() == nullptr) {
         SKIP("the template index could not be built: " << templates.failure());
@@ -697,10 +683,7 @@ void census(const map::EnvironmentPreset& preset, PresetCensus& out)
 
 TEST_CASE("the environment presets of the environment packs share the shapes of the census", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // the packs that carry presets outside the cutscene and character packs:
     // the environment packs and the system pack hold 197 of the 210 records
     PresetCensus out;
@@ -752,10 +735,7 @@ TEST_CASE("the environment presets of the environment packs share the shapes of 
 
 TEST_CASE("every preset record of the installation reads", "[.sweep]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     PresetCensus out;
     size_t packsWithPresets = 0;
     for (const ContentFile& f : ContentRoot(root).scan()) {

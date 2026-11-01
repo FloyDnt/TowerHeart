@@ -1,3 +1,5 @@
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
 #include <th/geometry/loader.hpp>
@@ -12,15 +14,10 @@
 #include <string>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 geometry::Material materialOf(u8 shaderClass, std::optional<u8> flags, std::vector<u32> slots,
                               std::vector<std::pair<u32, f32>> numbers)
@@ -168,10 +165,7 @@ TEST_CASE("the two classes without light say so, and Fill carries a flat colour"
 TEST_CASE("every material of the installation fits its class: records, slots, numbers and blend bytes",
           "[geometry][material][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     ContentRoot content(root);
     REQUIRE(content.valid());
 

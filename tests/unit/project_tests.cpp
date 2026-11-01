@@ -1,3 +1,5 @@
+#include "test_env.hpp"
+
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/project/project.hpp>
@@ -7,22 +9,11 @@
 #include <fstream>
 
 using namespace th;
-
-namespace {
-
-std::filesystem::path makeTempDir(const std::filesystem::path& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-} // namespace
+using namespace th::test;
 
 TEST_CASE("ProjectFile settings round-trip through save/load", "[project]")
 {
-    const std::filesystem::path dir = makeTempDir("th_project_settings_roundtrip");
+    const std::filesystem::path dir = scratchFolder("th_project_settings_roundtrip");
     project::ProjectFile project = project::ProjectFile::create("Test", dir / "Test.thproj", dir / "game");
     project.settings.packCacheLimitMb = 256;
     project.settings.useCatalogCache = false;
@@ -38,7 +29,7 @@ TEST_CASE("ProjectFile settings round-trip through save/load", "[project]")
 
 TEST_CASE("ProjectFile falls back to default settings when the section is missing", "[project]")
 {
-    const std::filesystem::path dir = makeTempDir("th_project_settings_defaults");
+    const std::filesystem::path dir = scratchFolder("th_project_settings_defaults");
     const std::filesystem::path file = dir / "Test.thproj";
     {
         std::ofstream stream(file, std::ios::binary);
@@ -55,7 +46,7 @@ TEST_CASE("ProjectFile falls back to default settings when the section is missin
 
 TEST_CASE("ProjectFile keeps unknown keys at the root and inside settings", "[project]")
 {
-    const std::filesystem::path dir = makeTempDir("th_project_settings_unknown_keys");
+    const std::filesystem::path dir = scratchFolder("th_project_settings_unknown_keys");
     const std::filesystem::path file = dir / "Test.thproj";
     {
         std::ofstream stream(file, std::ios::binary);
@@ -79,7 +70,7 @@ TEST_CASE("ProjectFile keeps unknown keys at the root and inside settings", "[pr
 
     Result<Bytes> raw = file::readAll(file);
     REQUIRE(raw);
-    Result<json::Value> doc = json::parse(std::string_view(reinterpret_cast<const char*>(raw->data()), raw->size()));
+    Result<json::Value> doc = json::parse(asText(*raw));
     REQUIRE(doc);
     CHECK(doc->get("futureRootField").asString() == "kept");
     const json::Value& settings = doc->get("settings");

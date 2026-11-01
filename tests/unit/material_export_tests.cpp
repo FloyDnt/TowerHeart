@@ -4,6 +4,7 @@
 #include "geometry_builders.hpp"
 #include "gltf_reader.hpp"
 #include "image_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/file.hpp>
@@ -22,6 +23,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 using Catch::Approx;
 
@@ -81,14 +83,6 @@ std::vector<std::string> materialWarnings(const std::vector<std::string>& warnin
         }
     }
     return out;
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
 }
 
 } // namespace
@@ -181,7 +175,7 @@ TEST_CASE("a metal material goes out cut by its mask, its normal map as RGB and 
     if (!image::pngWriterAvailable()) {
         SKIP("this build carries no PNG writer");
     }
-    const std::filesystem::path dir = makeOutputDir("th_gltf_metal");
+    const std::filesystem::path dir = scratchFolder("th_gltf_metal");
     const Result<GltfOutput> written = writeGltf(*scene, dir / "metal.gltf");
     REQUIRE(written);
     const thtest::GltfDocument doc = thtest::readGltf(dir / "metal.gltf");
@@ -243,7 +237,7 @@ TEST_CASE("a fill material goes out as its flat colour, lit by nothing", "[model
     if (!image::pngWriterAvailable()) {
         SKIP("this build carries no PNG writer");
     }
-    const std::filesystem::path dir = makeOutputDir("th_gltf_fill");
+    const std::filesystem::path dir = scratchFolder("th_gltf_fill");
     const Result<GltfOutput> written = writeGltf(*scene, dir / "fill.gltf");
     REQUIRE(written);
     const thtest::GltfDocument doc = thtest::readGltf(dir / "fill.gltf");

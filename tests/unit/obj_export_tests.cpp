@@ -7,6 +7,7 @@
 
 #include "gltf_reader.hpp"
 #include "obj_reader.hpp"
+#include "test_env.hpp"
 
 #include <th/core/file.hpp>
 #include <th/export/export_job.hpp>
@@ -32,26 +33,13 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 
 namespace {
 
 constexpr const char* kStatue = "[PROPS_ANCIENT_RUINS]OBJ\\25";
 constexpr const char* kBeetle = "[FIRE_BEETLE]OBJ\\10";
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 ExporterRegistry modelOnly()
 {
@@ -177,7 +165,7 @@ size_t totalVertices(const thtest::GltfDocument& doc)
 
 TEST_CASE("a written OBJ document comes back through a reader that never saw the writer", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_obj_square");
+    const std::filesystem::path dir = scratchFolder("th_obj_square");
     const geometry::Mesh source = makeSquare();
     const Result<ObjOutput> written = writeObj(makeScene(source), dir / "square.obj");
     REQUIRE(written);
@@ -219,7 +207,7 @@ TEST_CASE("the v flip lands the same corner of a texture on the same texel as gl
     if (!image::pngWriterAvailable()) {
         SKIP("this build carries no PNG writer");
     }
-    const std::filesystem::path dir = makeOutputDir("th_obj_texel");
+    const std::filesystem::path dir = scratchFolder("th_obj_texel");
 
     // four texels, each its own colour, row 0 stored first (the top row, the
     // convention the record and this module share)
@@ -317,7 +305,7 @@ TEST_CASE("the model exporter writes OBJ and MTL beside the pack pictures", "[mo
     if (!image::pngWriterAvailable()) {
         SKIP("this build carries no PNG writer");
     }
-    const std::filesystem::path dir = makeOutputDir("th_obj_materials");
+    const std::filesystem::path dir = scratchFolder("th_obj_materials");
 
     auto picture = std::make_shared<image::Image>();
     picture->name = "colour";
@@ -372,7 +360,7 @@ TEST_CASE("the model exporter writes OBJ and MTL beside the pack pictures", "[mo
 
 TEST_CASE("a slot with nothing in it is skipped and says so", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_obj_empty");
+    const std::filesystem::path dir = scratchFolder("th_obj_empty");
     GltfScene scene = makeScene(makeSquare(), "half empty");
     GltfPart missing;
     missing.name = "no mesh here";
@@ -391,7 +379,7 @@ TEST_CASE("a slot with nothing in it is skipped and says so", "[model][export]")
 
 TEST_CASE("the obj format is accepted regardless of how it is spelled", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_obj_exporter_format");
+    const std::filesystem::path dir = scratchFolder("th_obj_exporter_format");
     ModelExporter exporter;
     ExportTarget target;
     target.directory = dir;
@@ -412,10 +400,7 @@ TEST_CASE("the obj format is accepted regardless of how it is spelled", "[model]
 
 TEST_CASE("the statue and the beetle come out as OBJ documents a reader takes", "[model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -427,7 +412,7 @@ TEST_CASE("the statue and the beetle come out as OBJ documents a reader takes", 
     }
     REQUIRE(assets.size() == 2);
 
-    const std::filesystem::path out = makeOutputDir("th_obj_export_named");
+    const std::filesystem::path out = scratchFolder("th_obj_export_named");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -508,8 +493,8 @@ void checkObjAgainstGltf(const std::filesystem::path& root, size_t sampleSize, c
     }
     REQUIRE(assets.size() == sampleSize);
 
-    const std::filesystem::path outObj = makeOutputDir(outName);
-    const std::filesystem::path outGltf = makeOutputDir(outName + "_gltf");
+    const std::filesystem::path outObj = scratchFolder(outName);
+    const std::filesystem::path outGltf = scratchFolder(outName + "_gltf");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -572,10 +557,7 @@ void checkObjAgainstGltf(const std::filesystem::path& root, size_t sampleSize, c
 
 TEST_CASE("ten models out of the installation match their glTF export", "[model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // ten rather than the thirty of the sweep: writing both OBJ and glTF for
     // each model costs the plain run more than half a second a model
     checkObjAgainstGltf(root, 10, "th_obj_export_sample");
@@ -583,9 +565,6 @@ TEST_CASE("ten models out of the installation match their glTF export", "[model]
 
 TEST_CASE("thirty models out of the installation match their glTF export", "[.sweep][model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     checkObjAgainstGltf(root, 30, "th_obj_export_sample_30");
 }

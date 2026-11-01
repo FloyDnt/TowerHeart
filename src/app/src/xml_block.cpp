@@ -21,7 +21,7 @@ XmlBlock readXmlBlock(const container::Pack& pack, u32 item)
     block.path = container::readLengthString(pack.bytes(), list->entries[0]);
     block.declaredSize = container::readI32(pack.bytes(), list->entries[1]);
     const container::Entry& text = list->entries[2];
-    block.text.assign(reinterpret_cast<const char*>(pack.bytes().data()) + text.offset(), text.size());
+    block.text.assign(asText(pack.bytes().subspan(text.offset(), text.size())));
     return block;
 }
 

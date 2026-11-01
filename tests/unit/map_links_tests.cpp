@@ -3,6 +3,7 @@
 // batch built from the file without an OpenGL context.
 
 #include "map_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/map/map.hpp>
@@ -161,10 +162,7 @@ TEST_CASE("the selection reaches out to what the entity is linked with", "[rende
 
 TEST_CASE("the links of the installation are the waypoint chains and a few spawner targets", "[map][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     size_t references = 0;
     size_t spawnerTargets = 0;
     size_t placeless = 0;

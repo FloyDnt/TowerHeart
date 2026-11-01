@@ -5,6 +5,7 @@
 
 #include "lua_oracle.hpp"
 #include "mini_pack.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
@@ -25,15 +26,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::project;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 Bytes compile(std::string_view source)
 {
@@ -169,10 +165,7 @@ TEST_CASE("a pack whose byte code sits in its records carries no script record",
 
 TEST_CASE("the byte code of the system pack lies in three branches of its campaign item", "[script][project][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path file = root / "Resources" / "System.psp";
     if (!std::filesystem::exists(file)) {
         SKIP("System.psp is not in this installation");
@@ -231,10 +224,7 @@ TEST_CASE("the byte code of the system pack lies in three branches of its campai
 
 TEST_CASE("every Lua chunk of every pack is named by one asset of the catalog", "[script][project][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<Catalog> catalog = Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -281,10 +271,7 @@ TEST_CASE("every Lua chunk of every pack is named by one asset of the catalog", 
 
 TEST_CASE("every chunk of the campaign records parses and comes back byte for byte", "[script][project][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path file = root / "Resources" / "System.psp";
     if (!std::filesystem::exists(file)) {
         SKIP("System.psp is not in this installation");

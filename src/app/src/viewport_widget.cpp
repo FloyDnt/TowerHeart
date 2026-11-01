@@ -509,8 +509,7 @@ void ViewportWidget::rebuildOverlays()
                         continue;
                     }
                     const render::LineBatch box = render::makeObb(node.box, kBvhColor);
-                    leaves.points.insert(leaves.points.end(), box.points.begin(), box.points.end());
-                    leaves.colors.insert(leaves.colors.end(), box.colors.begin(), box.colors.end());
+                    leaves.append(box);
                 }
                 if (part.skinMatrices.size() == 1 && part.mesh->inverseBind.empty()) {
                     leaves.transform = part.skinMatrices.front();
@@ -528,8 +527,7 @@ void ViewportWidget::rebuildOverlays()
                 render::LineBatch volumes;
                 for (const geometry::Obb& box : part.mesh->boxes) {
                     const render::LineBatch lines = render::makeObb(box, kVolumeColor);
-                    volumes.points.insert(volumes.points.end(), lines.points.begin(), lines.points.end());
-                    volumes.colors.insert(volumes.colors.end(), lines.colors.begin(), lines.colors.end());
+                    volumes.append(lines);
                 }
                 m_scene.lines.push_back(std::move(volumes));
             }
@@ -576,29 +574,24 @@ void ViewportWidget::refreshSelection()
         if (const auto found = firstPick.find(id); found != firstPick.end()) {
             const render::LineBatch frame =
                 render::makeObb(render::mapPickBounds(*m_map, m_map->picks[found->second]), kGroupColor);
-            batch.points.insert(batch.points.end(), frame.points.begin(), frame.points.end());
-            batch.colors.insert(batch.colors.end(), frame.colors.begin(), frame.colors.end());
+            batch.append(frame);
         }
     }
     if (current != nullptr) {
         const render::LineBatch frame = render::makeObb(render::mapPickBounds(*m_map, *current), kSelectionColor);
-        batch.points.insert(batch.points.end(), frame.points.begin(), frame.points.end());
-        batch.colors.insert(batch.colors.end(), frame.colors.begin(), frame.colors.end());
+        batch.append(frame);
         // and what the entity is linked with: its target or next waypoint,
         // whatever names it, and the other points of its spawn group
         if (const map::Entity* entity = m_context.mapEntity(); entity != nullptr) {
             if (const std::shared_ptr<const map::Map>& file = m_context.mapFile(); file) {
                 const render::LineBatch linked = render::selectionLinks(*file, m_map->links, *entity, kSelectionColor);
-                batch.points.insert(batch.points.end(), linked.points.begin(), linked.points.end());
-                batch.colors.insert(batch.colors.end(), linked.colors.begin(), linked.colors.end());
+                batch.append(linked);
                 // and the arrows of the script calls that start or end on it
                 const render::LineBatch called = render::selectionCalls(m_map->calls, *entity, kSelectionColor);
-                batch.points.insert(batch.points.end(), called.points.begin(), called.points.end());
-                batch.colors.insert(batch.colors.end(), called.colors.begin(), called.colors.end());
+                batch.append(called);
                 // and the rings of its environment zone, when it is one
                 const render::LineBatch zoned = render::selectionZone(m_map->zones, entity->id, kSelectionColor);
-                batch.points.insert(batch.points.end(), zoned.points.begin(), zoned.points.end());
-                batch.colors.insert(batch.colors.end(), zoned.colors.begin(), zoned.colors.end());
+                batch.append(zoned);
             }
         }
     }

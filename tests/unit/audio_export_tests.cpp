@@ -6,6 +6,7 @@
 // record there is and is left out of a plain run.
 
 #include "game_sample.hpp"
+#include "test_env.hpp"
 
 #include <th/audio/audio.hpp>
 #include <th/container/list.hpp>
@@ -31,24 +32,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::error_code error;
-    std::filesystem::remove_all(dir, error);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 /// Clearing up after a case must not fail it: the next run starts by clearing
 /// the folder anyway.
@@ -287,7 +274,7 @@ TEST_CASE("the writer refuses a clip it cannot describe", "[audio][export]")
 
 TEST_CASE("the stored way out writes the payload of the record byte for byte", "[audio][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_sound_stored");
+    const std::filesystem::path dir = scratchFolder("th_sound_stored");
     const std::vector<i16> samples = ramp(64, 1);
     const Bytes wave = waveWithTrailer(samples);
     const Bytes pack = packOf({soundRecord("[TEST]SFX\\0", "beep", "beep.wav", ByteSpan(wave))});
@@ -339,7 +326,7 @@ TEST_CASE("the sound exporter takes the sounds and leaves the rest", "[audio][ex
     CHECK_FALSE(exporter.accepts(AssetKind::Unknown));
 
     // and a format it does not know is an error, not a silent default
-    const std::filesystem::path dir = makeOutputDir("th_sound_format");
+    const std::filesystem::path dir = scratchFolder("th_sound_format");
     const Bytes pack = packOf({soundRecord("[TEST]SFX\\0", "beep", "beep.wav", ByteSpan(waveWithTrailer(ramp(8, 1))))});
     const std::filesystem::path packFile = dir / "Sounds.prp";
     REQUIRE(file::writeAll(packFile, ByteSpan(pack)));
@@ -367,7 +354,7 @@ struct WaveTotals
 WaveTotals checkWaveExport(const project::Catalog& catalog, const std::filesystem::path& root,
                            const std::vector<AssetRef>& assets, const std::string& outName)
 {
-    const std::filesystem::path out = makeOutputDir(outName);
+    const std::filesystem::path out = scratchFolder(outName);
     ExportRequest request;
     request.assets = assets;
     request.options.outputDir = out;
@@ -409,10 +396,7 @@ WaveTotals checkWaveExport(const project::Catalog& catalog, const std::filesyste
 
 TEST_CASE("twenty sound records of every kind go out as wave files", "[audio][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -442,10 +426,7 @@ TEST_CASE("twenty sound records of every kind go out as wave files", "[audio][ex
 
 TEST_CASE("every sound record of the installation goes out as a wave file", "[.sweep][audio][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -471,10 +452,7 @@ TEST_CASE("every sound record of the installation goes out as a wave file", "[.s
 
 TEST_CASE("every dialogue file goes out as the copy the stored way promises", "[audio][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -486,7 +464,7 @@ TEST_CASE("every dialogue file goes out as the copy the stored way promises", "[
     }
     REQUIRE(assets.size() == 1964); // only ENGLISH is installed
 
-    const std::filesystem::path out = makeOutputDir("th_speech_stored");
+    const std::filesystem::path out = scratchFolder("th_speech_stored");
     ExportRequest request;
     request.assets = assets;
     request.options.outputDir = out;
@@ -523,10 +501,7 @@ TEST_CASE("every dialogue file goes out as the copy the stored way promises", "[
 
 TEST_CASE("fifty dialogue files decode into wave files", "[audio][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -544,7 +519,7 @@ TEST_CASE("fifty dialogue files decode into wave files", "[audio][export][game]"
     }
     REQUIRE(sample.size() == 50);
 
-    const std::filesystem::path out = makeOutputDir("th_speech_wav");
+    const std::filesystem::path out = scratchFolder("th_speech_wav");
     ExportRequest request;
     request.assets = sample;
     request.options.outputDir = out;
@@ -575,10 +550,7 @@ TEST_CASE("fifty dialogue files decode into wave files", "[audio][export][game]"
 
 TEST_CASE("the sounds of one pack land under the names their records carry", "[audio][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -590,7 +562,7 @@ TEST_CASE("the sounds of one pack land under the names their records carry", "[a
     }
     REQUIRE_FALSE(assets.empty());
 
-    const std::filesystem::path out = makeOutputDir("th_sound_names");
+    const std::filesystem::path out = scratchFolder("th_sound_names");
     ExportRequest request;
     request.assets = assets;
     request.options.outputDir = out;

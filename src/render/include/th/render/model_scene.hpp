@@ -93,13 +93,6 @@ struct ModelSceneOptions
     PictureCache* pictures = nullptr;
 };
 
-/// Reads the look of a material record: the blend byte and the highlight off
-/// the record, the pictures of its class roles out of the packs, the cutout
-/// off the byte and the colour map handed in. A slot no reachable pack holds,
-/// or a cube map where a plane picture is wanted, leaves its picture null.
-[[nodiscard]] MaterialLook materialLookOf(const geometry::Material& material, const container::Pack& pack,
-                                          const geometry::PackSource* source, const image::Image* diffuse);
-
 /// Uploads the pictures of parts once per chunk and fills the material of a
 /// draw item from them; one per scene upload, so parts naming one picture
 /// share one texture.

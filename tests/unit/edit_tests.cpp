@@ -10,6 +10,7 @@
 #include "lzx_builders.hpp"
 #include "map_builders.hpp"
 #include "mini_pack.hpp"
+#include "test_env.hpp"
 #include "text_builders.hpp"
 
 #include <th/container/list.hpp>
@@ -45,12 +46,6 @@ using namespace th;
 using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// A list laid out by the rule of the game's writer: a byte pair for every
 /// entry whose id is below 128 and whose offset is below 256, an i32 pair for
@@ -537,8 +532,7 @@ TEST_CASE("a longer text in item 28 moves the size field with it", "[lab][edit]"
     Result<Bytes> sizeBytes = lab::fieldBytes(written, *size);
     REQUIRE(sizeBytes);
     CHECK(*sizeBytes == i32Bytes(static_cast<i32>(longer.size() + 1)));
-    Result<text::StringTable> table =
-        text::parseStringTable(std::string_view(reinterpret_cast<const char*>(block->text.data()), longer.size()));
+    Result<text::StringTable> table = text::parseStringTable(asText(block->text.first(longer.size())));
     REQUIRE(table);
     const text::StringRow* row = table->find("200", "20");
     REQUIRE(row != nullptr);
@@ -900,19 +894,6 @@ lab::SessionEdit applied(lab::EditSession& session, const lab::EditRequest& requ
     return std::move(*edit);
 }
 
-Bytes bytesOf(const lab::EditSession& session)
-{
-    return Bytes(session.bytes().begin(), session.bytes().end());
-}
-
-std::filesystem::path scratchFolder(const char* name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
 /// A game folder holding `data` at `relative`, for a recipe to be replayed on.
 std::filesystem::path gameWith(const std::filesystem::path& root, const char* relative, const Bytes& data)
 {
@@ -1101,8 +1082,7 @@ TEST_CASE("a recipe replays the edits of a session on the original", "[lab][edit
 
     Result<Bytes> recipeText = file::readAll(saved->recipe);
     REQUIRE(recipeText);
-    Result<json::Value> recipe =
-        json::parse(std::string_view(reinterpret_cast<const char*>(recipeText->data()), recipeText->size()));
+    Result<json::Value> recipe = json::parse(asText(*recipeText));
     REQUIRE(recipe);
     CHECK(recipe->get("file").asString() == "Resources/Edit Pack.prp");
     CHECK(recipe->get("size").asInt() == static_cast<long long>(pack.size()));
@@ -1290,7 +1270,7 @@ std::string interfaceTextWithLongerLabel(const Bytes& pack, size_t& replaced)
     REQUIRE(opened);
     const std::optional<text::StoredText> block = text::storedTextBlock(*opened, container::packItem::kEditorXml);
     REQUIRE(block);
-    std::string text(reinterpret_cast<const char*>(block->text.data()), block->text.size());
+    std::string text(asText(block->text));
     REQUIRE(text.back() == '\0');
     text.pop_back();
     replaced = text.find(">New Game<");
@@ -1303,10 +1283,7 @@ std::string interfaceTextWithLongerLabel(const Bytes& pack, size_t& replaced)
 
 TEST_CASE("the three files of the in-game checks are written from the installation and read back", "[lab][edit][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     SECTION("13-4: a longer label of the main menu in Interface.prp")
     {
@@ -1330,8 +1307,7 @@ TEST_CASE("the three files of the in-game checks are written from the installati
         const std::optional<text::StoredText> block = text::storedTextBlock(*pack, container::packItem::kEditorXml);
         REQUIRE(block);
         CHECK(block->text.size() == text.size() + 1);
-        Result<text::StringTable> table = text::parseStringTable(
-            std::string_view(reinterpret_cast<const char*>(block->text.data()), block->text.size()));
+        Result<text::StringTable> table = text::parseStringTable(asText(block->text));
         REQUIRE(table);
         CHECK(table->tag == "SYSTEM_RPK");
         const text::StringRow* row = table->find("MAINMENU", "NEW_GAME");
@@ -1437,10 +1413,7 @@ TEST_CASE("the three files of the in-game checks are written from the installati
 TEST_CASE("fields of a pack and a map of the installation set to their own value give the file back",
           "[lab][edit][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Bytes pack = readGame(root, kEnvHalfling);
     const lab::EditableFile packFile = open(pack, "prp");
     const Span oak = spanOfChunk(pack, kOakChunk);
@@ -1492,10 +1465,7 @@ TEST_CASE("fields of a pack and a map of the installation set to their own value
 TEST_CASE("every record of a pack and every entity of a map is reached by one reading of the lists",
           "[lab][edit][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // the records the catalog indexes: the main list and the namespaces
     const Bytes pack = readGame(root, kEnvHalfling);
     const lab::EditableFile packFile = open(pack, "prp");
@@ -1590,10 +1560,7 @@ TEST_CASE("every record of a pack and every entity of a map is reached by one re
 TEST_CASE("the edits of the in-game checks saved as a mod and replayed from their recipes give the same files",
           "[lab][edit][session][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path mod = scratchFolder("th_edit_session_game");
     const auto differing = [](const Bytes& a, const Bytes& b) {
         size_t count = 0;
@@ -2237,8 +2204,7 @@ TEST_CASE("an edit session copies and removes entities and records, undoes and r
     REQUIRE(saved);
     Result<Bytes> recipeText = file::readAll(saved->recipe);
     REQUIRE(recipeText);
-    Result<json::Value> recipe =
-        json::parse(std::string_view(reinterpret_cast<const char*>(recipeText->data()), recipeText->size()));
+    Result<json::Value> recipe = json::parse(asText(*recipeText));
     REQUIRE(recipe);
     REQUIRE(recipe->get("edits").size() == 4);
     const json::Value& first = recipe->get("edits").asArray()[0];
@@ -2384,10 +2350,7 @@ TEST_CASE("a copy and a removal on one line name their entity or record and the 
 TEST_CASE("the two files of the second gate: a prop of the tower copied beside itself and a prop taken out",
           "[lab][edit][session][insert][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // made once for both sections, so that the two files of the gate lie
     // beside each other afterwards
     static const std::filesystem::path scratch = scratchFolder("th_edit_records_game");
@@ -3041,10 +3004,7 @@ TEST_CASE("a field a record lacks is put in at the place the stored order gives"
 TEST_CASE("the two files of the third gate: a torch of the tower placed from its template and the throne turned",
           "[lab][edit][record][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path scratch = scratchFolder("th_edit_gate_3");
     const std::filesystem::path towerPath = root / "Maps" / "Tower" / "Tower.omp";
     Result<Bytes> tower = file::readAll(towerPath);
@@ -3385,8 +3345,7 @@ TEST_CASE("the --set lines of thcli mod recipe --batch are one batch of the sess
     REQUIRE(saved);
     Result<Bytes> text = file::readAll(saved->recipe);
     REQUIRE(text);
-    Result<json::Value> recipe =
-        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    Result<json::Value> recipe = json::parse(asText(*text));
     REQUIRE(recipe);
     REQUIRE(recipe->get("edits").asArray().size() == 1);
     CHECK(recipe->get("edits").asArray()[0].get("batch").asString() == "lines of the tool");
@@ -3404,10 +3363,7 @@ TEST_CASE("the --set lines of thcli mod recipe --batch are one batch of the sess
 
 TEST_CASE("three props of the tower moved as one batch, replayed from the recipe", "[lab][edit][batch][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Bytes tower = readGame(root, kTower);
     Result<map::Map> before = map::parseMap(tower);
     REQUIRE(before);
@@ -3538,8 +3494,7 @@ TEST_CASE("the --set text lines of thcli mod recipe are strings of the session, 
     REQUIRE(saved);
     Result<Bytes> text = file::readAll(saved->recipe);
     REQUIRE(text);
-    Result<json::Value> recipe =
-        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    Result<json::Value> recipe = json::parse(asText(*text));
     REQUIRE(recipe);
     const json::Value& edits = recipe->get("edits");
     REQUIRE(edits.asArray().size() == 2);

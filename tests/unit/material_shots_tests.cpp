@@ -4,6 +4,7 @@
 // map alone. Hidden from a plain run: the frames are for the eyes of the
 // owner, written where TH_SHOTS_DIR points or into the render dump folder.
 #include "gl_fixture.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -69,10 +70,7 @@ TEST_CASE("frames of seven models before and after the material look", "[.shots]
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     const ContentRoot content(root);

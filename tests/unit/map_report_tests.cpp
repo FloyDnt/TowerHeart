@@ -4,6 +4,7 @@
 // are both thin wrappers over these, which is why they live in th_export.
 
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -23,15 +24,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// The fields of a template record, in the shape TemplateIndex reads them.
 struct TemplateSpec
@@ -116,15 +112,6 @@ Bytes templatePack(u32 packId, std::string_view title, const std::vector<Bytes>&
     return w.take();
 }
 
-std::filesystem::path makeRoot(const std::string& name)
-{
-    const std::filesystem::path root = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root / "Resources");
-    std::filesystem::create_directories(root / "Maps");
-    return root;
-}
-
 std::vector<ContentFile> packsOf(const std::filesystem::path& root)
 {
     std::vector<ContentFile> out;
@@ -141,7 +128,7 @@ std::vector<ContentFile> packsOf(const std::filesystem::path& root)
 /// resolvedScale() and addResolvedEntityFields().
 map::TemplateIndex smallIndex()
 {
-    const std::filesystem::path root = makeRoot("th_map_report_templates");
+    const std::filesystem::path root = scratchInstallation("th_map_report_templates");
 
     TemplateSpec pine;
     pine.id = 100;
@@ -385,10 +372,7 @@ TEST_CASE("buildEntityCsv lists every entity with its resolved fields", "[map][c
 
 TEST_CASE("thcli map's CSV and JSON augmentation agree with the installation", "[map][cli][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::filesystem::path slaveCamp;
     for (const ContentFile& cf : ContentRoot(root).scan()) {
         if (cf.kind == ContentKind::Map && cf.path.filename() == "SlaveCamp.omp") {

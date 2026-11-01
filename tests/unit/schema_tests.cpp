@@ -6,6 +6,8 @@
 // every record of the installation in the [.sweep] case, which is left out of
 // one.
 
+#include "test_env.hpp"
+
 #include <th/container/file_kind.hpp>
 #include <th/container/list.hpp>
 #include <th/container/pack.hpp>
@@ -31,14 +33,9 @@
 #include <string>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// One catalog for every [game] case of this file.
 const project::Catalog* gameCatalog()
@@ -263,10 +260,7 @@ TEST_CASE("a whole file gets the schema of its structure, a bare .env that of th
 
 TEST_CASE("the bare preset beside the Blue Cave map opens with the names of the environment preset", "[lab][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // the way the bench opens it: the key names the file and no chunk
     const Result<lab::Target> target = lab::openKey(root, "Maps/domain_03/Sub 01 - Blue Cave/Env_Bluecave.env");
     REQUIRE(target);
@@ -401,10 +395,7 @@ TEST_CASE("every field the schema names is there in the files of the game", "[la
 
 TEST_CASE("the fields the schema leaves unnamed on the records of one pack and one map", "[lab][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const double share = lab::kUnknownShare;
 
     // one pack carrying meshes, models and materials, walked to its records

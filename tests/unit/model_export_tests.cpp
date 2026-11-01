@@ -9,6 +9,7 @@
 
 #include "geometry_builders.hpp"
 #include "gltf_reader.hpp"
+#include "test_env.hpp"
 
 #include <th/core/file.hpp>
 #include <th/export/export_job.hpp>
@@ -37,6 +38,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 
 namespace {
@@ -45,20 +47,6 @@ constexpr const char* kStatue = "[PROPS_ANCIENT_RUINS]OBJ\\25";
 constexpr const char* kBeetle = "[FIRE_BEETLE]OBJ\\10";
 constexpr const char* kPedestal = "[SPAWNINGPIT_ROCKS]OBJ\\22";
 constexpr const char* kOak = "[HALFLING_VEGETATION]OBJ\\0";
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 const ProgressCallback kQuiet = [](const JobProgress&) {};
 
@@ -242,7 +230,7 @@ size_t trianglesOf(const AssetRef& asset, const std::filesystem::path& root, pro
 
 TEST_CASE("a written document comes back through a reader that never saw the writer", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_square");
+    const std::filesystem::path dir = scratchFolder("th_gltf_square");
     const geometry::Mesh source = makeSquare();
     const Result<GltfOutput> written = writeGltf(makeScene(source), dir / "square.gltf");
     REQUIRE(written);
@@ -313,7 +301,7 @@ TEST_CASE("the records wind the other way round", "[model][export]")
 
 TEST_CASE("a GLB carries the same document in one file", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_glb");
+    const std::filesystem::path dir = scratchFolder("th_gltf_glb");
     GltfOptions options;
     options.binary = true;
     const Result<GltfOutput> written = writeGltf(makeScene(makeSquare()), dir / "square.glb", options);
@@ -350,7 +338,7 @@ TEST_CASE("a GLB carries the same document in one file", "[model][export]")
 
 TEST_CASE("a mesh too big for a short index gets the wide form", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_wide");
+    const std::filesystem::path dir = scratchFolder("th_gltf_wide");
     const Result<GltfOutput> written = writeGltf(makeScene(makeWideMesh(70000), "wide"), dir / "wide.gltf");
     REQUIRE(written);
     const thtest::GltfDocument doc = thtest::readGltf(dir / "wide.gltf");
@@ -372,7 +360,7 @@ TEST_CASE("a mesh too big for a short index gets the wide form", "[model][export
 
 TEST_CASE("a declared colour element goes out as COLOR_0 in red, green, blue order", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_colours");
+    const std::filesystem::path dir = scratchFolder("th_gltf_colours");
     const geometry::Mesh coloured = loadSyntheticMesh(true);
     REQUIRE(coloured.hasVertexColors());
     REQUIRE(coloured.vertices.size() == 3);
@@ -428,7 +416,7 @@ TEST_CASE("a declared colour element goes out as COLOR_0 in red, green, blue ord
 
 TEST_CASE("the alpha of the vertex colour rides COLOR_0 only where the class draws with it", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_vertex_alpha");
+    const std::filesystem::path dir = scratchFolder("th_gltf_vertex_alpha");
     geometry::Mesh coloured = loadSyntheticMesh(true);
     REQUIRE(coloured.vertices.size() == 3);
     const std::array<u8, 3> alphas{255, 100, 0};
@@ -494,7 +482,7 @@ TEST_CASE("materials carry the maps and say how their alpha reads", "[model][exp
     if (!image::pngWriterAvailable()) {
         SKIP("this build carries no PNG writer");
     }
-    const std::filesystem::path dir = makeOutputDir("th_gltf_materials");
+    const std::filesystem::path dir = scratchFolder("th_gltf_materials");
 
     auto picture = std::make_shared<image::Image>();
     picture->name = "colour";
@@ -603,7 +591,7 @@ TEST_CASE("materials carry the maps and say how their alpha reads", "[model][exp
 
 TEST_CASE("a slot with nothing in it keeps its node and says so", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_empty");
+    const std::filesystem::path dir = scratchFolder("th_gltf_empty");
     GltfScene scene = makeScene(makeSquare(), "half empty");
     GltfPart missing;
     missing.name = "no mesh here";
@@ -648,7 +636,7 @@ TEST_CASE("the model exporter takes the models and the raw one lets them go", "[
 
 TEST_CASE("a format nobody writes is refused", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_format");
+    const std::filesystem::path dir = scratchFolder("th_gltf_format");
     ModelExporter exporter;
     ExportTarget target;
     target.directory = dir;
@@ -668,10 +656,7 @@ TEST_CASE("a format nobody writes is refused", "[model][export]")
 
 TEST_CASE("the statue and the beetle come out as documents a reader takes", "[model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -683,7 +668,7 @@ TEST_CASE("the statue and the beetle come out as documents a reader takes", "[mo
     }
     REQUIRE(assets.size() == 2);
 
-    const std::filesystem::path out = makeOutputDir("th_model_export_named");
+    const std::filesystem::path out = scratchFolder("th_model_export_named");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -855,10 +840,7 @@ std::vector<AssetRef> familySample(const std::vector<AssetRef>& all, size_t want
 
 TEST_CASE("the pedestal and the oak carry their vertex colours and say what the colours mean", "[model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     // the pedestal stands in three packs; the cave one is enough
@@ -876,7 +858,7 @@ TEST_CASE("the pedestal and the oak carry their vertex colours and say what the 
     }
     REQUIRE(assets.size() == 2);
 
-    const std::filesystem::path out = makeOutputDir("th_model_export_colours");
+    const std::filesystem::path out = scratchFolder("th_model_export_colours");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -1015,7 +997,7 @@ void checkFamilySample(const std::filesystem::path& root, size_t sample, size_t 
     }
     CHECK(packs.size() >= leastPacks);
 
-    const std::filesystem::path out = makeOutputDir(outName);
+    const std::filesystem::path out = scratchFolder(outName);
     project::PackCache packCache;
     ExportContext context;
     context.gameRoot = root;
@@ -1095,28 +1077,19 @@ void checkFamilySample(const std::filesystem::path& root, size_t sample, size_t 
 
 TEST_CASE("twenty four models out of every family of packs of the installation", "[model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     checkFamilySample(root, 24, 20, "th_model_export_families");
 }
 
 TEST_CASE("sixty models out of every family of packs of the installation", "[.sweep][model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     checkFamilySample(root, 60, 30, "th_model_export_families_60");
 }
 
 TEST_CASE("three hundred models out of every corner of the installation", "[.sweep][model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> all = modelsOf(*catalog);
@@ -1153,7 +1126,7 @@ TEST_CASE("three hundred models out of every corner of the installation", "[.swe
     }
     REQUIRE(assets.size() == 300);
 
-    const std::filesystem::path out = makeOutputDir("th_model_export_sample");
+    const std::filesystem::path out = scratchFolder("th_model_export_sample");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -1231,16 +1204,13 @@ TEST_CASE("three hundred models out of every corner of the installation", "[.swe
 
 TEST_CASE("every model of the installation goes out as glTF with its clips", "[.sweep][model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     const std::vector<AssetRef> assets = modelsOf(*catalog);
     REQUIRE(assets.size() == 7741);
 
-    const std::filesystem::path out = makeOutputDir("th_model_export_all");
+    const std::filesystem::path out = scratchFolder("th_model_export_all");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -1486,7 +1456,7 @@ f64 matrixDifference(const json::Value::Array& want, const thtest::GltfMatrix& g
 
 TEST_CASE("a two bone chain comes back posed the way the game poses it", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_chain");
+    const std::filesystem::path dir = scratchFolder("th_gltf_chain");
     const GltfScene scene = chainScene();
     const Result<GltfOutput> written = writeGltf(scene, dir / "chain.gltf");
     REQUIRE(written);
@@ -1594,7 +1564,7 @@ TEST_CASE("a two bone chain comes back posed the way the game poses it", "[model
 
 TEST_CASE("a bone matrix goes out transposed, as a rotation and a translation", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_transpose");
+    const std::filesystem::path dir = scratchFolder("th_gltf_transpose");
     GltfScene scene;
     scene.name = "one bone";
     scene.skeleton.bones.push_back(makeBone("turned", 0, -1, Vec3{1, 2, 3}, kTurn));
@@ -1667,7 +1637,7 @@ TEST_CASE("a bone matrix goes out transposed, as a rotation and a translation", 
 
 TEST_CASE("antipodal keys are turned onto one hemisphere", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_hemisphere");
+    const std::filesystem::path dir = scratchFolder("th_gltf_hemisphere");
     GltfScene scene = chainScene();
     // q and -q spell the same rotation; written as they are, a viewer would
     // swing the long way round between them
@@ -1701,7 +1671,7 @@ TEST_CASE("antipodal keys are turned onto one hemisphere", "[model][export]")
 
 TEST_CASE("a rest matrix with a scale keeps it on the node and says so", "[model][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_gltf_scaled");
+    const std::filesystem::path dir = scratchFolder("th_gltf_scaled");
     GltfScene scene;
     scene.name = "scaled";
     geometry::Bone bone = makeBone("big", 0, -1, Vec3{0, 5, 0});
@@ -1746,7 +1716,7 @@ TEST_CASE("a clip selection nobody knows is refused", "[model][export]")
     CHECK_FALSE(clipSelectionFromName("some", selection));
     CHECK(selection == ClipSelection::All);
 
-    const std::filesystem::path dir = makeOutputDir("th_gltf_clips");
+    const std::filesystem::path dir = scratchFolder("th_gltf_clips");
     ModelExporter exporter;
     ExportTarget target;
     target.directory = dir;
@@ -1766,18 +1736,14 @@ TEST_CASE("a clip selection nobody knows is refused", "[model][export]")
 
 TEST_CASE("frame 5 of the Run out of the written document matches the golden pose", "[model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<Bytes> text = file::readAll(std::filesystem::path(TH_TEST_DATA_DIR) / "beetle_run_frame5.json");
     REQUIRE(text);
-    const Result<json::Value> golden =
-        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    const Result<json::Value> golden = json::parse(asText(*text));
     REQUIRE(golden);
 
     // the beetle written the way the exporter writes it, then read back
-    const std::filesystem::path out = makeOutputDir("th_model_export_golden");
+    const std::filesystem::path out = scratchFolder("th_model_export_golden");
     ModelExporter exporter;
     ExportTarget target;
     target.directory = out;
@@ -1857,10 +1823,7 @@ TEST_CASE("frame 5 of the Run out of the written document matches the golden pos
 
 TEST_CASE("the beetle with every clip its skeleton plays", "[model][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     std::vector<AssetRef> assets;
@@ -1871,7 +1834,7 @@ TEST_CASE("the beetle with every clip its skeleton plays", "[model][export][game
     }
     REQUIRE(assets.size() == 1);
 
-    const std::filesystem::path out = makeOutputDir("th_model_export_shared");
+    const std::filesystem::path out = scratchFolder("th_model_export_shared");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -1900,7 +1863,7 @@ TEST_CASE("the beetle with every clip its skeleton plays", "[model][export][game
 
     // and none at all when asked for none: the skin stays
     request.options.animations = "none";
-    const std::filesystem::path bare = makeOutputDir("th_model_export_bare");
+    const std::filesystem::path bare = scratchFolder("th_model_export_bare");
     request.options.outputDir = bare;
     const Result<ExportReport> still = exportAssets(request, registry, context);
     REQUIRE(still);

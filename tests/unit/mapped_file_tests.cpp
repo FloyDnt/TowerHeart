@@ -2,6 +2,8 @@
 // move, takes new bytes once the mapping is closed, and names a missing file in
 // its error instead of answering with an empty view.
 
+#include "test_env.hpp"
+
 #include <th/core/file.hpp>
 #include <th/core/mapped_file.hpp>
 
@@ -11,17 +13,9 @@
 #include <system_error>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path makeFolder(const char* name)
-{
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / name;
-    std::error_code ec;
-    std::filesystem::remove_all(folder, ec);
-    std::filesystem::create_directories(folder, ec);
-    return folder;
-}
 
 Bytes pattern(size_t size, u8 seed)
 {
@@ -36,7 +30,7 @@ Bytes pattern(size_t size, u8 seed)
 
 TEST_CASE("a mapped file reads as the bytes on disk and moves with its view", "[core]")
 {
-    const std::filesystem::path folder = makeFolder("th_mapped_file");
+    const std::filesystem::path folder = scratchFolder("th_mapped_file");
     const std::filesystem::path path = folder / "pack.bin";
     const Bytes written = pattern(70000, 3);
     REQUIRE(file::writeAll(path, written));
@@ -70,7 +64,7 @@ TEST_CASE("a mapped file reads as the bytes on disk and moves with its view", "[
 
 TEST_CASE("an empty file maps to an empty view and a missing one to an error", "[core]")
 {
-    const std::filesystem::path folder = makeFolder("th_mapped_file_empty");
+    const std::filesystem::path folder = scratchFolder("th_mapped_file_empty");
     const std::filesystem::path path = folder / "empty.bin";
     REQUIRE(file::writeAll(path, Bytes{}));
 

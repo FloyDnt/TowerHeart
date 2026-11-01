@@ -3,6 +3,8 @@
 // boundaries the transport walks. All of it is plain arithmetic over an
 // AudioClip, so the player is left with nothing but the audio device, which no
 // test touches: there is no sound card on the machine that runs these.
+#include "test_env.hpp"
+
 #include <th/audio/audio.hpp>
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -17,6 +19,7 @@
 #include <waveform.hpp>
 
 using namespace th;
+using namespace th::test;
 using app::columnOfFrame;
 using app::frameOfColumn;
 using app::frameOfSeconds;
@@ -28,12 +31,6 @@ using app::Waveform;
 using app::wrapCrossfade;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// Clip of the given interleaved samples; the sample rate is only used by the
 /// position mapping, so a round number keeps the expectations readable.

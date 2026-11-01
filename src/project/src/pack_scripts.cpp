@@ -77,7 +77,7 @@ std::string storedSource(ByteSpan file, const container::Entry& entry)
             if (i != 0) {
                 out += '\n';
             }
-            out += str::utf8FromFileBytes(std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size()));
+            out += str::utf8FromFileBytes(asText(raw));
         }
     } catch (const ReadError&) {
         return out; // a source cut short is still worth what was read

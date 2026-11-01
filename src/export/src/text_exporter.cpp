@@ -282,7 +282,7 @@ Status writeFile(const std::filesystem::path& out, ByteSpan data, const ExportOp
 Status writeText(const std::filesystem::path& out, std::string_view text, const ExportOptions& options,
                  ExportOutput& output)
 {
-    return writeFile(out, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()), options, output);
+    return writeFile(out, asBytes(text), options, output);
 }
 
 /// The file of the installation the quests are read out of. The same records

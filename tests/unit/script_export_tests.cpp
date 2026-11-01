@@ -6,6 +6,7 @@
 // one writes every chunk there is and is left out of a plain run.
 
 #include "lua_oracle.hpp"
+#include "test_env.hpp"
 
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
@@ -29,24 +30,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::error_code error;
-    std::filesystem::remove_all(dir, error);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 void removeTree(const std::filesystem::path& dir)
 {
@@ -85,7 +72,7 @@ std::string textOf(const std::filesystem::path& file)
 {
     const Result<Bytes> bytes = file::readAll(file);
     REQUIRE(bytes);
-    return std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    return std::string(asText(*bytes));
 }
 
 std::vector<std::string> namesUnder(const std::filesystem::path& dir)
@@ -204,7 +191,7 @@ TEST_CASE("the script exporter takes the assets byte code lives in", "[script][e
 
 TEST_CASE("a chunk goes out as the source, the listing and the stored source", "[script][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_script_one");
+    const std::filesystem::path dir = scratchFolder("th_script_one");
     const std::string source = "Print(\"hello\")\nSetMetaBool(\"GATE\", true)\n";
     const Bytes code = compile(source);
     const std::filesystem::path loose = dir / "Beetle_lua_0.luac";
@@ -245,7 +232,7 @@ TEST_CASE("a chunk goes out as the source, the listing and the stored source", "
 
 TEST_CASE("the records of a map name their chunks and keep their stored source", "[script][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_script_map");
+    const std::filesystem::path dir = scratchFolder("th_script_map");
     const std::string storedOne = "-- opens the gate\nSetMetaBool(\"GATE\", true)";
     const std::string storedTwo = "Print(\"two\")";
     const Bytes codeOne = compile("SetMetaBool(\"GATE\", true)\n");
@@ -290,7 +277,7 @@ TEST_CASE("the records of a map name their chunks and keep their stored source",
 
 TEST_CASE("two records of one name land on two files", "[script][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_script_twice");
+    const std::filesystem::path dir = scratchFolder("th_script_twice");
     const Bytes code = compile("Print(\"one\")\n");
     const Bytes other = compile("Print(\"two\")\n");
     const Bytes bytes = miniMap({{"same", "Print(\"one\")"}, {"same", "Print(\"two\")"}}, {code, other});
@@ -318,7 +305,7 @@ TEST_CASE("two records of one name land on two files", "[script][export]")
 
 TEST_CASE("a chunk the decompiler refuses goes out as a listing under its reason", "[script][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_script_refused");
+    const std::filesystem::path dir = scratchFolder("th_script_refused");
     const Bytes code = withUnusedOpcode(compile("Print(\"hello\")\n"));
     const std::filesystem::path loose = dir / "broken.luac";
     REQUIRE(file::writeAll(loose, ByteSpan(code)));
@@ -352,7 +339,7 @@ TEST_CASE("a chunk the decompiler refuses goes out as a listing under its reason
 
 TEST_CASE("a file without byte code says so instead of writing nothing quietly", "[script][export]")
 {
-    const std::filesystem::path dir = makeOutputDir("th_script_empty");
+    const std::filesystem::path dir = scratchFolder("th_script_empty");
     const std::filesystem::path loose = dir / "empty.luac";
     REQUIRE(file::writeText(loose, "not a chunk"));
 
@@ -371,10 +358,7 @@ TEST_CASE("a file without byte code says so instead of writing nothing quietly",
 
 TEST_CASE("every script of one map goes out under the name its record carries", "[script][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path mapFile = root / "Maps" / "domain_01" / "Sub 01 - Slave Camp" / "SlaveCamp.omp";
     if (!std::filesystem::exists(mapFile)) {
         SKIP("SlaveCamp.omp is not in this installation");
@@ -383,7 +367,7 @@ TEST_CASE("every script of one map goes out under the name its record carries", 
     REQUIRE(parsed);
     REQUIRE(parsed->scripts.size() == 117); // the records of item 25 that carry byte code
 
-    const std::filesystem::path out = makeOutputDir("th_script_slavecamp");
+    const std::filesystem::path out = scratchFolder("th_script_slavecamp");
     ScriptExporter exporter;
     ExportContext context;
     context.gameRoot = root;
@@ -427,16 +411,13 @@ TEST_CASE("every script of one map goes out under the name its record carries", 
 
 TEST_CASE("the scripts of the quest file go out under the quests that carry them", "[script][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path questFile = root / "Resources" / "System_Quests.spf";
     if (!std::filesystem::exists(questFile)) {
         SKIP("System_Quests.spf is not in this installation");
     }
 
-    const std::filesystem::path out = makeOutputDir("th_script_quests");
+    const std::filesystem::path out = scratchFolder("th_script_quests");
     ScriptExporter exporter;
     ExportContext context;
     context.gameRoot = root;
@@ -463,10 +444,7 @@ TEST_CASE("the scripts of the quest file go out under the quests that carry them
 
 TEST_CASE("the loose byte code files go out as source", "[script][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // the catalog leaves these out on purpose - they are the output of an
     // extraction tool lying beside the packs, not files of the game - so they
     // are named here the way a key on a command line names one
@@ -479,7 +457,7 @@ TEST_CASE("the loose byte code files go out as source", "[script][export][game]"
     }
     REQUIRE(assets.size() == 20);
 
-    const std::filesystem::path out = makeOutputDir("th_script_loose");
+    const std::filesystem::path out = scratchFolder("th_script_loose");
     ExportRequest request;
     request.assets = assets;
     request.options.outputDir = out;
@@ -507,10 +485,7 @@ TEST_CASE("the loose byte code files go out as source", "[script][export][game]"
 
 TEST_CASE("every chunk of the installation goes out as source", "[.sweep][script][export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -529,7 +504,7 @@ TEST_CASE("every chunk of the installation goes out as source", "[.sweep][script
         }
     }
 
-    const std::filesystem::path out = makeOutputDir("th_script_sweep");
+    const std::filesystem::path out = scratchFolder("th_script_sweep");
     ExportRequest request;
     request.assets = assets;
     request.options.outputDir = out;

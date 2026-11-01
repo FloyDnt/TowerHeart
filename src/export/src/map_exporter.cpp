@@ -1135,7 +1135,7 @@ Result<ExportOutput> MapExporter::run(const AssetRef& asset, const ExportTarget&
         return Status::success();
     };
     const auto writeText = [&](const std::filesystem::path& file, const std::string& text) {
-        return write(file, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
+        return write(file, asBytes(text));
     };
     // a build without the PNG writer says so once and names no file it did
     // not write; the scene itself still goes out

@@ -4,6 +4,8 @@
 // is left unknown, and the loose files the research has settled carry their
 // kind.
 
+#include "test_env.hpp"
+
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/project/catalog.hpp>
@@ -17,14 +19,9 @@
 #include <string>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// The scan of one relative path, the way ContentRoot::scan() would classify
 /// it; the kind of the content file follows from the extension and the name.
@@ -87,10 +84,7 @@ TEST_CASE("a loose file gets its kind from the scan, its folder and its name", "
 
 TEST_CASE("every record class of the installation is known and the loose files carry their kinds", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
 
@@ -142,10 +136,7 @@ TEST_CASE("every record class of the installation is known and the loose files c
 
 TEST_CASE("the text files of the catalog are the enciphered tables the localization index reads", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
     Result<text::LocalizationIndex> index = text::LocalizationIndex::build(root, std::nullopt);

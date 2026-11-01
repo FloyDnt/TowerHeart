@@ -283,7 +283,7 @@ Result<ExportOutput> ActionExporter::run(const AssetRef& asset, const ExportTarg
     if (const Status status = file::ensureDirectory(out.parent_path()); !status) {
         return status.error();
     }
-    const ByteSpan bytes(reinterpret_cast<const u8*>(text.data()), text.size());
+    const ByteSpan bytes = asBytes(text);
     if (const Status status = file::writeAll(out, bytes); !status) {
         return status.error();
     }

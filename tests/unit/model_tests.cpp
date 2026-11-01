@@ -1,4 +1,5 @@
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -14,6 +15,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
@@ -284,22 +286,9 @@ TEST_CASE("GeometryLoader reports a chunk that is not a model", "[geometry]")
 
 // ------------------------------------------------------------ the whole game
 
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-} // namespace
-
 TEST_CASE("every model of the installation parses", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     size_t models = 0;
     size_t withSkeleton = 0;

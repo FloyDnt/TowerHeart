@@ -1,7 +1,8 @@
 // The identity writer: lists and files written back byte for byte from what
 // the parsers hold. The synthetic cases cover both header forms, the two
 // sections interleaved, entries that share an offset, the mini pack, a pack
-// through the console compressor, a map and a bare list. The [game] case
+// through the console compressor, a map (whole, and with one entry of either
+// list replaced, the edit primitive of a map) and a bare list. The [game] case
 // writes every list based file of the installation back, descends every list
 // the schema names below the records and checks the rule of the two sections
 // on every entry it meets.
@@ -9,6 +10,7 @@
 #include "lzx_builders.hpp"
 #include "map_builders.hpp"
 #include "mini_pack.hpp"
+#include "test_env.hpp"
 
 #include <th/container/file_kind.hpp>
 #include <th/container/list.hpp>
@@ -39,12 +41,6 @@ using namespace th;
 using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 Bytes roundTrip(const Bytes& data)
 {
@@ -89,6 +85,33 @@ Bytes withPayloadSize(Bytes pack, u32 payload)
 {
     std::memcpy(pack.data() + 12, &payload, sizeof(payload));
     return pack;
+}
+
+/// A map whose main list holds four entries, its name (34) last, with the
+/// tail of a real file.
+Bytes tailedMap()
+{
+    ListBuilder main;
+    main.add(20, maps::terrainBlock());
+    main.add(21, maps::wrapped({maps::record(9, 0, ListBuilder().add(31, "BASE"))}));
+    main.add(22, maps::vec3Bytes(1.0f, 2.0f, 3.0f));
+    main.add(34, "D1_TEST");
+    Bytes map = maps::mapFileOf(main);
+    map.insert(map.end(), kTail.begin(), kTail.end());
+    return map;
+}
+
+Bytes entryData(const Bytes& file, const container::Entry& entry)
+{
+    return Bytes(file.begin() + static_cast<std::ptrdiff_t>(entry.data.offset),
+                 file.begin() + static_cast<std::ptrdiff_t>(entry.data.end));
+}
+
+Bytes lengthString(std::string_view text)
+{
+    ByteWriter w;
+    w.lengthString(text);
+    return w.take();
 }
 
 } // namespace
@@ -305,6 +328,82 @@ TEST_CASE("a map comes back from its two lists with the head and the tail copied
 
     // a layout whose lists run past the file is refused
     CHECK_FALSE(map::writeMapFile(*tailed, ByteSpan(withTail).first(withTail.size() - 20)));
+}
+
+TEST_CASE("an entry of the main list of a map is replaced with the head and the tail copied",
+          "[container][writer][map]")
+{
+    const Bytes original = tailedMap();
+    Result<map::MapFileLayout> layout = map::readMapFileLayout(original);
+    REQUIRE(layout);
+    REQUIRE(layout->main.size() == 4);
+    REQUIRE(layout->main.entries[3].id == 34);
+    const auto mainHead = static_cast<std::ptrdiff_t>(layout->main.headerOffset);
+
+    // the last entry of the main list takes a longer name
+    const std::vector<container::ChainStep> inMain{{layout->main, 3}};
+    Result<container::EntryReplacement> replaced =
+        map::replaceEntryInMapFile(original, inMain, lengthString("D1_TEST_LONGER"));
+    REQUIRE(replaced);
+    REQUIRE(replaced->lists.size() == 1);
+    CHECK(replaced->lists[0].newSize == replaced->lists[0].oldSize + 7);
+    const Bytes& edited = replaced->bytes;
+    REQUIRE(edited.size() == original.size() + 7);
+    CHECK(std::equal(original.begin(), original.begin() + mainHead, edited.begin()));
+    CHECK(std::equal(kTail.begin(), kTail.end(), edited.end() - static_cast<std::ptrdiff_t>(kTail.size())));
+    Result<map::MapFileLayout> again = map::readMapFileLayout(edited);
+    REQUIRE(again);
+    CHECK(again->main.headerOffset == layout->main.headerOffset);
+    CHECK(again->tail == layout->tail + 7);
+    REQUIRE(again->main.size() == 4);
+    CHECK(container::readLengthString(edited, again->main.entries[3]) == "D1_TEST_LONGER");
+    for (size_t k = 0; k < 3; ++k) {
+        INFO(k);
+        CHECK(entryData(edited, again->main.entries[k]) == entryData(original, layout->main.entries[k]));
+    }
+
+    // the old bytes put back give the file back
+    const std::vector<container::ChainStep> back{{again->main, 3}};
+    Result<container::EntryReplacement> restored =
+        map::replaceEntryInMapFile(edited, back, entryData(original, layout->main.entries[3]));
+    REQUIRE(restored);
+    CHECK(restored->bytes == original);
+}
+
+TEST_CASE("an entry of the header list of a map is replaced with the main list written back",
+          "[container][writer][map]")
+{
+    const Bytes original = tailedMap();
+    Result<map::MapFileLayout> layout = map::readMapFileLayout(original);
+    REQUIRE(layout);
+    REQUIRE(layout->header.entries.back().id == 30);
+    const auto mainHead = static_cast<std::ptrdiff_t>(layout->main.headerOffset);
+
+    // the title, the last entry of the header list, grows by four characters
+    const std::vector<container::ChainStep> inHeader{{layout->header, layout->header.size() - 1}};
+    Result<container::EntryReplacement> retitled =
+        map::replaceEntryInMapFile(original, inHeader, lengthString("Test Map Two"));
+    REQUIRE(retitled);
+    REQUIRE(retitled->bytes.size() == original.size() + 4);
+    CHECK(std::equal(original.begin(), original.begin() + static_cast<std::ptrdiff_t>(map::kMapHeadSize),
+                     retitled->bytes.begin()));
+    CHECK(std::equal(original.begin() + mainHead, original.end(), retitled->bytes.begin() + mainHead + 4));
+    Result<map::MapFileLayout> header = map::readMapFileLayout(retitled->bytes);
+    REQUIRE(header);
+    CHECK(container::readLengthString(retitled->bytes, header->header.entries.back()) == "Test Map Two");
+}
+
+TEST_CASE("a map edit whose chain starts below the two lists is refused", "[container][writer][map]")
+{
+    const Bytes original = tailedMap();
+    Result<map::MapFileLayout> layout = map::readMapFileLayout(original);
+    REQUIRE(layout);
+    std::optional<container::List> terrain = container::parseList(original, layout->main.entries[0]);
+    REQUIRE(terrain);
+    const std::vector<container::ChainStep> nested{{*terrain, 0}};
+    Result<container::EntryReplacement> refused = map::replaceEntryInMapFile(original, nested, Bytes{1, 0, 0, 0});
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message.find("header list or at its main list") != std::string::npos);
 }
 
 TEST_CASE("a bare list comes back whole", "[container][writer]")
@@ -642,10 +741,7 @@ void descendPack(RoundTripCensus& census, const container::Pack& pack, bool syst
 
 TEST_CASE("every list-based file of the installation round-trips byte for byte", "[container][writer][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::vector<std::filesystem::path> packs;
     std::vector<std::filesystem::path> maps;
     std::vector<std::filesystem::path> bareLists;

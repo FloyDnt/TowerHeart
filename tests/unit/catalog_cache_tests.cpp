@@ -1,3 +1,5 @@
+#include "test_env.hpp"
+
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
@@ -15,6 +17,7 @@
 #include <unordered_map>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
@@ -83,15 +86,6 @@ Bytes buildPack(u32 packId, std::string_view title, size_t records, size_t templ
     return w.take();
 }
 
-std::filesystem::path makeRoot(const std::string& name)
-{
-    const std::filesystem::path root = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root / "Resources");
-    std::filesystem::create_directories(root / "Maps");
-    return root;
-}
-
 void writePack(const std::filesystem::path& path, u32 packId, std::string_view title, size_t records,
                size_t templates = 0)
 {
@@ -140,17 +134,11 @@ void checkSameCatalog(const project::Catalog& a, const project::Catalog& b)
     CHECK(firstAsset.empty());
 }
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 } // namespace
 
 TEST_CASE("the catalog cache is written once and reused on the next build", "[catalog]")
 {
-    const std::filesystem::path root = makeRoot("th_catalog_cache_reuse");
+    const std::filesystem::path root = scratchInstallation("th_catalog_cache_reuse");
     writePack(root / "Resources" / "Beetle.prp", 1, "Beetle", 3);
     writePack(root / "Resources" / "Tower.prp", 2, "Tower", 2);
     const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
@@ -182,7 +170,7 @@ TEST_CASE("the catalog cache is written once and reused on the next build", "[ca
 
 TEST_CASE("only the changed content file is scanned again", "[catalog]")
 {
-    const std::filesystem::path root = makeRoot("th_catalog_cache_touch");
+    const std::filesystem::path root = scratchInstallation("th_catalog_cache_touch");
     const std::filesystem::path beetle = root / "Resources" / "Beetle.prp";
     writePack(beetle, 1, "Beetle", 3);
     writePack(root / "Resources" / "Tower.prp", 2, "Tower", 2);
@@ -211,7 +199,7 @@ TEST_CASE("only the changed content file is scanned again", "[catalog]")
 
 TEST_CASE("a deleted content file drops out of the cache", "[catalog]")
 {
-    const std::filesystem::path root = makeRoot("th_catalog_cache_delete");
+    const std::filesystem::path root = scratchInstallation("th_catalog_cache_delete");
     writePack(root / "Resources" / "Beetle.prp", 1, "Beetle", 3);
     const std::filesystem::path tower = root / "Resources" / "Tower.prp";
     writePack(tower, 2, "Tower", 2);
@@ -236,7 +224,7 @@ TEST_CASE("a deleted content file drops out of the cache", "[catalog]")
 
 TEST_CASE("a damaged catalog cache falls back to a full scan", "[catalog]")
 {
-    const std::filesystem::path root = makeRoot("th_catalog_cache_damaged");
+    const std::filesystem::path root = scratchInstallation("th_catalog_cache_damaged");
     writePack(root / "Resources" / "Beetle.prp", 1, "Beetle", 3);
     writePack(root / "Resources" / "Tower.prp", 2, "Tower", 2);
     const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
@@ -278,7 +266,7 @@ TEST_CASE("a damaged catalog cache falls back to a full scan", "[catalog]")
 
 TEST_CASE("namespace records reach the catalog with their global id", "[catalog]")
 {
-    const std::filesystem::path root = makeRoot("th_catalog_namespace");
+    const std::filesystem::path root = scratchInstallation("th_catalog_namespace");
     writePack(root / "Resources" / "Beetle.prp", 7, "Beetle", 2, 3);
     const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
 
@@ -313,7 +301,7 @@ TEST_CASE("namespace records reach the catalog with their global id", "[catalog]
 
 TEST_CASE("an asset entry resolves back through its ref", "[catalog]")
 {
-    const std::filesystem::path root = makeRoot("th_catalog_ref_roundtrip");
+    const std::filesystem::path root = scratchInstallation("th_catalog_ref_roundtrip");
     writePack(root / "Resources" / "Beetle.prp", 1, "Beetle", 3, 2);
     writePack(root / "Resources" / "Tower.prp", 2, "Tower", 2, 0);
     const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
@@ -346,7 +334,7 @@ TEST_CASE("an asset entry resolves back through its ref", "[catalog]")
 
 TEST_CASE("a ref keeps resolving after the catalog is rebuilt from the cache", "[catalog]")
 {
-    const std::filesystem::path root = makeRoot("th_catalog_ref_rebuild");
+    const std::filesystem::path root = scratchInstallation("th_catalog_ref_rebuild");
     writePack(root / "Resources" / "Beetle.prp", 1, "Beetle", 3, 2);
     const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
 
@@ -367,10 +355,7 @@ TEST_CASE("a ref keeps resolving after the catalog is rebuilt from the cache", "
 
 TEST_CASE("every asset key in the installation resolves and duplicates are counted, not fatal", "[catalog][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);
     REQUIRE(catalog->assets().size() == 67'404);
@@ -399,10 +384,7 @@ TEST_CASE("every asset key in the installation resolves and duplicates are count
 
 TEST_CASE("the cached catalog of the installation matches a full scan", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path cacheFile =
         std::filesystem::temp_directory_path() / "th_catalog_cache_game" / "catalog.bin";
     std::filesystem::remove_all(cacheFile.parent_path());
@@ -439,10 +421,7 @@ TEST_CASE("the cached catalog of the installation matches a full scan", "[game]"
 
 TEST_CASE("cancelling the catalog build of the installation stops it quickly", "[catalog][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path cacheFile =
         std::filesystem::temp_directory_path() / "th_catalog_cancel_game" / "catalog.bin";
     std::filesystem::remove_all(cacheFile.parent_path());

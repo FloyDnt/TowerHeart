@@ -4,6 +4,7 @@
 
 #include "gl_fixture.hpp"
 #include "mini_pack.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
@@ -1573,10 +1574,7 @@ TEST_CASE("a static Beetle mesh renders with its own texture", "[render][gl][gam
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Beetle.prp");
@@ -1693,10 +1691,7 @@ TEST_CASE("GPU skinning of the Beetle matches the CPU reference frame", "[render
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Beetle.prp");
@@ -1829,10 +1824,7 @@ TEST_CASE("the posed Beetle is picked in its pose and drawn under the overlays",
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character Beetle.prp");
@@ -2136,10 +2128,7 @@ TEST_CASE("the thumbnail of a model is rendered once and read back after", "[ren
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     const std::filesystem::path packFile = root / "Resources" / "Character Beetle.prp";
@@ -2214,10 +2203,7 @@ TEST_CASE("a thumbnail draws a mesh that lives in another pack", "[render][gl][g
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     // this model names its only mesh in a pack of its own namespace, which is
@@ -2254,10 +2240,7 @@ TEST_CASE("five models of the game reach the screen through the shared builder",
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     const ContentRoot content(root);
@@ -2373,10 +2356,7 @@ TEST_CASE("the Beetle plays its Run clip through the shared builder", "[render][
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     const ContentRoot content(root);
@@ -2551,10 +2531,7 @@ TEST_CASE("a lone prop is drawn where the local node of its record puts it", "[r
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     // a severed head of the female characters: no model of its own pack
@@ -2625,10 +2602,7 @@ TEST_CASE("the colour element darkens a pedestal with baked shading", "[render][
     if (!gl.ready()) {
         SKIP("OpenGL 4.5 is not available: " << gl.failure());
     }
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     REQUIRE(gl.context().makeCurrent());
 
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Env Elf - Green Minion Cave.prp");

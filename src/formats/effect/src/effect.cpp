@@ -34,7 +34,7 @@ bool readText(ByteSpan file, const Entry& entry, std::string& out)
     if (n == 0 || !str::isPrintableAscii(text.subspan(0, n))) {
         return false;
     }
-    out.assign(reinterpret_cast<const char*>(text.data()), n);
+    out.assign(asText(text.first(n)));
     return true;
 }
 
@@ -375,7 +375,7 @@ Result<ParticleMap> parseParticleMap(ByteSpan table)
         return Error("a particle map holds at least a magic and a version byte");
     }
     ParticleMap map;
-    map.magic.assign(reinterpret_cast<const char*>(table.data()), 4);
+    map.magic.assign(asText(table.first(4)));
     if (!str::isPrintableAscii(table.subspan(0, 4))) {
         return Error("a particle map starts with a printable magic");
     }

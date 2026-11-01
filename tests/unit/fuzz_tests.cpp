@@ -17,6 +17,7 @@
 #include "map_builders.hpp"
 #include "mini_pack.hpp"
 #include "shader_builders.hpp"
+#include "test_env.hpp"
 #include "text_builders.hpp"
 
 #include <th/audio/audio.hpp>
@@ -70,21 +71,10 @@ using namespace th::test;
 
 namespace {
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 constexpr u64 kRngSeed = 0x5EED0125u;
 
 /// The influencer template the zones of the synthetic map stand on.
 constexpr u32 kZoneTemplate = 0x04400083u;
-
-std::string_view asText(ByteSpan bytes)
-{
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
 
 // --- the targets: an entry point and what its callers do with the answer ---
 
@@ -1527,10 +1517,7 @@ TEST_CASE("every parser survives the mutations of the synthetic files", "[fuzz]"
 
 TEST_CASE("every parser survives the mutations of files of the game", "[fuzz][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     for (const Suite& suite : suites()) {
         runSuite(suite, suite.game(root), kGamePlan);
     }

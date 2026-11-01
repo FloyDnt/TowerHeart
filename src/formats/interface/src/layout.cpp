@@ -37,7 +37,7 @@ bool readText(ByteSpan file, const Entry& entry, std::string& out)
     if (n == 0 || !str::isPrintableAscii(text.subspan(0, n))) {
         return false;
     }
-    out.assign(reinterpret_cast<const char*>(text.data()), n);
+    out.assign(asText(text.first(n)));
     return true;
 }
 

@@ -1609,15 +1609,6 @@ void AppContext::moveMapEntity(u32 entityId, const Vec3& position)
     applyMapEdit(std::move(request));
 }
 
-void AppContext::rotateMapEntity(u32 entityId, const Quat& rotation)
-{
-    lab::EditRequest request;
-    request.locator = lab::EditLocator::ofEntity(entityId);
-    request.field = "21";
-    request.value.text = render::rotationValueText(rotation);
-    applyMapEdit(std::move(request));
-}
-
 void AppContext::copyMapEntity(u32 entityId, const Vec3& position)
 {
     lab::EditRequest request;

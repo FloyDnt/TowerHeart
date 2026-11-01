@@ -1,3 +1,5 @@
+#include "test_env.hpp"
+
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -16,6 +18,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
 
@@ -54,14 +57,6 @@ Bytes buildPack(u32 packId, std::string_view title, size_t records)
     return w.take();
 }
 
-std::filesystem::path makeFolder(const std::string& name)
-{
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
-    return folder;
-}
-
 std::filesystem::path writePack(const std::filesystem::path& folder, const std::string& name, u32 packId,
                                 size_t records)
 {
@@ -73,12 +68,6 @@ std::filesystem::path writePack(const std::filesystem::path& folder, const std::
 u64 fileSize(const std::filesystem::path& path)
 {
     return static_cast<u64>(std::filesystem::file_size(path));
-}
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
 }
 
 std::vector<std::filesystem::path> gamePacks(const std::filesystem::path& root)
@@ -96,7 +85,7 @@ std::vector<std::filesystem::path> gamePacks(const std::filesystem::path& root)
 
 TEST_CASE("PackCache hands the same pack to every caller", "[packs]")
 {
-    const std::filesystem::path folder = makeFolder("th_pack_cache_share");
+    const std::filesystem::path folder = scratchFolder("th_pack_cache_share");
     const std::filesystem::path beetle = writePack(folder, "Beetle.prp", 1, 3);
     const std::filesystem::path tower = writePack(folder, "Tower.prp", 2, 2);
 
@@ -123,7 +112,7 @@ TEST_CASE("PackCache hands the same pack to every caller", "[packs]")
 
 TEST_CASE("PackCache reports a missing pack instead of caching it", "[packs]")
 {
-    const std::filesystem::path folder = makeFolder("th_pack_cache_missing");
+    const std::filesystem::path folder = scratchFolder("th_pack_cache_missing");
 
     project::PackCache cache;
     Result<std::shared_ptr<const container::Pack>> pack = cache.open(folder / "Nothing.prp");
@@ -135,7 +124,7 @@ TEST_CASE("PackCache reports a missing pack instead of caching it", "[packs]")
 
 TEST_CASE("PackCache drops the least recently used pack once the limit is passed", "[packs]")
 {
-    const std::filesystem::path folder = makeFolder("th_pack_cache_evict");
+    const std::filesystem::path folder = scratchFolder("th_pack_cache_evict");
     const std::filesystem::path first = writePack(folder, "First.prp", 1, 4);
     const std::filesystem::path second = writePack(folder, "Second.prp", 2, 4);
     const std::filesystem::path third = writePack(folder, "Third.prp", 3, 4);
@@ -172,7 +161,7 @@ TEST_CASE("PackCache drops the least recently used pack once the limit is passed
 
 TEST_CASE("PackCache reads a pack again after the file changed", "[packs]")
 {
-    const std::filesystem::path folder = makeFolder("th_pack_cache_invalidate");
+    const std::filesystem::path folder = scratchFolder("th_pack_cache_invalidate");
     const std::filesystem::path path = writePack(folder, "Beetle.prp", 1, 3);
 
     project::PackCache cache;
@@ -207,7 +196,7 @@ TEST_CASE("PackCache reads a pack again after the file changed", "[packs]")
 
 TEST_CASE("PackCache serves one pack to several threads at once", "[packs]")
 {
-    const std::filesystem::path folder = makeFolder("th_pack_cache_threads");
+    const std::filesystem::path folder = scratchFolder("th_pack_cache_threads");
     const std::filesystem::path path = writePack(folder, "Beetle.prp", 1, 8);
 
     project::PackCache cache;
@@ -249,10 +238,7 @@ TEST_CASE("PackCache serves one pack to several threads at once", "[packs]")
 
 TEST_CASE("PackCache shares a pack of the installation", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const std::filesystem::path beetle = root / "Resources" / "Character Beetle.prp";
     if (!std::filesystem::exists(beetle)) {
         SKIP("Character Beetle.prp is missing");
@@ -271,10 +257,7 @@ TEST_CASE("PackCache shares a pack of the installation", "[game]")
 
 TEST_CASE("PackCache stays under its limit over the packs of the installation", "[game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     std::vector<std::filesystem::path> packs = gamePacks(root);
     REQUIRE_FALSE(packs.empty());
     if (packs.size() > 20) {

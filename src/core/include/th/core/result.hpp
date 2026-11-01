@@ -38,8 +38,6 @@ public:
 
     [[nodiscard]] const Error& error() const { return std::get<Error>(m_value); }
 
-    [[nodiscard]] T valueOr(T fallback) const { return ok() ? value() : std::move(fallback); }
-
 private:
     std::variant<T, Error> m_value;
 };

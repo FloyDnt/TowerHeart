@@ -1,4 +1,5 @@
 #include "geometry_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -15,6 +16,7 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
@@ -218,12 +220,6 @@ TEST_CASE("GeometryLoader reports a model without a skeleton", "[geometry]")
 
 namespace {
 
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
 /// Row-vector rotation matrix of a quaternion: the transpose of the usual
 /// column-vector form, the convention the bone matrices use.
 Mat4 composeRest(const Quat& q, const Vec3& t)
@@ -257,10 +253,7 @@ f32 maxDifference(const Mat4& a, const Mat4& b)
 
 TEST_CASE("the fire basket bone with the baked scale poses by its matrix", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> pack = container::Pack::open(root / "Resources" / "Character WarMachine.prp");
     REQUIRE(pack);
     Result<geometry::Model> model = geometry::GeometryLoader(*pack).loadModel("[FIREOBJ]OBJ\\0");
@@ -290,10 +283,7 @@ TEST_CASE("the fire basket bone with the baked scale poses by its matrix", "[geo
 
 TEST_CASE("every skeleton of the installation parses", "[geometry][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
 
     size_t skeletons = 0;
     size_t bones = 0;

@@ -1,4 +1,5 @@
 #include "shader_builders.hpp"
+#include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
@@ -13,18 +14,9 @@
 #include <string>
 
 using namespace th;
+using namespace th::test;
 using namespace th::test::shaders;
 using Catch::Approx;
-
-namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-} // namespace
 
 TEST_CASE("a synthetic vertex program yields its declarations, counts and constant table", "[shader]")
 {
@@ -192,10 +184,7 @@ TEST_CASE("the console header is consistent only when the magic matches the stag
 
 TEST_CASE("every shader program of the system pack parses with a constant table and a console build", "[shader][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> pack = container::Pack::open(root / "Resources/System.psp");
     REQUIRE(pack);
     const shader::ShaderLoader loader(*pack);

@@ -40,7 +40,6 @@ enum class GizmoHandle : u8
 /// centre and for none.
 [[nodiscard]] int gizmoAxisIndex(GizmoHandle handle);
 [[nodiscard]] bool isMoveHandle(GizmoHandle handle);
-[[nodiscard]] bool isRotateHandle(GizmoHandle handle);
 /// The arrow or the ring of axis 0 to 2.
 [[nodiscard]] GizmoHandle moveHandle(int axis);
 [[nodiscard]] GizmoHandle rotateHandle(int axis);

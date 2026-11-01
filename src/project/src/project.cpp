@@ -50,7 +50,7 @@ Result<ProjectFile> ProjectFile::load(const std::filesystem::path& projectFile)
     if (!raw) {
         return raw.error();
     }
-    Result<json::Value> doc = json::parse(std::string_view(reinterpret_cast<const char*>(raw->data()), raw->size()));
+    Result<json::Value> doc = json::parse(asText(*raw));
     if (!doc) {
         return doc.error();
     }
@@ -116,7 +116,7 @@ std::vector<RecentProject> loadRecentProjects()
     if (!raw) {
         return out;
     }
-    Result<json::Value> doc = json::parse(std::string_view(reinterpret_cast<const char*>(raw->data()), raw->size()));
+    Result<json::Value> doc = json::parse(asText(*raw));
     if (!doc || !doc->isObject()) {
         return out;
     }

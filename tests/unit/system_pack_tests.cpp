@@ -4,6 +4,8 @@
 // 64, the camera of 65 and the corruption titles of 70/84. Every case reads the
 // installation and is skipped unless TH_GAME_ROOT is set.
 
+#include "test_env.hpp"
+
 #include <th/container/list.hpp>
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
@@ -26,14 +28,9 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 container::List listOf(ByteSpan bytes, const container::Entry* entry)
 {
@@ -100,10 +97,7 @@ std::string upper(std::string text)
 
 TEST_CASE("item 19 of a pack is the next index of the global ids it hands out", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // 141 packs have it one above their highest own index; Character Beetle and
     // the system pack are two of them
     for (const auto& [file, next] : std::map<std::string, i32>{{"Character Beetle.prp", 70}, {"System.psp", 2077}}) {
@@ -119,10 +113,7 @@ TEST_CASE("item 19 of a pack is the next index of the global ids it hands out", 
 
 TEST_CASE("the libraries of item 27 name the namespaces of records in other packs", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
     // the namespace of a chunk, [FIREOBJ]OBJ\0, by the pack that holds it
@@ -163,10 +154,7 @@ TEST_CASE("the libraries of item 27 name the namespaces of records in other pack
 
 TEST_CASE("item 60 of the system pack holds the nine morale levels and the morale numbers", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> system = container::Pack::open(root / "Resources" / "System.psp");
     REQUIRE(system);
     const ByteSpan bytes = system->bytes();
@@ -207,10 +195,7 @@ TEST_CASE("item 60 of the system pack holds the nine morale levels and the moral
 
 TEST_CASE("items 61 to 64 of the system pack are four detail presets from the least to the most", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> system = container::Pack::open(root / "Resources" / "System.psp");
     REQUIRE(system);
     const ByteSpan bytes = system->bytes();
@@ -248,10 +233,7 @@ TEST_CASE("items 61 to 64 of the system pack are four detail presets from the le
 
 TEST_CASE("item 65 of the system pack is the camera with three shakes of the same numbers", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> system = container::Pack::open(root / "Resources" / "System.psp");
     REQUIRE(system);
     const ByteSpan bytes = system->bytes();
@@ -272,10 +254,7 @@ TEST_CASE("item 65 of the system pack is the camera with three shakes of the sam
 
 TEST_CASE("every corruption title the quest scripts activate is a record of item 70/84", "[container][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     Result<container::Pack> system = container::Pack::open(root / "Resources" / "System.psp");
     REQUIRE(system);
     const ByteSpan bytes = system->bytes();

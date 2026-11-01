@@ -3,6 +3,8 @@
 // progress and cancellation. The [game] cases run the raw exporter over the
 // installation and are skipped unless TH_GAME_ROOT is set.
 
+#include "test_env.hpp"
+
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
@@ -23,23 +25,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using namespace th::exporter;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
-
-std::filesystem::path makeOutputDir(const std::string& name)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
 
 AssetRef makeAsset(AssetKind kind, std::string file, std::string chunk, std::string name = {})
 {
@@ -360,7 +349,7 @@ TEST_CASE("a reserved device name still collides and still renames", "[export]")
 
 TEST_CASE("planning a request touches no file", "[export]")
 {
-    const std::filesystem::path out = makeOutputDir("th_export_dry_run");
+    const std::filesystem::path out = scratchFolder("th_export_dry_run");
     std::filesystem::remove_all(out); // planExport must not even recreate this
     ExportRequest request;
     request.assets = {makeAsset(AssetKind::Model, "Resources/Beetle.prp", "[1]0")};
@@ -378,7 +367,7 @@ TEST_CASE("planning a request touches no file", "[export]")
 
 TEST_CASE("a run writes report.json and reads it back", "[export]")
 {
-    const std::filesystem::path out = makeOutputDir("th_export_report");
+    const std::filesystem::path out = scratchFolder("th_export_report");
     ExporterRegistry registry;
     CountingExporter* text = addCounting(registry, "text", {AssetKind::Model, AssetKind::Texture}, "txt");
     text->failOn("[3]0");
@@ -459,7 +448,7 @@ TEST_CASE("a run writes report.json and reads it back", "[export]")
 
 TEST_CASE("every exporter of a kind writes, and the flat layout drops the folders", "[export]")
 {
-    const std::filesystem::path out = makeOutputDir("th_export_flat");
+    const std::filesystem::path out = scratchFolder("th_export_flat");
     ExporterRegistry registry;
     CountingExporter* first = addCounting(registry, "one", {AssetKind::Model}, "one");
     CountingExporter* second = addCounting(registry, "two", {AssetKind::Model}, "two");
@@ -484,7 +473,7 @@ TEST_CASE("every exporter of a kind writes, and the flat layout drops the folder
 
 TEST_CASE("a stopped run starts no further asset and says it was stopped", "[export]")
 {
-    const std::filesystem::path out = makeOutputDir("th_export_cancel");
+    const std::filesystem::path out = scratchFolder("th_export_cancel");
     ExporterRegistry registry;
     CountingExporter* text = addCounting(registry, "text", {AssetKind::Model}, "txt");
     auto cancel = std::make_shared<CancelToken>();
@@ -516,7 +505,7 @@ TEST_CASE("a stopped run starts no further asset and says it was stopped", "[exp
     CHECK(parsed->get("totals").get("notRun").asInt() == 7);
 
     // a token already flagged when the run starts writes a report and no file
-    const std::filesystem::path second = makeOutputDir("th_export_cancel2");
+    const std::filesystem::path second = scratchFolder("th_export_cancel2");
     auto flagged = std::make_shared<CancelToken>();
     flagged->cancel();
     const Result<ExportReport> none =
@@ -532,7 +521,7 @@ TEST_CASE("a stopped run starts no further asset and says it was stopped", "[exp
 
 TEST_CASE("progress never goes backwards and ends at the top", "[export]")
 {
-    const std::filesystem::path out = makeOutputDir("th_export_progress");
+    const std::filesystem::path out = scratchFolder("th_export_progress");
     ExporterRegistry registry;
     addCounting(registry, "one", {AssetKind::Model}, "one");
     addCounting(registry, "two", {AssetKind::Model}, "two");
@@ -568,7 +557,7 @@ TEST_CASE("progress never goes backwards and ends at the top", "[export]")
 
 TEST_CASE("a run on the job system reports the same as one on the caller's thread", "[export]")
 {
-    const std::filesystem::path out = makeOutputDir("th_export_job");
+    const std::filesystem::path out = scratchFolder("th_export_job");
     ExporterRegistry registry;
     addCounting(registry, "text", {AssetKind::Model}, "txt");
     std::vector<AssetRef> assets;
@@ -625,10 +614,7 @@ TEST_CASE("a context given a template index hands it back instead of building on
 
 TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -666,7 +652,7 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
     }
     REQUIRE(assets.size() == 100);
 
-    const std::filesystem::path out = makeOutputDir("th_export_game_raw");
+    const std::filesystem::path out = scratchFolder("th_export_game_raw");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -722,10 +708,7 @@ TEST_CASE("the raw exporter writes the stored bytes of a hundred assets", "[expo
 
 TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 
@@ -747,7 +730,7 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
     }
     REQUIRE(assets.size() == 3);
 
-    const std::filesystem::path out = makeOutputDir("th_export_game_skipped");
+    const std::filesystem::path out = scratchFolder("th_export_game_skipped");
     project::PackCache packs;
     ExportContext context;
     context.gameRoot = root;
@@ -780,10 +763,7 @@ TEST_CASE("kinds without an exporter are reported, not raised", "[export][game]"
 TEST_CASE("planning every asset of the installation names no invalid path and resolves every collision",
           "[export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
 

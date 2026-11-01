@@ -12,7 +12,7 @@ std::string ByteReader::fixedString(u64 length)
     while (n < raw.size() && raw[n] != 0) {
         ++n;
     }
-    return str::utf8FromFileBytes(std::string_view(reinterpret_cast<const char*>(raw.data()), n));
+    return str::utf8FromFileBytes(asText(raw.first(n)));
 }
 
 std::string ByteReader::lengthString()
@@ -26,7 +26,7 @@ std::string ByteReader::lengthString()
     while (n > 0 && raw[n - 1] == 0) {
         --n;
     }
-    return str::utf8FromFileBytes(std::string_view(reinterpret_cast<const char*>(raw.data()), n));
+    return str::utf8FromFileBytes(asText(raw.first(n)));
 }
 
 } // namespace th

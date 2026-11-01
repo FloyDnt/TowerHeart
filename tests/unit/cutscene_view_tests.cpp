@@ -3,6 +3,8 @@
 // one body of its own; the [game] ones read the timeline of the troll of the
 // Slave Camp and the two kinds of reference the game leaves dangling.
 
+#include "test_env.hpp"
+
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
@@ -19,15 +21,10 @@
 #include <vector>
 
 using namespace th;
+using namespace th::test;
 using Catch::Approx;
 
 namespace {
-
-std::filesystem::path gameRoot()
-{
-    const char* env = std::getenv("TH_GAME_ROOT");
-    return env ? std::filesystem::path(env) : std::filesystem::path();
-}
 
 /// The string tables of the installation, read once for the whole file.
 const text::LocalizationIndex& tables()
@@ -106,7 +103,7 @@ Bytes chunkBlock(std::string_view sourceLine)
     ByteWriter source;
     source.i32v(1);
     source.i32v(static_cast<i32>(sourceLine.size()));
-    source.bytes(ByteSpan(reinterpret_cast<const u8*>(sourceLine.data()), sourceLine.size()));
+    source.bytes(asBytes(sourceLine));
     const Bytes code = {0x1b, 'L', 'u', 'a', 0x50};
     return ListBuilder()
         .add(21, source.buffer())
@@ -338,10 +335,7 @@ TEST_CASE("the timeline of a body names what every class of event points at", "[
 
 TEST_CASE("the timeline of the troll of the Slave Camp reads its camera and its line", "[export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     const Result<map::Map> m = map::loadMap(root / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp");
     REQUIRE(m);
     const map::CutsceneBody* body = exporter::findCutsceneBody(*m, "FATTY");
@@ -405,10 +399,7 @@ TEST_CASE("the timeline of the troll of the Slave Camp reads its camera and its 
 
 TEST_CASE("a reference the game leaves dangling is named rather than dropped", "[export][game]")
 {
-    const std::filesystem::path root = gameRoot();
-    if (root.empty()) {
-        SKIP("TH_GAME_ROOT is not set");
-    }
+    const std::filesystem::path root = gameRootOrSkip();
     // one of the 33 camera events of the game that name no camera at all
     const Result<map::Map> halfling = map::loadMap(root / "Maps/domain_01/Main Domain/HalflingMain.omp");
     REQUIRE(halfling);
