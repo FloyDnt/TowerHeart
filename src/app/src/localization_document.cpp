@@ -1,6 +1,7 @@
 #include "localization_document.hpp"
 
 #include "app_context.hpp"
+#include "cell_text.hpp"
 
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
@@ -44,35 +45,6 @@ const QColor kEditedTint(230, 170, 40, 60);
 QString asQt(std::string_view value)
 {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
-}
-
-/// A string as a one line cell shows and edits it: a line feed as \n, a
-/// backslash as \\, so both come back from the editor as they were.
-QString shownText(std::string_view value)
-{
-    QString out = asQt(value);
-    out.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
-    out.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
-    return out;
-}
-
-/// The string a typed cell stands for: \n a line feed, \\ a backslash, any
-/// other backslash as it is.
-std::string typedText(const QString& shown)
-{
-    QString out;
-    out.reserve(shown.size());
-    for (qsizetype i = 0; i < shown.size(); ++i) {
-        if (shown[i] == QLatin1Char('\\') && i + 1 < shown.size() &&
-            (shown[i + 1] == QLatin1Char('n') || shown[i + 1] == QLatin1Char('\\'))) {
-            out += shown[i + 1] == QLatin1Char('n') ? QLatin1Char('\n') : QLatin1Char('\\');
-            ++i;
-        } else {
-            out += shown[i];
-        }
-    }
-    const QByteArray utf8 = out.toUtf8();
-    return {utf8.constData(), static_cast<size_t>(utf8.size())};
 }
 
 /// True when the row carries `needle` anywhere a reader would look: its two
@@ -385,7 +357,7 @@ void LocalizationDocument::showRows()
         m_rows->setItem(row, kKeyColumn + 2, id);
         for (size_t i = 0; i < th::text::kLanguageCount; ++i) {
             const auto language = static_cast<th::text::Language>(i);
-            auto* item = new QTableWidgetItem(shownText(line.in(language)));
+            auto* item = new QTableWidgetItem(asQt(shownCellText(line.in(language))));
             item->setFlags(fixed | Qt::ItemIsEditable);
             QString tip = line.actor.empty()
                               ? editHint
@@ -452,7 +424,7 @@ void LocalizationDocument::commitCell(const QModelIndex& index, const QString& t
     }
     const th::text::StringRow& row = table.lines[static_cast<size_t>(line)];
     const auto language = static_cast<th::text::Language>(index.column() - kFirstLanguageColumn);
-    std::string value = typedText(typed);
+    std::string value = typedCellText(typed.toStdString());
     if (value == row.in(language)) {
         return; // left as it was
     }

@@ -93,28 +93,42 @@ public:
                 },
                 onList);
         }
+        visitChildren(schema, file, list, depth);
+    }
+
+    /// The classes nested in `schema` at their outer paths in `list`: records
+    /// by their class bytes, blocks of one shape at each path a class names.
+    void visitChildren(const ClassSchema& schema, ByteSpan file, const container::List& list, int depth)
+    {
         const auto children = m_children.find(schema.name);
         if (children == m_children.end()) {
             return;
         }
+        const walk::ListVisit onList = [&](const container::List& inner) {
+            if (m_listVisit) {
+                m_listVisit(schema, inner);
+            }
+        };
         for (const ClassSchema* child : children->second) {
-            walk::forEach(
-                file, list, child->outerPath, child->flagged,
-                [&](const walk::Target& target) {
-                    if (child->flagged && (!target.hasFlag || !child->flag.matches(target.flag))) {
-                        if (m_listVisit) {
-                            m_listVisit(schema, target.list);
+            for (const std::string& outerPath : str::split(child->outerPath, ' ')) {
+                walk::forEach(
+                    file, list, outerPath, child->flagged,
+                    [&](const walk::Target& target) {
+                        if (child->flagged && (!target.hasFlag || !child->flag.matches(target.flag))) {
+                            if (m_listVisit) {
+                                m_listVisit(schema, target.list);
+                            }
+                            return;
                         }
-                        return;
-                    }
-                    // a family shares its bytes with the exact classes nested next
-                    // to it, so the record goes to the class the flag really names
-                    if (child->flagged && classSchema(target.flag, child->scope) != child) {
-                        return;
-                    }
-                    visit(*child, file, target.list, depth + 1);
-                },
-                onList);
+                        // a family shares its bytes with the exact classes nested next
+                        // to it, so the record goes to the class the flag really names
+                        if (child->flagged && classSchema(target.flag, child->scope) != child) {
+                            return;
+                        }
+                        visit(*child, file, target.list, depth + 1);
+                    },
+                    onList);
+            }
         }
     }
 

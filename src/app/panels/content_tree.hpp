@@ -34,6 +34,8 @@ signals:
 
     /// The context menu asked for the bytes of a whole file - a pack or a map.
     void openInLabRequested(const th::AssetRef& ref);
+    /// "Open System tables" on the row of System.psp.
+    void tablesRequested();
 
 private:
     void rebuild();

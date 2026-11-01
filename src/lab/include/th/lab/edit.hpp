@@ -108,8 +108,56 @@ struct FieldLookup
 [[nodiscard]] Result<FieldLookup> lookupField(const EditableFile& file, const RecordPlace& record,
                                               std::string_view path);
 
-/// A field of the top list of the file: `path` from the top list of a pack,
-/// the main list of a map or the list of a bare file (28/12 of a pack).
+/// A field named by a walk path from the top list of a pack, the main list of
+/// a map or the list of a bare file. The steps are field ids separated by
+/// slashes ("28/12"), or the name the schema gives the whole run of them
+/// ("maxMoralePoints"), and two more kinds:
+/// - `#<id>` names a record of a list of records by the id it carries in
+///   field 1, `#"<name>"` by the name in the field its class names "name"
+///   (a sub map carries no id). The step takes the list of records itself or
+///   a list that holds one in its field 1 ({10 next id, 1 -> records}) and
+///   enters the record past its four class bytes; its class names the fields
+///   behind it. So "70/92/#7/44" is the cost of the buyable with id 7 wherever
+///   it stands among the others, and "buyables/#7/cost" names it as well.
+/// - `:<type>` behind the last step types a field the schema does not name,
+///   which is then read and written raw by that type ("66/41:float32").
+/// A field the schema types a reference block is reached through it: the
+/// string key in its field 20 is the field ("70/92/#7/40" gives 40/20).
+struct WalkField
+{
+    FieldPlace place;
+    std::string path;      // the walk in ids, the record steps as given: "70/92/#7/44"
+    std::string names;     // the same in the names of the schema where it gives them: "buyables/#7/cost"
+    std::string fieldName; // the name of the field, or its id when the schema names none
+    /// The record the walk entered, by its name (the step when it has none),
+    /// or the list that holds a field of the system tables ("minionSettings");
+    /// empty for a field of the file's own class, which its file name stands for.
+    std::string subject;
+};
+
+[[nodiscard]] Result<WalkField> placeOnWalk(const EditableFile& file, std::string_view path);
+
+/// The records a `#` step of a walk chooses among at `list`: the list itself
+/// when it is a wrapped record list (its entries numbered 0, 1, 2 ... and
+/// every one a record), or the one its field 1 holds ({10 next id, 1 ->
+/// records}), `field1` then the place of that entry; none when neither is.
+struct RecordList
+{
+    container::List records;
+    std::optional<size_t> field1;
+};
+
+[[nodiscard]] std::optional<RecordList> recordListAt(ByteSpan file, const container::List& list);
+
+/// The id a record carries in field 1, when it carries one of four bytes:
+/// the key of a `#<id>` step.
+[[nodiscard]] std::optional<i32> recordId(ByteSpan file, const container::Record& record);
+
+/// The name a record carries in the field its class names "name" (field 2 of
+/// most classes, 21 of a debug command); empty when it carries none.
+[[nodiscard]] std::string recordName(ByteSpan file, const container::Record& record, Scope scope);
+
+/// The place of the field a walk path names (placeOnWalk()).
 [[nodiscard]] Result<FieldPlace> placeInFile(const EditableFile& file, std::string_view path);
 
 /// The lists the route of `place` runs through in `file`; refused when the

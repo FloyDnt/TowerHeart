@@ -24,6 +24,7 @@
 #include "shortcut_table.hpp"
 #include "shortcuts_dialog.hpp"
 #include "sound_document.hpp"
+#include "tables_document.hpp"
 #include "template_drag.hpp"
 #include "texture_document.hpp"
 #include "toast_stack.hpp"
@@ -131,27 +132,7 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
-    // one document at a time in the centre, picked by the kind that was
-    // opened; tabs are a shell question, not a viewer one
-    m_centre = new QStackedWidget;
-    m_viewport = new ViewportWidget(m_context);
-    m_texture = new TextureDocument(m_context);
-    m_sound = new SoundDocument(m_context);
-    m_video = new VideoDocument(m_context);
-    m_localization = new LocalizationDocument(m_context);
-    m_quests = new QuestDocument(m_context);
-    m_script = new ScriptDocument(m_context);
-    m_xml = new XmlDocument(m_context);
-    m_lab = new LabDocument(m_context);
-    m_centre->addWidget(m_viewport);
-    m_centre->addWidget(m_texture);
-    m_centre->addWidget(m_sound);
-    m_centre->addWidget(m_video);
-    m_centre->addWidget(m_localization);
-    m_centre->addWidget(m_quests);
-    m_centre->addWidget(m_script);
-    m_centre->addWidget(m_xml);
-    m_centre->addWidget(m_lab);
+    buildDocuments();
     setCentralWidget(m_centre);
     // over whichever page m_centre shows, not one of its own - a toast has no
     // business replacing the document in the middle of the window
@@ -359,12 +340,6 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     connect(&m_context, &AppContext::xmlFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("xml", "{}", message.toStdString());
-    });
-    connect(m_lab, &LabDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
-    connect(m_lab, &LabDocument::failed, this, [this](const QString& message) {
-        m_status->setText(message);
-        log::error("lab", "{}", message.toStdString());
-        m_toasts->push(ToastKind::Error, QStringLiteral("Format Lab"), message);
     });
     connect(&m_context, &AppContext::textureFailed, this, [this](const QString& message) {
         m_status->setText(message);
@@ -650,6 +625,56 @@ void MainWindow::applyVideo(const QString& settings)
     m_video->applyPlayback(settings);
 }
 
+void MainWindow::buildDocuments()
+{
+    // one document at a time in the centre, picked by the kind that was
+    // opened; tabs are a shell question, not a viewer one
+    m_centre = new QStackedWidget;
+    m_viewport = new ViewportWidget(m_context);
+    m_texture = new TextureDocument(m_context);
+    m_sound = new SoundDocument(m_context);
+    m_video = new VideoDocument(m_context);
+    m_localization = new LocalizationDocument(m_context);
+    m_quests = new QuestDocument(m_context);
+    m_script = new ScriptDocument(m_context);
+    m_xml = new XmlDocument(m_context);
+    m_lab = new LabDocument(m_context);
+    m_tables = new TablesDocument(m_context);
+    for (QWidget* page : std::initializer_list<QWidget*>{m_viewport, m_texture, m_sound, m_video, m_localization,
+                                                         m_quests, m_script, m_xml, m_lab, m_tables}) {
+        m_centre->addWidget(page);
+    }
+    connect(m_lab, &LabDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
+    connect(m_lab, &LabDocument::failed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("lab", "{}", message.toStdString());
+        m_toasts->push(ToastKind::Error, QStringLiteral("Format Lab"), message);
+    });
+    connect(m_lab, &LabDocument::tablesRequested, this, [this]() { showDocument(QStringLiteral("tables")); });
+    connect(m_tables, &TablesDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
+}
+
+void MainWindow::connectDocumentRequests()
+{
+    connect(m_contentTree, &ContentTree::openInLabRequested, this, &MainWindow::openInLab);
+    connect(m_contentTree, &ContentTree::tablesRequested, this, [this]() { showDocument(QStringLiteral("tables")); });
+    connect(m_assetBrowser, &AssetBrowser::openInLabRequested, this, &MainWindow::openInLab);
+}
+
+void MainWindow::addTextDocuments(QMenu* view)
+{
+    view->addSection(QStringLiteral("Text"));
+    QAction* localization = view->addAction(QStringLiteral("Locali&zation"));
+    localization->setToolTip(QStringLiteral("Every string table of the installation, one column per language"));
+    connect(localization, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("localization")); });
+    QAction* quests = view->addAction(QStringLiteral("&Quests"));
+    quests->setToolTip(QStringLiteral("The quests of the campaign with the strings their keys name"));
+    connect(quests, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("quests")); });
+    QAction* tables = view->addAction(QStringLiteral("System &Tables"));
+    tables->setToolTip(QStringLiteral("The data tables of System.psp, items 60 to 91, edited cell by cell"));
+    connect(tables, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("tables")); });
+}
+
 void MainWindow::showDocument(const QString& name)
 {
     // "localization:gold" opens the document and searches for "gold"
@@ -669,6 +694,13 @@ void MainWindow::showDocument(const QString& name)
         m_centre->setCurrentWidget(m_quests);
         m_quests->open();
         m_quests->setSearch(search);
+    } else if (wanted == QLatin1String("tables")) {
+        // "tables:60" or "tables:buyables" picks a table
+        m_centre->setCurrentWidget(m_tables);
+        m_tables->open();
+        if (!search.isEmpty()) {
+            m_tables->showTable(search);
+        }
     } else {
         log::warning("app", "unknown document: {}", name.toStdString());
     }
@@ -1301,13 +1333,7 @@ void MainWindow::buildMenus()
             [formatLab](const project::AssetEntry* asset) { formatLab->setEnabled(asset != nullptr); });
     connect(&m_context, &AppContext::projectClosed, this, [formatLab]() { formatLab->setEnabled(false); });
 
-    view->addSection(QStringLiteral("Text"));
-    QAction* localization = view->addAction(QStringLiteral("Locali&zation"));
-    localization->setToolTip(QStringLiteral("Every string table of the installation, one column per language"));
-    connect(localization, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("localization")); });
-    QAction* quests = view->addAction(QStringLiteral("&Quests"));
-    quests->setToolTip(QStringLiteral("The quests of the campaign with the strings their keys name"));
-    connect(quests, &QAction::triggered, this, [this]() { showDocument(QStringLiteral("quests")); });
+    addTextDocuments(view);
 
     QMenu* window = menuBar()->addMenu(QStringLiteral("&Window"));
     QMenu* layoutMenu = window->addMenu(QStringLiteral("&Layout"));
@@ -1442,8 +1468,7 @@ void MainWindow::buildDocks()
     resizeDocks({content, outliner, jobs, inspector, timeline, assets}, {300, 300, 160, 480, 280, 260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
-    connect(m_contentTree, &ContentTree::openInLabRequested, this, &MainWindow::openInLab);
-    connect(m_assetBrowser, &AssetBrowser::openInLabRequested, this, &MainWindow::openInLab);
+    connectDocumentRequests();
     connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
     connect(&m_context, &AppContext::cutsceneSelected, this, &MainWindow::showCutsceneSelection);
     connect(m_cutscenes, &CutscenePanel::frameChanged, this, &MainWindow::showCutsceneFrame);

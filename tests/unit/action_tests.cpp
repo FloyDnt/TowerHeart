@@ -252,7 +252,7 @@ TEST_CASE("the schema and the catalog know the sound actions", "[action][lab]")
     REQUIRE(set != nullptr);
     CHECK(set->name == "targetPrioritySet");
     CHECK(set->outer == "systemTables");
-    CHECK(set->outerPath == "71/45/1/*");
+    CHECK(set->outerPath == "71/45/1/* 60/51/1/*");
     CHECK(lab::fieldName(effect::recordClass::kTargetPrioritySet, "26") == "overlordPriority");
     CHECK(lab::fieldName(effect::recordClass::kSoundLink, "40/20/19") == "targetId");
     CHECK(project::classifyNamespaceRecord(effect::recordClass::kAction) == AssetKind::Action);

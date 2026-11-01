@@ -19,7 +19,8 @@ namespace th::lab {
 
 /// Where an edit of a session lands, named by what survives every edit in
 /// front of it: a record of a pack by its chunk, an entity of a map by its id
-/// (field 10), a field of the top list by its path. An offset would not: an
+/// (field 10), a field of the top list by its path, a record of a list of
+/// records on that path by its id ("70/92/#7/44"). An offset would not: an
 /// edit that changes a size moves every record behind it, so an offset of the
 /// catalog holds for the original file alone.
 struct EditLocator
@@ -35,7 +36,7 @@ struct EditLocator
     Kind kind = Kind::Walk;
     std::string chunk; // Record: "[2196]0\0"
     u32 entity = 0;    // Entity: the id of the entity
-    std::string path;  // Walk: the field path from the top list, "28/12"
+    std::string path;  // Walk: the walk path from the top list, "28/12" or "70/92/#7/44"
     std::string group; // Group: "BASE"
 
     [[nodiscard]] static EditLocator record(std::string chunk);
@@ -103,7 +104,8 @@ struct EditRequest
 /// One edit written on one line, as the command line and the automation of
 /// the window take it. A field set: "<locator> <field> <value>", the locator
 /// record=<chunk>, entity=<id> or walk=<path>; a walk names its field itself
-/// and the value follows it directly. The value runs to the end of the line
+/// (placeOnWalk(): "walk=70/92/#7/44 1234", a quoted record name may hold
+/// spaces) and the value follows it directly. The value runs to the end of the line
 /// and may hold spaces; "@<path>" stands for the bytes of a file, "@@" at the
 /// start for a text that starts with "@". A copy: "copy entity=<id>
 /// [position=<x,y,z>] [id=<new id>] [keep-name]" or "copy record=<chunk>

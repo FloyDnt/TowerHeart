@@ -26,6 +26,12 @@ th_add_executable(th_app
         src/edit_sessions.cpp
         src/outliner_tree.hpp
         src/outliner_tree.cpp
+        src/system_tables.hpp
+        src/system_tables.cpp
+        src/tables_document.hpp
+        src/tables_document.cpp
+        src/cell_text.hpp
+        src/cell_text.cpp
         src/edit_history.hpp
         src/edit_history.cpp
         src/export_action.hpp

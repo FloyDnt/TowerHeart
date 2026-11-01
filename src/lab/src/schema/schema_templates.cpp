@@ -269,7 +269,8 @@ constexpr FieldEntry kAction[] = {
 // and no 23 or 26, the set of id 10 for the Overlord alone carries 26 alone.
 constexpr FieldEntry kTargetPrioritySet[] = {
     {"1", "id", FieldType::Int32,
-     "Id of the set, 4 to 10; the chase and guard behaviours of the characters name it in their field 32.",
+     "Id of the set, 4 to 10 in item 71, where the chase and guard behaviours of the characters name it in their "
+     "field 32, and 105 to 140 in 60/51.",
      Confidence::Fact, true},
     {"2", "name", FieldType::String, "Name of the set, Default Target or Wisp - Minions (BRG) Only.", Confidence::Fact,
      true},
@@ -282,13 +283,14 @@ constexpr FieldEntry kTargetPrioritySet[] = {
      Confidence::Fact},
     {"25", "othersPriority", FieldType::Int32,
      "Weight of the characters that are neither minions nor the Overlord: 1 on the set for a cutscene beast "
-     "that hunts NPCs only, 0 on the other six.",
+     "that hunts NPCs only, 0 on the other six of item 71; on all 34 sets of 60/51.",
      Confidence::Hypothesis, true},
     {"26", "overlordPriority", FieldType::Int32,
      "Weight of the Overlord; 700 in the default set, 100 where the name says Overlord first, absent where "
      "it says minions only.",
      Confidence::Fact},
-    {"32", "flag", FieldType::Byte, "One zero byte, on the cutscene set alone.", Confidence::Hypothesis},
+    {"32", "flag", FieldType::Byte, "One zero byte, on the cutscene set alone of item 71 and on 12 of the 34 of 60/51.",
+     Confidence::Hypothesis},
 };
 
 // The link records a template keeps in wrapped lists: kind 64 characters in
@@ -358,9 +360,9 @@ constexpr ClassSchema kClasses[] = {
      {},
      "40/1/*"},
     {"targetPrioritySet", ClassFlag(59, 0, 70, 0), true, Scope::Pack,
-     "One of the seven target priority sets of item 71 of the system pack: the weights of the minion colours, "
-     "the Overlord and the rest when a character picks a target.",
-     kTargetPrioritySet, "systemTables", "71/45/1/*"},
+     "One target priority set of the system pack, the seven of item 71 or the 34 of the objects in 60/51: the "
+     "weights of the minion colours, the Overlord and the rest when a character picks a target.",
+     kTargetPrioritySet, "systemTables", "71/45/1/* 60/51/1/*"},
 };
 
 } // namespace

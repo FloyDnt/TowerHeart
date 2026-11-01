@@ -3,6 +3,9 @@
 #include "src/app_context.hpp"
 #include "src/icons.hpp"
 
+#include <th/core/file.hpp>
+#include <th/core/strings.hpp>
+
 #include <QAction>
 #include <QHeaderView>
 #include <QMenu>
@@ -203,6 +206,11 @@ void ContentTree::showContextMenu(const QPoint& where)
     QAction* lab = menu.addAction(QStringLiteral("Open in Format Lab"));
     lab->setToolTip(QStringLiteral("Bytes and structure of the whole file"));
     connect(lab, &QAction::triggered, this, [this, ref]() { emit openInLabRequested(ref); });
+    if (str::iequals(file::toUtf8(ref.file.filename()), "System.psp")) {
+        QAction* tables = menu.addAction(QStringLiteral("Open System tables"));
+        tables->setToolTip(QStringLiteral("The items 60 to 91 as grids that edit through the session of the file"));
+        connect(tables, &QAction::triggered, this, &ContentTree::tablesRequested);
+    }
     menu.exec(m_tree->viewport()->mapToGlobal(where));
 }
 

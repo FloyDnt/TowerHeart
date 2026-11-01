@@ -5,6 +5,7 @@
 #include <th/audio/audio.hpp>
 #include <th/container/file_kind.hpp>
 #include <th/container/pack.hpp>
+#include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
@@ -657,6 +658,12 @@ void AppContext::openAsset(const AssetRef& ref)
 
 void AppContext::openAssetWhenReady(const AssetRef& ref)
 {
+    // a whole pack is no asset of the catalog: --open names it for the edits
+    // of --edit, and a document of its own (--lab, --document tables) shows it
+    if (ref.chunk.empty() && ContentRoot::classify(ref.file) == ContentKind::ResourcePack) {
+        log::info("app", "{} is opened as a whole for its edits, by no document of its own", file::toUtf8(ref.file));
+        return;
+    }
     if (m_catalog) {
         openAsset(ref);
         return;

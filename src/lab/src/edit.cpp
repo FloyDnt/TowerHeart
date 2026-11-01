@@ -15,6 +15,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <span>
 
 namespace th::lab {
 
@@ -101,9 +102,21 @@ std::optional<u32> fieldId(std::string_view segment)
     return value;
 }
 
+/// The names of the classes, for an error.
+std::string classNames(const std::vector<const ClassSchema*>& classes)
+{
+    std::string names;
+    for (const ClassSchema* schema : classes) {
+        names += (names.empty() ? "" : ", ") + std::string(schema->name);
+    }
+    return names;
+}
+
 /// The schema entry `text` names in one of `classes`, the first class that
 /// names it winning: a path of the schema, "*" filled in, or the name of a
-/// field. The concrete path goes to `path`.
+/// field; a path no class names itself may still be named by a class nested
+/// in one of them at an outer path (namedField()). The concrete path goes to
+/// `path`.
 Result<std::pair<const ClassSchema*, const FieldEntry*>> resolveField(const std::vector<const ClassSchema*>& classes,
                                                                       std::string_view text, std::string& path)
 {
@@ -130,12 +143,49 @@ Result<std::pair<const ClassSchema*, const FieldEntry*>> resolveField(const std:
             return std::pair{schema, &field};
         }
     }
-    std::string names;
-    for (const ClassSchema* schema : classes) {
-        names += (names.empty() ? "" : ", ") + std::string(schema->name);
+    // the last class first: the system tables of a pack name their items
+    // before a namespace, which may stand at any item of the pack
+    for (auto it = classes.rbegin(); byPath && it != classes.rend(); ++it) {
+        if (const NamedField nested = namedField(**it, text); nested.schema != nullptr) {
+            path = std::string(text);
+            return std::pair{nested.schema, nested.field};
+        }
     }
-    return Error(
-        str::format("the schema of {} names no field {}, so nothing says how to read a value there", names, text));
+    return Error(str::format("the schema of {} names no field {}, so nothing says how to read a value there",
+                             classNames(classes), text));
+}
+
+/// The place of the entry `id` in `list`; refused when the list holds none or
+/// holds it twice. `walked` is the path up to it, for the error.
+Result<size_t> entryIndex(const List& list, u32 id, std::string_view walked, std::string_view what)
+{
+    size_t index = list.entries.size();
+    for (size_t i = 0; i < list.entries.size(); ++i) {
+        if (list.entries[i].id != id) {
+            continue;
+        }
+        if (index != list.entries.size()) {
+            return Error(str::format("the list holds field {} twice, so the path does not name one", walked));
+        }
+        index = i;
+    }
+    if (index == list.entries.size()) {
+        return Error(str::format("{} holds no field {}", what, walked));
+    }
+    return index;
+}
+
+/// The list the entry at `index` of `list` holds, read as a list first and as
+/// a record second, the step put onto `route`; none when it holds no list.
+std::optional<List> enterEntry(ByteSpan file, const List& list, size_t index, std::vector<RouteStep>& route)
+{
+    for (const u64 prefix : {u64{0}, kRecordPrefix}) {
+        if (std::optional<List> inner = listIn(file, list, RouteStep{index, prefix})) {
+            route.push_back({index, prefix});
+            return inner;
+        }
+    }
+    return std::nullopt;
 }
 
 /// Steps from `list` along `path`: the entry of every segment, read as a list
@@ -151,35 +201,19 @@ Status walkPath(ByteSpan file, List list, std::string_view path, std::string_vie
             return Error(str::format("{} is not a field path", path));
         }
         walked += (walked.empty() ? "" : "/") + segments[s];
-        size_t index = list.entries.size();
-        for (size_t i = 0; i < list.entries.size(); ++i) {
-            if (list.entries[i].id != *id) {
-                continue;
-            }
-            if (index != list.entries.size()) {
-                return Error(str::format("the list holds field {} twice, so the path does not name one", walked));
-            }
-            index = i;
-        }
-        if (index == list.entries.size()) {
-            return Error(str::format("{} holds no field {}", what, walked));
+        Result<size_t> index = entryIndex(list, *id, walked, what);
+        if (!index) {
+            return index.error();
         }
         if (s + 1 == segments.size()) {
-            route.push_back({index, 0});
+            route.push_back({*index, 0});
             return Status::success();
         }
-        bool stepped = false;
-        for (const u64 prefix : {u64{0}, kRecordPrefix}) {
-            if (std::optional<List> inner = listIn(file, list, RouteStep{index, prefix})) {
-                route.push_back({index, prefix});
-                list = std::move(*inner);
-                stepped = true;
-                break;
-            }
-        }
-        if (!stepped) {
+        std::optional<List> inner = enterEntry(file, list, *index, route);
+        if (!inner) {
             return Error(str::format("field {} holds no list to go on into", walked));
         }
+        list = std::move(*inner);
     }
     return Error("an empty field path names no field");
 }
@@ -213,10 +247,12 @@ struct TextBlockField
 
 /// Item 28 of a pack and items 82-85 and 90 of System.psp: {10 source path,
 /// 11 size, 12 text}; field 11 equals the size of field 12, its NUL counted,
-/// on all 123 blocks of the game.
+/// on all 123 blocks of the game. Item 88 of System.psp, the multiplayer
+/// maps, is {10 size, 11 text} the same way.
 constexpr TextBlockField kTextBlocks[] = {{"pack", "28/12", 11},         {"systemTables", "82/12", 11},
                                           {"systemTables", "83/12", 11}, {"systemTables", "84/12", 11},
-                                          {"systemTables", "85/12", 11}, {"systemTables", "90/12", 11}};
+                                          {"systemTables", "85/12", 11}, {"systemTables", "90/12", 11},
+                                          {"systemTables", "88/11", 10}};
 
 const TextBlockField* textBlockOf(const ClassSchema& schema, std::string_view path)
 {
@@ -422,6 +458,97 @@ std::string hexText(ByteSpan bytes)
     for (const u8 byte : bytes) {
         out.push_back(kDigits[byte >> 4]);
         out.push_back(kDigits[byte & 15]);
+    }
+    return out;
+}
+
+/// The numbers of a vector or an array as typed, each in four bytes: floats
+/// for the float types, i32 for the rest; a fixed size type takes its count.
+Result<Bytes> encodeNumbers(FieldType type, std::string_view text)
+{
+    const size_t size = fixedSize(type);
+    const std::vector<std::string> numbers = parts(text);
+    if (size != 0 && numbers.size() != size / 4) {
+        return Error(str::format("a {} takes {} numbers, {} were given", typeName(type), size / 4, numbers.size()));
+    }
+    Bytes out;
+    for (const std::string& number : numbers) {
+        if (isFloatType(type)) {
+            Result<f32> value32 = parseFloat(number);
+            if (!value32) {
+                return value32.error();
+            }
+            store<f32>(out, *value32);
+            continue;
+        }
+        Result<i64> value32 = parseInteger(number, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max());
+        if (!value32) {
+            return value32.error();
+        }
+        store<i32>(out, static_cast<i32>(*value32));
+    }
+    return out;
+}
+
+/// The four byte values of a vector or an array, separated by commas: i32
+/// for an array of ints, floats with nine digits for the rest.
+Result<std::string> numbersText(FieldType type, ByteSpan stored)
+{
+    if (stored.size() % 4 != 0) {
+        return Error(str::format("the field holds {} bytes, not a whole number of four byte values", stored.size()));
+    }
+    std::string out;
+    for (size_t at = 0; at < stored.size(); at += 4) {
+        out += at == 0 ? "" : ",";
+        out += type == FieldType::Ints ? std::to_string(load<i32>(stored, at)) : floatText(load<f32>(stored, at));
+    }
+    return out;
+}
+
+/// A packed colour as #RRGGBB, red the byte at the lowest address, and with
+/// an alpha in the fourth byte as #AARRGGBB; any other size as hex bytes.
+std::string colorText(ByteSpan stored)
+{
+    static constexpr char kDigits[] = "0123456789ABCDEF";
+    if (stored.size() != 3 && stored.size() != 4) {
+        return hexText(stored);
+    }
+    std::string out = "#";
+    const auto put = [&out](u8 byte) {
+        out.push_back(kDigits[byte >> 4]);
+        out.push_back(kDigits[byte & 15]);
+    };
+    if (stored.size() == 4 && stored[3] != 0) {
+        put(stored[3]);
+    }
+    for (size_t i = 0; i < 3; ++i) {
+        put(stored[i]);
+    }
+    return out;
+}
+
+/// The bytes of #RRGGBB or #AARRGGBB in a colour field of `stored`: three
+/// bytes, or four with the alpha last (zero for #RRGGBB).
+Result<Bytes> encodeColor(ByteSpan stored, std::string_view text)
+{
+    const std::string_view digits = text.substr(1);
+    Result<Bytes> bytes = digits.size() == 6 || digits.size() == 8
+                              ? parseHexBytes(digits)
+                              : Result<Bytes>(Error(str::format("{} is no colour: #RRGGBB or #AARRGGBB", text)));
+    if (!bytes) {
+        return bytes.error();
+    }
+    if (stored.size() != 3 && stored.size() != 4) {
+        return Error(str::format("the field holds {} bytes, no colour of three or four", stored.size()));
+    }
+    if (stored.size() == 3 && bytes->size() == 4) {
+        return Error(str::format("the field holds three bytes, no room for the alpha of {}", text));
+    }
+    Bytes out;
+    const size_t first = bytes->size() == 4 ? 1 : 0;
+    out.assign(bytes->begin() + static_cast<std::ptrdiff_t>(first), bytes->end());
+    if (stored.size() == 4) {
+        out.push_back(first == 1 ? bytes->front() : u8{0});
     }
     return out;
 }
@@ -849,37 +976,553 @@ Result<FieldLookup> lookupField(const EditableFile& file, const RecordPlace& rec
     return lookup;
 }
 
-Result<FieldPlace> placeInFile(const EditableFile& file, std::string_view path)
+namespace {
+
+// --- the steps of a walk path ---
+
+constexpr std::string_view kRawMeaning = "A field the schema does not name, read and written by the type the walk "
+                                         "path gives it.";
+
+/// The entry every field of one type shares that the schema does not name
+/// and a walk types itself; null for a type no value is written to.
+const FieldEntry* rawField(FieldType type)
 {
-    const ClassSchema* schema = fileSchema(file.kind, file.extension);
-    if (schema == nullptr || file.tops.empty()) {
-        return Error("the schema names no class for the lists of this file");
-    }
-    FieldPlace place;
-    // the fields of a map file are those of its main list
-    place.top = file.kind == container::FileKind::MapFile ? 1 : 0;
-    if (place.top >= file.tops.size()) {
-        return Error("the file has no main list");
-    }
-    std::vector<const ClassSchema*> classes{schema};
-    // the data tables of System.psp, its string tables among them, are items
-    // of the top list of the pack
-    if (file.kind == container::FileKind::ResourcePack) {
-        if (const ClassSchema* tables = classSchema("systemTables")) {
-            classes.push_back(tables);
+    static constexpr FieldEntry kRaw[] = {
+        {"", "raw", FieldType::Byte, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Bool8, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Int32, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::UInt32, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::UInt64, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Float32, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Id, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::String, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Strings, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Bytes, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Ints, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Floats, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Vec3, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Quaternion, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Box, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Sphere, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Color, kRawMeaning, Confidence::Hypothesis},
+        {"", "raw", FieldType::Colors, kRawMeaning, Confidence::Hypothesis},
+    };
+    for (const FieldEntry& entry : kRaw) {
+        if (entry.type == type) {
+            return &entry;
         }
     }
-    Result<std::pair<const ClassSchema*, const FieldEntry*>> field = resolveField(classes, path, place.path);
+    return nullptr;
+}
+
+/// The string key of a reference block, {20 SYSTEM_RPK@...}: a walk that
+/// names the block sets the key.
+constexpr FieldEntry kReferenceKey{"20", "key", FieldType::String,
+                                   "The string key a reference block keeps in its "
+                                   "field 20.",
+                                   Confidence::Fact};
+
+Scope scopeOf(const EditableFile& file)
+{
+    return file.kind == container::FileKind::MapFile ? Scope::Map : Scope::Pack;
+}
+
+/// The steps of a walk path: split at the slashes outside a quoted name,
+/// which runs from a double or a single quote to the next of the same.
+Result<std::vector<std::string>> walkSegments(std::string_view path)
+{
+    std::vector<std::string> out(1);
+    char quote = 0;
+    for (const char c : path) {
+        if (c == '"' || c == '\'') {
+            quote = quote == 0 ? c : (quote == c ? char{0} : quote);
+        }
+        if (c == '/' && quote == 0) {
+            out.emplace_back();
+            continue;
+        }
+        out.back().push_back(c);
+    }
+    if (quote != 0) {
+        return Error(str::format("{} opens a quoted name it does not close", path));
+    }
+    if (std::any_of(out.begin(), out.end(), [](const std::string& step) { return step.empty(); })) {
+        return Error(str::format("{} holds an empty step", path));
+    }
+    return out;
+}
+
+/// A step `#7`, `#"Banner 02 R 01"` or `#'Banner 02 R 01'`: the id a record
+/// carries in field 1, or the name it carries in the field its class names
+/// "name", in either quote (a name may hold the other one).
+struct RecordKey
+{
+    std::optional<i32> id;
+    std::string name;
+    std::string text; // the step as given
+};
+
+Result<RecordKey> recordKeyOf(std::string_view step)
+{
+    RecordKey key;
+    key.text = std::string(step);
+    const std::string_view body = step.substr(1);
+    if (body.size() >= 2 && (body.front() == '"' || body.front() == '\'') && body.back() == body.front()) {
+        key.name = std::string(body.substr(1, body.size() - 2));
+        if (!key.name.empty() && key.name.find(body.front()) == std::string::npos) {
+            return key;
+        }
+    } else if (Result<i64> id = parseInteger(body, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max())) {
+        key.id = static_cast<i32>(*id);
+        return key;
+    }
+    return Error(str::format("{} names no record: #<id> takes the number in field 1 of the record, #\"<name>\" or "
+                             "#'<name>' its name",
+                             step));
+}
+
+/// The list is a wrapped record list: its entries numbered 0, 1, 2 ... in
+/// order, as every such list of the game is, and every one a record, four
+/// class bytes and a list. The numbers keep a list of one nested list from
+/// passing for one (the action slots of the system pack, {20 -> {19, 20}}).
+bool holdsRecords(ByteSpan file, const List& list)
+{
+    for (size_t i = 0; i < list.entries.size(); ++i) {
+        const std::optional<container::Record> record = container::parseRecord(file, list.entries[i]);
+        if (list.entries[i].id != i || !record || record->list.empty()) {
+            return false;
+        }
+    }
+    return !list.entries.empty();
+}
+
+/// The records a `#` step chooses among (recordListAt()), whose step into
+/// field 1 goes onto `route`.
+Result<List> recordsAt(ByteSpan file, const List& list, std::string_view where, std::vector<RouteStep>& route)
+{
+    if (std::optional<RecordList> found = recordListAt(file, list)) {
+        if (found->field1) {
+            route.push_back({*found->field1, 0});
+        }
+        return std::move(found->records);
+    }
+    if (const Entry* field1 = list.find(1); field1 != nullptr && field1->size() == 1) {
+        return Error(str::format("{} holds no record: its field 1 is an empty list", where));
+    }
+    return Error(str::format("{} is no list of records: its entries are no records and its field 1 holds none", where));
+}
+
+} // namespace
+
+std::optional<RecordList> recordListAt(ByteSpan file, const container::List& list)
+{
+    if (holdsRecords(file, list)) {
+        return RecordList{list, std::nullopt};
+    }
+    for (size_t i = 0; i < list.entries.size(); ++i) {
+        if (list.entries[i].id != 1) {
+            continue;
+        }
+        std::optional<List> inner = listIn(file, list, RouteStep{i, 0});
+        if (inner && holdsRecords(file, *inner)) {
+            return RecordList{std::move(*inner), i};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<i32> recordId(ByteSpan file, const container::Record& record)
+{
+    const Entry* entry = record.list.find(1);
+    if (entry == nullptr || entry->size() != 4) {
+        return std::nullopt;
+    }
+    return load<i32>(file, static_cast<size_t>(entry->offset()));
+}
+
+std::string recordName(ByteSpan file, const container::Record& record, Scope scope)
+{
+    for (const ClassSchema* schema : classesOf(record.flag, scope)) {
+        for (const FieldEntry& field : schema->fields) {
+            const std::optional<u32> id = fieldId(field.path);
+            const Entry* entry = id && field.name == "name" ? record.list.find(*id) : nullptr;
+            if (entry == nullptr) {
+                continue;
+            }
+            Result<ByteSpan> text =
+                storedText(FieldCodec{FieldType::String},
+                           file.subspan(static_cast<size_t>(entry->offset()), static_cast<size_t>(entry->size())));
+            return text ? str::utf8FromFileBytes(asText(*text)) : std::string();
+        }
+    }
+    return {};
+}
+
+namespace {
+
+/// The record of `records` the key names, and its place among them.
+struct ChosenRecord
+{
+    size_t index = 0;
+    container::Record record;
+};
+
+Result<ChosenRecord> chooseRecord(const EditableFile& file, const List& records, const RecordKey& key,
+                                  std::string_view where)
+{
+    const ByteSpan bytes = file.bytes();
+    std::vector<size_t> found;
+    std::vector<i32> ids;
+    for (size_t i = 0; i < records.entries.size(); ++i) {
+        const std::optional<container::Record> record = container::parseRecord(bytes, records.entries[i]);
+        const std::optional<i32> id = record ? recordId(bytes, *record) : std::nullopt;
+        if (id) {
+            ids.push_back(*id);
+        }
+        if (record && (key.id ? id == key.id : recordName(bytes, *record, scopeOf(file)) == key.name)) {
+            found.push_back(i);
+        }
+    }
+    if (found.size() > 1) {
+        return Error(
+            str::format("{} records of {} carry {}, so the step names none of them", found.size(), where, key.text));
+    }
+    if (found.empty() && key.id && ids.empty()) {
+        return Error(str::format("the records of {} carry no id in field 1; name one by its name, #'<name>'", where));
+    }
+    if (found.empty() && key.id) {
+        const auto [low, high] = std::minmax_element(ids.begin(), ids.end());
+        return Error(str::format("no record of {} carries the id {}: {} of its {} records carry one, {} to {}", where,
+                                 *key.id, ids.size(), records.entries.size(), *low, *high));
+    }
+    if (found.empty()) {
+        return Error(str::format("no record of {} carries the name {}", where, key.name));
+    }
+    ChosenRecord out;
+    out.index = found.front();
+    out.record = *container::parseRecord(bytes, records.entries[out.index]);
+    return out;
+}
+
+/// Where a walk stands between its steps: the list, the route from the top,
+/// the classes the fields of the list are read in, the record it entered and
+/// the path so far, in ids and in the names of the schema.
+struct WalkState
+{
+    List list;
+    std::vector<RouteStep> route;
+    std::vector<const ClassSchema*> classes;
+    bool inRecord = false;
+    std::array<u8, 4> flag{};
+    std::string subject;
+    std::string path;
+    std::string names;
+
+    [[nodiscard]] std::string where() const { return path.empty() ? std::string("the top list") : path; }
+    void append(std::string_view step, std::string_view name)
+    {
+        path += (path.empty() ? "" : "/") + std::string(step);
+        names += (names.empty() ? "" : "/") + std::string(name);
+    }
+};
+
+/// The name the classes give `path` itself, or the path when none does.
+std::string nameOfPath(const std::vector<const ClassSchema*>& classes, std::string_view path)
+{
+    for (const ClassSchema* schema : classes) {
+        if (const FieldEntry* entry = fieldEntry(*schema, path); entry != nullptr && entry->path == path) {
+            return std::string(entry->name);
+        }
+    }
+    return std::string(path);
+}
+
+/// A run of plain steps in front of a `#` step: ids, or the one name the
+/// schema gives the whole run; every list on it entered.
+Status enterSteps(const EditableFile& file, WalkState& state, std::string_view steps)
+{
+    std::string concrete(steps);
+    if (!isFieldId(steps.substr(0, steps.find('/')))) {
+        Result<std::pair<const ClassSchema*, const FieldEntry*>> named = resolveField(state.classes, steps, concrete);
+        if (!named) {
+            return named.error();
+        }
+    }
+    std::string walked = state.path;
+    for (const std::string& segment : str::split(concrete, '/')) {
+        const std::optional<u32> id = fieldId(segment);
+        if (!id) {
+            return Error(str::format("{} is not a field path", concrete));
+        }
+        walked += (walked.empty() ? "" : "/") + segment;
+        Result<size_t> index = entryIndex(state.list, *id, walked, state.where());
+        if (!index) {
+            return index.error();
+        }
+        std::optional<List> inner = enterEntry(file.bytes(), state.list, *index, state.route);
+        if (!inner) {
+            return Error(str::format("field {} holds no list to go on into", walked));
+        }
+        state.list = std::move(*inner);
+    }
+    state.append(concrete, nameOfPath(state.classes, concrete));
+    return Status::success();
+}
+
+/// A `#` step: the record its key names among the records the list holds,
+/// entered past its four class bytes; its class names the fields behind it.
+Status enterRecord(const EditableFile& file, WalkState& state, std::string_view step)
+{
+    Result<RecordKey> key = recordKeyOf(step);
+    if (!key) {
+        return key.error();
+    }
+    Result<List> records = recordsAt(file.bytes(), state.list, state.where(), state.route);
+    if (!records) {
+        return records.error();
+    }
+    Result<ChosenRecord> chosen = chooseRecord(file, *records, *key, state.where());
+    if (!chosen) {
+        return chosen.error();
+    }
+    // the class of the record alone: a family its bytes also belong to, the
+    // object templates of (x,y,70,0), names fields of other records
+    const ClassSchema* own = classSchema(chosen->record.flag, scopeOf(file));
+    state.classes = own != nullptr ? std::vector<const ClassSchema*>{own} : std::vector<const ClassSchema*>{};
+    if (state.classes.empty()) {
+        return Error(str::format("the record {} of {} is of the class {}, which the schema does not know", key->text,
+                                 state.where(), ClassFlag(chosen->record.flag).text()));
+    }
+    state.route.push_back({chosen->index, kRecordPrefix});
+    state.subject = recordName(file.bytes(), chosen->record, scopeOf(file));
+    if (state.subject.empty()) {
+        state.subject = key->text;
+    }
+    state.list = std::move(chosen->record.list);
+    state.inRecord = true;
+    state.flag = chosen->record.flag;
+    state.append(key->text, key->text);
+    return Status::success();
+}
+
+/// The field the last steps of a walk name: the class and the entry that
+/// type it, its path from the list the walk stands in, and the name the edit
+/// is labelled with.
+struct LastField
+{
+    const ClassSchema* schema = nullptr;
+    const FieldEntry* field = nullptr;
+    std::string concrete;
+    std::string fieldName;
+    bool raw = false;
+};
+
+/// A field typed by the walk itself: the schema names nothing there, or names
+/// the type the walk gives.
+Result<LastField> typedField(const WalkState& state, std::string_view steps, std::string_view typeText)
+{
+    const std::optional<FieldType> type = fieldTypeNamed(typeText);
+    const FieldEntry* raw = type ? rawField(*type) : nullptr;
+    if (raw == nullptr) {
+        return Error(str::format("{} is no type a value is written to: int32, float32, byte, bool8, string, color, "
+                                 "bytes ...",
+                                 typeText));
+    }
+    LastField out;
+    std::string concrete;
+    if (Result<std::pair<const ClassSchema*, const FieldEntry*>> named = resolveField(state.classes, steps, concrete)) {
+        if (named->second->type != *type) {
+            return Error(str::format("the schema types {} {}, not {}", steps, typeName(named->second->type), typeText));
+        }
+        return LastField{named->first, named->second, concrete, std::string(named->second->name), false};
+    }
+    for (const std::string& segment : str::split(steps, '/')) {
+        if (!fieldId(segment)) {
+            return Error(str::format("{} is not a field path: a typed field is named by its ids", steps));
+        }
+    }
+    // the class that names the list holding the field reads it, else the
+    // class of the list the walk stands in
+    const size_t slash = steps.rfind('/');
+    out.schema = state.classes.front();
+    for (const ClassSchema* schema :
+         slash == std::string_view::npos ? std::vector<const ClassSchema*>{} : state.classes) {
+        if (namedField(*schema, steps.substr(0, slash)).schema != nullptr) {
+            out.schema = schema;
+            break;
+        }
+    }
+    out.field = raw;
+    out.concrete = std::string(steps);
+    out.fieldName = std::string(steps.substr(slash == std::string_view::npos ? 0 : slash + 1));
+    out.raw = true;
+    return out;
+}
+
+Result<LastField> lastField(const WalkState& state, std::string_view steps, std::string_view typeText)
+{
+    if (!typeText.empty()) {
+        return typedField(state, steps, typeText);
+    }
+    std::string concrete;
+    Result<std::pair<const ClassSchema*, const FieldEntry*>> named = resolveField(state.classes, steps, concrete);
+    // the key of a reference block named by its own path, <block>/20
+    const size_t slash = steps.rfind('/');
+    if (!named && slash != std::string_view::npos && steps.substr(slash + 1) == "20") {
+        Result<std::pair<const ClassSchema*, const FieldEntry*>> block =
+            resolveField(state.classes, steps.substr(0, slash), concrete);
+        if (block && block->second->type == FieldType::Ref) {
+            named = std::move(block);
+        }
+    }
+    if (!named) {
+        return Error(named.error().message + str::format("; a field the schema does not name takes the type its "
+                                                         "bytes hold, {}:int32",
+                                                         steps));
+    }
+    LastField out{named->first, named->second, concrete, std::string(named->second->name), false};
+    if (out.field->type == FieldType::Ref) {
+        // the string key of the block is the value a reference is set to
+        out.concrete += "/20";
+        out.field = &kReferenceKey;
+    }
+    return out;
+}
+
+/// The name of the list that holds a field of the top list, the table it
+/// belongs to; empty for a field of the file's own class, which the file
+/// name stands for.
+std::string holderName(const EditableFile& file, const WalkState& state, const LastField& last)
+{
+    const size_t slash = last.concrete.rfind('/');
+    if (slash == std::string::npos || last.schema == fileSchema(file.kind, file.extension)) {
+        return {};
+    }
+    const std::string holder = last.concrete.substr(0, slash);
+    for (const ClassSchema* schema : state.classes) {
+        if (const NamedField named = namedField(*schema, holder); named.schema != nullptr) {
+            return std::string(named.field->name);
+        }
+    }
+    return holder;
+}
+
+/// The last step of a walk path split into the step and the type it gives.
+std::pair<std::string, std::string> stepAndType(std::string_view step)
+{
+    const size_t colon = step.rfind(':');
+    if (colon == std::string_view::npos || step.find_first_of("\"'", colon) != std::string_view::npos) {
+        return {std::string(step), {}};
+    }
+    return {std::string(step.substr(0, colon)), std::string(step.substr(colon + 1))};
+}
+
+/// Walks the steps up to the last `#` step and with it: each run of plain
+/// steps entered list by list, each `#` step into its record.
+Status walkToRecord(const EditableFile& file, WalkState& state, std::span<const std::string> steps)
+{
+    std::string run;
+    for (const std::string& step : steps) {
+        if (step.front() != '#') {
+            run += (run.empty() ? "" : "/") + step;
+            continue;
+        }
+        if (!run.empty()) {
+            if (Status status = enterSteps(file, state, run); !status) {
+                return status;
+            }
+            run.clear();
+        }
+        if (Status status = enterRecord(file, state, step); !status) {
+            return status;
+        }
+    }
+    return Status::success();
+}
+
+/// The walk that ended on `field`, as placeOnWalk() hands it out.
+WalkField walkFieldOf(const EditableFile& file, const WalkState& state, const LastField& field,
+                      std::string_view typeText)
+{
+    WalkField out;
+    out.place.top = file.kind == container::FileKind::MapFile ? 1 : 0;
+    out.place.route = state.route;
+    out.place.schema = field.schema;
+    out.place.field = field.field;
+    out.place.path = field.concrete;
+    out.place.inRecord = state.inRecord;
+    out.place.flag = state.flag;
+    const std::string suffix = field.raw ? ":" + std::string(typeText) : std::string();
+    out.path = state.path + (state.path.empty() ? "" : "/") + field.concrete + suffix;
+    out.names = state.names + (state.names.empty() ? "" : "/") + nameOfPath(state.classes, field.concrete) + suffix;
+    out.fieldName = field.fieldName;
+    out.subject = state.inRecord ? state.subject : holderName(file, state, field);
+    return out;
+}
+
+} // namespace
+
+Result<WalkField> placeOnWalk(const EditableFile& file, std::string_view path)
+{
+    const ClassSchema* schema = fileSchema(file.kind, file.extension);
+    const size_t top = file.kind == container::FileKind::MapFile ? 1 : 0;
+    if (schema == nullptr || top >= file.tops.size()) {
+        return Error("the schema names no class for the lists of this file");
+    }
+    Result<std::vector<std::string>> segments = walkSegments(path);
+    if (!segments) {
+        return segments.error();
+    }
+    const std::vector<std::string>& steps = *segments;
+    if (steps.back().front() == '#') {
+        return Error(str::format("{} names a record, not a field of it: {}/<field>", path, path));
+    }
+    WalkState state;
+    state.list = file.tops[top];
+    state.classes = {schema};
+    // the data tables of System.psp, its string tables among them, are items
+    // of the top list of the pack
+    if (const ClassSchema* tables = classSchema("systemTables");
+        tables != nullptr && file.kind == container::FileKind::ResourcePack) {
+        state.classes.push_back(tables);
+    }
+    // the plain steps behind the last record step name the field together,
+    // from the list of that record
+    size_t fieldStart = steps.size() - 1;
+    while (fieldStart > 0 && steps[fieldStart - 1].front() != '#') {
+        --fieldStart;
+    }
+    if (Status status = walkToRecord(file, state, std::span(steps).first(fieldStart)); !status) {
+        return status.error();
+    }
+    std::string fieldSteps;
+    for (size_t i = fieldStart; i + 1 < steps.size(); ++i) {
+        fieldSteps += steps[i] + "/";
+    }
+    const auto [last, typeText] = stepAndType(steps.back());
+    fieldSteps += last;
+    Result<LastField> field = lastField(state, fieldSteps, typeText);
     if (!field) {
         return field.error();
     }
-    place.schema = field->first;
-    place.field = field->second;
-    if (Status status = walkPath(file.bytes(), file.tops[place.top], place.path, "the top list", place.route);
+    if (Status status = walkPath(file.bytes(), state.list, field->concrete,
+                                 state.inRecord ? "the record"
+                                                : "the "
+                                                  "top list",
+                                 state.route);
         !status) {
         return status.error();
     }
-    return place;
+    return walkFieldOf(file, state, *field, typeText);
+}
+
+Result<FieldPlace> placeInFile(const EditableFile& file, std::string_view path)
+{
+    Result<WalkField> walked = placeOnWalk(file, path);
+    if (!walked) {
+        return walked.error();
+    }
+    return std::move(walked->place);
 }
 
 Result<std::vector<container::ChainStep>> chainOf(const EditableFile& file, const FieldPlace& place)
@@ -1376,18 +2019,7 @@ Result<std::string> valueText(const FieldCodec& codec, ByteSpan stored)
     case FieldType::Vec3:
     case FieldType::Quaternion:
     case FieldType::Sphere:
-    case FieldType::Box: {
-        if (stored.size() % 4 != 0) {
-            return Error(
-                str::format("the field holds {} bytes, not a whole number of four byte values", stored.size()));
-        }
-        std::string out;
-        for (size_t at = 0; at < stored.size(); at += 4) {
-            out += at == 0 ? "" : ",";
-            out += type == FieldType::Ints ? std::to_string(load<i32>(stored, at)) : floatText(load<f32>(stored, at));
-        }
-        return out;
-    }
+    case FieldType::Box: return numbersText(type, stored);
     case FieldType::String: {
         Result<ByteSpan> text = storedText(codec, stored);
         if (!text) {
@@ -1395,6 +2027,7 @@ Result<std::string> valueText(const FieldCodec& codec, ByteSpan stored)
         }
         return str::utf8FromFileBytes(asText(*text));
     }
+    case FieldType::Color: return colorText(stored);
     default: return hexText(stored);
     }
 }
@@ -1407,6 +2040,9 @@ Result<Bytes> encodeValue(const FieldCodec& codec, ByteSpan stored, const EditVa
     }
     if (type == FieldType::String) {
         return encodeString(codec, stored, value);
+    }
+    if (type == FieldType::Color && !value.fromFile && str::startsWith(trimmed(value.text), "#")) {
+        return encodeColor(stored, trimmed(value.text));
     }
     if (isHexType(type)) {
         if (value.fromFile) {
@@ -1474,29 +2110,7 @@ Result<Bytes> encodeValue(const FieldCodec& codec, ByteSpan stored, const EditVa
     case FieldType::Vec3:
     case FieldType::Quaternion:
     case FieldType::Sphere:
-    case FieldType::Box: {
-        const std::vector<std::string> numbers = parts(text);
-        if (size != 0 && numbers.size() != size / 4) {
-            return Error(str::format("a {} takes {} numbers, {} were given", typeName(type), size / 4, numbers.size()));
-        }
-        for (const std::string& number : numbers) {
-            if (isFloatType(type)) {
-                Result<f32> value32 = parseFloat(number);
-                if (!value32) {
-                    return value32.error();
-                }
-                store<f32>(out, *value32);
-            } else {
-                Result<i64> value32 =
-                    parseInteger(number, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max());
-                if (!value32) {
-                    return value32.error();
-                }
-                store<i32>(out, static_cast<i32>(*value32));
-            }
-        }
-        return out;
-    }
+    case FieldType::Box: return encodeNumbers(type, text);
     default: return Error(str::format("no value can be written to a field of the type {}", typeName(type)));
     }
 }
