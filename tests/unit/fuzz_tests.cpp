@@ -561,6 +561,22 @@ void runText(ByteSpan input)
     (void)quest::parseQuests(input);
 }
 
+/// The writer of one cell walks the tags the reader walks and splices by the
+/// positions it took: a few cells of the first rows set and emptied, and a
+/// string set by its key.
+void runTextRewrite(ByteSpan input)
+{
+    std::string xml(asText(input));
+    if (Result<Bytes> plain = text::decrypt8ld(input)) {
+        xml.assign(asText(*plain));
+    }
+    for (size_t row = 0; row < 4; ++row) {
+        (void)text::rewriteCell(xml, row, row + 1, "a & b\n--c");
+        (void)text::rewriteCell(xml, row, row, "");
+    }
+    (void)text::setString(xml, "D1_MAIN@100@10", text::Language::French, "x");
+}
+
 /// The text of a string of a game file: whatever the bytes, the result is
 /// UTF-8, a second pass keeps it, and the repair of a broken string is UTF-8.
 void runUtf8(ByteSpan input)
@@ -1140,6 +1156,13 @@ const std::vector<Suite>& suites()
                                                           seedOf("quests", texts::questFile())};
                        },
                        gameFiles({"amBXData/Effects/LifeForcePickup_RED.8ld", "Resources/System_Quests.spf"})});
+        out.push_back({{"text rewrite", runTextRewrite},
+                       [] {
+                           const std::string book = texts::workbook(texts::dictionaryRows());
+                           return std::vector<fuzz::Seed>{seedOf("workbook", textOf(book)),
+                                                          seedOf("8ld", texts::encrypt8ld(book, 3))};
+                       },
+                       gameFiles({"Language/Tower_Titles.8ld"})});
         out.push_back(
             {{"utf8", runUtf8},
              only({seedOf("labels", textOf("Elf 1: \"Oberon\x92s blade...\" \x93\x94 caf\xE9 \x81\x8D")),

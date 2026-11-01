@@ -54,7 +54,8 @@ struct EditLocator
 /// One edit: a field to set (where, which field of the record or the entity,
 /// a path of the schema or the name it gives the field, and the value; a walk
 /// names the field by its own path and leaves `field` empty), a copy of a
-/// record or an entity, its removal, or a new entity from a template.
+/// record or an entity, its removal, a new entity from a template, or one
+/// string of a string table.
 struct EditRequest
 {
     enum class Kind
@@ -62,7 +63,8 @@ struct EditRequest
         Set,    // the field of the record or the entity set to the value, put in when the record lacks it
         Copy,   // a copy of the entity or the record put at the end of its list
         Remove, // the entity or the record taken out of its list
-        Add     // a new entity from a template put at the end of the list of a group
+        Add,    // a new entity from a template put at the end of the list of a group
+        Text    // the string of a key in one language set to the value, in the table of the file that carries it
     };
 
     EditLocator locator;
@@ -91,6 +93,11 @@ struct EditRequest
     u32 templateId = 0;
     std::string rotation;
     int seed = -1;
+    /// Text: the key TAG@SCENE ID@TEXT ID and the language, "english" ..
+    /// "italian"; the new string is `value`. The locator is not used: the
+    /// table of the file that carries the key is found by its tag.
+    std::string key;
+    std::string language;
 };
 
 /// One edit written on one line, as the command line and the automation of
@@ -103,7 +110,10 @@ struct EditRequest
 /// [chunk=<new chunk>] [id=<global id>]". A removal: "remove entity=<id>" or
 /// "remove record=<chunk>". A new entity: "add template=<global id>
 /// position=<x,y,z> [group=<name>] [id=<id>] [rotation=<x,y,z,w>]
-/// [seed=<0..255>]", the group BASE unless named.
+/// [seed=<0..255>]", the group BASE unless named. A string: "text=<key>
+/// <language> <text>": the key runs to the first word that names a language
+/// (a tag may hold spaces), the text is the rest of the line after one space
+/// and may be empty.
 [[nodiscard]] Result<EditRequest> parseEditRequest(std::string_view text);
 
 /// What a session needs of a template to place an entity from it: its class
@@ -143,7 +153,8 @@ struct SessionEdit
     /// name, which the removal leaves as it was (map::referencesTo).
     std::vector<std::string> references;
     /// An add: the fields the record got and from where, one line each, and
-    /// the fields the rule left out.
+    /// the fields the rule left out. A text request: the table, the row and
+    /// the column it changed and how.
     std::vector<std::string> fields;
     /// A batch (EditSession::applyBatch()): its name and the requests it
     /// applied as one edit, each as it was logged, in order. Empty for a
@@ -157,8 +168,9 @@ struct SessionEdit
     [[nodiscard]] bool isBatch() const { return !parts.empty(); }
 
     /// "position of PQ_BLOCKER_01", "copy of PQ_BLOCKER_01", "removal of
-    /// PQ_BLOCKER_01", "Forge Torch added", the name of a batch ("move of 3
-    /// entities"): the name the Edit menu gives the edit.
+    /// PQ_BLOCKER_01", "Forge Torch added", "text SYSTEM_RPK@MAINMENU@NEW_GAME
+    /// english", the name of a batch ("move of 3 entities"): the name the Edit
+    /// menu gives the edit.
     [[nodiscard]] std::string label() const;
 };
 
@@ -167,6 +179,12 @@ struct SessionEdit
 /// setField(); undo rebuilds the bytes from the original by applying every
 /// request but the last again, so the session keeps two buffers whatever the
 /// number of edits. A request that fails leaves the session as it was.
+///
+/// The kind of the file decides how a request lands: a pack, a map and a bare
+/// list take every request on their lists; a text request on a pack rewrites
+/// the block of item 28 (or 82-85, 90 of System.psp) that carries its key and
+/// sets field 12 of the block; a Language/*.8ld file takes text requests
+/// alone, its text deciphered, rewritten and enciphered again with its seed.
 ///
 /// The buffers are shared and never written to: a copy of a session costs its
 /// log, which is how the application runs an edit on a worker while the
@@ -256,9 +274,10 @@ private:
 /// `{"remove": {"record": "<chunk>"}}`; a new entity `{"add": {"template":
 /// <global id>}, "to": {"group": "BASE", "position": "x,y,z", "id": <id>}}`
 /// with `"rotation": "x,y,z,w"` and `"seed": <n>` in "to" when they were asked
-/// for. A batch is `{"batch": "<label>", "edits": [ ... ]}` with the same edit
-/// objects inside (no batch within a batch), replayed as one edit; a recipe
-/// without batches reads as before.
+/// for. A string is `{"text": "<key>", "language": "<english|...>", "value":
+/// "<text>"}`, the request as it was given. A batch is `{"batch": "<label>",
+/// "edits": [ ... ]}` with the same edit objects inside (no batch within a
+/// batch), replayed as one edit; a recipe without batches reads as before.
 inline constexpr int kRecipeVersion = 1;
 
 [[nodiscard]] Result<json::Value> recipeOf(const EditSession& session);

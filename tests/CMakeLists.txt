@@ -69,6 +69,7 @@ add_executable(th_tests
     unit/icons_tests.cpp
     unit/localization_tests.cpp
     unit/text_tests.cpp
+    unit/text_edit_tests.cpp
     unit/golden_tests.cpp
     unit/pipeline_tests.cpp
     unit/log_tests.cpp

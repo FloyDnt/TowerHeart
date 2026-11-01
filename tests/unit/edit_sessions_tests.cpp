@@ -7,6 +7,7 @@
 #include "edit_sessions.hpp"
 #include "map_builders.hpp"
 #include "mini_pack.hpp"
+#include "text_builders.hpp"
 
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
@@ -376,4 +377,70 @@ TEST_CASE("a batch is one step of the sessions, and the scene and the selection 
     CHECK_FALSE(EditSessions::mapStepsOf(renamed, Step::Apply));
     // a move keeps the selection as it is
     CHECK(EditSessions::selectionAfter(moved, Step::Apply, both) == both);
+}
+
+TEST_CASE("a string edited in the grid is one text step of the session of the file of its table",
+          "[app][edit][session][text]")
+{
+    const std::filesystem::path root = testGame();
+    // a .8ld file of the installation beside the map and the pack
+    const std::filesystem::path relative = "Language/D1_MAIN.8ld";
+    const std::string key = file::toUtf8(relative);
+    std::filesystem::create_directories(root / "Language");
+    REQUIRE(file::writeAll(root / relative, texts::encrypt8ld(texts::workbook(texts::dictionaryRows()), 77)));
+
+    // the table as the index reads it from the file as installed
+    Result<std::vector<text::StringTable>> installed = EditSessions::tablesOf(nullptr, root / relative, relative);
+    REQUIRE(installed);
+    REQUIRE(installed->size() == 1);
+    const text::StringTable& table = installed->front();
+    const text::StringRow* row = table.find("100", "10");
+    REQUIRE(row != nullptr);
+    const lab::EditRequest request = EditSessions::textRequest(table, *row, text::Language::Spanish, "Hola");
+    CHECK(request.kind == lab::EditRequest::Kind::Text);
+    CHECK(request.key == "D1_MAIN@100@10");
+    CHECK(request.language == "spanish");
+    CHECK(request.value.text == "Hola");
+
+    // the step a cell of the grid sends, run as the job runs it
+    Result<EditSessions::StepResult> applied =
+        EditSessions::step(nullptr, root / relative, relative, EditSessions::StepKind::Apply, request);
+    REQUIRE(applied);
+    CHECK(EditSessions::setsText(applied->edit));
+    CHECK_FALSE(EditSessions::mapStepsOf(applied->edit, EditSessions::StepKind::Apply));
+    EditSessions sessions;
+    sessions.adopt(key, std::make_shared<const lab::EditSession>(std::move(applied->session)),
+                   EditSessions::StepKind::Apply);
+    CHECK(sessions.dirty());
+    CHECK(sessions.dirtyFiles() == std::vector<std::string>{key});
+    CHECK(sessions.editedText(key, "d1_main@100@10", text::Language::Spanish));
+    CHECK_FALSE(sessions.editedText(key, "D1_MAIN@100@10", text::Language::French));
+    CHECK_FALSE(sessions.editedText(key, "D1_MAIN@200@20", text::Language::Spanish));
+    REQUIRE(sessions.history().size() == 1);
+    CHECK(sessions.history()[0].label == "text D1_MAIN@100@10 spanish");
+
+    // the table read again from the bytes of the session, and the index
+    // following it with the tables of the file replaced
+    Result<std::vector<text::StringTable>> edited =
+        EditSessions::tablesOf(sessions.find(key), root / relative, relative);
+    REQUIRE(edited);
+    REQUIRE(edited->size() == 1);
+    CHECK(edited->front().find("100", "10")->in(text::Language::Spanish) == "Hola");
+    text::LocalizationIndex index = text::LocalizationIndex::fromTables(*installed, text::Language::Spanish);
+    CHECK(index.text("D1_MAIN@100@10") == "Ah,");
+    index.replaceTables(root / relative, std::move(*edited));
+    CHECK(index.tables().size() == 1);
+    CHECK(index.text("D1_MAIN@100@10") == "Hola");
+    REQUIRE(index.tableOf("D1_MAIN@100@10") != nullptr);
+    CHECK(index.tableOf("D1_MAIN@100@10")->path == root / relative);
+
+    // Edit > Undo takes it back, and the table reads as installed again
+    Result<EditSessions::StepResult> undone =
+        EditSessions::step(sessions.find(key), root / relative, relative, EditSessions::StepKind::Undo, {});
+    REQUIRE(undone);
+    CHECK(EditSessions::setsText(undone->edit));
+    Result<std::vector<text::StringTable>> back = EditSessions::tablesOf(
+        std::make_shared<const lab::EditSession>(std::move(undone->session)), root / relative, relative);
+    REQUIRE(back);
+    CHECK(back->front().find("100", "10")->in(text::Language::Spanish) == "Ah,");
 }

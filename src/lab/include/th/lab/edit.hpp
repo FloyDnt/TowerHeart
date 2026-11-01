@@ -39,9 +39,14 @@ struct EditableFile
 
 /// Reads the lists at the top of `data`. A console pack is refused, since
 /// there is no compressor to write it back, and so is every file that is not
-/// built from lists.
+/// built from lists but a Language/*.8ld file (the extension 8ld and the
+/// magic M8LD), which opens with no list: its one string table lies behind
+/// a cipher, and only a text request of a session changes it.
 [[nodiscard]] Result<EditableFile> openEditable(Bytes data, std::string_view extension);
 [[nodiscard]] Result<EditableFile> openEditable(std::shared_ptr<const Bytes> data, std::string_view extension);
+
+/// The file is a Language/*.8ld file opened by openEditable().
+[[nodiscard]] bool isEncryptedText(const EditableFile& file);
 
 /// One step from a list into one of its entries: the index of the entry and,
 /// on every step but the last, how far into the entry the next list starts

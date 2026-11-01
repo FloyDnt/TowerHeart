@@ -466,6 +466,10 @@ void AppContext::closeText()
     cancelJob(m_textJob);
     m_textJob = 0;
     m_textSlot.reset();
+    cancelJob(m_textRefreshJob);
+    m_textRefreshJob = 0;
+    m_textRefreshSlot.reset();
+    m_textStale.clear();
     if (m_text) {
         m_text.reset();
         emit textClosed();
@@ -487,6 +491,100 @@ void AppContext::adoptText(quint64 id)
     }
     m_text = slot->text;
     emit textOpened();
+    // the tables were read from the installation: a file edited meanwhile is
+    // read again from its session
+    for (const EditSessions::Session& session : m_edits.sessions()) {
+        if (session) {
+            const std::string file = file::toUtf8(session->relativePath());
+            if (holdsTables(file)) {
+                refreshText(file);
+            }
+        }
+    }
+}
+
+std::string AppContext::tableFile(const text::StringTable& table) const
+{
+    return editKey(table.path);
+}
+
+bool AppContext::holdsTables(const std::string& file) const
+{
+    if (!m_text) {
+        return false;
+    }
+    const std::vector<text::StringTable>& tables = m_text->strings.tables();
+    return std::any_of(tables.begin(), tables.end(),
+                       [&](const text::StringTable& table) { return str::iequals(tableFile(table), file); });
+}
+
+void AppContext::refreshText(const std::string& file)
+{
+    m_textStale.insert(file);
+    startTextRefresh();
+}
+
+void AppContext::startTextRefresh()
+{
+    if (m_textRefreshJob != 0 || m_textStale.empty() || !m_text || !m_project) {
+        return;
+    }
+    auto slot = std::make_shared<TextRefreshSlot>();
+    slot->base = m_text;
+    slot->files.assign(m_textStale.begin(), m_textStale.end());
+    m_textStale.clear();
+    std::vector<std::tuple<std::string, EditSessions::Session, std::filesystem::path>> files;
+    for (const std::string& file : slot->files) {
+        files.emplace_back(file, m_edits.find(file), m_project->gameRoot / file::fromUtf8(file));
+    }
+    m_textRefreshSlot = slot;
+    // a copy of the tables of the installation and a parse of the edited
+    // ones: work for a worker, not for the interface thread
+    m_textRefreshJob = runTracked(QStringLiteral("Reading the edited string tables"),
+                                  [slot, files](const JobProgress& progress, const CancelToken& cancel) {
+                                      auto data = std::make_shared<TextData>(*slot->base);
+                                      for (size_t i = 0; i < files.size(); ++i) {
+                                          if (cancel.cancelled()) {
+                                              return Status(Error(kCancelledMessage));
+                                          }
+                                          const auto& [file, session, path] = files[i];
+                                          progress(static_cast<float>(i) / static_cast<float>(files.size()), file);
+                                          Result<std::vector<text::StringTable>> tables =
+                                              EditSessions::tablesOf(session, path, file::fromUtf8(file));
+                                          if (!tables) {
+                                              return Status(Error(file + ": " + tables.error().message));
+                                          }
+                                          data->strings.replaceTables(path, std::move(*tables));
+                                      }
+                                      slot->text = std::move(data);
+                                      progress(1.0f, "done");
+                                      return Status::success();
+                                  });
+}
+
+void AppContext::adoptTextRefresh(quint64 id)
+{
+    m_textRefreshJob = 0;
+    const std::shared_ptr<TextRefreshSlot> slot = std::move(m_textRefreshSlot);
+    const std::optional<JobInfo> info = m_jobRegistry.find(id);
+    if (info && info->state == JobState::Finished && slot && slot->text) {
+        if (m_text == slot->base) {
+            m_text = slot->text;
+            QStringList files;
+            for (const std::string& file : slot->files) {
+                files << QString::fromStdString(file);
+            }
+            log::info("text", "the tables of {} read again from the edits",
+                      files.join(QStringLiteral(", ")).toStdString());
+            emit textEdited(files);
+        } else if (m_text) {
+            // the tables were read again from the installation meanwhile
+            m_textStale.insert(slot->files.begin(), slot->files.end());
+        }
+    } else if (info && info->state == JobState::Failed) {
+        log::error("text", "the edited string tables do not read: {}", info->message);
+    }
+    startTextRefresh();
 }
 
 void AppContext::openAsset(const AssetRef& ref)
@@ -2371,6 +2469,10 @@ void AppContext::onJobFinished(quint64 id)
         adoptText(id);
         return;
     }
+    if (id == m_textRefreshJob) {
+        adoptTextRefresh(id);
+        return;
+    }
     if (id == m_scriptJob) {
         adoptScript(id);
         return;
@@ -3032,6 +3134,11 @@ void AppContext::adoptEdit(const std::string& file, quint64 id)
             reloadMap(selection);
         }
     }
+    // the string tables of the file follow the session: the grid, the quests
+    // and the lines of the inspector read the new text
+    if (holdsTables(file)) {
+        refreshText(file);
+    }
     startNextEdit(file);
 }
 
@@ -3175,6 +3282,9 @@ void AppContext::discardEdits(const std::string& file)
     if (m_mapRef && editKey(m_mapRef->file) == file) {
         reloadMap();
     }
+    if (holdsTables(file)) {
+        refreshText(file);
+    }
 }
 
 void AppContext::discardAllEdits()
@@ -3188,7 +3298,18 @@ void AppContext::discardAllEdits()
         return;
     }
     const bool mapEdited = m_mapRef && m_edits.find(editKey(m_mapRef->file)) != nullptr;
+    std::vector<std::string> files;
+    for (const EditSessions::Session& session : m_edits.sessions()) {
+        if (session) {
+            files.push_back(file::toUtf8(session->relativePath()));
+        }
+    }
     m_edits.clear();
+    for (const std::string& file : files) {
+        if (holdsTables(file)) {
+            refreshText(file);
+        }
+    }
     emit editHistoryReset();
     emit editsChanged(QString());
     if (mapEdited) {

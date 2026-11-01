@@ -1,5 +1,6 @@
 #include "map_panel.hpp"
 
+#include "dock_scroll_area.hpp"
 #include "src/app_context.hpp"
 
 #include <th/core/log.hpp>
@@ -213,11 +214,17 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     m_body = new QWidget;
     m_body->setLayout(bodyLayout);
 
-    auto* layout = new QVBoxLayout(this);
+    auto* contents = new QWidget;
+    auto* layout = new QVBoxLayout(contents);
     layout->setContentsMargins(4, 4, 4, 4);
     layout->setSpacing(4);
     layout->addWidget(m_placeholder);
     layout->addWidget(m_body, 1);
+    // the switches alone are taller than the room the Inspector above leaves
+    // in a window that is not maximized: they scroll inside the dock
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->addWidget(new DockScrollArea(contents));
 
     for (QCheckBox* box : m_families) {
         connect(box, &QCheckBox::toggled, this, [this](bool) { publish(); });

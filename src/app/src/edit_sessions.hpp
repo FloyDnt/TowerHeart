@@ -2,6 +2,7 @@
 
 #include <th/core/result.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/text/localisation.hpp>
 
 #include <filesystem>
 #include <map>
@@ -105,6 +106,24 @@ public:
     [[nodiscard]] static MapSelection selectionAfter(const lab::SessionEdit& edit, StepKind kind,
                                                      MapSelection selection);
 
+    /// The request that sets the string of `row` of `table` in `language` to
+    /// `value`: the key as the table spells it, TAG@SCENE ID@TEXT ID, and the
+    /// language by its lower case name. The file of the table is the one the
+    /// request goes to.
+    [[nodiscard]] static lab::EditRequest textRequest(const text::StringTable& table, const text::StringRow& row,
+                                                      text::Language language, std::string value);
+
+    /// The edit sets a string of a table, or a batch does among its parts.
+    [[nodiscard]] static bool setsText(const lab::SessionEdit& edit);
+
+    /// The string tables of a file as its session holds them: read from the
+    /// bytes of `session`, or from the file at `path` while it reads as
+    /// installed (no session, after a discard). `relative` is its path below
+    /// the game root; the tables say they come from `path`. Touches nothing
+    /// but its arguments, so it runs on a worker.
+    [[nodiscard]] static Result<std::vector<text::StringTable>>
+    tablesOf(const Session& session, const std::filesystem::path& path, const std::filesystem::path& relative);
+
     /// Takes the session a step of that kind produced for the file.
     void adopt(const std::string& file, Session session, StepKind kind);
 
@@ -118,6 +137,11 @@ public:
     /// Whether the session of the file holds an edit of the field at that
     /// place; `field` is the schema path ("20"), or the path of a walk.
     [[nodiscard]] bool edited(std::string_view file, const lab::EditLocator& locator, std::string_view field) const;
+    /// Whether the session of the file holds an edit of the string of `key`
+    /// in `language`, the keys compared the way the dictionary looks them up.
+    [[nodiscard]] bool editedText(std::string_view file, std::string_view key, text::Language language) const;
+    /// The same in any language.
+    [[nodiscard]] bool editedText(std::string_view file, std::string_view key) const;
 
     /// One edit the sessions hold, in the order the edits were made.
     struct HistoryStep
@@ -134,6 +158,9 @@ public:
     void clear();
 
 private:
+    [[nodiscard]] bool editedText(std::string_view file, std::string_view key,
+                                  std::optional<text::Language> language) const;
+
     std::map<std::string, Session, std::less<>> m_sessions;
     /// The file of every edit the sessions hold, in the order they were made.
     std::vector<std::string> m_order;

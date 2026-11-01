@@ -211,9 +211,12 @@ struct TextBlockField
     u32 sizeId;
 };
 
-/// Item 28 of a pack: {10 source path, 11 size, 12 text}; field 11 equals the
-/// size of field 12, its NUL counted, on all 123 blocks of the game.
-constexpr TextBlockField kTextBlocks[] = {{"pack", "28/12", 11}};
+/// Item 28 of a pack and items 82-85 and 90 of System.psp: {10 source path,
+/// 11 size, 12 text}; field 11 equals the size of field 12, its NUL counted,
+/// on all 123 blocks of the game.
+constexpr TextBlockField kTextBlocks[] = {{"pack", "28/12", 11},         {"systemTables", "82/12", 11},
+                                          {"systemTables", "83/12", 11}, {"systemTables", "84/12", 11},
+                                          {"systemTables", "85/12", 11}, {"systemTables", "90/12", 11}};
 
 const TextBlockField* textBlockOf(const ClassSchema& schema, std::string_view path)
 {
@@ -656,6 +659,11 @@ std::string spanText(Span span)
 
 } // namespace
 
+bool isEncryptedText(const EditableFile& file)
+{
+    return file.extension == "8ld" && file.tops.empty();
+}
+
 Result<EditableFile> openEditable(Bytes data, std::string_view extension)
 {
     return openEditable(std::make_shared<const Bytes>(std::move(data)), extension);
@@ -671,6 +679,15 @@ Result<EditableFile> openEditable(std::shared_ptr<const Bytes> data, std::string
     const ByteSpan bytes(*data);
     if (container::isPackedPack(bytes)) {
         return Error("a console pack cannot be written back: there is no compressor for its packed form");
+    }
+    if (file.extension == "8ld") {
+        // "M8LD", the seed byte, the ciphered text: no list to walk
+        if (bytes.size() < 5 || std::memcmp(bytes.data(), "M8LD", 4) != 0) {
+            return Error("not an encrypted text file: the magic M8LD is missing");
+        }
+        file.kind = container::FileKind::Unknown;
+        file.data = std::move(data);
+        return file;
     }
     file.kind = container::detectFileKind(bytes.first(std::min<size_t>(bytes.size(), 512)), bytes.size());
     switch (file.kind) {
@@ -849,7 +866,15 @@ Result<FieldPlace> placeInFile(const EditableFile& file, std::string_view path)
     if (place.top >= file.tops.size()) {
         return Error("the file has no main list");
     }
-    Result<std::pair<const ClassSchema*, const FieldEntry*>> field = resolveField({schema}, path, place.path);
+    std::vector<const ClassSchema*> classes{schema};
+    // the data tables of System.psp, its string tables among them, are items
+    // of the top list of the pack
+    if (file.kind == container::FileKind::ResourcePack) {
+        if (const ClassSchema* tables = classSchema("systemTables")) {
+            classes.push_back(tables);
+        }
+    }
+    Result<std::pair<const ClassSchema*, const FieldEntry*>> field = resolveField(classes, path, place.path);
     if (!field) {
         return field.error();
     }

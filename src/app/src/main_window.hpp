@@ -217,6 +217,13 @@ public:
     /// GUI automation rules keep off the owner's desktop.
     void applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo, const QString& saveFolder,
                            const QList<EntitySwitch>& moves, const QString& hover);
+    /// The --edit switches without --open, each a string of a table
+    /// ("text=<key> <language> <text>"): once the string tables are read,
+    /// each goes to the session of the file of the table that answers its
+    /// key, shown in the Localization document first; then Edit > Undo is
+    /// pressed `undo` times and the dirty sessions are written into
+    /// `saveFolder`, as above.
+    void applyTextEditSwitches(const QStringList& edits, int undo, const QString& saveFolder);
 
 protected:
     void closeEvent(QCloseEvent* event) override;

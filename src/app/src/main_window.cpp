@@ -661,7 +661,7 @@ void MainWindow::showDocument(const QString& name)
         // checked rather than acted on; the pick waits for that map
         m_pendingCutscene = search;
         applyPendingCutscene();
-    } else if (wanted == QLatin1String("localization")) {
+    } else if (wanted == QLatin1String("localization") || wanted == QLatin1String("text")) {
         m_centre->setCurrentWidget(m_localization);
         m_localization->open();
         m_localization->setSearch(search);
@@ -2102,6 +2102,31 @@ void MainWindow::applyEditSwitches(const AssetRef& target, const QStringList& ed
     }
 }
 
+void MainWindow::applyTextEditSwitches(const QStringList& edits, int undo, const QString& saveFolder)
+{
+    if (edits.isEmpty() && undo <= 0 && saveFolder.isEmpty()) {
+        return;
+    }
+    PendingEdits pending;
+    pending.edits = edits;
+    pending.undo = undo;
+    pending.saveFolder = saveFolder;
+    m_pendingEdits = std::move(pending);
+    // a string is found by its key in the tables, so they are read first
+    const auto start = [this]() {
+        if (m_pendingEdits && !m_pendingEdits->started) {
+            m_pendingEdits->started = true;
+            runPendingEdits();
+        }
+    };
+    if (m_context.textData()) {
+        start();
+        return;
+    }
+    connect(&m_context, &AppContext::textOpened, this, start, Qt::SingleShotConnection);
+    m_context.openText();
+}
+
 void MainWindow::runPendingEdits()
 {
     if (!m_pendingEdits || !m_pendingEdits->started) {
@@ -2120,6 +2145,22 @@ void MainWindow::runPendingEdits()
         if (!request) {
             log::error("app", "--edit \"{}\": {}", text.toStdString(), request.error().message);
             m_pendingEdits.reset();
+            return;
+        }
+        if (request->kind == lab::EditRequest::Kind::Text) {
+            // the file of the table that answers the key, a pack or a .8ld
+            const std::shared_ptr<const AppContext::TextData>& loaded = m_context.textData();
+            const text::StringTable* table = loaded ? loaded->strings.tableOf(request->key) : nullptr;
+            if (table == nullptr) {
+                log::error("app", "--edit \"{}\": no table carries the key {}", text.toStdString(), request->key);
+                m_pendingEdits.reset();
+                return;
+            }
+            m_centre->setCurrentWidget(m_localization);
+            m_localization->revealKey(QString::fromStdString(request->key),
+                                      text::languageFromName(request->language).value_or(text::Language::English));
+            pending.waiting = 1;
+            m_context.applyEdit(table->path, std::move(*request));
             return;
         }
         // the file of the asset --open names: the map, or the pack of the record

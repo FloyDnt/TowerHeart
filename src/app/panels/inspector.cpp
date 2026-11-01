@@ -1,5 +1,6 @@
 #include "inspector.hpp"
 
+#include "dock_scroll_area.hpp"
 #include "src/app_context.hpp"
 #include "src/material_view.hpp"
 #include "src/shortcut_table.hpp"
@@ -484,7 +485,8 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     m_material->setIconSize(QSize(kMaterialThumbnailSize, kMaterialThumbnailSize));
     m_material->setVisible(false);
 
-    auto* layout = new QVBoxLayout(this);
+    auto* contents = new QWidget;
+    auto* layout = new QVBoxLayout(contents);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(m_title);
     layout->addWidget(m_tree, 2);
@@ -502,6 +504,12 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     // the slot rows are as tall as their thumbnails, so this list needs the
     // room the property tree gets
     layout->addWidget(m_material, 2);
+    // an entity shows four sections at once, and the Map panel stands under
+    // this dock: the sections scroll rather than push the window past the
+    // screen
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->addWidget(new DockScrollArea(contents));
 
     connect(&m_context, &AppContext::selectionChanged, this, &Inspector::show);
     connect(&m_context, &AppContext::projectClosed, this, [this]() { show(nullptr); });
