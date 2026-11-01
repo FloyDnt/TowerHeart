@@ -130,6 +130,8 @@ signals:
     /// One line about what is open, for the status bar of the window.
     void statusChanged(const QString& text);
     void failed(const QString& message);
+    /// The System tables document asked for, from the head of System.psp.
+    void tablesRequested();
 
 private:
     /// The pages of the document, in the order the tabs stand.
@@ -140,6 +142,9 @@ private:
         FindPage
     };
 
+    /// The title of what is open and, for the whole of System.psp, the button
+    /// of the System tables document.
+    QWidget* buildHead();
     QWidget* buildStructurePage();
     QWidget* buildStatsPage();
     QWidget* buildFindPage();
@@ -177,6 +182,7 @@ private:
     const lab::ClassSchema* m_schema = nullptr;
 
     QLabel* m_title = nullptr;
+    QPushButton* m_tablesButton = nullptr;
     QLabel* m_placeholder = nullptr;
     QTabWidget* m_tabs = nullptr;
 

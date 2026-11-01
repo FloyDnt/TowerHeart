@@ -145,12 +145,13 @@ bool hasPath(ByteSpan file, const container::List& list, std::string_view path)
 {
     std::string_view rest;
     const std::string_view segment = head(path, rest);
-    const std::optional<u32> wanted = idOf(segment);
-    if (!wanted) {
+    const bool anyId = segment == "*";
+    const std::optional<u32> wanted = anyId ? std::nullopt : idOf(segment);
+    if (!anyId && !wanted) {
         return false;
     }
     for (const container::Entry& entry : list.entries) {
-        if (entry.id != *wanted) {
+        if (wanted && entry.id != *wanted) {
             continue;
         }
         if (rest.empty()) {

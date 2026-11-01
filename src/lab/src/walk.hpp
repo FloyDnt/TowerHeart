@@ -47,7 +47,8 @@ using EntryVisit = std::function<void(const container::Entry&)>;
 void forEachEntry(ByteSpan file, const container::List& list, std::string_view path, const EntryVisit& visit,
                   const ListVisit& onList = {});
 
-/// Whether the list carries the field the path names.
+/// Whether the list carries the field the path names, "*" standing for any
+/// entry of the list at that point.
 [[nodiscard]] bool hasPath(ByteSpan file, const container::List& list, std::string_view path);
 
 } // namespace th::lab::walk

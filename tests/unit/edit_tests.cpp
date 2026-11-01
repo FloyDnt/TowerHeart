@@ -6,6 +6,7 @@
 // write the three files of the in-game checks from the installation and read
 // them back.
 
+#include "edit_builders.hpp"
 #include "effect_builders.hpp"
 #include "lzx_builders.hpp"
 #include "map_builders.hpp"
@@ -46,88 +47,6 @@ using namespace th;
 using namespace th::test;
 
 namespace {
-
-/// A list laid out by the rule of the game's writer: a byte pair for every
-/// entry whose id is below 128 and whose offset is below 256, an i32 pair for
-/// the rest, and the big header exactly when one entry needs an i32 pair. The
-/// ListBuilder of the other tests puts every entry of a big list in the i32
-/// pairs, which no file of the game does.
-class RuleList
-{
-public:
-    RuleList& add(u32 id, ByteSpan bytes)
-    {
-        m_entries.push_back({id, Bytes(bytes.begin(), bytes.end())});
-        return *this;
-    }
-    RuleList& add(u32 id, const Bytes& bytes) { return add(id, ByteSpan(bytes)); }
-    RuleList& addList(u32 id, const RuleList& nested) { return add(id, nested.build()); }
-
-    [[nodiscard]] Bytes build() const
-    {
-        std::vector<std::pair<u32, u64>> narrow;
-        std::vector<std::pair<u32, u64>> wide;
-        u64 offset = 0;
-        for (const Item& e : m_entries) {
-            (e.id < 128 && offset < 256 ? narrow : wide).emplace_back(e.id, offset);
-            offset += e.bytes.size();
-        }
-        REQUIRE(narrow.size() <= 127);
-        ByteWriter w;
-        if (wide.empty()) {
-            w.u8v(static_cast<u8>(narrow.size()));
-        } else {
-            w.u8v(static_cast<u8>(128 + narrow.size()));
-            w.i32v(static_cast<i32>(wide.size()));
-        }
-        for (const auto& [id, at] : narrow) {
-            w.u8v(static_cast<u8>(id));
-            w.u8v(static_cast<u8>(at));
-        }
-        for (const auto& [id, at] : wide) {
-            w.i32v(static_cast<i32>(id));
-            w.i32v(static_cast<i32>(at));
-        }
-        for (const Item& e : m_entries) {
-            w.bytes(e.bytes);
-        }
-        return w.take();
-    }
-
-private:
-    struct Item
-    {
-        u32 id;
-        Bytes bytes;
-    };
-    std::vector<Item> m_entries;
-};
-
-/// A string the way most of the game's strings are stored: the i32 length
-/// counts the NUL that closes the text.
-Bytes nulString(std::string_view text)
-{
-    ByteWriter w;
-    w.i32v(static_cast<i32>(text.size() + 1));
-    w.bytes(text.data(), text.size());
-    w.u8v(0);
-    return w.take();
-}
-
-Bytes f32Of(f32 value)
-{
-    ByteWriter w;
-    w.f32v(value);
-    return w.take();
-}
-
-Bytes recordOf(const std::array<u8, 4>& flag, const RuleList& fields)
-{
-    Bytes out(flag.begin(), flag.end());
-    const Bytes list = fields.build();
-    out.insert(out.end(), list.begin(), list.end());
-    return out;
-}
 
 /// An object template of kind 70 the way a namespace keeps one.
 Bytes templateRecord(std::string_view chunk, std::string_view name, u32 globalId, f32 minScale, f32 maxScale)
@@ -174,8 +93,6 @@ RuleList textBlock(std::string_view text)
     return block;
 }
 
-const Bytes kTail = {0xEF, 0xBE, 0xAD, 0xDE, 0xAF, 0xDE, 0xED, 0xFE, 0x44, 0x33, 0x22, 0x11, 0x0C, 0x01, 0, 0};
-
 /// A pack the way the game writes one: the header with the payload size of
 /// its top list, the top list, the tail. The items: 19, 20, the title, two
 /// templates in namespace 23, the records of the mini pack in item 26 and a
@@ -195,18 +112,7 @@ Bytes editPack()
     top.addList(26, wrappedRule({skinMeshRecord(), diffuseTextureRecord(), materialRecord(diffuseMaterial()),
                                  modelRecordBytes(), clipAnimationRecord()}));
     top.addList(28, textBlock(kSheetText));
-    const Bytes list = top.build();
-
-    ByteWriter w;
-    w.fixedString("RPK", 4);
-    w.u16v(6);
-    w.u16v(70);
-    w.u32v(1);
-    w.u32v(static_cast<u32>(list.size()));
-    w.fixedString("Edit Pack", container::PackHeader::kTitleSize);
-    w.bytes(list);
-    w.bytes(kTail);
-    return w.take();
+    return packBytes(top, "Edit Pack");
 }
 
 /// A map with two entities in BASE and one in a second group, and the tail.
@@ -873,14 +779,6 @@ TEST_CASE("every derived field note names a field of its class", "[lab][edit]")
 
 namespace {
 
-lab::EditSession sessionOf(const Bytes& data, const char* relative)
-{
-    Result<lab::EditSession> session = lab::EditSession::open(data, file::fromUtf8(relative));
-    INFO((session ? std::string() : session.error().message));
-    REQUIRE(session);
-    return std::move(*session);
-}
-
 lab::EditRequest request(lab::EditLocator locator, std::string field, std::string value, bool fromFile = false)
 {
     return lab::EditRequest{std::move(locator), std::move(field), lab::EditValue{std::move(value), fromFile}};
@@ -895,14 +793,6 @@ lab::SessionEdit applied(lab::EditSession& session, const lab::EditRequest& requ
 }
 
 /// A game folder holding `data` at `relative`, for a recipe to be replayed on.
-std::filesystem::path gameWith(const std::filesystem::path& root, const char* relative, const Bytes& data)
-{
-    const std::filesystem::path path = root / file::fromUtf8(relative);
-    std::filesystem::create_directories(path.parent_path());
-    REQUIRE(file::writeAll(path, data));
-    return root;
-}
-
 } // namespace
 
 TEST_CASE("an edit session applies, undoes and redoes the edits of a pack", "[lab][edit][session]")

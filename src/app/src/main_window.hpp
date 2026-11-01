@@ -24,6 +24,7 @@ class QMimeData;
 class QDockWidget;
 class QProgressBar;
 class QLabel;
+class QMenu;
 class QStackedWidget;
 
 namespace th::app {
@@ -45,6 +46,7 @@ class TextureDocument;
 class SoundDocument;
 class VideoDocument;
 class LocalizationDocument;
+class TablesDocument;
 class QuestDocument;
 class ScriptDocument;
 class XmlDocument;
@@ -232,8 +234,14 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    void buildDocuments();
     void buildMenus();
+    /// The text documents of the View menu: Localization, Quests, System Tables.
+    void addTextDocuments(QMenu* view);
     void buildDocks();
+    /// The panels that ask for a document of the centre: the Format Lab, the
+    /// System tables.
+    void connectDocumentRequests();
     void buildStatusBar();
     void restoreLayout(std::optional<LayoutPreset> startPreset);
     void saveLayout();
@@ -325,6 +333,7 @@ private:
     ScriptDocument* m_script = nullptr;
     XmlDocument* m_xml = nullptr;
     LabDocument* m_lab = nullptr;
+    TablesDocument* m_tables = nullptr;
     ContentTree* m_contentTree = nullptr;
     AssetBrowser* m_assetBrowser = nullptr;
     DialogueBrowser* m_dialogue = nullptr;

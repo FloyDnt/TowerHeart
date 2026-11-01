@@ -8,6 +8,7 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -99,6 +100,9 @@ enum class FieldType
 
 [[nodiscard]] const char* typeName(FieldType type);
 
+/// The type typeName() spells `name`, case aside.
+[[nodiscard]] std::optional<FieldType> fieldTypeNamed(std::string_view name);
+
 /// How firmly the note holds the meaning below.
 enum class Confidence
 {
@@ -142,7 +146,9 @@ struct ClassSchema
     std::string_view summary;
     std::span<const FieldEntry> fields;
     /// Records the catalog does not index of its own: `outer` names the class
-    /// the walk starts from and `outerPath` the path inside it.
+    /// the walk starts from and `outerPath` the path inside it, or several
+    /// paths separated by spaces where blocks of one shape stand side by side
+    /// (the nine morale levels of item 60 of the system pack).
     std::string_view outer;
     std::string_view outerPath;
     /// Paths inside a record of this class where records of other classes
@@ -168,6 +174,21 @@ struct ClassSchema
 [[nodiscard]] const FieldEntry* fieldEntry(const ClassSchema& schema, std::string_view path);
 [[nodiscard]] const FieldEntry* fieldEntry(const std::array<u8, 4>& flag, std::string_view path,
                                            Scope scope = Scope::Pack);
+
+/// A field named by a class, or by a class without class bytes nested in it.
+struct NamedField
+{
+    const ClassSchema* schema = nullptr; // null when no class names the field
+    const FieldEntry* field = nullptr;
+    std::string path; // the path inside `schema`
+};
+
+/// The field at `path` of a list read as `root`: an entry of `root` itself,
+/// or of a class nested in it at one of its outer paths, which then names the
+/// rest of the path ("60/37/20" of the system tables is field 20 of the
+/// moraleLevel nested at 60/37). Records nested in `root` are not looked into:
+/// their class bytes say what they are.
+[[nodiscard]] NamedField namedField(const ClassSchema& root, std::string_view path);
 
 /// The name of a field, empty when the schema does not carry one.
 [[nodiscard]] std::string_view fieldName(const std::array<u8, 4>& flag, std::string_view path,

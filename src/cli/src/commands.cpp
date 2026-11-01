@@ -413,7 +413,8 @@ Args parseArgs(int argc, char** argv)
     return args;
 }
 
-int runHelp(const Args&)
+/// The commands that read the files of the installation.
+void helpReaders()
 {
     line("{} {} - command line tool", kProductName, kVersionString);
     line("");
@@ -454,6 +455,11 @@ int runHelp(const Args&)
     line("               [--text] [--text-only]           the text of the installation (string tables as CSV and");
     line("                                                JSON, quests.json, the XML blocks) beside the assets");
     line("                                                the filters name, or on its own");
+}
+
+/// The commands of models, pictures, sounds, video, scripts, text and the system pack.
+void helpMedia()
+{
     line("  thcli model <pack> <chunk> [--json]          model: skeleton, mesh slots, animations");
     line("             [--root <gameRoot>]                --root resolves slots of other packs");
     line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
@@ -500,6 +506,11 @@ int runHelp(const Args&)
     line("                                                1920 x 1080 design space, their pictures, fonts and");
     line("                                                text; a key of the string tables is read when the");
     line("                                                installation is found above the pack or by --root");
+}
+
+/// The commands of the format research bench that read.
+void helpBench()
+{
     line("");
     line("  format research bench - a record is addressed by <file>|<chunk> under a game root:");
     line("  thcli lab tree <root> <file>|<chunk>         structure tree of one record");
@@ -535,6 +546,11 @@ int runHelp(const Args&)
     line("            [--json | --markdown]                needs no game root, the schema is fixed data;");
     line("                                                --markdown prints the field table a format note");
     line("                                                carries, path/name/type/confidence, one class at a time");
+}
+
+/// The commands of the bench that write a copy of a file.
+void helpEdits()
+{
     line("  thcli lab rewrite <file> --out <copy>        a pack, map, .env or .spf written back from what the");
     line("                                                parser holds, byte for byte; a console pack comes out");
     line("                                                as the plain pack inside it");
@@ -545,10 +561,16 @@ int runHelp(const Args&)
     line("            --entity <id|name> --field <path>    its schema type (int32, float, a vec3 as three numbers,");
     line("            --value <text> --out <copy>          a string, bytes as hex); every list above the field is");
     line("  thcli lab set <file> --walk <path>           laid out again, string lengths and the size 28/11 of a");
-    line("            --value <text> | --value-file <f>    text block are recomputed; --walk names a field of the");
-    line("            --out <copy>                         top list (28/12, its value from a file); --out inside");
-    line("                                                the game is refused; a value starting with - goes as");
-    line("                                                --value=-1");
+    line("            --value <text> | --value-file <f>    text block are recomputed; --walk names a field from the");
+    line("            --out <copy>                         top list (28/12, its value from a file), #<id> a record");
+    line("                                                of a list of records by its field 1 (70/92/#7/44, the");
+    line("                                                cost of the buyable with id 7; #'<name>' by its name),");
+    line("                                                :<type> types a field the schema does not name");
+    line("                                                (66/41:float32); --out inside the game is refused; a");
+    line("                                                value starting with - goes as --value=-1");
+    line("  thcli lab get <file> --walk <path> [--json]  the field a walk path names, as lab set finds it: its");
+    line("                                                class, name, type, confidence and meaning, and the");
+    line("                                                value as lab set takes it back");
     line("  thcli lab set <pack|file.8ld> --text <key>   one string of a string table: the cell of the key in");
     line("            --language <name> --value <text>     the column of the language rewritten in the XML, every");
     line("            --out <copy>                         other byte kept; 28/11 (82-85, 90 of System.psp) set, a");
@@ -570,6 +592,11 @@ int runHelp(const Args&)
     line("            [--rotation <yaw,pitch,roll>]        with the values most of them hold, the id, template,");
     line("            [--seed <0..255>] [--id <id>]        position, navigation cell and rotation from the request;");
     line("            --out <copy>                         a spawner, a logic entity or a point light is refused");
+}
+
+/// The commands of the mod folders.
+void helpMods()
+{
     line("");
     line("  mod folders - edited files in the layout of the game, outside it, each with a recipe of its edits:");
     line("  thcli mod recipe <file> --game <root>        edits of one file in one session, written under <folder>");
@@ -588,6 +615,15 @@ int runHelp(const Args&)
     line("  thcli mod apply <recipe.json> --game <root>  the edits of a recipe replayed on the file of this");
     line("            --out <folder>                       installation, refused when its size or first and last");
     line("                                                bytes are not the ones the recipe was made for");
+}
+
+int runHelp(const Args&)
+{
+    helpReaders();
+    helpMedia();
+    helpBench();
+    helpEdits();
+    helpMods();
     return 0;
 }
 
@@ -5082,14 +5118,14 @@ int labSet(const Args& args)
     std::array<u8, 4> flag{};
     Result<lab::FieldEdit> edit = Error("no field");
     if (byWalk) {
-        Result<lab::FieldPlace> place = lab::placeInFile(*editable, args.get("walk"));
-        if (!place) {
-            return fail(place.error().message);
+        Result<lab::WalkField> walked = lab::placeOnWalk(*editable, args.get("walk"));
+        if (!walked) {
+            return fail(walked.error().message);
         }
-        schema = place->schema;
-        field = place->field;
-        fieldPath = place->path;
-        edit = lab::setField(*editable, *place, value);
+        schema = walked->place.schema;
+        field = walked->place.field;
+        fieldPath = walked->path;
+        edit = lab::setField(*editable, walked->place, value);
     } else {
         Result<lab::RecordPlace> found = lab::findRecord(*editable, record, scope);
         if (!found) {
@@ -5122,6 +5158,56 @@ int labSet(const Args& args)
     printFieldEdit(*edit);
     line("written    : {}", file::toUtf8(out));
     line("read back  : the copy opens again and the field reads the new value");
+    return 0;
+}
+
+/// thcli lab get <file> --walk <path>: the field a walk path names and the
+/// value it holds, found the way lab set finds it.
+int labGet(const Args& args)
+{
+    if (args.positional.size() < 2 || !args.has("walk")) {
+        return fail("usage: thcli lab get <file> --walk <path> [--json]");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[1]);
+    Result<Bytes> bytes = file::readAll(path);
+    if (!bytes) {
+        return fail(bytes.error().message);
+    }
+    Result<lab::EditableFile> editable = lab::openEditable(std::move(*bytes), file::extension(path));
+    if (!editable) {
+        return fail(editable.error().message);
+    }
+    Result<lab::WalkField> walked = lab::placeOnWalk(*editable, args.get("walk"));
+    if (!walked) {
+        return fail(walked.error().message);
+    }
+    const lab::FieldPlace& place = walked->place;
+    Result<Bytes> stored = lab::fieldBytes(*editable, place);
+    Result<std::string> value = stored ? lab::valueText(lab::codecOf(*place.schema, *place.field), *stored)
+                                       : Result<std::string>(stored.error());
+    if (!value) {
+        return fail(value.error().message);
+    }
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("walk", walked->path);
+        out.set("names", walked->names);
+        out.set("subject", walked->subject);
+        out.set("class", std::string(place.schema->name));
+        out.set("field", walked->fieldName);
+        out.set("type", std::string(lab::typeName(place.field->type)));
+        out.set("confidence", std::string(lab::confidenceName(place.field->confidence)));
+        out.set("value", *value);
+        printJson(out);
+        return 0;
+    }
+    line("file       : {}", file::toUtf8(path));
+    line("walk       : {}  {}", walked->path, walked->names);
+    line("subject    : {}", walked->subject.empty() ? file::toUtf8(path.filename()) : walked->subject);
+    line("field      : {} of {} ({}, {})", walked->fieldName, place.schema->name, lab::typeName(place.field->type),
+         lab::confidenceName(place.field->confidence));
+    line("meaning    : {}", place.field->meaning);
+    line("value      : {}", valueLine(*value));
     return 0;
 }
 
@@ -5682,6 +5768,9 @@ int runLab(const Args& args)
     if (sub == "set") {
         return labSet(args);
     }
+    if (sub == "get") {
+        return labGet(args);
+    }
     if (sub == "copy") {
         return labCopy(args);
     }
@@ -5709,8 +5798,8 @@ int runLab(const Args& args)
     if (sub == "schema") {
         return labSchema(args);
     }
-    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set|copy|remove|add ...  (thcli "
-                "help lists the arguments)");
+    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set|get|copy|remove|add ...  "
+                "(thcli help lists the arguments)");
 }
 
 int runMod(const Args& args)

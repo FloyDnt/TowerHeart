@@ -144,19 +144,20 @@ Result<SessionEdit> setRequest(const EditableFile& file, const std::filesystem::
     SessionEdit out;
     out.request = request;
     if (request.locator.kind == EditLocator::Kind::Walk) {
-        Result<FieldPlace> place = placeInFile(file, request.locator.path);
-        if (!place) {
-            return place.error();
+        Result<WalkField> walked = placeOnWalk(file, request.locator.path);
+        if (!walked) {
+            return walked.error();
         }
-        Result<FieldEdit> edit = setField(file, *place, request.value);
+        Result<FieldEdit> edit = setField(file, walked->place, request.value);
         if (!edit) {
             return edit.error();
         }
-        out.subject = fileNameOf(relative);
+        // the record a walk entered, or the table that holds the field
+        out.subject = walked->subject.empty() ? fileNameOf(relative) : walked->subject;
         out.request.field.clear();
-        out.request.locator.path = place->path;
-        out.fieldName = std::string(place->field->name);
-        out.className = std::string(place->schema->name);
+        out.request.locator.path = walked->path;
+        out.fieldName = walked->fieldName;
+        out.className = std::string(walked->place.schema->name);
         out.result = std::move(*edit);
         return out;
     }
@@ -1079,13 +1080,34 @@ Result<EditLocator> EditLocator::parse(std::string_view text)
                              text));
 }
 
+namespace {
+
+/// The first space of `text` outside a quoted name, from a double or a
+/// single quote to the next of the same: a walk step #"SlaveCamp - Halfling"
+/// stays one word of the line.
+size_t wordEnd(std::string_view text)
+{
+    char quote = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '"' || text[i] == '\'') {
+            quote = quote == 0 ? text[i] : (quote == text[i] ? char{0} : quote);
+        }
+        if (text[i] == ' ' && quote == 0) {
+            return i;
+        }
+    }
+    return std::string_view::npos;
+}
+
+} // namespace
+
 Result<EditRequest> parseEditRequest(std::string_view text)
 {
     const auto token = [&text]() {
         while (!text.empty() && text.front() == ' ') {
             text.remove_prefix(1);
         }
-        const size_t space = text.find(' ');
+        const size_t space = wordEnd(text);
         const std::string_view out = text.substr(0, space);
         text.remove_prefix(space == std::string_view::npos ? text.size() : space + 1);
         return out;

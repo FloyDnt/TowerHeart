@@ -256,6 +256,21 @@ break of a cell shows as `\n`. `--edit "text=<key> <language> <text>"` needs no 
 TowerHeart.exe <project.thproj> --document text --edit "text=SYSTEM_RPK@MAINMENU@NEW_GAME english New Game (TowerHeart)" --save-mod "$env:TEMP\mod"
 ```
 
+The data tables of `System.psp` are edited in the *System tables* document (*View → System Tables*, *Open
+System tables* on `System.psp` in the Content panel, the button of the Format Lab on the whole pack, or
+`--document tables[:<item or name>]`): the items 60 to 91 on the left with the lists of records inside them,
+the chosen one on the right. An item is a property grid, one row per field with the name, type, value and
+confidence the schema gives it (a field it does not name by the type its bytes suggest); a list of records
+(the buyables of the tower, the corruption titles, the dungeon enemy types, the target priority sets, the sub
+maps of the domains, the debug commands) is a grid with a row per record and a column per field. A cell of a
+value opens on a double click or F2 and Enter sends one walk request through the edit session of
+`System.psp`; a record is named by its id, `walk=70/92/#7/44` the cost of the buyable with id 7, so the
+request finds it wherever an edit in front of it moved it ("cost of Banner 07 V 03" in *Edit → Undo*):
+
+```powershell
+TowerHeart.exe <project.thproj> --document tables:buyables --open "Resources/System.psp" --edit "walk=70/92/#7/44 1234" --save-mod "$env:TEMP\mod"
+```
+
 ## Command line
 
 `thcli <command> ...` reads files and prints what it finds; nothing it does writes to the game folder.
@@ -467,7 +482,9 @@ one that carries no field 21 is written there ("written as : field 61"), one tha
 a turn that is no whole quarter turn about y is refused.
 
 `thcli mod recipe <file> --game $game --set "<locator> <field> <value>" ... --out mod` makes several
-edits of one file in one go (the locator `record=<chunk>`, `entity=<id>` or `walk=<field path>`, a value
+edits of one file in one go (the locator `record=<chunk>`, `entity=<id>` or `walk=<field path>`, where a
+step `#<id>` names a record of a list of records by its id and `#'<name>'` one that carries no id by its name,
+`walk=70/92/#7/44 1234`, and `:<type>` types a field the schema does not name, `walk=70/48:int32 5`; a value
 `@<path>` read from a file; a line `copy entity=<id> [position=<x,y,z>] [id=<id>] [keep-name]`, `copy
 record=<chunk> [chunk=<chunk>] [id=<id>]`, `remove entity=<id>` or `remove record=<chunk>` copies or removes
 a record, `add template=<global id> position=<x,y,z> [group=<name>] [id=<id>] [rotation=<x,y,z,w>] [seed=<n>]`

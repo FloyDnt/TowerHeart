@@ -625,12 +625,11 @@ TEST_CASE("census of the strings of the installation that are not ASCII", "[enco
             report << "misshapen " << key << ": " << count << "\n";
         }
     }
-    // field 60 of a structure piece is its cell, three int32, which the
-    // schema names since the pieces have a class of their own: 20 of the
-    // 29 814 cells happened to read as a counted string and are no string
-    // since 13.9a the schema names the source path of the five string tables of
-    // the system pack (82-85, 90 field 10): five more strings, all ASCII
-    CHECK(total.strings == 513918);
+    // a structure piece's cell (field 60, three int32) is no string, though 20 of
+    // 29 814 read as one; 13.9a named five source paths of System.psp (82-85, 90
+    // field 10), 13.9b its domains (27), their sub maps (30), the story variables
+    // (12), the sets of 60/51 (34) and the multiplayer maps (1): all ASCII
+    CHECK(total.strings == 514022);
     CHECK(total.high == 74);
     CHECK(total.utf8 == 50);
     CHECK(total.cp1252 == 24);

@@ -83,6 +83,17 @@ const char* typeName(FieldType type)
     return "?";
 }
 
+std::optional<FieldType> fieldTypeNamed(std::string_view name)
+{
+    for (int i = 0; i <= static_cast<int>(FieldType::Records); ++i) {
+        const auto type = static_cast<FieldType>(i);
+        if (str::iequals(typeName(type), name)) {
+            return type;
+        }
+    }
+    return std::nullopt;
+}
+
 const char* confidenceName(Confidence confidence)
 {
     return confidence == Confidence::Fact ? "fact" : "hypothesis";
@@ -176,6 +187,41 @@ const FieldEntry* fieldEntry(const std::array<u8, 4>& flag, std::string_view pat
 {
     const ClassSchema* schema = classSchema(flag, scope);
     return schema ? fieldEntry(*schema, path) : nullptr;
+}
+
+NamedField namedField(const ClassSchema& root, std::string_view path)
+{
+    if (const FieldEntry* entry = fieldEntry(root, path)) {
+        return NamedField{&root, entry, std::string(path)};
+    }
+    for (const ClassSchema& nested : registry()) {
+        if (nested.flagged || nested.outer != root.name) {
+            continue;
+        }
+        const std::vector<std::string> parts = str::split(path, '/');
+        for (const std::string& outer : str::split(nested.outerPath, ' ')) {
+            // the outer path, then at least one segment of the field behind it
+            const std::vector<std::string> outerParts = str::split(outer, '/');
+            if (outer.empty() || parts.size() <= outerParts.size()) {
+                continue;
+            }
+            bool inside = true;
+            for (size_t i = 0; i < outerParts.size() && inside; ++i) {
+                inside = outerParts[i] == "*" || outerParts[i] == parts[i];
+            }
+            if (!inside) {
+                continue;
+            }
+            std::string rest = parts[outerParts.size()];
+            for (size_t i = outerParts.size() + 1; i < parts.size(); ++i) {
+                rest += "/" + parts[i];
+            }
+            if (NamedField found = namedField(nested, rest); found.schema != nullptr) {
+                return found;
+            }
+        }
+    }
+    return {};
 }
 
 std::string_view fieldName(const std::array<u8, 4>& flag, std::string_view path, Scope scope)

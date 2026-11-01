@@ -370,10 +370,6 @@ LabDocument::LabDocument(AppContext& context, QWidget* parent) : QWidget(parent)
     m_placeholder->setAlignment(Qt::AlignCenter);
     m_placeholder->setWordWrap(true);
 
-    m_title = new QLabel;
-    m_title->setObjectName(QStringLiteral("hint"));
-    m_title->setWordWrap(true);
-
     m_tabs = new QTabWidget;
     m_tabs->addTab(buildStructurePage(), QStringLiteral("Structure"));
     m_tabs->addTab(buildStatsPage(), QStringLiteral("Class statistics"));
@@ -383,7 +379,7 @@ LabDocument::LabDocument(AppContext& context, QWidget* parent) : QWidget(parent)
     layout->setContentsMargins(4, 4, 4, 4);
     layout->setSpacing(4);
     layout->addWidget(m_placeholder);
-    layout->addWidget(m_title);
+    layout->addWidget(buildHead());
     layout->addWidget(m_tabs, 1);
     m_title->setVisible(false);
     m_tabs->setVisible(false);
@@ -405,6 +401,26 @@ LabDocument::LabDocument(AppContext& context, QWidget* parent) : QWidget(parent)
 }
 
 LabDocument::~LabDocument() = default;
+
+QWidget* LabDocument::buildHead()
+{
+    m_title = new QLabel;
+    m_title->setObjectName(QStringLiteral("hint"));
+    m_title->setWordWrap(true);
+    // the data tables of the system pack have a document of their own, which
+    // edits them through the session of the file
+    m_tablesButton = new QPushButton(QStringLiteral("System tables"));
+    m_tablesButton->setToolTip(QStringLiteral("The items 60 to 91 of System.psp as grids that edit through the "
+                                              "session of the file"));
+    m_tablesButton->setVisible(false);
+    connect(m_tablesButton, &QPushButton::clicked, this, &LabDocument::tablesRequested);
+    auto* head = new QWidget;
+    auto* row = new QHBoxLayout(head);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(m_title, 1);
+    row->addWidget(m_tablesButton);
+    return head;
+}
 
 QWidget* LabDocument::buildStructurePage()
 {
@@ -744,6 +760,7 @@ void LabDocument::showTarget()
     m_title->setVisible(true);
     m_tabs->setVisible(true);
     m_title->setText(title());
+    m_tablesButton->setVisible(m_ref.chunk.empty() && str::iequals(file::toUtf8(m_file.filename()), "System.psp"));
 
     m_model->setRoot(bytes(), m_span, m_schema);
     m_hex->setData(bytes(), m_span);
