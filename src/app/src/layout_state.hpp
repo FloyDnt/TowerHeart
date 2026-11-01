@@ -28,16 +28,17 @@ enum class Dock
     Jobs,
     Timeline,
     Map,
-    Cutscenes
+    Cutscenes,
+    Outliner
 };
 
 /// Count of Dock values, so the panel table, the preset table and the
 /// window's dock array are all sized from one place instead of the same
-/// literal typed three times. The static_assert ties it to Dock::Cutscenes,
+/// literal typed three times. The static_assert ties it to Dock::Outliner,
 /// the last value, so a Dock appended without updating this line fails to
 /// build here rather than quietly under-sizing every table below.
-inline constexpr std::size_t kDockCount = 9;
-static_assert(kDockCount == static_cast<std::size_t>(Dock::Cutscenes) + 1,
+inline constexpr std::size_t kDockCount = 10;
+static_assert(kDockCount == static_cast<std::size_t>(Dock::Outliner) + 1,
               "kDockCount must count every Dock value - update it with the enum");
 
 /// One dockable panel: the title of its bar, the objectName the saved layout

@@ -23,6 +23,7 @@
 #include <th/project/pack_cache.hpp>
 #include <th/project/pack_scripts.hpp>
 #include <th/project/project.hpp>
+#include <th/render/map_filter.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/playback.hpp>
@@ -149,8 +150,9 @@ public:
     [[nodiscard]] const std::optional<AssetRef>& mapRef() const { return m_mapRef; }
 
     /// Selects the entity a pick id of the open map names, and it alone; zero,
-    /// or an id the map does not carry, selects nothing. Clicking the ground of
-    /// a map ends up here with zero and takes the selection down.
+    /// an id the map does not carry, or an entity the filter hides selects
+    /// nothing. Clicking the ground of a map ends up here with zero and takes
+    /// the selection down.
     void selectMapEntity(u32 pickId);
     [[nodiscard]] u32 selectedMapEntity() const { return m_mapPick; }
 
@@ -164,16 +166,23 @@ public:
     [[nodiscard]] std::vector<const map::Entity*> mapSelectionEntities() const;
     /// Ctrl+click: the entity a pick id names joins the selection as the
     /// current one, or leaves it when it was in it (the current one then
-    /// passes to the one added last). Zero changes nothing.
+    /// passes to the one added last). Zero or a hidden entity changes nothing.
     void toggleMapSelection(u32 pickId);
     /// Shift+click: the entity joins the selection, or stays in it, as the
-    /// current one. Zero changes nothing.
+    /// current one. Zero or a hidden entity changes nothing.
     void extendMapSelection(u32 pickId);
     /// The selection set to the entities with these ids that stand on the map
-    /// (`add` keeps the ones selected before), `current` the current one when
-    /// it is among them, else the current one before, else the first. A box on
-    /// the viewport and --select end up here.
+    /// and that the filter shows (`add` keeps the ones selected before),
+    /// `current` the current one when it is among them, else the current one
+    /// before, else the first. A box on the viewport, a group row of the
+    /// Outliner and --select end up here.
     void selectMapEntities(const std::vector<u32>& ids, bool add, u32 current = 0);
+    /// The switches of the Map panel, which the selection follows: an entity
+    /// they leave out of the viewport (its family or group switched off, or
+    /// hidden one by one) is never selected (render::shownSelection()). A
+    /// switch that hides selected entities takes them out of the selection,
+    /// the current one passing to the first shown one that stays.
+    void setMapFilter(const render::MapFilter& filter);
     /// Where the selected entity stands among the batches, or null when
     /// nothing is selected.
     [[nodiscard]] const render::MapPick* mapPick() const;
@@ -195,6 +204,8 @@ public:
     /// click in the viewport selects the one it hit. An id the map does not
     /// carry, or one no copy on screen stands for, selects nothing.
     void selectMapEntityById(u32 entityId);
+    /// The pick id of the first copy on screen of that entity, 0 for none.
+    [[nodiscard]] u32 pickOfEntity(u32 entityId) const;
 
     /// The record of the open map with that entity id, or null.
     [[nodiscard]] const map::Entity* mapEntityById(u32 entityId) const;
@@ -894,10 +905,14 @@ private:
     bool patchMap(EditSlot& slot, const std::vector<EditSessions::MapStep>& steps,
                   const EditSessions::MapSelection& selection);
     /// Makes the selection by ids on the scene there is now: the ids the
-    /// map draws, the current one by the first pick that stands for it.
+    /// map draws and the filter shows, the current one by the first pick that
+    /// stands for it.
     void restoreMapSelection(const EditSessions::MapSelection& selection);
-    /// The pick id of the first copy on screen of that entity, 0 for none.
-    [[nodiscard]] u32 pickOfEntity(u32 entityId) const;
+    /// Whether the filter shows that entity of the open map: shownSelection()
+    /// of it alone.
+    [[nodiscard]] bool mapEntityShown(u32 entityId) const;
+    /// Says in the status bar that a click on a hidden entity selects nothing.
+    void reportHiddenEntity(u32 entityId);
     /// The request of an edit of the open map, applied to its file.
     void applyMapEdit(lab::EditRequest request);
     /// The map job over `bytes` (the file when null), shared by openMap() and reloadMap().
@@ -975,6 +990,8 @@ private:
     /// none, and the ids of every selected entity, the current one among them.
     u32 m_mapPick = 0;
     std::vector<u32> m_selection;
+    /// The switches of the Map panel the selection follows (setMapFilter()).
+    render::MapFilter m_mapFilter;
     /// What the Cutscenes panel has picked of the open map.
     CutsceneSelection m_cutscene;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;

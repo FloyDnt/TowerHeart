@@ -37,7 +37,8 @@ void addLine(LineBatch& batch, const glm::vec3& from, const glm::vec3& to, const
 
 bool shown(const MapLink& link, const MapFilter& filter)
 {
-    return filter.links && filter.showsGroup(link.group);
+    return filter.links && filter.showsGroup(link.group) && filter.showsEntity(link.fromId) &&
+           filter.showsEntity(link.toId);
 }
 
 } // namespace

@@ -114,6 +114,20 @@ on the command line.
    a point light and a few rare classes are refused with the reason in a toast. The step is one *Edit →
    Undo* ("Forge Torch added"), and the scene shows the object at once when the map already draws one of
    that template, else it is read again.
+10. **Find an object in the Outliner.** The *Outliner* panel, under *Content*, lists the open map as a tree:
+    the object groups in the order of the file, each with its objects (the script name, or the template name
+    when there is none, the template beside it, the id in the tool tip), then the spawn groups with their
+    units, the cutscene cameras, the cutscenes and rails, the cutscene bodies, the point lights and the
+    environment zones. A click on a row selects the object as a click in the viewport does (`Ctrl` toggles,
+    `Shift` adds), a group row selects its objects, a double click frames the object, and a right click
+    offers *Frame*, *Copy beside*, *Move to...*, *Delete...*, *Hide*, *Hide others* and *Show all*; what is
+    selected in the viewport is selected in the tree and its group opened. The check box of a group is the
+    switch of the *Map* panel (one setting, shown in both), the check box of an object hides that one from
+    the viewport for as long as the window is open; neither is an edit of the map, and a click on a box
+    hides or shows without selecting. What is hidden is never selected: hiding a selected object takes it
+    out of the selection, and a group row selects only the objects shown. The search field narrows
+    the tree to the names, templates and ids that hold the text, *Families* to the families of the *Map*
+    panel, *Selected only* to the selection. A copy, a new object and a removal change the rows in place.
 
 Anything the tool has no viewer for opens in the Format Lab: *Open in Format Lab* in the context
 menu of the table shows the bytes of the record, its structure tree, the names of the fields that
@@ -206,7 +220,14 @@ lighting preset and `--map-select "<name|id>"` selects one object; `--view top,s
 above. `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
 "x0,y0,x1,y1"` the ones whose position a box of the viewport holds (logical pixels), the way the mouse
 does; a `--drag`, `--nudge`, `--rotate` or `--move-axis` of an object of the selection then takes the whole
-selection.
+selection. `--outliner` runs steps of the Outliner in order: `search=<text>`, `select=<id>`, `ctrl=<id>`,
+`shift=<id>`, `group=<name>`, `frame=<id>` (or `frame` alone for the current object), `expand=<group>`,
+`hide=<group>`, `show=<group>`, `hide-entity=<id>`, `show-entity=<id>`, `hide-others`, `show-all` and
+`selected-only=on|off`:
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --layout-preset map --outliner "select=33554861,ctrl=33554862,ctrl=33554863,frame"
+```
 
 The edits can be made from the command line as well, once the asset of `--open` is open: `--edit
 "<locator> <field> <value>"` (the lines of `thcli mod recipe --set`), `--add "template=<global id>

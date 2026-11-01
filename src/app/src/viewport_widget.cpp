@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <utility>
 
 namespace th::app {
@@ -558,18 +559,25 @@ void ViewportWidget::refreshSelection()
     render::LineBatch batch;
     const render::MapPick* current = m_context.mapPick();
     // the other selected entities first, in the darker colour, so the frame
-    // of the current one is drawn over them
-    for (const u32 id : m_context.mapSelection()) {
+    // of the current one is drawn over them; the first copy of each entity on
+    // screen by hash, as a group of the Outliner selects thousands at once
+    const std::vector<u32>& selection = m_context.mapSelection();
+    std::unordered_map<u32, size_t> firstPick;
+    if (selection.size() > 1) {
+        firstPick.reserve(m_map->picks.size());
+        for (size_t i = 0; i < m_map->picks.size(); ++i) {
+            firstPick.try_emplace(m_map->picks[i].entityId, i);
+        }
+    }
+    for (const u32 id : selection) {
         if (current != nullptr && current->entityId == id) {
             continue;
         }
-        for (const render::MapPick& pick : m_map->picks) {
-            if (pick.entityId == id) {
-                const render::LineBatch frame = render::makeObb(render::mapPickBounds(*m_map, pick), kGroupColor);
-                batch.points.insert(batch.points.end(), frame.points.begin(), frame.points.end());
-                batch.colors.insert(batch.colors.end(), frame.colors.begin(), frame.colors.end());
-                break;
-            }
+        if (const auto found = firstPick.find(id); found != firstPick.end()) {
+            const render::LineBatch frame =
+                render::makeObb(render::mapPickBounds(*m_map, m_map->picks[found->second]), kGroupColor);
+            batch.points.insert(batch.points.end(), frame.points.begin(), frame.points.end());
+            batch.colors.insert(batch.colors.end(), frame.colors.begin(), frame.colors.end());
         }
     }
     if (current != nullptr) {
@@ -1019,7 +1027,8 @@ bool ViewportWidget::selectByBox(const QPointF& a, const QPointF& b, bool add)
     std::vector<render::BoxCandidate> candidates;
     for (size_t g = 0; g < file->groups.size(); ++g) {
         for (const map::Entity& entity : file->groups[g].entities) {
-            if (entity.hasTransform && m_mapFilter.shows(entity.family(), static_cast<u32>(g))) {
+            if (entity.hasTransform && m_mapFilter.shows(entity.family(), static_cast<u32>(g)) &&
+                m_mapFilter.showsEntity(entity.id)) {
                 candidates.push_back({entity.id, shownPositionOf(entity)});
             }
         }

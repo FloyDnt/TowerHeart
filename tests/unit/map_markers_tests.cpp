@@ -7,6 +7,7 @@
 
 #include <th/map/map.hpp>
 #include <th/render/map_filter.hpp>
+#include <th/render/map_links.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_objects.hpp>
 #include <th/render/map_scene.hpp>
@@ -439,6 +440,33 @@ TEST_CASE("the point lights of a map become a layer batch where they shine from"
     filter.lights = false;
     CHECK_FALSE(filter.showsKind(render::MarkerKind::PointLight));
     CHECK(filter.showsKind(render::MarkerKind::CutsceneCamera));
+}
+
+TEST_CASE("an entity hidden by id leaves the view, and the lines that touch it with it", "[render][map]")
+{
+    render::MapFilter filter;
+    CHECK(filter.showsEntity(7));
+    filter.hiddenEntities = {3, 7, 12};
+    CHECK_FALSE(filter.showsEntity(7));
+    CHECK_FALSE(filter.showsEntity(12));
+    CHECK(filter.showsEntity(8));
+    // zero stands for no entity (a camera marker), which no id hides
+    CHECK(filter.showsEntity(0));
+
+    render::MapLinks links;
+    render::MapLink from;
+    from.fromId = 7;
+    from.toId = 8;
+    render::MapLink to;
+    to.fromId = 9;
+    to.toId = 3;
+    render::MapLink free;
+    free.fromId = 9;
+    free.toId = 8;
+    links.links = {from, to, free};
+    CHECK(render::shownLinks(links, filter) == 1);
+    filter.hiddenEntities.clear();
+    CHECK(render::shownLinks(links, filter) == 3);
 }
 
 TEST_CASE("the cameras of a cutscene body are framed and the one stood in is left out", "[render][map]")

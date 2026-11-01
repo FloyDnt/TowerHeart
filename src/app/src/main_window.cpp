@@ -16,6 +16,7 @@
 #include "panels/inspector.hpp"
 #include "panels/jobs_panel.hpp"
 #include "panels/map_panel.hpp"
+#include "panels/outliner_panel.hpp"
 #include "panels/timeline_panel.hpp"
 #include "quest_document.hpp"
 #include "script_document.hpp"
@@ -261,6 +262,8 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         // the switches are rebuilt from the file before the viewport is told
         // about it, so the first frame already goes through the right filter
         m_map->refresh();
+        m_context.setMapFilter(m_map->filter());
+        m_outliner->setFilter(m_map->filter());
         m_viewport->setMap(built);
         m_viewport->setMapFilter(m_map->filter());
         applyPendingCameraView();
@@ -455,8 +458,13 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         m_map->setCounts(counts);
         showMapStatus(counts);
     });
-    connect(m_map, &MapPanel::filterChanged, this,
-            [this](const render::MapFilter& filter) { m_viewport->setMapFilter(filter); });
+    connect(m_map, &MapPanel::filterChanged, this, [this](const render::MapFilter& filter) {
+        // the selection first: an entity the switch hides leaves it before
+        // the viewport and the Outliner draw the switch
+        m_context.setMapFilter(filter);
+        m_viewport->setMapFilter(filter);
+        m_outliner->setFilter(filter);
+    });
     connect(m_map, &MapPanel::environmentSelected, this,
             [this](int index) { m_viewport->setMapEnvironment(static_cast<size_t>(index)); });
 
@@ -681,6 +689,11 @@ void MainWindow::applyMapSelect(const QString& name)
     m_pendingMapSelect = name;
 }
 
+void MainWindow::applyOutliner(const QString& settings)
+{
+    m_pendingOutliner = settings;
+}
+
 void MainWindow::applyScript(const QString& settings)
 {
     m_pendingScript = settings;
@@ -729,6 +742,9 @@ void MainWindow::applyPendingMapShow()
         const QString name = m_pendingMapSelect;
         m_pendingMapSelect.clear();
         selectMapEntityNamed(name);
+    }
+    if (!m_pendingOutliner.isEmpty()) {
+        m_outliner->applySwitch(std::exchange(m_pendingOutliner, QString()));
     }
     if (std::exchange(m_frameSelectedPending, false)) {
         m_viewport->frameSelectedEntity();
@@ -1370,6 +1386,7 @@ void MainWindow::buildDocks()
     m_timeline = new TimelinePanel(m_context);
     m_dialogue = new DialogueBrowser(m_context);
     m_cutscenes = new CutscenePanel(m_context);
+    m_outliner = new OutlinerPanel(m_context);
 
     QDockWidget* content = makeDock(Dock::Content, m_contentTree);
     QDockWidget* assets = makeDock(Dock::Assets, m_assetBrowser);
@@ -1380,7 +1397,8 @@ void MainWindow::buildDocks()
     QDockWidget* timeline = makeDock(Dock::Timeline, m_timeline);
     QDockWidget* mapDock = makeDock(Dock::Map, m_map);
     QDockWidget* cutscenes = makeDock(Dock::Cutscenes, m_cutscenes);
-    m_docks = {content, assets, dialogue, console, inspector, jobs, timeline, mapDock, cutscenes};
+    QDockWidget* outliner = makeDock(Dock::Outliner, m_outliner);
+    m_docks = {content, assets, dialogue, console, inspector, jobs, timeline, mapDock, cutscenes, outliner};
 
     // splits before tabify: QMainWindow::splitDockWidget moves its second dock
     // to the new area through addChildWidget, which pulls that dock out of
@@ -1388,6 +1406,9 @@ void MainWindow::buildDocks()
     // revision did) let this split pull Timeline back out of the Timeline/Map
     // group it had just joined, leaving Map alone as a third dock
     splitDockWidget(content, jobs, Qt::Vertical);
+    // the outliner of the open map under Content, beside the filters of the
+    // Map panel across the window
+    splitDockWidget(content, outliner, Qt::Vertical);
     // under the Inspector: both belong to the open model and stay side by side
     splitDockWidget(inspector, timeline, Qt::Vertical);
 
@@ -1417,8 +1438,8 @@ void MainWindow::buildDocks()
     // Qt checks the area number of each dock in resizeDocks against the length
     // of the list it was handed, so a bottom dock (area 3) sized alone walks
     // that check off the end and stops the application before it opens
-    resizeDocks({content, inspector}, {280, 340}, Qt::Horizontal);
-    resizeDocks({content, jobs, inspector, timeline, assets}, {560, 200, 480, 280, 260}, Qt::Vertical);
+    resizeDocks({content, inspector}, {340, 340}, Qt::Horizontal);
+    resizeDocks({content, outliner, jobs, inspector, timeline, assets}, {300, 300, 160, 480, 280, 260}, Qt::Vertical);
 
     connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
     connect(m_contentTree, &ContentTree::openInLabRequested, this, &MainWindow::openInLab);
@@ -1426,6 +1447,30 @@ void MainWindow::buildDocks()
     connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
     connect(&m_context, &AppContext::cutsceneSelected, this, &MainWindow::showCutsceneSelection);
     connect(m_cutscenes, &CutscenePanel::frameChanged, this, &MainWindow::showCutsceneFrame);
+
+    // the switches the Outliner shows belong to the Map panel: a check box of
+    // either one moves the same setting, and the filter comes back to both
+    connect(m_outliner, &OutlinerPanel::groupShownChanged, m_map, &MapPanel::setGroupShown);
+    connect(m_outliner, &OutlinerPanel::familyShownChanged, m_map, &MapPanel::setFamilyShown);
+    connect(m_outliner, &OutlinerPanel::hiddenEntitiesChanged, this,
+            [this](const std::vector<u32>& ids) { m_map->setHiddenEntities(ids); });
+    connect(m_outliner, &OutlinerPanel::frameRequested, this, [this]() { m_viewport->frameSelectedEntity(); });
+    connect(m_outliner, &OutlinerPanel::copyBesideRequested, this, [this]() { copySelectedEntity(std::nullopt); });
+    connect(m_outliner, &OutlinerPanel::moveRequested, this, &MainWindow::moveSelectedEntityTo);
+    connect(m_outliner, &OutlinerPanel::deleteRequested, this, &MainWindow::deleteSelectedEntity);
+    connect(m_outliner, &OutlinerPanel::camerasPicked, this,
+            [this](const std::vector<u32>& cameras) { m_viewport->showCutsceneCameras(cameras); });
+    connect(m_outliner, &OutlinerPanel::cameraEntered, this, [this](u32 cameraId) {
+        const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+        const map::MapCamera* camera = file ? exporter::findMapCamera(*file, cameraId) : nullptr;
+        if (camera == nullptr || !camera->hasTransform) {
+            statusBar()->showMessage(QStringLiteral("This camera carries no position"), 5000);
+            return;
+        }
+        m_centre->setCurrentWidget(m_viewport);
+        m_viewport->standInCamera(camera->id, camera->position, camera->forward);
+        statusBar()->showMessage(QStringLiteral("Standing in %1").arg(QString::fromStdString(camera->name)), 5000);
+    });
 }
 
 void MainWindow::buildStatusBar()

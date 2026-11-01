@@ -4,7 +4,9 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <limits>
+#include <unordered_map>
 
 namespace th::render {
 
@@ -62,6 +64,12 @@ bool MapFilter::showsGroup(u32 group) const
     return groups.empty() || group >= groups.size() || groups[group];
 }
 
+bool MapFilter::showsEntity(u32 entityId) const
+{
+    return entityId == 0 || hiddenEntities.empty() ||
+           !std::binary_search(hiddenEntities.begin(), hiddenEntities.end(), entityId);
+}
+
 bool MapFilter::showsKind(MarkerKind kind) const
 {
     switch (kind) {
@@ -78,6 +86,37 @@ bool MapFilter::shows(map::EntityFamily family, u32 group) const
     return showsFamily(family) && showsGroup(group);
 }
 
+ShownSelection shownSelection(const map::Map& map, const MapFilter& filter, std::span<const u32> ids, u32 current)
+{
+    ShownSelection out;
+    if (ids.empty()) {
+        return out;
+    }
+    // a group row of the Outliner selects thousands at once: one walk over
+    // the file, the ids looked up by hash
+    std::unordered_map<u32, bool> shown;
+    shown.reserve(ids.size());
+    for (const u32 id : ids) {
+        shown.emplace(id, false);
+    }
+    for (size_t g = 0; g < map.groups.size(); ++g) {
+        for (const map::Entity& entity : map.groups[g].entities) {
+            if (const auto found = shown.find(entity.id); found != shown.end()) {
+                found->second = filter.shows(entity.family(), static_cast<u32>(g)) && filter.showsEntity(entity.id);
+            }
+        }
+    }
+    out.ids.reserve(ids.size());
+    for (const u32 id : ids) {
+        if (shown.at(id)) {
+            out.ids.push_back(id);
+        }
+    }
+    const bool kept = current != 0 && std::find(out.ids.begin(), out.ids.end(), current) != out.ids.end();
+    out.current = kept ? current : out.ids.empty() ? 0 : out.ids.front();
+    return out;
+}
+
 Result<MapCullCounts> cullMapInstances(MapScene& built, Scene& scene, const MapFilter& filter, const Frustum& frustum,
                                        const glm::vec3& eye, bool lod)
 {
@@ -91,7 +130,8 @@ Result<MapCullCounts> cullMapInstances(MapScene& built, Scene& scene, const MapF
         glm::vec3 hi(std::numeric_limits<float>::lowest());
         for (size_t i = 0; i < model.instances.size(); ++i) {
             const MapInstance& instance = model.instances[i];
-            if (!filter.shows(instance.family, instance.group) || (instance.editorHelper && !filter.editorHelpers)) {
+            if (!filter.shows(instance.family, instance.group) || (instance.editorHelper && !filter.editorHelpers) ||
+                !filter.showsEntity(instance.entityId)) {
                 ++counts.filtered;
                 continue;
             }
@@ -160,7 +200,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
     // the layer is off
     scene.pointLights.clear();
     for (const MapPointLight& light : built.lights) {
-        if (filter.lights && filter.showsGroup(light.group)) {
+        if (filter.lights && filter.showsGroup(light.group) && filter.showsEntity(light.entityId)) {
             scene.pointLights.push_back(light.light);
         }
     }
@@ -187,6 +227,9 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
             if (instance.editorHelper && !filter.editorHelpers) {
                 continue;
             }
+            if (!filter.showsEntity(instance.entityId)) {
+                continue;
+            }
             keep(model.transforms[i], model.pickBase, i);
         }
         counts.models += kept.size();
@@ -211,7 +254,7 @@ Result<MapFilterCounts> applyMapFilter(MapScene& built, Scene& scene, const MapF
         const bool grouped = batch.kind != MarkerKind::CutsceneCamera;
         for (size_t i = 0; i < batch.markers.size() && filter.showsKind(batch.kind); ++i) {
             const MapMarker& marker = batch.markers[i];
-            if (grouped && !filter.showsGroup(marker.group)) {
+            if (grouped && (!filter.showsGroup(marker.group) || !filter.showsEntity(marker.entityId))) {
                 continue;
             }
             if (family && !filter.showsFamily(batch.family)) {

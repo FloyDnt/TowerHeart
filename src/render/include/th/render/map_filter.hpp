@@ -8,6 +8,7 @@
 #include <th/render/scene.hpp>
 
 #include <array>
+#include <span>
 #include <vector>
 
 namespace th::render {
@@ -64,11 +65,19 @@ struct MapFilter
     /// has been told how many groups the map has.
     std::vector<bool> groups;
 
+    /// Entities hidden one by one, by id, sorted and each once: a setting of
+    /// the view, never an edit of the file. Their models, markers, lights,
+    /// zones and the links and arrows that start or end at them are left out.
+    std::vector<u32> hiddenEntities;
+
     /// Sizes `groups` for that many groups, all of them on.
     void resizeGroups(size_t count);
 
     [[nodiscard]] bool showsFamily(map::EntityFamily family) const;
     [[nodiscard]] bool showsGroup(u32 group) const;
+    /// False for an entity of `hiddenEntities`; zero (a camera, which is no
+    /// entity) is always shown.
+    [[nodiscard]] bool showsEntity(u32 entityId) const;
     /// Whether a batch of that kind is drawn at all; the family batches ask
     /// showsFamily() with their own family on top of this.
     [[nodiscard]] bool showsKind(MarkerKind kind) const;
@@ -76,6 +85,22 @@ struct MapFilter
     /// opposite directions.
     [[nodiscard]] bool shows(map::EntityFamily family, u32 group) const;
 };
+
+/// A selection of the map as a filter leaves it.
+struct ShownSelection
+{
+    std::vector<u32> ids; // in the order they were given
+    u32 current = 0;      // 0 when nothing is left
+};
+
+/// The rule of the selection: it holds shown entities only. The entities of
+/// `ids` whose family and group `filter` shows (MapFilter::shows) and that
+/// are not hidden one by one (MapFilter::showsEntity), the family and the
+/// group of each read from `map`; an id the file does not carry is left out.
+/// `current` stays the current one while it is kept, else the first one kept
+/// takes its place.
+[[nodiscard]] ShownSelection shownSelection(const map::Map& map, const MapFilter& filter, std::span<const u32> ids,
+                                            u32 current = 0);
 
 /// What came through the filter, for the counters of the status bar.
 struct MapFilterCounts
