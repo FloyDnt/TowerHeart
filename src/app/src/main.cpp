@@ -21,6 +21,7 @@
 #include <QStringList>
 #include <QSurfaceFormat>
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <utility>
@@ -139,7 +140,9 @@ int main(int argc, char** argv)
     // --hover "<id> move-x|...|rotate-z|centre" then puts the pointer over a
     // handle of the gizmo of that entity and logs where each handle is taken,
     // and --save-mod "<folder>" then writes the edited files into that folder
-    // the way File > Save as mod folder does
+    // the way File > Save as mod folder does; --edit "text=<key> <language>
+    // <text>" sets a string of a table and needs no --open (with --document
+    // text the Localization document shows the cell)
     const QStringList arguments = QCoreApplication::arguments();
     QString openKey;
     QString playName;
@@ -353,6 +356,13 @@ int main(int argc, char** argv)
             context.openAssetWhenReady(ref);
         } else if (!exportSwitch.isEmpty()) {
             th::log::error("app", "--export needs --open to name what it exports");
+        }
+        // strings name their table by the key, so they need no --open
+        if (!edits.isEmpty() && moves.isEmpty() && hover.isEmpty() &&
+            std::all_of(edits.begin(), edits.end(),
+                        [](const QString& edit) { return edit.trimmed().startsWith(QStringLiteral("text=")); })) {
+            mainWindow->applyTextEditSwitches(std::exchange(edits, QStringList()), std::exchange(undo, 0),
+                                              std::exchange(saveMod, QString()));
         }
         if (!edits.isEmpty() || undo > 0 || !saveMod.isEmpty() || !moves.isEmpty() || !hover.isEmpty()) {
             th::log::error("app", "--edit, --add, --select, --box, --drag, --nudge, --rotate, --move-axis, --undo, "

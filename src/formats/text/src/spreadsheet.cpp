@@ -218,6 +218,74 @@ bool isDataTag(std::string_view name)
     return name == "Data" || name == "ss:Data";
 }
 
+/// Where a cell lies in the text: its tags and the tags of its Data.
+struct CellPlace
+{
+    size_t column = 0;
+    size_t begin = 0;      // the '<' of <Cell
+    size_t openEnd = 0;    // one past the '>' of the opening tag
+    size_t closeBegin = 0; // the '<' of </Cell>; the end of a <Cell/>
+    size_t end = 0;        // one past </Cell>, or past a <Cell/>
+    std::string_view attributes;
+    bool selfClosing = false;
+    bool hasIndex = false;
+    bool hasFormula = false;
+    bool hasOther = false;   // a Comment or another element beside the Data
+    size_t dataBegin = npos; // the '<' of the Data element, npos without one
+    size_t dataOpenEnd = 0;
+    size_t dataCloseBegin = 0;
+    size_t dataEnd = 0;
+    bool dataSelfClosing = false;
+    std::string_view dataType;
+    bool formatted = false; // html40 markup in the Data
+};
+
+/// Where a row lies in the text, and its cells in the order written.
+struct RowPlace
+{
+    size_t openEnd = 0;
+    bool selfClosing = false;
+    std::vector<CellPlace> cells;
+};
+
+/// The table of the workbook and, when `layout` is given, where its rows and
+/// cells lie: one RowPlace per row of the sheet, in the same order.
+Result<Sheet> readSheet(std::string_view xml, std::vector<RowPlace>* layout);
+
+/// Where the line of the element at `pos` starts: the CR LF in front of the
+/// spaces before it, or `pos` when the element shares its line.
+size_t lineStartOf(std::string_view xml, size_t pos)
+{
+    size_t i = pos;
+    while (i > 0 && (xml[i - 1] == ' ' || xml[i - 1] == '\t')) {
+        --i;
+    }
+    if (i == 0 || xml[i - 1] != '\n') {
+        return pos;
+    }
+    --i;
+    if (i > 0 && xml[i - 1] == '\r') {
+        --i;
+    }
+    return i;
+}
+
+/// The attributes of a cell hold nothing but an ss:Index (or nothing).
+bool onlyIndex(std::string_view attributes)
+{
+    std::string rest(attributes);
+    if (const size_t at = rest.find("ss:Index=\""); at != std::string::npos) {
+        const size_t close = rest.find('"', at + 10);
+        rest.erase(at, close == std::string::npos ? std::string::npos : close + 1 - at);
+    }
+    return rest.find_first_not_of(" \t\r\n") == std::string::npos;
+}
+
+bool blank(std::string_view text)
+{
+    return text.find_first_not_of(" \t\r\n") == std::string_view::npos;
+}
+
 } // namespace
 
 std::string_view Sheet::cell(size_t row, size_t column) const
@@ -229,6 +297,13 @@ std::string_view Sheet::cell(size_t row, size_t column) const
 }
 
 Result<Sheet> parseSheet(std::string_view xml)
+{
+    return readSheet(xml, nullptr);
+}
+
+namespace {
+
+Result<Sheet> readSheet(std::string_view xml, std::vector<RowPlace>* layout)
 {
     // The pack copies store the text with the NUL their size field counts.
     while (!xml.empty() && xml.back() == '\0') {
@@ -251,6 +326,8 @@ Result<Sheet> parseSheet(std::string_view xml)
     bool inRow = false;
     bool inCell = false;
     bool haveValue = false;
+    RowPlace rowPlace;
+    CellPlace cellPlace;
 
     TagScanner scanner(xml);
     while (const std::optional<Tag> tag = scanner.next()) {
@@ -266,7 +343,13 @@ Result<Sheet> parseSheet(std::string_view xml)
             if (tag->closing && isDataTag(tag->name)) {
                 value = textOf(xml.substr(dataStart, tag->begin - dataStart));
                 haveValue = true;
+                if (layout) {
+                    cellPlace.dataCloseBegin = tag->begin;
+                    cellPlace.dataEnd = tag->end;
+                }
                 dataStart = npos;
+            } else if (layout) {
+                cellPlace.formatted = true;
             }
             continue;
         }
@@ -278,6 +361,7 @@ Result<Sheet> parseSheet(std::string_view xml)
             } else if (!tag->selfClosing) {
                 ++commentDepth;
             }
+            cellPlace.hasOther = cellPlace.hasOther || inCell;
             continue;
         }
         if (inCell && commentDepth == 0 && !haveValue && !tag->closing && isDataTag(tag->name)) {
@@ -285,12 +369,25 @@ Result<Sheet> parseSheet(std::string_view xml)
             if (!type || (*type != "String" && *type != "Number" && *type != "Boolean")) {
                 return Error("cell data of an unexpected type: " + std::string(type ? *type : "none"));
             }
+            if (layout) {
+                cellPlace.dataBegin = tag->begin;
+                cellPlace.dataOpenEnd = tag->end;
+                cellPlace.dataType = *type;
+                cellPlace.formatted = tag->attributes.find("html40") != std::string_view::npos;
+            }
             if (tag->selfClosing) {
                 haveValue = true; // <Data ss:Type="String"/> is an empty cell
+                cellPlace.dataSelfClosing = true;
+                cellPlace.dataCloseBegin = tag->end;
+                cellPlace.dataEnd = tag->end;
             } else {
                 dataStart = tag->end;
             }
             continue;
+        }
+        if (inCell && commentDepth == 0 && tag->name != "Cell") {
+            // a second Data, a NamedCell: kept when the cell is written again
+            cellPlace.hasOther = true;
         }
         if (tag->name == "Worksheet") {
             if (!tag->closing) {
@@ -320,6 +417,9 @@ Result<Sheet> parseSheet(std::string_view xml)
                 }
                 sheet.rows.push_back(std::move(row));
                 row.clear();
+                if (layout) {
+                    layout->push_back(std::move(rowPlace));
+                }
                 inRow = false;
                 continue;
             }
@@ -340,8 +440,14 @@ Result<Sheet> parseSheet(std::string_view xml)
                 return Error("a row index is not a number");
             }
             column = 0;
+            rowPlace = RowPlace{};
+            rowPlace.openEnd = tag->end;
+            rowPlace.selfClosing = tag->selfClosing;
             if (tag->selfClosing) {
                 sheet.rows.emplace_back();
+                if (layout) {
+                    layout->push_back(std::move(rowPlace));
+                }
             } else {
                 inRow = true;
             }
@@ -355,6 +461,11 @@ Result<Sheet> parseSheet(std::string_view xml)
                 row.resize(column);
                 row.push_back(std::move(value));
                 value.clear();
+                if (layout) {
+                    cellPlace.closeBegin = tag->begin;
+                    cellPlace.end = tag->end;
+                    rowPlace.cells.push_back(cellPlace);
+                }
                 ++column;
                 inCell = false;
                 haveValue = false;
@@ -365,7 +476,8 @@ Result<Sheet> parseSheet(std::string_view xml)
             }
             // ss:Index names the column; the cells it skips are not written
             bool ok = true;
-            if (const std::optional<size_t> index = countAttribute(tag->attributes, "ss:Index", ok)) {
+            const std::optional<size_t> index = countAttribute(tag->attributes, "ss:Index", ok);
+            if (index) {
                 if (*index == 0 || *index - 1 < column) {
                     return Error("a cell index runs backwards");
                 }
@@ -374,9 +486,22 @@ Result<Sheet> parseSheet(std::string_view xml)
             if (!ok) {
                 return Error("a cell index is not a number");
             }
+            cellPlace = CellPlace{};
+            cellPlace.column = column;
+            cellPlace.begin = tag->begin;
+            cellPlace.openEnd = tag->end;
+            cellPlace.attributes = tag->attributes;
+            cellPlace.selfClosing = tag->selfClosing;
+            cellPlace.hasIndex = index.has_value();
+            cellPlace.hasFormula = attribute(tag->attributes, "ss:Formula").has_value();
             if (tag->selfClosing) {
                 row.resize(column);
                 row.emplace_back();
+                if (layout) {
+                    cellPlace.closeBegin = tag->end;
+                    cellPlace.end = tag->end;
+                    rowPlace.cells.push_back(cellPlace);
+                }
                 ++column;
             } else {
                 inCell = true;
@@ -395,6 +520,163 @@ Result<Sheet> parseSheet(std::string_view xml)
         return Error("the workbook holds no table");
     }
     return sheet;
+}
+
+} // namespace
+
+std::string escapeCellText(std::string_view text)
+{
+    std::string out;
+    out.reserve(text.size() + text.size() / 8);
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        case '\n': out += "&#10;"; break;
+        case '-':
+            // the sheets never write two hyphens in a row: every hyphen that
+            // another follows is a reference
+            out += i + 1 < text.size() && text[i + 1] == '-' ? "&#45;" : "-";
+            break;
+        default:
+            if (static_cast<u8>(c) == 0xC2 && i + 1 < text.size() && static_cast<u8>(text[i + 1]) == 0xA0) {
+                out += "&#160;"; // U+00A0, the no-break space
+                ++i;
+            } else {
+                out += c;
+            }
+            break;
+        }
+    }
+    return out;
+}
+
+std::string_view cellChangeName(CellChange change)
+{
+    switch (change) {
+    case CellChange::Unchanged: return "unchanged";
+    case CellChange::Replaced: return "replaced";
+    case CellChange::Written: return "written into an empty cell";
+    case CellChange::Inserted: return "inserted";
+    case CellChange::Plain: return "made a plain String cell";
+    case CellChange::Emptied: return "emptied";
+    case CellChange::Removed: return "removed";
+    }
+    return "unchanged";
+}
+
+Result<CellRewrite> rewriteCell(std::string_view xml, size_t row, size_t column, std::string_view text)
+{
+    if (!str::isUtf8(text)) {
+        return Error("the text is not UTF-8");
+    }
+    for (const char c : text) {
+        if (static_cast<u8>(c) < 0x20 && c != '\n' && c != '\t') {
+            return Error(c == '\r' ? std::string("the text holds a carriage return; a line break in a cell is a line "
+                                                 "feed alone")
+                                   : str::format("the text holds the control character {}", static_cast<int>(c)));
+        }
+    }
+    std::vector<RowPlace> rows;
+    Result<Sheet> sheet = readSheet(xml, &rows);
+    if (!sheet) {
+        return sheet.error();
+    }
+    if (row >= rows.size()) {
+        return Error(str::format("the table has {} rows; there is no row {}", rows.size(), row));
+    }
+    const RowPlace& place = rows[row];
+    if (place.selfClosing) {
+        return Error(str::format("row {} is written as <Row/>, which holds no cell", row));
+    }
+    const CellPlace* cell = nullptr;
+    const CellPlace* previous = nullptr;
+    const CellPlace* next = nullptr;
+    for (const CellPlace& each : place.cells) {
+        if (each.column < column) {
+            previous = &each;
+        } else if (each.column == column) {
+            cell = &each;
+        } else if (next == nullptr) {
+            next = &each;
+        }
+    }
+
+    CellRewrite out;
+    out.oldText = std::string(sheet->cell(row, column));
+    const std::string escaped = escapeCellText(text);
+    const std::string data = "<Data ss:Type=\"String\">" + escaped + "</Data>";
+    const auto splice = [&](size_t from, size_t to, std::string_view with, CellChange change) {
+        out.xml.reserve(xml.size() - (to - from) + with.size());
+        out.xml.append(xml.substr(0, from));
+        out.xml.append(with);
+        out.xml.append(xml.substr(to));
+        out.change = change;
+        return std::move(out);
+    };
+    const auto unchanged = [&]() {
+        out.xml = std::string(xml);
+        out.change = CellChange::Unchanged;
+        return std::move(out);
+    };
+
+    if (cell == nullptr) {
+        if (text.empty()) {
+            return unchanged();
+        }
+        // an index only where the column does not follow the cell before it,
+        // as the sheets write it; the cell behind the gap names its column
+        // already, so it stays where it is
+        const bool indexed = column != (previous != nullptr ? previous->column + 1 : 0);
+        std::string inserted;
+        if (const CellPlace* sibling = next != nullptr ? next : previous) {
+            const size_t start = lineStartOf(xml, sibling->begin);
+            inserted = std::string(xml.substr(start, sibling->begin - start));
+        }
+        inserted += "<Cell";
+        if (indexed) {
+            inserted += str::format(" ss:Index=\"{}\"", column + 1);
+        }
+        inserted += ">" + data + "</Cell>";
+        const size_t at = previous != nullptr ? previous->end : place.openEnd;
+        return splice(at, at, inserted, CellChange::Inserted);
+    }
+    if (cell->hasFormula) {
+        return Error(str::format("the cell at row {}, column {} holds a formula, whose result the sheet would write "
+                                 "again",
+                                 row, column + 1));
+    }
+    const std::string attributes(cell->attributes);
+    if (cell->dataBegin == npos) {
+        if (text.empty()) {
+            return unchanged();
+        }
+        if (cell->selfClosing) {
+            return splice(cell->begin, cell->end, "<Cell" + attributes + ">" + data + "</Cell>", CellChange::Written);
+        }
+        return splice(cell->openEnd, cell->openEnd, data, CellChange::Written);
+    }
+    if (text.empty()) {
+        // the sheets write an empty cell without a Data element, and leave out
+        // a cell that would carry nothing but its column
+        const bool alone = !cell->hasOther && blank(xml.substr(cell->openEnd, cell->dataBegin - cell->openEnd)) &&
+                           blank(xml.substr(cell->dataEnd, cell->closeBegin - cell->dataEnd));
+        if (!alone) {
+            return splice(cell->dataBegin, cell->dataEnd, {}, CellChange::Emptied);
+        }
+        if (onlyIndex(cell->attributes) && (next == nullptr || next->hasIndex)) {
+            return splice(lineStartOf(xml, cell->begin), cell->end, {}, CellChange::Removed);
+        }
+        return splice(cell->begin, cell->end, "<Cell" + attributes + "/>", CellChange::Emptied);
+    }
+    if (!cell->formatted && cell->dataType == "String" && !cell->dataSelfClosing) {
+        return splice(cell->dataOpenEnd, cell->dataCloseBegin, escaped, CellChange::Replaced);
+    }
+    return splice(cell->dataBegin, cell->dataEnd, data,
+                  cell->formatted || cell->dataType != "String" ? CellChange::Plain : CellChange::Replaced);
 }
 
 } // namespace th::text

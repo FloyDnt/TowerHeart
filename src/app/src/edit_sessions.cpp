@@ -1,6 +1,8 @@
 #include "edit_sessions.hpp"
 
+#include <th/container/pack.hpp>
 #include <th/core/file.hpp>
+#include <th/core/strings.hpp>
 
 #include <algorithm>
 
@@ -78,6 +80,7 @@ std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionE
         }
         return MapStep{MapStep::Kind::Remove, id, 0};
     case lab::EditRequest::Kind::Add: return std::nullopt; // handled above
+    case lab::EditRequest::Kind::Text: return std::nullopt;
     }
     return std::nullopt;
 }
@@ -147,7 +150,8 @@ EditSessions::MapSelection EditSessions::selectionAfter(const lab::SessionEdit& 
                 gone.push_back(request.locator.entity);
             }
             break;
-        case lab::EditRequest::Kind::Set: break;
+        case lab::EditRequest::Kind::Set:
+        case lab::EditRequest::Kind::Text: break;
         }
     }
     // the copies of selected entities take the selection over
@@ -195,6 +199,45 @@ EditSessions::MapSelection EditSessions::selectionAfter(const lab::SessionEdit& 
         selection.current = selection.ids.empty() ? 0 : selection.ids.front();
     }
     return selection;
+}
+
+lab::EditRequest EditSessions::textRequest(const text::StringTable& table, const text::StringRow& row,
+                                           text::Language language, std::string value)
+{
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Text;
+    request.key = table.tag + "@" + row.scene + "@" + row.id;
+    request.language = str::toLower(text::languageName(language));
+    request.value.text = std::move(value);
+    return request;
+}
+
+bool EditSessions::setsText(const lab::SessionEdit& edit)
+{
+    const auto text = [](const lab::SessionEdit& part) { return part.request.kind == lab::EditRequest::Kind::Text; };
+    return text(edit) || std::any_of(edit.parts.begin(), edit.parts.end(), text);
+}
+
+Result<std::vector<text::StringTable>> EditSessions::tablesOf(const Session& session, const std::filesystem::path& path,
+                                                              const std::filesystem::path& relative)
+{
+    if (session) {
+        return text::readStringTables(session->bytes(), relative, path);
+    }
+    // as installed: a pack is mapped, so only the pages of its text items
+    // are read; a .8ld file is small
+    if (str::iequals(file::extension(relative), "8ld")) {
+        Result<Bytes> data = file::readAll(path);
+        if (!data) {
+            return data.error();
+        }
+        return text::readStringTables(*data, relative, path);
+    }
+    Result<container::Pack> pack = container::Pack::open(path);
+    if (!pack) {
+        return pack.error();
+    }
+    return text::readStringTables(pack->bytes(), relative, path);
 }
 
 void EditSessions::adopt(const std::string& file, Session session, StepKind kind)
@@ -256,6 +299,33 @@ bool EditSessions::edited(std::string_view file, const lab::EditLocator& locator
         return locator.kind == lab::EditLocator::Kind::Walk || edit.request.field == field;
     };
     // a batch counts by its parts
+    return std::any_of(session->edits().begin(), session->edits().end(), [&](const lab::SessionEdit& edit) {
+        return sets(edit) || std::any_of(edit.parts.begin(), edit.parts.end(), sets);
+    });
+}
+
+bool EditSessions::editedText(std::string_view file, std::string_view key, text::Language language) const
+{
+    return editedText(file, key, std::optional<text::Language>(language));
+}
+
+bool EditSessions::editedText(std::string_view file, std::string_view key) const
+{
+    return editedText(file, key, std::optional<text::Language>());
+}
+
+bool EditSessions::editedText(std::string_view file, std::string_view key, std::optional<text::Language> language) const
+{
+    const Session session = find(file);
+    if (!session) {
+        return false;
+    }
+    const std::string wanted = text::normalisedKey(key);
+    const std::string name = language ? str::toLower(text::languageName(*language)) : std::string();
+    const auto sets = [&](const lab::SessionEdit& edit) {
+        return edit.request.kind == lab::EditRequest::Kind::Text && (!language || edit.request.language == name) &&
+               text::normalisedKey(edit.request.key) == wanted;
+    };
     return std::any_of(session->edits().begin(), session->edits().end(), [&](const lab::SessionEdit& edit) {
         return sets(edit) || std::any_of(edit.parts.begin(), edit.parts.end(), sets);
     });

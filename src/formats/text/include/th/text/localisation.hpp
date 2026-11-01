@@ -58,10 +58,29 @@ inline constexpr std::array<u8, 7> kEncryptedTextKey{0x4f, 0x4e, 0xe2, 0x99, 0xa
 /// lighting scripts, which are not string tables.
 [[nodiscard]] Result<Bytes> decrypt8ld(ByteSpan data);
 
+/// The seed byte of a Language/*.8ld file, the one behind the magic.
+[[nodiscard]] Result<u8> seedOf8ld(ByteSpan data);
+
+/// The inverse of decrypt8ld(): the magic, the seed, then the text
+/// enciphered with the key from that seed on. A file deciphered and
+/// enciphered again with its own seed is the file again.
+[[nodiscard]] Bytes encrypt8ld(ByteSpan text, u8 seed);
+
 /// The lookup form of a key: lower case throughout, and the spaces of the tag
 /// dropped, because one scene spells its tag with a space where its own table
 /// writes none.
 [[nodiscard]] std::string normalisedKey(std::string_view key);
+
+/// The three parts of TAG@SCENE ID@TEXT ID. The tag may hold spaces; none of
+/// the three may be empty.
+struct KeyParts
+{
+    std::string tag;
+    std::string scene;
+    std::string id;
+};
+
+[[nodiscard]] Result<KeyParts> splitKey(std::string_view key);
 
 /// A row that carries both ids, in every language the table holds.
 struct StringRow
@@ -70,6 +89,7 @@ struct StringRow
     std::string id;    // TEXT ID: a name, or the number of a line
     std::string actor; // ACTOR, empty when the table has no such column
     std::array<std::string, kLanguageCount> text;
+    size_t sheetRow = 0; // its place among the rows of the sheet
 
     [[nodiscard]] const std::string& in(Language language) const { return text[static_cast<size_t>(language)]; }
 };
@@ -90,12 +110,35 @@ struct StringTable
     std::vector<StringRow> lines;    // the rows that carry both ids
 
     [[nodiscard]] const StringRow* find(std::string_view scene, std::string_view id) const;
+
+    /// The column of the language in the sheet, or none when the header
+    /// names no such column.
+    [[nodiscard]] std::optional<size_t> columnOf(Language language) const;
 };
 
 /// Reads a workbook and lays the dictionary over it: the tag from cell A1, the
 /// header row (the first that holds a SCENE ID cell) and the rows below it
 /// that carry both ids.
 [[nodiscard]] Result<StringTable> parseStringTable(std::string_view xml);
+
+/// One string of a table changed in the text of its workbook.
+struct StringChange
+{
+    std::string xml; // the workbook with the one cell changed, every other byte as it was
+    CellChange change = CellChange::Unchanged;
+    std::string key;     // as the table spells it, TAG@SCENE ID@TEXT ID
+    std::string oldText; // the cell as it read before
+    std::string newText;
+    size_t row = 0;    // the row of the sheet
+    size_t column = 0; // the column of the language, from 0
+};
+
+/// The workbook `xml` with the string `key` names set to `text` in
+/// `language` (rewriteCell()): the first row with the two ids, as the
+/// dictionary reads the first. Refused when the table carries another tag,
+/// no row with the ids or no column for the language.
+[[nodiscard]] Result<StringChange> setString(std::string_view xml, std::string_view key, Language language,
+                                             std::string_view text);
 
 /// Items of the system pack that hold a table beside its own item 28: the
 /// quests, the tower messages, the two tutorial tables and the credits.
@@ -115,6 +158,20 @@ struct StoredText
 /// The block of that item, or nothing when the item holds none: 74 packs
 /// carry item 28 as an empty list.
 [[nodiscard]] std::optional<StoredText> storedTextBlock(const container::Pack& pack, u32 item);
+/// The same over the bytes of a pack and its top list, as an edit holds them.
+[[nodiscard]] std::optional<StoredText> storedTextBlock(ByteSpan pack, const container::List& top, u32 item);
+
+/// The items of a pack the string tables are read from, in the order the
+/// index reads them: 28, and in System.psp the items of kSystemTextItems.
+[[nodiscard]] std::vector<u32> textItemsOf(std::string_view packFileName);
+
+/// The string tables one file holds, read from its bytes: the blocks of
+/// textItemsOf() in a pack, the one table of a .8ld file. `relative` is the
+/// path below the game root ("Resources/System.psp"), which names the source
+/// of each table and, by its extension, the kind of the file; `path` is the
+/// file the tables are said to come from.
+[[nodiscard]] Result<std::vector<StringTable>> readStringTables(ByteSpan bytes, const std::filesystem::path& relative,
+                                                                const std::filesystem::path& path);
 
 /// Every string table of an installation, addressable by key.
 ///
@@ -136,6 +193,15 @@ public:
                                                          std::optional<Language> language = std::nullopt,
                                                          const Progress& progress = {});
 
+    /// An index over the tables given, in their order: the tables of one
+    /// file read on their own.
+    [[nodiscard]] static LocalizationIndex fromTables(std::vector<StringTable> tables, Language language);
+
+    /// The tables read from `path` give way to `tables` (the file read again,
+    /// from the bytes of an edit), at the place of the first of them, and the
+    /// keys are indexed again. Paths compare without regard to case.
+    void replaceTables(const std::filesystem::path& path, std::vector<StringTable> tables);
+
     [[nodiscard]] const std::vector<StringTable>& tables() const { return m_tables; }
     [[nodiscard]] size_t lineCount() const;
 
@@ -145,6 +211,8 @@ public:
 
     /// Row of TAG@SCENE ID@TEXT ID, or null when no table carries that key.
     [[nodiscard]] const StringRow* find(std::string_view key) const;
+    /// The table that answers the key, the one find() reads the row of.
+    [[nodiscard]] const StringTable* tableOf(std::string_view key) const;
 
     /// Its text in the chosen language; empty when the key is unknown or the
     /// column of that row is empty.
@@ -154,6 +222,9 @@ public:
     [[nodiscard]] std::vector<const StringTable*> tablesOf(std::string_view tag) const;
 
 private:
+    /// Every key of the tables, the first table and row that answer it.
+    void indexKeys();
+
     std::vector<StringTable> m_tables;
     /// Normalised key -> the table and the line it names.
     std::unordered_map<std::string, std::pair<size_t, size_t>> m_keys;

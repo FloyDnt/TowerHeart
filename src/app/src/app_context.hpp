@@ -41,6 +41,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -377,8 +378,13 @@ public:
     void openText();
     void closeText();
 
-    /// The tables and quests, or null while they are not read yet.
+    /// The tables and quests, or null while they are not read yet. The tables
+    /// of an edited file follow its session: after every step of it they are
+    /// read again from the session bytes into a new copy (textEdited()).
     [[nodiscard]] const std::shared_ptr<const TextData>& textData() const { return m_text; }
+    /// The file of a table as the sessions name it, its path below the game
+    /// root ("Language/D1_MAIN.8ld").
+    [[nodiscard]] std::string tableFile(const text::StringTable& table) const;
     /// A read is under way and textOpened() is still to come.
     [[nodiscard]] bool textLoading() const { return m_textJob != 0; }
 
@@ -652,6 +658,9 @@ signals:
     void textOpened();
     void textClosed();
     void textFailed(const QString& message);
+    /// The tables of these files were read again from their sessions after a
+    /// step, an undo or a discard: textData() holds the new rows.
+    void textEdited(const QStringList& files);
 
     void mapOpened(const QString& name);
     void mapClosed();
@@ -798,6 +807,15 @@ private:
         std::shared_ptr<TextData> text;
     };
 
+    /// Result slot of a refresh of the tables of edited files: the text data
+    /// the job copied, the copy with the files read again, and the files.
+    struct TextRefreshSlot
+    {
+        std::shared_ptr<const TextData> base;
+        std::shared_ptr<TextData> text;
+        std::vector<std::string> files;
+    };
+
     /// Result slot of the script job, read on the UI thread the same way.
     struct ScriptSlot
     {
@@ -879,6 +897,7 @@ private:
     void adoptVideo(quint64 id);
     void adoptMap(quint64 id);
     void adoptText(quint64 id);
+    void adoptTextRefresh(quint64 id);
     void adoptScript(quint64 id);
     void adoptXml(quint64 id);
     void adoptExport(quint64 id);
@@ -888,6 +907,12 @@ private:
     /// Queues one step of the edits of a file and starts it when nothing of
     /// that file runs.
     void queueEdit(const std::string& file, EditOp op);
+    /// Whether a table of the text data was read from the file (its key).
+    [[nodiscard]] bool holdsTables(const std::string& file) const;
+    /// Asks for the tables of the file to be read again from its session;
+    /// startTextRefresh() runs the job when none runs.
+    void refreshText(const std::string& file);
+    void startTextRefresh();
     void startNextEdit(const std::string& file);
     /// How the sessions find a template by its global id: through the index
     /// the project holds now (none before the first map is open).
@@ -1004,6 +1029,11 @@ private:
     std::shared_ptr<const TextData> m_text;
     std::shared_ptr<TextSlot> m_textSlot;
     u64 m_textJob = 0;
+    /// Files whose tables are to be read again, and the one job that does it
+    /// (refreshText()): the files asked while it runs go into the next one.
+    std::set<std::string> m_textStale;
+    std::shared_ptr<TextRefreshSlot> m_textRefreshSlot;
+    u64 m_textRefreshJob = 0;
     std::shared_ptr<const OpenTexture> m_texture;
     std::optional<AssetRef> m_textureRef;
     std::shared_ptr<TextureSlot> m_textureSlot;

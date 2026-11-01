@@ -14,6 +14,7 @@
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
 #include <th/export/cutscene_view.hpp>
+#include <th/lab/edit.hpp>
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
 #include <th/project/catalog.hpp>
@@ -407,7 +408,9 @@ void visitSchema(Census& census, ByteSpan file, const std::string& scope, const 
                              return;
                          }
                          Shape shape = field.type == lab::FieldType::Strings ? Shape::Several : Shape::Single;
-                         if (schema.name == "pack" && field.path == "28/12") {
+                         // the text blocks of item 28 and of the string tables of the
+                         // system pack fill their field with no length in front
+                         if (lab::codecOf(schema, field).textBlock) {
                              shape = Shape::Raw;
                          }
                          census.addField(file,
@@ -544,13 +547,8 @@ TEST_CASE("census of the strings of the installation that are not ASCII", "[enco
         census.add("pack header.title", asText(title.subspan(0, asText(title).find('\0'))));
         visitSchema(census, bytes, "pack", *lab::classSchema("pack"), pack->topList());
         if (path.filename() == "System.psp") {
+            // the string tables the system pack keeps beside its item 28 among them
             visitSchema(census, bytes, "pack", *lab::classSchema("systemTables"), pack->topList());
-            // the string tables the system pack keeps beside its item 28
-            for (const u32 item : text::kSystemTextItems) {
-                if (const std::optional<text::StoredText> block = text::storedTextBlock(*pack, item)) {
-                    census.add("pack systemText.text (" + std::to_string(item) + "/12)", asText(block->text));
-                }
-            }
             for (const project::PackScriptRecord& record : project::packScriptRecords(*pack)) {
                 addRecordScripts(census, bytes.subspan(static_cast<size_t>(record.span.offset),
                                                        static_cast<size_t>(record.span.size())));
@@ -649,7 +647,9 @@ TEST_CASE("census of the strings of the installation that are not ASCII", "[enco
     // field 60 of a structure piece is its cell, three int32, which the
     // schema names since the pieces have a class of their own: 20 of the
     // 29 814 cells happened to read as a counted string and are no string
-    CHECK(total.strings == 513913);
+    // since 13.9a the schema names the source path of the five string tables of
+    // the system pack (82-85, 90 field 10): five more strings, all ASCII
+    CHECK(total.strings == 513918);
     CHECK(total.high == 74);
     CHECK(total.utf8 == 50);
     CHECK(total.cp1252 == 24);
@@ -659,7 +659,7 @@ TEST_CASE("census of the strings of the installation that are not ASCII", "[enco
     const std::map<std::string, Tally>& tallies = census.tallies();
     for (const auto& [key, tally] : tallies) {
         INFO(key);
-        if (key.find(".text") != std::string::npos) {
+        if (key.find(".text") != std::string::npos || key.find("Text (") != std::string::npos) {
             CHECK(tally.cp1252 == 0);
         } else {
             CHECK(tally.utf8 == 0);

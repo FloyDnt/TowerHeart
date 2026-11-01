@@ -123,6 +123,44 @@ Result<Bytes> decrypt8ld(ByteSpan data)
     return out;
 }
 
+Result<u8> seedOf8ld(ByteSpan data)
+{
+    if (data.size() < kMagic8ld.size() + 1 || asText(data.subspan(0, kMagic8ld.size())) != kMagic8ld) {
+        return Error("not an encrypted text file: the magic is missing");
+    }
+    return data[kMagic8ld.size()];
+}
+
+Bytes encrypt8ld(ByteSpan text, u8 seed)
+{
+    Bytes out;
+    out.reserve(kMagic8ld.size() + 1 + text.size());
+    out.insert(out.end(), kMagic8ld.begin(), kMagic8ld.end());
+    out.push_back(seed);
+    for (size_t i = 0; i < text.size(); ++i) {
+        out.push_back(static_cast<u8>(text[i] ^ kEncryptedTextKey[(seed + i) % kEncryptedTextKey.size()]));
+    }
+    return out;
+}
+
+Result<KeyParts> splitKey(std::string_view key)
+{
+    const std::string trimmed = str::trim(key);
+    const size_t first = trimmed.find('@');
+    const size_t last = trimmed.rfind('@');
+    if (first == std::string::npos || first == last) {
+        return Error(str::format("{} is no key: a key is TAG@SCENE ID@TEXT ID", trimmed));
+    }
+    KeyParts parts;
+    parts.tag = str::trim(std::string_view(trimmed).substr(0, first));
+    parts.scene = str::trim(std::string_view(trimmed).substr(first + 1, last - first - 1));
+    parts.id = str::trim(std::string_view(trimmed).substr(last + 1));
+    if (parts.tag.empty() || parts.scene.empty() || parts.id.empty()) {
+        return Error(str::format("{} is no key: the tag, the scene and the text id are all needed", trimmed));
+    }
+    return parts;
+}
+
 std::string normalisedKey(std::string_view key)
 {
     std::string out = str::toLower(str::trim(key));
@@ -145,6 +183,17 @@ const StringRow* StringTable::find(std::string_view scene, std::string_view id) 
         }
     }
     return nullptr;
+}
+
+std::optional<size_t> StringTable::columnOf(Language language) const
+{
+    const std::string_view wanted = languageColumn(language);
+    for (size_t i = 0; i < header.size(); ++i) {
+        if (header[i] == wanted) {
+            return i;
+        }
+    }
+    return std::nullopt;
 }
 
 Result<StringTable> parseStringTable(std::string_view xml)
@@ -200,18 +249,61 @@ Result<StringTable> parseStringTable(std::string_view xml)
         for (size_t l = 0; l < kLanguageCount; ++l) {
             line.text[l] = column(row, kLanguages[l].column);
         }
+        line.sheetRow = i;
         table.lines.push_back(std::move(line));
     }
     return table;
 }
 
+Result<StringChange> setString(std::string_view xml, std::string_view key, Language language, std::string_view text)
+{
+    Result<KeyParts> parts = splitKey(key);
+    if (!parts) {
+        return parts.error();
+    }
+    Result<StringTable> table = parseStringTable(xml);
+    if (!table) {
+        return table.error();
+    }
+    if (normalisedKey(table->tag) != normalisedKey(parts->tag)) {
+        return Error(str::format("the table carries the tag {}, not {}", table->tag, parts->tag));
+    }
+    const StringRow* row = table->find(parts->scene, parts->id);
+    if (row == nullptr) {
+        return Error(str::format("the table {} has no row with the scene {} and the text id {}", table->tag,
+                                 parts->scene, parts->id));
+    }
+    const std::optional<size_t> column = table->columnOf(language);
+    if (!column) {
+        return Error(str::format("the table {} has no column {}", table->tag, languageColumn(language)));
+    }
+    Result<CellRewrite> rewritten = rewriteCell(xml, row->sheetRow, *column, text);
+    if (!rewritten) {
+        return rewritten.error();
+    }
+    StringChange out;
+    out.xml = std::move(rewritten->xml);
+    out.change = rewritten->change;
+    out.key = table->tag + "@" + row->scene + "@" + row->id;
+    out.oldText = std::move(rewritten->oldText);
+    out.newText = std::string(text);
+    out.row = row->sheetRow;
+    out.column = *column;
+    return out;
+}
+
 std::optional<StoredText> storedTextBlock(const container::Pack& pack, u32 item)
 {
-    const container::Entry* entry = pack.topList().find(item);
+    return storedTextBlock(pack.bytes(), pack.topList(), item);
+}
+
+std::optional<StoredText> storedTextBlock(ByteSpan pack, const container::List& top, u32 item)
+{
+    const container::Entry* entry = top.find(item);
     if (!entry) {
         return std::nullopt;
     }
-    const std::optional<container::List> list = container::parseList(pack.bytes(), *entry);
+    const std::optional<container::List> list = container::parseList(pack, *entry);
     if (!list || list->size() != 3 || list->entries[0].id != 10 || list->entries[1].id != 11 ||
         list->entries[2].id != 12) {
         return std::nullopt;
@@ -219,12 +311,69 @@ std::optional<StoredText> storedTextBlock(const container::Pack& pack, u32 item)
     const container::Entry& text = list->entries[2];
     StoredText block;
     try {
-        block.path = container::readLengthString(pack.bytes(), list->entries[0]);
+        block.path = container::readLengthString(pack, list->entries[0]);
     } catch (const ReadError&) {
         return std::nullopt; // the path runs past its field
     }
-    block.text = pack.bytes().subspan(static_cast<size_t>(text.offset()), static_cast<size_t>(text.size()));
+    block.text = pack.subspan(static_cast<size_t>(text.offset()), static_cast<size_t>(text.size()));
     return block;
+}
+
+std::vector<u32> textItemsOf(std::string_view packFileName)
+{
+    std::vector<u32> items{container::packItem::kEditorXml};
+    if (str::iequals(packFileName, "System.psp")) {
+        items.insert(items.end(), kSystemTextItems.begin(), kSystemTextItems.end());
+    }
+    return items;
+}
+
+Result<std::vector<StringTable>> readStringTables(ByteSpan bytes, const std::filesystem::path& relative,
+                                                  const std::filesystem::path& path)
+{
+    const std::string source = file::toUtf8(relative.lexically_normal());
+    std::vector<StringTable> tables;
+    const auto add = [&](std::string_view text, u32 item, std::string storedPath, const std::string& from) -> Status {
+        Result<StringTable> table = parseStringTable(str::utf8FromFileBytes(text));
+        if (!table) {
+            return Error(from + ": " + table.error().message);
+        }
+        table->source = from;
+        table->path = path;
+        table->item = item;
+        table->storedPath = std::move(storedPath);
+        tables.push_back(std::move(*table));
+        return Status::success();
+    };
+    if (str::iequals(file::extension(relative), "8ld")) {
+        Result<Bytes> plain = decrypt8ld(bytes);
+        if (!plain) {
+            return Error(source + ": " + plain.error().message);
+        }
+        if (Status status = add(asText(ByteSpan(plain->data(), plain->size())), 0, {}, source); !status) {
+            return status.error();
+        }
+        return tables;
+    }
+    if (bytes.size() < container::PackHeader::kSize || asText(bytes.subspan(0, 4)) != std::string_view("RPK\0", 4)) {
+        return Error(source + ": neither a pack nor a .8ld file");
+    }
+    const std::optional<container::List> top =
+        container::parseList(bytes, Span{container::PackHeader::kSize, container::listsEnd(bytes)});
+    if (!top) {
+        return Error(source + ": the top level list of the pack is malformed");
+    }
+    for (const u32 item : textItemsOf(file::toUtf8(relative.filename()))) {
+        const std::optional<StoredText> block = storedTextBlock(bytes, *top, item);
+        if (!block) {
+            continue;
+        }
+        if (Status status = add(asText(block->text), item, block->path, source + " item " + std::to_string(item));
+            !status) {
+            return status.error();
+        }
+    }
+    return tables;
 }
 
 Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& gameRoot,
@@ -260,16 +409,13 @@ Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& 
         ++done;
     };
 
-    const auto add = [&index](Result<StringTable> table, const std::string& source, const std::filesystem::path& path,
-                              u32 item, std::string storedPath = {}) -> Status {
-        if (!table) {
-            return Error(source + ": " + table.error().message);
+    const auto add = [&index](Result<std::vector<StringTable>> tables) -> Status {
+        if (!tables) {
+            return tables.error();
         }
-        table->source = source;
-        table->path = path;
-        table->item = item;
-        table->storedPath = std::move(storedPath);
-        index.m_tables.push_back(std::move(*table));
+        for (StringTable& table : *tables) {
+            index.m_tables.push_back(std::move(table));
+        }
         return Status::success();
     };
 
@@ -279,21 +425,9 @@ Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& 
         if (!pack) {
             return pack.error();
         }
-        const std::string relative = relativeTo(gameRoot, path);
-        std::vector<u32> items{container::packItem::kEditorXml};
-        if (str::iequals(file::toUtf8(path.filename()), "System.psp")) {
-            items.insert(items.end(), kSystemTextItems.begin(), kSystemTextItems.end());
-        }
-        for (const u32 item : items) {
-            const std::optional<StoredText> block = storedTextBlock(*pack, item);
-            if (!block) {
-                continue;
-            }
-            const std::string source = relative + " item " + std::to_string(item);
-            const std::string text = str::utf8FromFileBytes(asText(block->text));
-            if (Status status = add(parseStringTable(text), source, path, item, block->path); !status) {
-                return status.error();
-            }
+        if (Status status = add(readStringTables(pack->bytes(), file::fromUtf8(relativeTo(gameRoot, path)), path));
+            !status) {
+            return status.error();
         }
     }
 
@@ -303,30 +437,55 @@ Result<LocalizationIndex> LocalizationIndex::build(const std::filesystem::path& 
         if (!data) {
             return data.error();
         }
-        Result<Bytes> plain = decrypt8ld(ByteSpan(data->data(), data->size()));
-        if (!plain) {
-            return Error(relativeTo(gameRoot, path) + ": " + plain.error().message);
-        }
-        const std::string source = relativeTo(gameRoot, path);
-        const std::string text = str::utf8FromFileBytes(asText(ByteSpan(plain->data(), plain->size())));
-        if (Status status = add(parseStringTable(text), source, path, 0); !status) {
+        if (Status status = add(readStringTables(ByteSpan(data->data(), data->size()),
+                                                 file::fromUtf8(relativeTo(gameRoot, path)), path));
+            !status) {
             return status.error();
         }
     }
 
-    for (size_t t = 0; t < index.m_tables.size(); ++t) {
-        const StringTable& table = index.m_tables[t];
-        for (size_t l = 0; l < table.lines.size(); ++l) {
-            const StringRow& line = table.lines[l];
-            // the first table that answers a key keeps it: two rows of the
-            // interface patch repeat one, and two files share a tag
-            index.m_keys.emplace(normalisedKey(table.tag + "@" + line.scene + "@" + line.id), std::pair(t, l));
-        }
-    }
+    index.indexKeys();
     if (progress) {
         progress(1.0f, "done");
     }
     return index;
+}
+
+LocalizationIndex LocalizationIndex::fromTables(std::vector<StringTable> tables, Language language)
+{
+    LocalizationIndex index;
+    index.m_tables = std::move(tables);
+    index.m_language = language;
+    index.indexKeys();
+    return index;
+}
+
+void LocalizationIndex::replaceTables(const std::filesystem::path& path, std::vector<StringTable> tables)
+{
+    const std::string wanted = file::toUtf8(path.lexically_normal());
+    const auto from = [&wanted](const StringTable& table) {
+        return str::iequals(file::toUtf8(table.path.lexically_normal()), wanted);
+    };
+    const auto first = std::find_if(m_tables.begin(), m_tables.end(), from);
+    const size_t at = static_cast<size_t>(first - m_tables.begin());
+    std::erase_if(m_tables, from);
+    m_tables.insert(m_tables.begin() + static_cast<std::ptrdiff_t>(std::min(at, m_tables.size())),
+                    std::make_move_iterator(tables.begin()), std::make_move_iterator(tables.end()));
+    indexKeys();
+}
+
+void LocalizationIndex::indexKeys()
+{
+    m_keys.clear();
+    for (size_t t = 0; t < m_tables.size(); ++t) {
+        const StringTable& table = m_tables[t];
+        for (size_t l = 0; l < table.lines.size(); ++l) {
+            const StringRow& line = table.lines[l];
+            // the first table that answers a key keeps it: two rows of the
+            // interface patch repeat one, and two files share a tag
+            m_keys.emplace(normalisedKey(table.tag + "@" + line.scene + "@" + line.id), std::pair(t, l));
+        }
+    }
 }
 
 size_t LocalizationIndex::lineCount() const
@@ -345,6 +504,12 @@ const StringRow* LocalizationIndex::find(std::string_view key) const
         return nullptr;
     }
     return &m_tables[found->second.first].lines[found->second.second];
+}
+
+const StringTable* LocalizationIndex::tableOf(std::string_view key) const
+{
+    const auto found = m_keys.find(normalisedKey(key));
+    return found == m_keys.end() ? nullptr : &m_tables[found->second.first];
 }
 
 const std::string& LocalizationIndex::text(std::string_view key) const

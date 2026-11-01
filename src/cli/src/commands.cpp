@@ -144,7 +144,7 @@ constexpr const char* kValueOptions[] = {
     "min-share",    "width",      "f32",          "i32",          "bytes",
     "limit",        "value",      "value-file",   "entity",       "game",
     "position",     "id",         "chunk",        "template",     "group",
-    "rotation",     "seed",       "batch"};
+    "rotation",     "seed",       "batch",        "language"};
 
 /// An option that may be given more than once, each value whole: cxxopts would
 /// split the value of a vector option at its commas, and a vector value of a
@@ -352,6 +352,7 @@ Args parseArgs(int argc, char** argv)
         "seed", "lab add: the seed byte of field 41, 0 to 255", cxxopts::value<std::string>())(
         "game", "mod: the game root the edits are made to", cxxopts::value<std::string>())(
         "batch", "mod recipe: every --set line as one batch of that name", cxxopts::value<std::string>())(
+        "language", "lab set: the language of the string --text names", cxxopts::value<std::string>())(
         "command", "command", cxxopts::value<std::string>())("positional", "command arguments",
                                                              cxxopts::value<std::vector<std::string>>());
     if (isLabCommand(argc, argv)) {
@@ -470,6 +471,8 @@ int runHelp(const Args&)
     line("  thcli text <game root> [--table <tag>]       string tables of the installation and their rows");
     line("             [--key <key>] [--search <text>]    --key looks TAG@SCENE ID@TEXT ID up in every language,");
     line("             [--lang <language>] [--json]       --search matches the text of the chosen language");
+    line("  thcli text <pack|file.8ld> [--table <tag>]   the same over the tables of one file, an edited copy");
+    line("             [--key <key>] ...                  among them (English unless --lang names another)");
     line("  thcli quests <game root> [--lang <language>] the 82 quest records with their strings resolved");
     line("               [--json]");
     line("  thcli shader <game root|System.psp>          the vertex and pixel programs of the system pack and");
@@ -546,6 +549,10 @@ int runHelp(const Args&)
     line("            --out <copy>                         top list (28/12, its value from a file); --out inside");
     line("                                                the game is refused; a value starting with - goes as");
     line("                                                --value=-1");
+    line("  thcli lab set <pack|file.8ld> --text <key>   one string of a string table: the cell of the key in");
+    line("            --language <name> --value <text>     the column of the language rewritten in the XML, every");
+    line("            --out <copy>                         other byte kept; 28/11 (82-85, 90 of System.psp) set, a");
+    line("                                                .8ld enciphered again with its seed; the copy read back");
     line("  thcli lab copy <root> <map.omp>              a copy of an entity at the end of the list of its group,");
     line("            --entity <id|name>                   with the next free id of the map (one above the highest id");
     line("            [--position <x,y,z>] [--id <id>]     of its records), the position given with the navigation");
@@ -573,6 +580,8 @@ int runHelp(const Args&)
     line("                                                its place; \"copy entity=<id> position=<x,y,z>\",");
     line("                                                \"remove entity=<id>\" and \"add template=<global id>");
     line("                                                position=<x,y,z> [group=<name>]\" are lines as well;");
+    line("                                                \"text=<key> <language> <text>\" sets a string (a pack");
+    line("                                                or Language/<name>.8ld);");
     line("            [--batch \"<label>\"]                  every --set line as one batch: one edit of the");
     line("                                                session, written to the recipe as one; a refused line");
     line("                                                refuses them all; <folder> inside the game is refused");
@@ -2387,7 +2396,7 @@ int runVideo(const Args& args)
 int runText(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli text <game root> [--table <tag>] [--key <key>] [--search <text>]"
+        return fail("usage: thcli text <game root|pack|file.8ld> [--table <tag>] [--key <key>] [--search <text>]"
                     " [--lang <language>] [--json]");
     }
     bool badLanguage = false;
@@ -2396,7 +2405,23 @@ int runText(const Args& args)
         return fail("unknown language: " + args.get("lang") + " (ENGLISH, FRENCH, GERMAN, SPANISH, ITALIAN)");
     }
     const std::filesystem::path root = file::fromUtf8(args.positional[0]);
-    Result<text::LocalizationIndex> index = text::LocalizationIndex::build(root, wanted);
+    std::error_code error;
+    Result<text::LocalizationIndex> index = Error("no tables");
+    if (std::filesystem::is_regular_file(root, error)) {
+        // the tables of one file, a pack or a .8ld, an edited copy among them;
+        // its name tells System.psp and the cipher of a .8ld
+        Result<Bytes> data = file::readAll(root);
+        if (!data) {
+            return fail(data.error().message);
+        }
+        Result<std::vector<text::StringTable>> tables = text::readStringTables(*data, root.filename(), root);
+        if (!tables) {
+            return fail(tables.error().message);
+        }
+        index = text::LocalizationIndex::fromTables(std::move(*tables), wanted.value_or(text::Language::English));
+    } else {
+        index = text::LocalizationIndex::build(root, wanted);
+    }
     if (!index) {
         return fail(index.error().message);
     }
@@ -4829,11 +4854,99 @@ void printFieldEdit(const lab::FieldEdit& edit)
     }
 }
 
+/// What a text request did: the key and the language, the cell, the two
+/// strings, the size of the file and the derived fields.
+void printTextEdit(const lab::SessionEdit& edit)
+{
+    line("key        : {}", edit.subject.empty() ? edit.request.key : edit.subject);
+    line("language   : {}", edit.request.language);
+    for (const std::string& cell : edit.fields) {
+        line("cell       : {}", cell);
+    }
+    line("old text   : {}", valueLine(edit.result.oldValue));
+    line("new text   : {}", valueLine(edit.result.newValue));
+    line("file size  : {} -> {} bytes", str::groupDigits(edit.result.oldSize), str::groupDigits(edit.result.newSize));
+    for (const std::string& recomputed : edit.result.recomputed) {
+        line("recomputed : {}", recomputed);
+    }
+    for (const std::string& warning : edit.result.warnings) {
+        line("warning    : {}", warning);
+    }
+}
+
+/// lab set <file> --text <key> --language <name> --value <text> --out
+/// <copy>: one string of the table a pack or a Language/*.8ld file carries,
+/// set through a session of one request; the copy is read back.
+int labSetText(const Args& args)
+{
+    if (args.positional.size() < 2 || !args.has("out") || !args.has("language") || !args.has("value")) {
+        return fail("usage: thcli lab set <pack|file.8ld> --text <TAG@SCENE ID@TEXT ID> --language "
+                    "<english|french|german|spanish|italian> --value <text> --out <copy>");
+    }
+    const std::filesystem::path path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
+    const std::filesystem::path gameRoot = installationOf(path);
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (!gameRoot.empty() && file::liesUnder(out, gameRoot)) {
+        return fail("--out lies inside the game folder " + file::toUtf8(gameRoot) +
+                    "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    }
+    if (file::samePath(out, path)) {
+        return fail("--out names the file being edited; the edit writes a copy");
+    }
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    // the path below the root names the file in the session; a copy elsewhere
+    // goes by its file name, which still tells System.psp and a .8ld file
+    const std::filesystem::path relative =
+        !gameRoot.empty() && file::liesUnder(path, gameRoot) ? path.lexically_relative(gameRoot) : path.filename();
+    Result<lab::EditSession> session = lab::EditSession::open(std::move(*data), relative);
+    if (!session) {
+        return fail(session.error().message);
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Text;
+    request.key = args.get("text");
+    request.language = args.get("language");
+    request.value.text = args.get("value");
+    Result<lab::SessionEdit> edit = session->apply(request);
+    if (!edit) {
+        return fail(edit.error().message);
+    }
+    if (Status status = file::writeAll(out, session->bytes()); !status) {
+        return fail(status.error().message);
+    }
+    line("file       : {}", file::toUtf8(path));
+    printTextEdit(*edit);
+    line("written    : {}", file::toUtf8(out));
+    // the copy read as the index reads a file, and the key looked up in it
+    Result<Bytes> written = file::readAll(out);
+    if (!written) {
+        return fail(written.error().message);
+    }
+    Result<std::vector<text::StringTable>> tables = text::readStringTables(*written, relative, out);
+    if (!tables) {
+        return fail("the copy does not read back: " + tables.error().message);
+    }
+    const text::LocalizationIndex index = text::LocalizationIndex::fromTables(
+        std::move(*tables), text::languageFromName(edit->request.language).value_or(text::Language::English));
+    const text::StringRow* row = index.find(edit->subject);
+    if (row == nullptr) {
+        return fail("the copy does not read back: no table of it carries " + edit->subject);
+    }
+    line("read back  : {}", valueLine(row->in(index.language())));
+    return 0;
+}
+
 /// lab set: one field of one record changed in a copy of the file, found
 /// through the catalog, through the entities of a map, or by a field path
-/// from the top list of the file.
+/// from the top list of the file; with --text one string of a string table.
 int labSet(const Args& args)
 {
+    if (args.has("text")) {
+        return labSetText(args);
+    }
     const bool byWalk = args.has("walk");
     const bool byEntity = args.has("entity");
     if (args.positional.size() < (byWalk ? 2u : 3u) || !args.has("out") ||
@@ -5072,8 +5185,10 @@ void printSessionEdit(size_t number, const lab::SessionEdit& edit)
         line("file size  : {} -> {} bytes", str::groupDigits(edit.result.oldSize),
              str::groupDigits(edit.result.newSize));
         for (size_t i = 0; i < edit.parts.size(); ++i) {
-            line("{}: {}  {}", pad(str::format("part {}.{}", number, i + 1), 11), edit.parts[i].request.locator.text(),
-                 edit.parts[i].label());
+            // a string names its key in the label and has no place of its own
+            const bool text = edit.parts[i].request.kind == lab::EditRequest::Kind::Text;
+            line("{}: {}{}", pad(str::format("part {}.{}", number, i + 1), 11),
+                 text ? std::string() : edit.parts[i].request.locator.text() + "  ", edit.parts[i].label());
             if (!edit.parts[i].result.oldValue.empty() || !edit.parts[i].result.newValue.empty()) {
                 line("value      : {} -> {}", valueLine(edit.parts[i].result.oldValue),
                      valueLine(edit.parts[i].result.newValue));
@@ -5085,6 +5200,11 @@ void printSessionEdit(size_t number, const lab::SessionEdit& edit)
                 line("warning    : {}", warning);
             }
         }
+        return;
+    }
+    if (edit.request.kind == lab::EditRequest::Kind::Text) {
+        line("{}: {}", pad("edit " + std::to_string(number), 11), edit.label());
+        printTextEdit(edit);
         return;
     }
     line("{}: {}  {}", pad("edit " + std::to_string(number), 11), edit.request.locator.text(), edit.subject);

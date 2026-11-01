@@ -7,6 +7,7 @@
 #include <th/map/map_file.hpp>
 #include <th/map/references.hpp>
 #include <th/map/script_index.hpp>
+#include <th/text/localisation.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -23,6 +24,7 @@ constexpr std::string_view kRecordPrefix = "record=";
 constexpr std::string_view kEntityPrefix = "entity=";
 constexpr std::string_view kWalkPrefix = "walk=";
 constexpr std::string_view kGroupPrefix = "group=";
+constexpr std::string_view kTextPrefix = "text=";
 
 /// Bytes of the original the recipe keeps at each end as its check.
 constexpr size_t kCheckBytes = 16;
@@ -509,15 +511,140 @@ Result<SessionEdit> removeRequest(const EditableFile& file, const EditRequest& r
     return Error("a removal takes an entity of a map (entity=<id>) or a record of a pack (record=<chunk>)");
 }
 
+std::string_view asText(ByteSpan bytes)
+{
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+ByteSpan asBytes(std::string_view text)
+{
+    return {reinterpret_cast<const u8*>(text.data()), text.size()};
+}
+
+/// What a text request did to its cell, for the log: the table, the row and
+/// the column, the change.
+std::string cellLine(const text::StringChange& change, std::string_view where, text::Language language)
+{
+    return str::format("{}: row {} of the table as written, column {} ({}), {}", where, change.row + 1,
+                       change.column + 1, text::languageColumn(language), text::cellChangeName(change.change));
+}
+
+/// One string of a table set: in a pack the block of the first item of
+/// text::textItemsOf() whose table carries the key, rewritten and set as
+/// field 12 of the block (setField(), which recomputes field 11); in a .8ld
+/// file the one table, deciphered, rewritten and enciphered again with the
+/// seed of the file.
+Result<SessionEdit> textRequest(const EditableFile& file, const std::filesystem::path& relative,
+                                const EditRequest& request)
+{
+    const std::optional<text::Language> language = text::languageFromName(request.language);
+    if (!language) {
+        return Error(str::format("{} is no language of the tables: english, french, german, spanish or italian",
+                                 request.language));
+    }
+    Result<text::KeyParts> parts = text::splitKey(request.key);
+    if (!parts) {
+        return parts.error();
+    }
+    SessionEdit out;
+    out.request = request;
+    out.request.locator = EditLocator{};
+    out.request.field.clear();
+    out.request.language = str::toLower(text::languageName(*language));
+    out.fieldName = "text";
+    out.className = "stringTable";
+    const auto take = [&](text::StringChange& change) {
+        out.subject = change.key;
+        out.result.oldValue = std::move(change.oldText);
+        out.result.newValue = std::move(change.newText);
+    };
+
+    if (isEncryptedText(file)) {
+        Result<u8> seed = text::seedOf8ld(file.bytes());
+        Result<Bytes> plain = text::decrypt8ld(file.bytes());
+        if (!seed || !plain) {
+            return Error("the file does not decipher: " + (seed ? plain.error() : seed.error()).message);
+        }
+        const std::string_view xml = asText(*plain);
+        if (!str::isUtf8(xml)) {
+            return Error("the deciphered text is not UTF-8, so it cannot be written back as it was");
+        }
+        Result<text::StringChange> change = text::setString(xml, request.key, *language, request.value.text);
+        if (!change) {
+            return Error(str::format("{}: {}", fileNameOf(relative), change.error().message));
+        }
+        out.fields.push_back(cellLine(*change, str::format("{} ({})", parts->tag, fileNameOf(relative)), *language));
+        out.result.file = text::encrypt8ld(asBytes(change->xml), *seed);
+        out.result.oldSize = file.size();
+        out.result.newSize = out.result.file.size();
+        out.result.recomputed.push_back(
+            str::format("the text enciphered again from the seed {} of the file", static_cast<int>(*seed)));
+        take(*change);
+        return out;
+    }
+    if (file.kind != container::FileKind::ResourcePack || file.tops.empty()) {
+        return Error("a string is set in a pack or in a Language/*.8ld file");
+    }
+    std::string why;
+    for (const u32 item : text::textItemsOf(fileNameOf(relative))) {
+        const std::optional<text::StoredText> block = text::storedTextBlock(file.bytes(), file.tops.front(), item);
+        if (!block) {
+            continue;
+        }
+        // the pack stores the text with the NUL its size counts; the edit of
+        // the field puts the NUL back
+        std::string_view xml = asText(block->text);
+        if (!xml.empty() && xml.back() == '\0') {
+            xml.remove_suffix(1);
+        }
+        Result<text::StringTable> table = text::parseStringTable(xml);
+        if (!table) {
+            why += str::format("; item {} does not read as a table: {}", item, table.error().message);
+            continue;
+        }
+        if (text::normalisedKey(table->tag) != text::normalisedKey(parts->tag)) {
+            why += str::format("; item {} carries {}", item, table->tag);
+            continue;
+        }
+        if (table->find(parts->scene, parts->id) == nullptr) {
+            why +=
+                str::format("; item {} carries {} without the row {} / {}", item, table->tag, parts->scene, parts->id);
+            continue;
+        }
+        Result<text::StringChange> change = text::setString(xml, request.key, *language, request.value.text);
+        if (!change) {
+            return Error(str::format("item {} of {}: {}", item, fileNameOf(relative), change.error().message));
+        }
+        Result<FieldPlace> place = placeInFile(file, str::format("{}/12", item));
+        if (!place) {
+            return place.error();
+        }
+        Result<FieldEdit> edit = setField(file, *place, EditValue{change->xml, false});
+        if (!edit) {
+            return edit.error();
+        }
+        out.result = std::move(*edit);
+        out.fields.push_back(cellLine(*change, str::format("item {} ({})", item, table->tag), *language));
+        take(*change);
+        return out;
+    }
+    return Error(str::format("no table of {} carries the key {}{}", fileNameOf(relative), request.key,
+                             why.empty() ? std::string("; the pack holds no string table") : why));
+}
+
 /// The request applied to the bytes of `file`, whatever its kind.
 Result<SessionEdit> applyRequest(const EditableFile& file, const std::filesystem::path& relative,
                                  const EditRequest& request, const TemplateLookup& templates)
 {
+    if (isEncryptedText(file) && request.kind != EditRequest::Kind::Text) {
+        return Error("a .8ld file holds one string table behind a cipher and no list: it takes text requests only");
+    }
     switch (request.kind) {
     case EditRequest::Kind::Set: return setRequest(file, relative, request);
     case EditRequest::Kind::Copy: return copyRequest(file, request);
     case EditRequest::Kind::Remove: return removeRequest(file, request);
     case EditRequest::Kind::Add: return addRequest(file, request, templates);
+    case EditRequest::Kind::Text: return textRequest(file, relative, request);
     }
     return Error("the request is of no known kind");
 }
@@ -650,6 +777,14 @@ json::Value editJson(const SessionEdit& edit)
         out.set("edits", std::move(parts));
         return out;
     }
+    if (request.kind == EditRequest::Kind::Text) {
+        // the request as it was given: the key and the string, never the text
+        // of the whole table
+        out.set("text", request.key);
+        out.set("language", request.language);
+        out.set("value", request.value.text);
+        return out;
+    }
     if (request.kind == EditRequest::Kind::Add) {
         json::Value from = json::Value::object();
         from.set("template", static_cast<unsigned>(request.templateId));
@@ -745,6 +880,21 @@ Result<EditRequest> requestOf(const json::Value& object, const std::string& what
         return Error(what + " is not an object");
     }
     EditRequest request;
+    if (object.has("text")) {
+        if (object.has("add") || object.has("copy") || object.has("remove")) {
+            return Error(what + " is a string and another edit at once");
+        }
+        request.kind = EditRequest::Kind::Text;
+        for (const auto& [key, member] : {std::pair{"text", &request.key}, std::pair{"language", &request.language},
+                                          std::pair{"value", &request.value.text}}) {
+            Result<std::string> text = stringMember(object, key, what);
+            if (!text) {
+                return text.error();
+            }
+            *member = std::move(*text);
+        }
+        return request;
+    }
     if (object.has("add")) {
         if (object.has("copy") || object.has("remove")) {
             return Error(what + " is an add and a copy or a removal at once");
@@ -952,6 +1102,27 @@ Result<EditRequest> parseEditRequest(std::string_view text)
     };
     EditRequest request;
     const std::string_view first = token();
+    if (str::startsWith(first, kTextPrefix)) {
+        // "text=<key> <language> <text>": the key runs to the first word that
+        // names a language, since a tag may hold spaces
+        request.kind = EditRequest::Kind::Text;
+        request.key = std::string(first.substr(kTextPrefix.size()));
+        for (std::string_view word = token();; word = token()) {
+            if (word.empty()) {
+                return Error("text names no language: text=<key> <english|french|german|spanish|italian> <text>");
+            }
+            if (text::languageFromName(word)) {
+                request.language = str::toLower(word);
+                break;
+            }
+            request.key += " " + std::string(word);
+        }
+        if (request.key.empty()) {
+            return Error("text names no key: text=<TAG@SCENE ID@TEXT ID> <language> <text>");
+        }
+        request.value.text = std::string(text);
+        return request;
+    }
     if (first == "add") {
         // "add template=<global id> position=<x,y,z> [group=<name>] [id=<id>]
         // [rotation=<x,y,z,w>] [seed=<0..255>]": words without spaces
@@ -1087,6 +1258,9 @@ std::string SessionEdit::label() const
     if (request.kind == EditRequest::Kind::Add) {
         return str::format("{} added", subject);
     }
+    if (request.kind == EditRequest::Kind::Text) {
+        return str::format("text {} {}", subject.empty() ? request.key : subject, request.language);
+    }
     const std::string field = !fieldName.empty()                                ? fieldName
                               : request.locator.kind == EditLocator::Kind::Walk ? request.locator.path
                                                                                 : request.field;
@@ -1213,7 +1387,8 @@ Result<json::Value> recipeOf(const EditSession& session)
     const auto utf8 = [](const SessionEdit& edit) {
         const EditRequest& request = edit.request;
         return (request.value.fromFile || str::isUtf8(request.value.text)) && str::isUtf8(request.position) &&
-               str::isUtf8(request.newChunk) && str::isUtf8(request.locator.group) && str::isUtf8(request.rotation);
+               str::isUtf8(request.newChunk) && str::isUtf8(request.locator.group) && str::isUtf8(request.rotation) &&
+               str::isUtf8(request.key);
     };
     json::Value edits = json::Value::array();
     for (const SessionEdit& edit : session.edits()) {

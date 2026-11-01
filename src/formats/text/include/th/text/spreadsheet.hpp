@@ -35,4 +35,50 @@ struct Sheet
 /// XML parser.
 [[nodiscard]] Result<Sheet> parseSheet(std::string_view xml);
 
+/// The text of a cell as the sheets of the game write it: & < > and the
+/// double quote as entities, a line feed as &#10;, a no-break space as
+/// &#160;, a hyphen followed by another hyphen as &#45;, the apostrophe and
+/// every other character as it is. Every plain String cell of the
+/// installation (38 016) reads back to its own bytes through it.
+[[nodiscard]] std::string escapeCellText(std::string_view text);
+
+/// What rewriteCell() did to the cell.
+enum class CellChange : u8
+{
+    Unchanged, // the cell already read that way: an empty text for an empty cell
+    Replaced,  // the text of its String Data replaced
+    Written,   // a cell without a Data element given one
+    Inserted,  // a cell the row did not write put in at its column
+    Plain,     // a formatted cell (html40 markup), or a Number or Boolean one, made a plain String cell
+    Emptied,   // the Data element taken out, the cell kept
+    Removed    // the cell taken out: an empty cell the game does not write
+};
+
+/// "replaced", "inserted" ...: the word a log gives the change.
+[[nodiscard]] std::string_view cellChangeName(CellChange change);
+
+/// A workbook with one cell changed.
+struct CellRewrite
+{
+    std::string xml; // the whole text with the cell changed, every other byte as it was
+    CellChange change = CellChange::Unchanged;
+    std::string oldText; // what the cell read before, as parseSheet() reads it
+};
+
+/// The workbook with the cell at `row` (an index into Sheet::rows) and
+/// `column` (from 0, as ss:Index counts from 1) set to `text`, every other
+/// byte kept: the declaration, the line ends, the other rows and sheets, a
+/// NUL behind the text. A plain String cell takes the new text in place of
+/// its own; an absent cell is put in behind the cell before it, on a line of
+/// its own as the row writes its cells, with the ss:Index that keeps every
+/// cell where it was; a cell without a Data element is given one; a
+/// formatted cell, or a Number or Boolean one, becomes a plain String cell.
+/// An empty text takes the Data element out (the game writes no empty Data),
+/// and a cell left with nothing but an ss:Index goes when the cell behind it
+/// names its own column. So a change and the change back give the bytes back
+/// on every cell but a formatted or numeric one. Refused: a row past the
+/// table, a row written as <Row/>, a cell that holds a formula, a text that
+/// is not UTF-8 or holds a control character other than a line feed or a tab.
+[[nodiscard]] Result<CellRewrite> rewriteCell(std::string_view xml, size_t row, size_t column, std::string_view text);
+
 } // namespace th::text

@@ -3468,3 +3468,96 @@ TEST_CASE("three props of the tower moved as one batch, replayed from the recipe
     REQUIRE(session.undo());
     CHECK(bytesOf(session) == tower);
 }
+
+TEST_CASE("a string set in item 28 of a pack through the session: 28/11 follows, the change back gives the pack back",
+          "[lab][edit][session][text]")
+{
+    const Bytes original = editPack();
+    lab::EditSession session = sessionOf(original, "Resources/Edit Pack.prp");
+    Result<lab::EditRequest> line = lab::parseEditRequest("text=D1_MAIN@100@10 german Hallo Welt");
+    REQUIRE(line);
+    Result<lab::SessionEdit> edit = session.apply(*line);
+    REQUIRE(edit);
+    CHECK(edit->label() == "text D1_MAIN@100@10 german");
+    CHECK(edit->result.oldValue == "Ah!");
+    CHECK(edit->result.newValue == "Hallo Welt");
+    REQUIRE(edit->fields.size() == 1);
+    CHECK(edit->fields[0].starts_with("item 28 (D1_MAIN): row 3 of the table as written, column 7 (GERMAN)"));
+    REQUIRE(edit->result.recomputed.size() == 1);
+    CHECK(edit->result.recomputed[0] == str::format("28/11 {} -> {}", kSheetText.size() + 1, kSheetText.size() + 8));
+    CHECK(edit->result.newSize == original.size() + 7);
+    Result<std::vector<text::StringTable>> tables =
+        text::readStringTables(session.bytes(), "Resources/Edit Pack.prp", "Edit Pack.prp");
+    REQUIRE(tables);
+    REQUIRE(tables->size() == 1);
+    CHECK(tables->front().item == 28);
+    CHECK(tables->front().find("100", "10")->in(text::Language::German) == "Hallo Welt");
+    CHECK(tables->front().find("100", "10")->in(text::Language::English) == "Ah, you made it");
+
+    // the change back is the pack again, and so is an undo
+    Result<lab::EditRequest> back = lab::parseEditRequest("text=D1_MAIN@100@10 german Ah!");
+    REQUIRE(back);
+    REQUIRE(session.apply(*back));
+    CHECK(bytesOf(session) == original);
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == original);
+
+    // a key the pack carries no table for is refused with what it does carry
+    Result<lab::EditRequest> elsewhere = lab::parseEditRequest("text=SYSTEM_RPK@MAINMENU@NEW_GAME english x");
+    REQUIRE(elsewhere);
+    Result<lab::SessionEdit> refused = session.apply(*elsewhere);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message.find("item 28 carries D1_MAIN") != std::string::npos);
+    Result<lab::EditRequest> unknown = lab::parseEditRequest("text=D1_MAIN@999@10 english x");
+    REQUIRE(unknown);
+    CHECK_FALSE(session.apply(*unknown));
+    CHECK(session.edits().empty());
+}
+
+TEST_CASE("the --set text lines of thcli mod recipe are strings of the session, the recipe and its replay",
+          "[lab][edit][session][text][cli]")
+{
+    const Bytes original = editPack();
+    lab::EditSession session = sessionOf(original, "Resources/Edit Pack.prp");
+    // what modRecipe does with the lines; two strings as one batch as well
+    std::vector<lab::EditRequest> requests;
+    for (const char* text : {"text=D1_MAIN@100@10 french Salut", "text=D1_MAIN@200@20 italian Seconda riga"}) {
+        Result<lab::EditRequest> parsed = lab::parseEditRequest(text);
+        REQUIRE(parsed);
+        requests.push_back(std::move(*parsed));
+    }
+    REQUIRE(session.apply(requests[0]));
+    Result<lab::SessionEdit> batch = session.applyBatch("two strings", {requests[1]});
+    REQUIRE(batch);
+    CHECK(batch->parts.front().label() == "text D1_MAIN@200@20 italian");
+
+    const std::filesystem::path scratch = scratchFolder("th_edit_text_cli");
+    const std::filesystem::path game = gameWith(scratch / "game", "Resources/Edit Pack.prp", original);
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", game);
+    REQUIRE(saved);
+    Result<Bytes> text = file::readAll(saved->recipe);
+    REQUIRE(text);
+    Result<json::Value> recipe =
+        json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    REQUIRE(recipe);
+    const json::Value& edits = recipe->get("edits");
+    REQUIRE(edits.asArray().size() == 2);
+    CHECK(edits.asArray()[0].get("text").asString() == "D1_MAIN@100@10");
+    CHECK(edits.asArray()[0].get("language").asString() == "french");
+    CHECK(edits.asArray()[0].get("value").asString() == "Salut");
+    CHECK_FALSE(edits.asArray()[0].has("walk"));
+    CHECK(edits.asArray()[1].get("edits").asArray()[0].get("value").asString() == "Seconda riga");
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, game);
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == bytesOf(session));
+    REQUIRE(replayed->edits().size() == 2);
+    // the copy reads back the way `thcli text <file>` reads it
+    Result<std::vector<text::StringTable>> tables =
+        text::readStringTables(replayed->bytes(), "Edit Pack.prp", saved->file);
+    REQUIRE(tables);
+    const text::LocalizationIndex index =
+        text::LocalizationIndex::fromTables(std::move(*tables), text::Language::Italian);
+    CHECK(index.text("D1_MAIN@200@20") == "Seconda riga");
+    CHECK(index.find("d1_main@100@10")->in(text::Language::French) == "Salut");
+}

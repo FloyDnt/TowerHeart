@@ -243,6 +243,19 @@ TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --map-select 33554
 TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --rotate "33554756 y 90" --move-axis "33554756 x 2"
 ```
 
+The text of the game is edited in the *Localization* document (*View → Localization*, or `--document text`): every string
+table of the installation with the file it lives in on the left, its rows on the right with one column per
+language. A double click or F2 on a cell of a language column opens it (Esc leaves it, an empty text is a
+value), and Enter hands the string to the edit session of the file of the table, a pack or a
+`Language/*.8ld` file, as one step of *Edit > Undo* ("text SYSTEM_RPK@MAINMENU@NEW_GAME english"). The cell
+is rewritten in the XML of the table with every other byte kept, the size of the block follows, and a
+`.8ld` is enciphered again; *File > Save as mod folder* writes the edited files with their recipes. A line
+break of a cell shows as `\n`. `--edit "text=<key> <language> <text>"` needs no `--open`:
+
+```powershell
+TowerHeart.exe <project.thproj> --document text --edit "text=SYSTEM_RPK@MAINMENU@NEW_GAME english New Game (TowerHeart)" --save-mod "$env:TEMP\mod"
+```
+
 ## Command line
 
 `thcli <command> ...` reads files and prints what it finds; nothing it does writes to the game folder.
@@ -423,6 +436,8 @@ thcli lab copy $game Maps/Tower/Tower.omp --entity 33554756 --position "306.54,1
 thcli lab copy $game "Resources/Env Halfling.prp|[2196]0\0" --out copy.prp   # a copy of a record of a pack
 thcli lab remove $game Maps/Tower/Tower.omp --entity PILLAR_BASE --out copy.omp   # an entity taken out
 thcli lab add $game Maps/Tower/Tower.omp --template "Forge Torch" --position "310.5,168,262" --out copy.omp   # a new entity
+thcli lab set "$game\Language\D1_MAIN.8ld" --text D1_MAIN@100@10 --language english --value "Hello" --out D1_MAIN.8ld   # a string
+thcli text D1_MAIN.8ld --key D1_MAIN@100@10      # the tables of one file read back, a copy among them
 ```
 
 `lab set` finds the field by the path or the name the schema gives it and reads the value by the
@@ -456,7 +471,8 @@ edits of one file in one go (the locator `record=<chunk>`, `entity=<id>` or `wal
 `@<path>` read from a file; a line `copy entity=<id> [position=<x,y,z>] [id=<id>] [keep-name]`, `copy
 record=<chunk> [chunk=<chunk>] [id=<id>]`, `remove entity=<id>` or `remove record=<chunk>` copies or removes
 a record, `add template=<global id> position=<x,y,z> [group=<name>] [id=<id>] [rotation=<x,y,z,w>] [seed=<n>]`
-adds an entity) and writes the result into the mod folder in the layout of the game, beside it
+adds an entity, `text=<key> <language> <text>` sets a string of the table of a pack or a `Language/*.8ld`
+file, the rest of the line after the language being the text) and writes the result into the mod folder in the layout of the game, beside it
 `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order.
 With `--batch "<label>"` every `--set` line goes into one batch: one edit of the session, written to the
 recipe as `{"batch": "<label>", "edits": [ ... ]}` and replayed as one; a refused line refuses them all.
