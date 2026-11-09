@@ -704,42 +704,52 @@ void Inspector::showCutsceneEvent()
     }
 }
 
-void Inspector::showEntity()
+namespace {
+
+/// The entity the Entity section shows and what its rows read beside it: the
+/// pick of it on screen, the scene and the file of the map, its template
+/// (null without one) and where its fields are edited (none when the bytes
+/// of the map do not hold its record).
+struct EntityView
 {
-    m_entity->clear();
-    const map::Entity* entity = m_context.mapEntity();
-    const render::MapPick* pick = m_context.mapPick();
-    const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    const bool shown = entity != nullptr && pick != nullptr && built && file;
-    m_entityTitle->setVisible(shown);
-    m_entity->setVisible(shown);
-    showEmptyTitle();
-    if (!shown) {
-        showEntityScripts();
-        return;
-    }
+    QTreeWidget* tree;
+    const map::Entity& entity;
+    const render::MapPick& pick;
+    const render::MapScene& scene;
+    const map::Map& file;
+    const map::ObjectTemplate* tpl;
+    std::optional<FieldTarget> target;
+    const EditSessions& edits;
+};
 
-    const auto row = [this](const QString& key, const QString& value) {
-        auto* item = new QTreeWidgetItem(m_entity, {key, value});
-        item->setToolTip(1, value);
-        return item;
-    };
-    const QString name = QString::fromStdString(entity->displayName);
-    m_entityTitle->setText(name.isEmpty() ? QStringLiteral("Entity %1").arg(entity->id)
-                                          : QStringLiteral("Entity %1 - %2").arg(entity->id).arg(name));
+QTreeWidgetItem* entityRow(QTreeWidget* tree, const QString& key, const QString& value)
+{
+    auto* item = new QTreeWidgetItem(tree, {key, value});
+    item->setToolTip(1, value);
+    return item;
+}
 
+/// Who the entity is: the selection it heads, its id, template, model, family,
+/// group and position.
+void addIdentityRows(const EntityView& view, const AppContext& context)
+{
+    const map::Entity& entity = view.entity;
+    const render::MapPick& pick = view.pick;
+    const render::MapScene& scene = view.scene;
+    const map::Map& file = view.file;
+    const map::ObjectTemplate* tpl = view.tpl;
+    const auto row = [&view](const QString& key, const QString& value) { return entityRow(view.tree, key, value); };
     // the inspector shows the current entity of a selection of several
-    if (const size_t selected = m_context.mapSelection().size(); selected > 1) {
+    if (const size_t selected = context.mapSelection().size(); selected > 1) {
         QTreeWidgetItem* more = row(QStringLiteral("Selection"), QStringLiteral("and %1 more").arg(selected - 1));
         more->setToolTip(1, QStringLiteral("%1 entities are selected; a drag, a nudge, an arrow or a ring of the "
                                            "gizmo, Ctrl+D, Delete and Move to... take them all, the rows below are "
                                            "the current one's")
                                 .arg(selected));
     }
-    row(QStringLiteral("Id"), QString::number(entity->id));
-    const map::ObjectTemplate* tpl = m_context.mapTemplate();
-    if (pick->templateId == render::kNoTemplateId) {
+    row(QStringLiteral("Id"), QString::number(entity.id));
+
+    if (pick.templateId == render::kNoTemplateId) {
         row(QStringLiteral("Template"), QStringLiteral("none"));
     } else {
         QTreeWidgetItem* templateRow = row(
@@ -749,16 +759,16 @@ void Inspector::showEntity()
             // taken out of it; the row says so instead of pretending
             templateRow->setDisabled(true);
         }
-        row(QStringLiteral("Template id"), templateIdText(pick->templateId));
+        row(QStringLiteral("Template id"), templateIdText(pick.templateId));
     }
 
-    if (pick->model >= 0 && static_cast<size_t>(pick->model) < built->objects.models.size()) {
-        const render::MapModel& model = built->objects.models[static_cast<size_t>(pick->model)];
+    if (pick.model >= 0 && static_cast<size_t>(pick.model) < scene.objects.models.size()) {
+        const render::MapModel& model = scene.objects.models[static_cast<size_t>(pick.model)];
         QTreeWidgetItem* modelRow = row(QStringLiteral("Model"), QString::fromStdString(model.chunk));
         modelRow->setToolTip(1, QString::fromStdString(model.name.empty() ? model.chunk : model.name));
         // a click opens the record in the model viewer, the bridge from a map
         // to the model one of its entities draws
-        if (const AssetRef ref = m_context.mapModelRef(); !ref.file.empty()) {
+        if (const AssetRef ref = context.mapModelRef(); !ref.file.empty()) {
             modelRow->setData(0, Qt::UserRole, QString::fromStdString(ref.toString()));
             modelRow->setForeground(1, QBrush(QColor(120, 180, 250)));
         }
@@ -766,100 +776,114 @@ void Inspector::showEntity()
         row(QStringLiteral("Model"), QStringLiteral("marker"));
     }
 
-    row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity->family())));
-    row(QStringLiteral("Group"), pick->group < file->groups.size()
-                                     ? QString::fromStdString(file->groups[pick->group].name)
-                                     : QString::number(pick->group));
-    row(QStringLiteral("Position"), vectorText(entity->position));
+    row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity.family())));
+    row(QStringLiteral("Group"), pick.group < file.groups.size() ? QString::fromStdString(file.groups[pick.group].name)
+                                                                 : QString::number(pick.group));
+    row(QStringLiteral("Position"), vectorText(entity.position));
+}
+
+/// How far the position the entity turns about lies from the middle of what it
+/// draws.
+void addPivotRow(const EntityView& view)
+{
+    const map::Entity& entity = view.entity;
+    const render::MapPick& pick = view.pick;
+    const auto row = [&view](const QString& key, const QString& value) { return entityRow(view.tree, key, value); };
     // an entity turns about its position: how far that lies from the middle
     // of what it draws says how far a turn swings the model
-    {
-        const geometry::Obb box = render::mapPickBounds(*built, *pick);
-        const double dx = static_cast<double>(box.center.x) - entity->position.x;
-        const double dy = static_cast<double>(box.center.y) - entity->position.y;
-        const double dz = static_cast<double>(box.center.z) - entity->position.z;
-        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        QTreeWidgetItem* pivot =
-            row(QStringLiteral("Pivot"),
-                QStringLiteral("%1 units from the centre of %2")
-                    .arg(distance, 0, 'f', 2)
-                    .arg(pick->model >= 0 ? QStringLiteral("its model") : QStringLiteral("its marker")));
-        pivot->setToolTip(
-            1, QStringLiteral("The entity turns about its position, which lies %1 units from the centre of the box of "
-                              "its model (%2). A ring of the gizmo turns it about its position, as the game does; with "
-                              "Alt held it turns in place, about that centre, its position carried round it")
-                   .arg(distance, 0, 'f', 2)
-                   .arg(vectorText(Vec3{box.center.x, box.center.y, box.center.z})));
-    }
-    // the rotation and the seed are edited here as well, as one request on
-    // field 21 (typed as angles) and on field 41
-    const std::shared_ptr<const Bytes>& bytes = m_context.mapBytes();
-    const std::optional<AssetRef>& map = m_context.mapRef();
-    std::optional<FieldTarget> target;
-    if (bytes && map && entity->span.end <= bytes->size()) {
-        target = FieldTarget{map->file, m_context.editKey(map->file), lab::EditLocator::ofEntity(entity->id)};
-    }
+    const geometry::Obb box = render::mapPickBounds(view.scene, pick);
+    const double dx = static_cast<double>(box.center.x) - entity.position.x;
+    const double dy = static_cast<double>(box.center.y) - entity.position.y;
+    const double dz = static_cast<double>(box.center.z) - entity.position.z;
+    const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    QTreeWidgetItem* pivot = row(QStringLiteral("Pivot"), QStringLiteral("%1 units from the centre of %2")
+                                                              .arg(distance, 0, 'f', 2)
+                                                              .arg(pick.model >= 0 ? QStringLiteral("its model")
+                                                                                   : QStringLiteral("its marker")));
+    pivot->setToolTip(
+        1, QStringLiteral("The entity turns about its position, which lies %1 units from the centre of the box of "
+                          "its model (%2). A ring of the gizmo turns it about its position, as the game does; with "
+                          "Alt held it turns in place, about that centre, its position carried round it")
+               .arg(distance, 0, 'f', 2)
+               .arg(vectorText(Vec3{box.center.x, box.center.y, box.center.z})));
+}
+
+/// The rotation, its angles and the quarter turns of a structure piece, edited
+/// as field 21 (typed as angles) or field 61.
+void addRotationRows(const EntityView& view)
+{
+    const map::Entity& entity = view.entity;
+    const auto row = [&view](const QString& key, const QString& value) { return entityRow(view.tree, key, value); };
     const QString quaternion = QStringLiteral("%1, %2, %3, %4")
-                                   .arg(entity->rotation.x, 0, 'f', 4)
-                                   .arg(entity->rotation.y, 0, 'f', 4)
-                                   .arg(entity->rotation.z, 0, 'f', 4)
-                                   .arg(entity->rotation.w, 0, 'f', 4);
+                                   .arg(entity.rotation.x, 0, 'f', 4)
+                                   .arg(entity.rotation.y, 0, 'f', 4)
+                                   .arg(entity.rotation.z, 0, 'f', 4)
+                                   .arg(entity.rotation.w, 0, 'f', 4);
     // a structure piece turns in the game by its quarter turns about y, field
     // 61; one without field 21 is shown turned as 61 says
-    const bool piece = entity->family() == map::EntityFamily::Structure && entity->quarterTurns >= 0;
+    const bool piece = entity.family() == map::EntityFamily::Structure && entity.quarterTurns >= 0;
     QTreeWidgetItem* rotation = row(QStringLiteral("Rotation"),
-                                    entity->rotationPresent     ? quaternion
-                                    : entity->rotationFromTurns ? QStringLiteral("%1 (from field 61)").arg(quaternion)
-                                                                : QStringLiteral("none"));
-    QTreeWidgetItem* angles = row(QStringLiteral("Angles"), eulerText(entity->rotation));
+                                    entity.rotationPresent     ? quaternion
+                                    : entity.rotationFromTurns ? QStringLiteral("%1 (from field 61)").arg(quaternion)
+                                                               : QStringLiteral("none"));
+    QTreeWidgetItem* angles = row(QStringLiteral("Angles"), eulerText(entity.rotation));
     const QString anglesMeaning =
         QStringLiteral("Yaw about y, pitch about x, roll about z, in degrees: the stored quaternion turns the model by "
                        "the roll first, then the pitch, then the yaw, each about the world axes");
     angles->setToolTip(0, anglesMeaning);
     QTreeWidgetItem* turns = nullptr;
     if (piece) {
-        turns = row(QStringLiteral("Quarter turns"), QStringLiteral("%1 (field 61, %2 degrees about y)")
-                                                         .arg(entity->quarterTurns)
-                                                         .arg(entity->quarterTurns * 90));
+        turns = row(
+            QStringLiteral("Quarter turns"),
+            QStringLiteral("%1 (field 61, %2 degrees about y)").arg(entity.quarterTurns).arg(entity.quarterTurns * 90));
         turns->setToolTip(0, QStringLiteral("The quarter turns about y the game turns a structure piece by, about its "
                                             "position, the corner of its block"));
     }
-    if (target) {
+    if (view.target) {
         // a record without field 21 gets one from the edit, put in where the
         // records of its family store it; a structure piece gets its quarter
         // turns instead
         const QString how =
             piece ? QStringLiteral("\nA structure piece turns by whole quarter turns about y alone. Double click or "
                                    "F2: type the yaw in degrees, a multiple of 90; Enter writes it as field 61%1")
-                        .arg(entity->rotationPresent ? QStringLiteral(" and field 21") : QString())
-            : entity->rotationPresent
+                        .arg(entity.rotationPresent ? QStringLiteral(" and field 21") : QString())
+            : entity.rotationPresent
                 ? QStringLiteral("\nDouble click or F2: type yaw, pitch and roll in degrees; Enter applies them as "
                                  "one edit of field 21")
                 : QStringLiteral("\nThe record carries no field 21 and stands unturned. Double click or F2: type "
                                  "yaw, pitch and roll in degrees; Enter puts field 21 into the record as one edit");
-        makeEntityRowEditable(rotation, eulerEditText(entity->rotation), "21", true, *target, m_context.edits(),
+        makeEntityRowEditable(rotation, eulerEditText(entity.rotation), "21", true, *view.target, view.edits,
                               QStringLiteral("x, y, z, w as field 21 stores them") + how);
-        makeEntityRowEditable(angles, eulerEditText(entity->rotation), "21", true, *target, m_context.edits(),
+        makeEntityRowEditable(angles, eulerEditText(entity.rotation), "21", true, *view.target, view.edits,
                               anglesMeaning + how);
         if (turns != nullptr) {
-            makeEntityRowEditable(turns, QString::number(entity->quarterTurns), "61", false, *target, m_context.edits(),
+            makeEntityRowEditable(turns, QString::number(entity.quarterTurns), "61", false, *view.target, view.edits,
                                   QStringLiteral("Field 61, 0 to 3\nDouble click or F2 to type another; field 21 "
                                                  "follows where the piece carries it"));
         }
-    } else if (!entity->rotationPresent) {
-        rotation->setToolTip(1, entity->rotationFromTurns
+    } else if (!entity.rotationPresent) {
+        rotation->setToolTip(1, entity.rotationFromTurns
                                     ? QStringLiteral("The record carries no field 21: the piece stands turned by the "
                                                      "quarter turns of field 61")
                                     : QStringLiteral("The record carries no field 21: the entity stands unturned"));
     }
+}
+
+/// The seed of field 41, edited here, and the scale the hypothesis reads off
+/// the template and the seed.
+void addScaleRows(const EntityView& view)
+{
+    const map::Entity& entity = view.entity;
+    const map::ObjectTemplate* tpl = view.tpl;
+    const auto row = [&view](const QString& key, const QString& value) { return entityRow(view.tree, key, value); };
     QTreeWidgetItem* seed =
-        row(QStringLiteral("Seed"), entity->seedPresent ? QString::number(entity->seed) : QStringLiteral("none"));
-    if (target && entity->seedPresent) {
-        makeEntityRowEditable(seed, QString::number(entity->seed), "41", false, *target, m_context.edits(),
+        row(QStringLiteral("Seed"), entity.seedPresent ? QString::number(entity.seed) : QStringLiteral("none"));
+    if (view.target && entity.seedPresent) {
+        makeEntityRowEditable(seed, QString::number(entity.seed), "41", false, *view.target, view.edits,
                               QStringLiteral("The seed byte of field 41, 0 to 255, which the scale below is read from "
                                              "(hypothesis)\nDouble click or F2 to type another; the map is read again "
                                              "with the new scale"));
-    } else if (!entity->seedPresent) {
+    } else if (!entity.seedPresent) {
         seed->setToolTip(1, QStringLiteral("The record carries no field 41: there is no seed to edit, and the model "
                                            "stands at its plain size"));
     }
@@ -869,13 +893,13 @@ void Inspector::showEntity()
     QString scale = QStringLiteral("1.000");
     QString scaleTip = QStringLiteral("No template: the model, or the marker, stands at its plain size");
     if (tpl != nullptr && tpl->scaleMax > tpl->scaleMin) {
-        const float value = render::instanceScale(*tpl, *entity);
-        if (entity->seedPresent) {
+        const float value = render::instanceScale(*tpl, entity);
+        if (entity.seedPresent) {
             scale = QStringLiteral("%1 = %2 + (%3 - %2) * %4 / 255, hypothesis")
                         .arg(value, 0, 'f', 3)
                         .arg(tpl->scaleMin, 0, 'g', 4)
                         .arg(tpl->scaleMax, 0, 'g', 4)
-                        .arg(entity->seed);
+                        .arg(entity.seed);
         } else {
             scale = QStringLiteral("%1, no seed: the plain size within %2 .. %3, hypothesis")
                         .arg(value, 0, 'f', 3)
@@ -893,11 +917,20 @@ void Inspector::showEntity()
     QTreeWidgetItem* scaleRow = row(QStringLiteral("Scale"), scale);
     scaleRow->setToolTip(0, scaleTip);
     scaleRow->setToolTip(1, scale + QLatin1Char('\n') + scaleTip);
+}
+
+/// The entities of the map field 42 and the link of the entity name: the
+/// target of a spawner, the spawn group or the next point of a path.
+void addLinkRows(const EntityView& view)
+{
+    const map::Entity& entity = view.entity;
+    const map::Map& file = view.file;
+    const auto row = [&view](const QString& key, const QString& value) { return entityRow(view.tree, key, value); };
     // the entity an id of this map names, written the way the map knows it:
     // a logic entity by its display name, a placed one by its script name,
     // and the bare id when it carries neither
     const auto namedEntity = [&file](u32 id) {
-        for (const map::EntityGroup& group : file->groups) {
+        for (const map::EntityGroup& group : file.groups) {
             for (const map::Entity& other : group.entities) {
                 if (other.id != id) {
                     continue;
@@ -911,17 +944,17 @@ void Inspector::showEntity()
         }
         return QStringLiteral("%1 (not in the map)").arg(id);
     };
-    if (entity->targetId != 0) {
+    if (entity.targetId != 0) {
         // spawners alone carry field 42 as an id, and it always names another
         // entity of the same map: the side, squad or script agent the spawner
         // belongs to, which stands nowhere, so the line of the links layer
         // cannot reach it and the name stands here instead
-        row(QStringLiteral("Target"), namedEntity(entity->targetId));
+        row(QStringLiteral("Target"), namedEntity(entity.targetId));
     }
-    if (entity->linkId != 0) {
+    if (entity.linkId != 0) {
         const map::SpawnGroup* spawn = nullptr;
-        for (const map::SpawnGroup& group : file->spawnGroups) {
-            if (group.id == entity->linkId) {
+        for (const map::SpawnGroup& group : file.spawnGroups) {
+            if (group.id == entity.linkId) {
                 spawn = &group;
                 break;
             }
@@ -931,13 +964,21 @@ void Inspector::showEntity()
                 QStringLiteral("%1, %2 points").arg(QString::fromStdString(spawn->name)).arg(spawn->points.size()));
         } else {
             // a waypoint marker names the next point of its path this way
-            row(QStringLiteral("Next"), namedEntity(entity->linkId));
+            row(QStringLiteral("Next"), namedEntity(entity.linkId));
         }
     }
-    if (entity->hasLight) {
+}
+
+/// The light block, the environment zone and the script name of the entity.
+void addLightAndZoneRows(const EntityView& view)
+{
+    const map::Entity& entity = view.entity;
+    const render::MapScene& scene = view.scene;
+    const auto row = [&view](const QString& key, const QString& value) { return entityRow(view.tree, key, value); };
+    if (entity.hasLight) {
         // the light block of field 3080: colour bytes as stored, the radius,
         // the falloff the flag picks and the effect the type number names
-        const map::PointLight& light = entity->light;
+        const map::PointLight& light = entity.light;
         const char* effect = light.effect == map::LightEffect::Flicker ? "flicker"
                              : light.effect == map::LightEffect::Fade  ? "fade"
                                                                        : "none";
@@ -953,7 +994,7 @@ void Inspector::showEntity()
                                                 .arg(QString::number(light.effectSpeed, 'g', 4))
                                                 .arg(QString::number(light.effectValue, 'g', 4)));
     }
-    if (const render::MapZone* zone = built ? render::findZone(built->zones, entity->id) : nullptr) {
+    if (const render::MapZone* zone = render::findZone(scene.zones, entity.id)) {
         // an environment zone: the preset its template switches the map to
         // and the two radii, the entity's own or the ones of the preset
         row(QStringLiteral("Environment zone"),
@@ -967,7 +1008,45 @@ void Inspector::showEntity()
                                          : QStringLiteral("Range Start/End of the preset")));
     }
     row(QStringLiteral("Script"),
-        entity->scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity->scriptName));
+        entity.scriptName.empty() ? QStringLiteral("none") : QString::fromStdString(entity.scriptName));
+}
+
+} // namespace
+
+void Inspector::showEntity()
+{
+    m_entity->clear();
+    const map::Entity* entity = m_context.mapEntity();
+    const render::MapPick* pick = m_context.mapPick();
+    const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const bool shown = entity != nullptr && pick != nullptr && built && file;
+    m_entityTitle->setVisible(shown);
+    m_entity->setVisible(shown);
+    showEmptyTitle();
+    if (!shown) {
+        showEntityScripts();
+        return;
+    }
+
+    const QString name = QString::fromStdString(entity->displayName);
+    m_entityTitle->setText(name.isEmpty() ? QStringLiteral("Entity %1").arg(entity->id)
+                                          : QStringLiteral("Entity %1 - %2").arg(entity->id).arg(name));
+    const std::shared_ptr<const Bytes>& bytes = m_context.mapBytes();
+    const std::optional<AssetRef>& map = m_context.mapRef();
+    std::optional<FieldTarget> target;
+    if (bytes && map && entity->span.end <= bytes->size()) {
+        target = FieldTarget{map->file, m_context.editKey(map->file), lab::EditLocator::ofEntity(entity->id)};
+    }
+    const EntityView view{m_entity, *entity, *pick, *built, *file, m_context.mapTemplate(), target, m_context.edits()};
+    addIdentityRows(view, m_context);
+    addPivotRow(view);
+    // the rotation and the seed are edited here as well, as one request on
+    // field 21 (typed as angles) and on field 41
+    addRotationRows(view);
+    addScaleRows(view);
+    addLinkRows(view);
+    addLightAndZoneRows(view);
 
     // the record itself, field by field: what the rows above are read from,
     // and where a value is edited
