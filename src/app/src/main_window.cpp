@@ -27,6 +27,7 @@
 #include "tables_document.hpp"
 #include "template_drag.hpp"
 #include "texture_document.hpp"
+#include "toast_queue.hpp"
 #include "toast_stack.hpp"
 #include "video_document.hpp"
 #include "viewport_widget.hpp"
@@ -38,6 +39,7 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/export/cutscene_view.hpp>
+#include <th/export/export_preset.hpp>
 #include <th/lab/edit_session.hpp>
 #include <th/lab/request.hpp>
 #include <th/map/map.hpp>
@@ -2095,6 +2097,171 @@ void MainWindow::syncTitle()
                        ? QString::fromLatin1(kProductName)
                        : QStringLiteral("%1[*] - %2").arg(m_projectName, QString::fromLatin1(kProductName)));
     setWindowModified(m_context.edits().dirty());
+}
+
+namespace {
+
+QString textOf(const std::string& text)
+{
+    return QString::fromStdString(text);
+}
+
+QStringList textsOf(const std::vector<std::string>& texts)
+{
+    QStringList out;
+    for (const std::string& text : texts) {
+        out << textOf(text);
+    }
+    return out;
+}
+
+QList<EntitySwitch> entitySwitchesOf(const std::vector<std::pair<std::string, std::string>>& moves)
+{
+    QList<EntitySwitch> out;
+    for (const auto& [name, value] : moves) {
+        out.append(EntitySwitch{textOf(name), textOf(value)});
+    }
+    return out;
+}
+
+} // namespace
+
+void MainWindow::applySwitches(Switches switches, std::optional<LayoutPreset> preset)
+{
+    // the switches about the window before the ones about the documents in
+    // it, and those before the asset of --open and its edits
+    applyWindowSwitches(switches, preset);
+    applyDocumentSwitches(switches);
+    applyOpenSwitches(switches);
+    applyStringSwitches(switches);
+}
+
+void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<LayoutPreset> preset)
+{
+    if (!switches.settings.empty()) {
+        applySettingsSwitch(textOf(switches.settings));
+    }
+    if (preset) {
+        applyLayoutPreset(*preset);
+    }
+    if (!switches.console.empty()) {
+        applyConsole(textOf(switches.console));
+    }
+    if (!switches.overlays.empty()) {
+        applyOverlays(textOf(switches.overlays));
+    }
+    if (!switches.texture.empty()) {
+        applyTextureView(textOf(switches.texture));
+    }
+    if (!switches.view.empty()) {
+        applyCameraView(textOf(switches.view));
+    }
+    if (!switches.mapShow.empty()) {
+        applyMapShow(textOf(switches.mapShow));
+    }
+    if (!switches.mapEnvironment.empty()) {
+        applyMapEnvironment(textOf(switches.mapEnvironment));
+    }
+    if (!switches.mapSelect.empty()) {
+        applyMapSelect(textOf(switches.mapSelect));
+    }
+    if (!switches.outliner.empty()) {
+        applyOutliner(textOf(switches.outliner));
+    }
+    if (!switches.script.empty()) {
+        applyScript(textOf(switches.script));
+    }
+    if (!switches.xml.empty()) {
+        applyXml(textOf(switches.xml));
+    }
+}
+
+void MainWindow::applyDocumentSwitches(Switches& switches)
+{
+    if (!switches.document.empty()) {
+        const QString document = textOf(std::exchange(switches.document, {}));
+        // a cutscene takes --play as the seconds to set its clock to, so
+        // the switch is not left for an animation of --open
+        if (!switches.play.empty() && document.trimmed().startsWith(QStringLiteral("cutscene"), Qt::CaseInsensitive)) {
+            applyCutscenePlay(textOf(std::exchange(switches.play, {})));
+        }
+        showDocument(document);
+    }
+    if (!switches.sound.empty()) {
+        applySound(textOf(switches.sound));
+    }
+    if (!switches.video.empty()) {
+        applyVideo(textOf(switches.video));
+    }
+    if (!switches.lab.empty()) {
+        applyLab(textOf(switches.lab));
+    }
+}
+
+void MainWindow::applyOpenSwitches(Switches& switches)
+{
+    if (switches.open.empty()) {
+        if (!switches.exportTo.empty()) {
+            log::error("app", "--export needs --open to name what it exports");
+        }
+        return;
+    }
+    if (!switches.play.empty()) {
+        m_context.playAnimationWhenOpened(textOf(std::exchange(switches.play, {})));
+    }
+    if (const int part = switches.part ? textOf(*switches.part).toInt() : -1; part >= 0) {
+        m_context.selectPartWhenOpened(part);
+    }
+    const AssetRef ref = AssetRef::fromString(std::exchange(switches.open, {}));
+    // before the asset opens, so the switches see it arrive
+    applyEditSwitches(ref, textsOf(std::exchange(switches.edits, {})), std::exchange(switches.undo, 0),
+                      textOf(std::exchange(switches.saveMod, {})), entitySwitchesOf(std::exchange(switches.moves, {})),
+                      textOf(std::exchange(switches.hover, {})));
+    if (!switches.exportTo.empty()) {
+        applyExportSwitch(ref, std::exchange(switches.exportTo, {}));
+    }
+    m_context.openAssetWhenReady(ref);
+}
+
+void MainWindow::applyExportSwitch(const AssetRef& ref, const std::string& value)
+{
+    const Result<ExportSwitch> parsed = parseExportSwitch(value);
+    if (!parsed) {
+        log::error("app", "{}", parsed.error().message);
+        return;
+    }
+    // the same overlay order the export dialog follows: the settings' own
+    // preset/layout/overwrite, then the fields the switch actually named on
+    // top of them
+    const AppSettings& settings = m_context.settings();
+    exporter::ExportOptions options;
+    options.outputDir = file::fromUtf8(parsed->folder);
+    options.overwrite = settings.exportOverwrite;
+    const std::string presetName = parsed->preset.value_or(settings.exportPreset);
+    const exporter::ExportLayout layout = parsed->layout.value_or(settings.exportLayout);
+    if (presetName != "Custom") {
+        if (const Result<exporter::ExportOptions> withPreset = exporter::applyPreset(presetName, options)) {
+            options = *withPreset;
+        }
+    }
+    m_context.exportAssetWhenReady(ref, std::move(options), layout);
+}
+
+void MainWindow::applyStringSwitches(Switches& switches)
+{
+    // strings name their table by the key, so they need no --open
+    const bool strings = std::all_of(switches.edits.begin(), switches.edits.end(), [](const std::string& edit) {
+        return textOf(edit).trimmed().startsWith(QStringLiteral("text="));
+    });
+    if (!switches.edits.empty() && switches.moves.empty() && switches.hover.empty() && strings) {
+        applyTextEditSwitches(textsOf(std::exchange(switches.edits, {})), std::exchange(switches.undo, 0),
+                              textOf(std::exchange(switches.saveMod, {})));
+    }
+    if (!switches.edits.empty() || switches.undo > 0 || !switches.saveMod.empty() || !switches.moves.empty() ||
+        !switches.hover.empty()) {
+        log::error("app", "--edit, --add, --select, --box, --drag, --nudge, --rotate, --move-axis, --undo, "
+                          "--hover and --save-mod need --open to name the file they edit");
+    }
 }
 
 void MainWindow::applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo,

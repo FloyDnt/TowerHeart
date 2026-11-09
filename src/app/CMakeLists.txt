@@ -20,6 +20,8 @@ th_add_executable(th_app
     WIN32_GUI
     SOURCES
         src/main.cpp
+        src/switches.hpp
+        src/switches.cpp
         src/app_context.hpp
         src/app_context.cpp
         src/jobs_part.hpp

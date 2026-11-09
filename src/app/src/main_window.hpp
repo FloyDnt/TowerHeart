@@ -1,6 +1,7 @@
 #pragma once
 
 #include "layout_state.hpp"
+#include "switches.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/project/project.hpp>
@@ -227,6 +228,13 @@ public:
     /// `saveFolder`, as above.
     void applyTextEditSwitches(const QStringList& edits, int undo, const QString& saveFolder);
 
+    /// The switches of the run (see Switches), applied in their order once the
+    /// window is shown and its project opened: the settings, `preset` (the
+    /// layout preset the window was built with) and the rest of what is about
+    /// the window, then the documents, then the asset of --open with its play,
+    /// part, edits and export, then the strings an --edit sets without --open.
+    void applySwitches(Switches switches, std::optional<LayoutPreset> preset);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -234,6 +242,17 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    /// The groups of applySwitches(), in its order; each takes the switches it
+    /// spends out of `switches`.
+    void applyWindowSwitches(const Switches& switches, std::optional<LayoutPreset> preset);
+    void applyDocumentSwitches(Switches& switches);
+    void applyOpenSwitches(Switches& switches);
+    /// --export of the asset `ref` names.
+    void applyExportSwitch(const AssetRef& ref, const std::string& value);
+    /// The --edit lines that set strings, and the report of the edit switches
+    /// left without --open.
+    void applyStringSwitches(Switches& switches);
+
     void buildDocuments();
     void buildMenus();
     /// The text documents of the View menu: Localization, Quests, System Tables.
