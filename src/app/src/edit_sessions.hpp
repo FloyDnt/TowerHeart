@@ -44,15 +44,29 @@ public:
         lab::SessionEdit edit;
     };
 
-    /// The work of one step: `base` is the session of the file, or null while
-    /// the file is as installed, and the original is then read from `path`.
-    /// An apply with `batch` requests applies them as one batch named `label`
-    /// (lab::EditSession::applyBatch()) and leaves `request` aside. Touches
-    /// nothing but its arguments, so it runs on a worker.
-    [[nodiscard]] static Result<StepResult>
-    step(const Session& base, const std::filesystem::path& path, const std::filesystem::path& relative, StepKind kind,
-         const lab::EditRequest& request, const lab::TemplateLookup& templates = {}, const std::string& label = {},
-         const std::vector<lab::EditRequest>& batch = {});
+    /// One step of the edits of a file: what it is, and what it works on.
+    struct StepRequest
+    {
+        /// The session of the file, or null while the file is as installed,
+        /// and the original is then read from `path`.
+        Session base;
+        std::filesystem::path path;
+        /// The path of the file below the game root, the session's own.
+        std::filesystem::path relative;
+        StepKind kind = StepKind::Apply;
+        /// The request an apply applies, unless `batch` holds requests: those
+        /// are applied as one batch named `label`
+        /// (lab::EditSession::applyBatch()) and `request` is left aside.
+        lab::EditRequest request;
+        /// How the session finds a template by its global id (an add request).
+        lab::TemplateLookup templates;
+        std::string label;
+        std::vector<lab::EditRequest> batch;
+    };
+
+    /// The work of one step. Touches nothing but its request, so it runs on a
+    /// worker.
+    [[nodiscard]] static Result<StepResult> step(const StepRequest& request);
 
     /// How the scene of an open map follows one step of the session of that
     /// map without reading the map from scratch: an entity moved or turned

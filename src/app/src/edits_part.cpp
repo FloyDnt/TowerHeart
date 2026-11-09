@@ -137,30 +137,34 @@ void EditsPart::startNextEdit(const std::string& file)
     // it in place: the parse is a few milliseconds, the build of a scene reads
     // every model of the map again
     const bool openMap = !m_openMap.empty() && m_openMap == file;
-    const EditSessions::Session base = m_edits.find(file);
-    const std::filesystem::path relative = file::fromUtf8(file);
-    const std::filesystem::path path = m_project.file()->gameRoot / relative;
-    const lab::TemplateLookup lookup = templateLookup();
+    EditSessions::StepRequest step;
+    step.base = m_edits.find(file);
+    step.relative = file::fromUtf8(file);
+    step.path = m_project.file()->gameRoot / step.relative;
+    step.kind = op.kind;
+    step.request = op.request;
+    step.templates = templateLookup();
+    step.label = op.label;
+    step.batch = op.batch;
     const QString verb = op.kind == EditSessions::StepKind::Apply  ? QStringLiteral("Editing")
                          : op.kind == EditSessions::StepKind::Undo ? QStringLiteral("Undoing an edit of")
                                                                    : QStringLiteral("Redoing an edit of");
     // the bytes of a 50 MB pack are copied by every edit, which is why the
     // step runs here and not on the interface thread
     queue.job = m_jobs.runTracked(
-        QStringLiteral("%1 %2").arg(verb, QString::fromStdString(file::toUtf8(relative.filename()))),
-        [base, path, relative, op, slot, openMap, lookup](const JobsPart::JobProgress& progress, const CancelToken&) {
+        QStringLiteral("%1 %2").arg(verb, QString::fromStdString(file::toUtf8(step.relative.filename()))),
+        [step, slot, openMap](const JobsPart::JobProgress& progress, const CancelToken&) {
             progress(0.1f, "setting the field");
-            Result<EditSessions::StepResult> result =
-                EditSessions::step(base, path, relative, op.kind, op.request, lookup, op.label, op.batch);
+            Result<EditSessions::StepResult> result = EditSessions::step(step);
             if (!result) {
                 return Status(result.error());
             }
             // a new entity is parsed as well: the scene follows it in place
             // when it holds the model already
             const bool added = !result->edit.isBatch() && result->edit.request.kind == lab::EditRequest::Kind::Add;
-            if (openMap && (EditSessions::mapStepsOf(result->edit, op.kind) || added)) {
+            if (openMap && (EditSessions::mapStepsOf(result->edit, step.kind) || added)) {
                 progress(0.6f, "reading the map");
-                parseStepMap(result->session.sharedBytes(), path, *slot->map);
+                parseStepMap(result->session.sharedBytes(), step.path, *slot->map);
             }
             slot->result = std::move(*result);
             progress(1.0f, "done");

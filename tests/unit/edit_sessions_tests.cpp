@@ -94,7 +94,7 @@ private:
     EditSessions::StepResult step(const std::string& file, EditSessions::StepKind kind, const lab::EditRequest& request)
     {
         Result<EditSessions::StepResult> result = EditSessions::step(
-            m_sessions.find(file), m_root / file::fromUtf8(file), file::fromUtf8(file), kind, request);
+            {m_sessions.find(file), m_root / file::fromUtf8(file), file::fromUtf8(file), kind, request});
         INFO((result ? std::string() : result.error().message));
         REQUIRE(result);
         m_sessions.adopt(file, std::make_shared<const lab::EditSession>(result->session), kind);
@@ -192,14 +192,14 @@ TEST_CASE("a step that fails leaves the sessions as they were", "[app][edit][ses
     const std::filesystem::path root = testGame();
     const auto stepOf = [&](const EditSessions::Session& base, EditSessions::StepKind kind,
                             const lab::EditRequest& request) {
-        return EditSessions::step(base, root / kMap, kMap, kind, request);
+        return EditSessions::step({base, root / kMap, kMap, kind, request});
     };
     // a file as installed has nothing to take back
     CHECK_FALSE(stepOf(nullptr, EditSessions::StepKind::Undo, {}));
     CHECK_FALSE(stepOf(nullptr, EditSessions::StepKind::Redo, {}));
-    CHECK_FALSE(EditSessions::step(nullptr, root / "Maps/Missing.omp", "Maps/Missing.omp",
-                                   EditSessions::StepKind::Apply,
-                                   request(lab::EditLocator::ofEntity(12), "20", "1,2,3")));
+    CHECK_FALSE(
+        EditSessions::step({nullptr, root / "Maps/Missing.omp", "Maps/Missing.omp", EditSessions::StepKind::Apply,
+                            request(lab::EditLocator::ofEntity(12), "20", "1,2,3")}));
 
     Result<EditSessions::StepResult> first =
         stepOf(nullptr, EditSessions::StepKind::Apply, request(lab::EditLocator::ofEntity(12), "20", "1,2,3"));
@@ -228,7 +228,7 @@ TEST_CASE("a move, a copy and a removal are steps the map scene follows in place
             asked = std::move(*parsed);
         }
         Result<EditSessions::StepResult> result =
-            EditSessions::step(sessions.find(kMap), root / kMap, kMap, kind, asked);
+            EditSessions::step({sessions.find(kMap), root / kMap, kMap, kind, asked});
         REQUIRE(result);
         sessions.adopt(kMap, std::make_shared<const lab::EditSession>(result->session), kind);
         return EditSessions::mapStepOf(result->edit, kind);
@@ -280,6 +280,33 @@ TEST_CASE("a move, a copy and a removal are steps the map scene follows in place
     CHECK_FALSE(EditSessions::mapStepOf(record, Step::Apply));
 }
 
+TEST_CASE("a step request applies its request, or its batch in place of it", "[app][edit][session]")
+{
+    const std::filesystem::path root = testGame();
+    // an apply unless the request says otherwise
+    CHECK(EditSessions::StepRequest{}.kind == EditSessions::StepKind::Apply);
+    Result<lab::EditRequest> removal = lab::parseEditRequest("remove entity=13");
+    Result<lab::EditRequest> move = lab::parseEditRequest("entity=11 20 4,5,6");
+    REQUIRE(removal);
+    REQUIRE(move);
+
+    Result<EditSessions::StepResult> single =
+        EditSessions::step({.path = root / kMap, .relative = kMap, .request = *removal});
+    REQUIRE(single);
+    CHECK_FALSE(single->edit.isBatch());
+    CHECK(single->edit.request.kind == lab::EditRequest::Kind::Remove);
+
+    // a batch takes the place of the request, which is left aside
+    Result<EditSessions::StepResult> batch = EditSessions::step(
+        {.path = root / kMap, .relative = kMap, .request = *removal, .label = "move of 1 entity", .batch = {*move}});
+    REQUIRE(batch);
+    CHECK(batch->edit.isBatch());
+    CHECK(batch->edit.label() == "move of 1 entity");
+    REQUIRE(batch->edit.parts.size() == 1);
+    CHECK(batch->edit.parts[0].request.locator.entity == 11);
+    CHECK(batch->edit.parts[0].request.kind != lab::EditRequest::Kind::Remove);
+}
+
 TEST_CASE("a batch is one step of the sessions, and the scene and the selection follow its parts",
           "[app][edit][session][batch]")
 {
@@ -293,7 +320,7 @@ TEST_CASE("a batch is one step of the sessions, and the scene and the selection 
             requests.push_back(std::move(*parsed));
         }
         Result<EditSessions::StepResult> result =
-            EditSessions::step(sessions.find(kMap), root / kMap, kMap, kind, {}, {}, "move of 2 entities", requests);
+            EditSessions::step({sessions.find(kMap), root / kMap, kMap, kind, {}, {}, "move of 2 entities", requests});
         INFO((result ? std::string() : result.error().message));
         REQUIRE(result);
         sessions.adopt(kMap, std::make_shared<const lab::EditSession>(result->session), kind);
@@ -318,7 +345,7 @@ TEST_CASE("a batch is one step of the sessions, and the scene and the selection 
 
     // taken back as one: the parts the other way round
     Result<EditSessions::StepResult> undone =
-        EditSessions::step(sessions.find(kMap), root / kMap, kMap, Step::Undo, {});
+        EditSessions::step({sessions.find(kMap), root / kMap, kMap, Step::Undo, {}});
     REQUIRE(undone);
     CHECK(undone->edit.isBatch());
     CHECK(Bytes(undone->session.bytes().begin(), undone->session.bytes().end()) == testMap());
@@ -399,7 +426,7 @@ TEST_CASE("a string edited in the grid is one text step of the session of the fi
 
     // the step a cell of the grid sends, run as the job runs it
     Result<EditSessions::StepResult> applied =
-        EditSessions::step(nullptr, root / relative, relative, EditSessions::StepKind::Apply, request);
+        EditSessions::step({nullptr, root / relative, relative, EditSessions::StepKind::Apply, request});
     REQUIRE(applied);
     CHECK(EditSessions::setsText(applied->edit));
     CHECK_FALSE(EditSessions::mapStepsOf(applied->edit, EditSessions::StepKind::Apply));
@@ -431,7 +458,7 @@ TEST_CASE("a string edited in the grid is one text step of the session of the fi
 
     // Edit > Undo takes it back, and the table reads as installed again
     Result<EditSessions::StepResult> undone =
-        EditSessions::step(sessions.find(key), root / relative, relative, EditSessions::StepKind::Undo, {});
+        EditSessions::step({sessions.find(key), root / relative, relative, EditSessions::StepKind::Undo, {}});
     REQUIRE(undone);
     CHECK(EditSessions::setsText(undone->edit));
     Result<std::vector<text::StringTable>> back = EditSessions::tablesOf(
