@@ -253,11 +253,78 @@ private:
     /// left without --open.
     void applyStringSwitches(Switches& switches);
 
+    /// The connections the constructor makes, in the order it makes them
+    /// (the order is kept: the slots of a signal run in the order connected).
+    /// The status bar follows the project and the catalog.
+    void connectProjectStatus();
+    /// The line of the GPU in the log, the frame time and the draw counts.
+    void connectViewportStatus();
+    /// The model to the viewport and its line in the status bar.
+    void connectModelDocument();
+    /// The map to the viewport: the switches of the Map panel are read from
+    /// the file before the viewport has the map, so its first frame goes
+    /// through the right filter; and the window takes the drops of templates.
+    void connectMapDocument();
+    /// The menu of an entity, the count of the selection, the map read again
+    /// and the failure of a map.
+    void connectMapEntities();
+    /// The failure of a model, the texture document, the script and the XML
+    /// document.
+    void connectPictureAndSourceDocuments();
+    /// The sound document, which lists a sound action as well.
+    void connectSoundDocument();
+    void connectVideoDocument();
+    /// The parts of a model, a click in the viewport, the counts of a map.
+    void connectViewportPicks();
+    /// The switches and the environment of the Map panel.
+    void connectMapPanel();
+    /// Toasts: the outcome of a long operation and the failure to open
+    /// something.
+    void connectToasts();
+    /// The steps of the edit sessions in the status bar, the toasts, the
+    /// title and the Edit menu.
+    void connectEditSteps();
+    /// A save as a mod folder, and the question before an edited map gives
+    /// way to another.
+    void connectEditSaves();
+
     void buildDocuments();
+    /// The menus in the order of the menu bar, then the tool bar.
     void buildMenus();
+    void buildFileMenu();
+    /// File > Export... and File > Export text...
+    void addExportActions(QMenu* file);
+    void buildEditMenu();
+    void buildProjectMenu();
+    /// The View menu; returns its Frame scene action, which the tool bar
+    /// carries too.
+    QAction* buildViewMenu();
+    /// Frame scene, Frame selected entity, Gizmo.
+    QAction* addFrameActions(QMenu* view);
+    /// The camera presets and the fly mode.
+    void addCameraMenu(QMenu* view);
+    /// Skeleton, bounds, hierarchy, mesh volumes, grid.
+    void addOverlayActions(QMenu* view);
+    /// Wireframe, fog, sky, vertex colours.
+    void addRenderSwitches(QMenu* view);
+    /// Lit, Unlit, Normals.
+    void addShadingModes(QMenu* view);
+    /// The MSAA and Background menus, written through the settings.
+    void addMsaaAndBackground(QMenu* view);
+    /// Format Lab and the text documents.
+    void addResearchActions(QMenu* view);
     /// The text documents of the View menu: Localization, Quests, System Tables.
     void addTextDocuments(QMenu* view);
+    void buildWindowMenu();
+    void buildHelpMenu();
     void buildDocks();
+    /// The panels and their docks, each dock toggle in the Window menu.
+    void createDocks();
+    /// The splits, the tab groups and the sizes of the docks.
+    void arrangeDocks();
+    /// The Outliner: its switches are the Map panel's, its menu the
+    /// viewport's.
+    void connectOutliner();
     /// The panels that ask for a document of the centre: the Format Lab, the
     /// System tables.
     void connectDocumentRequests();
@@ -317,6 +384,14 @@ private:
     /// The next step of the --edit / --undo / --save-mod switches, once the
     /// edit before it has landed.
     void runPendingEdits();
+    struct PendingEdits;
+    /// The kinds of step runPendingEdits() takes: an --edit line, a --select
+    /// or a --box, a move through the code of the mouse or the keys, an
+    /// --undo.
+    void runPendingEdit(PendingEdits& pending);
+    void runPendingSelection(PendingEdits& pending);
+    void runPendingMove(PendingEdits& pending);
+    void runPendingUndo(PendingEdits& pending);
     /// --hover "<id> <handle>": selects and frames the entity, logs where the
     /// pointer takes each handle of its gizmo, and puts it over the one named.
     void hoverGizmoSwitch(const QString& value);
