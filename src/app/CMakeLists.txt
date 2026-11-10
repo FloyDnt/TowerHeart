@@ -20,8 +20,30 @@ th_add_executable(th_app
     WIN32_GUI
     SOURCES
         src/main.cpp
+        src/switches.hpp
+        src/switches.cpp
         src/app_context.hpp
         src/app_context.cpp
+        src/jobs_part.hpp
+        src/jobs_part.cpp
+        src/project_part.hpp
+        src/project_part.cpp
+        src/edits_part.hpp
+        src/edits_part.cpp
+        src/model_part.hpp
+        src/model_part.cpp
+        src/media_part.hpp
+        src/media_part.cpp
+        src/source_part.hpp
+        src/source_part.cpp
+        src/text_part.hpp
+        src/text_part.cpp
+        src/map_part.hpp
+        src/map_part.cpp
+        src/cutscene_part.hpp
+        src/cutscene_part.cpp
+        src/exports_part.hpp
+        src/exports_part.cpp
         src/edit_sessions.hpp
         src/edit_sessions.cpp
         src/outliner_tree.hpp

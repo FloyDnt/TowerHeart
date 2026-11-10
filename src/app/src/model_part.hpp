@@ -1,0 +1,189 @@
+#pragma once
+
+#include "material_view.hpp"
+#include "project_part.hpp"
+
+#include <th/core/asset.hpp>
+#include <th/geometry/model.hpp>
+#include <th/render/model_scene.hpp>
+#include <th/render/playback.hpp>
+
+#include <QObject>
+#include <QString>
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace th::app {
+
+/// The model document: the open model and its scene, the shared clips matched
+/// to its skeleton, the playback the viewport draws, the part picked, and the
+/// material the inspector shows with the thumbnails of its slots. A part of
+/// AppContext.
+class ModelPart : public QObject
+{
+    Q_OBJECT
+public:
+    /// The material the inspector shows: the record with its texture slots
+    /// resolved, plus the key of every slot a pack of the installation holds.
+    struct OpenMaterial
+    {
+        geometry::Material material;
+        AssetRef ref; // the material record itself
+        /// Aligned with `material.textures`; an empty file means the slot
+        /// names no asset of the catalog, which the game itself does.
+        std::vector<AssetRef> slotRefs;
+    };
+
+    ModelPart(JobsPart& jobs, ProjectPart& project, QObject* parent = nullptr);
+
+    /// Reads the model asset into a scene on the worker pool (a row in Jobs)
+    /// and publishes it with modelOpened(); whoever owns an OpenGL context
+    /// uploads it from there. A second call replaces the model that is open.
+    void open(const AssetRef& ref);
+    void close();
+
+    /// The open model, or null. Shared: the panels read its parts, the
+    /// viewport keeps the items it uploaded from them.
+    [[nodiscard]] const std::shared_ptr<render::ModelScene>& scene() const { return m_modelScene; }
+    [[nodiscard]] const std::optional<AssetRef>& ref() const { return m_modelRef; }
+
+    /// Switches one part of the open model on or off.
+    void setPartVisible(int index, bool visible);
+    /// Highlights one part of the open model; -1 clears the highlight.
+    void selectPart(int index);
+    [[nodiscard]] int selectedPart() const { return m_selectedPart; }
+    /// Selects part `index` as soon as a model is open, the way
+    /// playAnimationWhenOpened() waits for one. Entry point of --part.
+    void selectPartWhenOpened(int index);
+
+    /// The material of the selected material asset, or of the selected model
+    /// part; null when neither names one.
+    [[nodiscard]] const std::shared_ptr<const OpenMaterial>& material() const { return m_material; }
+    /// Top level of every texture slot, scaled to kMaterialThumbnailSize and
+    /// aligned with material()->material.textures. Read in the background, so
+    /// an entry stays empty until it arrives.
+    [[nodiscard]] const std::vector<TextureFrame>& materialThumbnails() const { return m_materialThumbnails; }
+    /// Points the Material section at whatever the UI selected: a material
+    /// asset picked in the browser wins, otherwise the material of the
+    /// selected model part, otherwise nothing.
+    void refreshMaterial();
+    void closeMaterial();
+
+    /// Playback of the open model: the clip, the clock and the bone palettes
+    /// the viewport copies into its draw items every frame.
+    [[nodiscard]] const render::AnimationPlayer& player() const { return m_player; }
+    /// Match of every clip of the open model against its skeleton, aligned
+    /// with ModelScene::animations: the share of tracks that found a bone for
+    /// a shared clip, -1 for a clip the model names itself.
+    [[nodiscard]] const std::vector<float>& animationMatches() const { return m_animationMatch; }
+    /// Shared clips are still being matched and the timeline list may grow.
+    [[nodiscard]] bool matchingAnimations() const { return m_matchJob != 0; }
+
+    /// Binds clip `index` of the open model to its skeleton and rewinds;
+    /// -1 goes back to the rest pose.
+    void selectAnimation(int index);
+    void setPlaying(bool playing);
+    void setLooping(bool looping);
+    void setPlaybackSpeed(float speed);
+    void seekFrame(int frame);
+    /// Moves the clock by that much wall time. The frame timer lives in the
+    /// viewport, which owns the paint loop; this only turns time into a pose.
+    void advancePlayback(u64 dtUs);
+    /// Plays the clip of that name as soon as a model is open, the way
+    /// openAssetWhenReady() waits for the catalog. Entry point of --play.
+    void playAnimationWhenOpened(const QString& name);
+
+signals:
+    void modelOpened(const QString& name);
+    void modelClosed();
+    void modelFailed(const QString& message);
+    void modelPartVisibilityChanged(int index, bool visible);
+    void modelPartSelected(int index);
+    void materialChanged();
+    void materialThumbnailsChanged();
+    void sharedAnimationsAdded();
+    void animationSelected(int index);
+    void playbackChanged();
+    void playbackTimeChanged();
+    void statusMessage(const QString& message, int timeoutMs);
+    /// A model is about to take the viewport, which shows one document: the
+    /// map that is open lets go.
+    void viewportWanted();
+
+private:
+    /// Result slot of the model job, written by the worker and read on the UI
+    /// thread after the job reports itself finished.
+    struct ModelSlot
+    {
+        std::shared_ptr<render::ModelScene> scene;
+        AssetRef ref;
+    };
+
+    /// Result slot of the material job, and of the second job that decodes the
+    /// pictures its slots name. They are two jobs because a class 36 material
+    /// names five maps of up to 1024 squared: the rows are worth showing
+    /// before the block decoding of the last of them is done.
+    struct MaterialSlot
+    {
+        std::shared_ptr<OpenMaterial> material;
+    };
+
+    struct MaterialThumbnailSlot
+    {
+        std::shared_ptr<const OpenMaterial> material;
+        std::vector<TextureFrame> frames; // aligned with material->material.textures
+    };
+
+    /// Result slot of the shared animation match job: the clips that fit the
+    /// skeleton, read and sorted by match, with the model they were matched
+    /// for so a result of a replaced model is dropped.
+    struct MatchSlot
+    {
+        std::shared_ptr<render::ModelScene> scene;
+        std::vector<std::shared_ptr<const geometry::Animation>> clips;
+        std::vector<float> share; // aligned with clips
+    };
+
+    void onJobFinished(quint64 id);
+    /// The job that reads the model of that entry of the catalog.
+    void startModelJob(const std::shared_ptr<const project::Catalog>& catalog, const project::AssetEntry& entry);
+    void adoptModel(quint64 id);
+    /// Reads that material record in the background. `packFile` may be empty,
+    /// and the chunk index then says which pack holds the chunk.
+    void openMaterial(const std::string& chunk, const std::filesystem::path& packFile);
+    void adoptMaterial(quint64 id);
+    /// Second stage: the top level of every resolved slot, scaled for a row.
+    void readMaterialThumbnails();
+    void adoptMaterialThumbnails(quint64 id);
+    /// Starts the background job that scores the skeleton of the open model
+    /// against the animation index and reads the clips that fit.
+    void matchSharedAnimations();
+    void adoptSharedAnimations(quint64 id);
+
+    JobsPart& m_jobs;
+    ProjectPart& m_project;
+    std::shared_ptr<render::ModelScene> m_modelScene;
+    std::optional<AssetRef> m_modelRef;
+    std::shared_ptr<ModelSlot> m_modelSlot;
+    u64 m_modelJob = 0;
+    std::shared_ptr<MatchSlot> m_matchSlot;
+    u64 m_matchJob = 0;
+    std::vector<float> m_animationMatch;
+    std::shared_ptr<const OpenMaterial> m_material;
+    std::string m_materialChunk; // chunk of m_material, or the one being read
+    std::shared_ptr<MaterialSlot> m_materialSlot;
+    u64 m_materialJob = 0;
+    std::vector<TextureFrame> m_materialThumbnails;
+    std::shared_ptr<MaterialThumbnailSlot> m_materialThumbnailSlot;
+    u64 m_materialThumbnailJob = 0;
+    int m_selectedPart = -1;
+    int m_pendingPart = -1;
+    render::AnimationPlayer m_player;
+    std::string m_pendingAnimation;
+};
+
+} // namespace th::app

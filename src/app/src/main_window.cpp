@@ -27,6 +27,7 @@
 #include "tables_document.hpp"
 #include "template_drag.hpp"
 #include "texture_document.hpp"
+#include "toast_queue.hpp"
 #include "toast_stack.hpp"
 #include "video_document.hpp"
 #include "viewport_widget.hpp"
@@ -38,6 +39,7 @@
 #include <th/core/strings.hpp>
 #include <th/core/version.hpp>
 #include <th/export/cutscene_view.hpp>
+#include <th/export/export_preset.hpp>
 #include <th/lab/edit_session.hpp>
 #include <th/lab/request.hpp>
 #include <th/map/map.hpp>
@@ -143,6 +145,36 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     buildDocks();
     buildStatusBar();
 
+    // the connections in the order they were always made: the first frame of a
+    // map goes through the filter of the Map panel because connectMapDocument()
+    // reads it before it hands the map to the viewport
+    connectProjectStatus();
+    connectViewportStatus();
+    connectModelDocument();
+    connectMapDocument();
+    connectMapEntities();
+    connectPictureAndSourceDocuments();
+    connectSoundDocument();
+    connectVideoDocument();
+    connectViewportPicks();
+    connectMapPanel();
+    connectToasts();
+    connectEditSteps();
+    connectEditSaves();
+
+    connect(&m_context, &AppContext::settingsChanged, this, &MainWindow::syncSettings);
+    // the stored settings reach the viewport and the menus before the first paint
+    syncSettings();
+
+    // every dock and the tool bar exist by now: restoreState places only the
+    // docks it finds by name, and the default layout kept here has to carry
+    // every panel for Reset layout to put them all back
+    m_defaultState = saveState();
+    restoreLayout(startPreset);
+}
+
+void MainWindow::connectProjectStatus()
+{
     connect(&m_context, &AppContext::projectOpened, this, [this](const QString& name) {
         m_projectName = name;
         syncTitle();
@@ -173,6 +205,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     });
     connect(&m_context, &AppContext::statusMessage, this,
             [this](const QString& message, int timeout) { statusBar()->showMessage(message, timeout); });
+}
+
+void MainWindow::connectViewportStatus()
+{
     connect(m_viewport, &ViewportWidget::rendererReady, this, [this](const QString& gpu, const QString& version) {
         log::info("viewport", "{} ({})", gpu.toStdString(), version.toStdString());
     });
@@ -199,6 +235,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
                 }
                 m_stats->setText(text);
             });
+}
+
+void MainWindow::connectModelDocument()
+{
     connect(&m_context, &AppContext::modelOpened, this, [this](const QString& name) {
         const std::shared_ptr<render::ModelScene>& model = m_context.modelScene();
         m_centre->setCurrentWidget(m_viewport);
@@ -215,6 +255,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         applyPendingCameraView();
     });
     connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
+}
+
+void MainWindow::connectMapDocument()
+{
     connect(&m_context, &AppContext::mapOpened, this, [this](const QString& name) {
         const std::shared_ptr<render::MapScene>& built = m_context.mapScene();
         const std::shared_ptr<const map::Map>& file = m_context.mapFile();
@@ -257,6 +301,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     });
     connect(&m_context, &AppContext::mapPatched, m_viewport, &ViewportWidget::refreshMapScene);
     setAcceptDrops(true); // a template of the Assets panel dropped on the viewport
+}
+
+void MainWindow::connectMapEntities()
+{
     connect(m_viewport, &ViewportWidget::entityMenuAsked, this, [this](const QPoint& global) {
         const map::Entity* entity = m_context.mapEntity();
         if (entity == nullptr) {
@@ -300,6 +348,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         m_status->setText(message);
         log::error("map", "{}", message.toStdString());
     });
+}
+
+void MainWindow::connectPictureAndSourceDocuments()
+{
     connect(&m_context, &AppContext::modelFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("model", "{}", message.toStdString());
@@ -345,6 +397,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         m_status->setText(message);
         log::error("texture", "{}", message.toStdString());
     });
+}
+
+void MainWindow::connectSoundDocument()
+{
     connect(&m_context, &AppContext::soundOpened, this, [this](const QString& name) {
         m_centre->setCurrentWidget(m_sound);
         const std::shared_ptr<const AppContext::OpenSound>& open = m_context.sound();
@@ -381,6 +437,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     });
     connect(m_sound, &SoundDocument::message, this,
             [this](const QString& text) { statusBar()->showMessage(text, 8000); });
+}
+
+void MainWindow::connectVideoDocument()
+{
     connect(&m_context, &AppContext::videoOpened, this, [this](const QString& name) {
         m_centre->setCurrentWidget(m_video);
         const std::shared_ptr<const AppContext::OpenVideo>& open = m_context.video();
@@ -410,6 +470,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     });
     connect(m_video, &VideoDocument::message, this,
             [this](const QString& text) { statusBar()->showMessage(text, 8000); });
+}
+
+void MainWindow::connectViewportPicks()
+{
     connect(&m_context, &AppContext::modelPartVisibilityChanged, this,
             [this](int, bool) { m_viewport->syncParts(m_context.selectedPart()); });
     connect(&m_context, &AppContext::modelPartSelected, this, [this](int index) { m_viewport->syncParts(index); });
@@ -433,6 +497,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         m_map->setCounts(counts);
         showMapStatus(counts);
     });
+}
+
+void MainWindow::connectMapPanel()
+{
     connect(m_map, &MapPanel::filterChanged, this, [this](const render::MapFilter& filter) {
         // the selection first: an entity the switch hides leaves it before
         // the viewport and the Outliner draw the switch
@@ -442,7 +510,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     });
     connect(m_map, &MapPanel::environmentSelected, this,
             [this](int index) { m_viewport->setMapEnvironment(static_cast<size_t>(index)); });
+}
 
+void MainWindow::connectToasts()
+{
     // toasts: only the outcome of a long operation and the failure to open
     // something, never the running commentary statusMessage() already carries
     connect(&m_context, &AppContext::exportFinished, this, [this]() {
@@ -495,7 +566,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
             QDesktopServices::openUrl(QUrl::fromLocalFile(target));
         }
     });
+}
 
+void MainWindow::connectEditSteps()
+{
     // the edits: the outcome of every step in the status bar, a refusal and
     // the derived fields an edit left as stored in a toast as well (the
     // Console has them from the log)
@@ -533,6 +607,10 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         syncEditActions();
     });
     connect(m_history, &EditHistory::changed, this, &MainWindow::syncEditActions);
+}
+
+void MainWindow::connectEditSaves()
+{
     connect(&m_context, &AppContext::editsSaved, this, [this](const QStringList& files, const QString& folder) {
         const QString text = QStringLiteral("%1 into %2").arg(files.join(QStringLiteral(", ")), folder);
         m_status->setText(QStringLiteral("Saved as a mod folder: %1").arg(text));
@@ -563,16 +641,6 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
         }
         return false;
     });
-
-    connect(&m_context, &AppContext::settingsChanged, this, &MainWindow::syncSettings);
-    // the stored settings reach the viewport and the menus before the first paint
-    syncSettings();
-
-    // every dock and the tool bar exist by now: restoreState places only the
-    // docks it finds by name, and the default layout kept here has to carry
-    // every panel for Reset layout to put them all back
-    m_defaultState = saveState();
-    restoreLayout(startPreset);
 }
 
 MainWindow::~MainWindow() = default;
@@ -1014,7 +1082,50 @@ void MainWindow::applyPendingCameraView()
 
 void MainWindow::buildMenus()
 {
+    buildFileMenu();
+    buildEditMenu();
+    buildProjectMenu();
+    QAction* frame = buildViewMenu();
+    buildWindowMenu();
+    buildHelpMenu();
+
+    QToolBar* toolbar = addToolBar(QStringLiteral("Main"));
+    toolbar->setObjectName(QString::fromLatin1(kMainToolBarName));
+    toolbar->setMovable(false);
+    toolbar->addAction(frame);
+    toolbar->addAction(m_grid);
+}
+
+void MainWindow::buildFileMenu()
+{
     QMenu* file = menuBar()->addMenu(QStringLiteral("&File"));
+    addExportActions(file);
+    file->addSeparator();
+    // the edited files in the layout of the game, outside it, each with the
+    // recipe of its edits; the game itself is never written to
+    m_saveMod = file->addAction(QStringLiteral("Save as &mod folder..."));
+    m_saveMod->setEnabled(false);
+    m_saveMod->setToolTip(QStringLiteral("Write every edited file into a folder outside the game, in the layout of "
+                                         "the game, with a recipe of its edits beside it"));
+    connect(m_saveMod, &QAction::triggered, this, [this]() { saveEditsAsModFolder(); });
+    file->addSeparator();
+    QAction* closeProject = file->addAction(QStringLiteral("&Close project"));
+    closeProject->setToolTip(QStringLiteral("Close the open project and its catalog"));
+    connect(closeProject, &QAction::triggered, this, &MainWindow::closeProjectAsked);
+    file->addSeparator();
+    QAction* appSettings = file->addAction(QStringLiteral("&Settings..."));
+    appSettings->setShortcut(keysOf(Shortcut::Settings));
+    appSettings->setToolTip(QStringLiteral("Viewport, sound, export and log settings of the application"));
+    connect(appSettings, &QAction::triggered, this, &MainWindow::openSettings);
+    file->addSeparator();
+    QAction* quit = file->addAction(QStringLiteral("E&xit"));
+    quit->setShortcut(keysOf(Shortcut::Quit));
+    quit->setToolTip(QStringLiteral("Quit the application"));
+    connect(quit, &QAction::triggered, this, &QWidget::close);
+}
+
+void MainWindow::addExportActions(QMenu* file)
+{
     QAction* exportSelected = file->addAction(actionIcon("export"), QStringLiteral("&Export..."));
     exportSelected->setEnabled(false);
     exportSelected->setToolTip(QStringLiteral("Export the selected asset"));
@@ -1049,29 +1160,10 @@ void MainWindow::buildMenus()
     });
     connect(&m_context, &AppContext::projectOpened, this, [exportText]() { exportText->setEnabled(true); });
     connect(&m_context, &AppContext::projectClosed, this, [exportText]() { exportText->setEnabled(false); });
-    file->addSeparator();
-    // the edited files in the layout of the game, outside it, each with the
-    // recipe of its edits; the game itself is never written to
-    m_saveMod = file->addAction(QStringLiteral("Save as &mod folder..."));
-    m_saveMod->setEnabled(false);
-    m_saveMod->setToolTip(QStringLiteral("Write every edited file into a folder outside the game, in the layout of "
-                                         "the game, with a recipe of its edits beside it"));
-    connect(m_saveMod, &QAction::triggered, this, [this]() { saveEditsAsModFolder(); });
-    file->addSeparator();
-    QAction* closeProject = file->addAction(QStringLiteral("&Close project"));
-    closeProject->setToolTip(QStringLiteral("Close the open project and its catalog"));
-    connect(closeProject, &QAction::triggered, this, &MainWindow::closeProjectAsked);
-    file->addSeparator();
-    QAction* appSettings = file->addAction(QStringLiteral("&Settings..."));
-    appSettings->setShortcut(keysOf(Shortcut::Settings));
-    appSettings->setToolTip(QStringLiteral("Viewport, sound, export and log settings of the application"));
-    connect(appSettings, &QAction::triggered, this, &MainWindow::openSettings);
-    file->addSeparator();
-    QAction* quit = file->addAction(QStringLiteral("E&xit"));
-    quit->setShortcut(keysOf(Shortcut::Quit));
-    quit->setToolTip(QStringLiteral("Quit the application"));
-    connect(quit, &QAction::triggered, this, &QWidget::close);
+}
 
+void MainWindow::buildEditMenu()
+{
     // the menu mirrors the edit sessions through the undo stack of EditHistory;
     // the items name the edit they take back or apply again
     QMenu* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
@@ -1105,13 +1197,31 @@ void MainWindow::buildMenus()
     m_addEntity->setToolTip(QStringLiteral("A new entity from a template, at the centre of the view"));
     connect(m_addEntity, &QAction::triggered, this, &MainWindow::addEntityFromTemplate);
     syncEntityActions();
+}
 
+void MainWindow::buildProjectMenu()
+{
     QMenu* project = menuBar()->addMenu(QStringLiteral("&Project"));
     QAction* settings = project->addAction(QStringLiteral("Project &Settings..."));
     settings->setToolTip(QStringLiteral("Output folder and pack cache of this project"));
     connect(settings, &QAction::triggered, this, &MainWindow::openProjectSettings);
+}
 
+QAction* MainWindow::buildViewMenu()
+{
     QMenu* view = menuBar()->addMenu(QStringLiteral("&View"));
+    QAction* frame = addFrameActions(view);
+    addCameraMenu(view);
+    addOverlayActions(view);
+    addRenderSwitches(view);
+    addShadingModes(view);
+    addMsaaAndBackground(view);
+    addResearchActions(view);
+    return frame;
+}
+
+QAction* MainWindow::addFrameActions(QMenu* view)
+{
     QAction* frame = view->addAction(actionIcon("frame_scene"), QStringLiteral("&Frame scene"));
     frame->setShortcut(keysOf(Shortcut::FrameScene));
     frame->setToolTip(QStringLiteral("Fit the camera to whatever is open"));
@@ -1136,7 +1246,11 @@ void MainWindow::buildMenus()
     connect(gizmo, &QAction::toggled, this, [this](bool on) { m_viewport->setGizmoVisible(on); });
     connect(m_viewport, &ViewportWidget::gizmoDragged, this,
             [this](const QString& text) { statusBar()->showMessage(text, 2000); });
+    return frame;
+}
 
+void MainWindow::addCameraMenu(QMenu* view)
+{
     QMenu* cameraMenu = view->addMenu(QStringLiteral("&Camera"));
     const auto addCameraPreset = [this, cameraMenu](const QString& label, Shortcut shortcut,
                                                     render::Camera::Preset preset) {
@@ -1169,7 +1283,10 @@ void MainWindow::buildMenus()
     connect(m_viewport, &ViewportWidget::flySpeedChanged, this, [this](double unitsPerSecond) {
         statusBar()->showMessage(QStringLiteral("Fly speed: %1 units/s").arg(unitsPerSecond, 0, 'f', 1), 1000);
     });
+}
 
+void MainWindow::addOverlayActions(QMenu* view)
+{
     view->addSection(QStringLiteral("Overlays"));
     QMenu* skeletonMenu = view->addMenu(QStringLiteral("S&keleton"));
     auto* skeletonGroup = new QActionGroup(this);
@@ -1217,7 +1334,10 @@ void MainWindow::buildMenus()
     connect(grid, &QAction::toggled, this,
             [this](bool on) { editSettings(m_context, [on](AppSettings& s) { s.gridVisible = on; }); });
     m_grid = grid;
+}
 
+void MainWindow::addRenderSwitches(QMenu* view)
+{
     view->addSeparator();
     QAction* wireframe = view->addAction(QStringLiteral("&Wireframe"));
     wireframe->setCheckable(true);
@@ -1256,7 +1376,10 @@ void MainWindow::buildMenus()
         m_viewport->renderer().settings().vertexColors = on;
         m_viewport->update();
     });
+}
 
+void MainWindow::addShadingModes(QMenu* view)
+{
     // exclusive: Unlit stays a global override even though DrawMaterial also
     // carries its own per-item switch (used by thumbnails, not this menu)
     auto* shadingGroup = new QActionGroup(this);
@@ -1278,7 +1401,10 @@ void MainWindow::buildMenus()
                    false);
     addShadingMode(QStringLiteral("&Normals"), QStringLiteral("Colour by surface normal"), render::ViewMode::Normals,
                    false);
+}
 
+void MainWindow::addMsaaAndBackground(QMenu* view)
+{
     // the menu and the settings dialog show one value: both write through the
     // settings, and syncSettings() moves the checkmarks back
     QMenu* msaaMenu = view->addMenu(QStringLiteral("&MSAA"));
@@ -1316,7 +1442,10 @@ void MainWindow::buildMenus()
             setBackground(chosen.name(QColor::HexRgb));
         }
     });
+}
 
+void MainWindow::addResearchActions(QMenu* view)
+{
     view->addSection(QStringLiteral("Research"));
     QAction* formatLab = view->addAction(QStringLiteral("Format &Lab"));
     formatLab->setEnabled(false);
@@ -1334,7 +1463,10 @@ void MainWindow::buildMenus()
     connect(&m_context, &AppContext::projectClosed, this, [formatLab]() { formatLab->setEnabled(false); });
 
     addTextDocuments(view);
+}
 
+void MainWindow::buildWindowMenu()
+{
     QMenu* window = menuBar()->addMenu(QStringLiteral("&Window"));
     QMenu* layoutMenu = window->addMenu(QStringLiteral("&Layout"));
     // no checkmarks: one would go stale the moment a panel is dragged out of
@@ -1351,7 +1483,10 @@ void MainWindow::buildMenus()
     window->addSeparator();
     // dock toggles are appended in buildDocks()
     window->setObjectName(QStringLiteral("menuWindow"));
+}
 
+void MainWindow::buildHelpMenu()
+{
     QMenu* help = menuBar()->addMenu(QStringLiteral("&Help"));
     QAction* shortcuts = help->addAction(QStringLiteral("&Keyboard shortcuts..."));
     shortcuts->setShortcut(keysOf(Shortcut::KeyboardShortcuts));
@@ -1368,15 +1503,23 @@ void MainWindow::buildMenus()
                            QStringLiteral("<b>%1 %2</b><br>Asset studio for Overlord (2007).")
                                .arg(QString::fromLatin1(kProductName), QString::fromLatin1(kVersionString)));
     });
-
-    QToolBar* toolbar = addToolBar(QStringLiteral("Main"));
-    toolbar->setObjectName(QString::fromLatin1(kMainToolBarName));
-    toolbar->setMovable(false);
-    toolbar->addAction(frame);
-    toolbar->addAction(grid);
 }
 
 void MainWindow::buildDocks()
+{
+    createDocks();
+    arrangeDocks();
+
+    connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
+    connectDocumentRequests();
+    connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
+    connect(&m_context, &AppContext::cutsceneSelected, this, &MainWindow::showCutsceneSelection);
+    connect(m_cutscenes, &CutscenePanel::frameChanged, this, &MainWindow::showCutsceneFrame);
+
+    connectOutliner();
+}
+
+void MainWindow::createDocks()
 {
     const auto areaOf = [](DockSide side) {
         switch (side) {
@@ -1425,6 +1568,17 @@ void MainWindow::buildDocks()
     QDockWidget* cutscenes = makeDock(Dock::Cutscenes, m_cutscenes);
     QDockWidget* outliner = makeDock(Dock::Outliner, m_outliner);
     m_docks = {content, assets, dialogue, console, inspector, jobs, timeline, mapDock, cutscenes, outliner};
+}
+
+void MainWindow::arrangeDocks()
+{
+    const auto docked = [this](Dock which) { return m_docks.at(static_cast<size_t>(which)); };
+    QDockWidget* content = docked(Dock::Content);
+    QDockWidget* assets = docked(Dock::Assets);
+    QDockWidget* inspector = docked(Dock::Inspector);
+    QDockWidget* jobs = docked(Dock::Jobs);
+    QDockWidget* timeline = docked(Dock::Timeline);
+    QDockWidget* outliner = docked(Dock::Outliner);
 
     // splits before tabify: QMainWindow::splitDockWidget moves its second dock
     // to the new area through addChildWidget, which pulls that dock out of
@@ -1466,13 +1620,10 @@ void MainWindow::buildDocks()
     // that check off the end and stops the application before it opens
     resizeDocks({content, inspector}, {340, 340}, Qt::Horizontal);
     resizeDocks({content, outliner, jobs, inspector, timeline, assets}, {300, 300, 160, 480, 280, 260}, Qt::Vertical);
+}
 
-    connect(m_contentTree, &ContentTree::fileFilterChanged, m_assetBrowser, &AssetBrowser::setFilter);
-    connectDocumentRequests();
-    connect(m_viewport, &ViewportWidget::frameRateChanged, m_timeline, &TimelinePanel::setRenderRate);
-    connect(&m_context, &AppContext::cutsceneSelected, this, &MainWindow::showCutsceneSelection);
-    connect(m_cutscenes, &CutscenePanel::frameChanged, this, &MainWindow::showCutsceneFrame);
-
+void MainWindow::connectOutliner()
+{
     // the switches the Outliner shows belong to the Map panel: a check box of
     // either one moves the same setting, and the filter comes back to both
     connect(m_outliner, &OutlinerPanel::groupShownChanged, m_map, &MapPanel::setGroupShown);
@@ -2097,6 +2248,171 @@ void MainWindow::syncTitle()
     setWindowModified(m_context.edits().dirty());
 }
 
+namespace {
+
+QString textOf(const std::string& text)
+{
+    return QString::fromStdString(text);
+}
+
+QStringList textsOf(const std::vector<std::string>& texts)
+{
+    QStringList out;
+    for (const std::string& text : texts) {
+        out << textOf(text);
+    }
+    return out;
+}
+
+QList<EntitySwitch> entitySwitchesOf(const std::vector<std::pair<std::string, std::string>>& moves)
+{
+    QList<EntitySwitch> out;
+    for (const auto& [name, value] : moves) {
+        out.append(EntitySwitch{textOf(name), textOf(value)});
+    }
+    return out;
+}
+
+} // namespace
+
+void MainWindow::applySwitches(Switches switches, std::optional<LayoutPreset> preset)
+{
+    // the switches about the window before the ones about the documents in
+    // it, and those before the asset of --open and its edits
+    applyWindowSwitches(switches, preset);
+    applyDocumentSwitches(switches);
+    applyOpenSwitches(switches);
+    applyStringSwitches(switches);
+}
+
+void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<LayoutPreset> preset)
+{
+    if (!switches.settings.empty()) {
+        applySettingsSwitch(textOf(switches.settings));
+    }
+    if (preset) {
+        applyLayoutPreset(*preset);
+    }
+    if (!switches.console.empty()) {
+        applyConsole(textOf(switches.console));
+    }
+    if (!switches.overlays.empty()) {
+        applyOverlays(textOf(switches.overlays));
+    }
+    if (!switches.texture.empty()) {
+        applyTextureView(textOf(switches.texture));
+    }
+    if (!switches.view.empty()) {
+        applyCameraView(textOf(switches.view));
+    }
+    if (!switches.mapShow.empty()) {
+        applyMapShow(textOf(switches.mapShow));
+    }
+    if (!switches.mapEnvironment.empty()) {
+        applyMapEnvironment(textOf(switches.mapEnvironment));
+    }
+    if (!switches.mapSelect.empty()) {
+        applyMapSelect(textOf(switches.mapSelect));
+    }
+    if (!switches.outliner.empty()) {
+        applyOutliner(textOf(switches.outliner));
+    }
+    if (!switches.script.empty()) {
+        applyScript(textOf(switches.script));
+    }
+    if (!switches.xml.empty()) {
+        applyXml(textOf(switches.xml));
+    }
+}
+
+void MainWindow::applyDocumentSwitches(Switches& switches)
+{
+    if (!switches.document.empty()) {
+        const QString document = textOf(std::exchange(switches.document, {}));
+        // a cutscene takes --play as the seconds to set its clock to, so
+        // the switch is not left for an animation of --open
+        if (!switches.play.empty() && document.trimmed().startsWith(QStringLiteral("cutscene"), Qt::CaseInsensitive)) {
+            applyCutscenePlay(textOf(std::exchange(switches.play, {})));
+        }
+        showDocument(document);
+    }
+    if (!switches.sound.empty()) {
+        applySound(textOf(switches.sound));
+    }
+    if (!switches.video.empty()) {
+        applyVideo(textOf(switches.video));
+    }
+    if (!switches.lab.empty()) {
+        applyLab(textOf(switches.lab));
+    }
+}
+
+void MainWindow::applyOpenSwitches(Switches& switches)
+{
+    if (switches.open.empty()) {
+        if (!switches.exportTo.empty()) {
+            log::error("app", "--export needs --open to name what it exports");
+        }
+        return;
+    }
+    if (!switches.play.empty()) {
+        m_context.playAnimationWhenOpened(textOf(std::exchange(switches.play, {})));
+    }
+    if (const int part = switches.part ? textOf(*switches.part).toInt() : -1; part >= 0) {
+        m_context.selectPartWhenOpened(part);
+    }
+    const AssetRef ref = AssetRef::fromString(std::exchange(switches.open, {}));
+    // before the asset opens, so the switches see it arrive
+    applyEditSwitches(ref, textsOf(std::exchange(switches.edits, {})), std::exchange(switches.undo, 0),
+                      textOf(std::exchange(switches.saveMod, {})), entitySwitchesOf(std::exchange(switches.moves, {})),
+                      textOf(std::exchange(switches.hover, {})));
+    if (!switches.exportTo.empty()) {
+        applyExportSwitch(ref, std::exchange(switches.exportTo, {}));
+    }
+    m_context.openAssetWhenReady(ref);
+}
+
+void MainWindow::applyExportSwitch(const AssetRef& ref, const std::string& value)
+{
+    const Result<ExportSwitch> parsed = parseExportSwitch(value);
+    if (!parsed) {
+        log::error("app", "{}", parsed.error().message);
+        return;
+    }
+    // the same overlay order the export dialog follows: the settings' own
+    // preset/layout/overwrite, then the fields the switch actually named on
+    // top of them
+    const AppSettings& settings = m_context.settings();
+    exporter::ExportOptions options;
+    options.outputDir = file::fromUtf8(parsed->folder);
+    options.overwrite = settings.exportOverwrite;
+    const std::string presetName = parsed->preset.value_or(settings.exportPreset);
+    const exporter::ExportLayout layout = parsed->layout.value_or(settings.exportLayout);
+    if (presetName != "Custom") {
+        if (const Result<exporter::ExportOptions> withPreset = exporter::applyPreset(presetName, options)) {
+            options = *withPreset;
+        }
+    }
+    m_context.exportAssetWhenReady(ref, std::move(options), layout);
+}
+
+void MainWindow::applyStringSwitches(Switches& switches)
+{
+    // strings name their table by the key, so they need no --open
+    const bool strings = std::all_of(switches.edits.begin(), switches.edits.end(), [](const std::string& edit) {
+        return textOf(edit).trimmed().startsWith(QStringLiteral("text="));
+    });
+    if (!switches.edits.empty() && switches.moves.empty() && switches.hover.empty() && strings) {
+        applyTextEditSwitches(textsOf(std::exchange(switches.edits, {})), std::exchange(switches.undo, 0),
+                              textOf(std::exchange(switches.saveMod, {})));
+    }
+    if (!switches.edits.empty() || switches.undo > 0 || !switches.saveMod.empty() || !switches.moves.empty() ||
+        !switches.hover.empty()) {
+        log::error("app", "--edit, --add, --select, --box, --drag, --nudge, --rotate, --move-axis, --undo, "
+                          "--hover and --save-mod need --open to name the file they edit");
+    }
+}
+
 void MainWindow::applyEditSwitches(const AssetRef& target, const QStringList& edits, int undo,
                                    const QString& saveFolder, const QList<EntitySwitch>& moves, const QString& hover)
 {
@@ -2152,6 +2468,75 @@ void MainWindow::applyTextEditSwitches(const QStringList& edits, int undo, const
     m_context.openText();
 }
 
+namespace {
+
+/// A move of --drag, --nudge, --rotate or --move-axis as read: the entity, the
+/// numbers and, for a turn or a move along an arrow, the axis.
+struct EntityMove
+{
+    uint id = 0;
+    std::array<float, 3> values{};
+    int axis = -1;
+};
+
+/// "<id> dx,dz", "<id> dx,dy,dz", or "<id> x|y|z <degrees or units>"; none when
+/// the value does not read.
+std::optional<EntityMove> readEntityMove(const EntitySwitch& move)
+{
+    const bool drag = move.name == QStringLiteral("--drag");
+    const bool nudge = move.name == QStringLiteral("--nudge");
+    const QStringList words = move.value.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    bool valid = !words.isEmpty();
+    EntityMove read;
+    read.id = valid ? words[0].toUInt(&valid) : 0;
+    if (drag || nudge) {
+        const QStringList numbers =
+            words.size() == 2 ? words[1].split(QLatin1Char(','), Qt::SkipEmptyParts) : QStringList();
+        valid = valid && words.size() == 2 && numbers.size() == (drag ? 2 : 3);
+        for (int i = 0; valid && i < numbers.size(); ++i) {
+            read.values[static_cast<size_t>(i)] = numbers[i].toFloat(&valid);
+        }
+    } else {
+        valid = valid && words.size() == 3 && words[1].size() == 1;
+        read.axis = valid ? static_cast<int>(QStringLiteral("xyz").indexOf(words[1].toLower())) : -1;
+        valid = valid && read.axis >= 0;
+        read.values[0] = valid ? words[2].toFloat(&valid) : 0.0f;
+    }
+    if (!valid) {
+        return std::nullopt;
+    }
+    return read;
+}
+
+/// What a move switch takes, for the line that refuses one.
+const char* expectedMove(const EntitySwitch& move)
+{
+    return move.name == QStringLiteral("--drag")     ? "\"<id> dx,dz\""
+           : move.name == QStringLiteral("--nudge")  ? "\"<id> dx,dy,dz\""
+           : move.name == QStringLiteral("--rotate") ? "\"<id> x|y|z degrees\""
+                                                     : "\"<id> x|y|z units\"";
+}
+
+/// Why a move switch sent nothing.
+void logUnsentMove(const EntitySwitch& move, uint id)
+{
+    const std::string name = move.name.toStdString();
+    const std::string text = move.value.toStdString();
+    if (move.name == QStringLiteral("--drag") || move.name == QStringLiteral("--nudge")) {
+        log::error("app", "{} \"{}\": no placed entity {} to move, or no ground under the pointer", name, text, id);
+    } else if (move.name == QStringLiteral("--rotate")) {
+        log::error("app",
+                   "{} \"{}\": no entity {} with a rotation to turn, its ring edge on from this view, or a "
+                   "snap that leaves the turn at nothing",
+                   name, text, id);
+    } else {
+        log::error("app", "{} \"{}\": no placed entity {} to move, or its arrow along the line of sight", name, text,
+                   id);
+    }
+}
+
+} // namespace
+
 void MainWindow::runPendingEdits()
 {
     if (!m_pendingEdits || !m_pendingEdits->started) {
@@ -2165,152 +2550,20 @@ void MainWindow::runPendingEdits()
         return;
     }
     if (!pending.edits.isEmpty()) {
-        const QString text = pending.edits.takeFirst();
-        Result<lab::EditRequest> request = lab::parseEditRequest(text.toStdString());
-        if (!request) {
-            log::error("app", "--edit \"{}\": {}", text.toStdString(), request.error().message);
-            m_pendingEdits.reset();
-            return;
-        }
-        if (request->kind == lab::EditRequest::Kind::Text) {
-            // the file of the table that answers the key, a pack or a .8ld
-            const std::shared_ptr<const AppContext::TextData>& loaded = m_context.textData();
-            const text::StringTable* table = loaded ? loaded->strings.tableOf(request->key) : nullptr;
-            if (table == nullptr) {
-                log::error("app", "--edit \"{}\": no table carries the key {}", text.toStdString(), request->key);
-                m_pendingEdits.reset();
-                return;
-            }
-            m_centre->setCurrentWidget(m_localization);
-            m_localization->revealKey(QString::fromStdString(request->key),
-                                      text::languageFromName(request->language).value_or(text::Language::English));
-            pending.waiting = 1;
-            m_context.applyEdit(table->path, std::move(*request));
-            return;
-        }
-        // the file of the asset --open names: the map, or the pack of the record
-        pending.waiting = 1;
-        m_context.applyEdit(pending.target.file, std::move(*request));
+        runPendingEdit(pending);
         return;
     }
     if (!pending.moves.isEmpty() && (pending.moves.front().name == QStringLiteral("--select") ||
                                      pending.moves.front().name == QStringLiteral("--box"))) {
-        // a selection: no step of the sessions, so the next switch follows at once
-        const EntitySwitch select = pending.moves.takeFirst();
-        const QStringList parts = select.value.split(QLatin1Char(','), Qt::SkipEmptyParts);
-        bool valid = !parts.isEmpty();
-        if (select.name == QStringLiteral("--select")) {
-            std::vector<u32> ids;
-            for (int i = 0; valid && i < parts.size(); ++i) {
-                ids.push_back(parts[i].trimmed().toUInt(&valid));
-            }
-            if (valid) {
-                m_context.selectMapEntities(ids, false, ids.front());
-                log::info("app", "--select: {} of {} entities selected", m_context.mapSelection().size(), ids.size());
-            }
-        } else {
-            std::array<qreal, 4> corners{};
-            valid = parts.size() == 4;
-            for (int i = 0; valid && i < 4; ++i) {
-                corners[static_cast<size_t>(i)] = parts[i].trimmed().toDouble(&valid);
-            }
-            if (valid) {
-                m_viewport->selectByBox(QPointF(corners[0], corners[1]), QPointF(corners[2], corners[3]), false);
-                log::info("app", "--box: {} entities selected", m_context.mapSelection().size());
-            }
-        }
-        if (!valid) {
-            log::error("app", "{} \"{}\": expected {}", select.name.toStdString(), select.value.toStdString(),
-                       select.name == QStringLiteral("--select") ? "\"<id>,<id>,...\"" : "\"x0,y0,x1,y1\"");
-            m_pendingEdits.reset();
-            return;
-        }
-        runPendingEdits();
+        runPendingSelection(pending);
         return;
     }
     if (!pending.moves.isEmpty()) {
-        const EntitySwitch move = pending.moves.takeFirst();
-        const std::string name = move.name.toStdString();
-        const std::string text = move.value.toStdString();
-        const bool drag = move.name == QStringLiteral("--drag");
-        const bool nudge = move.name == QStringLiteral("--nudge");
-        const bool rotate = move.name == QStringLiteral("--rotate");
-        // "<id> dx,dz", "<id> dx,dy,dz", or "<id> x|y|z <degrees or units>"
-        const QStringList words = move.value.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        bool valid = !words.isEmpty();
-        const uint id = valid ? words[0].toUInt(&valid) : 0;
-        std::array<float, 3> values{};
-        int axis = -1;
-        if (drag || nudge) {
-            const QStringList numbers =
-                words.size() == 2 ? words[1].split(QLatin1Char(','), Qt::SkipEmptyParts) : QStringList();
-            valid = valid && words.size() == 2 && numbers.size() == (drag ? 2 : 3);
-            for (int i = 0; valid && i < numbers.size(); ++i) {
-                values[static_cast<size_t>(i)] = numbers[i].toFloat(&valid);
-            }
-        } else {
-            valid = valid && words.size() == 3 && words[1].size() == 1;
-            axis = valid ? static_cast<int>(QStringLiteral("xyz").indexOf(words[1].toLower())) : -1;
-            valid = valid && axis >= 0;
-            values[0] = valid ? words[2].toFloat(&valid) : 0.0f;
-        }
-        if (!valid) {
-            const char* expected = drag     ? "\"<id> dx,dz\""
-                                   : nudge  ? "\"<id> dx,dy,dz\""
-                                   : rotate ? "\"<id> x|y|z degrees\""
-                                            : "\"<id> x|y|z units\"";
-            log::error("app", "{} \"{}\": expected {}", name, text, expected);
-            m_pendingEdits.reset();
-            return;
-        }
-        // an entity of the selection becomes its current one and the move
-        // takes the whole selection; any other is selected alone
-        const std::vector<u32> selection = m_context.mapSelection();
-        if (std::find(selection.begin(), selection.end(), id) != selection.end()) {
-            m_context.selectMapEntities(selection, false, id);
-        } else {
-            m_context.selectMapEntityById(id);
-        }
-        // the pointer has to see the entity: the camera frames it first
-        m_viewport->frameSelectedEntity();
-        bool sent = false;
-        if (drag) {
-            sent = m_viewport->dragSelectedEntityBy(values[0], values[1]);
-        } else if (nudge) {
-            sent = m_viewport->nudgeSelectedEntity(glm::vec3(values[0], values[1], values[2]));
-        } else if (rotate) {
-            sent = m_viewport->turnSelectedEntityBy(axis, values[0]);
-        } else {
-            sent = m_viewport->moveSelectedEntityAlong(axis, values[0]);
-        }
-        if (!sent) {
-            if (drag || nudge) {
-                log::error("app", "{} \"{}\": no placed entity {} to move, or no ground under the pointer", name, text,
-                           id);
-            } else if (rotate) {
-                log::error("app",
-                           "{} \"{}\": no entity {} with a rotation to turn, its ring edge on from this view, or a "
-                           "snap that leaves the turn at nothing",
-                           name, text, id);
-            } else {
-                log::error("app", "{} \"{}\": no placed entity {} to move, or its arrow along the line of sight", name,
-                           text, id);
-            }
-            m_pendingEdits.reset();
-            return;
-        }
-        pending.waiting = 1;
+        runPendingMove(pending);
         return;
     }
     if (pending.undo > 0) {
-        if (!m_history->canUndo()) {
-            log::error("app", "--undo: the Edit menu has nothing to take back");
-            m_pendingEdits.reset();
-            return;
-        }
-        --pending.undo;
-        pending.waiting = 1;
-        m_undo->trigger();
+        runPendingUndo(pending);
         return;
     }
     if (!pending.hover.isEmpty()) {
@@ -2321,6 +2574,121 @@ void MainWindow::runPendingEdits()
     if (!folder.isEmpty()) {
         m_context.saveEditsAsMod(file::fromUtf8(folder.toStdString()));
     }
+}
+
+void MainWindow::runPendingEdit(PendingEdits& pending)
+{
+    const QString text = pending.edits.takeFirst();
+    Result<lab::EditRequest> request = lab::parseEditRequest(text.toStdString());
+    if (!request) {
+        log::error("app", "--edit \"{}\": {}", text.toStdString(), request.error().message);
+        m_pendingEdits.reset();
+        return;
+    }
+    if (request->kind == lab::EditRequest::Kind::Text) {
+        // the file of the table that answers the key, a pack or a .8ld
+        const std::shared_ptr<const AppContext::TextData>& loaded = m_context.textData();
+        const text::StringTable* table = loaded ? loaded->strings.tableOf(request->key) : nullptr;
+        if (table == nullptr) {
+            log::error("app", "--edit \"{}\": no table carries the key {}", text.toStdString(), request->key);
+            m_pendingEdits.reset();
+            return;
+        }
+        m_centre->setCurrentWidget(m_localization);
+        m_localization->revealKey(QString::fromStdString(request->key),
+                                  text::languageFromName(request->language).value_or(text::Language::English));
+        pending.waiting = 1;
+        m_context.applyEdit(table->path, std::move(*request));
+        return;
+    }
+    // the file of the asset --open names: the map, or the pack of the record
+    pending.waiting = 1;
+    m_context.applyEdit(pending.target.file, std::move(*request));
+}
+
+void MainWindow::runPendingSelection(PendingEdits& pending)
+{
+    // a selection: no step of the sessions, so the next switch follows at once
+    const EntitySwitch select = pending.moves.takeFirst();
+    const QStringList parts = select.value.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    bool valid = !parts.isEmpty();
+    if (select.name == QStringLiteral("--select")) {
+        std::vector<u32> ids;
+        for (int i = 0; valid && i < parts.size(); ++i) {
+            ids.push_back(parts[i].trimmed().toUInt(&valid));
+        }
+        if (valid) {
+            m_context.selectMapEntities(ids, false, ids.front());
+            log::info("app", "--select: {} of {} entities selected", m_context.mapSelection().size(), ids.size());
+        }
+    } else {
+        std::array<qreal, 4> corners{};
+        valid = parts.size() == 4;
+        for (int i = 0; valid && i < 4; ++i) {
+            corners[static_cast<size_t>(i)] = parts[i].trimmed().toDouble(&valid);
+        }
+        if (valid) {
+            m_viewport->selectByBox(QPointF(corners[0], corners[1]), QPointF(corners[2], corners[3]), false);
+            log::info("app", "--box: {} entities selected", m_context.mapSelection().size());
+        }
+    }
+    if (!valid) {
+        log::error("app", "{} \"{}\": expected {}", select.name.toStdString(), select.value.toStdString(),
+                   select.name == QStringLiteral("--select") ? "\"<id>,<id>,...\"" : "\"x0,y0,x1,y1\"");
+        m_pendingEdits.reset();
+        return;
+    }
+    runPendingEdits();
+}
+
+void MainWindow::runPendingMove(PendingEdits& pending)
+{
+    const EntitySwitch move = pending.moves.takeFirst();
+    const std::optional<EntityMove> read = readEntityMove(move);
+    if (!read) {
+        log::error("app", "{} \"{}\": expected {}", move.name.toStdString(), move.value.toStdString(),
+                   expectedMove(move));
+        m_pendingEdits.reset();
+        return;
+    }
+    // an entity of the selection becomes its current one and the move
+    // takes the whole selection; any other is selected alone
+    const std::vector<u32> selection = m_context.mapSelection();
+    if (std::find(selection.begin(), selection.end(), read->id) != selection.end()) {
+        m_context.selectMapEntities(selection, false, read->id);
+    } else {
+        m_context.selectMapEntityById(read->id);
+    }
+    // the pointer has to see the entity: the camera frames it first
+    m_viewport->frameSelectedEntity();
+    bool sent = false;
+    if (move.name == QStringLiteral("--drag")) {
+        sent = m_viewport->dragSelectedEntityBy(read->values[0], read->values[1]);
+    } else if (move.name == QStringLiteral("--nudge")) {
+        sent = m_viewport->nudgeSelectedEntity(glm::vec3(read->values[0], read->values[1], read->values[2]));
+    } else if (move.name == QStringLiteral("--rotate")) {
+        sent = m_viewport->turnSelectedEntityBy(read->axis, read->values[0]);
+    } else {
+        sent = m_viewport->moveSelectedEntityAlong(read->axis, read->values[0]);
+    }
+    if (!sent) {
+        logUnsentMove(move, read->id);
+        m_pendingEdits.reset();
+        return;
+    }
+    pending.waiting = 1;
+}
+
+void MainWindow::runPendingUndo(PendingEdits& pending)
+{
+    if (!m_history->canUndo()) {
+        log::error("app", "--undo: the Edit menu has nothing to take back");
+        m_pendingEdits.reset();
+        return;
+    }
+    --pending.undo;
+    pending.waiting = 1;
+    m_undo->trigger();
 }
 
 void MainWindow::hoverGizmoSwitch(const QString& value)

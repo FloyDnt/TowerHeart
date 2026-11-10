@@ -8,34 +8,32 @@
 
 namespace th::app {
 
-Result<EditSessions::StepResult> EditSessions::step(const Session& base, const std::filesystem::path& path,
-                                                    const std::filesystem::path& relative, StepKind kind,
-                                                    const lab::EditRequest& request,
-                                                    const lab::TemplateLookup& templates, const std::string& label,
-                                                    const std::vector<lab::EditRequest>& batch)
+Result<EditSessions::StepResult> EditSessions::step(const StepRequest& request)
 {
+    const StepKind kind = request.kind;
     std::optional<lab::EditSession> session;
-    if (base) {
-        session = *base;
+    if (request.base) {
+        session = *request.base;
     } else {
         if (kind != StepKind::Apply) {
             return Error("the file holds no edit to undo or redo");
         }
-        Result<Bytes> data = file::readAll(path);
+        Result<Bytes> data = file::readAll(request.path);
         if (!data) {
             return data.error();
         }
-        Result<lab::EditSession> opened = lab::EditSession::open(std::move(*data), relative);
+        Result<lab::EditSession> opened = lab::EditSession::open(std::move(*data), request.relative);
         if (!opened) {
             return opened.error();
         }
         session = std::move(*opened);
     }
-    session->setTemplateLookup(templates);
-    Result<lab::SessionEdit> edit = kind == StepKind::Apply && !batch.empty() ? session->applyBatch(label, batch)
-                                    : kind == StepKind::Apply                 ? session->apply(request)
-                                    : kind == StepKind::Undo                  ? session->undo()
-                                                                              : session->redo();
+    session->setTemplateLookup(request.templates);
+    Result<lab::SessionEdit> edit = kind == StepKind::Apply && !request.batch.empty()
+                                        ? session->applyBatch(request.label, request.batch)
+                                    : kind == StepKind::Apply ? session->apply(request.request)
+                                    : kind == StepKind::Undo  ? session->undo()
+                                                              : session->redo();
     if (!edit) {
         return edit.error();
     }
