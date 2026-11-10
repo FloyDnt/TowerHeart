@@ -7,6 +7,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <optional>
 
 #ifndef NDEBUG
 #include <th/core/file.hpp>
@@ -428,10 +429,51 @@ void Renderer::renderResolved(const Scene& scene, const Camera& camera, u32 widt
     glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
 }
 
-void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline)
+namespace {
+
+/// The model matrix of an item and whether its mesh is skinned by the
+/// palette of the item.
+struct ItemPose
 {
-    const ShaderProgram& shader =
-        pass == Pass::Pick ? m_pickShader : (pass == Pass::Outline ? m_outlineShader : m_meshShader);
+    glm::mat4 model{1.0f};
+    bool skinned = false;
+};
+
+/// The pose of an item; none, logged, when its palette cannot be drawn: one
+/// past the limit of the buffer, or more than one entry on a mesh without
+/// bone columns.
+std::optional<ItemPose> poseOf(const DrawItem& item)
+{
+    const std::vector<glm::mat4>& palette = item.skinMatrices;
+    if (palette.size() > kMaxPalette) {
+        log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}", palette.size(),
+                   kMaxPalette);
+        return std::nullopt;
+    }
+    ItemPose pose{item.transform, !palette.empty()};
+    if (pose.skinned && !item.mesh->skinned()) {
+        if (palette.size() != 1) {
+            log::error(kLog, "draw item skipped: a palette of {} entries on a mesh without bone columns",
+                       palette.size());
+            return std::nullopt;
+        }
+        // a mesh without bone columns rides its single palette entry whole
+        pose.model = item.transform * palette.front();
+        pose.skinned = false;
+    }
+    return pose;
+}
+
+} // namespace
+
+const ShaderProgram& Renderer::programOf(Pass pass) const
+{
+    return pass == Pass::Pick ? m_pickShader : (pass == Pass::Outline ? m_outlineShader : m_meshShader);
+}
+
+void Renderer::setPassUniforms(const ShaderProgram& shader, const Scene& scene, const glm::mat4& viewProj,
+                               Pass pass) const
+{
     shader.use();
     shader.set("uViewProj", viewProj);
     // the sprite sheets lay their quads along the camera, in every pass alike,
@@ -446,44 +488,52 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         shader.set("uMask", 1);
     }
     if (pass == Pass::Main) {
-        shader.set("uLightDir", glm::normalize(scene.light.direction));
-        shader.set("uLightColor", scene.light.color * scene.light.intensity);
-        shader.set("uAmbient", scene.light.ambient);
-        shader.set("uLight2Dir", glm::normalize(scene.light.direction2));
-        shader.set("uLight2Color", scene.light.color2);
-        // the terrain takes the lights nearest to the eye, as many as the
-        // pass of the game takes
-        const std::vector<ScenePointLight> nearest = nearestPointLights(scene.pointLights, m_eye, kTerrainPointLights);
-        shader.set("uPointCount", static_cast<int>(nearest.size()));
-        for (size_t i = 0; i < nearest.size(); ++i) {
-            const std::string index = "[" + std::to_string(i) + "]";
-            shader.set(("uPointPos" + index).c_str(), nearest[i].position);
-            shader.set(("uPointColor" + index).c_str(), nearest[i].color);
-            shader.set(("uPointAtt" + index).c_str(), nearest[i].attenuation);
-        }
-        const bool fog = m_settings.fog && scene.fog.enabled && scene.fog.end > scene.fog.start;
-        shader.set("uFogEnabled", fog ? 1 : 0);
-        if (fog) {
-            shader.set("uFogColor", scene.fog.color);
-            glUniform2f(shader.uniform("uFogRange"), scene.fog.start, scene.fog.end);
-        }
-        shader.set("uCameraPos", m_eye);
-        shader.set("uDiffuse", 0);
-        shader.set("uCells", 1);
-        shader.set("uSideA", 2);
-        shader.set("uSideB", 3);
-        shader.set("uSideC", 4);
-        shader.set("uSideD", 5);
-        shader.set("uNormalMap", 6);
-        shader.set("uSpecularMap", 7);
-        shader.set("uMask", 8);
-        shader.set("uSelectTint", glm::vec3(scene.selectionColor));
-        shader.set("uViewMode", static_cast<int>(m_settings.viewMode));
-        if (m_settings.wireframe) {
-            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-        }
+        setMainPassUniforms(shader, scene);
     }
-    glUniform2f(shader.uniform("uOutline"), outline.x, outline.y);
+}
+
+void Renderer::setMainPassUniforms(const ShaderProgram& shader, const Scene& scene) const
+{
+    shader.set("uLightDir", glm::normalize(scene.light.direction));
+    shader.set("uLightColor", scene.light.color * scene.light.intensity);
+    shader.set("uAmbient", scene.light.ambient);
+    shader.set("uLight2Dir", glm::normalize(scene.light.direction2));
+    shader.set("uLight2Color", scene.light.color2);
+    // the terrain takes the lights nearest to the eye, as many as the pass of
+    // the game takes
+    const std::vector<ScenePointLight> nearest = nearestPointLights(scene.pointLights, m_eye, kTerrainPointLights);
+    shader.set("uPointCount", static_cast<int>(nearest.size()));
+    for (size_t i = 0; i < nearest.size(); ++i) {
+        const std::string index = "[" + std::to_string(i) + "]";
+        shader.set(("uPointPos" + index).c_str(), nearest[i].position);
+        shader.set(("uPointColor" + index).c_str(), nearest[i].color);
+        shader.set(("uPointAtt" + index).c_str(), nearest[i].attenuation);
+    }
+    const bool fog = m_settings.fog && scene.fog.enabled && scene.fog.end > scene.fog.start;
+    shader.set("uFogEnabled", fog ? 1 : 0);
+    if (fog) {
+        shader.set("uFogColor", scene.fog.color);
+        glUniform2f(shader.uniform("uFogRange"), scene.fog.start, scene.fog.end);
+    }
+    shader.set("uCameraPos", m_eye);
+    shader.set("uDiffuse", 0);
+    shader.set("uCells", 1);
+    shader.set("uSideA", 2);
+    shader.set("uSideB", 3);
+    shader.set("uSideC", 4);
+    shader.set("uSideD", 5);
+    shader.set("uNormalMap", 6);
+    shader.set("uSpecularMap", 7);
+    shader.set("uMask", 8);
+    shader.set("uSelectTint", glm::vec3(scene.selectionColor));
+    shader.set("uViewMode", static_cast<int>(m_settings.viewMode));
+    if (m_settings.wireframe) {
+        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    }
+}
+
+void Renderer::setPassState(const ShaderProgram& shader, const Scene& scene, Pass pass) const
+{
     // the files wind triangles clockwise seen from outside and the space
     // rotation of skinned data keeps that handedness, so the front face is CW
     // and index buffers stay in file order
@@ -500,6 +550,14 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
         glCullFace(GL_BACK);
     }
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_boneUbo);
+}
+
+void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline)
+{
+    const ShaderProgram& shader = programOf(pass);
+    setPassUniforms(shader, scene, viewProj, pass);
+    glUniform2f(shader.uniform("uOutline"), outline.x, outline.y);
+    setPassState(shader, scene, pass);
 
     // a box that misses the frame costs nothing but this test. The outline
     // pass is left out: its silhouette grows a few pixels past the box
@@ -515,170 +573,185 @@ void Renderer::drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pas
             glDepthMask(GL_FALSE);
         }
         for (const DrawItem& item : scene.items) {
-            if (pass == Pass::Main && item.material.blend != blended) {
-                continue;
-            }
-            if (!item.visible || !item.mesh || !item.mesh->valid()) {
-                continue;
-            }
-            if (pass == Pass::Pick && item.material.blend) {
-                // one sees through it, so it neither answers nor hides what
-                // stands behind it
-                continue;
-            }
-            if (pass == Pass::Outline && !item.selected) {
+            if (!takesPart(item, pass, blended)) {
                 continue;
             }
             if (cull && item.hasBounds && !intersects(frustum, item.boundsMin, item.boundsMax)) {
                 ++m_stats.culled;
                 continue;
             }
-            const u32 instances = item.instances ? item.instances->count() : 0;
-            if (item.instances && instances == 0) {
-                continue; // a batch whose instances went away draws nothing
-            }
-            // the copies of a batch stand for entities of their own, so the
-            // batch answers with the id of the copy that was hit
-            const bool perInstancePick = instances > 0 && item.instances->hasIds();
-            const std::vector<glm::mat4>& palette = item.skinMatrices;
-            if (palette.size() > kMaxPalette) {
-                log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}",
-                           palette.size(), kMaxPalette);
-                continue;
-            }
-            bool skinned = !palette.empty();
-            glm::mat4 model = item.transform;
-            if (skinned && !item.mesh->skinned()) {
-                if (palette.size() != 1) {
-                    log::error(kLog, "draw item skipped: a palette of {} entries on a mesh without bone columns",
-                               palette.size());
-                    continue;
-                }
-                // a mesh without bone columns rides its single palette entry whole
-                model = item.transform * palette.front();
-                skinned = false;
-            }
-            shader.set("uModel", model);
-            shader.set("uInfluences", skinned ? static_cast<int>(item.mesh->influences()) : 0);
-            shader.set("uInstanced", instances > 0 ? 1 : 0);
-            shader.set("uSprite", item.spriteSheet ? 1 : 0);
-            if (skinned) {
-                glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(palette.size() * sizeof(glm::mat4)),
-                                palette.data());
-            }
-            if (pass == Pass::Pick) {
-                // an item without an id still draws, with an id of zero: it
-                // answers nothing and hides what stands behind it, which is
-                // what the landscape of a map does for its objects
-                glUniform1ui(shader.uniform("uPickId"), item.pickId);
-                shader.set("uInstancePick", perInstancePick ? 1 : 0);
-                shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
-                if (item.material.alphaTest) {
-                    const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
-                                                    ? item.material.diffuse.get()
-                                                    : &m_neutralTexture;
-                    glActiveTexture(GL_TEXTURE0);
-                    glBindTexture(GL_TEXTURE_2D, texture->id());
-                    const bool fromMask =
-                        item.material.alphaFromMask && item.material.mask && item.material.mask->valid();
-                    if (fromMask) {
-                        glActiveTexture(GL_TEXTURE1);
-                        glBindTexture(GL_TEXTURE_2D, item.material.mask->id());
-                        glActiveTexture(GL_TEXTURE0);
-                    }
-                    shader.set("uAlphaFromMask", fromMask ? 1 : 0);
-                }
-            } else if (pass == Pass::Main) {
-                const GpuTexture* texture = item.material.diffuse && item.material.diffuse->valid()
-                                                ? item.material.diffuse.get()
-                                                : &m_neutralTexture;
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, texture->id());
-                const TerrainMaps* terrain = item.material.terrain.get();
-                shader.set("uTerrain", terrain ? 1 : 0);
-                if (terrain) {
-                    const auto bindUnit = [this](unsigned unit, const GpuTexture& map) {
-                        glActiveTexture(GL_TEXTURE0 + unit);
-                        glBindTexture(GL_TEXTURE_2D, map.valid() ? map.id() : m_neutralTexture.id());
-                    };
-                    bindUnit(1, terrain->cells);
-                    for (unsigned side = 0; side < terrain->sides.size(); ++side) {
-                        // a side the set does not carry paints neutral grey
-                        bindUnit(2 + side, terrain->sides[side]);
-                    }
-                    glActiveTexture(GL_TEXTURE0);
-                    shader.set("uTileSpan", terrain->tileSpan);
-                    shader.set("uSideSpan", terrain->sideSpan);
-                }
-                // the other maps of the record: each bound to its own unit, a
-                // switch saying whether the unit holds anything
-                const auto bindOptional = [this, &shader](unsigned unit, const char* flag,
-                                                          const std::shared_ptr<GpuTexture>& map) {
-                    const bool present = map && map->valid();
-                    glActiveTexture(GL_TEXTURE0 + unit);
-                    glBindTexture(GL_TEXTURE_2D, present ? map->id() : m_neutralTexture.id());
-                    shader.set(flag, present ? 1 : 0);
-                    return present;
-                };
-                bindOptional(6, "uHasNormalMap", item.material.normalMap);
-                bindOptional(7, "uHasSpecularMap", item.material.specularMap);
-                const bool mask = bindOptional(8, "uHasMask", item.material.mask);
-                glActiveTexture(GL_TEXTURE0);
-                shader.set("uAlphaFromMask", item.material.alphaFromMask && mask ? 1 : 0);
-                shader.set("uSpecularPower", item.material.specularPower);
-                shader.set("uSpecularStrength", item.material.specularStrength);
-                shader.set("uSpecularColor", item.material.specularColor);
-                shader.set("uColor", item.material.color);
-                shader.set("uUnlit", item.material.unlit ? 1 : 0);
-                shader.set("uFlatColor", item.material.flatColor ? 1 : 0);
-                shader.set("uVertexColor", vertexColorModeOf(item, m_settings.vertexColors));
-                shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
-                shader.set("uSelected", item.selected ? 1 : 0);
-            }
-            // a border is a silhouette, so the two sided switch of the material has
-            // no say in the outline pass
-            if (pass != Pass::Outline) {
-                if (item.material.doubleSided) {
-                    glDisable(GL_CULL_FACE);
-                } else {
-                    glEnable(GL_CULL_FACE);
-                }
-            }
-
-            glBindVertexArray(item.mesh->vao());
-            if (instances > 0) {
-                bindInstanceBuffer(*item.instances);
-            }
-            const u32 copies = instances > 0 ? instances : 1;
-            if (item.mesh->indexCount() > 0) {
-                if (instances > 0) {
-                    glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()),
-                                            GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(instances));
-                } else {
-                    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()), GL_UNSIGNED_INT,
-                                   nullptr);
-                }
-                m_stats.triangles += static_cast<u64>(item.mesh->indexCount() / 3) * copies;
-            } else {
-                if (instances > 0) {
-                    glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()),
-                                          static_cast<GLsizei>(instances));
-                } else {
-                    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()));
-                }
-                m_stats.triangles += static_cast<u64>(item.mesh->vertexCount() / 3) * copies;
-            }
-            if (instances > 0) {
-                unbindInstanceBuffer();
-                m_stats.instances += instances;
-            }
-            ++m_stats.drawCalls;
+            drawItem(shader, item, pass);
         }
     }
     glBindVertexArray(0);
     glDisable(GL_CULL_FACE);
     glDepthMask(GL_TRUE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); // wireframe never leaks into the next pass
+}
+
+bool Renderer::takesPart(const DrawItem& item, Pass pass, bool blended)
+{
+    if (pass == Pass::Main && item.material.blend != blended) {
+        return false;
+    }
+    if (!item.visible || !item.mesh || !item.mesh->valid()) {
+        return false;
+    }
+    if (pass == Pass::Pick && item.material.blend) {
+        // one sees through it, so it neither answers nor hides what stands
+        // behind it
+        return false;
+    }
+    return pass != Pass::Outline || item.selected;
+}
+
+void Renderer::drawItem(const ShaderProgram& shader, const DrawItem& item, Pass pass)
+{
+    const u32 instances = item.instances ? item.instances->count() : 0;
+    if (item.instances && instances == 0) {
+        return; // a batch whose instances went away draws nothing
+    }
+    // the copies of a batch stand for entities of their own, so the batch
+    // answers with the id of the copy that was hit
+    const bool perInstancePick = instances > 0 && item.instances->hasIds();
+    const std::optional<ItemPose> pose = poseOf(item);
+    if (!pose) {
+        return;
+    }
+    shader.set("uModel", pose->model);
+    shader.set("uInfluences", pose->skinned ? static_cast<int>(item.mesh->influences()) : 0);
+    shader.set("uInstanced", instances > 0 ? 1 : 0);
+    shader.set("uSprite", item.spriteSheet ? 1 : 0);
+    if (pose->skinned) {
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(item.skinMatrices.size() * sizeof(glm::mat4)),
+                        item.skinMatrices.data());
+    }
+    if (pass == Pass::Pick) {
+        bindPickMaterial(shader, item, perInstancePick);
+    } else if (pass == Pass::Main) {
+        bindMainMaterial(shader, item);
+    }
+    // a border is a silhouette, so the two sided switch of the material has
+    // no say in the outline pass
+    if (pass != Pass::Outline) {
+        if (item.material.doubleSided) {
+            glDisable(GL_CULL_FACE);
+        } else {
+            glEnable(GL_CULL_FACE);
+        }
+    }
+    submitDraw(item, instances);
+}
+
+void Renderer::bindPickMaterial(const ShaderProgram& shader, const DrawItem& item, bool perInstancePick) const
+{
+    // an item without an id still draws, with an id of zero: it answers
+    // nothing and hides what stands behind it, which is what the landscape of
+    // a map does for its objects
+    glUniform1ui(shader.uniform("uPickId"), item.pickId);
+    shader.set("uInstancePick", perInstancePick ? 1 : 0);
+    shader.set("uAlphaTest", item.material.alphaTest ? 1 : 0);
+    if (!item.material.alphaTest) {
+        return;
+    }
+    const GpuTexture* texture =
+        item.material.diffuse && item.material.diffuse->valid() ? item.material.diffuse.get() : &m_neutralTexture;
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture->id());
+    const bool fromMask = item.material.alphaFromMask && item.material.mask && item.material.mask->valid();
+    if (fromMask) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, item.material.mask->id());
+        glActiveTexture(GL_TEXTURE0);
+    }
+    shader.set("uAlphaFromMask", fromMask ? 1 : 0);
+}
+
+void Renderer::bindMainMaterial(const ShaderProgram& shader, const DrawItem& item) const
+{
+    const DrawMaterial& material = item.material;
+    const GpuTexture* texture =
+        material.diffuse && material.diffuse->valid() ? material.diffuse.get() : &m_neutralTexture;
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture->id());
+    const TerrainMaps* terrain = material.terrain.get();
+    shader.set("uTerrain", terrain ? 1 : 0);
+    if (terrain) {
+        bindTerrainMaps(shader, *terrain);
+    }
+    // the other maps of the record: each bound to its own unit, a switch
+    // saying whether the unit holds anything
+    bindOptionalMap(shader, 6, "uHasNormalMap", material.normalMap);
+    bindOptionalMap(shader, 7, "uHasSpecularMap", material.specularMap);
+    const bool mask = bindOptionalMap(shader, 8, "uHasMask", material.mask);
+    glActiveTexture(GL_TEXTURE0);
+    shader.set("uAlphaFromMask", material.alphaFromMask && mask ? 1 : 0);
+    shader.set("uSpecularPower", material.specularPower);
+    shader.set("uSpecularStrength", material.specularStrength);
+    shader.set("uSpecularColor", material.specularColor);
+    shader.set("uColor", material.color);
+    shader.set("uUnlit", material.unlit ? 1 : 0);
+    shader.set("uFlatColor", material.flatColor ? 1 : 0);
+    shader.set("uVertexColor", vertexColorModeOf(item, m_settings.vertexColors));
+    shader.set("uAlphaTest", material.alphaTest ? 1 : 0);
+    shader.set("uSelected", item.selected ? 1 : 0);
+}
+
+void Renderer::bindTerrainMaps(const ShaderProgram& shader, const TerrainMaps& terrain) const
+{
+    const auto bindUnit = [this](unsigned unit, const GpuTexture& map) {
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D, map.valid() ? map.id() : m_neutralTexture.id());
+    };
+    bindUnit(1, terrain.cells);
+    for (unsigned side = 0; side < terrain.sides.size(); ++side) {
+        // a side the set does not carry paints neutral grey
+        bindUnit(2 + side, terrain.sides[side]);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    shader.set("uTileSpan", terrain.tileSpan);
+    shader.set("uSideSpan", terrain.sideSpan);
+}
+
+bool Renderer::bindOptionalMap(const ShaderProgram& shader, unsigned unit, const char* flag,
+                               const std::shared_ptr<GpuTexture>& map) const
+{
+    const bool present = map && map->valid();
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(GL_TEXTURE_2D, present ? map->id() : m_neutralTexture.id());
+    shader.set(flag, present ? 1 : 0);
+    return present;
+}
+
+void Renderer::submitDraw(const DrawItem& item, u32 instances)
+{
+    glBindVertexArray(item.mesh->vao());
+    if (instances > 0) {
+        bindInstanceBuffer(*item.instances);
+    }
+    const u32 copies = instances > 0 ? instances : 1;
+    if (item.mesh->indexCount() > 0) {
+        if (instances > 0) {
+            glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()), GL_UNSIGNED_INT,
+                                    nullptr, static_cast<GLsizei>(instances));
+        } else {
+            glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(item.mesh->indexCount()), GL_UNSIGNED_INT, nullptr);
+        }
+        m_stats.triangles += static_cast<u64>(item.mesh->indexCount() / 3) * copies;
+    } else {
+        if (instances > 0) {
+            glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()),
+                                  static_cast<GLsizei>(instances));
+        } else {
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(item.mesh->vertexCount()));
+        }
+        m_stats.triangles += static_cast<u64>(item.mesh->vertexCount() / 3) * copies;
+    }
+    if (instances > 0) {
+        unbindInstanceBuffer();
+        m_stats.instances += instances;
+    }
+    ++m_stats.drawCalls;
 }
 
 void Renderer::drawSky(const Scene& scene, const glm::mat4& viewProj)

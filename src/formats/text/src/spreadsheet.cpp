@@ -303,6 +303,302 @@ Result<Sheet> parseSheet(std::string_view xml)
 
 namespace {
 
+/// The place ss:Index names, counted from 1, as an index from 0; none when
+/// the tag carries none. Refused when it is no count or lies in front of
+/// `next`, the first place the tag may take: the rows and the cells of a
+/// sheet only ever move on.
+Result<std::optional<size_t>> indexAttribute(std::string_view attributes, size_t next, std::string_view what)
+{
+    bool ok = true;
+    const std::optional<size_t> index = countAttribute(attributes, "ss:Index", ok);
+    if (index && (*index == 0 || *index - 1 < next)) {
+        return Error(str::format("a {} index runs backwards", what));
+    }
+    if (!ok) {
+        return Error(str::format("a {} index is not a number", what));
+    }
+    if (!index) {
+        return std::optional<size_t>();
+    }
+    return std::optional<size_t>(*index - 1);
+}
+
+/// Reads the one table of a workbook tag by tag. The layout of the sheet -
+/// the rows, the cursor of the cells with the columns ss:Index skips, and
+/// where each row and cell lies when a layout is asked for - is kept apart
+/// from the reading of the value of a cell: its Data element, its type, the
+/// text of a formatted cell, the comment a header cell carries.
+class SheetReader
+{
+public:
+    SheetReader(std::string_view xml, std::vector<RowPlace>* layout) : m_xml(xml), m_layout(layout) {}
+
+    /// One tag of the document, in the order written.
+    [[nodiscard]] Status take(const Tag& tag);
+
+    /// The table once every tag is read; `unterminated` when the scanner
+    /// stopped on a tag without its '>'.
+    [[nodiscard]] Result<Sheet> finish(bool unterminated);
+
+private:
+    // the value of a cell
+    void takeDataEnd(const Tag& tag);
+    void takeComment(const Tag& tag);
+    [[nodiscard]] Status takeDataOpen(const Tag& tag);
+
+    // the layout of the sheet
+    [[nodiscard]] Status takeLayout(const Tag& tag);
+    [[nodiscard]] Status takeTable(const Tag& tag);
+    [[nodiscard]] Status openRow(const Tag& tag);
+    [[nodiscard]] Status closeRow();
+    [[nodiscard]] Status openCell(const Tag& tag);
+    [[nodiscard]] Status closeCell(const Tag& tag);
+    /// The value read into the column of the cursor, which moves on by one.
+    void placeValue(std::string value);
+
+    std::string_view m_xml;
+    std::vector<RowPlace>* m_layout;
+    Sheet m_sheet;
+    std::string m_worksheet;
+    std::vector<std::string> m_row;
+    size_t m_tables = 0;
+    size_t m_column = 0;
+    bool m_root = true;
+    bool m_inTable = false;
+    bool m_inRow = false;
+    bool m_inCell = false;
+    RowPlace m_rowPlace;
+    CellPlace m_cellPlace;
+
+    std::string m_value;
+    bool m_haveValue = false;
+    size_t m_dataStart = npos;
+    size_t m_commentDepth = 0;
+};
+
+Status SheetReader::take(const Tag& tag)
+{
+    if (m_root) {
+        if (tag.name != "Workbook") {
+            return Error("not a workbook of the game: the root element is " + std::string(tag.name));
+        }
+        m_root = false;
+        return Status::success();
+    }
+    if (m_dataStart != npos) {
+        takeDataEnd(tag);
+        return Status::success();
+    }
+    if (tag.name == "Comment") {
+        takeComment(tag);
+        return Status::success();
+    }
+    const bool inValue = m_inCell && m_commentDepth == 0;
+    if (inValue && !m_haveValue && !tag.closing && isDataTag(tag.name)) {
+        return takeDataOpen(tag);
+    }
+    if (inValue && tag.name != "Cell") {
+        // a second Data, a NamedCell: kept when the cell is written again
+        m_cellPlace.hasOther = true;
+    }
+    return takeLayout(tag);
+}
+
+/// A tag of the layout: the worksheet, the table, a row, a cell.
+Status SheetReader::takeLayout(const Tag& tag)
+{
+    if (tag.name == "Worksheet") {
+        if (!tag.closing) {
+            const std::optional<std::string_view> name = attribute(tag.attributes, "ss:Name");
+            m_worksheet = name ? textOf(*name) : std::string();
+        }
+        return Status::success();
+    }
+    if (tag.name == "Table") {
+        return takeTable(tag);
+    }
+    if (!m_inTable) {
+        return Status::success();
+    }
+    if (tag.name == "Row") {
+        return tag.closing ? closeRow() : openRow(tag);
+    }
+    if (tag.name == "Cell" && m_inRow) {
+        return tag.closing ? closeCell(tag) : openCell(tag);
+    }
+    return Status::success();
+}
+
+/// Inside a cell value: its own markup is skipped, the closing tag ends it.
+void SheetReader::takeDataEnd(const Tag& tag)
+{
+    if (tag.closing && isDataTag(tag.name)) {
+        m_value = textOf(m_xml.substr(m_dataStart, tag.begin - m_dataStart));
+        m_haveValue = true;
+        m_cellPlace.dataCloseBegin = tag.begin;
+        m_cellPlace.dataEnd = tag.end;
+        m_dataStart = npos;
+    } else {
+        m_cellPlace.formatted = true;
+    }
+}
+
+/// The developers' comment on a header cell carries a Data of its own, which
+/// is not the value of the cell.
+void SheetReader::takeComment(const Tag& tag)
+{
+    if (tag.closing) {
+        m_commentDepth -= m_commentDepth > 0 ? 1 : 0;
+    } else if (!tag.selfClosing) {
+        ++m_commentDepth;
+    }
+    m_cellPlace.hasOther = m_cellPlace.hasOther || m_inCell;
+}
+
+Status SheetReader::takeDataOpen(const Tag& tag)
+{
+    const std::optional<std::string_view> type = attribute(tag.attributes, "ss:Type");
+    if (!type || (*type != "String" && *type != "Number" && *type != "Boolean")) {
+        return Error("cell data of an unexpected type: " + std::string(type ? *type : "none"));
+    }
+    m_cellPlace.dataBegin = tag.begin;
+    m_cellPlace.dataOpenEnd = tag.end;
+    m_cellPlace.dataType = *type;
+    m_cellPlace.formatted = tag.attributes.find("html40") != std::string_view::npos;
+    if (tag.selfClosing) {
+        m_haveValue = true; // <Data ss:Type="String"/> is an empty cell
+        m_cellPlace.dataSelfClosing = true;
+        m_cellPlace.dataCloseBegin = tag.end;
+        m_cellPlace.dataEnd = tag.end;
+    } else {
+        m_dataStart = tag.end;
+    }
+    return Status::success();
+}
+
+Status SheetReader::takeTable(const Tag& tag)
+{
+    if (tag.closing) {
+        m_inTable = false;
+    } else if (++m_tables > 1) {
+        return Error("the workbook holds more than one table");
+    } else {
+        m_inTable = !tag.selfClosing;
+        m_sheet.name = m_worksheet;
+    }
+    return Status::success();
+}
+
+Status SheetReader::openRow(const Tag& tag)
+{
+    if (m_inRow) {
+        return Error("a row begins inside a row");
+    }
+    // ss:Index says where the row sits on the sheet. Nothing addresses a row
+    // by that position - the dictionary reads columns by name - and the empty
+    // templates of the packs end on a formatting row at 65536, so the rows are
+    // kept as they are written.
+    if (Result<std::optional<size_t>> index = indexAttribute(tag.attributes, m_sheet.rows.size(), "row"); !index) {
+        return index.error();
+    }
+    m_column = 0;
+    m_rowPlace = RowPlace{};
+    m_rowPlace.openEnd = tag.end;
+    m_rowPlace.selfClosing = tag.selfClosing;
+    if (tag.selfClosing) {
+        m_sheet.rows.emplace_back();
+        if (m_layout) {
+            m_layout->push_back(std::move(m_rowPlace));
+        }
+    } else {
+        m_inRow = true;
+    }
+    return Status::success();
+}
+
+Status SheetReader::closeRow()
+{
+    if (!m_inRow) {
+        return Error("a row ends where none began");
+    }
+    m_sheet.rows.push_back(std::move(m_row));
+    m_row.clear();
+    if (m_layout) {
+        m_layout->push_back(std::move(m_rowPlace));
+    }
+    m_inRow = false;
+    return Status::success();
+}
+
+Status SheetReader::openCell(const Tag& tag)
+{
+    if (m_inCell) {
+        return Error("a cell begins inside a cell");
+    }
+    // ss:Index names the column; the cells it skips are not written
+    Result<std::optional<size_t>> index = indexAttribute(tag.attributes, m_column, "cell");
+    if (!index) {
+        return index.error();
+    }
+    m_column = index->value_or(m_column);
+    m_cellPlace = CellPlace{};
+    m_cellPlace.column = m_column;
+    m_cellPlace.begin = tag.begin;
+    m_cellPlace.openEnd = tag.end;
+    m_cellPlace.attributes = tag.attributes;
+    m_cellPlace.selfClosing = tag.selfClosing;
+    m_cellPlace.hasIndex = index->has_value();
+    m_cellPlace.hasFormula = attribute(tag.attributes, "ss:Formula").has_value();
+    if (tag.selfClosing) {
+        m_cellPlace.closeBegin = tag.end;
+        m_cellPlace.end = tag.end;
+        placeValue(std::string());
+    } else {
+        m_inCell = true;
+        m_haveValue = false;
+        m_value.clear();
+    }
+    return Status::success();
+}
+
+Status SheetReader::closeCell(const Tag& tag)
+{
+    if (!m_inCell) {
+        return Error("a cell ends where none began");
+    }
+    m_cellPlace.closeBegin = tag.begin;
+    m_cellPlace.end = tag.end;
+    placeValue(std::move(m_value));
+    m_value.clear();
+    m_inCell = false;
+    m_haveValue = false;
+    return Status::success();
+}
+
+void SheetReader::placeValue(std::string value)
+{
+    m_row.resize(m_column);
+    m_row.push_back(std::move(value));
+    if (m_layout) {
+        m_rowPlace.cells.push_back(m_cellPlace);
+    }
+    ++m_column;
+}
+
+Result<Sheet> SheetReader::finish(bool unterminated)
+{
+    if (unterminated) {
+        return Error("a tag of the workbook is not terminated");
+    }
+    if (m_inTable || m_inRow || m_inCell || m_dataStart != npos) {
+        return Error("the workbook ends inside an element");
+    }
+    if (m_tables == 0) {
+        return Error("the workbook holds no table");
+    }
+    return std::move(m_sheet);
+}
+
 Result<Sheet> readSheet(std::string_view xml, std::vector<RowPlace>* layout)
 {
     // The pack copies store the text with the NUL their size field counts.
@@ -312,214 +608,14 @@ Result<Sheet> readSheet(std::string_view xml, std::vector<RowPlace>* layout)
     if (!str::startsWith(xml, kDeclaration)) {
         return Error("not a workbook of the game: it does not open on the XML declaration");
     }
-
-    Sheet sheet;
-    std::string worksheet;
-    std::vector<std::string> row;
-    std::string value;
-    size_t tables = 0;
-    size_t column = 0;
-    size_t commentDepth = 0;
-    size_t dataStart = npos;
-    bool root = true;
-    bool inTable = false;
-    bool inRow = false;
-    bool inCell = false;
-    bool haveValue = false;
-    RowPlace rowPlace;
-    CellPlace cellPlace;
-
+    SheetReader reader(xml, layout);
     TagScanner scanner(xml);
     while (const std::optional<Tag> tag = scanner.next()) {
-        if (root) {
-            if (tag->name != "Workbook") {
-                return Error("not a workbook of the game: the root element is " + std::string(tag->name));
-            }
-            root = false;
-            continue;
-        }
-        if (dataStart != npos) {
-            // inside a cell value: its own markup is skipped, the closing tag ends it
-            if (tag->closing && isDataTag(tag->name)) {
-                value = textOf(xml.substr(dataStart, tag->begin - dataStart));
-                haveValue = true;
-                if (layout) {
-                    cellPlace.dataCloseBegin = tag->begin;
-                    cellPlace.dataEnd = tag->end;
-                }
-                dataStart = npos;
-            } else if (layout) {
-                cellPlace.formatted = true;
-            }
-            continue;
-        }
-        if (tag->name == "Comment") {
-            // the developers' comment on a header cell carries a Data of its
-            // own, which is not the value of the cell
-            if (tag->closing) {
-                commentDepth -= commentDepth > 0 ? 1 : 0;
-            } else if (!tag->selfClosing) {
-                ++commentDepth;
-            }
-            cellPlace.hasOther = cellPlace.hasOther || inCell;
-            continue;
-        }
-        if (inCell && commentDepth == 0 && !haveValue && !tag->closing && isDataTag(tag->name)) {
-            const std::optional<std::string_view> type = attribute(tag->attributes, "ss:Type");
-            if (!type || (*type != "String" && *type != "Number" && *type != "Boolean")) {
-                return Error("cell data of an unexpected type: " + std::string(type ? *type : "none"));
-            }
-            if (layout) {
-                cellPlace.dataBegin = tag->begin;
-                cellPlace.dataOpenEnd = tag->end;
-                cellPlace.dataType = *type;
-                cellPlace.formatted = tag->attributes.find("html40") != std::string_view::npos;
-            }
-            if (tag->selfClosing) {
-                haveValue = true; // <Data ss:Type="String"/> is an empty cell
-                cellPlace.dataSelfClosing = true;
-                cellPlace.dataCloseBegin = tag->end;
-                cellPlace.dataEnd = tag->end;
-            } else {
-                dataStart = tag->end;
-            }
-            continue;
-        }
-        if (inCell && commentDepth == 0 && tag->name != "Cell") {
-            // a second Data, a NamedCell: kept when the cell is written again
-            cellPlace.hasOther = true;
-        }
-        if (tag->name == "Worksheet") {
-            if (!tag->closing) {
-                const std::optional<std::string_view> name = attribute(tag->attributes, "ss:Name");
-                worksheet = name ? textOf(*name) : std::string();
-            }
-            continue;
-        }
-        if (tag->name == "Table") {
-            if (tag->closing) {
-                inTable = false;
-            } else if (++tables > 1) {
-                return Error("the workbook holds more than one table");
-            } else {
-                inTable = !tag->selfClosing;
-                sheet.name = worksheet;
-            }
-            continue;
-        }
-        if (!inTable) {
-            continue;
-        }
-        if (tag->name == "Row") {
-            if (tag->closing) {
-                if (!inRow) {
-                    return Error("a row ends where none began");
-                }
-                sheet.rows.push_back(std::move(row));
-                row.clear();
-                if (layout) {
-                    layout->push_back(std::move(rowPlace));
-                }
-                inRow = false;
-                continue;
-            }
-            if (inRow) {
-                return Error("a row begins inside a row");
-            }
-            // ss:Index says where the row sits on the sheet. Nothing addresses
-            // a row by that position - the dictionary reads columns by name -
-            // and the empty templates of the packs end on a formatting row at
-            // 65536, so the rows are kept as they are written.
-            bool ok = true;
-            if (const std::optional<size_t> index = countAttribute(tag->attributes, "ss:Index", ok)) {
-                if (*index == 0 || *index - 1 < sheet.rows.size()) {
-                    return Error("a row index runs backwards");
-                }
-            }
-            if (!ok) {
-                return Error("a row index is not a number");
-            }
-            column = 0;
-            rowPlace = RowPlace{};
-            rowPlace.openEnd = tag->end;
-            rowPlace.selfClosing = tag->selfClosing;
-            if (tag->selfClosing) {
-                sheet.rows.emplace_back();
-                if (layout) {
-                    layout->push_back(std::move(rowPlace));
-                }
-            } else {
-                inRow = true;
-            }
-            continue;
-        }
-        if (tag->name == "Cell" && inRow) {
-            if (tag->closing) {
-                if (!inCell) {
-                    return Error("a cell ends where none began");
-                }
-                row.resize(column);
-                row.push_back(std::move(value));
-                value.clear();
-                if (layout) {
-                    cellPlace.closeBegin = tag->begin;
-                    cellPlace.end = tag->end;
-                    rowPlace.cells.push_back(cellPlace);
-                }
-                ++column;
-                inCell = false;
-                haveValue = false;
-                continue;
-            }
-            if (inCell) {
-                return Error("a cell begins inside a cell");
-            }
-            // ss:Index names the column; the cells it skips are not written
-            bool ok = true;
-            const std::optional<size_t> index = countAttribute(tag->attributes, "ss:Index", ok);
-            if (index) {
-                if (*index == 0 || *index - 1 < column) {
-                    return Error("a cell index runs backwards");
-                }
-                column = *index - 1;
-            }
-            if (!ok) {
-                return Error("a cell index is not a number");
-            }
-            cellPlace = CellPlace{};
-            cellPlace.column = column;
-            cellPlace.begin = tag->begin;
-            cellPlace.openEnd = tag->end;
-            cellPlace.attributes = tag->attributes;
-            cellPlace.selfClosing = tag->selfClosing;
-            cellPlace.hasIndex = index.has_value();
-            cellPlace.hasFormula = attribute(tag->attributes, "ss:Formula").has_value();
-            if (tag->selfClosing) {
-                row.resize(column);
-                row.emplace_back();
-                if (layout) {
-                    cellPlace.closeBegin = tag->end;
-                    cellPlace.end = tag->end;
-                    rowPlace.cells.push_back(cellPlace);
-                }
-                ++column;
-            } else {
-                inCell = true;
-                haveValue = false;
-                value.clear();
-            }
+        if (Status status = reader.take(*tag); !status) {
+            return status.error();
         }
     }
-    if (scanner.failed()) {
-        return Error("a tag of the workbook is not terminated");
-    }
-    if (inTable || inRow || inCell || dataStart != npos) {
-        return Error("the workbook ends inside an element");
-    }
-    if (tables == 0) {
-        return Error("the workbook holds no table");
-    }
-    return sheet;
+    return reader.finish(scanner.failed());
 }
 
 } // namespace
@@ -568,7 +664,11 @@ std::string_view cellChangeName(CellChange change)
     return "unchanged";
 }
 
-Result<CellRewrite> rewriteCell(std::string_view xml, size_t row, size_t column, std::string_view text)
+namespace {
+
+/// The text a cell takes: UTF-8 with no control character but a line feed
+/// and a tab.
+Status checkCellText(std::string_view text)
 {
     if (!str::isUtf8(text)) {
         return Error("the text is not UTF-8");
@@ -580,103 +680,171 @@ Result<CellRewrite> rewriteCell(std::string_view xml, size_t row, size_t column,
                                    : str::format("the text holds the control character {}", static_cast<int>(c)));
         }
     }
+    return Status::success();
+}
+
+/// The cell of a row at a column, if the row writes one, and the cells the
+/// row writes in front of it and behind it.
+struct CellNeighbours
+{
+    const CellPlace* cell = nullptr;
+    const CellPlace* previous = nullptr;
+    const CellPlace* next = nullptr;
+};
+
+CellNeighbours neighboursOf(const RowPlace& row, size_t column)
+{
+    CellNeighbours out;
+    for (const CellPlace& each : row.cells) {
+        if (each.column < column) {
+            out.previous = &each;
+        } else if (each.column == column) {
+            out.cell = &each;
+        } else if (out.next == nullptr) {
+            out.next = &each;
+        }
+    }
+    return out;
+}
+
+/// What a rewrite works on: the text, the row and the cell with its
+/// neighbours, the column, and the new text escaped and as a Data element.
+struct CellContext
+{
+    std::string_view xml;
+    const RowPlace& row;
+    CellNeighbours around;
+    size_t column = 0;
+    std::string escaped;
+    std::string data;
+};
+
+/// One change of the text: the bytes from `from` to `to` replaced by `with`.
+struct CellSplice
+{
+    size_t from = 0;
+    size_t to = 0;
+    std::string with;
+    CellChange change = CellChange::Unchanged;
+};
+
+/// A cell the row does not write, put in behind the cell before it. An
+/// index only where the column does not follow the cell before it, as the
+/// sheets write it; the cell behind the gap names its column already, so it
+/// stays where it is.
+CellSplice insertedCell(const CellContext& at)
+{
+    const CellPlace* previous = at.around.previous;
+    const bool indexed = at.column != (previous != nullptr ? previous->column + 1 : 0);
+    std::string inserted;
+    if (const CellPlace* sibling = at.around.next != nullptr ? at.around.next : previous) {
+        const size_t start = lineStartOf(at.xml, sibling->begin);
+        inserted = std::string(at.xml.substr(start, sibling->begin - start));
+    }
+    inserted += "<Cell";
+    if (indexed) {
+        inserted += str::format(" ss:Index=\"{}\"", at.column + 1);
+    }
+    inserted += ">" + at.data + "</Cell>";
+    const size_t place = previous != nullptr ? previous->end : at.row.openEnd;
+    return {place, place, std::move(inserted), CellChange::Inserted};
+}
+
+/// A cell without a Data element given one.
+CellSplice writtenCell(const CellContext& at)
+{
+    const CellPlace& cell = *at.around.cell;
+    if (cell.selfClosing) {
+        return {cell.begin, cell.end, "<Cell" + std::string(cell.attributes) + ">" + at.data + "</Cell>",
+                CellChange::Written};
+    }
+    return {cell.openEnd, cell.openEnd, at.data, CellChange::Written};
+}
+
+/// The sheets write an empty cell without a Data element, and leave out a
+/// cell that would carry nothing but its column.
+CellSplice emptiedCell(const CellContext& at)
+{
+    const CellPlace& cell = *at.around.cell;
+    const bool alone = !cell.hasOther && blank(at.xml.substr(cell.openEnd, cell.dataBegin - cell.openEnd)) &&
+                       blank(at.xml.substr(cell.dataEnd, cell.closeBegin - cell.dataEnd));
+    if (!alone) {
+        return {cell.dataBegin, cell.dataEnd, {}, CellChange::Emptied};
+    }
+    if (onlyIndex(cell.attributes) && (at.around.next == nullptr || at.around.next->hasIndex)) {
+        return {lineStartOf(at.xml, cell.begin), cell.end, {}, CellChange::Removed};
+    }
+    return {cell.begin, cell.end, "<Cell" + std::string(cell.attributes) + "/>", CellChange::Emptied};
+}
+
+/// The text of a plain String cell replaced in place; any other Data element
+/// replaced by a plain String one.
+CellSplice replacedData(const CellContext& at)
+{
+    const CellPlace& cell = *at.around.cell;
+    if (!cell.formatted && cell.dataType == "String" && !cell.dataSelfClosing) {
+        return {cell.dataOpenEnd, cell.dataCloseBegin, at.escaped, CellChange::Replaced};
+    }
+    return {cell.dataBegin, cell.dataEnd, at.data,
+            cell.formatted || cell.dataType != "String" ? CellChange::Plain : CellChange::Replaced};
+}
+
+/// The change the text makes to the cell; refused on a cell with a formula.
+Result<CellSplice> spliceOf(const CellContext& at, std::string_view text, CellPosition position)
+{
+    const CellPlace* cell = at.around.cell;
+    if (cell == nullptr) {
+        return text.empty() ? CellSplice{} : insertedCell(at);
+    }
+    if (cell->hasFormula) {
+        return Error(str::format("the cell at row {}, column {} holds a formula, whose result the sheet would write "
+                                 "again",
+                                 position.row, position.column + 1));
+    }
+    if (cell->dataBegin == npos) {
+        return text.empty() ? CellSplice{} : writtenCell(at);
+    }
+    return text.empty() ? emptiedCell(at) : replacedData(at);
+}
+
+} // namespace
+
+Result<CellRewrite> rewriteCell(std::string_view xml, CellPosition position, std::string_view text)
+{
+    if (Status status = checkCellText(text); !status) {
+        return status.error();
+    }
     std::vector<RowPlace> rows;
     Result<Sheet> sheet = readSheet(xml, &rows);
     if (!sheet) {
         return sheet.error();
     }
-    if (row >= rows.size()) {
-        return Error(str::format("the table has {} rows; there is no row {}", rows.size(), row));
+    if (position.row >= rows.size()) {
+        return Error(str::format("the table has {} rows; there is no row {}", rows.size(), position.row));
     }
-    const RowPlace& place = rows[row];
-    if (place.selfClosing) {
-        return Error(str::format("row {} is written as <Row/>, which holds no cell", row));
+    const RowPlace& row = rows[position.row];
+    if (row.selfClosing) {
+        return Error(str::format("row {} is written as <Row/>, which holds no cell", position.row));
     }
-    const CellPlace* cell = nullptr;
-    const CellPlace* previous = nullptr;
-    const CellPlace* next = nullptr;
-    for (const CellPlace& each : place.cells) {
-        if (each.column < column) {
-            previous = &each;
-        } else if (each.column == column) {
-            cell = &each;
-        } else if (next == nullptr) {
-            next = &each;
-        }
-    }
-
-    CellRewrite out;
-    out.oldText = std::string(sheet->cell(row, column));
     const std::string escaped = escapeCellText(text);
-    const std::string data = "<Data ss:Type=\"String\">" + escaped + "</Data>";
-    const auto splice = [&](size_t from, size_t to, std::string_view with, CellChange change) {
-        out.xml.reserve(xml.size() - (to - from) + with.size());
-        out.xml.append(xml.substr(0, from));
-        out.xml.append(with);
-        out.xml.append(xml.substr(to));
-        out.change = change;
-        return std::move(out);
-    };
-    const auto unchanged = [&]() {
-        out.xml = std::string(xml);
-        out.change = CellChange::Unchanged;
-        return std::move(out);
-    };
-
-    if (cell == nullptr) {
-        if (text.empty()) {
-            return unchanged();
-        }
-        // an index only where the column does not follow the cell before it,
-        // as the sheets write it; the cell behind the gap names its column
-        // already, so it stays where it is
-        const bool indexed = column != (previous != nullptr ? previous->column + 1 : 0);
-        std::string inserted;
-        if (const CellPlace* sibling = next != nullptr ? next : previous) {
-            const size_t start = lineStartOf(xml, sibling->begin);
-            inserted = std::string(xml.substr(start, sibling->begin - start));
-        }
-        inserted += "<Cell";
-        if (indexed) {
-            inserted += str::format(" ss:Index=\"{}\"", column + 1);
-        }
-        inserted += ">" + data + "</Cell>";
-        const size_t at = previous != nullptr ? previous->end : place.openEnd;
-        return splice(at, at, inserted, CellChange::Inserted);
+    const CellContext at{xml,
+                         row,
+                         neighboursOf(row, position.column),
+                         position.column,
+                         escaped,
+                         "<Data ss:Type=\"String\">" + escaped + "</Data>"};
+    Result<CellSplice> splice = spliceOf(at, text, position);
+    if (!splice) {
+        return splice.error();
     }
-    if (cell->hasFormula) {
-        return Error(str::format("the cell at row {}, column {} holds a formula, whose result the sheet would write "
-                                 "again",
-                                 row, column + 1));
-    }
-    const std::string attributes(cell->attributes);
-    if (cell->dataBegin == npos) {
-        if (text.empty()) {
-            return unchanged();
-        }
-        if (cell->selfClosing) {
-            return splice(cell->begin, cell->end, "<Cell" + attributes + ">" + data + "</Cell>", CellChange::Written);
-        }
-        return splice(cell->openEnd, cell->openEnd, data, CellChange::Written);
-    }
-    if (text.empty()) {
-        // the sheets write an empty cell without a Data element, and leave out
-        // a cell that would carry nothing but its column
-        const bool alone = !cell->hasOther && blank(xml.substr(cell->openEnd, cell->dataBegin - cell->openEnd)) &&
-                           blank(xml.substr(cell->dataEnd, cell->closeBegin - cell->dataEnd));
-        if (!alone) {
-            return splice(cell->dataBegin, cell->dataEnd, {}, CellChange::Emptied);
-        }
-        if (onlyIndex(cell->attributes) && (next == nullptr || next->hasIndex)) {
-            return splice(lineStartOf(xml, cell->begin), cell->end, {}, CellChange::Removed);
-        }
-        return splice(cell->begin, cell->end, "<Cell" + attributes + "/>", CellChange::Emptied);
-    }
-    if (!cell->formatted && cell->dataType == "String" && !cell->dataSelfClosing) {
-        return splice(cell->dataOpenEnd, cell->dataCloseBegin, escaped, CellChange::Replaced);
-    }
-    return splice(cell->dataBegin, cell->dataEnd, data,
-                  cell->formatted || cell->dataType != "String" ? CellChange::Plain : CellChange::Replaced);
+    CellRewrite out;
+    out.oldText = std::string(sheet->cell(position.row, position.column));
+    out.xml.reserve(xml.size() - (splice->to - splice->from) + splice->with.size());
+    out.xml.append(xml.substr(0, splice->from));
+    out.xml.append(splice->with);
+    out.xml.append(xml.substr(splice->to));
+    out.change = splice->change;
+    return out;
 }
 
 } // namespace th::text

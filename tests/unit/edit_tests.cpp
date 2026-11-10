@@ -24,6 +24,7 @@
 #include <th/core/strings.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/lab/edit.hpp>
+#include <th/lab/edit_line.hpp>
 #include <th/lab/edit_session.hpp>
 #include <th/lab/entity_record.hpp>
 #include <th/lab/schema.hpp>
@@ -1134,6 +1135,27 @@ TEST_CASE("an edit on one line names the place, the field and the rest of the li
     CHECK_FALSE(lab::parseEditRequest("record=[2196]0\\0"));
     CHECK_FALSE(lab::parseEditRequest("chunk=[2196]0\\0 21 x"));
     CHECK_FALSE(lab::parseEditRequest("walk=28/12 @" + file::toUtf8(value) + ".missing"));
+}
+
+TEST_CASE("the words of an edit line: the spaces in front skipped, a quoted name one word, the rest behind one space",
+          "[lab][edit][session]")
+{
+    lab::EditLineReader line("  walk=70/92/#\"Banner B\"/44  'a b' c  ");
+    CHECK(line.word() == "walk=70/92/#\"Banner B\"/44");
+    CHECK(line.rest() == " 'a b' c  ");
+    CHECK(line.word() == "'a b'");
+    CHECK(line.word() == "c");
+    CHECK(line.rest() == " ");
+    CHECK(line.word().empty());
+    CHECK(line.rest().empty());
+
+    // a quote of the other kind inside a quoted name, and a quote never closed
+    lab::EditLineReader mixed("#\"Ban'ner\" x");
+    CHECK(mixed.word() == "#\"Ban'ner\"");
+    CHECK(mixed.rest() == "x");
+    lab::EditLineReader open("#'open x y");
+    CHECK(open.word() == "#'open x y");
+    CHECK(open.rest().empty());
 }
 
 // --- the installation ---

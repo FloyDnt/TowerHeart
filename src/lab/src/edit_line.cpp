@@ -1,0 +1,330 @@
+#include <th/core/file.hpp>
+#include <th/core/strings.hpp>
+#include <th/lab/edit_line.hpp>
+#include <th/lab/edit_session.hpp>
+#include <th/map/map.hpp>
+#include <th/text/localisation.hpp>
+
+#include <charconv>
+#include <optional>
+
+namespace th::lab {
+
+namespace {
+
+constexpr std::string_view kRecordPrefix = "record=";
+constexpr std::string_view kEntityPrefix = "entity=";
+constexpr std::string_view kWalkPrefix = "walk=";
+constexpr std::string_view kGroupPrefix = "group=";
+constexpr std::string_view kTextPrefix = "text=";
+
+/// The first space of `text` outside a quoted name, from a double or a
+/// single quote to the next of the same: a walk step #"SlaveCamp - Halfling"
+/// stays one word of the line.
+size_t wordEnd(std::string_view text)
+{
+    char quote = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '"' || text[i] == '\'') {
+            quote = quote == 0 ? text[i] : (quote == text[i] ? char{0} : quote);
+        }
+        if (text[i] == ' ' && quote == 0) {
+            return i;
+        }
+    }
+    return std::string_view::npos;
+}
+
+/// A decimal number of the whole of `digits` up to `high`; none when the
+/// digits are empty, hold anything else or name more.
+std::optional<u64> wholeNumber(std::string_view digits, u64 high)
+{
+    u64 value = 0;
+    const char* end = digits.data() + digits.size();
+    const std::from_chars_result parsed = std::from_chars(digits.data(), end, value);
+    if (digits.empty() || parsed.ec != std::errc() || parsed.ptr != end || value > high) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+/// "text=<key> <language> <text>": the key runs to the first word that names
+/// a language, since a tag may hold spaces.
+Result<EditRequest> textLine(std::string_view first, EditLineReader& line)
+{
+    EditRequest request;
+    request.kind = EditRequest::Kind::Text;
+    request.key = std::string(first.substr(kTextPrefix.size()));
+    for (std::string_view word = line.word();; word = line.word()) {
+        if (word.empty()) {
+            return Error("text names no language: text=<key> <english|french|german|spanish|italian> <text>");
+        }
+        if (text::languageFromName(word)) {
+            request.language = str::toLower(word);
+            break;
+        }
+        request.key += " " + std::string(word);
+    }
+    if (request.key.empty()) {
+        return Error("text names no key: text=<TAG@SCENE ID@TEXT ID> <language> <text>");
+    }
+    request.value.text = std::string(line.rest());
+    return request;
+}
+
+/// One word of an add line into the request.
+Status addPart(std::string_view word, EditRequest& request)
+{
+    if (str::startsWith(word, "template=")) {
+        const std::optional<u64> value = wholeNumber(word.substr(9), 0xFFFFFFFFu);
+        if (!value || *value == 0) {
+            return Error(str::format("{} is no global id: template= takes a number above zero", word));
+        }
+        request.templateId = static_cast<u32>(*value);
+    } else if (str::startsWith(word, "position=")) {
+        request.position = std::string(word.substr(9));
+    } else if (str::startsWith(word, kGroupPrefix) && word.size() > kGroupPrefix.size()) {
+        request.locator.group = std::string(word.substr(kGroupPrefix.size()));
+    } else if (str::startsWith(word, "id=")) {
+        const std::optional<u64> value = wholeNumber(word.substr(3), 0xFFFFFFFFu);
+        if (!value || *value == 0) {
+            return Error(str::format("{} is no id: id= takes a number above zero", word));
+        }
+        request.newId = static_cast<u32>(*value);
+    } else if (str::startsWith(word, "rotation=")) {
+        request.rotation = std::string(word.substr(9));
+    } else if (str::startsWith(word, "seed=")) {
+        const std::optional<u64> value = wholeNumber(word.substr(5), 255);
+        if (!value) {
+            return Error(str::format("{} is no seed: seed= takes a number from 0 to 255", word));
+        }
+        request.seed = static_cast<int>(*value);
+    } else {
+        return Error(str::format("{} is no part of an add: template=<global id>, position=<x,y,z>, group=<name>, "
+                                 "id=<id>, rotation=<x,y,z,w>, seed=<0..255>",
+                                 word));
+    }
+    return Status::success();
+}
+
+/// "add template=<global id> position=<x,y,z> [group=<name>] [id=<id>]
+/// [rotation=<x,y,z,w>] [seed=<0..255>]": words without spaces.
+Result<EditRequest> addLine(EditLineReader& line)
+{
+    EditRequest request;
+    request.kind = EditRequest::Kind::Add;
+    request.locator = EditLocator::ofGroup(map::kBaseGroupName);
+    for (std::string_view word = line.word(); !word.empty(); word = line.word()) {
+        if (Status status = addPart(word, request); !status) {
+            return status.error();
+        }
+    }
+    if (request.templateId == 0) {
+        return Error("add names no template: template=<global id>");
+    }
+    if (request.position.empty()) {
+        return Error("add names no position: position=<x,y,z>");
+    }
+    return request;
+}
+
+/// One word of a copy or a removal line into the request; `located` says
+/// whether a word before it named the entity or the record.
+Status copyPart(std::string_view first, std::string_view word, EditRequest& request, bool& located)
+{
+    const bool copy = request.kind == EditRequest::Kind::Copy;
+    if (str::startsWith(word, kEntityPrefix) || str::startsWith(word, kRecordPrefix)) {
+        Result<EditLocator> locator = EditLocator::parse(word);
+        if (!locator) {
+            return locator.error();
+        }
+        if (located) {
+            return Error(str::format("{} names a second place: {}", first, word));
+        }
+        request.locator = std::move(*locator);
+        located = true;
+    } else if (copy && str::startsWith(word, "position=")) {
+        request.position = std::string(word.substr(9));
+    } else if (copy && str::startsWith(word, "chunk=")) {
+        request.newChunk = std::string(word.substr(6));
+    } else if (copy && str::startsWith(word, "id=")) {
+        const std::optional<u64> id = wholeNumber(word.substr(3), 0xFFFFFFFFu);
+        if (!id || *id == 0) {
+            return Error(str::format("{} is no id: id= takes a number above zero", word));
+        }
+        request.newId = static_cast<u32>(*id);
+    } else if (copy && word == "keep-name") {
+        request.keepName = true;
+    } else {
+        return Error(str::format("{} is no part of a {}: entity=<id> or record=<chunk>{}", word, first,
+                                 copy ? ", position=<x,y,z>, chunk=<chunk>, id=<id>, keep-name" : ""));
+    }
+    return Status::success();
+}
+
+/// "copy entity=<id> [position=<x,y,z>] [id=<new id>] [keep-name]", "copy
+/// record=<chunk> [chunk=<new chunk>] [id=<global id>]", "remove
+/// entity=<id>", "remove record=<chunk>": words without spaces.
+Result<EditRequest> copyOrRemoveLine(std::string_view first, EditLineReader& line)
+{
+    EditRequest request;
+    request.kind = first == "copy" ? EditRequest::Kind::Copy : EditRequest::Kind::Remove;
+    bool located = false;
+    for (std::string_view word = line.word(); !word.empty(); word = line.word()) {
+        if (Status status = copyPart(first, word, request, located); !status) {
+            return status.error();
+        }
+    }
+    if (!located) {
+        return Error(str::format("{} names no entity or record: entity=<id> or record=<chunk>", first));
+    }
+    return request;
+}
+
+/// The value of a field line, the rest of the line as typed: "@<path>" the
+/// bytes of that file, "@@" in front of a text that starts with "@".
+Result<EditValue> valueOfLine(std::string_view rest)
+{
+    EditValue value;
+    if (rest.size() > 1 && rest[0] == '@' && rest[1] == '@') {
+        value.text = std::string(rest.substr(1));
+    } else if (!rest.empty() && rest[0] == '@') {
+        const std::string_view path = rest.substr(1);
+        if (!str::isUtf8(path)) {
+            return Error("the path of the value file is not UTF-8 text");
+        }
+        Result<Bytes> bytes = file::readAll(file::fromUtf8(path));
+        if (!bytes) {
+            return bytes.error();
+        }
+        value.text.assign(bytes->begin(), bytes->end());
+        value.fromFile = true;
+    } else {
+        value.text = std::string(rest);
+    }
+    return value;
+}
+
+/// "<locator> <field> <value>", or "walk=<path> <value>" with the field the
+/// path names.
+Result<EditRequest> fieldLine(std::string_view first, EditLineReader& line)
+{
+    EditRequest request;
+    Result<EditLocator> locator = EditLocator::parse(first);
+    if (!locator) {
+        return locator.error();
+    }
+    request.locator = std::move(*locator);
+    if (request.locator.kind != EditLocator::Kind::Walk) {
+        request.field = std::string(line.word());
+        if (request.field.empty()) {
+            return Error("no field follows " + request.locator.text());
+        }
+    }
+    Result<EditValue> value = valueOfLine(line.rest());
+    if (!value) {
+        return value.error();
+    }
+    request.value = std::move(*value);
+    return request;
+}
+
+} // namespace
+
+std::string_view EditLineReader::word()
+{
+    while (!m_rest.empty() && m_rest.front() == ' ') {
+        m_rest.remove_prefix(1);
+    }
+    const size_t space = wordEnd(m_rest);
+    const std::string_view out = m_rest.substr(0, space);
+    m_rest.remove_prefix(space == std::string_view::npos ? m_rest.size() : space + 1);
+    return out;
+}
+
+EditLocator EditLocator::record(std::string chunk)
+{
+    EditLocator out;
+    out.kind = Kind::Record;
+    out.chunk = std::move(chunk);
+    return out;
+}
+
+EditLocator EditLocator::ofEntity(u32 id)
+{
+    EditLocator out;
+    out.kind = Kind::Entity;
+    out.entity = id;
+    return out;
+}
+
+EditLocator EditLocator::walk(std::string path)
+{
+    EditLocator out;
+    out.kind = Kind::Walk;
+    out.path = std::move(path);
+    return out;
+}
+
+EditLocator EditLocator::ofGroup(std::string group)
+{
+    EditLocator out;
+    out.kind = Kind::Group;
+    out.group = std::move(group);
+    return out;
+}
+
+std::string EditLocator::text() const
+{
+    switch (kind) {
+    case Kind::Record: return std::string(kRecordPrefix) + chunk;
+    case Kind::Entity: return std::string(kEntityPrefix) + std::to_string(entity);
+    case Kind::Group: return std::string(kGroupPrefix) + group;
+    case Kind::Walk: break;
+    }
+    return std::string(kWalkPrefix) + path;
+}
+
+Result<EditLocator> EditLocator::parse(std::string_view text)
+{
+    if (str::startsWith(text, kRecordPrefix) && text.size() > kRecordPrefix.size()) {
+        return record(std::string(text.substr(kRecordPrefix.size())));
+    }
+    if (str::startsWith(text, kGroupPrefix) && text.size() > kGroupPrefix.size()) {
+        return ofGroup(std::string(text.substr(kGroupPrefix.size())));
+    }
+    if (str::startsWith(text, kWalkPrefix) && text.size() > kWalkPrefix.size()) {
+        return walk(std::string(text.substr(kWalkPrefix.size())));
+    }
+    if (str::startsWith(text, kEntityPrefix)) {
+        const std::string_view digits = text.substr(kEntityPrefix.size());
+        u32 id = 0;
+        const char* end = digits.data() + digits.size();
+        const std::from_chars_result result = std::from_chars(digits.data(), end, id);
+        if (!digits.empty() && result.ec == std::errc() && result.ptr == end) {
+            return ofEntity(id);
+        }
+        return Error(str::format("{} names no entity: entity= takes the id of field 10 in decimal", text));
+    }
+    return Error(str::format("{} is no place of a file: record=<chunk>, entity=<id>, walk=<field path> or "
+                             "group=<name>",
+                             text));
+}
+
+Result<EditRequest> parseEditRequest(std::string_view text)
+{
+    EditLineReader line(text);
+    const std::string_view first = line.word();
+    if (str::startsWith(first, kTextPrefix)) {
+        return textLine(first, line);
+    }
+    if (first == "add") {
+        return addLine(line);
+    }
+    if (first == "copy" || first == "remove") {
+        return copyOrRemoveLine(first, line);
+    }
+    return fieldLine(first, line);
+}
+
+} // namespace th::lab

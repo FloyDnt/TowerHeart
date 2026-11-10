@@ -219,6 +219,35 @@ TEST_CASE("anything that is not the workbook layout of the game is an error", "[
     CHECK_FALSE(text::parseSheet(workbook(row({"a"}) + "   <Row ss:Index=\"1\"/>\r\n")).ok());
 }
 
+TEST_CASE("the cursor of a sheet moves on by one cell or to the column ss:Index names, and never back", "[text]")
+{
+    // a cell without a Data element takes its column too; a row starts again
+    // at the first column
+    Result<text::Sheet> sheet = text::parseSheet(workbook("   <Row>" + cell("a") +
+                                                          "<Cell/><Cell ss:Index=\"5\"><Data ss:Type=\"String\">e"
+                                                          "</Data></Cell>" +
+                                                          cell("f") + "</Row>\r\n   <Row/>\r\n   <Row ss:Index=\"7\">" +
+                                                          cell("g") + "</Row>\r\n"));
+    REQUIRE(sheet);
+    REQUIRE(sheet->rows.size() == 3);
+    CHECK(cellsOf(*sheet, 0) == std::vector<std::string>{"a", "", "", "", "e", "f"});
+    CHECK(cellsOf(*sheet, 1).empty());
+    CHECK(cellsOf(*sheet, 2) == std::vector<std::string>{"g"});
+
+    const auto refusal = [](const std::string& rows) {
+        Result<text::Sheet> read = text::parseSheet(workbook(rows));
+        return read ? std::string() : read.error().message;
+    };
+    CHECK(refusal("   <Row>" + cell("a") + "<Cell ss:Index=\"1\"/></Row>\r\n") == "a cell index runs backwards");
+    CHECK(refusal("   <Row><Cell ss:Index=\"0\"/></Row>\r\n") == "a cell index runs backwards");
+    CHECK(refusal("   <Row><Cell ss:Index=\"x\"/></Row>\r\n") == "a cell index is not a number");
+    CHECK(refusal("   <Row><Cell ss:Index=\"\"/></Row>\r\n") == "a cell index is not a number");
+    CHECK(refusal(row({"a"}) + "   <Row ss:Index=\"1\"/>\r\n") == "a row index runs backwards");
+    CHECK(refusal("   <Row ss:Index=\"2a\"/>\r\n") == "a row index is not a number");
+    CHECK(refusal("   <Row><Row/></Row>\r\n") == "a row begins inside a row");
+    CHECK(refusal("   </Row>\r\n") == "a row ends where none began");
+}
+
 TEST_CASE("the dictionary is laid over the sheet", "[text]")
 {
     Result<text::StringTable> table = text::parseStringTable(workbook(dictionaryRows()));

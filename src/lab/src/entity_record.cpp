@@ -271,6 +271,238 @@ std::span<const u32> entityFieldSequence(u8 kind)
     }
 }
 
+namespace {
+
+/// Field 12, the script name, which more than half of the records of the
+/// class carry with no name in common, left out and said.
+void leaveOutScriptName(EntityRecordRule& rule, size_t carriers, size_t records)
+{
+    rule.leftOut.push_back(str::format("12 (the script name) on {} of {}, no name in common", carriers, records));
+}
+
+/// The object classes the rule refuses: a field every record carries that
+/// nothing fills, or too few records to settle one.
+std::optional<Error> objectRefusal(const std::array<u8, 4>& flag)
+{
+    switch (flag[0]) {
+    case 38: return refused(flag, "trigger", "field 71, the hooks of its scripts");
+    case 60: return refused(flag, "character spawner", "field 70, the spawn group it brings in");
+    case 85: return refused(flag, "entity of the class", "field 71, the hooks of its scripts");
+    case 115: return refused(flag, "blocker", "field 60, a number of its own");
+    case 134: return refused(flag, "item spawner", "field 70, an id of its own");
+    case 98: return tooFew(flag, 5, "fields 12, 71 and 72");
+    case 102: return tooFew(flag, 20, "fields 71, 72 and 80");
+    case 107: return tooFew(flag, 6, "fields 60 and 63");
+    case 142: return tooFew(flag, 66, "fields 71, 72, 79 and 80");
+    default: return std::nullopt;
+    }
+}
+
+/// Objects: 41 505 placed; 21 on 41 361, 22 and 23 on about 39 200, 24 (127
+/// on 30 526 of 39 162), 40 (0 on 40 931 of 41 505), 42 (1 on all 39 231).
+Status objectFields(EntityRecordRule& rule)
+{
+    const u8 cls = rule.flag[0];
+    if (std::optional<Error> refusal = objectRefusal(rule.flag)) {
+        return *refusal;
+    }
+    rule.fields = placedBase(true, true, true, cls != 132);
+    switch (cls) {
+    case 8:
+    case 20:
+        // two empty hook slots in 30: 3 628 of 3 650, 6 775 of 6 852
+        rule.fields.push_back(fixed(30, slots({30, 31})));
+        break;
+    case 52:
+        rule.fields.push_back(fixed(60, emptyList()));
+        rule.fields.push_back(fixed(61, slots({30, 31, 32, 33, 34})));
+        break;
+    case 56:
+        // a waypoint marker: the next marker of its path in 70 (an empty list
+        // on 1 889 of 3 198) and three empty lists
+        for (const u32 id : {70u, 71u, 72u, 73u}) {
+            rule.fields.push_back(fixed(id, emptyList()));
+        }
+        leaveOutScriptName(rule, 3108, 3198);
+        break;
+    case 65: rule.fields.push_back(fixed(75, slots({41, 42}))); break;
+    case 70:
+        rule.fields.push_back(fixed(70, emptyList()));
+        rule.fields.push_back(fixed(71, emptyList()));
+        leaveOutScriptName(rule, 219, 220);
+        break;
+    case 94: rule.fields.push_back(fixed(50, wrap(20, emptyList()))); break;
+    case 132: rule.fields.push_back(fixed(51, slots({30}))); break;
+    case 4:
+    case 24:
+    case 32:
+    case 128: break; // the fields of the family alone
+    default: rule.scope = "family 70"; break;
+    }
+    return Status::success();
+}
+
+/// The structure classes the rule refuses.
+std::optional<Error> structureRefusal(const std::array<u8, 4>& flag)
+{
+    switch (flag[0]) {
+    case 32: return refused(flag, "entity of the class", "field 62, a list of its own");
+    case 79: return refused(flag, "entity of the class", "field 74, a value of its own");
+    case 52: return tooFew(flag, 1, "fields 12, 70, 71 and 75 to 81");
+    case 65: return tooFew(flag, 1, "fields 12, 70 and 71");
+    case 70: return tooFew(flag, 1, "fields 12, 70 and 71");
+    case 84: return tooFew(flag, 1, "field 12");
+    default: return std::nullopt;
+    }
+}
+
+/// Structures: 29 814 placed; 60 is the cell of the position and 61 the
+/// quarter turns on all of them, 62 an empty list on 22 588; 21 on 14 211
+/// only, so a rotation goes in when one is asked for, except on the classes
+/// that store one on most of theirs.
+Status structureFields(EntityRecordRule& rule)
+{
+    if (std::optional<Error> refusal = structureRefusal(rule.flag)) {
+        return *refusal;
+    }
+    rule.fields = {from(10, EntityFieldSource::Id),           from(11, EntityFieldSource::Template),
+                   from(20, EntityFieldSource::Position),     from(60, EntityFieldSource::StructureCell),
+                   from(61, EntityFieldSource::QuarterTurns), fixed(62, emptyList())};
+    switch (rule.flag[0]) {
+    case 4: break;
+    case 14: rule.fields.push_back(from(21, EntityFieldSource::Rotation)); break;
+    case 18:
+        addStructureSlots(rule.fields);
+        leaveOutScriptName(rule, 305, 400);
+        break;
+    case 23:
+        rule.fields.push_back(from(21, EntityFieldSource::Rotation));
+        addStructureSlots(rule.fields);
+        rule.fields.push_back(fixed(120, wrap(60, slots({30, 31, 32, 33, 34}))));
+        leaveOutScriptName(rule, 87, 102);
+        break;
+    case 27:
+        rule.fields.push_back(fixed(70, bytesOf<i32>(0)));
+        rule.fields.push_back(fixed(72, slots({30, 31, 32})));
+        rule.fields.push_back(fixed(74, emptyList()));
+        rule.fields.push_back(fixed(76, emptyList()));
+        break;
+    default: rule.scope = "family 80"; break;
+    }
+    return Status::success();
+}
+
+/// Destructible props: 9 038 placed; the hook list 61 with five empty slots
+/// on 7 752 of the 8 558 that carry it.
+Status propFields(EntityRecordRule& rule)
+{
+    const u8 cls = rule.flag[0];
+    rule.fields = placedBase(true, true, true, true);
+    if (cls != 10 && cls != 71) {
+        rule.fields.push_back(fixed(61, wrap(60, slots({30, 31, 32, 33, 34}))));
+    }
+    switch (cls) {
+    case 10: leaveOutScriptName(rule, 356, 385); break;
+    case 21: break;
+    case 37:
+        rule.fields.push_back(fixed(50, bytesOf<f32>(-1.0f)));
+        rule.fields.push_back(fixed(51, bytesOf<f32>(-1.0f)));
+        leaveOutScriptName(rule, 170, 242);
+        break;
+    case 71:
+        rule.fields.push_back(fixed(62, wrap(10, slots({30, 31}))));
+        rule.fields.push_back(fixed(67, Bytes{1}));
+        rule.fields.push_back(fixed(71, bytesOf<i32>(2)));
+        rule.leftOut.push_back("60 on 51 of 72, no value on half of them");
+        rule.leftOut.push_back("63 on 38 of 72, no value on half of them");
+        rule.leftOut.push_back("66 on 71 of 72, a list of its own");
+        break;
+    case 16: return tooFew(rule.flag, 24, "field 60");
+    case 88: return refused(rule.flag, "entity of the class", "field 62, a list of its own");
+    default: rule.scope = "family 48"; break;
+    }
+    return Status::success();
+}
+
+/// Items: 749 placed; 24 on 714 of them with no value on half (127 on 277),
+/// so it goes in where the class holds 127 on most of its records.
+Status itemFields(EntityRecordRule& rule)
+{
+    rule.fields = placedBase(true, false, false, false);
+    switch (rule.flag[0]) {
+    case 12:
+    case 14:
+    case 16:
+    case 22:
+    case 26:
+    case 54:
+    case 56:
+    case 62: rule.fields.push_back(fixed(24, bytesOf<i32>(127))); break;
+    case 66: rule.leftOut.push_back("24 (the cull group) on 327 of 348, no value on half of them"); break;
+    case 10:
+        return refused(rule.flag, "item of the class", "field 24, the cull group, with no value most of them hold");
+    default:
+        rule.scope = "family 32";
+        rule.leftOut.push_back("24 (the cull group) on 714 of 749, no value on half of them");
+        break;
+    }
+    return Status::success();
+}
+
+/// Lights and zones: 3 905 placed; the point lights (class 4, 3 704 of them)
+/// all carry the light block 3080, which varies.
+Status lightFields(EntityRecordRule& rule)
+{
+    rule.fields = placedBase(true, true, true, true);
+    switch (rule.flag[0]) {
+    case 0:
+        rule.leftOut.push_back("63 (the inner radius of the zone) on 93 of 128, no value on half of them");
+        rule.leftOut.push_back("64 (the outer radius of the zone) on 93 of 128, no value on half of them");
+        break;
+    case 22:
+        rule.fields = placedBase(true, false, false, false);
+        rule.leftOut.push_back("24 (the cull group) on 62 of 71, no value on half of them");
+        break;
+    case 4: return refused(rule.flag, "point light", "field 3080, the light block");
+    case 27: return tooFew(rule.flag, 1, "field 60");
+    case 31: return tooFew(rule.flag, 1, "field 40");
+    default:
+        rule.scope = "family 33";
+        rule.leftOut.push_back("3080 (the light block) on 3 704 of 3 905, which varies");
+        break;
+    }
+    return Status::success();
+}
+
+/// The fields the class of the rule carries, by its family; every spawner
+/// and every logic entity refused.
+Status fieldsOfClass(EntityRecordRule& rule)
+{
+    const u8 cls = rule.flag[0];
+    switch (rule.flag[1]) {
+    case 70: return objectFields(rule);
+    case 80: return structureFields(rule);
+    case 48: return propFields(rule);
+    case 32: return itemFields(rule);
+    case 33: return lightFields(rule);
+    case 64:
+        if (cls == 38) {
+            return refused(rule.flag, "spawner of the class", "field 53, a block of its own");
+        }
+        return refused(rule.flag, "spawner", "field 42, the id of the entity it belongs to");
+    case 0:
+        if (cls == 31) {
+            return refused(rule.flag, "logic entity of the class", "field 62, a number of its own");
+        }
+        return refused(rule.flag, "logic entity", "field 60, its name (and no template places one)");
+    default:
+        return Error(str::format("({},{},70,0) is of no family of the game's entities: 0, 32, 33, 48, 64, 70 or 80",
+                                 static_cast<int>(cls), static_cast<int>(rule.flag[1])));
+    }
+}
+
+} // namespace
+
 Result<EntityRecordRule> entityRecordRule(const std::array<u8, 4>& entityFlag)
 {
     if (entityFlag[2] != 70 || entityFlag[3] != 0) {
@@ -278,192 +510,14 @@ Result<EntityRecordRule> entityRecordRule(const std::array<u8, 4>& entityFlag)
                                  static_cast<int>(entityFlag[1]), static_cast<int>(entityFlag[2]),
                                  static_cast<int>(entityFlag[3])));
     }
-    const u8 cls = entityFlag[0];
-    const u8 kind = entityFlag[1];
     EntityRecordRule rule;
     rule.flag = entityFlag;
-    rule.scope = str::format("class ({},{},70,0)", static_cast<int>(cls), static_cast<int>(kind));
-    const auto scriptNameOut = [&rule](size_t carriers, size_t records) {
-        rule.leftOut.push_back(str::format("12 (the script name) on {} of {}, no name in common", carriers, records));
-    };
-    switch (kind) {
-    case 70: {
-        // objects: 41 505 placed; 21 on 41 361, 22 and 23 on about 39 200,
-        // 24 (127 on 30 526 of 39 162), 40 (0 on 40 931 of 41 505), 42 (1 on
-        // all 39 231)
-        rule.fields = placedBase(true, true, true, cls != 132);
-        switch (cls) {
-        case 8:
-        case 20:
-            // two empty hook slots in 30: 3 628 of 3 650, 6 775 of 6 852
-            rule.fields.push_back(fixed(30, slots({30, 31})));
-            break;
-        case 52:
-            rule.fields.push_back(fixed(60, emptyList()));
-            rule.fields.push_back(fixed(61, slots({30, 31, 32, 33, 34})));
-            break;
-        case 56:
-            // a waypoint marker: the next marker of its path in 70 (an empty
-            // list on 1 889 of 3 198) and three empty lists
-            for (const u32 id : {70u, 71u, 72u, 73u}) {
-                rule.fields.push_back(fixed(id, emptyList()));
-            }
-            scriptNameOut(3108, 3198);
-            break;
-        case 65: rule.fields.push_back(fixed(75, slots({41, 42}))); break;
-        case 70:
-            rule.fields.push_back(fixed(70, emptyList()));
-            rule.fields.push_back(fixed(71, emptyList()));
-            scriptNameOut(219, 220);
-            break;
-        case 94: rule.fields.push_back(fixed(50, wrap(20, emptyList()))); break;
-        case 132: rule.fields.push_back(fixed(51, slots({30}))); break;
-        case 38: return refused(entityFlag, "trigger", "field 71, the hooks of its scripts");
-        case 60: return refused(entityFlag, "character spawner", "field 70, the spawn group it brings in");
-        case 85: return refused(entityFlag, "entity of the class", "field 71, the hooks of its scripts");
-        case 115: return refused(entityFlag, "blocker", "field 60, a number of its own");
-        case 134: return refused(entityFlag, "item spawner", "field 70, an id of its own");
-        case 98: return tooFew(entityFlag, 5, "fields 12, 71 and 72");
-        case 102: return tooFew(entityFlag, 20, "fields 71, 72 and 80");
-        case 107: return tooFew(entityFlag, 6, "fields 60 and 63");
-        case 142: return tooFew(entityFlag, 66, "fields 71, 72, 79 and 80");
-        case 4:
-        case 24:
-        case 32:
-        case 128: break; // the fields of the family alone
-        default: rule.scope = "family 70"; break;
-        }
-        break;
-    }
-    case 80: {
-        // structures: 29 814 placed; 60 is the cell of the position and 61
-        // the quarter turns on all of them, 62 an empty list on 22 588; 21 on
-        // 14 211 only, so a rotation goes in when one is asked for, except on
-        // the classes that store one on most of theirs
-        rule.fields = {from(10, EntityFieldSource::Id),           from(11, EntityFieldSource::Template),
-                       from(20, EntityFieldSource::Position),     from(60, EntityFieldSource::StructureCell),
-                       from(61, EntityFieldSource::QuarterTurns), fixed(62, emptyList())};
-        switch (cls) {
-        case 4: break;
-        case 14: rule.fields.push_back(from(21, EntityFieldSource::Rotation)); break;
-        case 18:
-            addStructureSlots(rule.fields);
-            scriptNameOut(305, 400);
-            break;
-        case 23:
-            rule.fields.push_back(from(21, EntityFieldSource::Rotation));
-            addStructureSlots(rule.fields);
-            rule.fields.push_back(fixed(120, wrap(60, slots({30, 31, 32, 33, 34}))));
-            scriptNameOut(87, 102);
-            break;
-        case 27:
-            rule.fields.push_back(fixed(70, bytesOf<i32>(0)));
-            rule.fields.push_back(fixed(72, slots({30, 31, 32})));
-            rule.fields.push_back(fixed(74, emptyList()));
-            rule.fields.push_back(fixed(76, emptyList()));
-            break;
-        case 32: return refused(entityFlag, "entity of the class", "field 62, a list of its own");
-        case 79: return refused(entityFlag, "entity of the class", "field 74, a value of its own");
-        case 52: return tooFew(entityFlag, 1, "fields 12, 70, 71 and 75 to 81");
-        case 65: return tooFew(entityFlag, 1, "fields 12, 70 and 71");
-        case 70: return tooFew(entityFlag, 1, "fields 12, 70 and 71");
-        case 84: return tooFew(entityFlag, 1, "field 12");
-        default: rule.scope = "family 80"; break;
-        }
-        break;
-    }
-    case 48: {
-        // destructible props: 9 038 placed; the hook list 61 with five empty
-        // slots on 7 752 of the 8 558 that carry it
-        rule.fields = placedBase(true, true, true, true);
-        if (cls != 10 && cls != 71) {
-            rule.fields.push_back(fixed(61, wrap(60, slots({30, 31, 32, 33, 34}))));
-        }
-        switch (cls) {
-        case 10: scriptNameOut(356, 385); break;
-        case 21: break;
-        case 37:
-            rule.fields.push_back(fixed(50, bytesOf<f32>(-1.0f)));
-            rule.fields.push_back(fixed(51, bytesOf<f32>(-1.0f)));
-            scriptNameOut(170, 242);
-            break;
-        case 71:
-            rule.fields.push_back(fixed(62, wrap(10, slots({30, 31}))));
-            rule.fields.push_back(fixed(67, Bytes{1}));
-            rule.fields.push_back(fixed(71, bytesOf<i32>(2)));
-            rule.leftOut.push_back("60 on 51 of 72, no value on half of them");
-            rule.leftOut.push_back("63 on 38 of 72, no value on half of them");
-            rule.leftOut.push_back("66 on 71 of 72, a list of its own");
-            break;
-        case 16: return tooFew(entityFlag, 24, "field 60");
-        case 88: return refused(entityFlag, "entity of the class", "field 62, a list of its own");
-        default: rule.scope = "family 48"; break;
-        }
-        break;
-    }
-    case 32: {
-        // items: 749 placed; 24 on 714 of them with no value on half (127 on
-        // 277), so it goes in where the class holds 127 on most of its records
-        rule.fields = placedBase(true, false, false, false);
-        switch (cls) {
-        case 12:
-        case 14:
-        case 16:
-        case 22:
-        case 26:
-        case 54:
-        case 56:
-        case 62: rule.fields.push_back(fixed(24, bytesOf<i32>(127))); break;
-        case 66: rule.leftOut.push_back("24 (the cull group) on 327 of 348, no value on half of them"); break;
-        case 10:
-            return refused(entityFlag, "item of the class",
-                           "field 24, the cull group, with no value most of them hold");
-        default:
-            rule.scope = "family 32";
-            rule.leftOut.push_back("24 (the cull group) on 714 of 749, no value on half of them");
-            break;
-        }
-        break;
-    }
-    case 33: {
-        // lights and zones: 3 905 placed; the point lights (class 4, 3 704 of
-        // them) all carry the light block 3080, which varies
-        rule.fields = placedBase(true, true, true, true);
-        switch (cls) {
-        case 0:
-            rule.leftOut.push_back("63 (the inner radius of the zone) on 93 of 128, no value on half of them");
-            rule.leftOut.push_back("64 (the outer radius of the zone) on 93 of 128, no value on half of them");
-            break;
-        case 22:
-            rule.fields = placedBase(true, false, false, false);
-            rule.leftOut.push_back("24 (the cull group) on 62 of 71, no value on half of them");
-            break;
-        case 4: return refused(entityFlag, "point light", "field 3080, the light block");
-        case 27: return tooFew(entityFlag, 1, "field 60");
-        case 31: return tooFew(entityFlag, 1, "field 40");
-        default:
-            rule.scope = "family 33";
-            rule.leftOut.push_back("3080 (the light block) on 3 704 of 3 905, which varies");
-            break;
-        }
-        break;
-    }
-    case 64:
-        if (cls == 38) {
-            return refused(entityFlag, "spawner of the class", "field 53, a block of its own");
-        }
-        return refused(entityFlag, "spawner", "field 42, the id of the entity it belongs to");
-    case 0:
-        if (cls == 31) {
-            return refused(entityFlag, "logic entity of the class", "field 62, a number of its own");
-        }
-        return refused(entityFlag, "logic entity", "field 60, its name (and no template places one)");
-    default:
-        return Error(str::format("({},{},70,0) is of no family of the game's entities: 0, 32, 33, 48, 64, 70 or 80",
-                                 static_cast<int>(cls), static_cast<int>(kind)));
+    rule.scope = str::format("class ({},{},70,0)", static_cast<int>(entityFlag[0]), static_cast<int>(entityFlag[1]));
+    if (Status status = fieldsOfClass(rule); !status) {
+        return status.error();
     }
     // the fields in the order the records store them
-    const std::span<const u32> sequence = entityFieldSequence(kind);
+    const std::span<const u32> sequence = entityFieldSequence(entityFlag[1]);
     std::stable_sort(rule.fields.begin(), rule.fields.end(), [&](const EntityFieldRule& a, const EntityFieldRule& b) {
         return rankOf(sequence, a.id) < rankOf(sequence, b.id);
     });
@@ -581,155 +635,174 @@ Result<Vec3> parsePosition(std::string_view text)
     return Vec3{(*numbers)[0], (*numbers)[1], (*numbers)[2]};
 }
 
-Result<NewEntityRecord> entityRecordBytes(const NewEntity& entity)
+namespace {
+
+/// One field of a new record: its id, its bytes and the line that says where
+/// they came from.
+struct MadeField
 {
-    Result<EntityRecordRule> rule = entityRecordRule(entity.flag);
-    if (!rule) {
-        return rule.error();
+    u32 id = 0;
+    Bytes bytes;
+    std::string line;
+};
+
+/// Numbers one after the other, as a vector field stores them.
+template <typename T>
+Bytes bytesOfAll(std::initializer_list<T> values)
+{
+    Bytes out;
+    for (const T value : values) {
+        const Bytes more = bytesOf<T>(value);
+        out.insert(out.end(), more.begin(), more.end());
     }
-    const std::span<const u32> sequence = entityFieldSequence(entity.flag[1]);
+    return out;
+}
+
+/// Twice a coordinate, rounded down: the navigation cell of 22 and 23.
+i32 navigationCell(f32 coordinate)
+{
+    return static_cast<i32>(std::floor(2.0 * static_cast<double>(coordinate)));
+}
+
+MadeField defaultField(const EntityFieldRule& field, std::string_view scope)
+{
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string hex;
+    for (const u8 byte : field.value) {
+        hex.push_back(kDigits[byte >> 4]);
+        hex.push_back(kDigits[byte & 15]);
+    }
+    const std::string_view size = field.value.size() == 1 ? "byte" : field.value.size() == 4 ? "number" : "block";
+    return {field.id, field.value,
+            str::format("{} {}: {} (the value most entities of the {} hold)", field.id, size, hex, scope)};
+}
+
+MadeField positionField(const NewEntity& entity)
+{
+    const Vec3& p = entity.position;
+    return {20, bytesOfAll<f32>({p.x, p.y, p.z}),
+            str::format("20 position: {},{},{} (the request)", floatText(p.x), floatText(p.y), floatText(p.z))};
+}
+
+MadeField rotationField(const NewEntity& entity)
+{
     const Quat rotation = entity.rotation.value_or(Quat{});
-    NewEntityRecord out;
-    out.scope = rule->scope;
-    out.leftOut = rule->leftOut;
-    struct Field
-    {
-        u32 id;
-        Bytes bytes;
-        std::string line;
-    };
-    std::vector<Field> fields;
-    const auto cell = [](f32 coordinate) {
-        return static_cast<i32>(std::floor(2.0 * static_cast<double>(coordinate)));
-    };
-    bool hasRotation = false;
-    for (const EntityFieldRule& field : rule->fields) {
-        Field made;
-        made.id = field.id;
-        switch (field.source) {
-        case EntityFieldSource::Id:
-            made.bytes = bytesOf<u32>(entity.id);
-            made.line = str::format("10 id: {} (the next free id of the map, or the one asked for)", entity.id);
-            break;
-        case EntityFieldSource::Template:
-            made.bytes = bytesOf<u32>(entity.templateId);
-            made.line = str::format("11 template: {} (the request)", entity.templateId);
-            break;
-        case EntityFieldSource::Position: {
-            Bytes bytes = bytesOf<f32>(entity.position.x);
-            const Bytes y = bytesOf<f32>(entity.position.y);
-            const Bytes z = bytesOf<f32>(entity.position.z);
-            bytes.insert(bytes.end(), y.begin(), y.end());
-            bytes.insert(bytes.end(), z.begin(), z.end());
-            made.bytes = std::move(bytes);
-            made.line = str::format("20 position: {},{},{} (the request)", floatText(entity.position.x),
-                                    floatText(entity.position.y), floatText(entity.position.z));
-            break;
-        }
-        case EntityFieldSource::Rotation: {
-            hasRotation = true;
-            Bytes bytes = bytesOf<f32>(rotation.x);
-            for (const f32 part : {rotation.y, rotation.z, rotation.w}) {
-                const Bytes more = bytesOf<f32>(part);
-                bytes.insert(bytes.end(), more.begin(), more.end());
-            }
-            made.bytes = std::move(bytes);
-            made.line = str::format("21 rotation: {} ({})", rotationText(rotation),
-                                    entity.rotation ? "the request" : "the identity, no turn");
-            break;
-        }
-        case EntityFieldSource::NavCellX:
-            made.bytes = bytesOf<i32>(cell(entity.position.x));
-            made.line = str::format("22 navigation cell: {} (twice x, rounded down)", cell(entity.position.x));
-            break;
-        case EntityFieldSource::NavCellZ:
-            made.bytes = bytesOf<i32>(cell(entity.position.z));
-            made.line = str::format("23 navigation cell: {} (twice z, rounded down)", cell(entity.position.z));
-            break;
-        case EntityFieldSource::StructureCell: {
-            const std::array<i32, 3> c = structureCell(entity.position);
-            Bytes bytes = bytesOf<i32>(c[0]);
-            for (const i32 part : {c[1], c[2]}) {
-                const Bytes more = bytesOf<i32>(part);
-                bytes.insert(bytes.end(), more.begin(), more.end());
-            }
-            made.bytes = std::move(bytes);
-            made.line =
-                str::format("60 structure cell: {},{},{} (x / 4, z / 4, y / 3, rounded down)", c[0], c[1], c[2]);
-            break;
-        }
-        case EntityFieldSource::QuarterTurns:
-            made.bytes = bytesOf<u32>(quarterTurns(rotation));
-            made.line = str::format("61 quarter turns: {} (the turns of 90 degrees about y of the rotation)",
-                                    quarterTurns(rotation));
-            break;
-        case EntityFieldSource::Default: {
-            made.bytes = field.value;
-            std::string hex;
-            static constexpr char kDigits[] = "0123456789abcdef";
-            for (const u8 byte : field.value) {
-                hex.push_back(kDigits[byte >> 4]);
-                hex.push_back(kDigits[byte & 15]);
-            }
-            made.line = str::format("{} {}: {} (the value most entities of the {} hold)", field.id,
-                                    field.value.size() == 1   ? "byte"
-                                    : field.value.size() == 4 ? "number"
-                                                              : "block",
-                                    hex, rule->scope);
-            break;
-        }
-        }
-        fields.push_back(std::move(made));
+    return {21, bytesOfAll<f32>({rotation.x, rotation.y, rotation.z, rotation.w}),
+            str::format("21 rotation: {} ({})", rotationText(rotation),
+                        entity.rotation ? "the request" : "the identity, no turn")};
+}
+
+MadeField structureCellField(const NewEntity& entity)
+{
+    const std::array<i32, 3> c = structureCell(entity.position);
+    return {60, bytesOfAll<i32>({c[0], c[1], c[2]}),
+            str::format("60 structure cell: {},{},{} (x / 4, z / 4, y / 3, rounded down)", c[0], c[1], c[2])};
+}
+
+MadeField quarterTurnsField(const NewEntity& entity)
+{
+    const u32 turns = quarterTurns(entity.rotation.value_or(Quat{}));
+    return {61, bytesOf<u32>(turns),
+            str::format("61 quarter turns: {} (the turns of 90 degrees about y of the rotation)", turns)};
+}
+
+/// The bytes and the line of one field of the rule for `entity`.
+MadeField madeField(const EntityFieldRule& field, const NewEntity& entity, std::string_view scope)
+{
+    switch (field.source) {
+    case EntityFieldSource::Id:
+        return {field.id, bytesOf<u32>(entity.id),
+                str::format("10 id: {} (the next free id of the map, or the one asked for)", entity.id)};
+    case EntityFieldSource::Template:
+        return {field.id, bytesOf<u32>(entity.templateId),
+                str::format("11 template: {} (the request)", entity.templateId)};
+    case EntityFieldSource::Position: return positionField(entity);
+    case EntityFieldSource::Rotation: return rotationField(entity);
+    case EntityFieldSource::NavCellX:
+        return {field.id, bytesOf<i32>(navigationCell(entity.position.x)),
+                str::format("22 navigation cell: {} (twice x, rounded down)", navigationCell(entity.position.x))};
+    case EntityFieldSource::NavCellZ:
+        return {field.id, bytesOf<i32>(navigationCell(entity.position.z)),
+                str::format("23 navigation cell: {} (twice z, rounded down)", navigationCell(entity.position.z))};
+    case EntityFieldSource::StructureCell: return structureCellField(entity);
+    case EntityFieldSource::QuarterTurns: return quarterTurnsField(entity);
+    case EntityFieldSource::Default: break;
     }
-    // a rotation or a seed the rule has no field for goes where the sequence
-    // of the family puts it
-    const auto insertAt = [&](u32 id, Bytes bytes, std::string line) -> Status {
-        std::vector<u32> present;
-        for (const Field& f : fields) {
-            present.push_back(f.id);
-        }
-        const std::optional<size_t> index = fieldInsertIndex(sequence, present, id);
-        if (!index) {
-            return Error(str::format("no entity of the family {} of the 37 maps carries field {}, so nothing says "
-                                     "where it goes",
-                                     static_cast<int>(entity.flag[1]), id));
-        }
-        fields.insert(fields.begin() + static_cast<std::ptrdiff_t>(*index),
-                      Field{id, std::move(bytes), std::move(line)});
-        return Status::success();
-    };
-    // a structure piece turns by its quarter turns (field 61) alone, so its
-    // rotation is one of them and goes into no field 21 the rule leaves out
+    return defaultField(field, scope);
+}
+
+/// A field the rule has no place for put where the sequence of the family
+/// puts it among `fields`; refused when the family stores no such field.
+Status placeInFamilyOrder(const std::array<u8, 4>& flag, MadeField field, std::vector<MadeField>& fields)
+{
+    std::vector<u32> present;
+    for (const MadeField& f : fields) {
+        present.push_back(f.id);
+    }
+    const std::optional<size_t> index = fieldInsertIndex(entityFieldSequence(flag[1]), present, field.id);
+    if (!index) {
+        return Error(str::format("no entity of the family {} of the 37 maps carries field {}, so nothing says where "
+                                 "it goes",
+                                 static_cast<int>(flag[1]), field.id));
+    }
+    fields.insert(fields.begin() + static_cast<std::ptrdiff_t>(*index), std::move(field));
+    return Status::success();
+}
+
+/// A rotation or a seed the rule has no field for, where the sequence of the
+/// family puts it. A structure piece turns by its quarter turns (field 61)
+/// alone, so its rotation is one of them and goes into no field 21 the rule
+/// leaves out.
+Status placeAskedFields(const NewEntity& entity, bool ruleHasRotation, std::vector<MadeField>& fields)
+{
+    const Quat rotation = entity.rotation.value_or(Quat{});
     const bool structure = entity.flag[1] == 80;
     if (structure && entity.rotation && !isQuarterTurn(rotation)) {
         return Error(str::format("a structure piece turns by whole quarter turns about y alone (field 61); {} is no "
                                  "such turn",
                                  rotationText(rotation)));
     }
-    if (entity.rotation && !hasRotation && !structure) {
-        Bytes bytes = bytesOf<f32>(rotation.x);
-        for (const f32 part : {rotation.y, rotation.z, rotation.w}) {
-            const Bytes more = bytesOf<f32>(part);
-            bytes.insert(bytes.end(), more.begin(), more.end());
-        }
-        if (Status status = insertAt(21, std::move(bytes),
-                                     str::format("21 rotation: {} (the request; put in where the family stores it)",
-                                                 rotationText(rotation)));
-            !status) {
-            return status.error();
+    if (entity.rotation && !ruleHasRotation && !structure) {
+        MadeField field{
+            21, bytesOfAll<f32>({rotation.x, rotation.y, rotation.z, rotation.w}),
+            str::format("21 rotation: {} (the request; put in where the family stores it)", rotationText(rotation))};
+        if (Status status = placeInFamilyOrder(entity.flag, std::move(field), fields); !status) {
+            return status;
         }
     }
     if (entity.seed) {
-        if (Status status =
-                insertAt(41, Bytes{*entity.seed},
-                         str::format("41 seed: {} (the request; put in where the family stores it)", *entity.seed));
-            !status) {
-            return status.error();
+        MadeField field{41, Bytes{*entity.seed},
+                        str::format("41 seed: {} (the request; put in where the family stores it)", *entity.seed)};
+        if (Status status = placeInFamilyOrder(entity.flag, std::move(field), fields); !status) {
+            return status;
         }
+    }
+    return Status::success();
+}
+
+} // namespace
+
+Result<NewEntityRecord> entityRecordBytes(const NewEntity& entity)
+{
+    Result<EntityRecordRule> rule = entityRecordRule(entity.flag);
+    if (!rule) {
+        return rule.error();
+    }
+    NewEntityRecord out;
+    out.scope = rule->scope;
+    out.leftOut = rule->leftOut;
+    std::vector<MadeField> fields;
+    bool hasRotation = false;
+    for (const EntityFieldRule& field : rule->fields) {
+        hasRotation = hasRotation || field.source == EntityFieldSource::Rotation;
+        fields.push_back(madeField(field, entity, rule->scope));
+    }
+    if (Status status = placeAskedFields(entity, hasRotation, fields); !status) {
+        return status.error();
     }
     std::vector<container::NewListEntry> entries;
     entries.reserve(fields.size());
-    for (const Field& f : fields) {
+    for (const MadeField& f : fields) {
         entries.push_back({f.id, ByteSpan(f.bytes)});
         out.fields.push_back(f.line);
     }
