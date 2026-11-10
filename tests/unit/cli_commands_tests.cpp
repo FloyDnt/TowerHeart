@@ -17,10 +17,6 @@
 #include <string>
 #include <string_view>
 
-#if defined(_WIN32)
-#include <windows.h>
-#endif
-
 using namespace th;
 using namespace th::test;
 using th::test::cli::ran;
@@ -60,33 +56,54 @@ TEST_CASE("action --slots --priorities --json prints one object of the two docum
 }
 
 #if defined(_WIN32)
+namespace {
+
+/// mod recipe of a file of `root` the file system refuses to resolve, the root
+/// given as `root` spells it.
+Ran recipeOfHeldFile(const std::filesystem::path& root, const std::filesystem::path& out)
+{
+    const DeletePending held(root / "Resources" / "held.prp");
+    return ran(th::cli::runMod, {"mod", "recipe", "Resources/held.prp", "--game", file::toUtf8(root), "--set",
+                                 "walk=19 1", "--out", file::toUtf8(out)});
+}
+
+} // namespace
+
 TEST_CASE("mod recipe names the path of the file it cannot resolve", "[cli]")
 {
-    const std::filesystem::path root = scratchInstallation("th_cli_mod_root");
-    const std::filesystem::path held = root / "Resources" / "held.prp";
-    REQUIRE(file::writeAll(held, Bytes{'R', 'P', 'K', 0}));
-    // deleted while a handle holds it open: until the handle closes, the file
-    // system refuses to resolve the path, while the folder resolves
-    const HANDLE handle =
-        CreateFileW(held.c_str(), DELETE | GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(handle != INVALID_HANDLE_VALUE);
-    FILE_DISPOSITION_INFO disposition{};
-    disposition.DeleteFile = TRUE;
-    REQUIRE(SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof disposition));
-
+    const std::filesystem::path root = std::filesystem::canonical(scratchInstallation("th_cli_mod_root"));
     const std::filesystem::path out = scratchFolder("th_cli_mod_out");
-    const Ran refused = ran(th::cli::runMod, {"mod", "recipe", "Resources/held.prp", "--game", file::toUtf8(root),
-                                              "--set", "walk=19 1", "--out", file::toUtf8(out / "mod")});
-    CloseHandle(handle);
-    CHECK(refused.code == 1);
-    CHECK(refused.out.empty());
-    INFO(refused.error);
-    CHECK(refused.error.rfind("error: cannot resolve ", 0) == 0);
-    CHECK(refused.error.find("held.prp: ") != std::string::npos);
-    CHECK_FALSE(std::filesystem::exists(out / "mod"));
+    // the root in its long spelling, and by its short names as the temporary
+    // folder of a CI runner is spelled
+    for (const std::filesystem::path& spelling : {root, shortSpelling(root)}) {
+        const Ran refused = recipeOfHeldFile(spelling, out / "mod");
+        INFO(file::toUtf8(spelling));
+        CHECK(refused.code == 1);
+        CHECK(refused.out.empty());
+        INFO(refused.error);
+        CHECK(refused.error.rfind("error: cannot resolve ", 0) == 0);
+        CHECK(refused.error.find("held.prp: ") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(out / "mod"));
+    }
     std::filesystem::remove_all(root);
     std::filesystem::remove_all(out);
+}
+
+TEST_CASE("mod recipe refuses an --out the short spelling of a game folder places inside it", "[cli]")
+{
+    const std::filesystem::path root = std::filesystem::canonical(scratchInstallation("th_cli_mod_short_out"));
+    // Resources exists and has a short name; the folder below it does not exist yet
+    const std::filesystem::path out = shortSpelling(root / "Resources") / "new_mod";
+    REQUIRE(file::writeAll(root / "Resources" / "a.prp", Bytes{'R', 'P', 'K', 0}));
+    const Ran refused = ran(th::cli::runMod, {"mod", "recipe", "Resources/a.prp", "--game", file::toUtf8(root), "--set",
+                                              "walk=19 1", "--out", file::toUtf8(out)});
+    INFO(file::toUtf8(out));
+    INFO(refused.error);
+    CHECK(refused.code == 1);
+    CHECK(refused.out.empty());
+    CHECK(refused.error.rfind("error: --out lies inside the game folder ", 0) == 0);
+    CHECK_FALSE(std::filesystem::exists(out));
+    std::filesystem::remove_all(root);
 }
 #endif
 

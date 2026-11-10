@@ -1,8 +1,8 @@
 #pragma once
 
 // What the test files share of their surroundings: the installation the
-// [game] cases read (TH_GAME_ROOT), the folders a case writes into, and the
-// bytes an edit session holds.
+// [game] cases read (TH_GAME_ROOT), the folders a case writes into and the
+// spellings of their paths, and the bytes an edit session holds.
 
 #include <th/core/types.hpp>
 
@@ -50,6 +50,28 @@ inline std::filesystem::path scratchInstallation(const std::filesystem::path& na
     std::filesystem::create_directories(root / "Maps");
     return root;
 }
+
+#if defined(_WIN32)
+/// The path as its short (8.3) names spell it, the way the temporary folder of
+/// a CI runner is spelled; a part without a short name keeps its own. The path
+/// has to exist.
+std::filesystem::path shortSpelling(const std::filesystem::path& path);
+
+/// A file written at `path` and deleted while a handle holds it open: until
+/// the handle closes, the file system refuses to resolve the path, while the
+/// folder of the file resolves.
+class DeletePending
+{
+public:
+    explicit DeletePending(const std::filesystem::path& path);
+    ~DeletePending();
+    DeletePending(const DeletePending&) = delete;
+    DeletePending& operator=(const DeletePending&) = delete;
+
+private:
+    void* m_handle = nullptr;
+};
+#endif
 
 /// The bytes an edit session holds now, copied out.
 template <class Session>
