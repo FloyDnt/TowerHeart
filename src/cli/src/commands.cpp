@@ -1,4 +1,4 @@
-﻿#include "commands.hpp"
+#include "commands.hpp"
 
 #include <th/core/version.hpp>
 
@@ -58,7 +58,7 @@ int runHelp(const Args&)
     line("");
     line("  common options: --verbose  --quiet  --log <file>");
     line("");
-    for (const Command& command : kCommands) {
+    for (const Command& command : commandTable()) {
         command.help();
     }
     return 0;
