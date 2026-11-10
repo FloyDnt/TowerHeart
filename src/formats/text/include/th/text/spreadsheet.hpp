@@ -57,6 +57,14 @@ enum class CellChange : u8
 /// "replaced", "inserted" ...: the word a log gives the change.
 [[nodiscard]] std::string_view cellChangeName(CellChange change);
 
+/// A cell of a sheet: `row` an index into Sheet::rows, `column` from 0 (as
+/// ss:Index counts from 1).
+struct CellPosition
+{
+    size_t row = 0;
+    size_t column = 0;
+};
+
 /// A workbook with one cell changed.
 struct CellRewrite
 {
@@ -65,8 +73,7 @@ struct CellRewrite
     std::string oldText; // what the cell read before, as parseSheet() reads it
 };
 
-/// The workbook with the cell at `row` (an index into Sheet::rows) and
-/// `column` (from 0, as ss:Index counts from 1) set to `text`, every other
+/// The workbook with the cell at `position` set to `text`, every other
 /// byte kept: the declaration, the line ends, the other rows and sheets, a
 /// NUL behind the text. A plain String cell takes the new text in place of
 /// its own; an absent cell is put in behind the cell before it, on a line of
@@ -79,6 +86,6 @@ struct CellRewrite
 /// on every cell but a formatted or numeric one. Refused: a row past the
 /// table, a row written as <Row/>, a cell that holds a formula, a text that
 /// is not UTF-8 or holds a control character other than a line feed or a tab.
-[[nodiscard]] Result<CellRewrite> rewriteCell(std::string_view xml, size_t row, size_t column, std::string_view text);
+[[nodiscard]] Result<CellRewrite> rewriteCell(std::string_view xml, CellPosition position, std::string_view text);
 
 } // namespace th::text

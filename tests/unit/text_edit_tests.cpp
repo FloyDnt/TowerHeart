@@ -106,7 +106,7 @@ TEST_CASE("a cell of a sheet is rewritten with every other byte kept, and writte
 
     SECTION("a plain cell takes the new text, entities escaped, and the change back gives the bytes back")
     {
-        Result<text::CellRewrite> changed = text::rewriteCell(kTable, kFirstRow, 4, "New & <text>\nwith -- \"quotes\"");
+        const auto changed = text::rewriteCell(kTable, {kFirstRow, 4}, "New & <text>\nwith -- \"quotes\"");
         REQUIRE(changed);
         CHECK(changed->change == text::CellChange::Replaced);
         CHECK(changed->oldText == before.cell(kFirstRow, 4));
@@ -121,14 +121,14 @@ TEST_CASE("a cell of a sheet is rewritten with every other byte kept, and writte
                 CHECK(after.cell(kFirstRow, column) == before.cell(kFirstRow, column));
             }
         }
-        Result<text::CellRewrite> back = text::rewriteCell(changed->xml, kFirstRow, 4, changed->oldText);
+        Result<text::CellRewrite> back = text::rewriteCell(changed->xml, {kFirstRow, 4}, changed->oldText);
         REQUIRE(back);
         CHECK(back->xml == kTable);
     }
     SECTION("an absent cell goes in behind the one before it, on a line of its own, and goes again")
     {
         // FRENCH, column 5, follows the English cell: no index is needed
-        Result<text::CellRewrite> inserted = text::rewriteCell(kTable, kFirstRow, 5, "Bonjour");
+        Result<text::CellRewrite> inserted = text::rewriteCell(kTable, {kFirstRow, 5}, "Bonjour");
         REQUIRE(inserted);
         CHECK(inserted->change == text::CellChange::Inserted);
         CHECK(inserted->oldText.empty());
@@ -138,14 +138,14 @@ TEST_CASE("a cell of a sheet is rewritten with every other byte kept, and writte
         CHECK(after.cell(kFirstRow, 5) == "Bonjour");
         CHECK(after.cell(kFirstRow, 6) == "Hallo");
         CHECK(after.cell(kFirstRow, 8) == "Ciao");
-        Result<text::CellRewrite> removed = text::rewriteCell(inserted->xml, kFirstRow, 5, "");
+        Result<text::CellRewrite> removed = text::rewriteCell(inserted->xml, {kFirstRow, 5}, "");
         REQUIRE(removed);
         CHECK(removed->change == text::CellChange::Removed);
         CHECK(removed->xml == kTable);
     }
     SECTION("a cell put into a gap carries the index that keeps the cells behind it where they are")
     {
-        Result<text::CellRewrite> inserted = text::rewriteCell(kTable, kSecondRow, 6, "Zweite");
+        Result<text::CellRewrite> inserted = text::rewriteCell(kTable, {kSecondRow, 6}, "Zweite");
         REQUIRE(inserted);
         CHECK(inserted->xml.find("<Cell ss:Index=\"7\"><Data ss:Type=\"String\">Zweite</Data></Cell>") !=
               std::string::npos);
@@ -153,38 +153,38 @@ TEST_CASE("a cell of a sheet is rewritten with every other byte kept, and writte
         CHECK(after.cell(kSecondRow, 4) == "Second");
         CHECK(after.cell(kSecondRow, 6) == "Zweite");
         CHECK(after.cell(kSecondRow, 8) == "Secondo");
-        Result<text::CellRewrite> removed = text::rewriteCell(inserted->xml, kSecondRow, 6, "");
+        Result<text::CellRewrite> removed = text::rewriteCell(inserted->xml, {kSecondRow, 6}, "");
         REQUIRE(removed);
         CHECK(removed->xml == kTable);
     }
     SECTION("a styled empty cell is given a Data element, and an empty text takes it out again")
     {
-        Result<text::CellRewrite> written = text::rewriteCell(kTable, kFirstRow, 7, "Hola");
+        Result<text::CellRewrite> written = text::rewriteCell(kTable, {kFirstRow, 7}, "Hola");
         REQUIRE(written);
         CHECK(written->change == text::CellChange::Written);
         CHECK(written->xml.find("<Cell ss:StyleID=\"s30\"><Data ss:Type=\"String\">Hola</Data></Cell>") !=
               std::string::npos);
         CHECK(sheetOf(written->xml).cell(kFirstRow, 7) == "Hola");
-        Result<text::CellRewrite> emptied = text::rewriteCell(written->xml, kFirstRow, 7, "");
+        Result<text::CellRewrite> emptied = text::rewriteCell(written->xml, {kFirstRow, 7}, "");
         REQUIRE(emptied);
         CHECK(emptied->change == text::CellChange::Emptied);
         CHECK(emptied->xml == kTable);
     }
     SECTION("an emptied cell with nothing but its column goes, and the text back puts it in as it was")
     {
-        Result<text::CellRewrite> removed = text::rewriteCell(kTable, kFirstRow, 4, "");
+        Result<text::CellRewrite> removed = text::rewriteCell(kTable, {kFirstRow, 4}, "");
         REQUIRE(removed);
         CHECK(removed->change == text::CellChange::Removed);
         CHECK(sheetOf(removed->xml).cell(kFirstRow, 4).empty());
         CHECK(sheetOf(removed->xml).cell(kFirstRow, 6) == "Hallo");
-        Result<text::CellRewrite> back = text::rewriteCell(removed->xml, kFirstRow, 4, removed->oldText);
+        Result<text::CellRewrite> back = text::rewriteCell(removed->xml, {kFirstRow, 4}, removed->oldText);
         REQUIRE(back);
         CHECK(back->change == text::CellChange::Inserted);
         CHECK(back->xml == kTable);
     }
     SECTION("a formatted cell becomes a plain String cell")
     {
-        Result<text::CellRewrite> plain = text::rewriteCell(kTable, kFirstRow, 8, "Ciao!");
+        Result<text::CellRewrite> plain = text::rewriteCell(kTable, {kFirstRow, 8}, "Ciao!");
         REQUIRE(plain);
         CHECK(plain->change == text::CellChange::Plain);
         CHECK(plain->oldText == "Ciao");
@@ -194,7 +194,7 @@ TEST_CASE("a cell of a sheet is rewritten with every other byte kept, and writte
     }
     SECTION("an empty text for an empty cell changes nothing")
     {
-        Result<text::CellRewrite> same = text::rewriteCell(kTable, kFirstRow, 5, "");
+        Result<text::CellRewrite> same = text::rewriteCell(kTable, {kFirstRow, 5}, "");
         REQUIRE(same);
         CHECK(same->change == text::CellChange::Unchanged);
         CHECK(same->xml == kTable);
@@ -202,20 +202,20 @@ TEST_CASE("a cell of a sheet is rewritten with every other byte kept, and writte
     SECTION("a NUL behind the text, as the pack copies keep it, stays")
     {
         const std::string stored = kTable + '\0';
-        Result<text::CellRewrite> changed = text::rewriteCell(stored, kFirstRow, 6, "Tag");
+        Result<text::CellRewrite> changed = text::rewriteCell(stored, {kFirstRow, 6}, "Tag");
         REQUIRE(changed);
         CHECK(changed->xml.back() == '\0');
         CHECK(changed->xml.size() == stored.size() - 2);
     }
     SECTION("refused: a formula, a control character, a carriage return, no UTF-8, a row past the table")
     {
-        CHECK_FALSE(text::rewriteCell(kTable, kFirstRow, 0, "7"));
-        CHECK_FALSE(text::rewriteCell(kTable, kFirstRow, 4,
+        CHECK_FALSE(text::rewriteCell(kTable, {kFirstRow, 0}, "7"));
+        CHECK_FALSE(text::rewriteCell(kTable, {kFirstRow, 4},
                                       std::string("a\x01"
                                                   "b")));
-        CHECK_FALSE(text::rewriteCell(kTable, kFirstRow, 4, "a\r\nb"));
-        CHECK_FALSE(text::rewriteCell(kTable, kFirstRow, 4, "\xC3"));
-        CHECK_FALSE(text::rewriteCell(kTable, 9, 4, "x"));
+        CHECK_FALSE(text::rewriteCell(kTable, {kFirstRow, 4}, "a\r\nb"));
+        CHECK_FALSE(text::rewriteCell(kTable, {kFirstRow, 4}, "\xC3"));
+        CHECK_FALSE(text::rewriteCell(kTable, {9, 4}, "x"));
     }
 }
 
@@ -403,7 +403,7 @@ TEST_CASE("every language cell of every string table is rewritten with its own t
                 }
                 ++cells;
                 const std::string own(table->sheet.cell(line.sheetRow, *column));
-                Result<text::CellRewrite> same = text::rewriteCell(xml, line.sheetRow, *column, own);
+                Result<text::CellRewrite> same = text::rewriteCell(xml, {line.sheetRow, *column}, own);
                 REQUIRE(same);
                 ++changes[same->change];
                 if (same->change != text::CellChange::Plain) {

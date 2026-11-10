@@ -561,8 +561,8 @@ void runTextRewrite(ByteSpan input)
         xml.assign(asText(*plain));
     }
     for (size_t row = 0; row < 4; ++row) {
-        (void)text::rewriteCell(xml, row, row + 1, "a & b\n--c");
-        (void)text::rewriteCell(xml, row, row, "");
+        (void)text::rewriteCell(xml, {row, row + 1}, "a & b\n--c");
+        (void)text::rewriteCell(xml, {row, row}, "");
     }
     (void)text::setString(xml, "D1_MAIN@100@10", text::Language::French, "x");
 }

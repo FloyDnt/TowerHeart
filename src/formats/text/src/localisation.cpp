@@ -272,7 +272,7 @@ Result<StringChange> setString(std::string_view xml, std::string_view key, Langu
     if (!column) {
         return Error(str::format("the table {} has no column {}", table->tag, languageColumn(language)));
     }
-    Result<CellRewrite> rewritten = rewriteCell(xml, row->sheetRow, *column, text);
+    Result<CellRewrite> rewritten = rewriteCell(xml, {row->sheetRow, *column}, text);
     if (!rewritten) {
         return rewritten.error();
     }
