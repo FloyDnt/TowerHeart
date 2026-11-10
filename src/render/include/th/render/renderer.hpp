@@ -168,6 +168,8 @@ private:
     /// `outline` is the silhouette growth in clip space units, used by the
     /// outline pass alone; the other passes pass zero and draw unchanged.
     void drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline);
+    /// The items into the pick buffer; the counters stay those of the last frame.
+    void drawPickPass(const Scene& scene, const glm::mat4& viewProj);
     /// The program of a pass: the pick ids, the outline colour, or the shading.
     [[nodiscard]] const ShaderProgram& programOf(Pass pass) const;
     /// The uniforms a pass sets once for all its items: the camera, the

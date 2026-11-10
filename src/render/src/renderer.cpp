@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 #ifndef NDEBUG
 #include <th/core/file.hpp>
@@ -439,22 +440,26 @@ struct ItemPose
     bool skinned = false;
 };
 
-/// The pose of an item; none, logged, when its palette cannot be drawn: one
-/// past the limit of the buffer, or more than one entry on a mesh without
-/// bone columns.
+/// The pose of an item; none, logged once per item, when its palette cannot
+/// be drawn: one past the limit of the buffer, or more than one entry on a
+/// mesh without bone columns.
 std::optional<ItemPose> poseOf(const DrawItem& item)
 {
     const std::vector<glm::mat4>& palette = item.skinMatrices;
     if (palette.size() > kMaxPalette) {
-        log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}", palette.size(),
-                   kMaxPalette);
+        if (!std::exchange(item.skipLogged, true)) {
+            log::error(kLog, "draw item skipped: bone palette of {} entries exceeds the limit of {}", palette.size(),
+                       kMaxPalette);
+        }
         return std::nullopt;
     }
     ItemPose pose{item.transform, !palette.empty()};
     if (pose.skinned && !item.mesh->skinned()) {
         if (palette.size() != 1) {
-            log::error(kLog, "draw item skipped: a palette of {} entries on a mesh without bone columns",
-                       palette.size());
+            if (!std::exchange(item.skipLogged, true)) {
+                log::error(kLog, "draw item skipped: a palette of {} entries on a mesh without bone columns",
+                           palette.size());
+            }
             return std::nullopt;
         }
         // a mesh without bone columns rides its single palette entry whole
@@ -822,6 +827,13 @@ void Renderer::drawLines(const Scene& scene, const glm::mat4& viewProj)
     glEnable(GL_DEPTH_TEST);
 }
 
+void Renderer::drawPickPass(const Scene& scene, const glm::mat4& viewProj)
+{
+    const RenderStats frame = m_stats;
+    drawItems(scene, viewProj, Pass::Pick, glm::vec2(0.0f));
+    m_stats = frame;
+}
+
 u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 height, u32 x, u32 y)
 {
     if (!m_ready || width == 0 || height == 0 || x >= width || y >= height) {
@@ -849,7 +861,7 @@ u32 Renderer::pick(const Scene& scene, const Camera& camera, u32 width, u32 heig
     m_cameraAxes = cameraAxesOf(camera.view());
     // the same vertex stage as the shaded pass, fed the same bone palette: a
     // posed item is picked in its pose, not in its rest shape
-    drawItems(scene, viewProj, Pass::Pick, glm::vec2(0.0f));
+    drawPickPass(scene, viewProj);
 
     u8 pixel[4] = {0, 0, 0, 0};
     glReadPixels(static_cast<GLint>(x), static_cast<GLint>(height - 1 - y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
