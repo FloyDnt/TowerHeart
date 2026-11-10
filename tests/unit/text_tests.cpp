@@ -219,6 +219,36 @@ TEST_CASE("anything that is not the workbook layout of the game is an error", "[
     CHECK_FALSE(text::parseSheet(workbook(row({"a"}) + "   <Row ss:Index=\"1\"/>\r\n")).ok());
 }
 
+TEST_CASE("a comment runs to its end, and a reference names a character or stays as written", "[text]")
+{
+    // the comment of a header cell never closed: the workbook ends inside it
+    Result<text::Sheet> open = text::parseSheet(workbook("   <Row><Cell><Data ss:Type=\"String\">key</Data><Comment>"
+                                                         "<ss:Data ss:Type=\"String\">note</ss:Data></Cell></Row>\r\n" +
+                                                         row({"value"})));
+    REQUIRE_FALSE(open);
+    CHECK(open.error().message == "the workbook ends inside an element");
+
+    // an XML comment ends at its -->, whatever quotes it holds
+    Result<text::Sheet> commented = text::parseSheet(
+        workbook("   <!-- a \"quote -->\r\n" + row({"a", "b"}) + "   <!-- <Row> \" -->\r\n" + row({"c"})));
+    REQUIRE(commented);
+    REQUIRE(commented->rows.size() == 2);
+    CHECK(cellsOf(*commented, 0) == std::vector<std::string>{"a", "b"});
+    CHECK(cellsOf(*commented, 1) == std::vector<std::string>{"c"});
+    Result<text::Sheet> unclosed = text::parseSheet(workbook("   <!-- no end\r\n" + row({"a"})));
+    REQUIRE_FALSE(unclosed);
+    CHECK(unclosed.error().message == "a tag of the workbook is not terminated");
+
+    // a NUL and a half of a surrogate pair are no character: the reference
+    // stays as written, as any other that names none
+    Result<text::Sheet> references =
+        text::parseSheet(workbook("   <Row>" + cell("a&#0;b") + cell("&#x0;") + cell("&#xD800;") + cell("&#57343;") +
+                                  cell("&#xD7FF;&#xE000;") + cell("&#x110000;") + "</Row>\r\n"));
+    REQUIRE(references);
+    CHECK(cellsOf(*references, 0) == std::vector<std::string>{"a&#0;b", "&#x0;", "&#xD800;", "&#57343;",
+                                                              "\xED\x9F\xBF\xEE\x80\x80", "&#x110000;"});
+}
+
 TEST_CASE("the cursor of a sheet moves on by one cell or to the column ss:Index names, and never back", "[text]")
 {
     // a cell without a Data element takes its column too; a row starts again
