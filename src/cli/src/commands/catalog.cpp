@@ -20,12 +20,41 @@
 
 namespace th::cli {
 
-/// The lines of `thcli help` about this command.
-void helpCatalog()
-{
-    line("  thcli catalog <game root> [--unknown]        asset catalog of the whole installation");
-    line("                            [--kind name] [--search text] [--cache dir] [--json]");
-}
+namespace {
+
+constexpr Argument kCatalogArguments[] = {
+    {.name = "game root", .kind = Kind::GameRoot, .meaning = "the folder of the installation"},
+};
+constexpr Option kCatalogOptions[] = {
+    {.name = "unknown", .meaning = "list unknown record classes, each with the count of its records"},
+    {.name = "kind",
+     .kind = Kind::Choice,
+     .placeholder = "name",
+     .choices = kAssetKindNames,
+     .meaning = "filter by asset kind: the assets of this kind are listed"},
+    {.name = "search",
+     .kind = Kind::Text,
+     .placeholder = "text",
+     .meaning = "filter by text: the assets whose name or chunk holds it, case aside"},
+    {.name = "expansion", .meaning = "filter by expansion: the assets of the expansion alone"},
+    {.name = "cache",
+     .kind = Kind::Cache,
+     .placeholder = "dir",
+     .meaning = "folder holding catalog.bin, the index kept for the next run"},
+    kJsonOption,
+};
+constexpr Form kCatalogForms[] = {
+    {.id = "catalog",
+     .usage = "thcli catalog <game root> [--unknown] [--kind name] [--search text] [--expansion] [--cache dir] "
+              "[--json]",
+     .description = "asset catalog of the whole installation",
+     .arguments = kCatalogArguments,
+     .options = kCatalogOptions},
+};
+
+} // namespace
+
+const Description kCatalogDescription{.summary = "asset catalog of the whole installation", .forms = kCatalogForms};
 
 namespace {
 

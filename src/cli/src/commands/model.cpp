@@ -268,14 +268,28 @@ void printModelText(const ModelReport& report)
     printAnimations(report);
 }
 
+constexpr Argument kModelArguments[] = {
+    {.name = "pack", .kind = Kind::File, .meaning = "the resource pack"},
+    {.name = "chunk", .meaning = "the chunk of the model record"},
+};
+constexpr Option kModelOptions[] = {
+    kJsonOption,
+    {.name = "root",
+     .kind = Kind::GameRoot,
+     .placeholder = "<gameRoot>",
+     .meaning = "game root: resolves the slots that name records of other packs"},
+};
+constexpr Form kModelForms[] = {
+    {.id = "model",
+     .usage = "thcli model <pack> <chunk> [--json] [--root <gameRoot>]",
+     .description = "model: skeleton, mesh slots, animations; --root resolves slots of other packs",
+     .arguments = kModelArguments,
+     .options = kModelOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpModel()
-{
-    line("  thcli model <pack> <chunk> [--json]          model: skeleton, mesh slots, animations");
-    line("             [--root <gameRoot>]                --root resolves slots of other packs");
-}
+const Description kModelDescription{.summary = "model: skeleton, mesh slots, animations", .forms = kModelForms};
 
 int runModel(const Args& args)
 {

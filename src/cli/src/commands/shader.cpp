@@ -485,17 +485,31 @@ int showShaders(const ShaderCommand& command, const shader::ShaderLoader& loader
     return 0;
 }
 
+constexpr Argument kShaderArguments[] = {
+    {.name = "game root|System.psp",
+     .kind = Kind::FileOrRoot,
+     .meaning = "the system pack, or a game root standing for its Resources/System.psp"},
+    {.name = "name|chunk", .required = false, .meaning = "a program or an include text by its name or chunk"},
+};
+constexpr Option kShaderOptions[] = {
+    {.name = "source", .meaning = "print an include text"},
+    {.name = "disasm", .meaning = "print the byte code instruction by instruction"},
+    kJsonOption,
+};
+constexpr Form kShaderForms[] = {
+    {.id = "shader",
+     .usage = "thcli shader <game root|System.psp> [<name|chunk>] [--source] [--disasm] [--json]",
+     .description = "the vertex and pixel programs of the system pack and their include texts: one line each, or "
+                    "for one name the profile, the inputs, the samplers, the constant table and the console build; "
+                    "--source prints an include text, --disasm the byte code instruction by instruction",
+     .arguments = kShaderArguments,
+     .options = kShaderOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpShader()
-{
-    line("  thcli shader <game root|System.psp>          the vertex and pixel programs of the system pack and");
-    line("               [<name|chunk>] [--source]        their include texts: one line each, or for one name the");
-    line("               [--disasm] [--json]              profile, the inputs, the samplers, the constant table");
-    line("                                                and the console build; --source prints an include text,");
-    line("                                                --disasm the byte code instruction by instruction");
-}
+const Description kShaderDescription{.summary = "the vertex and pixel programs of the system pack",
+                                     .forms = kShaderForms};
 
 int runShader(const Args& args)
 {

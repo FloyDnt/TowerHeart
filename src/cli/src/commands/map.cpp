@@ -725,15 +725,36 @@ void printMapText(const MapRun& run)
     printMapTail(run);
 }
 
+constexpr Argument kMapArguments[] = {
+    {.name = "file.omp", .kind = Kind::File, .meaning = "the map file"},
+};
+constexpr Option kMapOptions[] = {
+    {.name = "entities", .meaning = "list entities: every entity of every group with its template and place"},
+    {.name = "calls", .meaning = "the calls of the scripts of item 25 and the arrows of the spatial ones"},
+    kJsonOption,
+    {.name = "root",
+     .kind = Kind::GameRoot,
+     .placeholder = "<gameRoot>",
+     .meaning = "game root: resolves the template ids of the entities to names and models, the zones to presets"},
+    {.name = "csv",
+     .kind = Kind::OutFile,
+     .placeholder = "<out>",
+     .meaning = "write entities as CSV to this file (needs --root)"},
+};
+constexpr Form kMapForms[] = {
+    {.id = "map",
+     .usage = "thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>] [--csv <out>]",
+     .description = "map summary (terrain, groups, camera, references); --calls the calls of its scripts and the "
+                    "arrows they draw; --root resolves template names, --csv writes entities",
+     .arguments = kMapArguments,
+     .options = kMapOptions,
+     .writes = true},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpMap()
-{
-    line("  thcli map <file.omp> [--entities] [--json]   map summary (terrain, groups, camera, references)");
-    line("               [--calls]                       the calls of its scripts and the arrows they draw");
-    line("           [--root <gameRoot>] [--csv <out>]    --root resolves template names, --csv writes entities");
-}
+const Description kMapDescription{.summary = "map summary: terrain, groups, camera, references, entities",
+                                  .forms = kMapForms};
 
 int runMap(const Args& args)
 {

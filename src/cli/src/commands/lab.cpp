@@ -485,93 +485,264 @@ int labSchema(const Args& args)
     return 0;
 }
 
+constexpr Argument kLabFile{.name = "file", .kind = Kind::File, .meaning = "any list based file"};
+constexpr Option kDepth{
+    .name = "depth", .kind = Kind::Number, .placeholder = "N", .meaning = "max tree depth, 6 unless given"};
+constexpr Option kChildren{
+    .name = "children", .kind = Kind::Number, .placeholder = "N", .meaning = "max children per node, 48 unless given"};
+constexpr Option kWidth{
+    .name = "width", .kind = Kind::Number, .placeholder = "N", .meaning = "bytes per line, 16 unless given"};
+constexpr Option kCache{.name = "cache",
+                        .kind = Kind::Cache,
+                        .placeholder = "dir",
+                        .meaning = "folder holding catalog.bin, the index kept for the next run"};
+constexpr Option kPath{.name = "path",
+                       .kind = Kind::Text,
+                       .placeholder = "a.b",
+                       .meaning = "field ids to descend into before the survey, 1.16 or 1/16"};
+constexpr Option kMinShare{.name = "min-share",
+                           .kind = Kind::Number,
+                           .placeholder = "N",
+                           .meaning = "smallest share of the records a field is reported at, per cent"};
+
+constexpr Argument kTreeRecordArguments[] = {kLabRoot, kLabRecord};
+constexpr Argument kTreeFileArguments[] = {kLabFile};
+constexpr Option kTreeOptions[] = {kDepth, kChildren};
+constexpr Form kTreeForms[] = {
+    {.id = "lab.tree.record",
+     .usage = "thcli lab tree <root> <file>|<chunk> [--depth N] [--children N]",
+     .description = "structure tree of one record (dump does the same for a whole file)",
+     .arguments = kTreeRecordArguments,
+     .options = kTreeOptions},
+    {.id = "lab.tree.file",
+     .usage = "thcli lab tree <file> [--depth N] [--children N]",
+     .description = "structure tree of a whole file",
+     .arguments = kTreeFileArguments,
+     .options = kTreeOptions},
+};
+constexpr Description kTreeDescription{.summary = "structure tree of one record or of a whole file",
+                                       .forms = kTreeForms};
+
+constexpr Option kHexRecordOptions[] = {
+    {.name = "offset",
+     .kind = Kind::Number,
+     .placeholder = "N",
+     .meaning = "where the dump starts, counted from the record start"},
+    {.name = "end",
+     .kind = Kind::Number,
+     .placeholder = "N",
+     .meaning = "where the dump ends, counted from the record start"},
+    kWidth,
+    {.name = "depth",
+     .kind = Kind::Number,
+     .placeholder = "N",
+     .meaning = "marks the fields of nested lists to this depth, 1 unless given"},
+    kJsonOption,
+};
+constexpr Option kHexFileOptions[] = {
+    {.name = "offset", .kind = Kind::Number, .placeholder = "N", .meaning = "where the range starts"},
+    {.name = "end", .kind = Kind::Number, .placeholder = "N", .meaning = "where the range ends"},
+    kWidth,
+    kJsonOption,
+};
+constexpr Argument kHexFileArguments[] = {{.name = "file", .kind = Kind::File, .meaning = "any file"}};
+constexpr Form kHexForms[] = {
+    {.id = "lab.hex.record",
+     .usage = "thcli lab hex <root> <file>|<chunk> [--offset N] [--end N] [--width N] [--depth N] [--json]",
+     .description = "hex dump with the field starts of the record marked; with a key the offsets count from the "
+                    "record start, --depth marks the fields of nested lists too",
+     .arguments = kTreeRecordArguments,
+     .options = kHexRecordOptions},
+    {.id = "lab.hex.file",
+     .usage = "thcli lab hex <file> [--offset N] [--end N] [--width N] [--json]",
+     .description = "the same for a range of any file",
+     .arguments = kHexFileArguments,
+     .options = kHexFileOptions},
+};
+constexpr Description kHexDescription{.summary = "hex dump of a record with its field starts marked, or of a range",
+                                      .forms = kHexForms};
+
+constexpr Argument kRootArguments[] = {kLabRoot};
+constexpr Option kStatsOptions[] = {
+    {.name = "class",
+     .kind = Kind::Text,
+     .placeholder = "a,b,c,d",
+     .required = true,
+     .meaning = "record class a,b,c,d, a schema class name or an asset kind name"},
+    kPath,
+    {.name = "field", .kind = Kind::Number, .placeholder = "N", .meaning = "report this field id alone"},
+    kCache,
+    kJsonOption,
+};
+constexpr Form kStatsForms[] = {
+    {.id = "lab.stats",
+     .usage = "thcli lab stats <root> --class a,b,c,d [--path a.b] [--field N] [--cache dir] [--json]",
+     .description = "survey of every record of a class: per field id how many records carry it, its sizes, the "
+                    "kind of its bytes, i32/f32 ranges and the most frequent values; --class also takes an asset "
+                    "kind name (mesh, material, ...) or a schema class name and surveys each of its classes, --path "
+                    "descends first; a field the schema names is printed by name and an unnamed one that reaches 1% "
+                    "is marked ?",
+     .arguments = kRootArguments,
+     .options = kStatsOptions},
+};
+constexpr Description kStatsDescription{.summary = "survey of every record of a class", .forms = kStatsForms};
+
+constexpr Option kUnknownCatalogOptions[] = {
+    {.name = "class",
+     .kind = Kind::Text,
+     .placeholder = "a,b,c,d",
+     .required = true,
+     .meaning = "record class a,b,c,d, a schema class name or an asset kind name"},
+    kPath,
+    kMinShare,
+    kCache,
+    kJsonOption,
+};
+constexpr Option kUnknownFileOptions[] = {
+    {.name = "walk",
+     .kind = Kind::Text,
+     .placeholder = "<path>",
+     .required = true,
+     .meaning = "path to the records inside the file, * for every entry: 21/20/1/*/32/1/*"},
+    {.name = "class",
+     .kind = Kind::Text,
+     .placeholder = "a,b,c,d",
+     .meaning = "the records of this class alone: four bytes or a class of the schema"},
+    kMinShare,
+    kJsonOption,
+};
+constexpr Argument kUnknownFileArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "a map or another list based file"},
+};
+constexpr Form kUnknownForms[] = {
+    {.id = "lab.unknown.catalog",
+     .usage = "thcli lab unknown <root> --class a,b,c,d [--path a.b] [--min-share N] [--cache dir] [--json]",
+     .description = "only the fields no class of the schema names: what they hold and how many records carry them "
+                    "- the backlog of the class, read off the data",
+     .arguments = kRootArguments,
+     .options = kUnknownCatalogOptions},
+    {.id = "lab.unknown.file",
+     .usage = "thcli lab unknown <file> --walk <path> [--class a,b,c,d] [--min-share N] [--json]",
+     .description = "the same inside one file, for the records the catalog does not index: --walk is a field path "
+                    "from the start of the structure, * standing for every entry (map entities: 21/20/1/*/32/1/*)",
+     .arguments = kUnknownFileArguments,
+     .options = kUnknownFileOptions},
+};
+constexpr Description kUnknownDescription{.summary = "the fields no class of the schema names", .forms = kUnknownForms};
+
+constexpr Argument kDiffArguments[] = {
+    kLabRoot,
+    {.name = "key A", .meaning = "the first record: <file>|<chunk> under the root"},
+    {.name = "key B", .meaning = "the second record: <file>|<chunk> under the root"},
+};
+constexpr Option kDiffOptions[] = {kJsonOption};
+constexpr Form kDiffForms[] = {
+    {.id = "lab.diff",
+     .usage = "thcli lab diff <root> <key A> <key B> [--json]",
+     .description = "two records field by field: only A, only B, same or different with the first byte that "
+                    "differs",
+     .arguments = kDiffArguments,
+     .options = kDiffOptions},
+};
+constexpr Description kDiffDescription{.summary = "two records field by field", .forms = kDiffForms};
+
+constexpr Option kF32{.name = "f32",
+                      .kind = Kind::Text,
+                      .placeholder = "lo[:hi]",
+                      .group = "query",
+                      .meaning = "float value or range lo:hi"};
+constexpr Option kI32{
+    .name = "i32", .kind = Kind::Number, .placeholder = "N", .group = "query", .meaning = "signed 32 bit value"};
+constexpr Option kBytes{
+    .name = "bytes", .kind = Kind::Text, .placeholder = "4f4e", .group = "query", .meaning = "hex byte pattern"};
+constexpr Option kText{
+    .name = "text", .kind = Kind::Text, .placeholder = "<string>", .group = "query", .meaning = "ASCII string"};
+constexpr Option kFields{.name = "fields", .meaning = "look only inside the leaf fields of the list tree"};
+constexpr Option kAligned{.name = "aligned", .meaning = "match numbers only where the offset is a multiple of four"};
+constexpr Option kIgnoreCase{.name = "ignore-case", .meaning = "match the string without regard to case"};
+constexpr Option kLimit{.name = "limit",
+                        .kind = Kind::Number,
+                        .placeholder = "N",
+                        .meaning = "hits to print, 0 for every one; 200 unless given"};
+constexpr Option kFindFileOptions[] = {
+    {.name = "offset", .kind = Kind::Number, .placeholder = "N", .meaning = "where the search starts"},
+    {.name = "end", .kind = Kind::Number, .placeholder = "N", .meaning = "where the search ends"},
+    kF32,
+    kI32,
+    kBytes,
+    kText,
+    kFields,
+    kAligned,
+    kIgnoreCase,
+    kLimit,
+    kJsonOption,
+};
+constexpr Option kFindRecordOptions[] = {kF32,     kI32,        kBytes, kText,      kFields,
+                                         kAligned, kIgnoreCase, kLimit, kJsonOption};
+constexpr Argument kFindFileArguments[] = {{.name = "file", .kind = Kind::File, .meaning = "any file"}};
+constexpr Argument kFindRecordArguments[] = {
+    kLabRoot,
+    {.name = "key", .meaning = "a record: <file>|<chunk> under the root"},
+};
+constexpr Form kFindForms[] = {
+    {.id = "lab.find.file",
+     .usage = "thcli lab find <file> [--offset N] [--end N] --f32 lo[:hi] | --i32 N | --bytes 4f4e | "
+              "--text <string> [--fields] [--aligned] [--ignore-case] [--limit N] [--json]",
+     .description = "offsets of a value in a file or in one record; --f32 takes a value or a range, --bytes hex "
+                    "digits; --fields walks the list tree and looks only inside its leaf fields, --aligned keeps "
+                    "numbers on the four byte grid, --limit 0 prints every hit",
+     .arguments = kFindFileArguments,
+     .options = kFindFileOptions},
+    {.id = "lab.find.record",
+     .usage = "thcli lab find <root> <key> --f32 lo[:hi] | --i32 N | --bytes 4f4e | --text <string> [--fields] "
+              "[--aligned] [--ignore-case] [--limit N] [--json]",
+     .description = "offsets of a value in one record",
+     .arguments = kFindRecordArguments,
+     .options = kFindRecordOptions},
+};
+constexpr Description kFindDescription{.summary = "offsets of a value in a file or in one record", .forms = kFindForms};
+
+constexpr Option kSchemaOptions[] = {
+    {.name = "class",
+     .kind = Kind::Text,
+     .placeholder = "<name|a,b,c,d>",
+     .meaning = "a class of the schema by its name or its four bytes"},
+    kJsonOption,
+    {.name = "markdown",
+     .meaning = "print the field table the format notes carry, path/name/type/confidence only; needs --class"},
+};
+constexpr Form kSchemaForms[] = {
+    {.id = "lab.schema",
+     .usage = "thcli lab schema [--class <name|a,b,c,d>] [--json | --markdown]",
+     .description = "classes of the schema, or the fields of one class; needs no game root, the schema is fixed "
+                    "data; --markdown prints the field table a format note carries, path/name/type/confidence, one "
+                    "class at a time",
+     .options = kSchemaOptions},
+};
+constexpr Description kSchemaDescription{.summary = "classes of the schema, or the fields of one class",
+                                         .forms = kSchemaForms};
+
+/// The subcommands in the order of the help.
+constexpr Command kLabSubcommands[] = {
+    {"tree", labTree, &kTreeDescription},       {"hex", labHex, &kHexDescription},
+    {"stats", labStats, &kStatsDescription},    {"unknown", labUnknown, &kUnknownDescription},
+    {"diff", labDiff, &kDiffDescription},       {"find", labFind, &kFindDescription},
+    {"schema", labSchema, &kSchemaDescription}, {"rewrite", labRewrite, &kLabRewriteDescription},
+    {"set", labSet, &kLabSetDescription},       {"get", labGet, &kLabGetDescription},
+    {"copy", labCopy, &kLabCopyDescription},    {"remove", labRemove, &kLabRemoveDescription},
+    {"add", labAdd, &kLabAddDescription},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpLab()
-{
-    line("");
-    line("  format research bench - a record is addressed by <file>|<chunk> under a game root:");
-    line("  thcli lab tree <root> <file>|<chunk>         structure tree of one record");
-    line("            [--depth N] [--children N]         (dump does the same for a whole file)");
-    line("  thcli lab hex <root> <file>|<chunk>          hex dump with the field starts of the record marked;");
-    line("            [--offset N] [--end N] [--width N]  with a key the offsets count from the record start,");
-    line("            [--depth N] [--json]                --depth marks the fields of nested lists too");
-    line("  thcli lab hex <file> [--offset N] [--end N]  the same for a range of any file");
-    line("  thcli lab stats <root> --class a,b,c,d       survey of every record of a class: per field id how");
-    line("            [--path a.b] [--field N]            many records carry it, its sizes, the kind of its");
-    line("            [--cache dir] [--json]              bytes, i32/f32 ranges and the most frequent values;");
-    line("                                                --class also takes an asset kind name (mesh,");
-    line("                                                material, ...) or a schema class name and surveys");
-    line("                                                each of its classes, --path descends first;");
-    line("                                                a field the schema names is printed by name and an");
-    line("                                                unnamed one that reaches 1% is marked ?");
-    line("  thcli lab unknown <root> --class a,b,c,d     only the fields no class of the schema names: what");
-    line("            [--path a.b] [--min-share N]        they hold and how many records carry them - the");
-    line("            [--cache dir] [--json]              backlog of the class, read off the data");
-    line("  thcli lab unknown <file> --walk <path>       the same inside one file, for the records the");
-    line("            [--class a,b,c,d] [--min-share N]   catalog does not index: --walk is a field path from");
-    line("            [--json]                            the start of the structure, * standing for every");
-    line("                                                entry (map entities: 21/20/1/*/32/1/*)");
-    line("  thcli lab diff <root> <key A> <key B>        two records field by field: only A, only B, same or");
-    line("            [--json]                            different with the first byte that differs");
-    line("  thcli lab find <file> | <root> <key>         offsets of a value in a file or in one record");
-    line("            --f32 lo[:hi] | --i32 N |           --f32 takes a value or a range, --bytes hex digits");
-    line("            --bytes 4f4e | --text <string>");
-    line("            [--fields] [--aligned]              --fields walks the list tree and looks only inside");
-    line("            [--ignore-case] [--limit N] [--json] its leaf fields, --aligned keeps numbers on the");
-    line("                                                four byte grid, --limit 0 prints every hit");
-    line("  thcli lab schema [--class <name|a,b,c,d>]     classes of the schema, or the fields of one class;");
-    line("            [--json | --markdown]                needs no game root, the schema is fixed data;");
-    line("                                                --markdown prints the field table a format note");
-    line("                                                carries, path/name/type/confidence, one class at a time");
-    helpLabEdit();
-}
+const Description kLabDescription{
+    .summary = "format research bench: the records of the files read, compared and changed in copies",
+    .subcommands = kLabSubcommands,
+    .heading = "format research bench - a record is addressed by <file>|<chunk> under a game root:"};
 
 int runLab(const Args& args)
 {
-    const std::string sub = args.positional.empty() ? std::string() : args.positional[0];
-    if (sub == "tree") {
-        return labTree(args);
-    }
-    if (sub == "rewrite") {
-        return labRewrite(args);
-    }
-    if (sub == "set") {
-        return labSet(args);
-    }
-    if (sub == "get") {
-        return labGet(args);
-    }
-    if (sub == "copy") {
-        return labCopy(args);
-    }
-    if (sub == "remove") {
-        return labRemove(args);
-    }
-    if (sub == "add") {
-        return labAdd(args);
-    }
-    if (sub == "hex") {
-        return labHex(args);
-    }
-    if (sub == "stats") {
-        return labStats(args);
-    }
-    if (sub == "unknown") {
-        return labUnknown(args);
-    }
-    if (sub == "diff") {
-        return labDiff(args);
-    }
-    if (sub == "find") {
-        return labFind(args);
-    }
-    if (sub == "schema") {
-        return labSchema(args);
-    }
-    return fail("usage: thcli lab tree|hex|stats|unknown|diff|find|schema|rewrite|set|get|copy|remove|add ...  "
-                "(thcli help lists the arguments)");
+    return runSubcommand(*findCommand("lab"), args);
 }
 
 } // namespace th::cli

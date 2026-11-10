@@ -14,12 +14,33 @@
 
 namespace th::cli {
 
-/// The lines of `thcli help` about this command.
-void helpTexture()
-{
-    line("  thcli texture <pack> <chunk> [<out.tga>]     texture: size, mips, faces, colour key");
-    line("               [--face N] [--mip N] [--json]    <out.tga> writes the chosen face/mip");
-}
+namespace {
+
+constexpr Argument kTextureArguments[] = {
+    {.name = "pack", .kind = Kind::File, .meaning = "the resource pack"},
+    {.name = "chunk", .meaning = "the chunk of the texture record"},
+    {.name = "out.tga",
+     .kind = Kind::OutFile,
+     .required = false,
+     .meaning = "the face and mip of --face and --mip written as a TGA picture"},
+};
+constexpr Option kTextureOptions[] = {
+    {.name = "face", .kind = Kind::Number, .placeholder = "N", .meaning = "cube map face to read, 0 unless given"},
+    {.name = "mip", .kind = Kind::Number, .placeholder = "N", .meaning = "mip level to read, 0 unless given"},
+    kJsonOption,
+};
+constexpr Form kTextureForms[] = {
+    {.id = "texture",
+     .usage = "thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]",
+     .description = "texture: size, mips, faces, colour key; <out.tga> writes the chosen face/mip",
+     .arguments = kTextureArguments,
+     .options = kTextureOptions,
+     .writes = true},
+};
+
+} // namespace
+
+const Description kTextureDescription{.summary = "texture: size, mips, faces, colour key", .forms = kTextureForms};
 
 namespace {
 

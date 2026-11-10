@@ -23,6 +23,7 @@ add_executable(th_tests
     unit/layout_state_tests.cpp
     unit/switches_tests.cpp
     unit/cli_dispatch_tests.cpp
+    unit/cli_description_tests.cpp
     unit/cli_commands_tests.cpp
     unit/shortcut_table_tests.cpp
     unit/console_log_tests.cpp

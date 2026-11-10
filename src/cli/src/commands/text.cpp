@@ -50,15 +50,50 @@ const text::StringTable* tableOf(const text::LocalizationIndex& index, const tex
 
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpText()
-{
-    line("  thcli text <game root> [--table <tag>]       string tables of the installation and their rows");
-    line("             [--key <key>] [--search <text>]    --key looks TAG@SCENE ID@TEXT ID up in every language,");
-    line("             [--lang <language>] [--json]       --search matches the text of the chosen language");
-    line("  thcli text <pack|file.8ld> [--table <tag>]   the same over the tables of one file, an edited copy");
-    line("             [--key <key>] ...                  among them (English unless --lang names another)");
-}
+namespace {
+
+constexpr Argument kTextRootArguments[] = {
+    {.name = "game root", .kind = Kind::GameRoot, .meaning = "the folder of the installation"},
+};
+constexpr Argument kTextFileArguments[] = {
+    {.name = "pack|file.8ld", .kind = Kind::File, .meaning = "a pack or a Language/*.8ld file, an edited copy too"},
+};
+constexpr Option kTextOptions[] = {
+    {.name = "table", .kind = Kind::Text, .placeholder = "<tag>", .meaning = "rows of the string table with this tag"},
+    {.name = "key",
+     .kind = Kind::Text,
+     .placeholder = "<key>",
+     .meaning = "the row named by TAG@SCENE ID@TEXT ID, in every language"},
+    {.name = "search",
+     .kind = Kind::Text,
+     .placeholder = "<text>",
+     .meaning = "the rows whose text in the language holds this, case aside"},
+    {.name = "lang",
+     .kind = Kind::Choice,
+     .placeholder = "<language>",
+     .choices = kLanguageNames,
+     .meaning = "language column to read"},
+    kJsonOption,
+};
+constexpr Form kTextForms[] = {
+    {.id = "text.root",
+     .usage = "thcli text <game root> [--table <tag>] [--key <key>] [--search <text>] [--lang <language>] [--json]",
+     .description = "string tables of the installation and their rows; --key looks TAG@SCENE ID@TEXT ID up in every "
+                    "language, --search matches the text of the chosen language",
+     .arguments = kTextRootArguments,
+     .options = kTextOptions},
+    {.id = "text.file",
+     .usage = "thcli text <pack|file.8ld> [--table <tag>] [--key <key>] [--search <text>] [--lang <language>] "
+              "[--json]",
+     .description = "the same over the tables of one file, an edited copy among them (English unless --lang names "
+                    "another)",
+     .arguments = kTextFileArguments,
+     .options = kTextOptions},
+};
+
+} // namespace
+
+const Description kTextDescription{.summary = "string tables of the installation and their rows", .forms = kTextForms};
 
 namespace {
 

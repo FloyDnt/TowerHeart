@@ -329,18 +329,34 @@ int showEffects(const EffectCommand& command, const effect::EffectLoader& loader
     return 0;
 }
 
+constexpr Argument kEffectArguments[] = {
+    {.name = "pack|game root",
+     .kind = Kind::FileOrRoot,
+     .meaning = "a pack, or a game root standing for its Resources/System.psp"},
+    {.name = "name|chunk", .required = false, .meaning = "an effect by its name or chunk"},
+};
+constexpr Option kEffectOptions[] = {
+    kJsonOption,
+    {.name = "root",
+     .kind = Kind::GameRoot,
+     .placeholder = "<game root>",
+     .meaning = "game root whose system pack holds the particle map, for a pack other than it"},
+};
+constexpr Form kEffectForms[] = {
+    {.id = "effect",
+     .usage = "thcli effect <pack|game root> [<name|chunk>] [--json] [--root <game root>]",
+     .description = "the particle effects of the namespaces of a pack (a game root names System.psp): one line "
+                    "each, or for one name its particle types with their fields, the events that spawn other types "
+                    "or play a sound, and the cells of the particle map the sprites are cut from; --root reaches "
+                    "the map table of the system pack from another pack",
+     .arguments = kEffectArguments,
+     .options = kEffectOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpEffect()
-{
-    line("  thcli effect <pack|game root>                the particle effects of the namespaces of a pack (a game");
-    line("               [<name|chunk>] [--json]         root names System.psp): one line each, or for one name");
-    line("               [--root <game root>]            its particle types with their fields, the events that");
-    line("                                                spawn other types or play a sound, and the cells of the");
-    line("                                                particle map the sprites are cut from; --root reaches");
-    line("                                                the map table of the system pack from another pack");
-}
+const Description kEffectDescription{.summary = "the particle effects of the namespaces of a pack",
+                                     .forms = kEffectForms};
 
 int runEffect(const Args& args)
 {

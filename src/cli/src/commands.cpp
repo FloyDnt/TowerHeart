@@ -1,7 +1,5 @@
 #include "commands.hpp"
 
-#include <th/core/version.hpp>
-
 #include <algorithm>
 #include <cstdio>
 
@@ -10,27 +8,28 @@ namespace {
 
 /// The order of the help; a name of the command line is looked up here.
 constexpr Command kCommands[] = {
-    {"scan", runScan, helpScan},
-    {"info", runInfo, helpInfo},
-    {"dump", runDump, helpDump},
-    {"map", runMap, helpMap},
-    {"cutscene", runCutscene, helpCutscene},
-    {"catalog", runCatalog, helpCatalog},
-    {"extract", runExtract, helpExtract},
-    {"export", runExport, helpExport},
-    {"model", runModel, helpModel},
-    {"texture", runTexture, helpTexture},
-    {"sound", runSound, helpSound},
-    {"video", runVideo, helpVideo},
-    {"script", runScript, helpScript},
-    {"text", runText, helpText},
-    {"quests", runQuests, helpQuests},
-    {"shader", runShader, helpShader},
-    {"effect", runEffect, helpEffect},
-    {"action", runAction, helpAction},
-    {"layout", runLayout, helpLayout},
-    {"lab", runLab, helpLab},
-    {"mod", runMod, helpMod},
+    {"help", runHelp, &kHelpDescription},
+    {"scan", runScan, &kScanDescription},
+    {"info", runInfo, &kInfoDescription},
+    {"dump", runDump, &kDumpDescription},
+    {"map", runMap, &kMapDescription},
+    {"cutscene", runCutscene, &kCutsceneDescription},
+    {"catalog", runCatalog, &kCatalogDescription},
+    {"extract", runExtract, &kExtractDescription},
+    {"export", runExport, &kExportDescription},
+    {"model", runModel, &kModelDescription},
+    {"texture", runTexture, &kTextureDescription},
+    {"sound", runSound, &kSoundDescription},
+    {"video", runVideo, &kVideoDescription},
+    {"script", runScript, &kScriptDescription},
+    {"text", runText, &kTextDescription},
+    {"quests", runQuests, &kQuestsDescription},
+    {"shader", runShader, &kShaderDescription},
+    {"effect", runEffect, &kEffectDescription},
+    {"action", runAction, &kActionDescription},
+    {"layout", runLayout, &kLayoutDescription},
+    {"lab", runLab, &kLabDescription},
+    {"mod", runMod, &kModDescription},
 };
 
 } // namespace
@@ -52,29 +51,50 @@ std::string unknownCommandMessage(std::string_view name)
     return "unknown command: " + std::string(name) + "\n";
 }
 
-int runHelp(const Args&)
+int refuseUnknownCommand(std::string_view name)
 {
-    line("{} {} - command line tool", kProductName, kVersionString);
-    line("");
-    line("  common options: --verbose  --quiet  --log <file>");
-    line("");
-    for (const Command& command : commandTable()) {
-        command.help();
+    std::fputs(unknownCommandMessage(name).c_str(), stderr);
+    printHelp();
+    return 2;
+}
+
+int runSubcommand(const Command& command, const Args& args)
+{
+    const Command* subcommand = args.positional.empty() ? nullptr : findSubcommand(command, args.positional[0]);
+    if (subcommand == nullptr) {
+        std::string names;
+        for (const Command& row : command.description->subcommands) {
+            names += (names.empty() ? "" : "|") + std::string(row.name);
+        }
+        return fail("usage: thcli " + std::string(command.name) + " " + names +
+                    " ...  (thcli help lists the arguments)");
     }
-    return 0;
+    return subcommand->run(args);
 }
 
 int dispatch(const Args& args)
 {
-    if (args.command.empty() || args.command == "help" || args.has("help")) {
+    if (args.command.empty()) {
         return runHelp(args);
     }
-    if (const Command* command = findCommand(args.command)) {
-        return command->run(args);
+    const Command* command = findCommand(args.command);
+    if (command == nullptr) {
+        return refuseUnknownCommand(args.command);
     }
-    std::fputs(unknownCommandMessage(args.command).c_str(), stderr);
-    runHelp(args);
-    return 2;
+    if (args.has("help")) {
+        if (command->description->subcommands.empty() || args.positional.empty()) {
+            printCommandHelp(*command, command->name);
+            return 0;
+        }
+        const Command* subcommand = findSubcommand(*command, args.positional[0]);
+        const std::string words = std::string(command->name) + " " + args.positional[0];
+        if (subcommand == nullptr) {
+            return refuseUnknownCommand(words);
+        }
+        printCommandHelp(*subcommand, words);
+        return 0;
+    }
+    return command->run(args);
 }
 
 } // namespace th::cli

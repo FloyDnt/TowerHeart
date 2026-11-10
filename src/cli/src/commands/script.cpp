@@ -273,18 +273,32 @@ int listScripts(const Args& args, const ScriptFile& input)
     return 0;
 }
 
+constexpr Argument kScriptArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "a map, a pack, the quest file or a loose byte code file"},
+    {.name = "name",
+     .required = false,
+     .meaning = "a script name or its number on a map, a record chunk or name in a pack, the field path of a "
+                "campaign record of the system pack"},
+};
+constexpr Option kScriptOptions[] = {
+    kJsonOption,
+    {.name = "source", .meaning = "print the source decompiled from the byte code instead of the listing"},
+};
+constexpr Form kScriptForms[] = {
+    {.id = "script",
+     .usage = "thcli script <file> [<name>] [--json] [--source]",
+     .description = "Lua 5.0 byte code listing, with the source when the file keeps one; --source prints the "
+                    "source decompiled from the byte code instead. <name> is a script name or its number on a map, "
+                    "a record chunk or name in a pack, the field path of a campaign record of the system pack "
+                    "(70/92/1/0), and may be left out for a one chunk file",
+     .arguments = kScriptArguments,
+     .options = kScriptOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpScript()
-{
-    line("  thcli script <file> [<name>] [--json]        Lua 5.0 byte code listing, with the source when the");
-    line("               [--source]                       file keeps one; --source prints the source decompiled");
-    line("                                                from the byte code instead. <name> is a script name or");
-    line("                                                its number on a map, a record chunk or name in a pack,");
-    line("                                                the field path of a campaign record of the system pack");
-    line("                                                (70/92/1/0), and may be left out for a one chunk file");
-}
+const Description kScriptDescription{.summary = "Lua 5.0 byte code listing of the scripts of a file",
+                                     .forms = kScriptForms};
 
 int runScript(const Args& args)
 {

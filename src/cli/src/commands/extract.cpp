@@ -13,12 +13,47 @@
 
 namespace th::cli {
 
-/// The lines of `thcli help` about this command.
-void helpExtract()
-{
-    line("  thcli extract <pack> <chunk> [<out>]         raw bytes of one main list record");
-    line("  thcli extract <pack> --all <outDir> [--json] raw bytes of every main list record");
-}
+namespace {
+
+constexpr Argument kExtractOneArguments[] = {
+    {.name = "pack", .kind = Kind::File, .meaning = "the resource pack"},
+    {.name = "chunk", .meaning = "the chunk of a record of the main list"},
+    {.name = "out",
+     .kind = Kind::OutFile,
+     .required = false,
+     .meaning = "the file the bytes go to; the chunk as a file name in the current folder unless given"},
+};
+constexpr Argument kExtractAllArguments[] = {
+    {.name = "pack", .kind = Kind::File, .meaning = "the resource pack"},
+};
+constexpr Option kExtractOneOptions[] = {kJsonOption};
+constexpr Option kExtractAllOptions[] = {
+    {.name = "all",
+     .kind = Kind::OutFolder,
+     .placeholder = "<outDir>",
+     .required = true,
+     .meaning = "every record of the main list, each into a file <chunk>.bin of this folder"},
+    kJsonOption,
+};
+constexpr Form kExtractForms[] = {
+    {.id = "extract.one",
+     .usage = "thcli extract <pack> <chunk> [<out>] [--json]",
+     .description = "raw bytes of one main list record",
+     .arguments = kExtractOneArguments,
+     .options = kExtractOneOptions,
+     .writes = true},
+    {.id = "extract.all",
+     .usage = "thcli extract <pack> --all <outDir> [--json]",
+     .description = "raw bytes of every main list record",
+     .arguments = kExtractAllArguments,
+     .options = kExtractAllOptions,
+     .writes = true},
+};
+
+} // namespace
+
+const Description kExtractDescription{.summary = "raw bytes of the main list records of a pack",
+                                      .forms = kExtractForms};
 
 namespace {
 

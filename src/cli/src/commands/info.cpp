@@ -258,13 +258,22 @@ int runRawInfo(const FileProbe& probe)
     return 0;
 }
 
+constexpr Argument kInfoArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "a pack, a map, a video, a sound or any other file"},
+};
+constexpr Option kInfoOptions[] = {kJsonOption};
+constexpr Form kInfoForms[] = {
+    {.id = "info",
+     .usage = "thcli info <file> [--json]",
+     .description = "header and record summary of a pack / map / media file",
+     .arguments = kInfoArguments,
+     .options = kInfoOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpInfo()
-{
-    line("  thcli info <file> [--json]                   header and record summary of a pack / map / media file");
-}
+const Description kInfoDescription{.summary = "header and record summary of a pack / map / media file",
+                                   .forms = kInfoForms};
 
 int runInfo(const Args& args)
 {

@@ -23,30 +23,113 @@
 
 namespace th::cli {
 
-/// The lines of `thcli help` about this command.
-void helpExport()
-{
-    line("  thcli export <game root> --out <dir>         export assets of the catalog and write report.json");
-    line("               [--kind name] [--search text]    same filters as catalog; --layout flat drops the");
-    line("               [--expansion] [--layout mirror|flat] folders of the mirrored one, --cache reuses the index");
-    line("               [--no-overwrite] [--dry-run]     dry-run prints the plan and its collisions, writes nothing");
-    line("               [--cache dir] [--json]");
-    line("               [--preset Blender|Unity|Godot|Archive|Custom] applied before the flags below, which override");
-    line("                                                its fields; report.json carries the name it ran under");
-    line("               [--texture-format png|tga|dds]   pictures: format, mip level, first row at the bottom");
-    line("               [--mip N] [--flip]");
-    line("               [--model-format gltf|glb|obj]     models: one document beside its pictures, or one file;");
-    line("                                                obj carries no skin and goes out in its rest pose");
-    line("               [--embed-textures] [--animations own|all|none]");
-    line("               [--audio-format wav|stored]      sounds: decoded 16 bit PCM, or the payload as stored");
-    line("               [--video-format png-sequence|mp4] video: numbered pictures and a wave file, or one MP4");
-    line("               [--script-listing]               scripts: a byte code listing beside every source");
-    line("               [--map-terrain-texture N]        maps: side of the baked landscape picture, 0 for none");
-    line("               [--map-empty-nodes]              maps: a node for every entity that draws nothing");
-    line("               [--text] [--text-only]           the text of the installation (string tables as CSV and");
-    line("                                                JSON, quests.json, the XML blocks) beside the assets");
-    line("                                                the filters name, or on its own");
-}
+namespace {
+
+constexpr std::string_view kPresets[] = {"Blender", "Unity", "Godot", "Archive", "Custom"};
+constexpr std::string_view kLayouts[] = {"mirror", "flat"};
+constexpr std::string_view kTextureFormats[] = {"png", "tga", "dds"};
+constexpr std::string_view kModelFormats[] = {"gltf", "glb", "obj"};
+constexpr std::string_view kAnimations[] = {"own", "all", "none"};
+constexpr std::string_view kAudioFormats[] = {"wav", "stored"};
+constexpr std::string_view kVideoFormats[] = {"png-sequence", "mp4"};
+
+constexpr Argument kExportArguments[] = {
+    {.name = "game root", .kind = Kind::GameRoot, .meaning = "the folder of the installation"},
+};
+constexpr Option kExportOptions[] = {
+    {.name = "out",
+     .kind = Kind::OutFolder,
+     .placeholder = "<dir>",
+     .required = true,
+     .meaning = "output folder: the exported files and report.json"},
+    {.name = "kind",
+     .kind = Kind::Choice,
+     .placeholder = "name",
+     .choices = kAssetKindNames,
+     .meaning = "filter by asset kind, as catalog takes it"},
+    {.name = "search", .kind = Kind::Text, .placeholder = "text", .meaning = "filter by text, as catalog takes it"},
+    {.name = "expansion", .meaning = "filter by expansion, as catalog takes it"},
+    {.name = "layout",
+     .kind = Kind::Choice,
+     .placeholder = "mirror|flat",
+     .choices = kLayouts,
+     .meaning = "mirror the installation or flatten it"},
+    {.name = "no-overwrite", .meaning = "keep a file already at the target path instead of replacing it"},
+    {.name = "dry-run", .meaning = "print the plan and its collisions, write nothing"},
+    {.name = "cache",
+     .kind = Kind::Cache,
+     .placeholder = "dir",
+     .meaning = "folder holding catalog.bin, the index kept for the next run"},
+    kJsonOption,
+    {.name = "preset",
+     .kind = Kind::Choice,
+     .placeholder = "Blender|Unity|Godot|Archive|Custom",
+     .choices = kPresets,
+     .meaning = "named preset applied before the format flags, which override the fields they name"},
+    {.name = "texture-format",
+     .kind = Kind::Choice,
+     .placeholder = "png|tga|dds",
+     .choices = kTextureFormats,
+     .meaning = "picture format"},
+    {.name = "mip", .kind = Kind::Number, .placeholder = "N", .meaning = "mip level of a picture to write"},
+    {.name = "flip", .meaning = "write pictures with the first row at the bottom"},
+    {.name = "model-format",
+     .kind = Kind::Choice,
+     .placeholder = "gltf|glb|obj",
+     .choices = kModelFormats,
+     .meaning = "model format"},
+    {.name = "embed-textures", .meaning = "pictures inside the model file"},
+    {.name = "animations",
+     .kind = Kind::Choice,
+     .placeholder = "own|all|none",
+     .choices = kAnimations,
+     .meaning = "clips a model carries"},
+    {.name = "audio-format",
+     .kind = Kind::Choice,
+     .placeholder = "wav|stored",
+     .choices = kAudioFormats,
+     .meaning = "sound format"},
+    {.name = "video-format",
+     .kind = Kind::Choice,
+     .placeholder = "png-sequence|mp4",
+     .choices = kVideoFormats,
+     .meaning = "video format"},
+    {.name = "script-listing", .meaning = "write a byte code listing beside every script"},
+    {.name = "map-terrain-texture",
+     .kind = Kind::Number,
+     .placeholder = "N",
+     .meaning = "side of the baked landscape picture of a map, 0 for none"},
+    {.name = "map-empty-nodes", .meaning = "a map keeps an empty node for an entity that draws nothing"},
+    {.name = "text", .meaning = "add the text of the installation - tables, quests, XML blocks"},
+    {.name = "text-only", .meaning = "the text of the installation and nothing else"},
+};
+constexpr Form kExportForms[] = {
+    {.id = "export",
+     .usage = "thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
+              "[--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] [--json] "
+              "[--preset Blender|Unity|Godot|Archive|Custom] [--texture-format png|tga|dds] [--mip N] [--flip] "
+              "[--model-format gltf|glb|obj] [--embed-textures] [--animations own|all|none] "
+              "[--audio-format wav|stored] [--video-format png-sequence|mp4] [--script-listing] "
+              "[--map-terrain-texture N] [--map-empty-nodes] [--text] [--text-only]",
+     .description = "export assets of the catalog and write report.json; same filters as catalog; --layout flat "
+                    "drops the folders of the mirrored one, --cache reuses the index; dry-run prints the plan and "
+                    "its collisions, writes nothing; --preset applied before the flags below, which override its "
+                    "fields; report.json carries the name it ran under; pictures: format, mip level, first row at "
+                    "the bottom; models: one document beside its pictures, or one file; obj carries no skin and "
+                    "goes out in its rest pose; sounds: decoded 16 bit PCM, or the payload as stored; video: "
+                    "numbered pictures and a wave file, or one MP4; scripts: a byte code listing beside every "
+                    "source; maps: side of the baked landscape picture, 0 for none; maps: a node for every entity "
+                    "that draws nothing; --text: the text of the installation (string tables as CSV and JSON, "
+                    "quests.json, the XML blocks) beside the assets the filters name, or on its own",
+     .arguments = kExportArguments,
+     .options = kExportOptions,
+     .writes = true},
+};
+
+} // namespace
+
+const Description kExportDescription{.summary = "export assets of the catalog and write report.json",
+                                     .forms = kExportForms};
 
 namespace {
 
