@@ -1217,8 +1217,9 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 
 void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 {
+    // the button let go of, and no other: one held with it goes on
     if (event->button() == Qt::LeftButton && m_interaction->releaseLeft(event->position(), m_dragged)) {
-        m_buttons = Qt::NoButton;
+        m_buttons.setFlag(event->button(), false);
         return;
     }
     if (!m_dragged && (event->pos() - m_pressMouse).manhattanLength() <= 2 && event->button() == Qt::RightButton &&
@@ -1228,7 +1229,7 @@ void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
     if (!m_dragged && event->button() == Qt::LeftButton && m_renderer.ready()) {
         emit picked(pickAt(event->position()), event->modifiers());
     }
-    m_buttons = Qt::NoButton;
+    m_buttons.setFlag(event->button(), false);
 }
 
 bool ViewportWidget::askEntityMenu(const QMouseEvent& event)
@@ -1247,7 +1248,7 @@ bool ViewportWidget::askEntityMenu(const QMouseEvent& event)
         emit picked(id, Qt::NoModifier);
     }
     m_interaction->takeMenuPlace(event.position());
-    m_buttons = Qt::NoButton;
+    m_buttons.setFlag(event.button(), false);
     emit entityMenuAsked(event.globalPosition().toPoint());
     return true;
 }
