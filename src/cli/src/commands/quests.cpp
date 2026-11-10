@@ -67,9 +67,11 @@ std::string otherQuestFields(const quest::Quest& item)
             continue;
         }
         const std::string name = field.name.empty() ? "field " + std::to_string(field.id) : field.name;
+        // a Key or a Text field holds its text, as the JSON prints it
+        const bool text = field.kind == quest::ValueKind::Key || field.kind == quest::ValueKind::Text;
         const std::string value = field.kind == quest::ValueKind::Script
                                       ? std::to_string(field.number) + " bytes of byte code"
-                                      : std::to_string(field.number);
+                                      : (text ? field.text : std::to_string(field.number));
         others += (others.empty() ? "" : ", ") + name + " " + value;
     }
     return others;

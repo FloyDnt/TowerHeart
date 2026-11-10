@@ -147,10 +147,16 @@ int modRecipe(const Args& args)
         return fail(args.positional[1] + " lies outside the game folder; a recipe names a file of the installation");
     }
     // both resolved, so the spelling the file system keeps decides the case
-    std::error_code error;
-    const std::filesystem::path relative = std::filesystem::weakly_canonical(path, error)
-                                               .lexically_relative(std::filesystem::weakly_canonical(*root, error));
-    if (Result<std::filesystem::path> checked = lab::gameRelativePath(file::toUtf8(relative)); !checked || error) {
+    std::error_code pathError;
+    std::error_code rootError;
+    const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, pathError);
+    const std::filesystem::path resolvedRoot = std::filesystem::weakly_canonical(*root, rootError);
+    if (pathError || rootError) {
+        return fail(str::format("cannot resolve {}: {}", file::toUtf8(pathError ? path : *root),
+                                (pathError ? pathError : rootError).message()));
+    }
+    const std::filesystem::path relative = resolved.lexically_relative(resolvedRoot);
+    if (Result<std::filesystem::path> checked = lab::gameRelativePath(file::toUtf8(relative)); !checked) {
         return fail(args.positional[1] + " has no path relative to the game folder");
     }
     Result<Bytes> data = file::readAll(path);
