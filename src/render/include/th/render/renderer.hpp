@@ -7,6 +7,7 @@
 #include <th/render/scene.hpp>
 
 #include <functional>
+#include <memory>
 #include <string>
 
 #ifndef NDEBUG
@@ -167,6 +168,33 @@ private:
     /// `outline` is the silhouette growth in clip space units, used by the
     /// outline pass alone; the other passes pass zero and draw unchanged.
     void drawItems(const Scene& scene, const glm::mat4& viewProj, Pass pass, const glm::vec2& outline);
+    /// The program of a pass: the pick ids, the outline colour, or the shading.
+    [[nodiscard]] const ShaderProgram& programOf(Pass pass) const;
+    /// The uniforms a pass sets once for all its items: the camera, the
+    /// sampler units, and in the main pass the lights, the fog and the view
+    /// mode (and the wireframe switch).
+    void setPassUniforms(const ShaderProgram& shader, const Scene& scene, const glm::mat4& viewProj, Pass pass) const;
+    void setMainPassUniforms(const ShaderProgram& shader, const Scene& scene) const;
+    /// The face culling and the depth writes of a pass, and the bone palette
+    /// buffer bound.
+    void setPassState(const ShaderProgram& shader, const Scene& scene, Pass pass) const;
+    /// Whether the pass draws the item at all: the round of its blending in
+    /// the main pass, a mesh to draw, no blended item in the pick pass, the
+    /// selected items alone in the outline pass.
+    [[nodiscard]] static bool takesPart(const DrawItem& item, Pass pass, bool blended);
+    /// One item: its pose and skinning palette, its material and textures,
+    /// the face culling of its material, the draw call and the counters.
+    void drawItem(const ShaderProgram& shader, const DrawItem& item, Pass pass);
+    void bindPickMaterial(const ShaderProgram& shader, const DrawItem& item, bool perInstancePick) const;
+    void bindMainMaterial(const ShaderProgram& shader, const DrawItem& item) const;
+    void bindTerrainMaps(const ShaderProgram& shader, const TerrainMaps& terrain) const;
+    /// A map of the material bound to its unit, the neutral texture when the
+    /// material carries none; `flag` says which.
+    bool bindOptionalMap(const ShaderProgram& shader, unsigned unit, const char* flag,
+                         const std::shared_ptr<GpuTexture>& map) const;
+    /// The draw call of an item, instanced when it is a batch, counted in the
+    /// stats of the frame.
+    void submitDraw(const DrawItem& item, u32 instances);
     void drawLines(const Scene& scene, const glm::mat4& viewProj);
     /// The sky grid of the scene over the cleared frame, before the main
     /// pass: one triangle over the frame, no depth.
