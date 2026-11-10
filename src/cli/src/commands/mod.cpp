@@ -1,0 +1,241 @@
+#include "commands.hpp"
+
+#include <th/core/content_root.hpp>
+#include <th/core/file.hpp>
+#include <th/core/strings.hpp>
+#include <th/lab/edit.hpp>
+#include <th/lab/edit_session.hpp>
+#include <th/lab/entity_record.hpp>
+#include <th/lab/report.hpp>
+
+#include <filesystem>
+#include <utility>
+
+namespace th::cli {
+
+namespace {
+
+/// An edit of a session the way lab set reports one.
+void printSessionEdit(size_t number, const lab::SessionEdit& edit)
+{
+    if (edit.isBatch()) {
+        // one edit of the session, undone as one, its parts as each was applied
+        line("{}: batch \"{}\" of {} requests, one edit", pad("edit " + std::to_string(number), 11), edit.batch,
+             edit.parts.size());
+        line("file size  : {} -> {} bytes", str::groupDigits(edit.result.oldSize),
+             str::groupDigits(edit.result.newSize));
+        for (size_t i = 0; i < edit.parts.size(); ++i) {
+            // a string names its key in the label and has no place of its own
+            const bool text = edit.parts[i].request.kind == lab::EditRequest::Kind::Text;
+            line("{}: {}{}", pad(str::format("part {}.{}", number, i + 1), 11),
+                 text ? std::string() : edit.parts[i].request.locator.text() + "  ", edit.parts[i].label());
+            if (!edit.parts[i].result.oldValue.empty() || !edit.parts[i].result.newValue.empty()) {
+                line("value      : {} -> {}", valueLine(edit.parts[i].result.oldValue),
+                     valueLine(edit.parts[i].result.newValue));
+            }
+            for (const std::string& recomputed : edit.parts[i].result.recomputed) {
+                line("recomputed : {}", recomputed);
+            }
+            for (const std::string& warning : edit.parts[i].result.warnings) {
+                line("warning    : {}", warning);
+            }
+        }
+        return;
+    }
+    if (edit.request.kind == lab::EditRequest::Kind::Text) {
+        line("{}: {}", pad("edit " + std::to_string(number), 11), edit.label());
+        printTextEdit(edit);
+        return;
+    }
+    line("{}: {}  {}", pad("edit " + std::to_string(number), 11), edit.request.locator.text(), edit.subject);
+    if (edit.request.kind != lab::EditRequest::Kind::Set) {
+        printRecordEdit(edit);
+        return;
+    }
+    if (edit.request.locator.kind != lab::EditLocator::Kind::Walk) {
+        line("field      : {} {} of {}", edit.request.field, edit.fieldName, edit.className);
+    } else {
+        line("field      : {} {} of {}", edit.request.locator.path, edit.fieldName, edit.className);
+    }
+    printFieldEdit(edit.result);
+}
+
+/// The game root of the mod commands: --game, which has to be an installation
+/// that --out does not lie in.
+Result<std::filesystem::path> modGameRoot(const Args& args)
+{
+    if (!args.has("game")) {
+        return Error("--game <root> names the installation the edits are made to");
+    }
+    const std::filesystem::path root = std::filesystem::absolute(file::fromUtf8(args.get("game")));
+    if (!ContentRoot{root}.valid()) {
+        return Error("not a game installation (Resources/ and Maps/ expected): " + args.get("game"));
+    }
+    if (file::liesUnder(file::fromUtf8(args.get("out")), root)) {
+        return Error("--out lies inside the game folder " + file::toUtf8(root) +
+                     "; the tool never writes into the game, so the mod goes elsewhere and is carried in by hand");
+    }
+    return root;
+}
+
+int printSavedMod(const lab::EditSession& session, const lab::SavedMod& saved)
+{
+    line("file       : {}", file::toUtf8(session.relativePath()));
+    line("file size  : {} -> {} bytes", str::groupDigits(session.original().size()),
+         str::groupDigits(session.bytes().size()));
+    line("written    : {}", file::toUtf8(saved.file));
+    line("recipe     : {}", file::toUtf8(saved.recipe));
+    return 0;
+}
+
+/// The --set lines of mod recipe applied as one batch named `label`, and the
+/// batch reported as edit 1; a line that does not parse refuses them all.
+Status applySetsAsBatch(lab::EditSession& session, const std::vector<std::string>& sets, const std::string& label)
+{
+    std::vector<lab::EditRequest> requests;
+    for (size_t i = 0; i < sets.size(); ++i) {
+        Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
+        if (!request) {
+            return Error(str::format("--set {}: {}", i + 1, request.error().message));
+        }
+        requests.push_back(std::move(*request));
+    }
+    Result<lab::SessionEdit> edit = session.applyBatch(label, requests);
+    if (!edit) {
+        return Error(str::format("--batch \"{}\": {}", label, edit.error().message));
+    }
+    printSessionEdit(1, *edit);
+    return Status::success();
+}
+
+/// The --set lines of mod recipe applied one by one, each reported as it is
+/// applied; the first refused line stops the rest.
+Status applySets(lab::EditSession& session, const std::vector<std::string>& sets)
+{
+    for (size_t i = 0; i < sets.size(); ++i) {
+        Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
+        if (!request) {
+            return Error(str::format("--set {}: {}", i + 1, request.error().message));
+        }
+        Result<lab::SessionEdit> edit = session.apply(*request);
+        if (!edit) {
+            return Error(str::format("--set {} ({}): {}", i + 1, request->locator.text(), edit.error().message));
+        }
+        printSessionEdit(i + 1, *edit);
+    }
+    return Status::success();
+}
+
+/// mod recipe <file> --game <root> --set "<locator> <field> <value>" ...
+/// [--batch "<label>"] --out <folder>: the edits applied in one session (with
+/// --batch all of them as one batch of that name), the file and its recipe
+/// written into the mod folder in the layout of the game.
+int modRecipe(const Args& args)
+{
+    const std::vector<std::string> sets = args.getAll("set");
+    if (args.positional.size() < 2 || sets.empty() || !args.has("out")) {
+        return fail("usage: thcli mod recipe <file> --game <root> --set \"<locator> <field> <value>\" ... "
+                    "[--batch \"<label>\"] --out <folder>");
+    }
+    Result<std::filesystem::path> root = modGameRoot(args);
+    if (!root) {
+        return fail(root.error().message);
+    }
+    std::filesystem::path path = file::fromUtf8(args.positional[1]);
+    path = path.is_absolute() ? path : *root / path;
+    if (!file::liesUnder(path, *root)) {
+        return fail(args.positional[1] + " lies outside the game folder; a recipe names a file of the installation");
+    }
+    // both resolved, so the spelling the file system keeps decides the case
+    std::error_code error;
+    const std::filesystem::path relative = std::filesystem::weakly_canonical(path, error)
+                                               .lexically_relative(std::filesystem::weakly_canonical(*root, error));
+    if (Result<std::filesystem::path> checked = lab::gameRelativePath(file::toUtf8(relative)); !checked || error) {
+        return fail(args.positional[1] + " has no path relative to the game folder");
+    }
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    Result<lab::EditSession> session = lab::EditSession::open(std::move(*data), relative);
+    if (!session) {
+        return fail(session.error().message);
+    }
+    session->setTemplateLookup(templateLookupOf(*root));
+    const Status applied =
+        args.has("batch") ? applySetsAsBatch(*session, sets, args.get("batch")) : applySets(*session, sets);
+    if (!applied) {
+        return fail(applied.error().message);
+    }
+    Result<lab::SavedMod> saved = lab::saveAsMod(*session, file::fromUtf8(args.get("out")), *root);
+    if (!saved) {
+        return fail(saved.error().message);
+    }
+    return printSavedMod(*session, *saved);
+}
+
+/// mod apply <recipe.json> --game <root> --out <folder>: the edits of a
+/// recipe replayed on the file of this installation and written into the mod
+/// folder with the recipe beside it.
+int modApply(const Args& args)
+{
+    if (args.positional.size() < 2 || !args.has("out")) {
+        return fail("usage: thcli mod apply <recipe.json> --game <root> --out <folder>");
+    }
+    Result<std::filesystem::path> root = modGameRoot(args);
+    if (!root) {
+        return fail(root.error().message);
+    }
+    Result<lab::EditSession> session =
+        lab::applyRecipeFile(file::fromUtf8(args.positional[1]), *root, templateLookupOf(*root));
+    if (!session) {
+        return fail(session.error().message);
+    }
+    for (size_t i = 0; i < session->edits().size(); ++i) {
+        printSessionEdit(i + 1, session->edits()[i]);
+    }
+    Result<lab::SavedMod> saved = lab::saveAsMod(*session, file::fromUtf8(args.get("out")), *root);
+    if (!saved) {
+        return fail(saved.error().message);
+    }
+    return printSavedMod(*session, *saved);
+}
+
+} // namespace
+
+/// The lines of `thcli help` about this command.
+void helpMod()
+{
+    line("");
+    line("  mod folders - edited files in the layout of the game, outside it, each with a recipe of its edits:");
+    line("  thcli mod recipe <file> --game <root>        edits of one file in one session, written under <folder>");
+    line("            --set \"<locator> <field> <value>\"   as <file> and <file>.recipe.json; the locator is");
+    line("            [--set ...] --out <folder>           record=<chunk>, entity=<id> or walk=<field path> (a walk");
+    line("                                                is followed by the value alone), a value @<path> is the");
+    line("                                                bytes of a file; a field the record lacks is put in at");
+    line("                                                its place; \"copy entity=<id> position=<x,y,z>\",");
+    line("                                                \"remove entity=<id>\" and \"add template=<global id>");
+    line("                                                position=<x,y,z> [group=<name>]\" are lines as well;");
+    line("                                                \"text=<key> <language> <text>\" sets a string (a pack");
+    line("                                                or Language/<name>.8ld);");
+    line("            [--batch \"<label>\"]                  every --set line as one batch: one edit of the");
+    line("                                                session, written to the recipe as one; a refused line");
+    line("                                                refuses them all; <folder> inside the game is refused");
+    line("  thcli mod apply <recipe.json> --game <root>  the edits of a recipe replayed on the file of this");
+    line("            --out <folder>                       installation, refused when its size or first and last");
+    line("                                                bytes are not the ones the recipe was made for");
+}
+
+int runMod(const Args& args)
+{
+    const std::string sub = args.positional.empty() ? std::string() : args.positional[0];
+    if (sub == "apply") {
+        return modApply(args);
+    }
+    if (sub == "recipe") {
+        return modRecipe(args);
+    }
+    return fail("usage: thcli mod apply|recipe ...  (thcli help lists the arguments)");
+}
+
+} // namespace th::cli

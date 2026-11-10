@@ -1,0 +1,928 @@
+#include "commands/lab_edit.hpp"
+
+#include "commands.hpp"
+
+#include <th/container/file_kind.hpp>
+#include <th/container/pack.hpp>
+#include <th/container/packed_pack.hpp>
+#include <th/container/tree.hpp>
+#include <th/container/writer.hpp>
+#include <th/core/content_root.hpp>
+#include <th/core/file.hpp>
+#include <th/core/json.hpp>
+#include <th/core/strings.hpp>
+#include <th/lab/edit.hpp>
+#include <th/lab/edit_session.hpp>
+#include <th/lab/entity_record.hpp>
+#include <th/lab/report.hpp>
+#include <th/map/environment.hpp>
+#include <th/map/map.hpp>
+#include <th/map/map_file.hpp>
+#include <th/map/script_calls.hpp>
+#include <th/map/script_index.hpp>
+#include <th/map/template_index.hpp>
+#include <th/text/localisation.hpp>
+#include <th/text/quests.hpp>
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <utility>
+
+namespace th::cli {
+
+namespace {
+
+/// The copy of lab set --text read as the index reads a file, and the key of
+/// the edit looked up in it; 0 when the copy holds the string.
+int readBackText(const std::filesystem::path& out, const std::filesystem::path& relative, const lab::SessionEdit& edit)
+{
+    Result<Bytes> written = file::readAll(out);
+    if (!written) {
+        return fail(written.error().message);
+    }
+    Result<std::vector<text::StringTable>> tables = text::readStringTables(*written, relative, out);
+    if (!tables) {
+        return fail("the copy does not read back: " + tables.error().message);
+    }
+    const text::LocalizationIndex index = text::LocalizationIndex::fromTables(
+        std::move(*tables), text::languageFromName(edit.request.language).value_or(text::Language::English));
+    const text::StringRow* row = index.find(edit.subject);
+    if (row == nullptr) {
+        return fail("the copy does not read back: no table of it carries " + edit.subject);
+    }
+    line("read back  : {}", valueLine(row->in(index.language())));
+    return 0;
+}
+
+/// lab set <file> --text <key> --language <name> --value <text> --out
+/// <copy>: one string of the table a pack or a Language/*.8ld file carries,
+/// set through a session of one request; the copy is read back.
+int labSetText(const Args& args)
+{
+    if (args.positional.size() < 2 || !args.has("out") || !args.has("language") || !args.has("value")) {
+        return fail("usage: thcli lab set <pack|file.8ld> --text <TAG@SCENE ID@TEXT ID> --language "
+                    "<english|french|german|spanish|italian> --value <text> --out <copy>");
+    }
+    const std::filesystem::path path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
+    const std::filesystem::path gameRoot = installationOf(path);
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (!gameRoot.empty() && file::liesUnder(out, gameRoot)) {
+        return fail("--out lies inside the game folder " + file::toUtf8(gameRoot) +
+                    "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    }
+    if (file::samePath(out, path)) {
+        return fail("--out names the file being edited; the edit writes a copy");
+    }
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    // the path below the root names the file in the session; a copy elsewhere
+    // goes by its file name, which still tells System.psp and a .8ld file
+    const std::filesystem::path relative =
+        !gameRoot.empty() && file::liesUnder(path, gameRoot) ? path.lexically_relative(gameRoot) : path.filename();
+    Result<lab::EditSession> session = lab::EditSession::open(std::move(*data), relative);
+    if (!session) {
+        return fail(session.error().message);
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Text;
+    request.key = args.get("text");
+    request.language = args.get("language");
+    request.value.text = args.get("value");
+    Result<lab::SessionEdit> edit = session->apply(request);
+    if (!edit) {
+        return fail(edit.error().message);
+    }
+    if (Status status = file::writeAll(out, session->bytes()); !status) {
+        return fail(status.error().message);
+    }
+    line("file       : {}", file::toUtf8(path));
+    printTextEdit(*edit);
+    line("written    : {}", file::toUtf8(out));
+    // the copy read as the index reads a file, and the key looked up in it
+    return readBackText(out, relative, *edit);
+}
+
+/// Where lab copy and lab remove work: the file under the game root, the
+/// entity (by id or script name) or the record (by chunk) in it.
+struct LabPlace
+{
+    std::filesystem::path gameRoot;
+    std::filesystem::path path;
+    std::filesystem::path relative; // below the game root, or the file name of a copy elsewhere
+    lab::EditLocator locator;
+    std::string description;
+};
+
+/// An entity of a map and the group whose list holds it.
+struct EntityMatch
+{
+    const map::Entity* entity = nullptr;
+    const map::EntityGroup* group = nullptr;
+};
+
+/// The one entity of the map with the id or the script name `wanted`; a
+/// script name more than one entity carries is refused with their ids.
+Result<EntityMatch> findEntity(const map::Map& parsed, const std::string& wanted)
+{
+    u32 wantedId = 0;
+    const char* end = wanted.data() + wanted.size();
+    const bool byId = !wanted.empty() && std::from_chars(wanted.data(), end, wantedId).ptr == end;
+    std::vector<EntityMatch> matches;
+    for (const map::EntityGroup& group : parsed.groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (byId ? entity.id == wantedId : str::iequals(entity.scriptName, wanted)) {
+                matches.push_back({&entity, &group});
+            }
+        }
+    }
+    if (matches.empty()) {
+        return Error("no entity of the map carries the id or the script name " + wanted);
+    }
+    if (matches.size() > 1) {
+        std::string ids;
+        for (const EntityMatch& match : matches) {
+            ids += " " + std::to_string(match.entity->id);
+        }
+        return Error(
+            str::format("{} entities carry the script name {}; name one by its id:{}", matches.size(), wanted, ids));
+    }
+    return matches.front();
+}
+
+/// The entity as the lab commands report it: id, script name, group, template.
+std::string entityDescription(const EntityMatch& match)
+{
+    const map::Entity& entity = *match.entity;
+    return str::format("entity {} {} of group {}, template {}", entity.id,
+                       entity.scriptName.empty() ? std::string("(no script name)") : entity.scriptName,
+                       match.group->name, entity.templateId);
+}
+
+/// --out refused when it lies inside the game folder or names the file being
+/// edited.
+Status checkCopyPath(const std::filesystem::path& out, const std::filesystem::path& gameRoot,
+                     const std::filesystem::path& path)
+{
+    if (file::liesUnder(out, gameRoot)) {
+        return Error("--out lies inside the game folder " + file::toUtf8(gameRoot) +
+                     "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    }
+    if (file::samePath(out, path)) {
+        return Error("--out names the file being edited; the edit writes a copy");
+    }
+    return Status::success();
+}
+
+/// The path that names the file of the place in a session.
+std::filesystem::path sessionPath(const LabPlace& place)
+{
+    // the path below the root names the file in the session; a copy elsewhere
+    // goes by its file name
+    return file::liesUnder(place.path, place.gameRoot) ? place.path.lexically_relative(place.gameRoot)
+                                                       : place.path.filename();
+}
+
+/// The map `<map.omp>` and the entity --entity names in it, by id or script
+/// name, as the place of lab copy and lab remove.
+Status placeEntity(const Args& args, LabPlace& place)
+{
+    const std::filesystem::path given = file::fromUtf8(args.positional[2]);
+    place.path = given.is_absolute() ? given : place.gameRoot / given;
+    Result<map::Map> parsed = map::loadMap(place.path);
+    if (!parsed) {
+        return parsed.error();
+    }
+    Result<EntityMatch> match = findEntity(*parsed, args.get("entity"));
+    if (!match) {
+        return match.error();
+    }
+    place.locator = lab::EditLocator::ofEntity(match->entity->id);
+    place.description = entityDescription(*match);
+    return Status::success();
+}
+
+/// The record `<file>|<chunk>` names, as the place of lab copy and lab
+/// remove; a console pack is refused.
+Status placeRecord(const Args& args, LabPlace& place)
+{
+    const std::string key = args.positional[2];
+    if (key.find('|') == std::string::npos) {
+        return Error("a record is addressed as <file>|<chunk>, the file relative to the game root or a copy "
+                     "given by its full path; an entity by --entity <id|name>");
+    }
+    Result<lab::Target> target = lab::openKey(place.gameRoot, key);
+    if (!target) {
+        return target.error();
+    }
+    if (!target->record) {
+        return Error("the bytes of " + target->label() + " are not a record");
+    }
+    place.path = target->address.file;
+    place.locator = lab::EditLocator::record(target->address.chunk);
+    place.description = str::format("{}  {}", target->address.chunk, target->address.name);
+    Result<Bytes> head = file::readHead(place.path, 64);
+    if (head && container::isPackedPack(*head)) {
+        return Error("a console pack cannot be written back: there is no compressor for its packed form");
+    }
+    return Status::success();
+}
+
+/// `<root> <map.omp> --entity <id|name>` or `<root> <file>|<chunk>`, the way
+/// lab set reads them; --out must not lie in the game or be the file itself.
+Result<LabPlace> resolveLabPlace(const Args& args, std::string_view usage)
+{
+    if (args.positional.size() < 3 || !args.has("out")) {
+        return Error(std::string(usage));
+    }
+    LabPlace place;
+    place.gameRoot = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
+    if (!ContentRoot{place.gameRoot}.valid()) {
+        return Error("not a game installation (Resources/ and Maps/ expected): " + args.positional[1]);
+    }
+    const Status found = args.has("entity") ? placeEntity(args, place) : placeRecord(args, place);
+    if (!found) {
+        return found.error();
+    }
+    if (Status checked = checkCopyPath(file::fromUtf8(args.get("out")), place.gameRoot, place.path); !checked) {
+        return checked.error();
+    }
+    place.relative = sessionPath(place);
+    return place;
+}
+
+/// The request applied in a session over the file and the result written to
+/// --out, with the report of the edit.
+int runRecordRequest(const LabPlace& place, const lab::EditRequest& request, const Args& args)
+{
+    Result<Bytes> data = file::readAll(place.path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    Result<lab::EditSession> session = lab::EditSession::open(std::move(*data), place.relative);
+    if (!session) {
+        return fail(session.error().message);
+    }
+    session->setTemplateLookup(templateLookupOf(place.gameRoot));
+    Result<lab::SessionEdit> edit = session->apply(request);
+    if (!edit) {
+        return fail(edit.error().message);
+    }
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (Status status = file::writeAll(out, session->bytes()); !status) {
+        return fail(status.error().message);
+    }
+    line("file       : {}", file::toUtf8(place.path));
+    line("record     : {}", place.description);
+    printRecordEdit(*edit);
+    line("written    : {}", file::toUtf8(out));
+    line("read back  : the copy opens again and holds the records of the list");
+    return 0;
+}
+
+/// A file written back from what the parser holds, and the image it is
+/// compared with.
+struct RewrittenFile
+{
+    Bytes original;
+    Bytes written;
+};
+
+/// The file written back by the writer of its kind.
+Result<RewrittenFile> rewriteFile(const Bytes& data, const std::filesystem::path& path, container::FileKind kind)
+{
+    const ByteSpan bytes(data);
+    RewrittenFile rewritten;
+    Result<Bytes> written = Error("no writer for this kind of file");
+    switch (kind) {
+    case container::FileKind::ResourcePack:
+    case container::FileKind::PackedPack: {
+        // a console pack opens as the pack inside it, and that image is what
+        // is written and compared: there is no compressor
+        Result<container::Pack> pack = container::Pack::fromMemory(data, path);
+        if (!pack) {
+            return pack.error();
+        }
+        rewritten.original.assign(pack->bytes().begin(), pack->bytes().end());
+        written = container::writePack(*pack);
+        break;
+    }
+    case container::FileKind::MapFile: {
+        Result<map::MapFileLayout> layout = map::readMapFileLayout(bytes);
+        if (!layout) {
+            return layout.error();
+        }
+        rewritten.original = data;
+        written = map::writeMapFile(*layout, bytes);
+        break;
+    }
+    case container::FileKind::BareList: {
+        std::optional<container::List> list = container::parseList(bytes, Span{0, bytes.size()});
+        if (!list) {
+            return Error("the file does not parse as a list");
+        }
+        rewritten.original = data;
+        written = container::writeBareList(*list, bytes);
+        break;
+    }
+    default: break;
+    }
+    if (!written) {
+        return written.error();
+    }
+    rewritten.written = std::move(*written);
+    return rewritten;
+}
+
+/// The value of lab set: the text of --value, or the bytes of the file
+/// --value-file names.
+Result<lab::EditValue> labSetValue(const Args& args)
+{
+    lab::EditValue value;
+    if (args.has("value-file")) {
+        Result<Bytes> bytes = file::readAll(file::fromUtf8(args.get("value-file")));
+        if (!bytes) {
+            return bytes.error();
+        }
+        value.text.assign(bytes->begin(), bytes->end());
+        value.fromFile = true;
+    } else {
+        value.text = args.get("value");
+    }
+    return value;
+}
+
+/// What lab set edits: the file, the record in it (none for a walk), and the
+/// bytes of the file when finding the record read them.
+struct SetTarget
+{
+    std::filesystem::path path;
+    std::filesystem::path gameRoot;
+    Span record;
+    lab::Scope scope = lab::Scope::Pack;
+    std::string recordText;
+    Bytes data;
+};
+
+/// The map `<map.omp>` and the entity lab set --entity names in it, by id or
+/// script name.
+Status setEntityTarget(const Args& args, SetTarget& target)
+{
+    const std::filesystem::path relative = file::fromUtf8(args.positional[2]);
+    target.path = relative.is_absolute() ? relative : target.gameRoot / relative;
+    Result<Bytes> bytes = file::readAll(target.path);
+    if (!bytes) {
+        return bytes.error();
+    }
+    Result<map::Map> parsed = map::parseMap(*bytes, target.path);
+    if (!parsed) {
+        return parsed.error();
+    }
+    Result<EntityMatch> match = findEntity(*parsed, args.get("entity"));
+    if (!match) {
+        return match.error();
+    }
+    target.record = match->entity->span;
+    target.scope = lab::Scope::Map;
+    target.recordText = entityDescription(*match);
+    target.data = std::move(*bytes);
+    return Status::success();
+}
+
+/// The record `<file>|<chunk>` lab set names; a console pack is refused.
+Status setRecordTarget(const Args& args, SetTarget& target)
+{
+    // the record is found the way `lab tree` finds one: the file under
+    // the root, or a copy anywhere, then the chunk in the main list and
+    // in the namespaces of the pack
+    const std::string key = args.positional[2];
+    if (key.find('|') == std::string::npos) {
+        return Error("a record is addressed as <file>|<chunk>, the file relative to the game root or a copy "
+                     "given by its full path");
+    }
+    Result<lab::Target> found = lab::openKey(target.gameRoot, key);
+    if (!found) {
+        return found.error();
+    }
+    if (!found->record) {
+        return Error("the bytes of " + found->label() + " are not a record");
+    }
+    target.path = found->address.file;
+    target.record = found->span;
+    target.recordText = str::format("{}  {}", found->address.chunk, found->address.name);
+    // a console pack is opened as the pack inside it; the edit refuses
+    // the file itself, which has no compressor to go back through
+    Result<Bytes> head = file::readHead(target.path, 64);
+    if (head && container::isPackedPack(*head)) {
+        return Error("a console pack cannot be written back: there is no compressor for its packed form");
+    }
+    target.data = std::move(found->data);
+    return Status::success();
+}
+
+/// What lab set edits: the file a walk starts from, or the entity or the
+/// record under the game root.
+Result<SetTarget> findSetTarget(const Args& args)
+{
+    SetTarget target;
+    if (args.has("walk")) {
+        target.path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
+        target.gameRoot = installationOf(target.path);
+        return target;
+    }
+    target.gameRoot = file::fromUtf8(args.positional[1]);
+    const ContentRoot root{target.gameRoot};
+    if (!root.valid()) {
+        return Error("not a game installation (Resources/ and Maps/ expected): " + args.positional[1]);
+    }
+    const Status found = args.has("entity") ? setEntityTarget(args, target) : setRecordTarget(args, target);
+    if (!found) {
+        return found.error();
+    }
+    return target;
+}
+
+/// The file of the target opened for the edit, read now when finding the
+/// target did not read it; --out must not lie in the game or be the file.
+Result<lab::EditableFile> openSetTarget(SetTarget& target, const std::filesystem::path& out)
+{
+    if (!target.gameRoot.empty() && file::liesUnder(out, target.gameRoot)) {
+        return Error("--out lies inside the game folder " + file::toUtf8(target.gameRoot) +
+                     "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    }
+    if (file::samePath(out, target.path)) {
+        return Error("--out names the file being edited; the edit writes a copy");
+    }
+    if (target.data.empty()) {
+        Result<Bytes> bytes = file::readAll(target.path);
+        if (!bytes) {
+            return bytes.error();
+        }
+        target.data = std::move(*bytes);
+    }
+    return lab::openEditable(std::move(target.data), file::extension(target.path));
+}
+
+/// The field lab set changed, and the edit of the file.
+struct SetFieldEdit
+{
+    const lab::ClassSchema* schema = nullptr;
+    const lab::FieldEntry* field = nullptr;
+    std::string fieldPath;
+    std::array<u8, 4> flag{};
+    lab::FieldEdit edit;
+};
+
+/// The field --walk names set to the value.
+Result<SetFieldEdit> setOnWalk(const lab::EditableFile& editable, const Args& args, const lab::EditValue& value)
+{
+    Result<lab::WalkField> walked = lab::placeOnWalk(editable, args.get("walk"));
+    if (!walked) {
+        return walked.error();
+    }
+    Result<lab::FieldEdit> edit = lab::setField(editable, walked->place, value);
+    if (!edit) {
+        return edit.error();
+    }
+    SetFieldEdit result;
+    result.schema = walked->place.schema;
+    result.field = walked->place.field;
+    result.fieldPath = walked->path;
+    result.edit = std::move(*edit);
+    return result;
+}
+
+/// The field --field names in the record of the target set to the value.
+Result<SetFieldEdit> setInRecord(const lab::EditableFile& editable, const SetTarget& target, const Args& args,
+                                 const lab::EditValue& value)
+{
+    Result<lab::RecordPlace> found = lab::findRecord(editable, target.record, target.scope);
+    if (!found) {
+        return found.error();
+    }
+    Result<lab::FieldLookup> lookup = lab::lookupField(editable, *found, args.get("field"));
+    if (!lookup) {
+        return lookup.error();
+    }
+    Result<lab::FieldEdit> edit = lookup->place ? lab::setField(editable, *lookup->place, value)
+                                                : lab::insertField(editable, *found, *lookup, value);
+    if (!edit) {
+        return edit.error();
+    }
+    SetFieldEdit result;
+    result.schema = lookup->schema;
+    result.field = lookup->field;
+    result.fieldPath = lookup->path;
+    result.flag = found->flag;
+    result.edit = std::move(*edit);
+    return result;
+}
+
+/// The report of lab set: the file, the record, the field and its edit, and
+/// the copy written.
+void printSetEdit(const SetTarget& target, const SetFieldEdit& edit, const std::filesystem::path& out)
+{
+    line("file       : {}", file::toUtf8(target.path));
+    if (!target.recordText.empty()) {
+        line("record     : {}  {} ({},{},{},{})", target.recordText, edit.schema->name, static_cast<int>(edit.flag[0]),
+             static_cast<int>(edit.flag[1]), static_cast<int>(edit.flag[2]), static_cast<int>(edit.flag[3]));
+    }
+    line("field      : {} {} ({})", edit.fieldPath, edit.field->name, lab::typeName(edit.field->type));
+    printFieldEdit(edit.edit);
+    line("written    : {}", file::toUtf8(out));
+    line("read back  : the copy opens again and the field reads the new value");
+}
+
+/// The map of lab add under the game root, with --out checked against both.
+Result<LabPlace> resolveAddPlace(const Args& args)
+{
+    LabPlace place;
+    place.gameRoot = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
+    if (!ContentRoot{place.gameRoot}.valid()) {
+        return Error("not a game installation (Resources/ and Maps/ expected): " + args.positional[1]);
+    }
+    const std::filesystem::path given = file::fromUtf8(args.positional[2]);
+    place.path = given.is_absolute() ? given : place.gameRoot / given;
+    if (Status checked = checkCopyPath(file::fromUtf8(args.get("out")), place.gameRoot, place.path); !checked) {
+        return checked.error();
+    }
+    place.relative = sessionPath(place);
+    return place;
+}
+
+/// The global id of the template --template names: the id itself, which a
+/// pack of the installation must hold, or the one template of that name.
+Result<u32> findTemplateId(const map::TemplateIndex& index, const std::string& wanted)
+{
+    u32 templateId = 0;
+    const char* end = wanted.data() + wanted.size();
+    if (!wanted.empty() && std::from_chars(wanted.data(), end, templateId).ptr == end) {
+        if (index.find(templateId) == nullptr) {
+            return Error(str::format("no pack of the installation holds a template with the global id {}", templateId));
+        }
+        return templateId;
+    }
+    std::vector<const map::ObjectTemplate*> matches;
+    for (const auto& [id, tpl] : index.templates()) {
+        if (str::iequals(tpl.name, wanted)) {
+            matches.push_back(&tpl);
+        }
+    }
+    if (matches.empty()) {
+        return Error("no template of the installation is named " + wanted);
+    }
+    if (matches.size() > 1) {
+        std::string ids;
+        for (const map::ObjectTemplate* match : matches) {
+            ids += str::format(" {} ({})", match->id, file::toUtf8(match->sourceFile.filename()));
+        }
+        return Error(
+            str::format("{} templates are named {}; name one by its global id:{}", matches.size(), wanted, ids));
+    }
+    return matches.front()->id;
+}
+
+/// The template as lab add reports it: global id, name, class flag and the
+/// pack that holds it.
+std::string templateDescription(const map::ObjectTemplate& tpl)
+{
+    return str::format("template {} {} ({},{},{},{}) of {}", tpl.id, tpl.name, static_cast<int>(tpl.flag[0]),
+                       static_cast<int>(tpl.flag[1]), static_cast<int>(tpl.flag[2]), static_cast<int>(tpl.flag[3]),
+                       file::toUtf8(tpl.sourceFile.filename()));
+}
+
+/// --rotation as the request stores it.
+Result<std::string> rotationOption(const std::string& text)
+{
+    // yaw, pitch and roll in degrees, as the inspector shows them
+    const std::vector<std::string> parts = str::split(text, ',');
+    std::array<f32, 3> angles{};
+    bool valid = parts.size() == 3;
+    for (size_t i = 0; valid && i < 3; ++i) {
+        const std::string number = str::trim(parts[i]);
+        const char* numberEnd = number.data() + number.size();
+        valid = !number.empty() && std::from_chars(number.data(), numberEnd, angles[i]).ptr == numberEnd;
+    }
+    if (!valid) {
+        return Error("--rotation takes yaw,pitch,roll in degrees");
+    }
+    return lab::rotationText(lab::rotationFromAngles(angles[0], angles[1], angles[2]));
+}
+
+/// --seed: a number from 0 to 255.
+Result<int> seedOption(const std::string& text)
+{
+    unsigned seed = 0;
+    const char* seedEnd = text.data() + text.size();
+    if (text.empty() || std::from_chars(text.data(), seedEnd, seed).ptr != seedEnd || seed > 255) {
+        return Error("--seed takes a number from 0 to 255");
+    }
+    return static_cast<int>(seed);
+}
+
+/// --id of lab copy and lab add: a number above zero.
+Result<u32> idOption(const std::string& text)
+{
+    u32 id = 0;
+    const char* end = text.data() + text.size();
+    const std::from_chars_result parsed = std::from_chars(text.data(), end, id);
+    if (text.empty() || parsed.ec != std::errc() || parsed.ptr != end || id == 0) {
+        return Error("--id takes a number above zero");
+    }
+    return id;
+}
+
+/// --rotation, --seed and --id of lab add put into the request.
+Status addOptions(const Args& args, lab::EditRequest& request)
+{
+    if (args.has("rotation")) {
+        Result<std::string> rotation = rotationOption(args.get("rotation"));
+        if (!rotation) {
+            return rotation.error();
+        }
+        request.rotation = std::move(*rotation);
+    }
+    if (args.has("seed")) {
+        Result<int> seed = seedOption(args.get("seed"));
+        if (!seed) {
+            return seed.error();
+        }
+        request.seed = *seed;
+    }
+    if (args.has("id")) {
+        Result<u32> id = idOption(args.get("id"));
+        if (!id) {
+            return id.error();
+        }
+        request.newId = *id;
+    }
+    return Status::success();
+}
+
+} // namespace
+
+/// The lines of `thcli help` about this command.
+void helpLabEdit()
+{
+    line("  thcli lab rewrite <file> --out <copy>        a pack, map, .env or .spf written back from what the");
+    line("                                                parser holds, byte for byte; a console pack comes out");
+    line("                                                as the plain pack inside it");
+    line("  thcli lab set <root> <file>|<chunk>          one field of one record changed in a copy of the file:");
+    line("            --field <path> --value <text>        the record found as lab tree finds it (main list and");
+    line("            --out <copy>                         namespaces; <file> may be a copy given by its full path),");
+    line("  thcli lab set <root> <map.omp>               the field by its schema path or name, the value read by");
+    line("            --entity <id|name> --field <path>    its schema type (int32, float, a vec3 as three numbers,");
+    line("            --value <text> --out <copy>          a string, bytes as hex); every list above the field is");
+    line("  thcli lab set <file> --walk <path>           laid out again, string lengths and the size 28/11 of a");
+    line("            --value <text> | --value-file <f>    text block are recomputed; --walk names a field from the");
+    line("            --out <copy>                         top list (28/12, its value from a file), #<id> a record");
+    line("                                                of a list of records by its field 1 (70/92/#7/44, the");
+    line("                                                cost of the buyable with id 7; #'<name>' by its name),");
+    line("                                                :<type> types a field the schema does not name");
+    line("                                                (66/41:float32); --out inside the game is refused; a");
+    line("                                                value starting with - goes as --value=-1");
+    line("  thcli lab get <file> --walk <path> [--json]  the field a walk path names, as lab set finds it: its");
+    line("                                                class, name, type, confidence and meaning, and the");
+    line("                                                value as lab set takes it back");
+    line("  thcli lab set <pack|file.8ld> --text <key>   one string of a string table: the cell of the key in");
+    line("            --language <name> --value <text>     the column of the language rewritten in the XML, every");
+    line("            --out <copy>                         other byte kept; 28/11 (82-85, 90 of System.psp) set, a");
+    line("                                                .8ld enciphered again with its seed; the copy read back");
+    line("  thcli lab copy <root> <map.omp>              a copy of an entity at the end of the list of its group,");
+    line("            --entity <id|name>                   with the next free id of the map (one above the highest id");
+    line("            [--position <x,y,z>] [--id <id>]     of its records), the position given with the navigation");
+    line("            [--keep-name] --out <copy>           cell 22/23 following it, and no script name unless kept");
+    line("  thcli lab copy <root> <file>|<chunk>         a copy of a record of a pack: the next chunk index of its");
+    line("            [--chunk <chunk>] [--id <id>]        namespace and kind, the global id from item 19, which");
+    line("            --out <copy>                         goes up by one");
+    line("  thcli lab remove <root> <map.omp>            an entity, or a record of a pack, taken out of its list;");
+    line("            --entity <id|name> --out <copy>      what refers to an entity by id or by name is listed and");
+    line("  thcli lab remove <root> <file>|<chunk>       left as it is");
+    line("            --out <copy>");
+    line("  thcli lab add <root> <map.omp>               a new entity from a template at the end of the list of a");
+    line("            --template <global id|name>          group (BASE unless named): the class bytes from the");
+    line("            --position <x,y,z> [--group <name>]  template's, the fields every entity of its class carries");
+    line("            [--rotation <yaw,pitch,roll>]        with the values most of them hold, the id, template,");
+    line("            [--seed <0..255>] [--id <id>]        position, navigation cell and rotation from the request;");
+    line("            --out <copy>                         a spawner, a logic entity or a point light is refused");
+}
+
+/// lab rewrite <file> --out <copy>: the file written back from what the
+/// parser holds, so a copy can be compared with the original byte for byte.
+int labRewrite(const Args& args)
+{
+    if (args.positional.size() < 2 || !args.has("out")) {
+        return fail("usage: thcli lab rewrite <file> --out <copy>");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[1]);
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return fail(data.error().message);
+    }
+    const ByteSpan bytes(*data);
+    const container::FileKind kind =
+        container::detectFileKind(bytes.first(std::min<size_t>(bytes.size(), 512)), bytes.size());
+    Result<RewrittenFile> rewritten = rewriteFile(*data, path, kind);
+    if (!rewritten) {
+        return fail(rewritten.error().message);
+    }
+    const Bytes& written = rewritten->written;
+    const Bytes& original = rewritten->original;
+    if (Status status = file::writeAll(out, written); !status) {
+        return fail(status.error().message);
+    }
+    const auto mismatch = std::mismatch(written.begin(), written.end(), original.begin(), original.end());
+    line("{}: {} bytes read, {} bytes written to {}", container::fileKindName(kind), data->size(), written.size(),
+         file::toUtf8(out));
+    if (mismatch.first == written.end() && mismatch.second == original.end()) {
+        line("identical to the {}", kind == container::FileKind::PackedPack ? "unpacked image" : "original");
+        return 0;
+    }
+    line("differs from the {} at byte {}", kind == container::FileKind::PackedPack ? "unpacked image" : "original",
+         static_cast<u64>(mismatch.first - written.begin()));
+    return 1;
+}
+
+/// lab set: one field of one record changed in a copy of the file, found
+/// through the catalog, through the entities of a map, or by a field path
+/// from the top list of the file; with --text one string of a string table.
+int labSet(const Args& args)
+{
+    if (args.has("text")) {
+        return labSetText(args);
+    }
+    const bool byWalk = args.has("walk");
+    if (args.positional.size() < (byWalk ? 2u : 3u) || !args.has("out") ||
+        (!args.has("value") && !args.has("value-file")) || (!byWalk && !args.has("field"))) {
+        return fail("usage: thcli lab set <root> <file>|<chunk> --field <path> --value <text> --out <copy>, "
+                    "thcli lab set <root> <map.omp> --entity <id|name> --field <path> --value <text> --out <copy>, "
+                    "or thcli lab set <file> --walk <path> --value <text> | --value-file <file> --out <copy>");
+    }
+    if (args.has("value") && args.has("value-file")) {
+        return fail("--value and --value-file both name the value; give one of them");
+    }
+    Result<lab::EditValue> value = labSetValue(args);
+    if (!value) {
+        return fail(value.error().message);
+    }
+    Result<SetTarget> target = findSetTarget(args);
+    if (!target) {
+        return fail(target.error().message);
+    }
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    Result<lab::EditableFile> editable = openSetTarget(*target, out);
+    if (!editable) {
+        return fail(editable.error().message);
+    }
+    // the field of the schema, set where the record carries it and put in at
+    // its place where it does not
+    Result<SetFieldEdit> edit =
+        byWalk ? setOnWalk(*editable, args, *value) : setInRecord(*editable, *target, args, *value);
+    if (!edit) {
+        return fail(edit.error().message);
+    }
+    if (Status status = file::writeAll(out, edit->edit.file); !status) {
+        return fail(status.error().message);
+    }
+    printSetEdit(*target, *edit, out);
+    return 0;
+}
+
+/// thcli lab get <file> --walk <path>: the field a walk path names and the
+/// value it holds, found the way lab set finds it.
+int labGet(const Args& args)
+{
+    if (args.positional.size() < 2 || !args.has("walk")) {
+        return fail("usage: thcli lab get <file> --walk <path> [--json]");
+    }
+    const std::filesystem::path path = file::fromUtf8(args.positional[1]);
+    Result<Bytes> bytes = file::readAll(path);
+    if (!bytes) {
+        return fail(bytes.error().message);
+    }
+    Result<lab::EditableFile> editable = lab::openEditable(std::move(*bytes), file::extension(path));
+    if (!editable) {
+        return fail(editable.error().message);
+    }
+    Result<lab::WalkField> walked = lab::placeOnWalk(*editable, args.get("walk"));
+    if (!walked) {
+        return fail(walked.error().message);
+    }
+    const lab::FieldPlace& place = walked->place;
+    Result<Bytes> stored = lab::fieldBytes(*editable, place);
+    Result<std::string> value = stored ? lab::valueText(lab::codecOf(*place.schema, *place.field), *stored)
+                                       : Result<std::string>(stored.error());
+    if (!value) {
+        return fail(value.error().message);
+    }
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("walk", walked->path);
+        out.set("names", walked->names);
+        out.set("subject", walked->subject);
+        out.set("class", std::string(place.schema->name));
+        out.set("field", walked->fieldName);
+        out.set("type", std::string(lab::typeName(place.field->type)));
+        out.set("confidence", std::string(lab::confidenceName(place.field->confidence)));
+        out.set("value", *value);
+        printJson(out);
+        return 0;
+    }
+    line("file       : {}", file::toUtf8(path));
+    line("walk       : {}  {}", walked->path, walked->names);
+    line("subject    : {}", walked->subject.empty() ? file::toUtf8(path.filename()) : walked->subject);
+    line("field      : {} of {} ({}, {})", walked->fieldName, place.schema->name, lab::typeName(place.field->type),
+         lab::confidenceName(place.field->confidence));
+    line("meaning    : {}", place.field->meaning);
+    line("value      : {}", valueLine(*value));
+    return 0;
+}
+
+/// lab copy: a copy of an entity of a map or of a record of a pack, written
+/// into a copy of the file.
+int labCopy(const Args& args)
+{
+    constexpr std::string_view kUsage =
+        "usage: thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] "
+        "--out <copy>, or thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <global id>] --out <copy>";
+    Result<LabPlace> place = resolveLabPlace(args, kUsage);
+    if (!place) {
+        return fail(place.error().message);
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Copy;
+    request.locator = place->locator;
+    request.position = args.get("position");
+    request.newChunk = args.get("chunk");
+    request.keepName = args.has("keep-name");
+    if (args.has("id")) {
+        Result<u32> id = idOption(args.get("id"));
+        if (!id) {
+            return fail(id.error().message);
+        }
+        request.newId = *id;
+    }
+    return runRecordRequest(*place, request, args);
+}
+
+/// lab add: a new entity from a template put into a group of a map, written
+/// into a copy of the file.
+int labAdd(const Args& args)
+{
+    constexpr std::string_view kUsage =
+        "usage: thcli lab add <root> <map.omp> --template <global id|name> --position <x,y,z> [--group <name>] "
+        "[--rotation <yaw,pitch,roll>] [--seed <0..255>] [--id <id>] --out <copy>";
+    if (args.positional.size() < 3 || !args.has("out") || !args.has("template") || !args.has("position")) {
+        return fail(std::string(kUsage));
+    }
+    Result<LabPlace> place = resolveAddPlace(args);
+    if (!place) {
+        return fail(place.error().message);
+    }
+    // the template by its global id, or by its name through the index
+    std::string failure;
+    const std::shared_ptr<map::TemplateIndex> index = templateIndexOf(place->gameRoot, failure);
+    if (!index) {
+        return fail(failure);
+    }
+    Result<u32> templateId = findTemplateId(*index, args.get("template"));
+    if (!templateId) {
+        return fail(templateId.error().message);
+    }
+    place->description = templateDescription(*index->find(*templateId));
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Add;
+    request.locator =
+        lab::EditLocator::ofGroup(args.has("group") ? args.get("group") : std::string(map::kBaseGroupName));
+    request.templateId = *templateId;
+    request.position = args.get("position");
+    if (Status options = addOptions(args, request); !options) {
+        return fail(options.error().message);
+    }
+    return runRecordRequest(*place, request, args);
+}
+
+/// lab remove: an entity of a map or a record of a pack taken out, written
+/// into a copy of the file.
+int labRemove(const Args& args)
+{
+    constexpr std::string_view kUsage = "usage: thcli lab remove <root> <map.omp> --entity <id|name> --out <copy>, or "
+                                        "thcli lab remove <root> <file>|<chunk> --out <copy>";
+    Result<LabPlace> place = resolveLabPlace(args, kUsage);
+    if (!place) {
+        return fail(place.error().message);
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Remove;
+    request.locator = place->locator;
+    return runRecordRequest(*place, request, args);
+}
+
+} // namespace th::cli
