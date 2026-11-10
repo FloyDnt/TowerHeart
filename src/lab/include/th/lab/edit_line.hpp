@@ -5,11 +5,12 @@
 namespace th::lab {
 
 /// The words of an edit line (parseEditRequest()), read from the front: a
-/// word runs to the first space outside a quoted name, from a double or a
-/// single quote to the next of the same, so a walk step #"SlaveCamp -
-/// Halfling" stays one word; the spaces in front of a word are skipped, and
-/// the one space behind it is taken with it, so what is left after the last
-/// word read is the value of the line as typed.
+/// word runs to the first space outside the record name of a walk step, from
+/// the double or single quote behind a # to the next of the same, so a walk
+/// step #"SlaveCamp - Halfling" stays one word; a quote anywhere else is a
+/// character of its word. The spaces in front of a word are skipped, and the
+/// one space behind it is taken with it, so what is left after the last word
+/// read is the value of the line as typed.
 class EditLineReader
 {
 public:

@@ -267,9 +267,31 @@ Result<std::string> copyChunkIn(const EditableFile& file, const EditRequest& req
     return request.newChunk;
 }
 
+/// Whether a record of the pack carries `id` in field 22: the records of every
+/// top level item but the five with a meaning of their own (no record of a
+/// main list carries a field 22).
+bool globalIdInUse(const EditableFile& file, u32 id)
+{
+    for (const container::Entry& item : file.tops.front().entries) {
+        if (item.id == container::packItem::kTag || item.id == container::packItem::kPackId ||
+            item.id == container::packItem::kTitle || item.id == container::packItem::kRecords ||
+            item.id == container::packItem::kEditorXml) {
+            continue;
+        }
+        for (const container::AssetRecord& record : container::recordsInItem(file.bytes(), item)) {
+            const container::Entry* globalId = record.record.list.find(22);
+            if (globalId != nullptr && globalId->size() == 4 && container::readU32(file.bytes(), *globalId) == id) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// The global id of field 22 of a copy of a record, set in `copy`; the
 /// counter of item 19 when the copy takes the id the pack would hand out
-/// next. Refused when the request names an id for a record without one.
+/// next. Refused when the request names an id for a record without one, or
+/// one a record of the pack carries.
 Result<std::optional<NewGlobalId>> takeCopyGlobalId(const EditableFile& file, const container::AssetRecord& record,
                                                     const EditRequest& request, RecordCopy& copy)
 {
@@ -279,6 +301,9 @@ Result<std::optional<NewGlobalId>> takeCopyGlobalId(const EditableFile& file, co
             return Error(str::format("the record {} carries no global id in field 22 to set", request.locator.chunk));
         }
         return std::optional<NewGlobalId>();
+    }
+    if (request.newId != 0 && globalIdInUse(file, request.newId)) {
+        return Error(str::format("a record of the pack already carries the global id {}", request.newId));
     }
     copy.hasGlobalId = true;
     Result<NewGlobalId> next = nextGlobalId(file);
