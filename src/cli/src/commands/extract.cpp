@@ -98,7 +98,7 @@ int extractAll(const Args& args, const std::filesystem::path& path, const contai
 int extractOne(const Args& args, const std::filesystem::path& path, const container::Pack& pack)
 {
     if (args.positional.size() < 2) {
-        return fail("usage: thcli extract <pack> <chunk> [<out>]");
+        return refuseCall(args, missingFrom(args, "extract.one"));
     }
     const std::string& chunk = args.positional[1];
     const container::AssetRecord* record = pack.findRecord(chunk);
@@ -134,7 +134,7 @@ int extractOne(const Args& args, const std::filesystem::path& path, const contai
 int runExtract(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli extract <pack> <chunk> [<out>] | thcli extract <pack> --all <outDir>");
+        return refuseCall(args, missingFrom(args, "extract.one"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<container::Pack> pack = container::Pack::open(path);

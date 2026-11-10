@@ -24,6 +24,8 @@
 
 namespace th::cli {
 
+struct Command;
+
 /// Parsed command line: `thcli <command> [positional...] [--key value] [--flag]`.
 struct Args
 {
@@ -31,19 +33,33 @@ struct Args
     std::vector<std::string> positional;
     std::vector<std::pair<std::string, std::string>> options;
 
-    /// Set by parseArgs() when the command line itself is invalid (unknown option,
-    /// missing value); the error is already printed to stderr and main() should
-    /// return this code without running any command. -1 means "parsed fine".
+    /// Set by parseArgs() when the command line itself is invalid (a missing
+    /// value, a malformed option); the error and the usage are already on
+    /// stderr and main() returns this code without running any command. -1
+    /// means "parsed fine".
     int exitCode = -1;
+
+    /// The row of the command the line names, or of the subcommand of lab and
+    /// mod, set by parseArgs(). An option a command asks for that the forms
+    /// of this row do not list is kept in `undeclared`, which the copies of
+    /// the arguments share; the dispatch reports it as a fault of the tool.
+    const Command* described = nullptr;
+    std::shared_ptr<std::vector<std::string>> undeclared = std::make_shared<std::vector<std::string>>();
 
     [[nodiscard]] bool has(const std::string& key) const;
     [[nodiscard]] std::string get(const std::string& key, const std::string& fallback = {}) const;
     /// Every value of an option given more than once (--set), in order.
     [[nodiscard]] std::vector<std::string> getAll(const std::string& key) const;
     [[nodiscard]] long long getInt(const std::string& key, long long fallback) const;
+
+private:
+    void noteAsked(const std::string& key) const;
 };
 
 [[nodiscard]] Args parseArgs(int argc, char** argv);
+/// The value as a number the way getInt() reads one: decimal, 0x hexadecimal
+/// or 0 octal, the whole text to its last character; nothing otherwise.
+[[nodiscard]] std::optional<long long> readNumber(std::string_view text);
 
 // --- what every command prints with ---
 void print(const std::string& text);

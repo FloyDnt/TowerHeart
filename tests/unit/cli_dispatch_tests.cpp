@@ -53,7 +53,7 @@ TEST_CASE("every command the help names maps to a run function, in the order of 
     }
 }
 
-TEST_CASE("an unknown command is refused with its message and the help", "[cli]")
+TEST_CASE("an unknown command is refused with its message alone", "[cli]")
 {
     CHECK(th::cli::findCommand("frobnicate") == nullptr);
     CHECK(th::cli::findCommand("") == nullptr);
@@ -67,5 +67,5 @@ TEST_CASE("an unknown command is refused with its message and the help", "[cli]"
     CHECK(code == 2);
     CHECK(error == "unknown command: frobnicate\n");
     CHECK(error == th::cli::unknownCommandMessage("frobnicate"));
-    CHECK(help == captured(stdout, "help_again.txt", [] { th::cli::runHelp({}); }));
+    CHECK(help.empty());
 }

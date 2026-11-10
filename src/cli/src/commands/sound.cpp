@@ -156,7 +156,7 @@ const Description kSoundDescription{.summary = "sound: record fields, codec, fra
 int runSound(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli sound <pack> <chunk|name> [--json] | thcli sound <file.mp3> [--json]");
+        return refuseCall(args, missingFrom(args, "sound.record"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     const bool asJson = args.has("json");

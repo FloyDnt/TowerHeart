@@ -315,5 +315,6 @@ TEST_CASE("help of a name no command or subcommand has is refused as an unknown 
         CHECK(error == unknownCommandMessage(name));
         CHECK(error == unknownError);
         CHECK(out == unknownOut);
+        CHECK(out.empty());
     }
 }

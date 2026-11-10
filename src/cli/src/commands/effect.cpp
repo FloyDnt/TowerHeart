@@ -361,7 +361,7 @@ const Description kEffectDescription{.summary = "the particle effects of the nam
 int runEffect(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli effect <pack|game root> [<name|chunk>] [--root <game root>] [--json]");
+        return refuseCall(args, missingFrom(args, "effect"));
     }
     const std::filesystem::path given = file::fromUtf8(args.positional[0]);
     const std::filesystem::path path = effectPackPath(given);

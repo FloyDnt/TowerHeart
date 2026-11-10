@@ -50,7 +50,7 @@ const Description kDumpDescription{.summary = "structure tree of any list based 
 int runDump(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli dump <file> [--offset N] [--end N] [--depth N] [--children N]");
+        return refuseCall(args, missingFrom(args, "dump"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<Bytes> data = file::readAll(path);

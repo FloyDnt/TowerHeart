@@ -75,11 +75,22 @@ void startAtStructure(lab::Target& target)
     target.address.span = target.span;
 }
 
+/// lab tree, hex and find given neither a file nor a game root and a key.
+bool namesNoTarget(const Args& args)
+{
+    return args.positional.size() < 2;
+}
+
+int refuseNoTarget(const Args& args)
+{
+    return refuseCall(args, "lab " + args.positional[0] + " needs a file, or a game root and a key");
+}
+
+/// The file or the record behind the subcommand word; `windowed` reads
+/// --offset and --end as the range of a whole file, where they also keep the
+/// start where it is.
 Result<lab::Target> labTarget(const Args& args, size_t first, bool windowed)
 {
-    if (args.positional.size() <= first) {
-        return Error("a file, or a game root and a key, is expected");
-    }
     Result<lab::Target> target = Error("unreachable");
     if (args.positional.size() > first + 1) {
         target = lab::openKey(file::fromUtf8(args.positional[first]), args.positional[first + 1]);
@@ -91,7 +102,7 @@ Result<lab::Target> labTarget(const Args& args, size_t first, bool windowed)
             windowed && args.has("end") ? std::optional<u64>(static_cast<u64>(args.getInt("end", 0))) : std::nullopt;
         target = lab::openFile(file::fromUtf8(args.positional[first]), offset, end);
     }
-    if (target && !args.has("offset")) {
+    if (target && !(windowed && args.has("offset"))) {
         startAtStructure(*target);
     }
     return target;
@@ -170,6 +181,9 @@ lab::Progress sweepProgress(size_t& lastPercent)
 
 int labTree(const Args& args)
 {
+    if (namesNoTarget(args)) {
+        return refuseNoTarget(args);
+    }
     Result<lab::Target> target = labTarget(args, 1, false);
     if (!target) {
         return fail(target.error().message);
@@ -185,6 +199,9 @@ int labTree(const Args& args)
 
 int labHex(const Args& args)
 {
+    if (namesNoTarget(args)) {
+        return refuseNoTarget(args);
+    }
     const bool byKey = args.positional.size() > 2;
     Result<lab::Target> target = labTarget(args, 1, true);
     if (!target) {
@@ -221,8 +238,7 @@ int labHex(const Args& args)
 int labStats(const Args& args)
 {
     if (args.positional.size() < 2 || args.get("class").empty()) {
-        return fail("usage: thcli lab stats <game root> --class a,b,c,d|<kind> [--path a.b] [--field N] "
-                    "[--cache dir] [--json]");
+        return refuseCall(args, missingFrom(args, "lab.stats"));
     }
     ContentRoot root{file::fromUtf8(args.positional[1])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
@@ -318,14 +334,13 @@ int labUnknownInFile(const Args& args)
 int labUnknown(const Args& args)
 {
     if (args.positional.size() < 2) {
-        return fail("usage: thcli lab unknown <game root> --class a,b,c,d|<class>|<kind> [--path a.b] "
-                    "[--min-share N] [--cache dir] [--json], or thcli lab unknown <file> --walk <path>");
+        return refuseCall(args, missingFrom(args, args.has("walk") ? "lab.unknown.file" : "lab.unknown.catalog"));
     }
     if (args.has("walk")) {
         return labUnknownInFile(args);
     }
     if (args.get("class").empty()) {
-        return fail("thcli lab unknown needs --class, or --walk to look inside one file");
+        return refuseCall(args, "lab unknown needs --class, or --walk to look inside one file");
     }
     ContentRoot root{file::fromUtf8(args.positional[1])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
@@ -374,7 +389,7 @@ int labUnknown(const Args& args)
 int labDiff(const Args& args)
 {
     if (args.positional.size() < 4) {
-        return fail("usage: thcli lab diff <game root> <key A> <key B> [--json]");
+        return refuseCall(args, missingFrom(args, "lab.diff"));
     }
     const std::filesystem::path root = file::fromUtf8(args.positional[1]);
     Result<lab::Target> a = lab::openKey(root, args.positional[2]);
@@ -400,6 +415,9 @@ int labDiff(const Args& args)
 
 int labFind(const Args& args)
 {
+    if (namesNoTarget(args)) {
+        return refuseNoTarget(args);
+    }
     Result<lab::Target> target = labTarget(args, 1, true);
     if (!target) {
         return fail(target.error().message);
@@ -426,7 +444,7 @@ int labFind(const Args& args)
         query.mode = lab::FindQuery::Mode::Text;
         query.text = args.get("text");
     } else {
-        return fail("one of --f32 lo[:hi], --i32 N, --bytes 4f4e or --text <string> is expected");
+        return refuseCall(args, "one of --f32 lo[:hi], --i32 N, --bytes 4f4e or --text <string> is expected");
     }
 
     Result<lab::FindResult> found = lab::findValues(target->bytes(), target->span, query);
@@ -462,7 +480,7 @@ int labSchema(const Args& args)
     const std::string classText = args.get("class");
     if (classText.empty()) {
         if (args.has("markdown")) {
-            return fail("--markdown needs --class: the markdown table is one class at a time");
+            return refuseCall(args, "--markdown needs --class: the markdown table is one class at a time");
         }
         if (args.has("json")) {
             printJson(lab::schemaListJson());

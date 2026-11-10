@@ -117,7 +117,7 @@ void printQuest(const quest::Quest& item, const text::LocalizationIndex& index)
 int runQuests(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli quests <game root> [--lang <language>] [--json]");
+        return refuseCall(args, missingFrom(args, "quests"));
     }
     bool badLanguage = false;
     const std::optional<text::Language> wanted = languageOption(args, badLanguage);

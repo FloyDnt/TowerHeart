@@ -264,8 +264,7 @@ void printTablesText(const std::filesystem::path& root, const TextQuery& query)
 int runText(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli text <game root|pack|file.8ld> [--table <tag>] [--key <key>] [--search <text>]"
-                    " [--lang <language>] [--json]");
+        return refuseCall(args, missingFrom(args, "text.root"));
     }
     bool badLanguage = false;
     const std::optional<text::Language> wanted = languageOption(args, badLanguage);

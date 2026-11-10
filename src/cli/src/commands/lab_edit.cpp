@@ -65,8 +65,7 @@ int readBackText(const std::filesystem::path& out, const std::filesystem::path& 
 int labSetText(const Args& args)
 {
     if (args.positional.size() < 2 || !args.has("out") || !args.has("language") || !args.has("value")) {
-        return fail("usage: thcli lab set <pack|file.8ld> --text <TAG@SCENE ID@TEXT ID> --language "
-                    "<english|french|german|spanish|italian> --value <text> --out <copy>");
+        return refuseCall(args, missingFrom(args, "lab.set.text"));
     }
     const std::filesystem::path path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
     const std::filesystem::path gameRoot = installationOf(path);
@@ -236,11 +235,8 @@ Status placeRecord(const Args& args, LabPlace& place)
 
 /// `<root> <map.omp> --entity <id|name>` or `<root> <file>|<chunk>`, the way
 /// lab set reads them; --out must not lie in the game or be the file itself.
-Result<LabPlace> resolveLabPlace(const Args& args, std::string_view usage)
+Result<LabPlace> resolveLabPlace(const Args& args)
 {
-    if (args.positional.size() < 3 || !args.has("out")) {
-        return Error(std::string(usage));
-    }
     LabPlace place;
     place.gameRoot = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
     if (!ContentRoot{place.gameRoot}.valid()) {
@@ -916,7 +912,7 @@ const Description kLabAddDescription{.summary = "a new entity from a template pu
 int labRewrite(const Args& args)
 {
     if (args.positional.size() < 2 || !args.has("out")) {
-        return fail("usage: thcli lab rewrite <file> --out <copy>");
+        return refuseCall(args, missingFrom(args, "lab.rewrite"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[1]);
     const std::filesystem::path out = file::fromUtf8(args.get("out"));
@@ -959,12 +955,12 @@ int labSet(const Args& args)
     const bool byWalk = args.has("walk");
     if (args.positional.size() < (byWalk ? 2u : 3u) || !args.has("out") ||
         (!args.has("value") && !args.has("value-file")) || (!byWalk && !args.has("field"))) {
-        return fail("usage: thcli lab set <root> <file>|<chunk> --field <path> --value <text> --out <copy>, "
-                    "thcli lab set <root> <map.omp> --entity <id|name> --field <path> --value <text> --out <copy>, "
-                    "or thcli lab set <file> --walk <path> --value <text> | --value-file <file> --out <copy>");
+        return refuseCall(args, missingFrom(args, byWalk               ? "lab.set.walk"
+                                                  : args.has("entity") ? "lab.set.entity"
+                                                                       : "lab.set.record"));
     }
     if (args.has("value") && args.has("value-file")) {
-        return fail("--value and --value-file both name the value; give one of them");
+        return refuseCall(args, "--value and --value-file both name the value; give one of them");
     }
     Result<lab::EditValue> value = labSetValue(args);
     if (!value) {
@@ -998,7 +994,7 @@ int labSet(const Args& args)
 int labGet(const Args& args)
 {
     if (args.positional.size() < 2 || !args.has("walk")) {
-        return fail("usage: thcli lab get <file> --walk <path> [--json]");
+        return refuseCall(args, missingFrom(args, "lab.get"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[1]);
     Result<Bytes> bytes = file::readAll(path);
@@ -1047,10 +1043,10 @@ int labGet(const Args& args)
 /// into a copy of the file.
 int labCopy(const Args& args)
 {
-    constexpr std::string_view kUsage =
-        "usage: thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] "
-        "--out <copy>, or thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <global id>] --out <copy>";
-    Result<LabPlace> place = resolveLabPlace(args, kUsage);
+    if (args.positional.size() < 3 || !args.has("out")) {
+        return refuseCall(args, missingFrom(args, args.has("entity") ? "lab.copy.entity" : "lab.copy.record"));
+    }
+    Result<LabPlace> place = resolveLabPlace(args);
     if (!place) {
         return fail(place.error().message);
     }
@@ -1074,11 +1070,8 @@ int labCopy(const Args& args)
 /// into a copy of the file.
 int labAdd(const Args& args)
 {
-    constexpr std::string_view kUsage =
-        "usage: thcli lab add <root> <map.omp> --template <global id|name> --position <x,y,z> [--group <name>] "
-        "[--rotation <yaw,pitch,roll>] [--seed <0..255>] [--id <id>] --out <copy>";
     if (args.positional.size() < 3 || !args.has("out") || !args.has("template") || !args.has("position")) {
-        return fail(std::string(kUsage));
+        return refuseCall(args, missingFrom(args, "lab.add"));
     }
     Result<LabPlace> place = resolveAddPlace(args);
     if (!place) {
@@ -1111,9 +1104,10 @@ int labAdd(const Args& args)
 /// into a copy of the file.
 int labRemove(const Args& args)
 {
-    constexpr std::string_view kUsage = "usage: thcli lab remove <root> <map.omp> --entity <id|name> --out <copy>, or "
-                                        "thcli lab remove <root> <file>|<chunk> --out <copy>";
-    Result<LabPlace> place = resolveLabPlace(args, kUsage);
+    if (args.positional.size() < 3 || !args.has("out")) {
+        return refuseCall(args, missingFrom(args, args.has("entity") ? "lab.remove.entity" : "lab.remove.record"));
+    }
+    Result<LabPlace> place = resolveLabPlace(args);
     if (!place) {
         return fail(place.error().message);
     }

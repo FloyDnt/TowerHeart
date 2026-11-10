@@ -514,7 +514,7 @@ const Description kShaderDescription{.summary = "the vertex and pixel programs o
 int runShader(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli shader <game root|System.psp> [<name|chunk>] [--source] [--disasm] [--json]");
+        return refuseCall(args, missingFrom(args, "shader"));
     }
     const std::filesystem::path path = shaderPackPath(file::fromUtf8(args.positional[0]));
     Result<container::Pack> opened = container::Pack::open(path);

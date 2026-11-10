@@ -87,7 +87,12 @@ const Description kVideoDescription{.summary = "video: size, fps, frames, audio 
 int runVideo(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli video <file.bik> [--json] | thcli video <file.bik> --frame N <out.tga>");
+        return refuseCall(args, missingFrom(args, "video.info"));
+    }
+    // --frame writes the frame to a file the line has to name, refused before
+    // the report is printed
+    if (args.has("frame") && args.positional.size() < 2) {
+        return refuseCall(args, missingFrom(args, "video.frame"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     const bool asJson = args.has("json");
@@ -101,9 +106,6 @@ int runVideo(const Args& args)
 
     if (!args.has("frame")) {
         return 0;
-    }
-    if (args.positional.size() < 2) {
-        return fail("usage: thcli video <file.bik> --frame N <out.tga>");
     }
     const long long wanted = args.getInt("frame", 0);
     if (wanted < 0) {

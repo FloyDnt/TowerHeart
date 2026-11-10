@@ -170,8 +170,7 @@ void printCatalogText(const Args& args, const project::Catalog& catalog)
 int runCatalog(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail(
-            "usage: thcli catalog <game root> [--unknown] [--kind name] [--search text] [--expansion] [--cache dir]");
+        return refuseCall(args, missingFrom(args, "catalog"));
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));

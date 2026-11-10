@@ -32,7 +32,7 @@ const Description kScanDescription{.summary = "list the content files of an inst
 int runScan(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli scan <game root>");
+        return refuseCall(args, missingFrom(args, "scan"));
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     if (!root.valid()) {

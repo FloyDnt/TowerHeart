@@ -3,7 +3,7 @@
 // What the [cli] cases share: the streams a command prints to, caught in a
 // file, and the arguments of a command line as main() hands them over.
 
-#include "cli_common.hpp"
+#include "commands.hpp"
 #include "test_env.hpp"
 
 #include <algorithm>
@@ -77,12 +77,25 @@ struct Ran
     std::string error;
 };
 
+/// One run of a command as the dispatch makes it: the line passes the checks
+/// before a command runs, and the command asks for no option its description
+/// does not list.
 inline Ran ran(int (*command)(const th::cli::Args&), const std::vector<std::string>& words)
 {
     const th::cli::Args args = argsOf(words);
+    int refused = -1;
+    const std::string refusal = captured(stderr, "ran_refusal.txt", [&] { refused = th::cli::checkCall(args); });
+    INFO(refusal);
+    REQUIRE(refused == -1);
     Ran out;
     out.error = captured(stderr, "ran_error.txt",
                          [&] { out.out = captured(stdout, "ran_out.txt", [&] { out.code = command(args); }); });
+    std::string undeclared;
+    for (const std::string& name : *args.undeclared) {
+        undeclared += " --" + name;
+    }
+    INFO("asked for and not described:" << undeclared);
+    CHECK(args.undeclared->empty());
     return out;
 }
 

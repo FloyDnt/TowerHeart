@@ -303,14 +303,7 @@ int planOrRunExport(const Args& args, exporter::ExportRequest request, const exp
 int runExport(const Args& args)
 {
     if (args.positional.empty() || args.get("out").empty()) {
-        return fail("usage: thcli export <game root> --out <dir> [--kind name] [--search text] [--expansion] "
-                    "[--preset Blender|Unity|Godot|Archive|Custom] "
-                    "[--layout mirror|flat] [--no-overwrite] [--dry-run] [--cache dir] "
-                    "[--texture-format png|tga|dds] [--mip N] [--flip] "
-                    "[--model-format gltf|glb|obj] [--embed-textures] [--animations own|all|none] "
-                    "[--audio-format wav|stored] [--video-format png-sequence|mp4] "
-                    "[--map-terrain-texture N] [--map-empty-nodes] "
-                    "[--script-listing] [--text|--text-only] [--json]");
+        return refuseCall(args, missingFrom(args, "export"));
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));

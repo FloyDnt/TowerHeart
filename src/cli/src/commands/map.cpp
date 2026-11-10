@@ -759,8 +759,10 @@ const Description kMapDescription{.summary = "map summary: terrain, groups, came
 int runMap(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail(
-            "usage: thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>] [--csv <out.csv>]");
+        return refuseCall(args, missingFrom(args, "map"));
+    }
+    if (args.has("csv") && !args.has("root")) {
+        return refuseCall(args, "--csv needs --root to resolve template names");
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<map::Map> loaded = map::loadMap(path);
@@ -780,9 +782,6 @@ int runMap(const Args& args)
     // so it requires --root too. The index is cached under the system temp
     // directory (the CLI has no per-project cache directory of its own),
     // keyed by pack size and mtime the same way the application's is.
-    if (args.has("csv") && !args.has("root")) {
-        return fail("--csv needs --root to resolve template names");
-    }
     if (args.has("root")) {
         if (const std::optional<int> code = loadTemplates(run)) {
             return *code;

@@ -295,6 +295,15 @@ void printHelp()
     }
 }
 
+std::string usageText(const Command& command)
+{
+    std::string text;
+    for (const Form* form : formsOf(command)) {
+        text += (text.empty() ? "usage: " : "       ") + std::string(form->usage) + "\n";
+    }
+    return text;
+}
+
 void printCommandHelp(const Command& command, std::string_view words)
 {
     line("thcli {} - {}", words, command.description->summary);

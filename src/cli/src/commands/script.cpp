@@ -303,7 +303,7 @@ const Description kScriptDescription{.summary = "Lua 5.0 byte code listing of th
 int runScript(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli script <file> [<name|chunk|index>] [--source] [--json]");
+        return refuseCall(args, missingFrom(args, "script"));
     }
     ScriptFile input;
     input.path = file::fromUtf8(args.positional[0]);

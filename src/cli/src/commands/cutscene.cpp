@@ -391,8 +391,7 @@ const Description kCutsceneDescription{.summary = "cutscene bodies of a map, or 
 int runCutscene(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli cutscene <file.omp> [<body>] [--root <game root>] [--lang <language>]"
-                    " [--source] [--json]");
+        return refuseCall(args, missingFrom(args, "cutscene"));
     }
     bool badLanguage = false;
     const std::optional<text::Language> wanted = languageOption(args, badLanguage);

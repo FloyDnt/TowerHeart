@@ -64,9 +64,6 @@ void printSessionEdit(size_t number, const lab::SessionEdit& edit)
 /// that --out does not lie in.
 Result<std::filesystem::path> modGameRoot(const Args& args)
 {
-    if (!args.has("game")) {
-        return Error("--game <root> names the installation the edits are made to");
-    }
     const std::filesystem::path root = std::filesystem::absolute(file::fromUtf8(args.get("game")));
     if (!ContentRoot{root}.valid()) {
         return Error("not a game installation (Resources/ and Maps/ expected): " + args.get("game"));
@@ -133,9 +130,8 @@ Status applySets(lab::EditSession& session, const std::vector<std::string>& sets
 int modRecipe(const Args& args)
 {
     const std::vector<std::string> sets = args.getAll("set");
-    if (args.positional.size() < 2 || sets.empty() || !args.has("out")) {
-        return fail("usage: thcli mod recipe <file> --game <root> --set \"<locator> <field> <value>\" ... "
-                    "[--batch \"<label>\"] --out <folder>");
+    if (args.positional.size() < 2 || sets.empty() || !args.has("out") || !args.has("game")) {
+        return refuseCall(args, missingFrom(args, "mod.recipe"));
     }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
@@ -185,8 +181,8 @@ int modRecipe(const Args& args)
 /// folder with the recipe beside it.
 int modApply(const Args& args)
 {
-    if (args.positional.size() < 2 || !args.has("out")) {
-        return fail("usage: thcli mod apply <recipe.json> --game <root> --out <folder>");
+    if (args.positional.size() < 2 || !args.has("out") || !args.has("game")) {
+        return refuseCall(args, missingFrom(args, "mod.apply"));
     }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
