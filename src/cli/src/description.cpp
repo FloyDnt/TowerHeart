@@ -37,7 +37,29 @@ constexpr Option kCommonOptions[] = {
     {.name = "help", .meaning = "print the help of the command instead of running it"},
 };
 
+constexpr Kind kKindOrder[] = {Kind::Flag,    Kind::GameRoot,  Kind::File,   Kind::FileOrRoot, Kind::Cache,
+                               Kind::OutFile, Kind::OutFolder, Kind::Number, Kind::Text,       Kind::Choice};
+
+constexpr ExitCode kExitCodes[] = {
+    {0, "the command did what it was asked"},
+    {1, "the command ran and failed: a file it could not read or write, a name it could not find, data it "
+        "refused, an asset an export could not write; or the tool found a fault in itself (error: internal)"},
+    {2, "a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an "
+        "option the command does not take, more arguments than it takes, a number that is not one, an argument or "
+        "an option it needs and was not given"},
+};
+
 } // namespace
+
+std::span<const ExitCode> exitCodes()
+{
+    return kExitCodes;
+}
+
+std::span<const Kind> kinds()
+{
+    return kKindOrder;
+}
 
 std::string_view kindName(Kind kind)
 {

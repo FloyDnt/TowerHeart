@@ -15,20 +15,33 @@ constexpr Argument kHelpArguments[] = {
     {.name = "command", .meaning = "a command of the tool"},
     {.name = "subcommand", .required = false, .meaning = "a subcommand of lab or mod"},
 };
+constexpr Option kHelpAllOptions[] = {
+    {.name = "json",
+     .meaning = "the manifest: the tool, its version and contract, the exit codes, the kinds of the values, the "
+                "common options and every command with its forms as one JSON document"},
+};
+constexpr Option kHelpCommandOptions[] = {
+    {.name = "json", .meaning = "the part of the manifest that holds the command or subcommand"},
+};
 constexpr Form kHelpForms[] = {
     {.id = "help.all",
-     .usage = "thcli help",
-     .description = "every command with its forms: the usage on the left, what it does on the right"},
+     .usage = "thcli help [--json]",
+     .description = "every command with its forms: the usage on the left, what it does on the right; --json "
+                    "prints the manifest, every command as data for a script or a program that drives the tool",
+     .options = kHelpAllOptions},
     {.id = "help.command",
-     .usage = "thcli help <command> [<subcommand>]",
+     .usage = "thcli help <command> [<subcommand>] [--json]",
      .description = "one command or subcommand alone: its forms, then the arguments and options of each form one "
-                    "per line with their meaning; thcli <command> ... --help prints the same",
-     .arguments = kHelpArguments},
+                    "per line with their meaning; thcli <command> ... --help prints the same; --json prints its "
+                    "part of the manifest",
+     .arguments = kHelpArguments,
+     .options = kHelpCommandOptions},
 };
 
 } // namespace
 
-const Description kHelpDescription{.summary = "the help of the tool, or of one command", .forms = kHelpForms};
+const Description kHelpDescription{.summary = "the help of the tool, of one command, or the manifest",
+                                   .forms = kHelpForms};
 
 namespace {
 
@@ -316,27 +329,45 @@ void printCommandHelp(const Command& command, std::string_view words)
     }
 }
 
+namespace {
+
+/// The command, or the subcommand of lab and mod, the arguments of help name;
+/// null when no row has the name.
+const Command* namedPart(const std::vector<std::string>& names)
+{
+    const Command* command = findCommand(names[0]);
+    if (command == nullptr || names.size() == 1) {
+        return command;
+    }
+    return names.size() == 2 ? findSubcommand(*command, names[1]) : nullptr;
+}
+
+} // namespace
+
 int runHelp(const Args& args)
 {
+    const bool asJson = args.has("json");
     if (args.positional.empty()) {
-        printHelp();
+        if (asJson) {
+            printJson(manifestJson());
+        } else {
+            printHelp();
+        }
         return 0;
     }
-    const std::string& name = args.positional[0];
-    const Command* command = findCommand(name);
-    if (command == nullptr) {
-        return refuseUnknownCommand(name);
+    std::string words;
+    for (const std::string& name : args.positional) {
+        words += (words.empty() ? "" : " ") + name;
     }
-    if (args.positional.size() < 2) {
-        printCommandHelp(*command, name);
-        return 0;
+    const Command* part = namedPart(args.positional);
+    if (part == nullptr) {
+        return refuseUnknownCommand(words);
     }
-    const std::string words = name + " " + args.positional[1];
-    const Command* subcommand = findSubcommand(*command, args.positional[1]);
-    if (subcommand == nullptr || args.positional.size() > 2) {
-        return refuseUnknownCommand(args.positional.size() > 2 ? words + " " + args.positional[2] : words);
+    if (asJson) {
+        printJson(commandJson(*part));
+    } else {
+        printCommandHelp(*part, words);
     }
-    printCommandHelp(*subcommand, words);
     return 0;
 }
 

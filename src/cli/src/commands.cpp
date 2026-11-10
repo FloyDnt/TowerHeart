@@ -218,6 +218,20 @@ int checkNumbers(const Command& running, const Args& args)
     return -1;
 }
 
+/// The part of the help of one row, as text, or with --json as the part of
+/// the manifest; --json is looked for in the line, not asked of the command.
+int printPart(const Command& row, std::string_view words, const Args& args)
+{
+    const bool asJson = std::any_of(args.options.begin(), args.options.end(),
+                                    [](const auto& option) { return option.first == kJsonOption.name; });
+    if (asJson) {
+        printJson(commandJson(row));
+    } else {
+        printCommandHelp(row, words);
+    }
+    return 0;
+}
+
 /// `<command> ... --help`: the part of the command, or of the subcommand of
 /// lab and mod the line names.
 int printHelpOf(const Args& args)
@@ -227,16 +241,14 @@ int printHelpOf(const Args& args)
         return refuseUnknownCommand(args.command);
     }
     if (command->description->subcommands.empty() || args.positional.empty()) {
-        printCommandHelp(*command, command->name);
-        return 0;
+        return printPart(*command, command->name, args);
     }
     const std::string words = std::string(command->name) + " " + args.positional[0];
     const Command* subcommand = findSubcommand(*command, args.positional[0]);
     if (subcommand == nullptr) {
         return refuseUnknownCommand(words);
     }
-    printCommandHelp(*subcommand, words);
-    return 0;
+    return printPart(*subcommand, words, args);
 }
 
 } // namespace

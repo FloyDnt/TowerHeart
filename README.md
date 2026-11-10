@@ -284,8 +284,57 @@ $domain = "$game\Maps\domain_01\Main Domain\HalflingMain.omp"
 ```
 
 A record of a pack is named by its chunk key, `[NAMESPACE]KIND\index`, shown in the *Chunk* column of
-the asset browser and printed by `catalog`. `thcli --help` lists every option; the output here is cut
-to its first lines.
+the asset browser and printed by `catalog`. `thcli help` lists every form of every command (see below);
+the output here is cut to its first lines.
+
+### Help, the manifest and the exit codes
+
+`thcli help` prints every form of every command, the usage on the left and what it does on the right.
+`thcli help <command>` (`thcli help lab set` for a subcommand of `lab` or `mod`), or `thcli <command> ...
+--help`, prints that command alone, then the arguments and options of each form one per line: the kind of
+the value, whether it is required, and what the command writes.
+
+Each command is described once, as data, and the help, the parser and the manifest are made from that
+description. An option a command does not take is refused, as is an argument more than its forms take and
+a value that should be a number and is not one:
+
+```
+error: info takes no option --depth; thcli help info lists what it takes
+usage: thcli info <file> [--json]
+```
+
+Every command ends with one of three exit codes:
+
+| code | meaning |
+|---|---|
+| 0 | the command did what it was asked |
+| 1 | the command ran and failed: a file it could not read or write, a name it could not find, data it refused, an asset an export could not write; or the tool found a fault in itself (`error: internal`) |
+| 2 | a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an option the command does not take, more arguments than it takes, a number that is not one, an argument or an option it needs and was not given; the reason and the usage of the command go to stderr, nothing to stdout |
+
+`thcli help --json` prints the manifest, one JSON document from which a script or a program that drives the
+tool learns the commands; `thcli help <command> [<subcommand>] --json` (or `--help --json` behind the
+command) prints the part of one command, equal to its place in the whole. The members, which stay:
+
+- `tool` (`"thcli"`), `version`, and `contract`: a number that goes up whenever the command line or an
+  output changes in a way a program that drives the tool would notice;
+- `exitCodes`: `code` and `meaning` of 0, 1 and 2;
+- `kinds`: `name` and `meaning` of each kind of value;
+- `commonOptions`: the options every command takes, each as an option below;
+- `commands`: each with `name`, `summary`, `forms` and `subcommands` (those of `lab` and `mod`, with the
+  same members; a command with subcommands has no forms of its own).
+
+A form has `id` (stable: `lab.set.walk`), `usage` (one line), `description`, `arguments`, `options`, `json`
+(whether it takes `--json`), `writes` (whether it writes a file or a folder) and `written` (the arguments and
+options that name what it writes, as the usage spells them: `<out.tga>`, `--out`). An argument has `name`,
+`spelling` (as the usage spells it), `kind`, `required` and `meaning`, in the order the command takes them.
+An option has `name` (without the dashes), `kind`, `placeholder` (its value as the usage spells it, empty for
+a flag), `choices` (the values of a choice), `required`, `repeatable`, `group` (the options of a form of which
+exactly one is given share a group, empty for the others) and `meaning`.
+
+The kinds: `flag` (an option without a value), `game-root` (the folder of an installation, read only), `file`
+(a file the command reads), `file-or-root` (a file, or a game root that stands for a file of it), `cache` (a
+folder the command keeps an index in and writes it to when it is stale), `out-file` and `out-folder` (what the
+command writes), `number` (a whole number: decimal, `0x` hexadecimal or `0` octal), `text` and `choice`.
 
 ### Look at the installation
 
@@ -505,12 +554,13 @@ Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record
 ### Options
 
 ```
-global options: --verbose  --quiet  --log <file>
+common options: --verbose  --quiet  --log <file>  --help
 ```
 
-`--json` replaces the text report of a command with one machine readable JSON document on stdout, for
-scripting and automated checks. `--quiet` lowers logging to errors only; `--log <file>` also writes
-every log line to that file.
+`--json` replaces the text report of a command that takes it with one machine readable JSON document on
+stdout, for scripting and automated checks; the forms that take it say so in the help and in the manifest.
+`--quiet` lowers logging to errors only; `--log <file>` also writes every log line to that file; `--help`
+prints the help of the command instead of running it.
 
 `script` names the chunk the way the file stores it: on a map it is the name of the script record
 (or its number), in a pack the chunk or the display name of the entity template that carries the

@@ -110,6 +110,22 @@ inline constexpr std::string_view kAssetKindNames[] = {
     "voice", "script", "template",  "effect",  "action",     "editor", "map",
     "video", "speech", "font",      "text",    "peripheral", "layout", "unknown"};
 
+/// The number of the contract between the tool and a script or a program
+/// that drives it: it goes up whenever the command line or an output changes
+/// in a way such a program would notice.
+inline constexpr int kContract = 1;
+
+/// An exit code of the tool and what it means.
+struct ExitCode
+{
+    int code = 0;
+    std::string_view meaning;
+};
+
+/// The exit codes of every command: 0, 1 and 2.
+[[nodiscard]] std::span<const ExitCode> exitCodes();
+/// Every kind in the order of the enum.
+[[nodiscard]] std::span<const Kind> kinds();
 /// What the manifest and the help call a kind, and what it means.
 [[nodiscard]] std::string_view kindName(Kind kind);
 [[nodiscard]] std::string_view kindMeaning(Kind kind);

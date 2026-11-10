@@ -104,4 +104,12 @@ void printCommandHelp(const Command& command, std::string_view words);
 /// the first.
 [[nodiscard]] std::string usageText(const Command& command);
 
+// --- the manifest, from the descriptions (manifest.cpp) ---
+
+/// What `thcli help --json` prints: the tool, its version and contract, the
+/// exit codes, the kinds, the common options and every command.
+[[nodiscard]] json::Value manifestJson();
+/// One command or subcommand as the manifest holds it.
+[[nodiscard]] json::Value commandJson(const Command& command);
+
 } // namespace th::cli
