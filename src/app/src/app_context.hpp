@@ -107,8 +107,6 @@ public:
     [[nodiscard]] const project::AssetEntry* selected() const { return m_project.selected(); }
 
     // --- the model document (ModelPart) ---
-    void openModel(const AssetRef& ref) { m_model.open(ref); }
-    void closeModel() { m_model.close(); }
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& modelScene() const { return m_model.scene(); }
     [[nodiscard]] const std::optional<AssetRef>& modelRef() const { return m_model.ref(); }
     void setPartVisible(int index, bool visible) { m_model.setPartVisible(index, visible); }
@@ -130,7 +128,6 @@ public:
 
     // --- the map document (MapPart) ---
     void openMap(const AssetRef& ref) { m_map.open(ref); }
-    void closeMap() { m_map.close(); }
     [[nodiscard]] const std::shared_ptr<const map::Map>& mapFile() const { return m_map.file(); }
     [[nodiscard]] const std::shared_ptr<render::MapScene>& mapScene() const { return m_map.scene(); }
     [[nodiscard]] const std::optional<AssetRef>& mapRef() const { return m_map.ref(); }
@@ -153,19 +150,12 @@ public:
     void selectMapEntityById(u32 entityId) { m_map.selectEntityById(entityId); }
     [[nodiscard]] u32 pickOfEntity(u32 entityId) const { return m_map.pickOfEntity(entityId); }
     [[nodiscard]] const map::Entity* mapEntityById(u32 entityId) const { return m_map.entityById(entityId); }
-    void moveMapEntity(u32 entityId, const Vec3& position) { m_map.moveEntity(entityId, position); }
-    void copyMapEntity(u32 entityId, const Vec3& position) { m_map.copyEntity(entityId, position); }
-    void removeMapEntity(u32 entityId) { m_map.removeEntity(entityId); }
     void moveMapEntities(const std::vector<std::pair<u32, Vec3>>& moves) { m_map.moveEntities(moves); }
     void copyMapEntities(const std::vector<std::pair<u32, Vec3>>& copies) { m_map.copyEntities(copies); }
     void removeMapEntities(const std::vector<u32>& entityIds) { m_map.removeEntities(entityIds); }
     void turnMapEntities(const std::vector<EntityTurn>& turns, const std::string& label)
     {
         m_map.turnEntities(turns, label);
-    }
-    void applyMapBatch(std::string label, std::vector<lab::EditRequest> requests)
-    {
-        m_map.applyBatch(std::move(label), std::move(requests));
     }
     void addMapEntity(u32 templateId, const Vec3& position, const std::string& group)
     {
@@ -183,7 +173,6 @@ public:
     void selectCutscene(const CutsceneSelection& selection) { m_cutscenes.select(selection); }
     [[nodiscard]] const CutsceneSelection& cutsceneSelection() const { return m_cutscenes.selection(); }
     [[nodiscard]] const map::CutsceneBody* cutsceneBody() const { return m_cutscenes.body(); }
-    [[nodiscard]] const map::CutsceneTrack* cutsceneTrack() const { return m_cutscenes.track(); }
     [[nodiscard]] const map::CutsceneEvent* cutsceneEvent() const { return m_cutscenes.event(); }
     [[nodiscard]] std::vector<u32> cutsceneBodyCameras() const { return m_cutscenes.bodyCameras(); }
     [[nodiscard]] exporter::CutsceneContext cutsceneContext() const { return m_cutscenes.context(); }
@@ -222,7 +211,6 @@ public:
 
     // --- the string tables and the quests (TextPart) ---
     void openText() { m_text.open(); }
-    void closeText() { m_text.close(); }
     [[nodiscard]] const std::shared_ptr<const TextData>& textData() const { return m_text.data(); }
     [[nodiscard]] std::string tableFile(const text::StringTable& table) const { return m_text.tableFile(table); }
     [[nodiscard]] bool textLoading() const { return m_text.loading(); }
@@ -255,10 +243,6 @@ public:
     void applyEdit(const std::filesystem::path& file, lab::EditRequest request)
     {
         m_edits.apply(file, std::move(request));
-    }
-    void applyEditBatch(const std::filesystem::path& file, std::string label, std::vector<lab::EditRequest> requests)
-    {
-        m_edits.applyBatch(file, std::move(label), std::move(requests));
     }
     void undoEdit(const std::string& file) { m_edits.undo(file); }
     void redoEdit(const std::string& file) { m_edits.redo(file); }

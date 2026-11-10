@@ -1,30 +1,12 @@
 #pragma once
 
+#include "cli_common.hpp"
+
+#include <span>
 #include <string>
-#include <vector>
+#include <string_view>
 
 namespace th::cli {
-
-/// Parsed command line: `thcli <command> [positional...] [--key value] [--flag]`.
-struct Args
-{
-    std::string command;
-    std::vector<std::string> positional;
-    std::vector<std::pair<std::string, std::string>> options;
-
-    /// Set by parseArgs() when the command line itself is invalid (unknown option,
-    /// missing value); the error is already printed to stderr and main() should
-    /// return this code without running any command. -1 means "parsed fine".
-    int exitCode = -1;
-
-    [[nodiscard]] bool has(const std::string& key) const;
-    [[nodiscard]] std::string get(const std::string& key, const std::string& fallback = {}) const;
-    /// Every value of an option given more than once (--set), in order.
-    [[nodiscard]] std::vector<std::string> getAll(const std::string& key) const;
-    [[nodiscard]] long long getInt(const std::string& key, long long fallback) const;
-};
-
-[[nodiscard]] Args parseArgs(int argc, char** argv);
 
 int runScan(const Args& args);     // scan <game root>
 int runInfo(const Args& args);     // info <file>
@@ -50,5 +32,47 @@ int runLayout(const Args& args); // layout <pack|gameRoot> [<window>] [--root <g
 int runLab(const Args& args);    // lab tree|hex|stats|diff|find - the format research bench
 int runMod(const Args& args);    // mod apply|recipe - edited files and their recipes in a mod folder
 int runHelp(const Args& args);
+
+// the lines each command adds to `thcli help`, in the file of the command
+void helpScan();
+void helpInfo();
+void helpDump();
+void helpMap();
+void helpCutscene();
+void helpCatalog();
+void helpExtract();
+void helpExport();
+void helpModel();
+void helpTexture();
+void helpSound();
+void helpVideo();
+void helpScript();
+void helpText();
+void helpQuests();
+void helpShader();
+void helpEffect();
+void helpAction();
+void helpLayout();
+void helpLab();
+void helpMod();
+
+/// One top level command: the word that names it, what runs it and its lines
+/// of the help.
+struct Command
+{
+    std::string_view name;
+    int (*run)(const Args& args) = nullptr;
+    void (*help)() = nullptr;
+};
+
+/// Every command in the order the help lists them.
+[[nodiscard]] std::span<const Command> commandTable();
+/// The command of that name; null for a name no command has.
+[[nodiscard]] const Command* findCommand(std::string_view name);
+/// What stderr says of a command no row names, before the help is printed.
+[[nodiscard]] std::string unknownCommandMessage(std::string_view name);
+/// Runs the command the line names: the help for none, `help` or `--help`,
+/// an unknown name refused with the help and exit code 2.
+int dispatch(const Args& args);
 
 } // namespace th::cli

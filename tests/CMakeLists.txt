@@ -22,6 +22,7 @@ add_executable(th_tests
     unit/key_layout_tests.cpp
     unit/layout_state_tests.cpp
     unit/switches_tests.cpp
+    unit/cli_dispatch_tests.cpp
     unit/shortcut_table_tests.cpp
     unit/console_log_tests.cpp
     unit/app_settings_tests.cpp
@@ -119,7 +120,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/system_tables.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/cell_text.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_lua_oracle Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_cli_commands th_lua_oracle Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the
