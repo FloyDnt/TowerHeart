@@ -3,6 +3,7 @@
 #include "app_context.hpp"
 #include "cutscene_overlay.hpp"
 #include "key_layout.hpp"
+#include "map_interaction.hpp"
 
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
@@ -19,7 +20,6 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QOpenGLContext>
-#include <QPainter>
 #include <QTimer>
 #include <QToolTip>
 #include <QWheelEvent>
@@ -69,42 +69,6 @@ const glm::vec4 kSelectionColor(1.0f, 0.8f, 0.2f, 1.0f);
 /// current one stands out among them.
 const glm::vec4 kGroupColor(0.75f, 0.5f, 0.1f, 1.0f);
 
-/// The box a drag of the left button over empty ground draws: a child widget
-/// above the GL surface, as the cutscene overlay is, that lets the mouse
-/// through to the viewport.
-class SelectionBoxOverlay : public QWidget
-{
-public:
-    explicit SelectionBoxOverlay(QWidget* parent) : QWidget(parent)
-    {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_NoSystemBackground);
-        hide();
-    }
-
-    void present(const QRectF& box)
-    {
-        m_box = box;
-        setGeometry(parentWidget()->rect());
-        show();
-        raise();
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, false);
-        painter.setPen(QPen(QColor(255, 204, 51), 1.0, Qt::DashLine));
-        painter.setBrush(QColor(255, 204, 51, 40));
-        painter.drawRect(m_box.normalized());
-    }
-
-private:
-    QRectF m_box;
-};
-
 /// Arm of a joint cross as a share of the model box diagonal, so a beetle and
 /// a statue get crosses of the same apparent size in a framed viewport.
 constexpr float kJointSize = 0.012f;
@@ -138,18 +102,14 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
     connect(m_frameTimer, &QTimer::timeout, this, &ViewportWidget::onFrameTick);
 
     m_cutsceneOverlay = new CutsceneOverlay(this);
-    m_boxOverlay = new SelectionBoxOverlay(this);
+    MapInteraction::Host& host = *this;
+    m_interaction = std::make_unique<MapInteraction>(m_context, host, *this);
 
     connect(&m_context, &AppContext::playbackTimeChanged, this, &ViewportWidget::applyPose);
     connect(&m_context, &AppContext::animationSelected, this, [this](int) { applyPose(); });
     connect(&m_context, &AppContext::playbackChanged, this, &ViewportWidget::syncFrameTimer);
     connect(&m_context, &AppContext::mapEntitySelected, this, [this](unsigned) {
-        // a handle under the pointer belonged to the gizmo of the entity
-        // before; the same entity selected again keeps it
-        const map::Entity* entity = m_context.mapEntity();
-        if (entity == nullptr || entity->id != m_gizmoHoverEntity) {
-            m_gizmoHover = render::GizmoHandle::None;
-        }
+        m_interaction->selectionChanged();
         refreshSelection();
         update();
     });
@@ -199,9 +159,7 @@ void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
     m_mapFilter.groups.clear();
     m_keepView = false;
     // what was shown ahead of the file belongs to the map before
-    m_preview.clear();
-    m_sent.clear();
-    m_group.clear();
+    m_interaction->forget();
     showContent();
 }
 
@@ -216,9 +174,7 @@ void ViewportWidget::replaceMap(std::shared_ptr<render::MapScene> map)
     // the same file read again: its groups are the ones the switches name,
     // and the camera stays where the user put it
     m_keepView = true;
-    if (!m_context.editBusy()) {
-        m_sent.clear();
-    }
+    m_interaction->forgetSentWhenIdle();
     showContent();
 }
 
@@ -732,52 +688,26 @@ void ViewportWidget::refreshMapScene()
     }
     m_cullDirty = true;
     // the places sent are the file's once no step is on its way
-    if (!m_context.editBusy()) {
-        m_sent.clear();
-    }
+    m_interaction->forgetSentWhenIdle();
     refreshSelection();
     // the step that just landed may be one behind what the pointer shows
-    if (!m_preview.empty()) {
-        std::vector<u32> ids;
-        for (const auto& [id, place] : m_preview) {
-            ids.push_back(id);
-        }
-        previewEntities(ids);
-    }
+    m_interaction->showPreviewAgain();
     update();
 }
 
 std::optional<glm::vec3> ViewportWidget::shownEntityPosition() const
 {
-    const map::Entity* entity = m_context.mapEntity();
-    if (entity == nullptr || !entity->hasTransform) {
-        return std::nullopt;
-    }
-    return shownPositionOf(*entity);
+    return m_interaction->shownEntityPosition();
 }
 
 glm::vec3 ViewportWidget::shownPositionOf(const map::Entity& entity) const
 {
-    if (const auto shown = m_preview.find(entity.id); shown != m_preview.end()) {
-        return shown->second.position;
-    }
-    // a move sent and not applied yet: the file still has the place before it
-    if (const auto sent = m_sent.find(entity.id); sent != m_sent.end() && m_context.editBusy()) {
-        return sent->second.position;
-    }
-    return glm::vec3(entity.position.x, entity.position.y, entity.position.z);
+    return m_interaction->shownPositionOf(entity);
 }
 
 Quat ViewportWidget::shownRotationOf(const map::Entity& entity) const
 {
-    if (const auto shown = m_preview.find(entity.id); shown != m_preview.end()) {
-        return shown->second.rotation;
-    }
-    // a turn sent and not applied yet: the file still has the rotation before it
-    if (const auto sent = m_sent.find(entity.id); sent != m_sent.end() && m_context.editBusy()) {
-        return sent->second.rotation;
-    }
-    return entity.rotation;
+    return m_interaction->shownRotationOf(entity);
 }
 
 unsigned ViewportWidget::pickAt(const QPointF& local)
@@ -805,159 +735,8 @@ glm::mat4 ViewportWidget::viewProjection() const
     return m_camera.projection(size.x / size.y) * m_camera.view();
 }
 
-std::vector<ViewportWidget::GroupMember> ViewportWidget::selectionGroup(u32 lead) const
+void ViewportWidget::entitiesPlaced(bool marker)
 {
-    std::vector<GroupMember> group;
-    const auto add = [&](const map::Entity& entity) {
-        if (!entity.hasTransform) {
-            return;
-        }
-        const glm::vec3 position = shownPositionOf(entity);
-        group.push_back(GroupMember{entity.id, position, position, shownRotationOf(entity),
-                                    entity.family() == map::EntityFamily::Structure});
-    };
-    if (const map::Entity* first = m_context.mapEntityById(lead)) {
-        add(*first);
-    }
-    for (const map::Entity* entity : m_context.mapSelectionEntities()) {
-        if (entity->id != lead) {
-            add(*entity);
-        }
-    }
-    return group;
-}
-
-std::vector<u32> ViewportWidget::groupIds() const
-{
-    std::vector<u32> ids;
-    ids.reserve(m_group.size());
-    for (const GroupMember& member : m_group) {
-        ids.push_back(member.entity);
-    }
-    return ids;
-}
-
-bool ViewportWidget::beginEntityDrag(const QPointF& local, bool vertical, u32 lead)
-{
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    const map::Entity* current = m_context.mapEntity();
-    const map::Entity* entity = lead != 0 ? m_context.mapEntityById(lead) : current;
-    if (!m_map || !file || entity == nullptr || !entity->hasTransform) {
-        return false;
-    }
-    const glm::vec3 position = shownPositionOf(*entity);
-    const render::Ray ray = render::pixelRay(
-        viewProjection(), glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
-    const std::optional<render::EntityDrag> drag =
-        render::beginEntityDrag(file->terrain, position, ray, m_camera.forward(), vertical);
-    if (!drag) {
-        return false;
-    }
-    m_entityDrag = EntityDragState{entity->id, *drag, position, position, vertical};
-    m_group = selectionGroup(entity->id);
-    return true;
-}
-
-void ViewportWidget::moveEntityDrag(const QPointF& local, Qt::KeyboardModifiers modifiers)
-{
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    if (!m_entityDrag || !file) {
-        return;
-    }
-    const bool vertical = modifiers.testFlag(Qt::ShiftModifier);
-    const bool snap = modifiers.testFlag(Qt::ControlModifier);
-    const render::Ray ray = render::pixelRay(
-        viewProjection(), glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
-    if (vertical != m_entityDrag->vertical) {
-        // Shift pressed or let go: a new drag from where the entity is shown,
-        // and the group goes on from where it is shown
-        if (const std::optional<render::EntityDrag> again =
-                render::beginEntityDrag(file->terrain, m_entityDrag->shown, ray, m_camera.forward(), vertical)) {
-            m_entityDrag->drag = *again;
-            m_entityDrag->vertical = vertical;
-            for (GroupMember& member : m_group) {
-                const auto shown = m_preview.find(member.entity);
-                member.base = shown != m_preview.end() ? shown->second.position : member.start;
-            }
-        }
-        return;
-    }
-    if (const std::optional<glm::vec3> position = render::dragPosition(file->terrain, m_entityDrag->drag, ray, snap)) {
-        m_entityDrag->shown = *position;
-        showGroupMoved(*position - m_entityDrag->drag.start, !m_entityDrag->vertical, *position);
-    }
-}
-
-void ViewportWidget::endEntityDrag(bool commit)
-{
-    if (!m_entityDrag) {
-        return;
-    }
-    m_entityDrag.reset();
-    endGroupMove(commit);
-}
-
-void ViewportWidget::showGroupMoved(const glm::vec3& delta, bool sideways, const glm::vec3& leadShown)
-{
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    if (!file || m_group.empty()) {
-        return;
-    }
-    for (size_t i = 0; i < m_group.size(); ++i) {
-        const GroupMember& member = m_group[i];
-        const glm::vec3 position =
-            i == 0 ? leadShown : render::groupMovedPosition(file->terrain, member.base, delta, sideways);
-        m_preview[member.entity] = ShownPlace{position, member.rotation};
-    }
-    previewEntities(groupIds());
-}
-
-bool ViewportWidget::endGroupMove(bool commit)
-{
-    const std::vector<GroupMember> group = std::exchange(m_group, {});
-    std::vector<u32> ids;
-    std::vector<std::pair<u32, Vec3>> moves;
-    for (const GroupMember& member : group) {
-        ids.push_back(member.entity);
-        const auto shown = m_preview.find(member.entity);
-        if (shown == m_preview.end()) {
-            continue;
-        }
-        const glm::vec3 position = shown->second.position;
-        if (commit && position != member.start) {
-            moves.emplace_back(member.entity, Vec3{position.x, position.y, position.z});
-            // shown there until the session has it
-            m_sent[member.entity] = shown->second;
-        }
-        m_preview.erase(shown);
-    }
-    previewEntities(ids);
-    if (moves.empty()) {
-        return false;
-    }
-    m_context.moveMapEntities(moves);
-    return true;
-}
-
-void ViewportWidget::previewEntities(const std::vector<u32>& entityIds)
-{
-    if (!m_map) {
-        return;
-    }
-    bool marker = false;
-    for (const u32 id : entityIds) {
-        const map::Entity* entity = m_context.mapEntityById(id);
-        if (entity == nullptr) {
-            continue;
-        }
-        map::Entity shown = *entity;
-        const glm::vec3 position = shownPositionOf(*entity);
-        shown.position = Vec3{position.x, position.y, position.z};
-        shown.rotation = shownRotationOf(*entity);
-        marker = render::placeMapEntity(*m_map, shown).marker || marker;
-    }
-    // the instances go up with the next cull; a marker needs its batch
-    // filled again, which brings the lines along
     m_cullDirty = true;
     if (marker && m_renderer.ready()) {
         makeCurrent();
@@ -972,128 +751,29 @@ void ViewportWidget::previewEntities(const std::vector<u32>& entityIds)
     update();
 }
 
-void ViewportWidget::commitGroupTurn(bool inPlace)
+void ViewportWidget::showHandleCursor(bool onHandle)
 {
-    const std::vector<GroupMember> group = std::exchange(m_group, {});
-    std::vector<u32> ids;
-    std::vector<AppContext::EntityTurn> turns;
-    for (const GroupMember& member : group) {
-        ids.push_back(member.entity);
-        const auto shown = m_preview.find(member.entity);
-        if (shown == m_preview.end()) {
-            continue;
-        }
-        AppContext::EntityTurn turn;
-        turn.entity = member.entity;
-        turn.rotation = shown->second.rotation;
-        const glm::vec3 position = shown->second.position;
-        if (position != member.start) {
-            turn.position = Vec3{position.x, position.y, position.z};
-        }
-        turns.push_back(turn);
-        m_sent[member.entity] = shown->second;
-        m_preview.erase(shown);
+    if (onHandle) {
+        setCursor(Qt::PointingHandCursor);
+    } else {
+        unsetCursor();
     }
-    previewEntities(ids);
-    if (turns.empty()) {
-        return;
-    }
-    std::string label = str::format("turn of {} entities", turns.size());
-    if (turns.size() == 1 && inPlace) {
-        const map::Entity* entity = m_context.mapEntityById(turns.front().entity);
-        const std::string name = entity == nullptr              ? std::string()
-                                 : !entity->scriptName.empty()  ? entity->scriptName
-                                 : !entity->displayName.empty() ? entity->displayName
-                                                                : str::format("entity {}", entity->id);
-        label = str::format("turn of {} in place", name);
-    }
-    m_context.turnMapEntities(turns, label);
 }
 
 bool ViewportWidget::selectByBox(const QPointF& a, const QPointF& b, bool add)
 {
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    if (!m_map || !file) {
-        return false;
-    }
-    // every placed entity the filter shows, where it is shown
-    std::vector<render::BoxCandidate> candidates;
-    for (size_t g = 0; g < file->groups.size(); ++g) {
-        for (const map::Entity& entity : file->groups[g].entities) {
-            if (entity.hasTransform && m_mapFilter.shows(entity.family(), static_cast<u32>(g)) &&
-                m_mapFilter.showsEntity(entity.id)) {
-                candidates.push_back({entity.id, shownPositionOf(entity)});
-            }
-        }
-    }
-    const std::vector<u32> ids = render::entitiesInBox(candidates, viewProjection(), viewSize(),
-                                                       glm::vec2(static_cast<float>(a.x()), static_cast<float>(a.y())),
-                                                       glm::vec2(static_cast<float>(b.x()), static_cast<float>(b.y())));
-    m_context.selectMapEntities(ids, add);
-    return true;
+    return m_interaction->selectByBox(a, b, add);
 }
 
 void ViewportWidget::setGizmoVisible(bool on)
 {
-    m_gizmoWanted = on;
-    if (!on) {
-        m_gizmoHover = render::GizmoHandle::None;
-    }
+    m_interaction->setGizmoVisible(on);
     update();
-}
-
-std::optional<render::Gizmo> ViewportWidget::currentGizmo() const
-{
-    // a flight hides it: the handles would sweep across the picture
-    if (!m_map || !m_gizmoWanted || flying() || m_context.mapPick() == nullptr) {
-        return std::nullopt;
-    }
-    const map::Entity* entity = m_context.mapEntity();
-    const std::optional<glm::vec3> position = shownEntityPosition();
-    if (entity == nullptr || !position) {
-        return std::nullopt;
-    }
-    // the world axes: the request is a turn about a world axis, and a move
-    // along one
-    std::optional<render::Gizmo> gizmo =
-        render::makeGizmo(*position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), viewProjection(), viewSize());
-    if (gizmo) {
-        // a record without field 21 takes one from a ring: the request puts
-        // the field in where the records of the family store it
-        gizmo->rings = entity->rotationPresent ||
-                       lab::fieldInsertIndex(lab::entityFieldSequence(entity->flag[1]), {}, 21).has_value();
-        // a structure piece turns by its quarter turns about y alone (field
-        // 61), and a selection that holds one turns with it
-        for (const map::Entity* selected : m_context.mapSelectionEntities()) {
-            gizmo->uprightOnly = gizmo->uprightOnly || selected->family() == map::EntityFamily::Structure;
-        }
-    }
-    return gizmo;
 }
 
 std::optional<glm::vec3> ViewportWidget::groundPointAt(const QPointF& local)
 {
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    if (!m_map || !file) {
-        return std::nullopt;
-    }
-    // the surface a drag of the selected entity runs over; with nothing
-    // selected the terrain under the camera's target stands in for it
-    glm::vec3 reference;
-    if (const std::optional<glm::vec3> shown = shownEntityPosition()) {
-        reference = *shown;
-    } else {
-        reference = m_camera.target();
-        reference.y = map::groundHeight(file->terrain, reference.x, reference.z);
-    }
-    const render::Ray ray = render::pixelRay(
-        viewProjection(), glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
-    const std::optional<render::EntityDrag> place =
-        render::beginEntityDrag(file->terrain, reference, ray, m_camera.forward(), false);
-    if (!place) {
-        return std::nullopt;
-    }
-    return place->grab;
+    return m_interaction->groundPointAt(local);
 }
 
 glm::vec3 ViewportWidget::viewCentreOnGround()
@@ -1117,348 +797,37 @@ void ViewportWidget::refreshGizmo()
         m_gizmoLine = static_cast<int>(m_scene.lines.size());
         m_scene.lines.emplace_back();
     }
-    // the handle being dragged stays bright, whatever the pointer passes over
-    render::GizmoHandle bright = m_gizmoHover;
-    if (m_gizmoDrag) {
-        bright = m_gizmoDrag->handle;
-    } else if (m_entityDrag) {
-        bright = render::GizmoHandle::Centre;
-    }
-    const std::optional<render::Gizmo> gizmo = currentGizmo();
-    m_scene.lines[static_cast<size_t>(m_gizmoLine)] = gizmo ? render::gizmoLines(*gizmo, bright) : render::LineBatch{};
+    m_scene.lines[static_cast<size_t>(m_gizmoLine)] = m_interaction->gizmoLines();
 }
 
 void ViewportWidget::hoverGizmo(const QPointF& local)
 {
-    render::GizmoHandle handle = render::GizmoHandle::None;
-    if (const std::optional<render::Gizmo> gizmo = currentGizmo()) {
-        handle = render::pickGizmo(*gizmo, viewProjection(),
-                                   glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
-    }
-    if (handle == m_gizmoHover) {
-        return;
-    }
-    m_gizmoHover = handle;
-    const map::Entity* entity = m_context.mapEntity();
-    m_gizmoHoverEntity = entity != nullptr ? entity->id : 0;
-    if (handle == render::GizmoHandle::None) {
-        unsetCursor();
-    } else {
-        setCursor(Qt::PointingHandCursor);
-    }
-    update();
+    m_interaction->hoverGizmo(local);
 }
 
 std::optional<QPointF> ViewportWidget::gizmoHandlePoint(render::GizmoHandle handle) const
 {
-    const std::optional<render::Gizmo> gizmo = currentGizmo();
-    if (!gizmo) {
-        return std::nullopt;
-    }
-    const std::optional<glm::vec2> pixel = render::gizmoHandlePixel(*gizmo, handle, viewProjection(), viewSize());
-    if (!pixel) {
-        return std::nullopt;
-    }
-    return QPointF(pixel->x, pixel->y);
-}
-
-bool ViewportWidget::beginGizmoDrag(const QPointF& local, Qt::KeyboardModifiers modifiers)
-{
-    const std::optional<render::Gizmo> gizmo = currentGizmo();
-    const map::Entity* entity = m_context.mapEntity();
-    if (!gizmo || entity == nullptr) {
-        return false;
-    }
-    const glm::vec2 pixel(static_cast<float>(local.x()), static_cast<float>(local.y()));
-    const render::GizmoHandle handle = render::pickGizmo(*gizmo, viewProjection(), pixel, viewSize());
-    if (handle == render::GizmoHandle::None) {
-        return false;
-    }
-    if (handle == render::GizmoHandle::Centre) {
-        // the drag of the entity itself, over the ground or upright with Shift
-        return beginEntityDrag(local, modifiers.testFlag(Qt::ShiftModifier));
-    }
-    const render::Ray ray = render::pixelRay(viewProjection(), pixel, viewSize());
-    const glm::vec3 axis = gizmo->axis(render::gizmoAxisIndex(handle));
-    GizmoDragState state;
-    state.entity = entity->id;
-    state.handle = handle;
-    state.position = gizmo->position;
-    state.shown = gizmo->position;
-    state.rotation = shownRotationOf(*entity);
-    state.shownRotation = state.rotation;
-    state.pivot = gizmo->position;
-    std::vector<GroupMember> group = selectionGroup(entity->id);
-    for (const GroupMember& member : group) {
-        state.structure = state.structure || member.structure;
-    }
-    if (render::isMoveHandle(handle)) {
-        const std::optional<render::AxisMove> move = render::beginAxisMove(gizmo->position, axis, ray);
-        if (!move) {
-            return false;
-        }
-        state.move = *move;
-    } else {
-        const std::optional<render::RingTurn> turn = render::beginRingTurn(gizmo->position, axis, ray);
-        if (!turn) {
-            return false;
-        }
-        state.turn = *turn;
-        // with Alt the group turns about the centre of the model of the
-        // current entity, which then stays where it is: a turn in place
-        if (modifiers.testFlag(Qt::AltModifier)) {
-            if (const render::MapPick* pick = m_context.mapPick(); pick != nullptr && m_map) {
-                const geometry::Obb box = render::mapPickBounds(*m_map, *pick);
-                state.pivot = glm::vec3(box.center.x, box.center.y, box.center.z);
-                state.inPlace = true;
-            }
-        }
-    }
-    m_gizmoDrag = state;
-    m_group = std::move(group);
-    update();
-    return true;
-}
-
-void ViewportWidget::moveGizmoDrag(const QPointF& local, Qt::KeyboardModifiers modifiers)
-{
-    if (!m_gizmoDrag) {
-        return;
-    }
-    GizmoDragState& state = *m_gizmoDrag;
-    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
-    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
-    const render::Ray ray = render::pixelRay(
-        viewProjection(), glm::vec2(static_cast<float>(local.x()), static_cast<float>(local.y())), viewSize());
-    static const char* const kAxisNames[3] = {"x", "y", "z"};
-    const int axisIndex = std::clamp(render::gizmoAxisIndex(state.handle), 0, 2);
-    const QLatin1String axis(kAxisNames[axisIndex]);
-    const QString group = m_group.size() > 1 ? QStringLiteral(", %1 entities").arg(m_group.size()) : QString();
-    if (render::isMoveHandle(state.handle)) {
-        const std::optional<glm::vec3> position = render::axisMovePosition(state.move, ray, ctrl);
-        if (!position) {
-            return; // the pointer left the plane: the entity stays where it was shown last
-        }
-        state.shown = *position;
-        // an arrow along x or z carries the others over their own ground
-        showGroupMoved(*position - state.position, axisIndex != 1, *position);
-        emit gizmoDragged(QStringLiteral("Move %1 along %2%3%4")
-                              .arg(glm::dot(*position - state.position, state.move.axis), 0, 'f', 3)
-                              .arg(axis)
-                              .arg(ctrl ? QStringLiteral(", whole units") : QString())
-                              .arg(group));
-        return;
-    }
-    const std::optional<float> raw = render::ringTurnAngle(state.turn, ray);
-    if (!raw) {
-        return;
-    }
-    state.angle = render::unwrapAngle(state.angle, *raw);
-    const float step = render::rotationSnapDegrees(ctrl, shift, state.structure);
-    const float angle = render::snapAngle(state.angle, step);
-    // every entity of the group carried round the pivot and turned with it
-    for (const GroupMember& member : m_group) {
-        const render::TurnedPlace turned =
-            render::turnedAbout(state.pivot, state.turn.axis, angle, member.start, member.rotation);
-        m_preview[member.entity] = ShownPlace{turned.position, turned.rotation};
-        if (member.entity == state.entity) {
-            state.shown = turned.position;
-            state.shownRotation = turned.rotation;
-        }
-    }
-    previewEntities(groupIds());
-    emit gizmoDragged(QStringLiteral("Turn %1 deg about %2%3%4%5")
-                          .arg(glm::degrees(angle), 0, 'f', 1)
-                          .arg(axis)
-                          .arg(step > 0.0f ? QStringLiteral(", snap %1").arg(step) : QString())
-                          .arg(state.inPlace ? QStringLiteral(", in place") : QString())
-                          .arg(group));
-}
-
-bool ViewportWidget::endGizmoDrag(bool commit)
-{
-    if (!m_gizmoDrag) {
-        return false;
-    }
-    const GizmoDragState state = *m_gizmoDrag;
-    m_gizmoDrag.reset();
-    if (render::isMoveHandle(state.handle)) {
-        return endGroupMove(commit && state.shown != state.position);
-    }
-    const auto same = [](const Quat& a, const Quat& b) { return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w; };
-    if (commit && !same(state.shownRotation, state.rotation)) {
-        commitGroupTurn(state.inPlace);
-        return true;
-    }
-    return endGroupMove(false);
+    return m_interaction->gizmoHandlePoint(handle);
 }
 
 bool ViewportWidget::turnSelectedEntityBy(int axis, float degrees)
 {
-    const std::optional<QPointF> grab = gizmoHandlePoint(render::rotateHandle(axis));
-    if (!grab || m_gizmoDrag || m_entityDrag || m_nudge) {
-        return false;
-    }
-    // the snap a hand would hold for this angle, so the request carries it exactly
-    Qt::KeyboardModifiers modifiers = Qt::NoModifier;
-    if (std::fmod(degrees, 90.0f) == 0.0f) {
-        modifiers = Qt::ShiftModifier;
-    } else if (std::fmod(degrees, 15.0f) == 0.0f) {
-        modifiers = Qt::ControlModifier;
-    }
-    if (!beginGizmoDrag(*grab, modifiers) || !m_gizmoDrag) {
-        return false;
-    }
-    const render::RingTurn turn = m_gizmoDrag->turn;
-    const glm::mat4 viewProj = viewProjection();
-    const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(degrees) / 30.0f)));
-    for (int k = 1; k <= steps; ++k) {
-        const glm::quat round =
-            glm::angleAxis(glm::radians(degrees * static_cast<float>(k) / static_cast<float>(steps)), turn.axis);
-        const glm::vec3 pointer = turn.centre + round * (turn.grabPoint - turn.centre);
-        const std::optional<glm::vec2> at = render::projectToPixel(viewProj, pointer, viewSize());
-        if (!at) {
-            endGizmoDrag(false);
-            return false;
-        }
-        moveGizmoDrag(QPointF(at->x, at->y), modifiers);
-    }
-    return endGizmoDrag(true);
+    return m_interaction->turnSelectedEntityBy(axis, degrees);
 }
 
 bool ViewportWidget::moveSelectedEntityAlong(int axis, float units)
 {
-    const std::optional<QPointF> grab = gizmoHandlePoint(render::moveHandle(axis));
-    if (!grab || m_gizmoDrag || m_entityDrag || m_nudge) {
-        return false;
-    }
-    const Qt::KeyboardModifiers modifiers =
-        std::round(units) == units ? Qt::KeyboardModifiers(Qt::ControlModifier) : Qt::KeyboardModifiers(Qt::NoModifier);
-    if (!beginGizmoDrag(*grab, modifiers) || !m_gizmoDrag) {
-        return false;
-    }
-    // the pointer goes where the point it took lands once moved
-    const render::AxisMove move = m_gizmoDrag->move;
-    const std::optional<glm::vec2> to =
-        render::projectToPixel(viewProjection(), move.grab + move.axis * units, viewSize());
-    if (!to) {
-        endGizmoDrag(false);
-        return false;
-    }
-    moveGizmoDrag(QPointF(to->x, to->y), modifiers);
-    return endGizmoDrag(true);
+    return m_interaction->moveSelectedEntityAlong(axis, units);
 }
 
 bool ViewportWidget::dragSelectedEntityBy(float dx, float dz, bool vertical)
 {
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    const std::optional<glm::vec3> position = shownEntityPosition();
-    if (!file || !position || m_entityDrag) {
-        return false;
-    }
-    const glm::mat4 viewProj = viewProjection();
-    const glm::vec2 size = viewSize();
-    const std::optional<glm::vec2> from = render::projectToPixel(viewProj, *position, size);
-    if (!from || !beginEntityDrag(QPointF(from->x, from->y), vertical)) {
-        return false;
-    }
-    // the pointer goes where the ground point it took lands once moved
-    const render::EntityDrag& drag = m_entityDrag->drag;
-    glm::vec3 target = drag.grab;
-    if (vertical) {
-        target.y += dz;
-    } else {
-        target.x += dx;
-        target.z += dz;
-        if (drag.ground == render::DragGround::Terrain) {
-            target.y = map::groundHeight(file->terrain, target.x, target.z);
-        }
-    }
-    const std::optional<glm::vec2> to = render::projectToPixel(viewProj, target, size);
-    if (!to) {
-        endEntityDrag(false);
-        return false;
-    }
-    moveEntityDrag(QPointF(to->x, to->y), vertical ? Qt::ShiftModifier : Qt::NoModifier);
-    endEntityDrag(true);
-    return true;
+    return m_interaction->dragSelectedEntityBy(dx, dz, vertical);
 }
 
 bool ViewportWidget::nudgeSelectedEntity(const glm::vec3& delta)
 {
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    const map::Entity* entity = m_context.mapEntity();
-    if (!file || entity == nullptr || !entity->hasTransform || m_entityDrag || m_nudge || m_gizmoDrag) {
-        return false;
-    }
-    m_group = selectionGroup(entity->id);
-    for (const GroupMember& member : m_group) {
-        const glm::vec3 position = render::nudgedPosition(file->terrain, member.start, delta);
-        m_preview[member.entity] = ShownPlace{position, member.rotation};
-    }
-    endGroupMove(true);
-    return true;
-}
-
-bool ViewportWidget::nudgeKey(const QKeyEvent& event, bool down)
-{
-    const int key = event.key();
-    if (key != Qt::Key_Left && key != Qt::Key_Right && key != Qt::Key_Up && key != Qt::Key_Down &&
-        key != Qt::Key_PageUp && key != Qt::Key_PageDown) {
-        return false;
-    }
-    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    if (!down) {
-        if (!m_nudge || m_nudge->held.erase(key) == 0) {
-            return false;
-        }
-        if (!m_nudge->held.empty()) {
-            return true;
-        }
-        // the last key of the chord let go: the presses are one request
-        const NudgeState state = *m_nudge;
-        m_nudge.reset();
-        endGroupMove(state.delta != glm::vec3(0.0f));
-        return true;
-    }
-    const map::Entity* entity = m_context.mapEntity();
-    if (!file || entity == nullptr || m_entityDrag || m_gizmoDrag) {
-        return false;
-    }
-    if (!m_nudge) {
-        const std::optional<glm::vec3> position = shownEntityPosition();
-        if (!position) {
-            return false;
-        }
-        m_nudge = NudgeState{entity->id, *position, glm::vec3(0.0f), *position, {}};
-        m_group = selectionGroup(entity->id);
-    }
-    if (event.isAutoRepeat() || m_nudge->entity != entity->id) {
-        return true; // a held key is one press, not a stream of them
-    }
-    const float step = event.modifiers().testFlag(Qt::ShiftModifier) ? 0.1f : 1.0f;
-    glm::vec3 axis(0.0f);
-    switch (key) {
-    case Qt::Key_Up: axis = render::nudgeAxis(render::NudgeKey::Up, m_camera.forward()); break;
-    case Qt::Key_Down: axis = render::nudgeAxis(render::NudgeKey::Down, m_camera.forward()); break;
-    case Qt::Key_Left: axis = render::nudgeAxis(render::NudgeKey::Left, m_camera.forward()); break;
-    case Qt::Key_Right: axis = render::nudgeAxis(render::NudgeKey::Right, m_camera.forward()); break;
-    case Qt::Key_PageUp: axis = glm::vec3(0.0f, 1.0f, 0.0f); break;
-    case Qt::Key_PageDown: axis = glm::vec3(0.0f, -1.0f, 0.0f); break;
-    default: break;
-    }
-    m_nudge->held.insert(key);
-    m_nudge->delta += axis * step;
-    // every entity of the selection by the same presses, each on its own ground
-    for (const GroupMember& member : m_group) {
-        const glm::vec3 position = render::nudgedPosition(file->terrain, member.start, m_nudge->delta);
-        m_preview[member.entity] = ShownPlace{position, member.rotation};
-        if (member.entity == m_nudge->entity) {
-            m_nudge->shown = position;
-        }
-    }
-    previewEntities(groupIds());
-    return true;
+    return m_interaction->nudgeSelectedEntity(delta);
 }
 
 const std::vector<Mat4>& ViewportWidget::overlayWorlds() const
@@ -1601,7 +970,7 @@ void ViewportWidget::syncParts(int selectedPart)
 void ViewportWidget::resizeGL(int, int)
 {
     m_cutsceneOverlay->setGeometry(rect());
-    m_boxOverlay->setGeometry(rect());
+    m_interaction->fitOverlay(rect());
     update();
 }
 
@@ -1621,21 +990,7 @@ void ViewportWidget::paintGL()
     } else if (m_map && m_mapUploadLeft > 0) {
         continueMapUpload();
     }
-    if (m_map && w > 0 && h > 0) {
-        // the copies one frame can see, refilled only when the camera or the
-        // filter moved since the buffers were last filled
-        const float aspect = static_cast<float>(w) / static_cast<float>(h);
-        const glm::mat4 viewProj = m_camera.projection(aspect) * m_camera.view();
-        if (m_cullDirty || viewProj != m_culledViewProj) {
-            const Result<render::MapCullCounts> culled = render::cullMapInstances(
-                *m_map, m_scene, m_mapFilter, render::frustumOf(viewProj), m_camera.position());
-            if (!culled) {
-                log::error("viewport", "{}", culled.error().message);
-            }
-            m_culledViewProj = viewProj;
-            m_cullDirty = false;
-        }
-    }
+    cullForFrame(w, h);
     // the handles keep their size on screen, so they follow every frame
     refreshGizmo();
     render::RenderTarget::bindDefault(defaultFramebufferObject());
@@ -1650,9 +1005,30 @@ void ViewportWidget::paintGL()
     }
     const render::RenderStats& stats = m_renderer.stats();
     emit statsChanged(stats.drawCalls, stats.triangles, stats.culled);
+    measurePaintTime();
+    countPaintedFrame();
+}
 
-    // wall time from paint to paint, whatever drives them: the fly timer, a
-    // clip, or a mouse drag. A long gap means the viewport stood still.
+void ViewportWidget::cullForFrame(u32 w, u32 h)
+{
+    if (!m_map || w == 0 || h == 0) {
+        return;
+    }
+    const float aspect = static_cast<float>(w) / static_cast<float>(h);
+    const glm::mat4 viewProj = m_camera.projection(aspect) * m_camera.view();
+    if (m_cullDirty || viewProj != m_culledViewProj) {
+        const Result<render::MapCullCounts> culled =
+            render::cullMapInstances(*m_map, m_scene, m_mapFilter, render::frustumOf(viewProj), m_camera.position());
+        if (!culled) {
+            log::error("viewport", "{}", culled.error().message);
+        }
+        m_culledViewProj = viewProj;
+        m_cullDirty = false;
+    }
+}
+
+void ViewportWidget::measurePaintTime()
+{
     if (m_paintClock.isValid()) {
         const double ms = static_cast<double>(m_paintClock.nsecsElapsed()) / 1e6;
         if (ms < kFrameGapMs) {
@@ -1680,7 +1056,10 @@ void ViewportWidget::paintGL()
         }
     }
     m_paintClock.restart();
+}
 
+void ViewportWidget::countPaintedFrame()
+{
     if (!m_frameTimer->isActive()) {
         // a viewport that only repaints on a mouse move has no frame rate to
         // report; the panel shows a dash until a clip runs
@@ -1794,32 +1173,15 @@ void ViewportWidget::mousePressEvent(QMouseEvent* event)
     m_pressMouse = event->pos();
     m_buttons = event->buttons();
     m_dragged = false;
-    m_dragCancelled = false;
     setFocus();
-    // the left button on a handle of the gizmo, or on the selected entity of
-    // a map, takes it for a move, a turn or a drag instead of turning the camera
-    if (event->button() == Qt::LeftButton && m_map && !m_nudge && !m_entityDrag && !m_gizmoDrag) {
-        if (beginGizmoDrag(event->position(), event->modifiers())) {
-            return;
-        }
-        const render::MapPick* pick = render::mapPickOf(*m_map, pickAt(event->position()));
-        const std::vector<u32>& selection = m_context.mapSelection();
-        if (pick != nullptr && std::find(selection.begin(), selection.end(), pick->entityId) != selection.end()) {
-            // any selected entity takes the selection along
-            beginEntityDrag(event->position(), event->modifiers().testFlag(Qt::ShiftModifier), pick->entityId);
-        } else if (pick == nullptr && m_camera.mode() == render::Camera::Mode::Fly) {
-            // over empty ground a drag draws a box; Fly turns the camera with
-            // the right button, so the left one is free for it
-            m_box = BoxState{event->position(), event->position(), event->modifiers().testFlag(Qt::ControlModifier)};
-        }
-    }
+    m_interaction->press(event->position(), event->button(), event->modifiers());
 }
 
 void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 {
     if (m_buttons == Qt::NoButton) {
         showBoneName(event->position(), event->globalPosition().toPoint());
-        hoverGizmo(event->position());
+        m_interaction->hoverGizmo(event->position());
         return;
     }
     const QPoint delta = event->pos() - m_lastMouse;
@@ -1827,23 +1189,9 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
     if (delta.manhattanLength() > 2) {
         m_dragged = true;
     }
-    if (m_box) {
-        m_box->end = event->position();
-        if ((event->pos() - m_pressMouse).manhattanLength() > 2) {
-            m_dragged = true;
-            static_cast<SelectionBoxOverlay*>(m_boxOverlay)->present(QRectF(m_box->start, m_box->end));
-        }
-        return;
-    }
-    if (m_entityDrag || m_gizmoDrag || m_dragCancelled) {
-        if ((event->pos() - m_pressMouse).manhattanLength() > 2) {
-            m_dragged = true;
-        }
-        if (m_entityDrag && m_dragged) {
-            moveEntityDrag(event->position(), event->modifiers());
-        } else if (m_gizmoDrag && m_dragged) {
-            moveGizmoDrag(event->position(), event->modifiers());
-        }
+    // a box, a drag or a turn of the map takes the move instead of the camera
+    const bool farFromPress = (event->pos() - m_pressMouse).manhattanLength() > 2;
+    if (m_interaction->dragTo(event->position(), event->modifiers(), farFromPress, m_dragged)) {
         return;
     }
     const float sensitivity = 0.008f;
@@ -1869,79 +1217,39 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 
 void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton && m_box) {
-        const BoxState box = *m_box;
-        m_box.reset();
-        m_boxOverlay->hide();
-        if (m_dragged) {
-            // the entities whose position the box holds, added with Ctrl
-            selectByBox(box.start, event->position(), box.add);
-            m_buttons = Qt::NoButton;
-            return;
-        }
-        // no drag: a click on the ground, which the pick below takes
-    }
-    if (event->button() == Qt::LeftButton && m_gizmoDrag) {
-        // one request for the place or the turn the button let go at; a click
-        // on a handle without a move asks nothing and picks nothing
-        m_dragCancelled = false;
-        endGizmoDrag(m_dragged);
+    if (event->button() == Qt::LeftButton && m_interaction->releaseLeft(event->position(), m_dragged)) {
         m_buttons = Qt::NoButton;
         return;
     }
-    if (event->button() == Qt::LeftButton && (m_entityDrag || m_dragCancelled)) {
-        const bool cancelled = std::exchange(m_dragCancelled, false);
-        if (m_entityDrag && m_dragged) {
-            endEntityDrag(true); // one request: the place the button let go at
-            m_buttons = Qt::NoButton;
-            return;
-        }
-        endEntityDrag(false); // a click on the selected entity, which picks it again below
-        if (cancelled) {
-            m_buttons = Qt::NoButton;
-            return;
-        }
-    }
     if (!m_dragged && (event->pos() - m_pressMouse).manhattanLength() <= 2 && event->button() == Qt::RightButton &&
-        m_map) {
-        // a right click on an entity selects it and asks for its menu
-        const unsigned id = pickAt(event->position());
-        if (render::mapPickOf(*m_map, id) != nullptr) {
-            // a right click on an entity of the selection keeps the selection
-            const render::MapPick* pick = render::mapPickOf(*m_map, id);
-            const std::vector<u32>& selection = m_context.mapSelection();
-            if (std::find(selection.begin(), selection.end(), pick->entityId) != selection.end()) {
-                m_context.selectMapEntities(selection, false, pick->entityId);
-            } else {
-                emit picked(id, Qt::NoModifier);
-            }
-            m_menuPlace.reset();
-            const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-            if (const std::optional<glm::vec3> position = shownEntityPosition(); position && file) {
-                const render::Ray ray = render::pixelRay(
-                    viewProjection(),
-                    glm::vec2(static_cast<float>(event->position().x()), static_cast<float>(event->position().y())),
-                    viewSize());
-                if (const std::optional<render::EntityDrag> place =
-                        render::beginEntityDrag(file->terrain, *position, ray, m_camera.forward(), false)) {
-                    m_menuPlace = place->grab;
-                }
-            }
-            m_buttons = Qt::NoButton;
-            emit entityMenuAsked(event->globalPosition().toPoint());
-            return;
-        }
+        m_map && askEntityMenu(*event)) {
+        return;
     }
     if (!m_dragged && event->button() == Qt::LeftButton && m_renderer.ready()) {
-        makeCurrent();
-        const qreal dpr = devicePixelRatioF();
-        const unsigned id = m_renderer.pick(
-            m_scene, m_camera, static_cast<u32>(width() * dpr), static_cast<u32>(height() * dpr),
-            static_cast<u32>(event->position().x() * dpr), static_cast<u32>(event->position().y() * dpr));
-        doneCurrent();
-        emit picked(id, event->modifiers());
+        emit picked(pickAt(event->position()), event->modifiers());
     }
     m_buttons = Qt::NoButton;
+}
+
+bool ViewportWidget::askEntityMenu(const QMouseEvent& event)
+{
+    // a right click on an entity selects it and asks for its menu
+    const unsigned id = pickAt(event.position());
+    const render::MapPick* pick = render::mapPickOf(*m_map, id);
+    if (pick == nullptr) {
+        return false;
+    }
+    // a right click on an entity of the selection keeps the selection
+    const std::vector<u32>& selection = m_context.mapSelection();
+    if (std::find(selection.begin(), selection.end(), pick->entityId) != selection.end()) {
+        m_context.selectMapEntities(selection, false, pick->entityId);
+    } else {
+        emit picked(id, Qt::NoModifier);
+    }
+    m_interaction->takeMenuPlace(event.position());
+    m_buttons = Qt::NoButton;
+    emit entityMenuAsked(event.globalPosition().toPoint());
+    return true;
 }
 
 void ViewportWidget::wheelEvent(QWheelEvent* event)
@@ -1963,29 +1271,14 @@ void ViewportWidget::wheelEvent(QWheelEvent* event)
 
 void ViewportWidget::keyPressEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_Escape && (m_entityDrag || m_gizmoDrag || m_nudge || m_box)) {
-        // the entities go back to where they were taken, and nothing is asked
-        if (m_entityDrag) {
-            endEntityDrag(false);
-            m_dragCancelled = true;
-        } else if (m_gizmoDrag) {
-            endGizmoDrag(false);
-            m_dragCancelled = true;
-        } else if (m_nudge) {
-            m_nudge.reset();
-            endGroupMove(false);
-        } else {
-            m_box.reset();
-            m_boxOverlay->hide();
-            m_dragCancelled = true;
-        }
+    if (event->key() == Qt::Key_Escape && m_interaction->cancel()) {
         return;
     }
     if (event->key() == Qt::Key_Escape && m_map && !m_context.mapSelection().empty()) {
         m_context.selectMapEntity(0); // Esc with nothing under way clears the selection
         return;
     }
-    if (nudgeKey(*event, true)) {
+    if (m_interaction->nudgeKey(*event, true)) {
         return;
     }
     // auto-repeat would otherwise refire this same key over and over while it
@@ -1999,7 +1292,7 @@ void ViewportWidget::keyPressEvent(QKeyEvent* event)
 
 void ViewportWidget::keyReleaseEvent(QKeyEvent* event)
 {
-    if (!event->isAutoRepeat() && nudgeKey(*event, false)) {
+    if (!event->isAutoRepeat() && m_interaction->nudgeKey(*event, false)) {
         return;
     }
     if (event->isAutoRepeat() || !setFlyKey(*event, false)) {
@@ -2018,11 +1311,7 @@ void ViewportWidget::focusOutEvent(QFocusEvent* event)
     m_flyInput = render::FlyInput{};
     syncFrameTimer();
     // a nudge whose keys were let go elsewhere ends with what it had
-    if (m_nudge) {
-        const NudgeState state = *m_nudge;
-        m_nudge.reset();
-        endGroupMove(state.delta != glm::vec3(0.0f));
-    }
+    m_interaction->endNudge();
     QOpenGLWidget::focusOutEvent(event);
 }
 

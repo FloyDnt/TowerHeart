@@ -1,5 +1,7 @@
 #pragma once
 
+#include "map_interaction.hpp"
+
 #include <th/render/camera.hpp>
 #include <th/render/map_drag.hpp>
 #include <th/render/map_filter.hpp>
@@ -16,8 +18,6 @@
 
 #include <memory>
 #include <optional>
-#include <set>
-#include <unordered_map>
 #include <vector>
 
 class QColor;
@@ -25,6 +25,7 @@ class QString;
 class QTimer;
 class QKeyEvent;
 class QFocusEvent;
+class QMouseEvent;
 
 namespace th::app {
 
@@ -42,7 +43,7 @@ class CutsceneOverlay;
 /// the other put in the scene - and the parts that only a model has (the pose,
 /// the skeleton and bounds overlays, the bone names) simply do nothing while a
 /// map is open.
-class ViewportWidget : public QOpenGLWidget
+class ViewportWidget : public QOpenGLWidget, private MapInteraction::Host
 {
     Q_OBJECT
 public:
@@ -194,7 +195,7 @@ public:
     /// Gizmo): arrows that move it along one world axis, rings that turn it
     /// about one, the centre square that drags it over the ground.
     void setGizmoVisible(bool on);
-    [[nodiscard]] bool gizmoVisible() const { return m_gizmoWanted; }
+    [[nodiscard]] bool gizmoVisible() const { return m_interaction->gizmoVisible(); }
     /// Turns the selected entity by `degrees` about world axis `axis` (0 to 2
     /// for x, y, z) through the code a drag of its ring runs: the ring taken
     /// where the gizmo offers it, the pointer carried round the centre in
@@ -217,7 +218,7 @@ public:
     /// The point of the ground under the pointer where the context menu was
     /// asked for, by the rule a drag of the selected entity runs over (the
     /// terrain, or the plane at its height); none when the pointer met none.
-    [[nodiscard]] const std::optional<glm::vec3>& menuPlace() const { return m_menuPlace; }
+    [[nodiscard]] const std::optional<glm::vec3>& menuPlace() const { return m_interaction->menuPlace(); }
     /// The point of the ground under `local` (logical pixels) by the rule a
     /// drag of the selected entity runs over: the terrain, or the plane at the
     /// height of the selected entity on an interior map; with nothing selected
@@ -309,7 +310,7 @@ private:
     void stepFly(u64 dtUs);
     /// Any WASD/Q/E key of m_flyInput is down; Shift alone does not count,
     /// since it only scales a movement that is already happening.
-    [[nodiscard]] bool flying() const;
+    [[nodiscard]] bool flying() const override;
     /// Copies the bone palettes of the pose onto the draw items and repaints.
     void applyPose();
     /// The copy alone, for the paths that repaint anyway.
@@ -346,73 +347,36 @@ private:
     void showBoneName(const QPointF& local, const QPoint& global);
 
     /// The pick id under a point of the widget, in logical pixels.
-    [[nodiscard]] unsigned pickAt(const QPointF& local);
+    [[nodiscard]] unsigned pickAt(const QPointF& local) override;
     /// The view-projection matrix of the frame and the widget size it was
     /// made for, in logical pixels.
-    [[nodiscard]] glm::mat4 viewProjection() const;
-    [[nodiscard]] glm::vec2 viewSize() const;
-    /// Takes the selected entity `lead` (0: the current one) at `local` for a
-    /// drag, the rest of the selection with it; false when it is not placed
-    /// or the pointer meets no surface to drag it over.
-    bool beginEntityDrag(const QPointF& local, bool vertical, u32 lead = 0);
-    /// The pointer of the drag at `local`: the entity is shown where it puts
-    /// it. Shift turns the drag vertical, Ctrl snaps the move to whole units.
-    void moveEntityDrag(const QPointF& local, Qt::KeyboardModifiers modifiers);
-    /// Ends the drag: one move request when the entity left its place and
-    /// `commit` says so, else the entity shown where it was taken.
-    void endEntityDrag(bool commit);
-    /// Shows the entities where shownPositionOf() and shownRotationOf() put
-    /// them (no request): their instances, markers, zones and links move; the
-    /// selection frames follow.
-    void previewEntities(const std::vector<u32>& entityIds);
-    /// One entity of the selection moved or turned with the lead of a drag, a
-    /// nudge or a gizmo: where it stood and how it was turned when the move
-    /// began (`start`), and where the stretch under way began (`base`, which
-    /// a drag changing between upright and over the ground moves on).
-    struct GroupMember
-    {
-        u32 entity = 0;
-        glm::vec3 start{0.0f};
-        glm::vec3 base{0.0f};
-        Quat rotation;
-        bool structure = false;
-    };
-    /// The placed entities of the selection, `lead` first, as shown now.
-    [[nodiscard]] std::vector<GroupMember> selectionGroup(u32 lead) const;
-    /// Shows the group moved by `delta` of its lead (from the bases), each
-    /// entity on its own ground when `sideways`; the lead at `leadShown`.
-    void showGroupMoved(const glm::vec3& delta, bool sideways, const glm::vec3& leadShown);
-    /// Sends the move the group was shown at as one request (one batch for
-    /// several) and remembers it until the session has it; true when anything
-    /// moved. Without `commit`, or with nothing moved, the group is shown
-    /// where it stood.
-    bool endGroupMove(bool commit);
-    /// The ids of the group of the move or turn under way.
-    [[nodiscard]] std::vector<u32> groupIds() const;
-    /// The gizmo of the selected entity for the frame the camera sees now;
-    /// none while it is switched off, nothing placed is selected, or the
-    /// camera flies.
-    [[nodiscard]] std::optional<render::Gizmo> currentGizmo() const;
+    [[nodiscard]] glm::mat4 viewProjection() const override;
+    [[nodiscard]] glm::vec2 viewSize() const override;
+    // the rest of what the map interaction needs of the widget
+    [[nodiscard]] render::MapScene* shownMap() const override { return m_map.get(); }
+    [[nodiscard]] const render::MapFilter& shownFilter() const override { return m_mapFilter; }
+    [[nodiscard]] const render::Camera& viewCamera() const override { return m_camera; }
+    /// The instances go up with the next cull; a marker needs its batch
+    /// filled again, which brings the lines along; the selection frames follow.
+    void entitiesPlaced(bool marker) override;
+    void showHandleCursor(bool onHandle) override;
+    void requestPaint() override { update(); }
+    void reportGizmoDrag(const QString& text) override { emit gizmoDragged(text); }
     /// The lines of the gizmo, built again for every frame, since its handles
     /// keep their size on screen whatever the camera does.
     void refreshGizmo();
-    /// Takes the handle of the gizmo under `local`: an arrow or a ring starts
-    /// a move or a turn, the centre square the drag over the ground. False
-    /// when no handle is there or it cannot be taken (the press goes on to
-    /// the entity and the camera).
-    bool beginGizmoDrag(const QPointF& local, Qt::KeyboardModifiers modifiers);
-    /// The pointer of the move or turn at `local`. Ctrl snaps a move to whole
-    /// units and a turn to 15 degrees, Shift a turn to 90; a structure piece
-    /// turns by 90 without either.
-    void moveGizmoDrag(const QPointF& local, Qt::KeyboardModifiers modifiers);
-    /// Ends the move or turn: one request when the entity changed and
-    /// `commit` says so (true), else the entity shown as it was (false).
-    bool endGizmoDrag(bool commit);
-    /// Sends the turn a ring ended in for the group, its positions and
-    /// rotations, and remembers them until the session has them.
-    void commitGroupTurn(bool inPlace);
-    /// The arrow and page keys of a nudge; true when the event was one.
-    bool nudgeKey(const QKeyEvent& event, bool down);
+    /// The copies one frame of `w` x `h` pixels can see, refilled only when
+    /// the camera or the filter moved since the buffers were last filled.
+    void cullForFrame(u32 w, u32 h);
+    /// Wall time from paint to paint, whatever drives them: the fly timer, a
+    /// clip, or a mouse drag. A long gap means the viewport stood still.
+    void measurePaintTime();
+    /// The painted frame rate while the frame timer runs.
+    void countPaintedFrame();
+    /// A right click on an entity of the open map: it is selected (a click on
+    /// one of the selection keeps the selection) and its menu asked for;
+    /// false when the click met no entity.
+    bool askEntityMenu(const QMouseEvent& event);
 
     AppContext& m_context;
     render::Renderer m_renderer;
@@ -487,87 +451,11 @@ private:
     /// Bone the tool tip is showing, -1 when none is.
     int m_hoverBone = -1;
 
-    /// The drag of an entity of the open map under way: which entity, how it
-    /// was taken, where it stood and where it is shown now.
-    struct EntityDragState
-    {
-        u32 entity = 0;
-        render::EntityDrag drag;
-        glm::vec3 original{0.0f};
-        glm::vec3 shown{0.0f};
-        bool vertical = false;
-    };
-    std::optional<EntityDragState> m_entityDrag;
-    /// The selection a drag, a nudge or a gizmo moves or turns, its lead
-    /// first; empty while none is under way.
-    std::vector<GroupMember> m_group;
-    /// What the viewport shows of an entity ahead of the file.
-    struct ShownPlace
-    {
-        glm::vec3 position{0.0f};
-        Quat rotation;
-    };
-    /// The entities a move or turn under way shows elsewhere, by id.
-    std::unordered_map<u32, ShownPlace> m_preview;
-    /// The places and turns last sent, shown until the session has them.
-    std::unordered_map<u32, ShownPlace> m_sent;
-    /// A box drawn over empty ground with the left button: where the press
-    /// was and where the pointer is, in logical pixels, and whether Ctrl adds.
-    struct BoxState
-    {
-        QPointF start;
-        QPointF end;
-        bool add = false;
-    };
-    std::optional<BoxState> m_box;
-    QWidget* m_boxOverlay = nullptr;
-    /// Esc ended the drag; the release of the button that follows is no click.
-    bool m_dragCancelled = false;
-    /// The nudge under way: the keys held, the entity, where it stood and the
-    /// sum of the presses so far; one request once the last key is let go.
-    struct NudgeState
-    {
-        u32 entity = 0;
-        glm::vec3 original{0.0f};
-        glm::vec3 delta{0.0f};
-        glm::vec3 shown{0.0f};
-        std::set<int> held;
-    };
-    std::optional<NudgeState> m_nudge;
-    std::optional<glm::vec3> m_menuPlace;
-
-    /// View > Gizmo.
-    bool m_gizmoWanted = true;
-    /// The handle under the pointer, drawn bright, and the entity whose
-    /// gizmo it is.
-    render::GizmoHandle m_gizmoHover = render::GizmoHandle::None;
-    u32 m_gizmoHoverEntity = 0;
     /// Place of the gizmo in Scene::lines, -1 while there is none; every
     /// paint rewrites that one entry.
     int m_gizmoLine = -1;
-    /// The move along an arrow or the turn by a ring under way: which entity
-    /// and handle, how it was taken, where it stood and how it was turned
-    /// then, and what is shown now.
-    struct GizmoDragState
-    {
-        u32 entity = 0;
-        render::GizmoHandle handle = render::GizmoHandle::None;
-        render::AxisMove move;
-        render::RingTurn turn;
-        glm::vec3 position{0.0f};
-        Quat rotation;
-        glm::vec3 shown{0.0f};
-        Quat shownRotation;
-        /// The angle the pointer went round so far, before the snap.
-        float angle = 0.0f;
-        /// A structure piece in the group: the turn snaps to 90 degrees.
-        bool structure = false;
-        /// The point the group turns about: the position of the lead, or the
-        /// centre of its model with Alt (a turn in place).
-        glm::vec3 pivot{0.0f};
-        bool inPlace = false;
-    };
-    std::optional<GizmoDragState> m_gizmoDrag;
+    /// The drag, the box, the gizmo and the nudge on the entities of the map.
+    std::unique_ptr<MapInteraction> m_interaction;
 };
 
 } // namespace th::app
