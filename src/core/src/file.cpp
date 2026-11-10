@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <system_error>
+#include <vector>
 
 namespace th::file {
 
@@ -155,16 +156,41 @@ std::filesystem::path fromUtf8(std::string_view text)
 
 namespace {
 
-/// The full form of a path for comparing it with another: absolute, links
-/// resolved where the path exists, forward slashes, lower case, no slash at
-/// the end.
-std::string comparablePath(const std::filesystem::path& path)
+/// `path` made absolute, its links followed and its names in the long spelling
+/// as far as the file system resolves it. A path it refuses to resolve (a file
+/// deleted while a handle holds it open) is resolved up to the longest part
+/// that resolves and the rest is kept as written, so a short name in that part
+/// still meets its long one; a path of which nothing resolves stays as written.
+std::filesystem::path resolvedPath(const std::filesystem::path& path)
 {
     std::error_code error;
-    std::filesystem::path full = std::filesystem::weakly_canonical(path, error);
-    if (error) {
-        full = std::filesystem::absolute(path, error);
+    std::filesystem::path resolved = std::filesystem::weakly_canonical(path, error);
+    if (!error) {
+        return resolved;
     }
+    const std::filesystem::path full = std::filesystem::absolute(path, error);
+    if (error) {
+        return path;
+    }
+    std::vector<std::filesystem::path> rest;
+    for (std::filesystem::path head = full.lexically_normal(); head.has_relative_path(); head = head.parent_path()) {
+        rest.push_back(head.filename());
+        resolved = std::filesystem::weakly_canonical(head.parent_path(), error);
+        if (!error) {
+            for (auto name = rest.rbegin(); name != rest.rend(); ++name) {
+                resolved /= *name;
+            }
+            return resolved;
+        }
+    }
+    return full;
+}
+
+/// The full form of a path for comparing it with another: resolvedPath(),
+/// forward slashes, lower case, no slash at the end.
+std::string comparablePath(const std::filesystem::path& path)
+{
+    const std::filesystem::path full = resolvedPath(path);
     std::string text = str::toLower(toUtf8(full.lexically_normal()));
     std::replace(text.begin(), text.end(), '\\', '/');
     while (text.size() > 1 && text.back() == '/') {

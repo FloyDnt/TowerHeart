@@ -174,6 +174,7 @@ TEST_CASE("a walk names a record by its name, a reference block by its key and a
     const lab::WalkField key = walked(file, "70/92/#7/40");
     CHECK(key.path == "70/92/#7/40/20");
     CHECK(key.fieldName == "nameKey");
+    CHECK(key.names == "buyables/#7/nameKey");
     CHECK(walked(file, "70/92/#7/40/20").path == "70/92/#7/40/20");
     CHECK(valueAt(original, "70/92/#7/40") == "SYSTEM_RPK@BUYABLE_MENU_NAME@Banner B");
     // a field the schema does not name is typed by the walk
@@ -182,11 +183,13 @@ TEST_CASE("a walk names a record by its name, a reference block by its key and a
     CHECK(lab::placeOnWalk(file, "70/92/#7/44:float32").error().message.find("types 44 int32") != std::string::npos);
     const lab::WalkField typed = walked(file, "70/93/1/0/1:int32");
     CHECK(typed.path == "70/93/1/0/1:int32");
+    CHECK(typed.names == "70/93/1/0/1:int32");
     CHECK(typed.place.field->type == lab::FieldType::Int32);
     // a field of a block the schema names by a class of its own
     const lab::WalkField points = walked(file, "60/35/20");
     CHECK(points.place.schema->name == "moraleLevel");
     CHECK(points.fieldName == "requiredPoints");
+    CHECK(points.names == "requiredPoints");
     CHECK(points.subject == "moraleLevel1");
     CHECK(walked(file, "60/44").subject == "minionSettings");
 }
@@ -279,6 +282,9 @@ TEST_CASE("a colour reads as #RRGGBB or #AARRGGBB, red the first byte, and write
     CHECK(lab::encodeValue(codec, plain, lab::EditValue{"#FF3737"}).value() == plain);
     CHECK(lab::encodeValue(codec, plain, lab::EditValue{"#00ff00"}).value() == Bytes{0, 0xFF, 0, 0});
     CHECK(lab::encodeValue(codec, plain, lab::EditValue{"#FF1E1E22"}).value() == alpha);
+    // #RRGGBB keeps the alpha the field holds; #AARRGGBB sets it, to 0 as well
+    CHECK(lab::encodeValue(codec, alpha, lab::EditValue{"#102030"}).value() == Bytes{0x10, 0x20, 0x30, 0xFF});
+    CHECK(lab::encodeValue(codec, alpha, lab::EditValue{"#00102030"}).value() == Bytes{0x10, 0x20, 0x30, 0x00});
     // the bytes as hex, the form before the colour had one of its own
     CHECK(lab::encodeValue(codec, plain, lab::EditValue{"0080ff00"}).value() == Bytes{0, 0x80, 0xFF, 0});
     CHECK_FALSE(lab::encodeValue(codec, Bytes{1, 2, 3}, lab::EditValue{"#FF010203"}));
@@ -430,6 +436,23 @@ TEST_CASE("every field the schema names in the system tables reads with its type
     WARN("system tables: " << census.values << " values of " << census.classes.size()
                            << " classes read and written back, " << census.lists << " lists");
     CHECK(census.values > 1000);
+}
+
+TEST_CASE("a walk of the installed file names the field it resolves by the name the schema gives it",
+          "[lab][tables][game]")
+{
+    const Bytes data = installedSystemPack();
+    const lab::EditableFile file = openPack(data);
+    // a field the schema names by a path with a star, by a class nested at
+    // several places, a reference block, a field of a record of a list
+    CHECK(walked(file, "66/41").names == "scalar");
+    CHECK(walked(file, "60/37/20").names == "requiredPoints");
+    CHECK(walked(file, "70/92/#7/40").names == "buyables/#7/nameKey");
+    CHECK(walked(file, "70/92/#7/44").names == "buyables/#7/cost");
+    CHECK(walked(file, "60/44").names == "maxMoralePoints");
+    CHECK(walked(file, "80/38/45").names == "red");
+    // a field the walk types itself keeps its ids and its type
+    CHECK(walked(file, "70/48:int32").names == "70/48:int32");
 }
 
 TEST_CASE("the System tables of the installed file: the tables, and every cell walks to its own bytes and back",

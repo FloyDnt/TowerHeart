@@ -528,7 +528,7 @@ std::string colorText(ByteSpan stored)
 }
 
 /// The bytes of #RRGGBB or #AARRGGBB in a colour field of `stored`: three
-/// bytes, or four with the alpha last (zero for #RRGGBB).
+/// bytes, or four with the alpha last (the one the field holds for #RRGGBB).
 Result<Bytes> encodeColor(ByteSpan stored, std::string_view text)
 {
     const std::string_view digits = text.substr(1);
@@ -548,7 +548,7 @@ Result<Bytes> encodeColor(ByteSpan stored, std::string_view text)
     const size_t first = bytes->size() == 4 ? 1 : 0;
     out.assign(bytes->begin() + static_cast<std::ptrdiff_t>(first), bytes->end());
     if (stored.size() == 4) {
-        out.push_back(first == 1 ? bytes->front() : u8{0});
+        out.push_back(first == 1 ? bytes->front() : stored[3]);
     }
     return out;
 }
@@ -1454,7 +1454,10 @@ WalkField walkFieldOf(const EditableFile& file, const WalkState& state, const La
     out.place.flag = state.flag;
     const std::string suffix = field.raw ? ":" + std::string(typeText) : std::string();
     out.path = state.path + (state.path.empty() ? "" : "/") + field.concrete + suffix;
-    out.names = state.names + (state.names.empty() ? "" : "/") + nameOfPath(state.classes, field.concrete) + suffix;
+    // the field by the name the schema gives it, behind the steps in front of
+    // it; a field the walk types itself by its ids and its type
+    out.names =
+        state.names + (state.names.empty() ? "" : "/") + (field.raw ? field.concrete + suffix : field.fieldName);
     out.fieldName = field.fieldName;
     out.subject = state.inRecord ? state.subject : holderName(file, state, field);
     return out;

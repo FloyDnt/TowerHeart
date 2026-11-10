@@ -70,7 +70,9 @@ public:
     MapInteraction(AppContext& context, Host& host, QWidget& surface);
 
     // --- the map and its session ---
-    /// A new map: what was shown ahead of the file belongs to the one before.
+    /// A new map: what was shown ahead of the file belongs to the one before,
+    /// and a drag, a turn, a nudge or a box under way is dropped as Esc drops
+    /// it, with nothing sent.
     void forget();
     /// The places sent are the file's once no step is on its way.
     void forgetSentWhenIdle();
@@ -234,6 +236,8 @@ private:
     void commitGroupTurn(bool inPlace);
     bool pressNudge(const QKeyEvent& event);
     bool releaseNudge(int key);
+    /// No handle under the pointer any more, and the hand cursor goes with it.
+    void dropGizmoHover();
 
     AppContext& m_context;
     Host& m_host;

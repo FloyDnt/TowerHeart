@@ -105,6 +105,9 @@ struct DrawItem
     u32 pickId = 0; // 0 = not pickable
     bool visible = true;
     bool selected = false;
+    /// The renderer has logged that it skips the item, whose palette it cannot
+    /// draw: once for as long as the item stands, not every frame and pass.
+    mutable bool skipLogged = false;
 };
 
 /// Coloured line list (grid, skeleton, bounds, gizmos).

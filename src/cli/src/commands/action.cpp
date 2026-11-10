@@ -108,17 +108,62 @@ std::string weightText(const std::optional<i32>& weight)
     return weight ? std::to_string(*weight) : std::string("-");
 }
 
-int printTargetPriorities(const container::Pack& systemPack, bool asJson)
+/// The document --priorities --json prints: item 71 of the system pack.
+Result<json::Value> targetPrioritiesDocument(const container::Pack& systemPack)
+{
+    Result<effect::TargetPriorities> priorities = effect::loadTargetPriorities(systemPack);
+    if (!priorities) {
+        return priorities.error();
+    }
+    json::Value out = exporter::targetPrioritiesJson(*priorities);
+    out.set("file", file::toUtf8(systemPack.path()));
+    return out;
+}
+
+/// The document --slots --json prints: item 78 of the system pack, each slot
+/// resolved to the record it names.
+Result<json::Value> actionSlotsDocument(const container::Pack& systemPack)
+{
+    Result<effect::ActionSlots> slots = effect::loadActionSlots(systemPack);
+    if (!slots) {
+        return slots.error();
+    }
+    const effect::ActionLoader actions(systemPack);
+    const effect::EffectLoader effects(systemPack);
+    json::Value out = exporter::actionSlotsJson(*slots, &actions, &effects);
+    out.set("file", file::toUtf8(systemPack.path()));
+    return out;
+}
+
+/// --priorities and --slots as JSON: the document of the one asked, or one
+/// object that holds both.
+int printActionTablesJson(const Args& args, const container::Pack& systemPack)
+{
+    json::Value both = json::Value::object();
+    if (args.has("priorities")) {
+        Result<json::Value> priorities = targetPrioritiesDocument(systemPack);
+        if (!priorities) {
+            return fail(priorities.error().message);
+        }
+        both.set("priorities", std::move(*priorities));
+    }
+    if (args.has("slots")) {
+        Result<json::Value> slots = actionSlotsDocument(systemPack);
+        if (!slots) {
+            return fail(slots.error().message);
+        }
+        both.set("slots", std::move(*slots));
+    }
+    // one table asked prints its own document
+    printJson(both.asObject().size() == 1 ? both.asObject().front().second : both);
+    return 0;
+}
+
+int printTargetPriorities(const container::Pack& systemPack)
 {
     Result<effect::TargetPriorities> priorities = effect::loadTargetPriorities(systemPack);
     if (!priorities) {
         return fail(priorities.error().message);
-    }
-    if (asJson) {
-        json::Value out = exporter::targetPrioritiesJson(*priorities);
-        out.set("file", file::toUtf8(systemPack.path()));
-        printJson(out);
-        return 0;
     }
     line("file       : {}", file::toUtf8(systemPack.path()));
     line("item 71    : {} target priority sets, next id {}; fields 40 {} 43 {} 46 {}", priorities->sets.size(),
@@ -135,7 +180,7 @@ int printTargetPriorities(const container::Pack& systemPack, bool asJson)
     return 0;
 }
 
-int printActionSlots(const container::Pack& systemPack, bool asJson)
+int printActionSlots(const container::Pack& systemPack)
 {
     Result<effect::ActionSlots> slots = effect::loadActionSlots(systemPack);
     if (!slots) {
@@ -144,12 +189,6 @@ int printActionSlots(const container::Pack& systemPack, bool asJson)
     const effect::ActionLoader actions(systemPack);
     const effect::EffectLoader effects(systemPack);
     const json::Value document = exporter::actionSlotsJson(*slots, &actions, &effects);
-    if (asJson) {
-        json::Value out = document;
-        out.set("file", file::toUtf8(systemPack.path()));
-        printJson(out);
-        return 0;
-    }
     line("file       : {}", file::toUtf8(systemPack.path()));
     std::string numbers;
     for (const effect::Field& field : slots->parameters) {
@@ -198,16 +237,19 @@ int runActionTables(const Args& args, const ActionCommand& command)
         system = std::move(*loaded);
         systemPack = &*system;
     }
+    if (command.asJson) {
+        return printActionTablesJson(args, *systemPack);
+    }
     if (args.has("priorities")) {
-        if (const int code = printTargetPriorities(*systemPack, command.asJson); code != 0) {
+        if (const int code = printTargetPriorities(*systemPack); code != 0) {
             return code;
         }
-        if (args.has("slots") && !command.asJson) {
+        if (args.has("slots")) {
             line("");
         }
     }
     if (args.has("slots")) {
-        return printActionSlots(*systemPack, command.asJson);
+        return printActionSlots(*systemPack);
     }
     return 0;
 }

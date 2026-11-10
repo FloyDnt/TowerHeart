@@ -22,7 +22,8 @@ struct Tag
 };
 
 /// Walks the element tags of the document. Declarations and comments are
-/// skipped; an attribute value may hold anything but a quote.
+/// skipped, a comment to its -->; an attribute value may hold anything but a
+/// quote.
 class TagScanner
 {
 public:
@@ -35,6 +36,16 @@ public:
             if (open == npos) {
                 m_pos = m_xml.size();
                 return std::nullopt;
+            }
+            // a comment ends at its -->, whatever it holds
+            if (m_xml.compare(open, 4, "<!--") == 0) {
+                const size_t close = m_xml.find("-->", open + 4);
+                if (close == npos) {
+                    m_failed = true;
+                    return std::nullopt;
+                }
+                m_pos = close + 3;
+                continue;
             }
             size_t i = open + 1;
             bool quoted = false;
@@ -141,6 +152,13 @@ void appendUtf8(std::string& out, u32 code)
     }
 }
 
+/// Whether a reference names a character: a NUL, a code past the last plane
+/// and the halves of a surrogate pair are none.
+bool isCharacter(u32 code)
+{
+    return code != 0 && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF);
+}
+
 /// One entity: the five named ones plus decimal and hexadecimal references.
 /// `end` receives the position behind the ';'.
 bool decodeEntity(std::string_view raw, size_t start, std::string& out, size_t& end)
@@ -175,7 +193,7 @@ bool decodeEntity(std::string_view raw, size_t start, std::string& out, size_t& 
             }
             code = code * (hex ? 16u : 10u) + digit;
         }
-        if (code > 0x10FFFF) {
+        if (!isCharacter(code)) {
             return false;
         }
         appendUtf8(out, code);
@@ -590,7 +608,7 @@ Result<Sheet> SheetReader::finish(bool unterminated)
     if (unterminated) {
         return Error("a tag of the workbook is not terminated");
     }
-    if (m_inTable || m_inRow || m_inCell || m_dataStart != npos) {
+    if (m_inTable || m_inRow || m_inCell || m_dataStart != npos || m_commentDepth != 0) {
         return Error("the workbook ends inside an element");
     }
     if (m_tables == 0) {

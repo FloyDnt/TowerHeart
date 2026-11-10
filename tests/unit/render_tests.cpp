@@ -9,6 +9,7 @@
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
 #include <th/core/file.hpp>
+#include <th/core/log.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/loader.hpp>
 #include <th/project/catalog.hpp>
@@ -746,6 +747,65 @@ TEST_CASE("the pick buffer answers with the id of the item under the point", "[r
     CHECK(gl.renderer().pick(scene, camera, kSize, kSize, static_cast<u32>(idless.x), static_cast<u32>(idless.y)) == 0);
     // outside the frame there is nothing to read
     CHECK(gl.renderer().pick(scene, camera, kSize, kSize, kSize, 0) == 0);
+}
+
+TEST_CASE("a pick leaves the counters of the frame as they were", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(boxMesh(kBoxHalf, kBoxDepth)));
+    const render::Scene scene = twoBoxScene(mesh);
+    const render::Camera camera = boxCamera();
+    constexpr u32 kSize = 128;
+    REQUIRE(gl.renderer().renderToImage(scene, camera, kSize, kSize));
+    const render::RenderStats frame = gl.renderer().stats();
+    CHECK(frame.drawCalls > 0);
+    CHECK(gl.renderer().pick(scene, camera, kSize, kSize, kSize / 2, kSize / 2) == 0);
+    const render::RenderStats after = gl.renderer().stats();
+    CHECK(after.drawCalls == frame.drawCalls);
+    CHECK(after.triangles == frame.triangles);
+    CHECK(after.lines == frame.lines);
+    CHECK(after.instances == frame.instances);
+    CHECK(after.culled == frame.culled);
+}
+
+TEST_CASE("an item whose palette cannot be drawn is logged once, not every frame and pass", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+
+    auto mesh = std::make_shared<render::GpuMesh>();
+    REQUIRE(mesh->upload(boxMesh(kBoxHalf, kBoxDepth)));
+    render::Scene scene = twoBoxScene(mesh);
+    // two entries on a mesh without bone columns, and one past the buffer
+    scene.items[0].skinMatrices.assign(2, glm::mat4(1.0f));
+    scene.items[1].skinMatrices.assign(render::kMaxPalette + 1, glm::mat4(1.0f));
+    scene.items[1].selected = true; // drawn in the outline pass as well
+    std::vector<std::string> skipped;
+    const int sink = log::addSink([&skipped](const log::Message& message) {
+        if (message.text.find("draw item skipped") != std::string::npos) {
+            skipped.push_back(message.text);
+        }
+    });
+    const render::Camera camera = boxCamera();
+    for (int frame = 0; frame < 2; ++frame) {
+        CHECK(gl.renderer().renderToImage(scene, camera, 64, 64));
+        CHECK(gl.renderer().pick(scene, camera, 64, 64, 32, 32) == 0);
+    }
+    log::removeSink(sink);
+    std::sort(skipped.begin(), skipped.end());
+    CHECK(skipped ==
+          std::vector<std::string>{"draw item skipped: a palette of 2 entries on a mesh without bone columns",
+                                   str::format("draw item skipped: bone palette of {} entries exceeds the limit of {}",
+                                               render::kMaxPalette + 1, render::kMaxPalette)});
 }
 
 TEST_CASE("a cut out quad is drawn and picked through its holes", "[render][gl]")

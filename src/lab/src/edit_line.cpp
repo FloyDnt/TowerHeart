@@ -18,18 +18,20 @@ constexpr std::string_view kWalkPrefix = "walk=";
 constexpr std::string_view kGroupPrefix = "group=";
 constexpr std::string_view kTextPrefix = "text=";
 
-/// The first space of `text` outside a quoted name, from a double or a
-/// single quote to the next of the same: a walk step #"SlaveCamp - Halfling"
-/// stays one word of the line.
+/// The first space of `text` outside the record name of a walk step, from the
+/// double or single quote behind a # to the next of the same: a walk step
+/// #"SlaveCamp - Halfling" stays one word of the line. A quote anywhere else
+/// is a character of its word.
 size_t wordEnd(std::string_view text)
 {
     char quote = 0;
     for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] == '"' || text[i] == '\'') {
-            quote = quote == 0 ? text[i] : (quote == text[i] ? char{0} : quote);
-        }
-        if (text[i] == ' ' && quote == 0) {
+        if (quote != 0) {
+            quote = text[i] == quote ? char{0} : quote;
+        } else if (text[i] == ' ') {
             return i;
+        } else if ((text[i] == '"' || text[i] == '\'') && i > 0 && text[i - 1] == '#') {
+            quote = text[i];
         }
     }
     return std::string_view::npos;

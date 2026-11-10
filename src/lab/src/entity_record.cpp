@@ -772,7 +772,8 @@ Status placeAskedFields(const NewEntity& entity, bool ruleHasRotation, std::vect
     }
     if (entity.seed) {
         MadeField field{41, Bytes{*entity.seed},
-                        str::format("41 seed: {} (the request; put in where the family stores it)", *entity.seed)};
+                        str::format("41 seed: {} (the request; put in where the family stores it)",
+                                    static_cast<unsigned>(*entity.seed))};
         if (Status status = placeInFamilyOrder(entity.flag, std::move(field), fields); !status) {
             return status;
         }

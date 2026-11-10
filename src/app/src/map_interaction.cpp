@@ -114,6 +114,16 @@ MapInteraction::MapInteraction(AppContext& context, Host& host, QWidget& surface
 
 void MapInteraction::forget()
 {
+    // the old scene goes away, so nothing is placed back; the button still
+    // held is let go of without a pick, as after Esc
+    m_dragCancelled = m_entityDrag || m_gizmoDrag || m_box;
+    m_entityDrag.reset();
+    m_gizmoDrag.reset();
+    m_nudge.reset();
+    if (m_box) {
+        m_box.reset();
+        m_boxOverlay->hide();
+    }
     m_preview.clear();
     m_sent.clear();
     m_group.clear();
@@ -142,7 +152,15 @@ void MapInteraction::selectionChanged()
 {
     const map::Entity* entity = m_context.mapEntity();
     if (entity == nullptr || entity->id != m_gizmoHoverEntity) {
+        dropGizmoHover();
+    }
+}
+
+void MapInteraction::dropGizmoHover()
+{
+    if (m_gizmoHover != render::GizmoHandle::None) {
         m_gizmoHover = render::GizmoHandle::None;
+        m_host.showHandleCursor(false);
     }
 }
 
@@ -401,7 +419,7 @@ void MapInteraction::setGizmoVisible(bool on)
 {
     m_gizmoWanted = on;
     if (!on) {
-        m_gizmoHover = render::GizmoHandle::None;
+        dropGizmoHover();
     }
 }
 
@@ -785,6 +803,9 @@ bool MapInteraction::pressNudge(const QKeyEvent& event)
         return false;
     }
     if (!m_nudge) {
+        if (event.isAutoRepeat()) {
+            return true; // a key held from before starts no nudge its release would end
+        }
         const std::optional<glm::vec3> position = shownEntityPosition();
         if (!position) {
             return false;

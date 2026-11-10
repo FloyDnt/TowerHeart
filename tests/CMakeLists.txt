@@ -23,6 +23,7 @@ add_executable(th_tests
     unit/layout_state_tests.cpp
     unit/switches_tests.cpp
     unit/cli_dispatch_tests.cpp
+    unit/cli_commands_tests.cpp
     unit/shortcut_table_tests.cpp
     unit/console_log_tests.cpp
     unit/app_settings_tests.cpp
@@ -98,6 +99,7 @@ add_executable(th_tests
     unit/fuzz_tests.cpp
     unit/gltf_reader.cpp
     unit/obj_reader.cpp
+    unit/test_env.cpp
     unit/stb_image_impl.cpp
     # free of Qt on purpose, so they are tested straight from the application sources
     ${CMAKE_SOURCE_DIR}/src/app/src/job_registry.cpp

@@ -2,6 +2,7 @@
 
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
+#include <th/core/strings.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -65,3 +66,41 @@ TEST_CASE("ContentRoot marks files under Expansion/ and leaves the rest alone", 
 
     std::filesystem::remove_all(root);
 }
+
+#if defined(_WIN32)
+TEST_CASE("liesUnder and samePath take a folder by its short spelling for its long one", "[core][paths]")
+{
+    const std::filesystem::path folder = std::filesystem::canonical(scratchFolder("th_core_short_spelling"));
+    const std::filesystem::path beside = std::filesystem::canonical(scratchFolder("th_core_short_spelling_beside"));
+    const std::filesystem::path shortFolder = shortSpelling(folder);
+    const std::filesystem::path shortBeside = shortSpelling(beside);
+    if (th::str::toLower(th::file::toUtf8(shortFolder)) == th::str::toLower(th::file::toUtf8(folder))) {
+        std::filesystem::remove_all(folder);
+        std::filesystem::remove_all(beside);
+        SKIP("the volume of the temporary folder makes no short names");
+    }
+    REQUIRE(th::file::writeAll(folder / "present.prp", th::Bytes{1}));
+    {
+        // a file that exists, one that does not, one the file system refuses
+        // to resolve, each spelled short against the long folder and back
+        const DeletePending held(folder / "held.prp");
+        const DeletePending heldBeside(beside / "held.prp");
+        for (const char* name : {"present.prp", "absent/absent.prp", "held.prp"}) {
+            INFO(name);
+            CHECK(th::file::liesUnder(shortFolder / name, folder));
+            CHECK(th::file::liesUnder(folder / name, shortFolder));
+            CHECK(th::file::samePath(shortFolder / name, folder / name));
+        }
+        CHECK(th::file::samePath(shortFolder, folder));
+        // the folder beside begins with the same letters and stays outside
+        for (const char* name : {"held.prp", "absent.prp"}) {
+            INFO(name);
+            CHECK_FALSE(th::file::liesUnder(shortBeside / name, folder));
+            CHECK_FALSE(th::file::liesUnder(beside / name, shortFolder));
+            CHECK_FALSE(th::file::samePath(shortBeside / name, folder / name));
+        }
+    }
+    std::filesystem::remove_all(folder);
+    std::filesystem::remove_all(beside);
+}
+#endif

@@ -276,10 +276,10 @@ int runInfo(const Args& args)
     if (!head) {
         return fail(head.error().message);
     }
-    u64 fileSize = 0;
-    {
-        std::error_code ec;
-        fileSize = std::filesystem::file_size(path, ec);
+    std::error_code sizeError;
+    const u64 fileSize = std::filesystem::file_size(path, sizeError);
+    if (sizeError) {
+        return fail("cannot stat " + file::toUtf8(path) + ": " + sizeError.message());
     }
     const container::FileKind kind = container::detectFileKind(*head, fileSize);
     const bool asJson = args.has("json");

@@ -1143,7 +1143,9 @@ TEST_CASE("the words of an edit line: the spaces in front skipped, a quoted name
     lab::EditLineReader line("  walk=70/92/#\"Banner B\"/44  'a b' c  ");
     CHECK(line.word() == "walk=70/92/#\"Banner B\"/44");
     CHECK(line.rest() == " 'a b' c  ");
-    CHECK(line.word() == "'a b'");
+    // a quote that opens no record name of a walk step is a character
+    CHECK(line.word() == "'a");
+    CHECK(line.word() == "b'");
     CHECK(line.word() == "c");
     CHECK(line.rest() == " ");
     CHECK(line.word().empty());
@@ -1156,6 +1158,24 @@ TEST_CASE("the words of an edit line: the spaces in front skipped, a quoted name
     lab::EditLineReader open("#'open x y");
     CHECK(open.word() == "#'open x y");
     CHECK(open.rest().empty());
+}
+
+TEST_CASE("an unpaired quote in a group, a chunk or a key glues no word behind it", "[lab][edit][session]")
+{
+    Result<lab::EditRequest> add = lab::parseEditRequest("add template=5 position=1,2,3 group=O'Brien seed=3");
+    REQUIRE(add);
+    CHECK(add->locator.group == "O'Brien");
+    CHECK(add->seed == 3);
+    Result<lab::EditRequest> copy = lab::parseEditRequest("copy record=[X]\"0\\1 chunk=[X]\"0\\2 id=7");
+    REQUIRE(copy);
+    CHECK(copy->locator.chunk == "[X]\"0\\1");
+    CHECK(copy->newChunk == "[X]\"0\\2");
+    CHECK(copy->newId == 7);
+    Result<lab::EditRequest> text = lab::parseEditRequest("text=O'NEIL@1@10 english It's here");
+    REQUIRE(text);
+    CHECK(text->key == "O'NEIL@1@10");
+    CHECK(text->language == "english");
+    CHECK(text->value.text == "It's here");
 }
 
 // --- the installation ---
@@ -2191,6 +2211,28 @@ TEST_CASE("an edit session copies and removes entities and records, undoes and r
     CHECK(bytesOf(packSession) == pack);
 }
 
+TEST_CASE("a copy of a record takes no global id another record of the pack carries", "[lab][edit][session][insert]")
+{
+    const Bytes pack = editPack();
+    lab::EditSession session = sessionOf(pack, "Resources/Edit Pack.prp");
+    lab::EditRequest copy;
+    copy.kind = lab::EditRequest::Kind::Copy;
+    copy.locator = lab::EditLocator::record("[15]0\\1");
+    // the id of the other template, and the copy's own original's: both in use
+    for (const u32 used : {0x00400000u, 0x00400001u}) {
+        copy.newId = used;
+        Result<lab::SessionEdit> refused = session.apply(copy);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().message == str::format("a record of the pack already carries the global id {}", used));
+    }
+    CHECK(bytesOf(session) == pack);
+    // a free one is taken, and leaves the counter of item 19
+    copy.newId = 0x00400009u;
+    const lab::SessionEdit taken = applied(session, copy);
+    CHECK(taken.request.newId == 0x00400009u);
+    CHECK(taken.result.recomputed.empty());
+}
+
 TEST_CASE("a copy and a removal on one line name their entity or record and the fields of the copy",
           "[lab][edit][session][insert]")
 {
@@ -2655,6 +2697,24 @@ TEST_CASE("the record of a new entity carries the fields of its class in their s
     CHECK_FALSE(lab::parseRotation("1,2,3"));
     CHECK_FALSE(lab::parsePosition("1,2"));
     CHECK_FALSE(lab::parsePosition("1,2,x"));
+}
+
+TEST_CASE("the line of the seed of a new entity says its number", "[lab][edit][record]")
+{
+    lab::NewEntity entity;
+    entity.id = 17;
+    entity.templateId = 0x00400000u;
+    entity.flag = *lab::entityClassOfTemplate({11, 70, 70, 0});
+    entity.position = Vec3{12.5f, 3.0f, -2.25f};
+    // 9 would be a tab and 65 an A as a character
+    for (const u8 seed : {u8{9}, u8{65}, u8{200}}) {
+        entity.seed = seed;
+        Result<lab::NewEntityRecord> made = lab::entityRecordBytes(entity);
+        REQUIRE(made);
+        const std::string line =
+            str::format("41 seed: {} (the request; put in where the family stores it)", static_cast<int>(seed));
+        CHECK(std::count(made->fields.begin(), made->fields.end(), line) == 1);
+    }
 }
 
 TEST_CASE("an edit session adds an entity from a template, undoes it and replays it from the recipe",
