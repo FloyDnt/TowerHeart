@@ -11,6 +11,7 @@ th_add_library(th_lab
         include/th/lab/diff.hpp
         include/th/lab/edit.hpp
         include/th/lab/edit_session.hpp
+        include/th/lab/edit_line.hpp
         include/th/lab/entity_record.hpp
         include/th/lab/find.hpp
         include/th/lab/report.hpp
@@ -24,6 +25,9 @@ th_add_library(th_lab
         src/diff.cpp
         src/edit.cpp
         src/edit_session.cpp
+        src/edit_line.cpp
+        src/edit_json.hpp
+        src/edit_json.cpp
         src/entity_record.cpp
         src/find.cpp
         src/report.cpp
