@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -67,14 +68,17 @@ std::string unknownCommandMessage(std::string_view name)
 
 int refuseUnknownCommand(std::string_view name)
 {
-    std::fputs(unknownCommandMessage(name).c_str(), stderr);
+    const std::string message = unknownCommandMessage(name);
+    std::fputs(message.c_str(), stderr);
+    noteRefusal(message.substr(0, message.size() - 1), nullptr, {});
     return 2;
 }
 
-int refuse(const Command& command, const std::string& message, std::string_view /*form*/)
+int refuse(const Command& command, const std::string& message, std::string_view form)
 {
     std::fprintf(stderr, "error: %s\n", message.c_str());
     std::fputs(usageText(command).c_str(), stderr);
+    noteRefusal(message, &command, form);
     return 2;
 }
 
@@ -83,6 +87,7 @@ int refuseCall(const Args& args, const std::string& message)
     const Command* command = args.described != nullptr ? args.described : findCommand(args.command);
     if (command == nullptr) {
         std::fprintf(stderr, "error: %s\n", message.c_str());
+        noteRefusal(message, nullptr, {});
         return 2;
     }
     return refuse(*command, message, args.forms.empty() ? std::string_view() : args.forms.front());
@@ -248,8 +253,7 @@ int reportUndeclared(const Args& args, int code)
     }
     const std::string words = commandWords(args);
     for (const std::string& name : named) {
-        std::fprintf(stderr, "error: internal: thcli %s asked for --%s, which its description does not list\n",
-                     words.c_str(), name.c_str());
+        faultOfTool(str::format("thcli {} asked for --{}, which its description does not list", words, name));
     }
     return code == 0 ? 1 : code;
 }
@@ -264,7 +268,11 @@ int runSubcommand(const Command& command, const Args& args)
     return subcommand->run(args);
 }
 
-int dispatch(const Args& args)
+namespace {
+
+/// The line run: its help, a refusal, or its command; an exception that
+/// leaves a command is a fault of the tool.
+int runLine(const Args& args)
 {
     if (!args.command.empty() && args.has("help")) {
         return printHelpOf(args);
@@ -274,7 +282,21 @@ int dispatch(const Args& args)
         return refused;
     }
     const Command* command = findCommand(line.command.empty() ? "help" : line.command);
-    return reportUndeclared(line, command->run(line));
+    int code = 1;
+    try {
+        code = command->run(line);
+    } catch (const std::exception& e) {
+        code = faultOfTool(str::format("thcli {} stopped: {}", commandWords(line), e.what()));
+    }
+    return reportUndeclared(line, code);
+}
+
+} // namespace
+
+int dispatch(const Args& args)
+{
+    JsonReply reply(holdsJson(args));
+    return reply.finish(runLine(args));
 }
 
 } // namespace th::cli

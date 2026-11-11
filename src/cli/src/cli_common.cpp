@@ -52,22 +52,6 @@
 
 namespace th::cli {
 
-void print(const std::string& text)
-{
-    std::fputs(text.c_str(), stdout);
-}
-
-int fail(const std::string& message)
-{
-    std::fprintf(stderr, "error: %s\n", message.c_str());
-    return 1;
-}
-
-void printJson(const json::Value& value)
-{
-    print(json::stringify(value) + "\n");
-}
-
 json::Value vec3(const Vec3& v)
 {
     return json::Value(json::Value::Array{v.x, v.y, v.z});

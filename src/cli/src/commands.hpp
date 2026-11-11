@@ -115,7 +115,9 @@ int reportUndeclared(const Args& args, int code);
 /// Runs the subcommand of lab or mod the first argument names.
 int runSubcommand(const Command& command, const Args& args);
 /// Runs the command the line names: the help for none, the part of the help
-/// of a command with `--help`, a wrong call refused with exit code 2.
+/// of a command with `--help`, a wrong call refused with exit code 2. A line
+/// that holds --json gets one JSON document on stdout whatever the outcome
+/// (JsonReply).
 int dispatch(const Args& args);
 
 // --- the help, from the descriptions (help.cpp) ---

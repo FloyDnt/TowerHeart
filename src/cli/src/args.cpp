@@ -226,20 +226,31 @@ void declareOptions(cxxopts::Options& opts, const Command* running, const std::s
     opts.parse_positional({"command", "positional"});
 }
 
+/// What the parse knows of the line it refuses: the row of its command and
+/// whether it holds --json.
+struct Refused
+{
+    const Command* running = nullptr;
+    bool asJson = false;
+};
+
 /// The parse refused: the reason and the usage of the running command on
-/// stderr, exit code 2.
-void refuseLine(Args& args, const Command* running, const std::string& reason)
+/// stderr, with --json the error document on stdout; exit code 2.
+void refuseLine(Args& args, const Refused& line, const std::string& reason)
 {
     std::fprintf(stderr, "error: %s\n", reason.c_str());
-    if (running != nullptr) {
-        std::fputs(usageText(*running).c_str(), stderr);
+    if (line.running != nullptr) {
+        std::fputs(usageText(*line.running).c_str(), stderr);
+    }
+    if (line.asJson) {
+        printJson(refusalJson(reason, line.running, {}));
     }
     args.exitCode = 2;
 }
 
 /// The repeatable options taken out of the line before cxxopts sees it, their
 /// values into `args` in order; what is left of the line.
-std::vector<char*> takeRepeated(int argc, char** argv, Args& args, const Command* running)
+std::vector<char*> takeRepeated(int argc, char** argv, Args& args, const Refused& refused)
 {
     std::vector<char*> rest;
     rest.reserve(static_cast<size_t>(argc));
@@ -257,7 +268,7 @@ std::vector<char*> takeRepeated(int argc, char** argv, Args& args, const Command
         } else if (i + 1 < argc) {
             args.options.emplace_back(name, argv[++i]);
         } else {
-            refuseLine(args, running, "Option '" + name + "' is missing an argument");
+            refuseLine(args, refused, "Option '" + name + "' is missing an argument");
         }
     }
     return rest;
@@ -300,7 +311,8 @@ Args parseArgs(int argc, char** argv)
     declareOptions(opts, running, shape.names);
 
     Args args;
-    std::vector<char*> rest = takeRepeated(argc, argv, args, running);
+    const Refused refused{running, shape.names.count(std::string(kJsonOption.name)) != 0};
+    std::vector<char*> rest = takeRepeated(argc, argv, args, refused);
     if (args.exitCode >= 0) {
         return args;
     }
@@ -308,7 +320,7 @@ Args parseArgs(int argc, char** argv)
     try {
         result = opts.parse(static_cast<int>(rest.size()), rest.data());
     } catch (const std::exception& e) {
-        refuseLine(args, running, e.what());
+        refuseLine(args, refused, e.what());
         return args;
     }
     fillArgs(result, running, args);

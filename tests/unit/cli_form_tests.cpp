@@ -18,31 +18,11 @@
 using namespace th;
 using th::test::cli::argsOf;
 using th::test::cli::captured;
+using th::test::cli::dispatched;
+using th::test::cli::everyForm;
+using th::test::cli::NamedForm;
 
 namespace {
-
-/// A form with the words that name its command, `lab set` for a subcommand.
-struct NamedForm
-{
-    std::vector<std::string> words;
-    const cli::Form* form = nullptr;
-};
-
-std::vector<NamedForm> everyForm()
-{
-    std::vector<NamedForm> forms;
-    for (const cli::Command& command : cli::commandTable()) {
-        for (const cli::Form& form : command.description->forms) {
-            forms.push_back({{std::string(command.name)}, &form});
-        }
-        for (const cli::Command& subcommand : command.description->subcommands) {
-            for (const cli::Form& form : subcommand.description->forms) {
-                forms.push_back({{std::string(command.name), std::string(subcommand.name)}, &form});
-            }
-        }
-    }
-    return forms;
-}
 
 /// A value of the option as the line would spell it.
 std::string valueOf(const cli::Option& option)
@@ -158,16 +138,6 @@ std::set<std::pair<std::string, std::string>> sharedPairs()
         }
     }
     return pairs;
-}
-
-/// A line run as main() runs it.
-th::test::cli::Ran dispatched(const std::vector<std::string>& words)
-{
-    const cli::Args args = argsOf(words);
-    th::test::cli::Ran out;
-    out.error = captured(stderr, "form_error.txt",
-                         [&] { out.out = captured(stdout, "form_out.txt", [&] { out.code = cli::dispatch(args); }); });
-    return out;
 }
 
 } // namespace

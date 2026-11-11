@@ -8,6 +8,7 @@
 #include "test_env.hpp"
 
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -18,19 +19,10 @@ using namespace th;
 using th::test::scratchFolder;
 using th::test::cli::argsOf;
 using th::test::cli::captured;
+using th::test::cli::dispatched;
 using th::test::cli::Ran;
 
 namespace {
-
-/// A line run as main() runs it: parsed, then dispatched.
-Ran dispatched(const std::vector<std::string>& words)
-{
-    const cli::Args args = argsOf(words);
-    Ran out;
-    out.error = captured(stderr, "call_error.txt",
-                         [&] { out.out = captured(stdout, "call_out.txt", [&] { out.code = cli::dispatch(args); }); });
-    return out;
-}
 
 /// The lines parsed alone, for a line the parser refuses.
 cli::Args parsed(std::vector<std::string> words)
@@ -108,18 +100,22 @@ TEST_CASE("an option of another command is refused by name, the help of the comm
     CHECK(unknown.error.find("info takes no option --nonsense") != std::string::npos);
 }
 
-TEST_CASE("lab set refuses --json and writes no copy", "[cli]")
+TEST_CASE("an option of another command with --json is refused with the error document", "[cli]")
 {
-    const std::filesystem::path dir = scratchFolder("th_cli_call_json");
     const std::string path = scratchFile("th_cli_call_json");
-    const std::filesystem::path copy = dir / "copy.bin";
-    const Ran run =
-        dispatched({"lab", "set", path, "--walk", "1", "--value", "2", "--out", file::toUtf8(copy), "--json"});
-    const cli::Command* set = cli::findSubcommand(*cli::findCommand("lab"), "set");
-    REQUIRE(set != nullptr);
-    checkRefusedWithUsage(run, *set);
-    CHECK(run.error.find("lab set takes no option --json") != std::string::npos);
-    CHECK_FALSE(std::filesystem::exists(copy));
+    const Ran run = dispatched({"info", path, "--depth", "3", "--json"});
+    INFO(run.error);
+    CHECK(run.code == 2);
+    CHECK(run.error.rfind("error: info takes no option --depth; thcli help info lists what it takes\n", 0) == 0);
+    CHECK(run.error.find(cli::usageText(*cli::findCommand("info"))) != std::string::npos);
+    Result<json::Value> document = json::parse(run.out);
+    REQUIRE(document);
+    const json::Value& error = document->get("error");
+    CHECK(error.get("kind").asString() == "usage");
+    CHECK(error.get("message").asString() == "info takes no option --depth; thcli help info lists what it takes");
+    CHECK(error.get("form").asString() == "info");
+    REQUIRE(error.get("usage").asArray().size() == 1);
+    CHECK(error.get("usage").asArray()[0].asString() == "thcli info <file> [--json]");
 }
 
 TEST_CASE("more arguments than any form takes are refused", "[cli]")

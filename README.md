@@ -328,6 +328,30 @@ Every command ends with one of three exit codes:
 | 1 | the command ran and failed: a file it could not read or write, a name it could not find, data it refused, an asset an export could not write; or the tool found a fault in itself (`error: internal`) |
 | 2 | a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an option the command does not take, more arguments than it takes, a number that is not one, a line that fits no form of the command (an argument or an option the form needs and the line does not give, an option of another form, two options of a group); the reason and the usage of the command go to stderr, nothing to stdout |
 
+A line that holds `--json` gets exactly one JSON document on stdout whatever happens, printed once the outcome
+is known: the document of the command, or an error document; stderr keeps its text and the exit codes stay.
+
+```
+{
+  "error": {
+    "kind": "usage",
+    "message": "lab copy needs --entity (form lab.copy.entity)",
+    "form": "lab.copy.entity",
+    "usage": [
+      "thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] --out <copy>",
+      "thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <id>] --out <copy>"
+    ]
+  }
+}
+```
+
+`kind` is `usage` for a wrong call (exit 2: a line that fits no form, an unknown command or subcommand, a
+refusal of the parser), `failed` for a command that ran and failed (exit 1) and `internal` for a fault of the
+tool (exit 1); `message` is the text stderr prints behind `error:` (for an unknown command its line). A wrong
+call adds `form`, the id of the form nearest the line (null when the line names no command or subcommand or the
+parser refused it), and `usage`, the usage of each form of the command (none for an unknown command). `export`
+ends with 1 and its own document when an asset could not be written: the report says which.
+
 `thcli help --json` prints the manifest, one JSON document from which a script or a program that drives the
 tool learns the commands; `thcli help <command> [<subcommand>] --json` (or `--help --json` behind the
 command) prints the part of one command, equal to its place in the whole. The members, which stay:
@@ -583,7 +607,8 @@ common options: --verbose  --quiet  --log <file>  --help
 ```
 
 `--json` replaces the text report of a command that takes it with one machine readable JSON document on
-stdout, for scripting and automated checks; the forms that take it say so in the help and in the manifest.
+stdout, for scripting and automated checks; the forms that take it say so in the help and in the manifest,
+and a line with `--json` that fails or is refused gets the error document instead.
 `--quiet` lowers logging to errors only; `--log <file>` also writes every log line to that file; `--help`
 prints the help of the command instead of running it.
 

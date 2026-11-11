@@ -71,7 +71,7 @@ private:
 /// character and within a long long; nothing otherwise.
 [[nodiscard]] std::optional<long long> readNumber(std::string_view text);
 
-// --- what every command prints with ---
+// --- what every command prints with (reply.cpp) ---
 void print(const std::string& text);
 
 template <typename... A>
@@ -82,7 +82,53 @@ void line(std::string_view pattern, const A&... args)
 
 /// `error: <message>` on stderr; the exit code of a command that failed.
 int fail(const std::string& message);
+/// The JSON document of a command: printed at once, or handed to the reply
+/// of the line when one is open.
 void printJson(const json::Value& value);
+/// `error: internal: <message>` on stderr, a fault of the tool itself; exit
+/// code 1.
+int faultOfTool(const std::string& message);
+/// A wrong call handed to the reply of the line: the reason, the command whose
+/// usage goes with it (null for none) and the id of the form nearest the line
+/// (empty for none). Prints nothing; the refusals print their own text.
+void noteRefusal(const std::string& message, const Command* command, std::string_view form);
+/// `{"error": {"kind": <kind>, "message": <the text behind error:>}}`.
+[[nodiscard]] json::Value errorJson(std::string_view kind, const std::string& message);
+/// The error document of a wrong call: kind "usage", the message, "form" (the
+/// id of the form nearest the line, null when the line names no command or
+/// subcommand or the parser refused it) and "usage" (the usage of each form of
+/// the command, none without one).
+[[nodiscard]] json::Value refusalJson(const std::string& message, const Command* command, std::string_view form);
+/// Whether the line holds --json.
+[[nodiscard]] bool holdsJson(const Args& args);
+
+/// The answer of a line that holds --json: exactly one JSON document on stdout,
+/// printed once the outcome is known - the document of the command, or the
+/// error document of a refusal (kind "usage", exit 2), a failure ("failed",
+/// exit 1) or a fault of the tool ("internal", exit 1). While it is open,
+/// printJson() hands it the document, fail(), the refusals and the faults of
+/// the tool hand it the error, and text printed on stdout is kept and found
+/// as a fault of the tool; stderr keeps its text. Without one (a line without
+/// --json, a command a test runs directly) everything prints at once.
+class JsonReply
+{
+public:
+    /// Opens the reply when `open`; a closed one changes nothing.
+    explicit JsonReply(bool open);
+    ~JsonReply();
+    JsonReply(const JsonReply&) = delete;
+    JsonReply& operator=(const JsonReply&) = delete;
+
+    /// Prints the one document of the run that ended with `code` and returns
+    /// the exit code: `code`, or 1 for a fault of the tool.
+    int finish(int code);
+
+    /// What the run handed over (reply.cpp).
+    struct State;
+
+private:
+    std::unique_ptr<State> m_state; // null when the line holds no --json
+};
 json::Value vec3(const Vec3& v);
 json::Value vec4(f32 x, f32 y, f32 z, f32 w);
 std::string pad(std::string text, size_t width);

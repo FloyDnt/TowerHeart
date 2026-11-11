@@ -12,26 +12,27 @@ namespace th::cli {
 
 namespace {
 
-void reportVideo(bool asJson, const std::filesystem::path& path, const video::VideoInfo& info)
+json::Value videoJson(const std::filesystem::path& path, const video::VideoInfo& info)
 {
-    if (asJson) {
-        json::Value out = json::Value::object();
-        out.set("file", file::toUtf8(path));
-        out.set("codec", info.codec);
-        out.set("width", info.width);
-        out.set("height", info.height);
-        out.set("fps", info.fps);
-        out.set("frames", info.frameCount);
-        out.set("duration", info.durationSeconds);
-        out.set("audioTracks", info.audioTracks);
-        if (info.audioTracks != 0) {
-            out.set("audioCodec", info.audioCodec);
-            out.set("sampleRate", info.audioSampleRate);
-            out.set("channels", info.audioChannels);
-        }
-        printJson(out);
-        return;
+    json::Value out = json::Value::object();
+    out.set("file", file::toUtf8(path));
+    out.set("codec", info.codec);
+    out.set("width", info.width);
+    out.set("height", info.height);
+    out.set("fps", info.fps);
+    out.set("frames", info.frameCount);
+    out.set("duration", info.durationSeconds);
+    out.set("audioTracks", info.audioTracks);
+    if (info.audioTracks != 0) {
+        out.set("audioCodec", info.audioCodec);
+        out.set("sampleRate", info.audioSampleRate);
+        out.set("channels", info.audioChannels);
     }
+    return out;
+}
+
+void printVideoText(const std::filesystem::path& path, const video::VideoInfo& info)
+{
     line("video      : {}", file::toUtf8(path));
     line("codec      : {}", info.codec);
     line("size       : {} x {}", info.width, info.height);
@@ -84,32 +85,23 @@ constexpr Form kVideoForms[] = {
 
 const Description kVideoDescription{.summary = "video: size, fps, frames, audio track", .forms = kVideoForms};
 
-int runVideo(const Args& args)
+namespace {
+
+/// The frame of --frame decoded and written to the file the second argument
+/// names, with a line of what was written unless the line holds --json; the
+/// exit code.
+int writeFrame(const Args& args, video::VideoDecoder& decoder, const video::VideoInfo& info)
 {
-    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
-    const bool asJson = args.has("json");
-
-    Result<std::unique_ptr<video::VideoDecoder>> decoder = video::open(path);
-    if (!decoder) {
-        return fail(decoder.error().message);
-    }
-    const video::VideoInfo& info = (*decoder)->info();
-    reportVideo(asJson, path, info);
-
-    if (!args.fits("video.frame")) {
-        return 0;
-    }
     const long long wanted = args.getInt("frame", 0);
     if (wanted < 0) {
         return fail("frame numbers start at zero");
     }
-
     // Bink has no keyframe index worth seeking with, so the wanted frame is
     // reached the way the player will reach it: by decoding up to it.
     video::VideoFrame frame;
     u64 decoded = 0;
     for (;;) {
-        Result<bool> more = (*decoder)->next(frame);
+        Result<bool> more = decoder.next(frame);
         if (!more) {
             return fail(more.error().message);
         }
@@ -122,13 +114,39 @@ int runVideo(const Args& args)
             break;
         }
     }
-
     const std::filesystem::path out = file::fromUtf8(args.positional[1]);
     if (const Status status = writeTga(out, info.width, info.height, frame.rgba); !status) {
         return fail(status.error().message);
     }
-    if (!asJson) {
+    if (!args.has("json")) {
         line("wrote      : frame {} at {} s  ->  {}", frame.index, frame.timeSeconds, file::toUtf8(out));
+    }
+    return 0;
+}
+
+} // namespace
+
+int runVideo(const Args& args)
+{
+    const std::filesystem::path path = file::fromUtf8(args.positional[0]);
+    const bool asJson = args.has("json");
+
+    Result<std::unique_ptr<video::VideoDecoder>> decoder = video::open(path);
+    if (!decoder) {
+        return fail(decoder.error().message);
+    }
+    const video::VideoInfo& info = (*decoder)->info();
+    if (!asJson) {
+        printVideoText(path, info);
+    }
+    if (args.fits("video.frame")) {
+        if (const int code = writeFrame(args, **decoder, info); code != 0) {
+            return code;
+        }
+    }
+    // the document goes out once the frame is written
+    if (asJson) {
+        printJson(videoJson(path, info));
     }
     return 0;
 }

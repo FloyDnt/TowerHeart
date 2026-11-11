@@ -127,16 +127,19 @@ int runTexture(const Args& args)
 
     const container::AssetRecord* record = pack->findRecord(chunk);
     const bool hasColourKey = record && record->record.flag == image::recordClass::kInterfaceImageKeyed;
-    if (args.has("json")) {
-        printTextureJson(path, chunk, *texture, hasColourKey);
-    } else {
+    if (!args.has("json")) {
         printTextureText(chunk, *texture, hasColourKey);
     }
-
-    if (!args.fits("texture.tga")) {
-        return 0;
+    if (args.fits("texture.tga")) {
+        if (const int code = writeTextureLevel(args, *texture); code != 0) {
+            return code;
+        }
     }
-    return writeTextureLevel(args, *texture);
+    // the document goes out once the picture is written
+    if (args.has("json")) {
+        printTextureJson(path, chunk, *texture, hasColourKey);
+    }
+    return 0;
 }
 
 } // namespace th::cli
