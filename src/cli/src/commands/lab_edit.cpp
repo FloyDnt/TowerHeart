@@ -612,24 +612,21 @@ Result<std::string> rotationOption(const std::string& text)
 /// --seed: a number from 0 to 255.
 Result<int> seedOption(const std::string& text)
 {
-    unsigned seed = 0;
-    const char* seedEnd = text.data() + text.size();
-    if (text.empty() || std::from_chars(text.data(), seedEnd, seed).ptr != seedEnd || seed > 255) {
+    const std::optional<long long> seed = readNumber(text);
+    if (!seed || *seed < 0 || *seed > 255) {
         return Error("--seed takes a number from 0 to 255");
     }
-    return static_cast<int>(seed);
+    return static_cast<int>(*seed);
 }
 
-/// --id of lab copy and lab add: a number above zero.
+/// --id of lab copy and lab add: a number above zero that an id of 32 bits holds.
 Result<u32> idOption(const std::string& text)
 {
-    u32 id = 0;
-    const char* end = text.data() + text.size();
-    const std::from_chars_result parsed = std::from_chars(text.data(), end, id);
-    if (text.empty() || parsed.ec != std::errc() || parsed.ptr != end || id == 0) {
+    const std::optional<long long> id = readNumber(text);
+    if (!id || *id <= 0 || *id > 0xFFFFFFFFLL) {
         return Error("--id takes a number above zero");
     }
-    return id;
+    return static_cast<u32>(*id);
 }
 
 /// --rotation, --seed and --id of lab add put into the request.

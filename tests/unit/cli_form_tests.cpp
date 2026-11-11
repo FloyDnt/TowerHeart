@@ -223,7 +223,9 @@ TEST_CASE("a line that fits no form is refused with what the nearest form needs 
          "extract.all)"},
         {{"lab", "find", "f", "--f32", "1", "--i32", "2"},
          "lab find takes one of --f32, --i32, --bytes and --text, 2 given (form lab.find.file)"},
-        {{"map"}, "map needs <file.omp>"},
+        {{"map"}, "map needs <file.omp> (form map)"},
+        {{"map", "m.omp", "--csv", "out.csv"}, "map needs --root (form map.csv)"},
+        {{"texture", "p", "c", "--mip", "2"}, "texture needs <out.tga> (form texture.tga)"},
     };
     for (const auto& [words, reason] : lines) {
         INFO(reason);

@@ -728,26 +728,42 @@ void printMapText(const MapRun& run)
 constexpr Argument kMapArguments[] = {
     {.name = "file.omp", .kind = Kind::File, .meaning = "the map file"},
 };
+constexpr Option kEntities{.name = "entities",
+                           .meaning = "list entities: every entity of every group with its template and place"};
+constexpr Option kCalls{.name = "calls",
+                        .meaning = "the calls of the scripts of item 25 and the arrows of the spatial ones"};
+constexpr std::string_view kRootMeaning =
+    "game root: resolves the template ids of the entities to names and models, the zones to presets";
 constexpr Option kMapOptions[] = {
-    {.name = "entities", .meaning = "list entities: every entity of every group with its template and place"},
-    {.name = "calls", .meaning = "the calls of the scripts of item 25 and the arrows of the spatial ones"},
+    kEntities,
+    kCalls,
     kJsonOption,
-    {.name = "root",
-     .kind = Kind::GameRoot,
-     .placeholder = "<gameRoot>",
-     .meaning = "game root: resolves the template ids of the entities to names and models, the zones to presets"},
+    {.name = "root", .kind = Kind::GameRoot, .placeholder = "<gameRoot>", .meaning = kRootMeaning},
+};
+constexpr Option kMapCsvOptions[] = {
     {.name = "csv",
      .kind = Kind::OutFile,
      .placeholder = "<out>",
-     .meaning = "write entities as CSV to this file (needs --root)"},
+     .required = true,
+     .meaning = "write entities as CSV to this file"},
+    {.name = "root", .kind = Kind::GameRoot, .placeholder = "<gameRoot>", .required = true, .meaning = kRootMeaning},
+    kEntities,
+    kCalls,
+    kJsonOption,
 };
 constexpr Form kMapForms[] = {
     {.id = "map",
-     .usage = "thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>] [--csv <out>]",
+     .usage = "thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>]",
      .description = "map summary (terrain, groups, camera, references); --calls the calls of its scripts and the "
-                    "arrows they draw; --root resolves template names, --csv writes entities",
+                    "arrows they draw; --root resolves template names",
      .arguments = kMapArguments,
-     .options = kMapOptions,
+     .options = kMapOptions},
+    {.id = "map.csv",
+     .usage = "thcli map <file.omp> --csv <out> --root <gameRoot> [--entities] [--calls] [--json]",
+     .description = "the same, and the entities written as CSV, their templates and models named from the "
+                    "installation --root names",
+     .arguments = kMapArguments,
+     .options = kMapCsvOptions,
      .writes = true},
 };
 
@@ -758,9 +774,6 @@ const Description kMapDescription{.summary = "map summary: terrain, groups, came
 
 int runMap(const Args& args)
 {
-    if (args.has("csv") && !args.has("root")) {
-        return refuseCall(args, "--csv needs --root to resolve template names");
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<map::Map> loaded = map::loadMap(path);
     if (!loaded) {
@@ -776,7 +789,7 @@ int runMap(const Args& args)
 
     // --root resolves the template ids of the entities against the whole
     // installation; --csv needs that resolution to name templates and models,
-    // so it requires --root too. The index is cached under the system temp
+    // so its form requires --root too. The index is cached under the system temp
     // directory (the CLI has no per-project cache directory of its own),
     // keyed by pack size and mtime the same way the application's is.
     if (args.has("root")) {
@@ -792,7 +805,7 @@ int runMap(const Args& args)
         resolveZones(run);
     }
 
-    if (args.has("csv")) {
+    if (args.fits("map.csv")) {
         if (const std::optional<int> code = writeEntityCsv(run)) {
             return *code;
         }

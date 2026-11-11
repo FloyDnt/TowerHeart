@@ -136,19 +136,36 @@ TEST_CASE("more arguments than any form takes are refused", "[cli]")
 TEST_CASE("a value of the kind number that is not a whole number is refused", "[cli]")
 {
     const std::string path = scratchFile("th_cli_call_number");
-    for (const std::string value : {"abc", "12abc", "", "08", "99999999999999999999"}) {
+    for (const std::string value : {"abc", "12abc", "", "0x", "0x1g", "1.5", " 12", "99999999999999999999"}) {
         INFO(value);
         const Ran run = dispatched({"dump", path, "--depth", value});
         checkRefusedWithUsage(run, *cli::findCommand("dump"));
         CHECK(run.error.rfind("error: --depth takes a number, not \"" + value + "\"\n", 0) == 0);
     }
+    for (const std::string value : {"0x2", "08", "010"}) {
+        cli::Args line = argsOf({"dump", path, "--depth", value});
+        CHECK(cli::checkCall(line) == -1);
+    }
+}
+
+TEST_CASE("a number is decimal, or hexadecimal behind 0x, and a leading zero makes no octal", "[cli]")
+{
     CHECK(cli::readNumber("12") == 12);
-    CHECK(cli::readNumber("-3") == -3);
+    CHECK(cli::readNumber("010") == 10);
+    CHECK(cli::readNumber("08") == 8);
+    CHECK(cli::readNumber("0") == 0);
     CHECK(cli::readNumber("0x10") == 16);
-    CHECK(cli::readNumber("010") == 8);
-    CHECK_FALSE(cli::readNumber("1.5"));
-    cli::Args hexadecimal = argsOf({"dump", path, "--depth", "0x2"});
-    CHECK(cli::checkCall(hexadecimal) == -1);
+    CHECK(cli::readNumber("0X1f") == 31);
+    CHECK(cli::readNumber("-3") == -3);
+    CHECK(cli::readNumber("+7") == 7);
+    CHECK(cli::readNumber("-0x10") == -16);
+    CHECK(cli::readNumber("9223372036854775807") == 9223372036854775807LL);
+    CHECK(cli::readNumber("-9223372036854775808") == -9223372036854775807LL - 1);
+    for (const std::string_view refused :
+         {"", "-", "+", "0x", "1.5", "1e3", "--3", "+-3", "0x-5", " 12", "12 ", "0b101", "9223372036854775808"}) {
+        INFO(refused);
+        CHECK_FALSE(cli::readNumber(refused));
+    }
 }
 
 TEST_CASE("lab and mod without a subcommand or with an unknown one are refused", "[cli]")

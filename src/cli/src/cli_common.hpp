@@ -65,8 +65,10 @@ private:
 };
 
 [[nodiscard]] Args parseArgs(int argc, char** argv);
-/// The value as a number the way getInt() reads one: decimal, 0x hexadecimal
-/// or 0 octal, the whole text to its last character; nothing otherwise.
+/// The value as a number, the one reader of every value of the kind number:
+/// a sign if any, then decimal digits or 0x and hexadecimal digits (a leading
+/// zero does not make it octal: 010 is ten), the whole text to its last
+/// character and within a long long; nothing otherwise.
 [[nodiscard]] std::optional<long long> readNumber(std::string_view text);
 
 // --- what every command prints with ---

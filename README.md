@@ -351,7 +351,15 @@ exactly one is given share a group, empty for the others) and `meaning`.
 The kinds: `flag` (an option without a value), `game-root` (the folder of an installation, read only), `file`
 (a file the command reads), `file-or-root` (a file, or a game root that stands for a file of it), `cache` (a
 folder the command keeps an index in and writes it to when it is stale), `out-file` and `out-folder` (what the
-command writes), `number` (a whole number: decimal, `0x` hexadecimal or `0` octal), `text` and `choice`.
+command writes), `number` (a whole number: decimal, or hexadecimal behind `0x`, with a sign in front if any; a
+leading zero does not make it octal, `010` is ten and `08` eight), `text` and `choice`. Every value of the kind
+`number` is read by that one rule; an option that takes a range (`--seed` 0 to 255, `--id` above zero) says so
+when the value lies outside it.
+
+A form whose `writes` is true writes on every run that ends with 0, and one whose `writes` is false never
+writes: `map` writes its CSV in the form `map.csv`, `texture` its picture in the form `texture.tga`. Two
+things stay as they are and say so in their meaning: `export --dry-run` writes no export, and a `cache` folder
+is written whenever its index is stale, by any form.
 
 ### Look at the installation
 
@@ -389,7 +397,7 @@ Format Lab, reads them as the pack inside.
 
 ```powershell
 thcli model $pack "[FIRE_BEETLE]OBJ\10"        # skeleton, mesh slots, animations
-thcli texture $pack "[FIRE_BEETLE]TX\9" out.tga # size, mips, faces; the optional file is the picture
+thcli texture $pack "[FIRE_BEETLE]TX\9" out.tga # size, mips, faces; with a file name, the picture
 thcli sound $pack "[FIRE_BEETLE]SFX\10"        # codec, rate, channels, frames, loop
 thcli video "$game\Video\Attract.bik"          # size, frame rate, frames, audio track
 thcli video "$game\Video\Attract.bik" --frame 100 frame.tga   # one decoded frame

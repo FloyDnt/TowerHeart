@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cxxopts.hpp>
 #include <set>
@@ -17,17 +18,24 @@ namespace th::cli {
 
 std::optional<long long> readNumber(std::string_view text)
 {
-    const std::string whole(text);
-    size_t used = 0;
-    try {
-        const long long value = std::stoll(whole, &used, 0);
-        if (used == whole.size()) {
-            return value;
-        }
-    } catch (const std::logic_error&) {
-        // no digits, or more than a long long holds
+    const bool negative = text.starts_with('-');
+    if (negative || text.starts_with('+')) {
+        text.remove_prefix(1);
     }
-    return std::nullopt;
+    // 0x opens hexadecimal digits; a leading zero alone is a decimal digit
+    int base = 10;
+    if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        base = 16;
+        text.remove_prefix(2);
+    }
+    unsigned long long magnitude = 0;
+    const char* end = text.data() + text.size();
+    const std::from_chars_result read = std::from_chars(text.data(), end, magnitude, base);
+    const unsigned long long most = negative ? 1ULL << 63 : (1ULL << 63) - 1;
+    if (text.empty() || read.ec != std::errc() || read.ptr != end || magnitude > most) {
+        return std::nullopt;
+    }
+    return negative ? static_cast<long long>(0 - magnitude) : static_cast<long long>(magnitude);
 }
 
 void Args::noteAsked(const std::string& key) const

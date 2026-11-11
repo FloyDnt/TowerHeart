@@ -55,7 +55,9 @@ constexpr Option kExportOptions[] = {
      .choices = kLayouts,
      .meaning = "mirror the installation or flatten it"},
     {.name = "no-overwrite", .meaning = "keep a file already at the target path instead of replacing it"},
-    {.name = "dry-run", .meaning = "print the plan and its collisions, write nothing"},
+    {.name = "dry-run",
+     .meaning = "print the plan and its collisions and write nothing, the index of --cache aside: the form then "
+                "writes no export"},
     {.name = "cache",
      .kind = Kind::Cache,
      .placeholder = "dir",

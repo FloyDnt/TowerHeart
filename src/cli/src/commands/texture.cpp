@@ -19,22 +19,31 @@ namespace {
 constexpr Argument kTextureArguments[] = {
     {.name = "pack", .kind = Kind::File, .meaning = "the resource pack"},
     {.name = "chunk", .meaning = "the chunk of the texture record"},
+};
+constexpr Argument kTextureTgaArguments[] = {
+    {.name = "pack", .kind = Kind::File, .meaning = "the resource pack"},
+    {.name = "chunk", .meaning = "the chunk of the texture record"},
     {.name = "out.tga",
      .kind = Kind::OutFile,
-     .required = false,
      .meaning = "the face and mip of --face and --mip written as a TGA picture"},
 };
-constexpr Option kTextureOptions[] = {
-    {.name = "face", .kind = Kind::Number, .placeholder = "N", .meaning = "cube map face to read, 0 unless given"},
-    {.name = "mip", .kind = Kind::Number, .placeholder = "N", .meaning = "mip level to read, 0 unless given"},
+constexpr Option kTextureOptions[] = {kJsonOption};
+constexpr Option kTextureTgaOptions[] = {
+    {.name = "face", .kind = Kind::Number, .placeholder = "N", .meaning = "cube map face to write, 0 unless given"},
+    {.name = "mip", .kind = Kind::Number, .placeholder = "N", .meaning = "mip level to write, 0 unless given"},
     kJsonOption,
 };
 constexpr Form kTextureForms[] = {
     {.id = "texture",
-     .usage = "thcli texture <pack> <chunk> [<out.tga>] [--face N] [--mip N] [--json]",
-     .description = "texture: size, mips, faces, colour key; <out.tga> writes the chosen face/mip",
+     .usage = "thcli texture <pack> <chunk> [--json]",
+     .description = "texture: size, mips, faces, colour key",
      .arguments = kTextureArguments,
-     .options = kTextureOptions,
+     .options = kTextureOptions},
+    {.id = "texture.tga",
+     .usage = "thcli texture <pack> <chunk> <out.tga> [--face N] [--mip N] [--json]",
+     .description = "the same, and one face and mip written as a TGA picture",
+     .arguments = kTextureTgaArguments,
+     .options = kTextureTgaOptions,
      .writes = true},
 };
 
@@ -124,7 +133,7 @@ int runTexture(const Args& args)
         printTextureText(chunk, *texture, hasColourKey);
     }
 
-    if (args.positional.size() < 3) {
+    if (!args.fits("texture.tga")) {
         return 0;
     }
     return writeTextureLevel(args, *texture);

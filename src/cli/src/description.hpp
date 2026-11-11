@@ -24,7 +24,7 @@ enum class Kind : u8
     Cache,      ///< a folder the command keeps an index in: read when it is fresh, written when not
     OutFile,    ///< a file the command writes
     OutFolder,  ///< a folder the command writes files into
-    Number,     ///< a whole number: decimal, 0x hexadecimal or 0 octal, nothing behind it
+    Number,     ///< a whole number: decimal, or hexadecimal behind 0x; a leading zero is no octal
     Text,       ///< free text: a name, a key, a field path, a value
     Choice,     ///< one of the values the option lists
 };
