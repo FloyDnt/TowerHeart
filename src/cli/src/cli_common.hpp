@@ -160,4 +160,25 @@ void printFieldEdit(const lab::FieldEdit& edit);
 void printTextEdit(const lab::SessionEdit& edit);
 void printRecordEdit(const lab::SessionEdit& edit);
 
+// --- what a form that writes answers with --json ---
+
+/// One file a command wrote, as the member `written` of its document lists
+/// it: "file", its path, and "bytes", the size it has on disk.
+[[nodiscard]] json::Value writtenFile(const std::filesystem::path& path);
+/// The texts as a JSON array.
+[[nodiscard]] json::Value textsJson(const std::vector<std::string>& texts);
+/// What printFieldEdit() prints, as members of `out`: "inserted" and
+/// "writtenAs" when they apply, "oldValue", "newValue", "size" (old and new),
+/// "lists", "recomputed", "warnings".
+void addFieldEdit(json::Value& out, const lab::FieldEdit& edit);
+/// What printTextEdit() prints, as members of `out`: "key", "language",
+/// "cells", "edit" (the request as a recipe keeps it) and those of the field.
+void addTextEdit(json::Value& out, const lab::SessionEdit& edit);
+/// What printRecordEdit() prints, as members of `out`: "edit", then for a new
+/// entity its template, id, group, class and fields, for a copy the original
+/// and the id (an entity) or the chunk and the global id (a record), for a
+/// removal what still refers to the record; the sizes, lists, derived fields
+/// and warnings.
+void addRecordEdit(json::Value& out, const lab::SessionEdit& edit);
+
 } // namespace th::cli

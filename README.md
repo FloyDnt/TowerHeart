@@ -350,7 +350,8 @@ refusal of the parser), `failed` for a command that ran and failed (exit 1) and 
 tool (exit 1); `message` is the text stderr prints behind `error:` (for an unknown command its line). A wrong
 call adds `form`, the id of the form nearest the line (null when the line names no command or subcommand or the
 parser refused it), and `usage`, the usage of each form of the command (none for an unknown command). `export`
-ends with 1 and its own document when an asset could not be written: the report says which.
+ends with 1 and its own document when an asset could not be written (the report says which), and so does
+`lab rewrite` when the copy is not the image it is compared with.
 
 `thcli help --json` prints the manifest, one JSON document from which a script or a program that drives the
 tool learns the commands; `thcli help <command> [<subcommand>] --json` (or `--help --json` behind the
@@ -593,6 +594,33 @@ With `--batch "<label>"` every `--set` line goes into one batch: one edit of the
 recipe as `{"batch": "<label>", "edits": [ ... ]}` and replayed as one; a refused line refuses them all.
 `thcli mod apply <recipe.json> --game $game --out mod` replays a recipe on the file of another
 installation and refuses one made for other bytes; a mod folder inside the game folder is refused.
+
+Every form that writes takes `--json`, and its document names what it wrote in one member, `written`: an
+array with an object for each file, `file` (its path) and `bytes` (its size on disk). `export` names its
+folder instead: `folder`, `report` (its `report.json`), `files` and `bytes` (the totals of the report); `export
+--dry-run` gives an empty array. Beside `written`:
+
+- `extract`: `pack`; each file of `written` carries the `chunk` and the `name` of its record (the member was
+  called `extracted` before contract 2);
+- `texture <pack> <chunk> <out.tga>`: the report of the texture; the picture with its `face`, `mip`, `width`
+  and `height`; `video ... --frame N <out.tga>`: the report of the video; the frame with its `frame` and `time`;
+  `map ... --csv <out>`: the summary of the map; the CSV with its `entities`;
+- `lab rewrite`: `file`, `kind`, `read` (the bytes read), `comparedWith` (`original`, or `unpacked image` for a
+  console pack), `identical` and `differsAt` (the first byte that differs, null when none); a copy that differs
+  ends with 1 and this document;
+- `lab set`: `file`, `record` and `flag` (null for a walk), `class`, `field` (`path`, `name`, `type`), `edit`
+  (the request as a recipe keeps it), `oldValue`, `newValue`, `size` (`old`, `new`), `lists` (each list from the
+  top to the field: `offset`, `size`, `entries`, `type` and `widePairs` as `old` and `new`, `relaid`,
+  `formChanged`, `renumbered`), `recomputed`, `warnings`, `inserted` and `writtenAs` where they apply, and
+  `readBack`, the check of the copy; with `--text`: `key`, `language`, `cells`, and `readBack` is the string
+  read from the copy;
+- `lab copy`, `lab remove`, `lab add`: `file`, `record`, `edit`; a copy `from`, `subject`, `class` and the
+  `id` it took (an entity also `position` and `keepName`, a record its `chunk`), a removal the `references`
+  that still point at it, a new entity `subject`, `template`, `id`, `group`, `class` and `fields`; then `size`,
+  `lists`, `recomputed`, `warnings` and `readBack`;
+- `mod recipe`, `mod apply`: `file`, `size`, `edits` (each with its `label`, its `edit` and what it did, a
+  batch with its `parts`), `recipe` (the recipe as written beside the file); `written` holds the file and the
+  recipe.
 
 ```
 Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record (75,0,65,0), 11 fields

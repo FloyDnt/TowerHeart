@@ -1,0 +1,173 @@
+// Every form of thcli that writes, run on the installation into scratch
+// folders: with --json its document names each file it wrote with the size the
+// file has on disk, and the same line without --json writes the same bytes and
+// prints its text.
+
+#include "cli_builders.hpp"
+#include "commands.hpp"
+#include "test_env.hpp"
+
+#include <th/core/file.hpp>
+#include <th/core/json.hpp>
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace th;
+using th::test::cli::argsOf;
+using th::test::cli::captured;
+using th::test::cli::dispatched;
+using th::test::cli::everyForm;
+using th::test::cli::Ran;
+
+namespace {
+
+/// A line of one writing form, `{game}` and `{scratch}` standing for the
+/// installation and the folder the line writes into.
+struct WritingLine
+{
+    std::string_view form;
+    std::vector<std::string_view> words;
+};
+
+constexpr std::string_view kBeetle = "{game}/Resources/Character Beetle.prp";
+constexpr std::string_view kTower = "{game}/Maps/Tower/Tower.omp";
+constexpr std::string_view kSystem = "{game}/Resources/System.psp";
+constexpr std::string_view kObj10 = "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\\10";
+constexpr std::string_view kFern = "33554679";
+
+const std::vector<WritingLine> kLines{
+    {"extract.one", {"extract", kBeetle, "[FIRE_BEETLE]OBJ\\10", "{scratch}/obj10.bin"}},
+    {"extract.all", {"extract", kBeetle, "--all", "{scratch}/all"}},
+    {"texture.tga", {"texture", kBeetle, "[FIRE_BEETLE]TX\\1", "{scratch}/tx1.tga", "--mip", "2"}},
+    {"video.frame", {"video", "{game}/Video/Ending_C10.bik", "--frame", "5", "{scratch}/frame5.tga"}},
+    {"map.csv", {"map", kTower, "--csv", "{scratch}/tower.csv", "--root", "{game}"}},
+    {"export",
+     {"export", "{game}", "--out", "{scratch}/export", "--kind", "texture", "--search", "Green_Beetle_Color", "--cache",
+      "{scratch}/cache"}},
+    {"lab.rewrite", {"lab", "rewrite", kTower, "--out", "{scratch}/rewrite.omp"}},
+    {"lab.set.record",
+     {"lab", "set", "{game}", kObj10, "--field", "21", "--value", "Red_Beetle", "--out", "{scratch}/record.prp"}},
+    {"lab.set.entity",
+     {"lab", "set", "{game}", "Maps/Tower/Tower.omp", "--entity", kFern, "--field", "position", "--value", "1 2 3",
+      "--out", "{scratch}/entity.omp"}},
+    {"lab.set.walk",
+     {"lab", "set", kSystem, "--walk", "70/92/#7/44", "--value", "1234", "--out", "{scratch}/walk.psp"}},
+    {"lab.set.text",
+     {"lab", "set", "{game}/Language/D1_MAIN.8ld", "--text", "D1_MAIN@100@10", "--language", "english", "--value",
+      "Probe", "--out", "{scratch}/D1_MAIN.8ld"}},
+    {"lab.copy.entity",
+     {"lab", "copy", "{game}", "Maps/Tower/Tower.omp", "--entity", kFern, "--position", "300,168,230", "--out",
+      "{scratch}/copy.omp"}},
+    {"lab.copy.record", {"lab", "copy", "{game}", kObj10, "--out", "{scratch}/copy.prp"}},
+    {"lab.remove.entity",
+     {"lab", "remove", "{game}", "Maps/Tower/Tower.omp", "--entity", kFern, "--out", "{scratch}/remove.omp"}},
+    {"lab.remove.record", {"lab", "remove", "{game}", kObj10, "--out", "{scratch}/remove.prp"}},
+    {"lab.add",
+     {"lab", "add", "{game}", "Maps/Tower/Tower.omp", "--template", "432013338", "--position", "300,168,230", "--out",
+      "{scratch}/add.omp"}},
+    {"mod.recipe",
+     {"mod", "recipe", "Resources/System.psp", "--game", "{game}", "--set", "walk=70/92/#7/44 1234", "--out",
+      "{scratch}/mod"}},
+    {"mod.apply",
+     {"mod", "apply", "{scratch}/mod/Resources/System.psp.recipe.json", "--game", "{game}", "--out", "{scratch}/mod2"}},
+};
+
+std::string expanded(std::string_view word, const std::filesystem::path& game, const std::filesystem::path& scratch)
+{
+    std::string out(word);
+    for (const auto& [mark, path] :
+         {std::pair{std::string("{game}"), game}, std::pair{std::string("{scratch}"), scratch}}) {
+        if (const size_t at = out.find(mark); at != std::string::npos) {
+            out.replace(at, mark.size(), file::toUtf8(path));
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> lineOf(const WritingLine& writing, const std::filesystem::path& game,
+                                const std::filesystem::path& scratch)
+{
+    std::vector<std::string> line;
+    for (const std::string_view word : writing.words) {
+        line.push_back(expanded(word, game, scratch));
+    }
+    return line;
+}
+
+/// Each file the document names is there with the size it gives; a folder is
+/// there with its report. The paths of the files below `scratch`.
+std::vector<std::filesystem::path> checkWritten(const json::Value& document, const std::filesystem::path& scratch)
+{
+    std::vector<std::filesystem::path> files;
+    const json::Value::Array& written = document.get("written").asArray();
+    CHECK_FALSE(written.empty());
+    for (const json::Value& item : written) {
+        if (item.has("folder")) {
+            CHECK(std::filesystem::is_directory(file::fromUtf8(item.get("folder").asString())));
+            CHECK(std::filesystem::is_regular_file(file::fromUtf8(item.get("report").asString())));
+            continue;
+        }
+        const std::filesystem::path path = file::fromUtf8(item.get("file").asString());
+        INFO(item.get("file").asString());
+        REQUIRE(std::filesystem::is_regular_file(path));
+        CHECK(static_cast<long long>(std::filesystem::file_size(path)) == item.get("bytes").asInt(-1));
+        files.push_back(path.lexically_relative(scratch));
+    }
+    return files;
+}
+
+Bytes bytesOf(const std::filesystem::path& path)
+{
+    Result<Bytes> data = file::readAll(path);
+    REQUIRE(data);
+    return std::move(*data);
+}
+
+} // namespace
+
+TEST_CASE("every form that writes names with --json each file it wrote, and writes the same without", "[cli][game]")
+{
+    const std::filesystem::path game = th::test::gameRootOrSkip();
+    const std::filesystem::path asJson = th::test::scratchFolder("th_cli_write_json");
+    const std::filesystem::path asText = th::test::scratchFolder("th_cli_write_text");
+    std::set<std::string_view> covered;
+    for (const WritingLine& writing : kLines) {
+        INFO(writing.form);
+        std::vector<std::string> line = lineOf(writing, game, asJson);
+        cli::Args fitted = argsOf(line);
+        REQUIRE(cli::checkCall(fitted) == -1);
+        CHECK(fitted.forms == std::vector<std::string_view>{writing.form});
+        line.push_back("--json");
+        const Ran json = dispatched(line);
+        INFO(json.error);
+        REQUIRE(json.code == 0);
+        Result<json::Value> document = json::parse(json.out);
+        REQUIRE(document);
+        const std::vector<std::filesystem::path> files = checkWritten(*document, asJson);
+
+        const Ran text = dispatched(lineOf(writing, game, asText));
+        REQUIRE(text.code == 0);
+        CHECK_FALSE(text.out.empty());
+        CHECK_FALSE(static_cast<bool>(json::parse(text.out)));
+        for (const std::filesystem::path& relative : files) {
+            INFO(file::toUtf8(relative));
+            CHECK(bytesOf(asText / relative) == bytesOf(asJson / relative));
+        }
+        covered.insert(writing.form);
+    }
+    std::set<std::string_view> writing;
+    for (const th::test::cli::NamedForm& named : everyForm()) {
+        if (named.form->writes) {
+            writing.insert(named.form->id);
+        }
+    }
+    CHECK(covered == writing);
+    std::filesystem::remove_all(asJson);
+    std::filesystem::remove_all(asText);
+}

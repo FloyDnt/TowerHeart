@@ -274,6 +274,20 @@ int buildExportRequest(const Args& args, const project::Catalog& catalog, export
     return -1;
 }
 
+/// What an export wrote, as the member `written` lists it: the folder, its
+/// report and the totals of the files the report names.
+json::Value exportWrittenJson(const exporter::ExportReport& report)
+{
+    json::Value folder = json::Value::object();
+    folder.set("folder", file::toUtf8(report.outputDir));
+    folder.set("report", file::toUtf8(report.reportFile()));
+    folder.set("files", report.totals.files);
+    folder.set("bytes", report.totals.bytes);
+    json::Value written = json::Value::array();
+    written.push(std::move(folder));
+    return written;
+}
+
 /// Prints the plan of a dry run, or runs the export and prints its report; returns the exit code of the command.
 int planOrRunExport(const Args& args, exporter::ExportRequest request, const exporter::ExportContext& context)
 {
@@ -281,7 +295,10 @@ int planOrRunExport(const Args& args, exporter::ExportRequest request, const exp
     if (args.has("dry-run")) {
         const exporter::ExportPlan plan = exporter::planExport(request, context);
         if (asJson) {
-            printJson(exporter::planToJson(plan));
+            // a dry run writes nothing
+            json::Value out = exporter::planToJson(plan);
+            out.set("written", json::Value::array());
+            printJson(out);
         } else {
             printPlan(plan);
         }
@@ -293,7 +310,9 @@ int planOrRunExport(const Args& args, exporter::ExportRequest request, const exp
         return fail(report.error().message);
     }
     if (asJson) {
-        printJson(exporter::reportToJson(*report));
+        json::Value out = exporter::reportToJson(*report);
+        out.set("written", exportWrittenJson(*report));
+        printJson(out);
     } else {
         printReport(*report);
     }

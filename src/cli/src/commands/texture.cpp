@@ -53,9 +53,9 @@ const Description kTextureDescription{.summary = "texture: size, mips, faces, co
 
 namespace {
 
-/// Prints the size, format, faces, mips and colour key of the texture as one JSON object.
-void printTextureJson(const std::filesystem::path& path, const std::string& chunk, const image::Image& texture,
-                      bool hasColourKey)
+/// The size, format, faces, mips and colour key of the texture as one JSON object.
+json::Value textureJson(const std::filesystem::path& path, const std::string& chunk, const image::Image& texture,
+                        bool hasColourKey)
 {
     json::Value out = json::Value::object();
     out.set("pack", file::toUtf8(path));
@@ -69,7 +69,7 @@ void printTextureJson(const std::filesystem::path& path, const std::string& chun
     out.set("mips", texture.mipCount());
     out.set("cubeMap", texture.cubeMap);
     out.set("colourKeyed", hasColourKey);
-    printJson(out);
+    return out;
 }
 
 /// Prints the size, format, mips, faces and colour key of the texture as text.
@@ -84,9 +84,9 @@ void printTextureText(const std::string& chunk, const image::Image& texture, boo
     line("colour key : {}", hasColourKey ? "yes" : "no");
 }
 
-/// Writes the face and mip of --face and --mip into the TGA file the third positional names; returns the
-/// exit code of the command.
-int writeTextureLevel(const Args& args, const image::Image& texture)
+/// Writes the face and mip of --face and --mip into the TGA file the third positional names and adds it to
+/// `written`; returns the exit code of the command.
+int writeTextureLevel(const Args& args, const image::Image& texture, json::Value& written)
 {
     const u32 face = static_cast<u32>(args.getInt("face", 0));
     const u32 mip = static_cast<u32>(args.getInt("mip", 0));
@@ -102,6 +102,12 @@ int writeTextureLevel(const Args& args, const image::Image& texture)
     if (const Status status = writeTga(out, level->width, level->height, *rgba); !status) {
         return fail(status.error().message);
     }
+    json::Value item = writtenFile(out);
+    item.set("face", face);
+    item.set("mip", mip);
+    item.set("width", level->width);
+    item.set("height", level->height);
+    written.push(std::move(item));
     if (!args.has("json")) {
         line("wrote      : {} x {}  ->  {}", level->width, level->height, file::toUtf8(out));
     }
@@ -130,14 +136,19 @@ int runTexture(const Args& args)
     if (!args.has("json")) {
         printTextureText(chunk, *texture, hasColourKey);
     }
+    json::Value written = json::Value::array();
     if (args.fits("texture.tga")) {
-        if (const int code = writeTextureLevel(args, *texture); code != 0) {
+        if (const int code = writeTextureLevel(args, *texture, written); code != 0) {
             return code;
         }
     }
     // the document goes out once the picture is written
     if (args.has("json")) {
-        printTextureJson(path, chunk, *texture, hasColourKey);
+        json::Value out = textureJson(path, chunk, *texture, hasColourKey);
+        if (args.fits("texture.tga")) {
+            out.set("written", std::move(written));
+        }
+        printJson(out);
     }
     return 0;
 }

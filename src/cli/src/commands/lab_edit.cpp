@@ -37,26 +37,41 @@ namespace th::cli {
 
 namespace {
 
-/// The copy of lab set --text read as the index reads a file, and the key of
-/// the edit looked up in it; 0 when the copy holds the string.
-int readBackText(const std::filesystem::path& out, const std::filesystem::path& relative, const lab::SessionEdit& edit)
+/// The copy of lab set --text read as the index reads a file, and the string
+/// of the key of the edit looked up in it.
+Result<std::string> readBackText(const std::filesystem::path& out, const std::filesystem::path& relative,
+                                 const lab::SessionEdit& edit)
 {
     Result<Bytes> written = file::readAll(out);
     if (!written) {
-        return fail(written.error().message);
+        return written.error();
     }
     Result<std::vector<text::StringTable>> tables = text::readStringTables(*written, relative, out);
     if (!tables) {
-        return fail("the copy does not read back: " + tables.error().message);
+        return Error("the copy does not read back: " + tables.error().message);
     }
     const text::LocalizationIndex index = text::LocalizationIndex::fromTables(
         std::move(*tables), text::languageFromName(edit.request.language).value_or(text::Language::English));
     const text::StringRow* row = index.find(edit.subject);
     if (row == nullptr) {
-        return fail("the copy does not read back: no table of it carries " + edit.subject);
+        return Error("the copy does not read back: no table of it carries " + edit.subject);
     }
-    line("read back  : {}", valueLine(row->in(index.language())));
-    return 0;
+    return row->in(index.language());
+}
+
+/// The document of lab set --text: the file, the edit, the copy written and
+/// the string read back from it.
+json::Value textSetJson(const std::filesystem::path& path, const lab::SessionEdit& edit,
+                        const std::filesystem::path& out, const std::string& readBack)
+{
+    json::Value doc = json::Value::object();
+    doc.set("file", file::toUtf8(path));
+    addTextEdit(doc, edit);
+    json::Value written = json::Value::array();
+    written.push(writtenFile(out));
+    doc.set("written", std::move(written));
+    doc.set("readBack", readBack);
+    return doc;
 }
 
 /// lab set <file> --text <key> --language <name> --value <text> --out
@@ -98,11 +113,23 @@ int labSetText(const Args& args)
     if (Status status = file::writeAll(out, session->bytes()); !status) {
         return fail(status.error().message);
     }
-    line("file       : {}", file::toUtf8(path));
-    printTextEdit(*edit);
-    line("written    : {}", file::toUtf8(out));
+    const bool asJson = args.has("json");
+    if (!asJson) {
+        line("file       : {}", file::toUtf8(path));
+        printTextEdit(*edit);
+        line("written    : {}", file::toUtf8(out));
+    }
     // the copy read as the index reads a file, and the key looked up in it
-    return readBackText(out, relative, *edit);
+    const Result<std::string> readBack = readBackText(out, relative, *edit);
+    if (!readBack) {
+        return fail(readBack.error().message);
+    }
+    if (asJson) {
+        printJson(textSetJson(path, *edit, out, *readBack));
+    } else {
+        line("read back  : {}", valueLine(*readBack));
+    }
+    return 0;
 }
 
 /// Where lab copy and lab remove work: the file under the game root, the
@@ -251,6 +278,24 @@ Result<LabPlace> resolveLabPlace(const Args& args)
     return place;
 }
 
+/// What the text of lab copy, lab remove and lab add says of the copy written.
+constexpr std::string_view kRecordReadBack = "the copy opens again and holds the records of the list";
+
+/// The document of lab copy, lab remove and lab add: the file, the record,
+/// the edit, the copy written and its check.
+json::Value recordRequestJson(const LabPlace& place, const lab::SessionEdit& edit, const std::filesystem::path& out)
+{
+    json::Value doc = json::Value::object();
+    doc.set("file", file::toUtf8(place.path));
+    doc.set("record", place.description);
+    addRecordEdit(doc, edit);
+    json::Value written = json::Value::array();
+    written.push(writtenFile(out));
+    doc.set("written", std::move(written));
+    doc.set("readBack", kRecordReadBack);
+    return doc;
+}
+
 /// The request applied in a session over the file and the result written to
 /// --out, with the report of the edit.
 int runRecordRequest(const LabPlace& place, const lab::EditRequest& request, const Args& args)
@@ -272,11 +317,15 @@ int runRecordRequest(const LabPlace& place, const lab::EditRequest& request, con
     if (Status status = file::writeAll(out, session->bytes()); !status) {
         return fail(status.error().message);
     }
+    if (args.has("json")) {
+        printJson(recordRequestJson(place, *edit, out));
+        return 0;
+    }
     line("file       : {}", file::toUtf8(place.path));
     line("record     : {}", place.description);
     printRecordEdit(*edit);
     line("written    : {}", file::toUtf8(out));
-    line("read back  : the copy opens again and holds the records of the list");
+    line("read back  : {}", kRecordReadBack);
     return 0;
 }
 
@@ -287,6 +336,41 @@ struct RewrittenFile
     Bytes original;
     Bytes written;
 };
+
+/// What lab rewrite found: the kind of the file, the bytes read, and where
+/// the copy first differs from the image it is compared with, if it does.
+struct RewriteOutcome
+{
+    container::FileKind kind = container::FileKind::Unknown;
+    u64 read = 0;
+    std::optional<u64> differsAt;
+};
+
+/// What the copy is compared with: a console pack is written as the plain
+/// pack inside it.
+std::string_view comparedWith(container::FileKind kind)
+{
+    return kind == container::FileKind::PackedPack ? "unpacked image" : "original";
+}
+
+/// The document of lab rewrite: the file and its kind, the bytes read, the
+/// copy written and whether it is identical to what it is compared with.
+json::Value rewriteJson(const std::filesystem::path& path, const std::filesystem::path& out,
+                        const RewriteOutcome& outcome)
+{
+    json::Value doc = json::Value::object();
+    doc.set("file", file::toUtf8(path));
+    doc.set("kind", container::fileKindName(outcome.kind));
+    doc.set("read", static_cast<unsigned long long>(outcome.read));
+    json::Value written = json::Value::array();
+    written.push(writtenFile(out));
+    doc.set("written", std::move(written));
+    doc.set("comparedWith", comparedWith(outcome.kind));
+    doc.set("identical", !outcome.differsAt.has_value());
+    doc.set("differsAt",
+            outcome.differsAt ? json::Value(static_cast<unsigned long long>(*outcome.differsAt)) : json::Value());
+    return doc;
+}
 
 /// The file written back by the writer of its kind.
 Result<RewrittenFile> rewriteFile(const Bytes& data, const std::filesystem::path& path, container::FileKind kind)
@@ -362,6 +446,9 @@ struct SetTarget
     lab::Scope scope = lab::Scope::Pack;
     std::string recordText;
     Bytes data;
+    /// The record or the entity as a recipe names it; a walk names its field
+    /// by the path it resolves to.
+    lab::EditLocator locator;
 };
 
 /// The map `<map.omp>` and the entity lab set --entity names in it, by id or
@@ -385,6 +472,7 @@ Status setEntityTarget(const Args& args, SetTarget& target)
     target.record = match->entity->span;
     target.scope = lab::Scope::Map;
     target.recordText = entityDescription(*match);
+    target.locator = lab::EditLocator::ofEntity(match->entity->id);
     target.data = std::move(*bytes);
     return Status::success();
 }
@@ -410,6 +498,7 @@ Status setRecordTarget(const Args& args, SetTarget& target)
     target.path = found->address.file;
     target.record = found->span;
     target.recordText = str::format("{}  {}", found->address.chunk, found->address.name);
+    target.locator = lab::EditLocator::record(found->address.chunk);
     // a console pack is opened as the pack inside it; the edit refuses
     // the file itself, which has no compressor to go back through
     Result<Bytes> head = file::readHead(target.path, 64);
@@ -518,6 +607,9 @@ Result<SetFieldEdit> setInRecord(const lab::EditableFile& editable, const SetTar
     return result;
 }
 
+/// What the text of lab set says of the copy written.
+constexpr std::string_view kSetReadBack = "the copy opens again and the field reads the new value";
+
 /// The report of lab set: the file, the record, the field and its edit, and
 /// the copy written.
 void printSetEdit(const SetTarget& target, const SetFieldEdit& edit, const std::filesystem::path& out)
@@ -530,7 +622,49 @@ void printSetEdit(const SetTarget& target, const SetFieldEdit& edit, const std::
     line("field      : {} {} ({})", edit.fieldPath, edit.field->name, lab::typeName(edit.field->type));
     printFieldEdit(edit.edit);
     line("written    : {}", file::toUtf8(out));
-    line("read back  : the copy opens again and the field reads the new value");
+    line("read back  : {}", kSetReadBack);
+}
+
+/// The edit of lab set as a recipe keeps it: the record, the entity or the
+/// walk, the field by its schema path and the value.
+json::Value setRecipeJson(const SetTarget& target, const SetFieldEdit& edit, const lab::EditValue& value)
+{
+    lab::SessionEdit asLogged;
+    asLogged.request.locator = target.locator;
+    if (target.locator.kind == lab::EditLocator::Kind::Walk) {
+        asLogged.request.locator.path = edit.fieldPath;
+    } else {
+        asLogged.request.field = edit.fieldPath;
+    }
+    asLogged.request.value = value;
+    return lab::recipeEditJson(asLogged);
+}
+
+/// The document of lab set: what the report says, the edit as a recipe keeps
+/// it and the copy written.
+json::Value setJson(const SetTarget& target, const SetFieldEdit& edit, const lab::EditValue& value,
+                    const std::filesystem::path& out)
+{
+    const bool inRecord = !target.recordText.empty();
+    json::Value doc = json::Value::object();
+    doc.set("file", file::toUtf8(target.path));
+    doc.set("record", inRecord ? json::Value(target.recordText) : json::Value());
+    doc.set("class", std::string(edit.schema->name));
+    const std::string flag = str::format("{},{},{},{}", static_cast<int>(edit.flag[0]), static_cast<int>(edit.flag[1]),
+                                         static_cast<int>(edit.flag[2]), static_cast<int>(edit.flag[3]));
+    doc.set("flag", inRecord ? json::Value(flag) : json::Value());
+    json::Value field = json::Value::object();
+    field.set("path", edit.fieldPath);
+    field.set("name", std::string(edit.field->name));
+    field.set("type", std::string(lab::typeName(edit.field->type)));
+    doc.set("field", std::move(field));
+    doc.set("edit", setRecipeJson(target, edit, value));
+    addFieldEdit(doc, edit.edit);
+    json::Value written = json::Value::array();
+    written.push(writtenFile(out));
+    doc.set("written", std::move(written));
+    doc.set("readBack", kSetReadBack);
+    return doc;
 }
 
 /// The map of lab add under the game root, with --out checked against both.
@@ -672,10 +806,10 @@ constexpr Option kEntity{.name = "entity",
 constexpr Argument kRewriteArguments[] = {
     {.name = "file", .kind = Kind::File, .meaning = "a pack, map, .env or .spf"},
 };
-constexpr Option kRewriteOptions[] = {kOut};
+constexpr Option kRewriteOptions[] = {kOut, kJsonOption};
 constexpr Form kRewriteForms[] = {
     {.id = "lab.rewrite",
-     .usage = "thcli lab rewrite <file> --out <copy>",
+     .usage = "thcli lab rewrite <file> --out <copy> [--json]",
      .description = "a pack, map, .env or .spf written back from what the parser holds, byte for byte; a console "
                     "pack comes out as the plain pack inside it",
      .arguments = kRewriteArguments,
@@ -706,8 +840,8 @@ constexpr Argument kSetWalkArguments[] = {
 constexpr Argument kSetTextArguments[] = {
     {.name = "pack|file.8ld", .kind = Kind::File, .meaning = "a pack or a Language/*.8ld file"},
 };
-constexpr Option kSetRecordOptions[] = {kField, kValue, kValueFile, kOut};
-constexpr Option kSetEntityOptions[] = {kEntity, kField, kValue, kValueFile, kOut};
+constexpr Option kSetRecordOptions[] = {kField, kValue, kValueFile, kOut, kJsonOption};
+constexpr Option kSetEntityOptions[] = {kEntity, kField, kValue, kValueFile, kOut, kJsonOption};
 constexpr Option kSetWalkOptions[] = {
     {.name = "walk",
      .kind = Kind::Text,
@@ -717,6 +851,7 @@ constexpr Option kSetWalkOptions[] = {
     kValue,
     kValueFile,
     kOut,
+    kJsonOption,
 };
 constexpr Option kSetTextOptions[] = {
     {.name = "text",
@@ -732,10 +867,12 @@ constexpr Option kSetTextOptions[] = {
      .meaning = "the language of the string --text names"},
     {.name = "value", .kind = Kind::Text, .placeholder = "<text>", .required = true, .meaning = "the new text"},
     kOut,
+    kJsonOption,
 };
 constexpr Form kSetForms[] = {
     {.id = "lab.set.record",
-     .usage = "thcli lab set <root> <file>|<chunk> --field <path> --value <text> | --value-file <f> --out <copy>",
+     .usage =
+         "thcli lab set <root> <file>|<chunk> --field <path> --value <text> | --value-file <f> --out <copy> [--json]",
      .description = "one field of one record changed in a copy of the file: the record found as lab tree finds it "
                     "(main list and namespaces; <file> may be a copy given by its full path), the field by its "
                     "schema path or name, the value read by its schema type (int32, float, a vec3 as three numbers, "
@@ -747,7 +884,7 @@ constexpr Form kSetForms[] = {
      .writes = true},
     {.id = "lab.set.entity",
      .usage = "thcli lab set <root> <map.omp> --entity <id|name> --field <path> --value <text> | --value-file <f> "
-              "--out <copy>",
+              "--out <copy> [--json]",
      .description = "one field of the record of the map --entity names by its id or name, changed in a copy of "
                     "the file: the field by its schema path or name, the value read by its schema type; --out "
                     "inside the game is refused",
@@ -755,7 +892,7 @@ constexpr Form kSetForms[] = {
      .options = kSetEntityOptions,
      .writes = true},
     {.id = "lab.set.walk",
-     .usage = "thcli lab set <file> --walk <path> --value <text> | --value-file <f> --out <copy>",
+     .usage = "thcli lab set <file> --walk <path> --value <text> | --value-file <f> --out <copy> [--json]",
      .description = "the field --walk names from the top list changed in a copy of the file (28/12, its value from "
                     "a file); #<id> a record of a list of records by its field 1 (70/92/#7/44, the cost of the "
                     "buyable with id 7; #'<name>' by its name), :<type> types a field the schema does not name "
@@ -764,7 +901,7 @@ constexpr Form kSetForms[] = {
      .options = kSetWalkOptions,
      .writes = true},
     {.id = "lab.set.text",
-     .usage = "thcli lab set <pack|file.8ld> --text <key> --language <name> --value <text> --out <copy>",
+     .usage = "thcli lab set <pack|file.8ld> --text <key> --language <name> --value <text> --out <copy> [--json]",
      .description = "one string of a string table: the cell of the key in the column of the language rewritten in "
                     "the XML, every other byte kept; 28/11 (82-85, 90 of System.psp) set, a .8ld enciphered again "
                     "with its seed; the copy read back",
@@ -807,6 +944,7 @@ constexpr Option kCopyEntityOptions[] = {
     kNewId,
     {.name = "keep-name", .meaning = "the copy of an entity keeps the script name"},
     kOut,
+    kJsonOption,
 };
 constexpr Option kCopyRecordOptions[] = {
     {.name = "chunk",
@@ -815,11 +953,12 @@ constexpr Option kCopyRecordOptions[] = {
      .meaning = "the chunk of the copy of a record; the next index of its namespace and kind unless given"},
     kNewId,
     kOut,
+    kJsonOption,
 };
 constexpr Form kCopyForms[] = {
     {.id = "lab.copy.entity",
      .usage = "thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] "
-              "--out <copy>",
+              "--out <copy> [--json]",
      .description = "a copy of an entity at the end of the list of its group, with the next free id of the map (one "
                     "above the highest id of its records), the position given with the navigation cell 22/23 "
                     "following it, and no script name unless kept",
@@ -827,7 +966,7 @@ constexpr Form kCopyForms[] = {
      .options = kCopyEntityOptions,
      .writes = true},
     {.id = "lab.copy.record",
-     .usage = "thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <id>] --out <copy>",
+     .usage = "thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <id>] --out <copy> [--json]",
      .description = "a copy of a record of a pack: the next chunk index of its namespace and kind, the global id "
                     "from item 19, which goes up by one",
      .arguments = kSetRecordArguments,
@@ -835,18 +974,18 @@ constexpr Form kCopyForms[] = {
      .writes = true},
 };
 
-constexpr Option kRemoveEntityOptions[] = {kEntity, kOut};
-constexpr Option kRemoveRecordOptions[] = {kOut};
+constexpr Option kRemoveEntityOptions[] = {kEntity, kOut, kJsonOption};
+constexpr Option kRemoveRecordOptions[] = {kOut, kJsonOption};
 constexpr Form kRemoveForms[] = {
     {.id = "lab.remove.entity",
-     .usage = "thcli lab remove <root> <map.omp> --entity <id|name> --out <copy>",
+     .usage = "thcli lab remove <root> <map.omp> --entity <id|name> --out <copy> [--json]",
      .description = "an entity taken out of its list; what refers to an entity by id or by name is listed and left "
                     "as it is",
      .arguments = kSetEntityArguments,
      .options = kRemoveEntityOptions,
      .writes = true},
     {.id = "lab.remove.record",
-     .usage = "thcli lab remove <root> <file>|<chunk> --out <copy>",
+     .usage = "thcli lab remove <root> <file>|<chunk> --out <copy> [--json]",
      .description = "a record of a pack taken out of its list",
      .arguments = kSetRecordArguments,
      .options = kRemoveRecordOptions,
@@ -875,11 +1014,12 @@ constexpr Option kAddOptions[] = {
      .placeholder = "<id>",
      .meaning = "the id of the new entity; the next free id of the map unless given"},
     kOut,
+    kJsonOption,
 };
 constexpr Form kAddForms[] = {
     {.id = "lab.add",
      .usage = "thcli lab add <root> <map.omp> --template <global id|name> --position <x,y,z> [--group <name>] "
-              "[--rotation <yaw,pitch,roll>] [--seed <0..255>] [--id <id>] --out <copy>",
+              "[--rotation <yaw,pitch,roll>] [--seed <0..255>] [--id <id>] --out <copy> [--json]",
      .description = "a new entity from a template at the end of the list of a group (BASE unless named): the class "
                     "bytes from the template's, the fields every entity of its class carries with the values most "
                     "of them hold, the id, template, position, navigation cell and rotation from the request; a "
@@ -925,14 +1065,21 @@ int labRewrite(const Args& args)
         return fail(status.error().message);
     }
     const auto mismatch = std::mismatch(written.begin(), written.end(), original.begin(), original.end());
+    RewriteOutcome outcome{kind, data->size(), std::nullopt};
+    if (mismatch.first != written.end() || mismatch.second != original.end()) {
+        outcome.differsAt = static_cast<u64>(mismatch.first - written.begin());
+    }
+    if (args.has("json")) {
+        printJson(rewriteJson(path, out, outcome));
+        return outcome.differsAt ? 1 : 0;
+    }
     line("{}: {} bytes read, {} bytes written to {}", container::fileKindName(kind), data->size(), written.size(),
          file::toUtf8(out));
-    if (mismatch.first == written.end() && mismatch.second == original.end()) {
-        line("identical to the {}", kind == container::FileKind::PackedPack ? "unpacked image" : "original");
+    if (!outcome.differsAt) {
+        line("identical to the {}", comparedWith(kind));
         return 0;
     }
-    line("differs from the {} at byte {}", kind == container::FileKind::PackedPack ? "unpacked image" : "original",
-         static_cast<u64>(mismatch.first - written.begin()));
+    line("differs from the {} at byte {}", comparedWith(kind), *outcome.differsAt);
     return 1;
 }
 
@@ -967,6 +1114,10 @@ int labSet(const Args& args)
     }
     if (Status status = file::writeAll(out, edit->edit.file); !status) {
         return fail(status.error().message);
+    }
+    if (args.has("json")) {
+        printJson(setJson(*target, *edit, *value, out));
+        return 0;
     }
     printSetEdit(*target, *edit, out);
     return 0;

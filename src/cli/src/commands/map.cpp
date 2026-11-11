@@ -81,6 +81,7 @@ struct MapRun
     std::unique_ptr<map::TemplateIndex> templates;
     std::vector<map::ResolvedZone> zones;
     std::map<u32, std::string> zoneTails; // entity id -> the tail of its line
+    std::optional<json::Value> written;   // the CSV of --csv, as the document lists it
 };
 
 /// The number of entities of every family (the second class byte) over all groups.
@@ -135,12 +136,16 @@ void resolveZones(MapRun& run)
 
 /// Writes the entity CSV --csv names and prints the line about it unless --json
 /// is given; the exit code when the file cannot be written, nothing otherwise.
-std::optional<int> writeEntityCsv(const MapRun& run)
+std::optional<int> writeEntityCsv(MapRun& run)
 {
     const std::filesystem::path out = file::fromUtf8(run.args.get("csv"));
     if (const Status status = file::writeText(out, exporter::buildEntityCsv(run.m, *run.templates)); !status) {
         return fail(status.error().message);
     }
+    json::Value item = writtenFile(out);
+    item.set("entities", run.m.entityCount());
+    run.written = json::Value::array();
+    run.written->push(std::move(item));
     if (!run.args.has("json")) {
         line("wrote      : {} entities  ->  {}", run.m.entityCount(), file::toUtf8(out));
     }
@@ -451,6 +456,9 @@ json::Value mapJson(const MapRun& run)
     }
     if (run.calls) {
         out.set("calls", exporter::scriptCallsJson(m, *run.calls));
+    }
+    if (run.written) {
+        out.set("written", *run.written);
     }
     return out;
 }

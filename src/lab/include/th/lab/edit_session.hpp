@@ -283,6 +283,8 @@ private:
 inline constexpr int kRecipeVersion = 1;
 
 [[nodiscard]] Result<json::Value> recipeOf(const EditSession& session);
+/// One edit as the recipe keeps it, the object described above.
+[[nodiscard]] json::Value recipeEditJson(const SessionEdit& edit);
 
 /// "<file name>.recipe.json" beside the file.
 [[nodiscard]] std::filesystem::path recipePathOf(const std::filesystem::path& file);

@@ -88,9 +88,9 @@ const Description kVideoDescription{.summary = "video: size, fps, frames, audio 
 namespace {
 
 /// The frame of --frame decoded and written to the file the second argument
-/// names, with a line of what was written unless the line holds --json; the
-/// exit code.
-int writeFrame(const Args& args, video::VideoDecoder& decoder, const video::VideoInfo& info)
+/// names, added to `written`, with a line of what was written unless the line
+/// holds --json; the exit code.
+int writeFrame(const Args& args, video::VideoDecoder& decoder, const video::VideoInfo& info, json::Value& written)
 {
     const long long wanted = args.getInt("frame", 0);
     if (wanted < 0) {
@@ -118,6 +118,10 @@ int writeFrame(const Args& args, video::VideoDecoder& decoder, const video::Vide
     if (const Status status = writeTga(out, info.width, info.height, frame.rgba); !status) {
         return fail(status.error().message);
     }
+    json::Value item = writtenFile(out);
+    item.set("frame", frame.index);
+    item.set("time", frame.timeSeconds);
+    written.push(std::move(item));
     if (!args.has("json")) {
         line("wrote      : frame {} at {} s  ->  {}", frame.index, frame.timeSeconds, file::toUtf8(out));
     }
@@ -139,14 +143,19 @@ int runVideo(const Args& args)
     if (!asJson) {
         printVideoText(path, info);
     }
+    json::Value written = json::Value::array();
     if (args.fits("video.frame")) {
-        if (const int code = writeFrame(args, **decoder, info); code != 0) {
+        if (const int code = writeFrame(args, **decoder, info, written); code != 0) {
             return code;
         }
     }
     // the document goes out once the frame is written
     if (asJson) {
-        printJson(videoJson(path, info));
+        json::Value out = videoJson(path, info);
+        if (args.fits("video.frame")) {
+            out.set("written", std::move(written));
+        }
+        printJson(out);
     }
     return 0;
 }

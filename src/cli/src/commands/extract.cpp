@@ -57,6 +57,16 @@ const Description kExtractDescription{.summary = "raw bytes of the main list rec
 
 namespace {
 
+/// One file extract wrote, as `written` lists it, with the chunk and the name
+/// of its record.
+json::Value extractedJson(const std::filesystem::path& file, const container::AssetRecord& record)
+{
+    json::Value item = writtenFile(file);
+    item.set("chunk", record.chunk);
+    item.set("name", record.name);
+    return item;
+}
+
 /// Writes every main list record of the pack into the folder of --all and prints a line, or one JSON
 /// object, of what it wrote; returns the exit code of the command.
 int extractAll(const Args& args, const std::filesystem::path& path, const container::Pack& pack)
@@ -74,12 +84,7 @@ int extractAll(const Args& args, const std::filesystem::path& path, const contai
             return fail(status.error().message);
         }
         if (asJson) {
-            json::Value item = json::Value::object();
-            item.set("chunk", record.chunk);
-            item.set("name", record.name);
-            item.set("file", file::toUtf8(file));
-            item.set("bytes", bytes.size());
-            extracted.push(std::move(item));
+            extracted.push(extractedJson(file, record));
         } else {
             line("{}  {} bytes  ->  {}", record.chunk, bytes.size(), file::toUtf8(file));
         }
@@ -87,7 +92,7 @@ int extractAll(const Args& args, const std::filesystem::path& path, const contai
     if (asJson) {
         json::Value out = json::Value::object();
         out.set("pack", file::toUtf8(path));
-        out.set("extracted", std::move(extracted));
+        out.set("written", std::move(extracted));
         printJson(out);
     }
     return 0;
@@ -109,16 +114,11 @@ int extractOne(const Args& args, const std::filesystem::path& path, const contai
         return fail(status.error().message);
     }
     if (args.has("json")) {
-        json::Value item = json::Value::object();
-        item.set("chunk", record->chunk);
-        item.set("name", record->name);
-        item.set("file", file::toUtf8(out));
-        item.set("bytes", bytes.size());
         json::Value extracted = json::Value::array();
-        extracted.push(std::move(item));
+        extracted.push(extractedJson(out, *record));
         json::Value result = json::Value::object();
         result.set("pack", file::toUtf8(path));
-        result.set("extracted", std::move(extracted));
+        result.set("written", std::move(extracted));
         printJson(result);
     } else {
         line("{}  {} bytes  ->  {}", record->chunk, bytes.size(), file::toUtf8(out));
