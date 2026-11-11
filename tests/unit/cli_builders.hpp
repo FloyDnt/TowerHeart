@@ -77,12 +77,47 @@ struct Ran
     std::string error;
 };
 
-/// One run of a command as the dispatch makes it: the line passes the checks
-/// before a command runs, and the command asks for no option its description
-/// does not list.
-inline Ran ran(int (*command)(const th::cli::Args&), const std::vector<std::string>& words)
+/// A line run as main() runs it: parsed, then dispatched.
+inline Ran dispatched(const std::vector<std::string>& words)
 {
     const th::cli::Args args = argsOf(words);
+    Ran out;
+    out.error = captured(stderr, "dispatched_error.txt", [&] {
+        out.out = captured(stdout, "dispatched_out.txt", [&] { out.code = th::cli::dispatch(args); });
+    });
+    return out;
+}
+
+/// A form with the words that name its command, `lab set` for a subcommand.
+struct NamedForm
+{
+    std::vector<std::string> words;
+    const th::cli::Form* form = nullptr;
+};
+
+/// Every form of every command and subcommand in the order of the help.
+inline std::vector<NamedForm> everyForm()
+{
+    std::vector<NamedForm> forms;
+    for (const th::cli::Command& command : th::cli::commandTable()) {
+        for (const th::cli::Form& form : command.description->forms) {
+            forms.push_back({{std::string(command.name)}, &form});
+        }
+        for (const th::cli::Command& subcommand : command.description->subcommands) {
+            for (const th::cli::Form& form : subcommand.description->forms) {
+                forms.push_back({{std::string(command.name), std::string(subcommand.name)}, &form});
+            }
+        }
+    }
+    return forms;
+}
+
+/// One run of a command as the dispatch makes it: the line passes the checks
+/// before a command runs, which name the forms it fits, and the command asks
+/// for no option its description does not list.
+inline Ran ran(int (*command)(const th::cli::Args&), const std::vector<std::string>& words)
+{
+    th::cli::Args args = argsOf(words);
     int refused = -1;
     const std::string refusal = captured(stderr, "ran_refusal.txt", [&] { refused = th::cli::checkCall(args); });
     INFO(refusal);

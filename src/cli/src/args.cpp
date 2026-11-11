@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cxxopts.hpp>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -17,17 +19,24 @@ namespace th::cli {
 
 std::optional<long long> readNumber(std::string_view text)
 {
-    const std::string whole(text);
-    size_t used = 0;
-    try {
-        const long long value = std::stoll(whole, &used, 0);
-        if (used == whole.size()) {
-            return value;
-        }
-    } catch (const std::logic_error&) {
-        // no digits, or more than a long long holds
+    const bool negative = text.starts_with('-');
+    if (negative || text.starts_with('+')) {
+        text.remove_prefix(1);
     }
-    return std::nullopt;
+    // 0x opens hexadecimal digits; a leading zero alone is a decimal digit
+    int base = 10;
+    if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        base = 16;
+        text.remove_prefix(2);
+    }
+    unsigned long long magnitude = 0;
+    const char* end = text.data() + text.size();
+    const std::from_chars_result read = std::from_chars(text.data(), end, magnitude, base);
+    const unsigned long long most = negative ? 1ULL << 63 : (1ULL << 63) - 1;
+    if (text.empty() || read.ec != std::errc() || read.ptr != end || magnitude > most) {
+        return std::nullopt;
+    }
+    return negative ? static_cast<long long>(0 - magnitude) : static_cast<long long>(magnitude);
 }
 
 void Args::noteAsked(const std::string& key) const
@@ -35,6 +44,11 @@ void Args::noteAsked(const std::string& key) const
     if (described != nullptr && undeclared && !isCommonOption(key) && findOption(*described, key) == nullptr) {
         undeclared->push_back(key);
     }
+}
+
+bool Args::fits(std::string_view form) const
+{
+    return std::find(forms.begin(), forms.end(), form) != forms.end();
 }
 
 bool Args::has(const std::string& key) const
@@ -159,11 +173,29 @@ LineShape lineShape(int argc, char** argv)
         const size_t equals = arg.find('=');
         const std::string name(arg.substr(2, equals == std::string_view::npos ? std::string_view::npos : equals - 2));
         shape.names.insert(name);
-        if (equals == std::string_view::npos && takesValueEverywhere(name)) {
+        // a token that starts with two dashes is never the value of the option in front of it
+        if (equals == std::string_view::npos && takesValueEverywhere(name) && i + 1 < argc &&
+            !std::string_view(argv[i + 1]).starts_with("--")) {
             ++i;
         }
     }
     return shape;
+}
+
+/// Whether the line holds --json, read off its tokens in front of `--`:
+/// `--json` or `--json=...`.
+bool holdsJsonToken(int argc, char** argv)
+{
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--") {
+            return false;
+        }
+        if (arg == "--json" || arg.starts_with("--json=")) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The row of an option for the running command: a common option, or one of
@@ -176,6 +208,37 @@ const Option* takenOption(const Command* running, std::string_view name)
         }
     }
     return running != nullptr ? findOption(*running, name) : nullptr;
+}
+
+/// Whether the option takes a value the way the running command takes it, or
+/// the descriptions read it where the command does not.
+bool takesValueOn(const Command* running, std::string_view name)
+{
+    const Option* taken = takenOption(running, name);
+    return taken != nullptr ? taken->kind != Kind::Flag : takesValueEverywhere(name);
+}
+
+/// The first option of the line that takes a value and is followed by a token
+/// that starts with two dashes, or by nothing: such a token is never a value
+/// (a value that starts with two dashes goes as --value=--x; one dash, -1, is a
+/// value). Nothing when every value is there.
+std::optional<std::string> missingValue(int argc, char** argv, const Command* running)
+{
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--") {
+            break;
+        }
+        if (!arg.starts_with("--") || arg.find('=') != std::string_view::npos ||
+            !takesValueOn(running, arg.substr(2))) {
+            continue;
+        }
+        if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with("--")) {
+            return std::string(arg.substr(2));
+        }
+        ++i;
+    }
+    return std::nullopt;
 }
 
 /// Every option the descriptions or the line name, declared the way the
@@ -199,7 +262,7 @@ void declareOptions(cxxopts::Options& opts, const Command* running, const std::s
             continue;
         }
         const Option* taken = takenOption(running, name);
-        const bool value = taken != nullptr ? taken->kind != Kind::Flag : takesValueEverywhere(name);
+        const bool value = takesValueOn(running, name);
         if (taken == nullptr && !value) {
             opts.add_options()(name, "", cxxopts::value<std::string>()->implicit_value(""));
         } else if (!value) {
@@ -213,20 +276,31 @@ void declareOptions(cxxopts::Options& opts, const Command* running, const std::s
     opts.parse_positional({"command", "positional"});
 }
 
+/// What the parse knows of the line it refuses: the row of its command and
+/// whether it holds --json.
+struct Refused
+{
+    const Command* running = nullptr;
+    bool asJson = false;
+};
+
 /// The parse refused: the reason and the usage of the running command on
-/// stderr, exit code 2.
-void refuseLine(Args& args, const Command* running, const std::string& reason)
+/// stderr, with --json the error document on stdout; exit code 2.
+void refuseLine(Args& args, const Refused& line, const std::string& reason)
 {
     std::fprintf(stderr, "error: %s\n", reason.c_str());
-    if (running != nullptr) {
-        std::fputs(usageText(*running).c_str(), stderr);
+    if (line.running != nullptr) {
+        std::fputs(usageText(*line.running).c_str(), stderr);
+    }
+    if (line.asJson) {
+        printJson(refusalJson(reason, line.running, {}));
     }
     args.exitCode = 2;
 }
 
 /// The repeatable options taken out of the line before cxxopts sees it, their
 /// values into `args` in order; what is left of the line.
-std::vector<char*> takeRepeated(int argc, char** argv, Args& args, const Command* running)
+std::vector<char*> takeRepeated(int argc, char** argv, Args& args, const Refused& refused)
 {
     std::vector<char*> rest;
     rest.reserve(static_cast<size_t>(argc));
@@ -244,7 +318,7 @@ std::vector<char*> takeRepeated(int argc, char** argv, Args& args, const Command
         } else if (i + 1 < argc) {
             args.options.emplace_back(name, argv[++i]);
         } else {
-            refuseLine(args, running, "Option '" + name + "' is missing an argument");
+            refuseLine(args, refused, "Option '" + name + "' is missing an argument");
         }
     }
     return rest;
@@ -287,7 +361,12 @@ Args parseArgs(int argc, char** argv)
     declareOptions(opts, running, shape.names);
 
     Args args;
-    std::vector<char*> rest = takeRepeated(argc, argv, args, running);
+    const Refused refused{running, holdsJsonToken(argc, argv)};
+    if (const std::optional<std::string> name = missingValue(argc, argv, running)) {
+        refuseLine(args, refused, "Option '" + *name + "' is missing an argument");
+        return args;
+    }
+    std::vector<char*> rest = takeRepeated(argc, argv, args, refused);
     if (args.exitCode >= 0) {
         return args;
     }
@@ -295,7 +374,7 @@ Args parseArgs(int argc, char** argv)
     try {
         result = opts.parse(static_cast<int>(rest.size()), rest.data());
     } catch (const std::exception& e) {
-        refuseLine(args, running, e.what());
+        refuseLine(args, refused, e.what());
         return args;
     }
     fillArgs(result, running, args);

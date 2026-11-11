@@ -25,6 +25,10 @@ add_executable(th_tests
     unit/cli_dispatch_tests.cpp
     unit/cli_description_tests.cpp
     unit/cli_call_tests.cpp
+    unit/cli_form_tests.cpp
+    unit/cli_json_tests.cpp
+    unit/cli_write_tests.cpp
+    unit/cli_read_tests.cpp
     unit/cli_manifest_tests.cpp
     unit/cli_commands_tests.cpp
     unit/shortcut_table_tests.cpp

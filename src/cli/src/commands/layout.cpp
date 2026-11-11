@@ -317,9 +317,6 @@ const Description kLayoutDescription{.summary = "the window layouts of an interf
 
 int runLayout(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "layout"));
-    }
     const std::filesystem::path given = file::fromUtf8(args.positional[0]);
     const std::filesystem::path path = layoutPackPath(given);
     Result<container::Pack> opened = container::Pack::open(path);

@@ -923,6 +923,11 @@ Result<json::Value> recipeOf(const EditSession& session)
     return recipe;
 }
 
+json::Value recipeEditJson(const SessionEdit& edit)
+{
+    return edit_json::editJson(edit);
+}
+
 std::filesystem::path recipePathOf(const std::filesystem::path& file)
 {
     std::filesystem::path out = file;

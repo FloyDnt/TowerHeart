@@ -52,22 +52,6 @@
 
 namespace th::cli {
 
-void print(const std::string& text)
-{
-    std::fputs(text.c_str(), stdout);
-}
-
-int fail(const std::string& message)
-{
-    std::fprintf(stderr, "error: %s\n", message.c_str());
-    return 1;
-}
-
-void printJson(const json::Value& value)
-{
-    print(json::stringify(value) + "\n");
-}
-
 json::Value vec3(const Vec3& v)
 {
     return json::Value(json::Value::Array{v.x, v.y, v.z});
@@ -398,6 +382,128 @@ void printRecordEdit(const lab::SessionEdit& edit)
     for (const std::string& warning : edit.result.warnings) {
         line("warning    : {}", warning);
     }
+}
+
+json::Value writtenFile(const std::filesystem::path& path)
+{
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(path, error);
+    json::Value out = json::Value::object();
+    out.set("file", file::toUtf8(path));
+    out.set("bytes", error ? json::Value() : json::Value(static_cast<unsigned long long>(size)));
+    return out;
+}
+
+json::Value textsJson(const std::vector<std::string>& texts)
+{
+    json::Value out = json::Value::array();
+    for (const std::string& text : texts) {
+        out.push(text);
+    }
+    return out;
+}
+
+namespace {
+
+json::Value sizesJson(u64 oldSize, u64 newSize)
+{
+    json::Value out = json::Value::object();
+    out.set("old", static_cast<unsigned long long>(oldSize));
+    out.set("new", static_cast<unsigned long long>(newSize));
+    return out;
+}
+
+/// Every list from the top to the edit: where it starts, its sizes, entries
+/// and form before and after, and whether it was laid out again.
+json::Value listsJson(const std::vector<container::ListChange>& changes)
+{
+    json::Value lists = json::Value::array();
+    for (const container::ListChange& change : changes) {
+        json::Value item = json::Value::object();
+        item.set("offset", static_cast<unsigned long long>(change.headerOffset));
+        item.set("size", sizesJson(change.oldSize, change.newSize));
+        item.set("entries", sizesJson(change.oldCount, change.newCount));
+        item.set("type", sizesJson(change.oldType, change.newType));
+        item.set("widePairs", sizesJson(change.oldWide, change.newWide));
+        item.set("relaid", change.relaid);
+        item.set("formChanged", change.formChanged);
+        item.set("renumbered", change.renumbered);
+        lists.push(std::move(item));
+    }
+    return lists;
+}
+
+/// A copy, as members of `out`: the original, its subject and class, and the
+/// id or the chunk the copy took.
+void addCopy(json::Value& out, const lab::SessionEdit& edit)
+{
+    const lab::EditRequest& request = edit.request;
+    out.set("from", request.locator.text());
+    out.set("subject", edit.subject);
+    out.set("class", edit.className);
+    if (request.locator.kind == lab::EditLocator::Kind::Entity) {
+        out.set("id", request.newId);
+        out.set("position", request.position.empty() ? json::Value() : json::Value(request.position));
+        out.set("keepName", request.keepName);
+        return;
+    }
+    out.set("chunk", request.newChunk);
+    out.set("id", request.newId != 0 ? json::Value(request.newId) : json::Value());
+}
+
+} // namespace
+
+void addFieldEdit(json::Value& out, const lab::FieldEdit& edit)
+{
+    if (edit.inserted) {
+        json::Value inserted = json::Value::object();
+        inserted.set("place", static_cast<unsigned long long>(edit.insertIndex + 1));
+        inserted.set("behind", edit.insertAfter == 0 ? json::Value() : json::Value(edit.insertAfter));
+        out.set("inserted", std::move(inserted));
+    }
+    if (edit.writtenAs != 0) {
+        out.set("writtenAs", edit.writtenAs);
+    }
+    out.set("oldValue", edit.oldValue);
+    out.set("newValue", edit.newValue);
+    out.set("size", sizesJson(edit.oldSize, edit.newSize));
+    out.set("lists", listsJson(edit.lists));
+    out.set("recomputed", textsJson(edit.recomputed));
+    out.set("warnings", textsJson(edit.warnings));
+}
+
+void addTextEdit(json::Value& out, const lab::SessionEdit& edit)
+{
+    out.set("key", edit.subject.empty() ? edit.request.key : edit.subject);
+    out.set("language", edit.request.language);
+    out.set("cells", textsJson(edit.fields));
+    out.set("edit", lab::recipeEditJson(edit));
+    addFieldEdit(out, edit.result);
+}
+
+void addRecordEdit(json::Value& out, const lab::SessionEdit& edit)
+{
+    const lab::EditRequest& request = edit.request;
+    out.set("edit", lab::recipeEditJson(edit));
+    if (request.kind == lab::EditRequest::Kind::Add) {
+        out.set("subject", edit.subject);
+        out.set("template", request.templateId);
+        out.set("id", request.newId);
+        out.set("group", request.locator.group);
+        out.set("class", edit.className);
+        out.set("fields", textsJson(edit.fields));
+    } else if (request.kind == lab::EditRequest::Kind::Copy) {
+        addCopy(out, edit);
+    } else {
+        out.set("from", request.locator.text());
+        out.set("subject", edit.subject);
+        out.set("class", edit.className);
+        out.set("references", textsJson(edit.references));
+    }
+    out.set("size", sizesJson(edit.result.oldSize, edit.result.newSize));
+    out.set("lists", listsJson(edit.result.lists));
+    out.set("recomputed", textsJson(edit.result.recomputed));
+    out.set("warnings", textsJson(edit.result.warnings));
 }
 
 /// The template index of the installation, built (or read from the cache

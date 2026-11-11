@@ -19,10 +19,12 @@ constexpr std::array<KindText, 10> kKinds{{
     {"game-root", "the folder of an installation, Resources/ and Maps/ under it; read, never written"},
     {"file", "a file the command reads"},
     {"file-or-root", "a file the command reads, or a game root that stands for a file of it"},
-    {"cache", "a folder the command keeps an index in: read when the index is fresh, written when it is not"},
+    {"cache", "a folder the command keeps an index in: read when the index is fresh, written when it is not, also by "
+              "a form that writes nothing else"},
     {"out-file", "a file the command writes"},
     {"out-folder", "a folder the command writes files into"},
-    {"number", "a whole number: decimal, 0x hexadecimal or 0 octal, nothing behind it"},
+    {"number", "a whole number: decimal, or hexadecimal behind 0x, a sign in front if any and nothing behind it; a "
+               "leading zero does not make it octal (010 is ten)"},
     {"text", "free text: a name, a key, a field path, a value"},
     {"choice", "one of the values the option lists"},
 }};
@@ -45,8 +47,9 @@ constexpr ExitCode kExitCodes[] = {
     {1, "the command ran and failed: a file it could not read or write, a name it could not find, data it "
         "refused, an asset an export could not write; or the tool found a fault in itself (error: internal)"},
     {2, "a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an "
-        "option the command does not take, more arguments than it takes, a number that is not one, an argument or "
-        "an option it needs and was not given"},
+        "option the command does not take, more arguments than it takes, a number that is not one, a line that fits "
+        "no form of the command (an argument or an option the form needs and the line does not give, an option of "
+        "another form, two options of a group)"},
 };
 
 } // namespace

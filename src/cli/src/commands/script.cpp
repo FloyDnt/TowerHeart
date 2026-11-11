@@ -302,9 +302,6 @@ const Description kScriptDescription{.summary = "Lua 5.0 byte code listing of th
 
 int runScript(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "script"));
-    }
     ScriptFile input;
     input.path = file::fromUtf8(args.positional[0]);
     Result<Bytes> data = file::readAll(input.path);

@@ -303,13 +303,62 @@ error: info takes no option --depth; thcli help info lists what it takes
 usage: thcli info <file> [--json]
 ```
 
+A line runs when it fits a form of its command: the count of its arguments lies between the required ones
+and all of them, it gives no option the form does not list (the common options aside), every option the form
+requires, and exactly one option of each group of the form (`--value` or `--value-file`). A line that fits no
+form is refused with the reason of the form nearest it: what that form needs and the line does not give, what
+the line gives and that form does not take. The nearest form is the one that leaves the fewest of the line's
+arguments and options untaken, then the one that misses the fewest of what it needs; forms that tie are all
+named, and a command of several forms names the form:
+
+```
+error: lab copy needs --entity (form lab.copy.entity)
+usage: thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] --out <copy>
+       thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <id>] --out <copy>
+```
+
+The two forms of `text` both take one path, a game root or a file of one; a line fits both, and the command
+tells them apart by what the path is.
+
+A token that starts with two dashes is never the value of the option in front of it: `--root --json` and
+`--depth --children 3` give `--root` and `--depth` no value and are refused with exit 2 and the usage. A value
+that starts with two dashes goes with `=` (`--value=--json`); one that starts with one dash stands as it is
+(`--value -1`, `--i32 -5`).
+
 Every command ends with one of three exit codes:
 
 | code | meaning |
 |---|---|
 | 0 | the command did what it was asked |
 | 1 | the command ran and failed: a file it could not read or write, a name it could not find, data it refused, an asset an export could not write; or the tool found a fault in itself (`error: internal`) |
-| 2 | a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an option the command does not take, more arguments than it takes, a number that is not one, an argument or an option it needs and was not given; the reason and the usage of the command go to stderr, nothing to stdout |
+| 2 | a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an option the command does not take, more arguments than it takes, a number that is not one, a line that fits no form of the command (an argument or an option the form needs and the line does not give, an option of another form, two options of a group); the reason and the usage of the command go to stderr, nothing to stdout |
+
+A line that holds `--json` gets exactly one JSON document on stdout whatever happens, printed once the outcome
+is known: the document of the command, or an error document; stderr keeps its text and the exit codes stay.
+
+```
+{
+  "error": {
+    "kind": "usage",
+    "message": "lab copy needs --entity (form lab.copy.entity)",
+    "form": "lab.copy.entity",
+    "usage": [
+      "thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] --out <copy>",
+      "thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <id>] --out <copy>"
+    ]
+  }
+}
+```
+
+`kind` is `usage` for a wrong call (exit 2: a line that fits no form, an unknown command or subcommand, a
+refusal of the parser), `failed` for a command that ran and failed (exit 1) and `internal` for a fault of the
+tool (exit 1); `message` is the text stderr prints behind `error:` (for an unknown command its line). A wrong
+call adds `form`, the id of the form nearest the line (null when the line names no command or subcommand or the
+parser refused it), and `usage`, the usage of each form of the command (none for an unknown command). A run that
+ends with a code other than 0 always carries `error`, and stderr carries the same message behind `error:`, with
+`--json` or without. A command that fails with a result of its own keeps the result beside `error` in the one
+document: `export` its report when an asset could not be written (the message says how many), `lab rewrite`
+its members when the copy is not the image it is compared with (the message says where it differs).
 
 `thcli help --json` prints the manifest, one JSON document from which a script or a program that drives the
 tool learns the commands; `thcli help <command> [<subcommand>] --json` (or `--help --json` behind the
@@ -334,7 +383,15 @@ exactly one is given share a group, empty for the others) and `meaning`.
 The kinds: `flag` (an option without a value), `game-root` (the folder of an installation, read only), `file`
 (a file the command reads), `file-or-root` (a file, or a game root that stands for a file of it), `cache` (a
 folder the command keeps an index in and writes it to when it is stale), `out-file` and `out-folder` (what the
-command writes), `number` (a whole number: decimal, `0x` hexadecimal or `0` octal), `text` and `choice`.
+command writes), `number` (a whole number: decimal, or hexadecimal behind `0x`, with a sign in front if any; a
+leading zero does not make it octal, `010` is ten and `08` eight), `text` and `choice`. Every value of the kind
+`number` is read by that one rule; an option that takes a range (`--seed` 0 to 255, `--id` above zero) says so
+when the value lies outside it.
+
+A form whose `writes` is true writes on every run that ends with 0, and one whose `writes` is false never
+writes: `map` writes its CSV in the form `map.csv`, `texture` its picture in the form `texture.tga`. Two
+things stay as they are and say so in their meaning: `export --dry-run` writes no export, and a `cache` folder
+is written whenever its index is stale, by any form.
 
 ### Look at the installation
 
@@ -364,6 +421,16 @@ lightset2.dta: packed resource pack (1 094 bytes)
   title      : CS_gates
 ```
 
+`scan --json` gives `root`, `files` (their count) and `kinds` (each `kind` with its `files` and `bytes`), with
+`--list` also `list`, each file with its `kind`, `bytes` and `path`. `dump --json` gives `file`, `offset`, `end`
+and `tree`; `lab tree --json` the file or the record (`file`, `chunk`, `name`, `offset`, `size`, a record also
+`class` and `fields`) and `tree`. A node of the tree has `id`, `offset`, `size`, `type` (`list`, `record`,
+`string`, `int32`, `floats` or `raw`), `name` (as the schema names it, empty where it does not), a leaf its
+`value` as the text shows it, a list or a record its `entries` and a record its `class`, then `children` and
+`cut`, whether `--depth` or `--children` left nodes below it out; the tree is cut where the text is. The
+markdown table of `lab schema --class <c> --markdown` is a form of its own (`lab.schema.markdown`, both options
+required); with `--json` its document holds `class` and the table as one string, `markdown`.
+
 Seven loose files in the root of the installation (`lightset1.dta` to `lightset6.dta` and `diffuse1.clr`)
 are packs of the console build written through its compressor. Every command that takes a pack, and the
 Format Lab, reads them as the pack inside.
@@ -372,7 +439,7 @@ Format Lab, reads them as the pack inside.
 
 ```powershell
 thcli model $pack "[FIRE_BEETLE]OBJ\10"        # skeleton, mesh slots, animations
-thcli texture $pack "[FIRE_BEETLE]TX\9" out.tga # size, mips, faces; the optional file is the picture
+thcli texture $pack "[FIRE_BEETLE]TX\9" out.tga # size, mips, faces; with a file name, the picture
 thcli sound $pack "[FIRE_BEETLE]SFX\10"        # codec, rate, channels, frames, loop
 thcli video "$game\Video\Attract.bik"          # size, frame rate, frames, audio track
 thcli video "$game\Video\Attract.bik" --frame 100 frame.tga   # one decoded frame
@@ -492,6 +559,7 @@ thcli lab unknown $game --class mesh           # only the fields the schema does
 thcli lab diff $game $key "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\5"   # two records
 thcli lab find $pack --text beet_hop01 --limit 3   # offsets of a value
 thcli lab schema --class model                 # the known fields of a class; needs no game
+thcli lab schema --class model --markdown      # the same as the field table of a format note
 thcli lab rewrite $pack --out copy.prp         # the file written back from the parsed lists, byte for byte
 thcli lab set $game $key --field 21 --value Bug --out copy.prp   # one field changed in a copy of the file
 thcli lab set $game Maps/Tower/Tower.omp --entity 33554756 --field position --value "308.5,168.08,255.35" --out copy.omp
@@ -545,6 +613,33 @@ recipe as `{"batch": "<label>", "edits": [ ... ]}` and replayed as one; a refuse
 `thcli mod apply <recipe.json> --game $game --out mod` replays a recipe on the file of another
 installation and refuses one made for other bytes; a mod folder inside the game folder is refused.
 
+Every form that writes takes `--json`, and its document names what it wrote in one member, `written`: an
+array with an object for each file, `file` (its path) and `bytes` (its size on disk). `export` names its
+folder instead: `folder`, `report` (its `report.json`), `files` and `bytes` (the totals of the report); `export
+--dry-run` gives an empty array. Beside `written`:
+
+- `extract`: `pack`; each file of `written` carries the `chunk` and the `name` of its record (the member was
+  called `extracted` before contract 2);
+- `texture <pack> <chunk> <out.tga>`: the report of the texture; the picture with its `face`, `mip`, `width`
+  and `height`; `video ... --frame N <out.tga>`: the report of the video; the frame with its `frame` and `time`;
+  `map ... --csv <out>`: the summary of the map; the CSV with its `entities`;
+- `lab rewrite`: `file`, `kind`, `read` (the bytes read), `comparedWith` (`original`, or `unpacked image` for a
+  console pack), `identical` and `differsAt` (the first byte that differs, null when none); a copy that differs
+  ends with 1, `error` in front of these members;
+- `lab set`: `file`, `record` and `flag` (null for a walk), `class`, `field` (`path`, `name`, `type`), `edit`
+  (the request as a recipe keeps it), `oldValue`, `newValue`, `size` (`old`, `new`), `lists` (each list from the
+  top to the field: `offset`, `size`, `entries`, `type` and `widePairs` as `old` and `new`, `relaid`,
+  `formChanged`, `renumbered`), `recomputed`, `warnings`, `inserted` and `writtenAs` where they apply, and
+  `readBack`, the check of the copy; with `--text`: `key`, `language`, `cells`, and `readBack` is the string
+  read from the copy;
+- `lab copy`, `lab remove`, `lab add`: `file`, `record`, `edit`; a copy `from`, `subject`, `class` and the
+  `id` it took (an entity also `position` and `keepName`, a record its `chunk`), a removal the `references`
+  that still point at it, a new entity `subject`, `template`, `id`, `group`, `class` and `fields`; then `size`,
+  `lists`, `recomputed`, `warnings` and `readBack`;
+- `mod recipe`, `mod apply`: `file`, `size`, `edits` (each with its `label`, its `edit` and what it did, a
+  batch with its `parts`), `recipe` (the recipe as written beside the file); `written` holds the file and the
+  recipe.
+
 ```
 Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record (75,0,65,0), 11 fields
   [20] chunk @1946818 +23  "[FIRE_BEETLE]OBJ\10"
@@ -557,8 +652,9 @@ Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record
 common options: --verbose  --quiet  --log <file>  --help
 ```
 
-`--json` replaces the text report of a command that takes it with one machine readable JSON document on
-stdout, for scripting and automated checks; the forms that take it say so in the help and in the manifest.
+`--json` replaces the text report of a command with one machine readable JSON document on stdout, for
+scripting and automated checks; every form takes it, and a line with `--json` that fails or is refused gets
+the error document instead.
 `--quiet` lowers logging to errors only; `--log <file>` also writes every log line to that file; `--help`
 prints the help of the command instead of running it.
 

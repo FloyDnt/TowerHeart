@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -67,25 +68,18 @@ std::string unknownCommandMessage(std::string_view name)
 
 int refuseUnknownCommand(std::string_view name)
 {
-    std::fputs(unknownCommandMessage(name).c_str(), stderr);
+    const std::string message = unknownCommandMessage(name);
+    std::fputs(message.c_str(), stderr);
+    noteRefusal(message.substr(0, message.size() - 1), nullptr, {});
     return 2;
 }
 
-int refuse(const Command& command, const std::string& message)
+int refuse(const Command& command, const std::string& message, std::string_view form)
 {
     std::fprintf(stderr, "error: %s\n", message.c_str());
     std::fputs(usageText(command).c_str(), stderr);
+    noteRefusal(message, &command, form);
     return 2;
-}
-
-int refuseCall(const Args& args, const std::string& message)
-{
-    const Command* command = args.described != nullptr ? args.described : findCommand(args.command);
-    if (command == nullptr) {
-        std::fprintf(stderr, "error: %s\n", message.c_str());
-        return 2;
-    }
-    return refuse(*command, message);
 }
 
 namespace {
@@ -108,71 +102,6 @@ size_t argumentCount(const Args& args)
     return args.positional.size() - (subcommand && !args.positional.empty() ? 1 : 0);
 }
 
-const Form* findForm(std::string_view id)
-{
-    for (const Command& command : commandTable()) {
-        for (const Form* form : formsOf(command)) {
-            if (form->id == id) {
-                return form;
-            }
-        }
-    }
-    return nullptr;
-}
-
-/// Whether the line gives the option: a flag, or a value that is not empty.
-bool isGiven(const Args& args, const Option& option)
-{
-    return std::any_of(args.options.begin(), args.options.end(), [&option](const auto& given) {
-        return given.first == option.name && (option.kind == Kind::Flag || !given.second.empty());
-    });
-}
-
-/// The options of one group of the form, `--a or --b`, when the line gives
-/// none of them; empty when it gives one.
-std::string missingGroup(const Form& form, std::string_view group, const Args& args)
-{
-    std::string names;
-    for (const Option& option : form.options) {
-        if (option.group != group) {
-            continue;
-        }
-        if (isGiven(args, option)) {
-            return {};
-        }
-        names += (names.empty() ? "" : " or ") + ("--" + std::string(option.name));
-    }
-    return names;
-}
-
-/// What the form needs that the line does not give: the required arguments
-/// behind the `given` ones, the required options, a group none of whose
-/// options is given.
-std::vector<std::string> missingParts(const Form& form, const Args& args, size_t given)
-{
-    std::vector<std::string> parts;
-    for (size_t i = given; i < form.arguments.size(); ++i) {
-        if (form.arguments[i].required) {
-            parts.push_back(spellingOf(form.arguments[i]));
-        }
-    }
-    std::vector<std::string_view> groups;
-    for (const Option& option : form.options) {
-        if (option.required && !isGiven(args, option)) {
-            parts.push_back("--" + std::string(option.name));
-        }
-        if (!option.group.empty() && std::find(groups.begin(), groups.end(), option.group) == groups.end()) {
-            groups.push_back(option.group);
-        }
-    }
-    for (const std::string_view group : groups) {
-        if (std::string names = missingGroup(form, group, args); !names.empty()) {
-            parts.push_back(std::move(names));
-        }
-    }
-    return parts;
-}
-
 /// The names of the subcommands of lab or mod.
 std::string subcommandNames(const Command& command)
 {
@@ -183,38 +112,64 @@ std::string subcommandNames(const Command& command)
     return names;
 }
 
-/// An option of the line no form of the running command takes.
-int checkOptions(const Command& running, const std::string& words, const Args& args)
+/// An option of the line no form of the running command takes; `form` is the
+/// form nearest the line.
+int checkOptions(const Command& running, const std::string& words, const Args& args, std::string_view form)
 {
     for (const auto& [name, value] : args.options) {
         if (!isCommonOption(name) && findOption(running, name) == nullptr) {
-            return refuse(
-                running, str::format("{} takes no option --{}; thcli help {} lists what it takes", words, name, words));
+            return refuse(running,
+                          str::format("{} takes no option --{}; thcli help {} lists what it takes", words, name, words),
+                          form);
         }
     }
     return -1;
 }
 
 /// More arguments than any form of the running command takes.
-int checkArgumentCount(const Command& running, const std::string& words, size_t given)
+int checkArgumentCount(const Command& running, const std::string& words, size_t given, std::string_view form)
 {
     const size_t most = mostArguments(running);
     if (given <= most) {
         return -1;
     }
-    const std::string takes = most == 0 ? std::string("no argument") : str::format("at most {} argument", most);
-    return refuse(running, str::format("{} takes {}{}, {} given", words, takes, most > 1 ? "s" : "", given));
+    return refuse(running, words + " " + argumentCountText(most, given), form);
 }
 
 /// A value of the kind number that is not a whole number.
-int checkNumbers(const Command& running, const Args& args)
+int checkNumbers(const Command& running, const Args& args, std::string_view form)
 {
     for (const auto& [name, value] : args.options) {
         const Option* option = findOption(running, name);
         if (option != nullptr && option->kind == Kind::Number && !readNumber(value)) {
-            return refuse(running, str::format("--{} takes a number, not \"{}\"", name, value));
+            return refuse(running, str::format("--{} takes a number, not \"{}\"", name, value), form);
         }
     }
+    return -1;
+}
+
+/// The checks of the forms of the running command: an option none of them
+/// takes, more arguments than any takes and a number that is none, each
+/// refused for the command as a whole; then a form the line fits, or the
+/// reason of the nearest.
+int checkForms(const Command& running, const std::string& words, Args& args)
+{
+    const size_t given = argumentCount(args);
+    const FormFit fit = fitForms(running, words, args, given);
+    const std::string_view form = fit.fitting.empty() ? fit.nearest.front() : fit.fitting.front();
+    if (const int refused = checkOptions(running, words, args, form); refused >= 0) {
+        return refused;
+    }
+    if (const int refused = checkArgumentCount(running, words, given, form); refused >= 0) {
+        return refused;
+    }
+    if (const int refused = checkNumbers(running, args, form); refused >= 0) {
+        return refused;
+    }
+    if (fit.fitting.empty()) {
+        return refuse(running, fit.reason, form);
+    }
+    args.forms = fit.fitting;
     return -1;
 }
 
@@ -253,23 +208,7 @@ int printHelpOf(const Args& args)
 
 } // namespace
 
-std::string missingFrom(const Args& args, std::string_view formId)
-{
-    const Form* form = findForm(formId);
-    const std::string words = commandWords(args);
-    const std::vector<std::string> parts =
-        form != nullptr ? missingParts(*form, args, argumentCount(args)) : std::vector<std::string>();
-    if (parts.empty()) {
-        return words + " cannot run with what the line gives";
-    }
-    std::string joined;
-    for (size_t i = 0; i < parts.size(); ++i) {
-        joined += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
-    }
-    return words + " needs " + joined;
-}
-
-int checkCall(const Args& args)
+int checkCall(Args& args)
 {
     const Command* command = findCommand(args.command.empty() ? "help" : args.command);
     if (command == nullptr) {
@@ -287,13 +226,7 @@ int checkCall(const Args& args)
         }
         words += " " + args.positional[0];
     }
-    if (const int refused = checkOptions(*running, words, args); refused >= 0) {
-        return refused;
-    }
-    if (const int refused = checkArgumentCount(*running, words, argumentCount(args)); refused >= 0) {
-        return refused;
-    }
-    return checkNumbers(*running, args);
+    return checkForms(*running, words, args);
 }
 
 int reportUndeclared(const Args& args, int code)
@@ -309,8 +242,7 @@ int reportUndeclared(const Args& args, int code)
     }
     const std::string words = commandWords(args);
     for (const std::string& name : named) {
-        std::fprintf(stderr, "error: internal: thcli %s asked for --%s, which its description does not list\n",
-                     words.c_str(), name.c_str());
+        faultOfTool(str::format("thcli {} asked for --{}, which its description does not list", words, name));
     }
     return code == 0 ? 1 : code;
 }
@@ -319,21 +251,41 @@ int runSubcommand(const Command& command, const Args& args)
 {
     const Command* subcommand = args.positional.empty() ? nullptr : findSubcommand(command, args.positional[0]);
     if (subcommand == nullptr) {
-        return checkCall(args);
+        Args line = args;
+        return checkCall(line);
     }
     return subcommand->run(args);
 }
 
-int dispatch(const Args& args)
+namespace {
+
+/// The line run: its help, a refusal, or its command; an exception that
+/// leaves a command is a fault of the tool.
+int runLine(const Args& args)
 {
     if (!args.command.empty() && args.has("help")) {
         return printHelpOf(args);
     }
-    if (const int refused = checkCall(args); refused >= 0) {
+    Args line = args;
+    if (const int refused = checkCall(line); refused >= 0) {
         return refused;
     }
-    const Command* command = findCommand(args.command.empty() ? "help" : args.command);
-    return reportUndeclared(args, command->run(args));
+    const Command* command = findCommand(line.command.empty() ? "help" : line.command);
+    int code = 1;
+    try {
+        code = command->run(line);
+    } catch (const std::exception& e) {
+        code = faultOfTool(str::format("thcli {} stopped: {}", commandWords(line), e.what()));
+    }
+    return reportUndeclared(line, code);
+}
+
+} // namespace
+
+int dispatch(const Args& args)
+{
+    JsonReply reply(holdsJson(args));
+    return reply.finish(runLine(args));
 }
 
 } // namespace th::cli

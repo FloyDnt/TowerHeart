@@ -277,9 +277,6 @@ const Description kInfoDescription{.summary = "header and record summary of a pa
 
 int runInfo(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "info"));
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<Bytes> head = file::readHead(path, 512);
     if (!head) {

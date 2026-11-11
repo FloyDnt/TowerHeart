@@ -47,7 +47,55 @@ std::vector<std::string> formIds(const cli::Command& command)
     return ids;
 }
 
+/// Every form of the manifest, those of the subcommands too.
+std::vector<const json::Value*> formsOf(const json::Value& manifest)
+{
+    std::vector<const json::Value*> forms;
+    for (const json::Value& command : manifest.get("commands").asArray()) {
+        for (const json::Value& form : command.get("forms").asArray()) {
+            forms.push_back(&form);
+        }
+        for (const json::Value& subcommand : command.get("subcommands").asArray()) {
+            for (const json::Value& form : subcommand.get("forms").asArray()) {
+                forms.push_back(&form);
+            }
+        }
+    }
+    return forms;
+}
+
+bool isOutput(const json::Value& term)
+{
+    return term.get("kind").asString() == "out-file" || term.get("kind").asString() == "out-folder";
+}
+
 } // namespace
+
+TEST_CASE("a form that writes always writes: what it writes is required, but where a default stands in", "[cli]")
+{
+    const json::Value manifest = printed({"help", "--json"});
+    std::vector<std::string> optional;
+    for (const json::Value* form : formsOf(manifest)) {
+        const std::string id = form->get("id").asString();
+        INFO(id);
+        bool names = false;
+        for (const json::Value& argument : form->get("arguments").asArray()) {
+            names = names || isOutput(argument);
+            if (isOutput(argument) && !argument.get("required").asBool()) {
+                optional.push_back(id + " " + argument.get("spelling").asString());
+            }
+        }
+        for (const json::Value& option : form->get("options").asArray()) {
+            names = names || isOutput(option);
+            if (isOutput(option) && !option.get("required").asBool()) {
+                optional.push_back(id + " --" + option.get("name").asString());
+            }
+        }
+        CHECK(form->get("writes").asBool() == names);
+    }
+    // extract writes the record under its chunk in the current folder when <out> is left out
+    CHECK(optional == std::vector<std::string>{"extract.one <out>"});
+}
 
 TEST_CASE("the manifest names the tool, its contract and every command of the table", "[cli]")
 {
@@ -56,7 +104,7 @@ TEST_CASE("the manifest names the tool, its contract and every command of the ta
     CHECK(manifest.get("tool").asString() == "thcli");
     CHECK(manifest.get("version").asString() == kVersionString);
     CHECK(manifest.get("contract").asInt() == cli::kContract);
-    CHECK(manifest.get("contract").asInt() == 1);
+    CHECK(manifest.get("contract").asInt() == 2);
     std::vector<long long> codes;
     for (const json::Value& code : manifest.get("exitCodes").asArray()) {
         codes.push_back(code.get("code").asInt());
@@ -119,9 +167,9 @@ TEST_CASE("json is true for exactly the forms whose options hold it, writes for 
             }
         }
     }
-    CHECK(forms == 49);
-    CHECK(withJson > 0);
-    CHECK(withJson < forms);
+    CHECK(forms == 52);
+    // every form takes --json
+    CHECK(withJson == forms);
 }
 
 TEST_CASE("the manifest of one command or subcommand equals its part of the whole", "[cli]")

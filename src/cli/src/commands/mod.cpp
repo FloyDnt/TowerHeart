@@ -75,8 +75,76 @@ Result<std::filesystem::path> modGameRoot(const Args& args)
     return root;
 }
 
-int printSavedMod(const lab::EditSession& session, const lab::SavedMod& saved)
+/// An edit of a session as printSessionEdit() reports it: its label, the
+/// request as a recipe keeps it and what it did; a batch with its parts.
+json::Value editReportJson(const lab::SessionEdit& edit)
 {
+    json::Value out = json::Value::object();
+    out.set("label", edit.label());
+    if (edit.isBatch()) {
+        out.set("batch", edit.batch);
+        out.set("edit", lab::recipeEditJson(edit));
+        addFieldEdit(out, edit.result);
+        json::Value parts = json::Value::array();
+        for (const lab::SessionEdit& part : edit.parts) {
+            parts.push(editReportJson(part));
+        }
+        out.set("parts", std::move(parts));
+        return out;
+    }
+    if (edit.request.kind == lab::EditRequest::Kind::Text) {
+        addTextEdit(out, edit);
+        return out;
+    }
+    out.set("locator", edit.request.locator.text());
+    if (edit.request.kind != lab::EditRequest::Kind::Set) {
+        addRecordEdit(out, edit);
+        return out;
+    }
+    const bool walk = edit.request.locator.kind == lab::EditLocator::Kind::Walk;
+    json::Value field = json::Value::object();
+    field.set("path", walk ? edit.request.locator.path : edit.request.field);
+    field.set("name", edit.fieldName);
+    field.set("class", edit.className);
+    out.set("subject", edit.subject);
+    out.set("field", std::move(field));
+    out.set("edit", lab::recipeEditJson(edit));
+    addFieldEdit(out, edit.result);
+    return out;
+}
+
+/// The document of mod recipe and mod apply: the file and its sizes, every
+/// edit of the session, the recipe and the two files written.
+json::Value modJson(const lab::EditSession& session, const lab::SavedMod& saved)
+{
+    json::Value doc = json::Value::object();
+    doc.set("file", file::toUtf8(session.relativePath()));
+    json::Value size = json::Value::object();
+    size.set("old", static_cast<unsigned long long>(session.original().size()));
+    size.set("new", static_cast<unsigned long long>(session.bytes().size()));
+    doc.set("size", std::move(size));
+    json::Value edits = json::Value::array();
+    for (const lab::SessionEdit& edit : session.edits()) {
+        edits.push(editReportJson(edit));
+    }
+    doc.set("edits", std::move(edits));
+    Result<json::Value> recipe = lab::recipeOf(session);
+    doc.set("recipe", recipe ? std::move(*recipe) : json::Value());
+    json::Value written = json::Value::array();
+    written.push(writtenFile(saved.file));
+    written.push(writtenFile(saved.recipe));
+    doc.set("written", std::move(written));
+    return doc;
+}
+
+/// What the mod commands answer once the mod is written: the file, its sizes
+/// and the two files, or the document with --json.
+int answerSavedMod(const Args& args, const lab::EditSession& session, const lab::SavedMod& saved)
+{
+    if (args.has("json")) {
+        printJson(modJson(session, saved));
+        return 0;
+    }
     line("file       : {}", file::toUtf8(session.relativePath()));
     line("file size  : {} -> {} bytes", str::groupDigits(session.original().size()),
          str::groupDigits(session.bytes().size()));
@@ -85,9 +153,16 @@ int printSavedMod(const lab::EditSession& session, const lab::SavedMod& saved)
     return 0;
 }
 
+/// How mod recipe reports an edit as it is applied: printed, or with --json
+/// left to the document.
+using EditReport = void (*)(size_t number, const lab::SessionEdit& edit);
+
+void reportNothing(size_t /*number*/, const lab::SessionEdit& /*edit*/) {}
+
 /// The --set lines of mod recipe applied as one batch named `label`, and the
 /// batch reported as edit 1; a line that does not parse refuses them all.
-Status applySetsAsBatch(lab::EditSession& session, const std::vector<std::string>& sets, const std::string& label)
+Status applySetsAsBatch(lab::EditSession& session, const std::vector<std::string>& sets, const std::string& label,
+                        EditReport report)
 {
     std::vector<lab::EditRequest> requests;
     for (size_t i = 0; i < sets.size(); ++i) {
@@ -101,13 +176,13 @@ Status applySetsAsBatch(lab::EditSession& session, const std::vector<std::string
     if (!edit) {
         return Error(str::format("--batch \"{}\": {}", label, edit.error().message));
     }
-    printSessionEdit(1, *edit);
+    report(1, *edit);
     return Status::success();
 }
 
 /// The --set lines of mod recipe applied one by one, each reported as it is
 /// applied; the first refused line stops the rest.
-Status applySets(lab::EditSession& session, const std::vector<std::string>& sets)
+Status applySets(lab::EditSession& session, const std::vector<std::string>& sets, EditReport report)
 {
     for (size_t i = 0; i < sets.size(); ++i) {
         Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
@@ -118,7 +193,7 @@ Status applySets(lab::EditSession& session, const std::vector<std::string>& sets
         if (!edit) {
             return Error(str::format("--set {} ({}): {}", i + 1, request->locator.text(), edit.error().message));
         }
-        printSessionEdit(i + 1, *edit);
+        report(i + 1, *edit);
     }
     return Status::success();
 }
@@ -130,9 +205,6 @@ Status applySets(lab::EditSession& session, const std::vector<std::string>& sets
 int modRecipe(const Args& args)
 {
     const std::vector<std::string> sets = args.getAll("set");
-    if (args.positional.size() < 2 || sets.empty() || !args.has("out") || !args.has("game")) {
-        return refuseCall(args, missingFrom(args, "mod.recipe"));
-    }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
         return fail(root.error().message);
@@ -164,8 +236,9 @@ int modRecipe(const Args& args)
         return fail(session.error().message);
     }
     session->setTemplateLookup(templateLookupOf(*root));
-    const Status applied =
-        args.has("batch") ? applySetsAsBatch(*session, sets, args.get("batch")) : applySets(*session, sets);
+    const EditReport report = args.has("json") ? reportNothing : printSessionEdit;
+    const Status applied = args.has("batch") ? applySetsAsBatch(*session, sets, args.get("batch"), report)
+                                             : applySets(*session, sets, report);
     if (!applied) {
         return fail(applied.error().message);
     }
@@ -173,7 +246,7 @@ int modRecipe(const Args& args)
     if (!saved) {
         return fail(saved.error().message);
     }
-    return printSavedMod(*session, *saved);
+    return answerSavedMod(args, *session, *saved);
 }
 
 /// mod apply <recipe.json> --game <root> --out <folder>: the edits of a
@@ -181,9 +254,6 @@ int modRecipe(const Args& args)
 /// folder with the recipe beside it.
 int modApply(const Args& args)
 {
-    if (args.positional.size() < 2 || !args.has("out") || !args.has("game")) {
-        return refuseCall(args, missingFrom(args, "mod.apply"));
-    }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
         return fail(root.error().message);
@@ -193,14 +263,14 @@ int modApply(const Args& args)
     if (!session) {
         return fail(session.error().message);
     }
-    for (size_t i = 0; i < session->edits().size(); ++i) {
+    for (size_t i = 0; i < session->edits().size() && !args.has("json"); ++i) {
         printSessionEdit(i + 1, session->edits()[i]);
     }
     Result<lab::SavedMod> saved = lab::saveAsMod(*session, file::fromUtf8(args.get("out")), *root);
     if (!saved) {
         return fail(saved.error().message);
     }
-    return printSavedMod(*session, *saved);
+    return answerSavedMod(args, *session, *saved);
 }
 
 constexpr Option kGame{.name = "game",
@@ -231,11 +301,12 @@ constexpr Option kRecipeOptions[] = {
      .placeholder = "\"<label>\"",
      .meaning = "every --set line as one batch of that name"},
     kModOut,
+    kJsonOption,
 };
 constexpr Form kRecipeForms[] = {
     {.id = "mod.recipe",
      .usage = "thcli mod recipe <file> --game <root> --set \"<locator> <field> <value>\" [--set ...] "
-              "[--batch \"<label>\"] --out <folder>",
+              "[--batch \"<label>\"] --out <folder> [--json]",
      .description = "edits of one file in one session, written under <folder> as <file> and <file>.recipe.json; "
                     "the locator is record=<chunk>, entity=<id> or walk=<field path> (a walk is followed by the "
                     "value alone), a value @<path> is the bytes of a file; a field the record lacks is put in at "
@@ -254,10 +325,10 @@ constexpr Description kRecipeDescription{.summary = "edits of one file written i
 constexpr Argument kApplyArguments[] = {
     {.name = "recipe.json", .kind = Kind::File, .meaning = "a recipe mod recipe wrote"},
 };
-constexpr Option kApplyOptions[] = {kGame, kModOut};
+constexpr Option kApplyOptions[] = {kGame, kModOut, kJsonOption};
 constexpr Form kApplyForms[] = {
     {.id = "mod.apply",
-     .usage = "thcli mod apply <recipe.json> --game <root> --out <folder>",
+     .usage = "thcli mod apply <recipe.json> --game <root> --out <folder> [--json]",
      .description = "the edits of a recipe replayed on the file of this installation, refused when its size or "
                     "first and last bytes are not the ones the recipe was made for",
      .arguments = kApplyArguments,

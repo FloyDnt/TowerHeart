@@ -75,17 +75,6 @@ void startAtStructure(lab::Target& target)
     target.address.span = target.span;
 }
 
-/// lab tree, hex and find given neither a file nor a game root and a key.
-bool namesNoTarget(const Args& args)
-{
-    return args.positional.size() < 2;
-}
-
-int refuseNoTarget(const Args& args)
-{
-    return refuseCall(args, "lab " + args.positional[0] + " needs a file, or a game root and a key");
-}
-
 /// The file or the record behind the subcommand word; `windowed` reads
 /// --offset and --end as the range of a whole file, where they also keep the
 /// start where it is.
@@ -181,9 +170,6 @@ lab::Progress sweepProgress(size_t& lastPercent)
 
 int labTree(const Args& args)
 {
-    if (namesNoTarget(args)) {
-        return refuseNoTarget(args);
-    }
     Result<lab::Target> target = labTarget(args, 1, false);
     if (!target) {
         return fail(target.error().message);
@@ -191,18 +177,21 @@ int labTree(const Args& args)
     container::TreeLimits limits;
     limits.maxDepth = static_cast<int>(args.getInt("depth", 6));
     limits.maxChildren = static_cast<size_t>(args.getInt("children", 48));
-    line("{}", lab::describe(*target));
     const container::Node root = container::buildTree(target->bytes(), target->span, limits);
+    if (args.has("json")) {
+        json::Value out = lab::targetJson(*target);
+        out.set("tree", lab::treeJson(root, schemaOf(*target), limits.maxDepth));
+        printJson(out);
+        return 0;
+    }
+    line("{}", lab::describe(*target));
     print(lab::renderTree(root, schemaOf(*target), limits.maxDepth));
     return 0;
 }
 
 int labHex(const Args& args)
 {
-    if (namesNoTarget(args)) {
-        return refuseNoTarget(args);
-    }
-    const bool byKey = args.positional.size() > 2;
+    const bool byKey = args.fits("lab.hex.record");
     Result<lab::Target> target = labTarget(args, 1, true);
     if (!target) {
         return fail(target.error().message);
@@ -237,9 +226,6 @@ int labHex(const Args& args)
 
 int labStats(const Args& args)
 {
-    if (args.positional.size() < 2 || args.get("class").empty()) {
-        return refuseCall(args, missingFrom(args, "lab.stats"));
-    }
     ContentRoot root{file::fromUtf8(args.positional[1])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
     if (!catalog) {
@@ -333,14 +319,8 @@ int labUnknownInFile(const Args& args)
 
 int labUnknown(const Args& args)
 {
-    if (args.positional.size() < 2) {
-        return refuseCall(args, missingFrom(args, args.has("walk") ? "lab.unknown.file" : "lab.unknown.catalog"));
-    }
-    if (args.has("walk")) {
+    if (args.fits("lab.unknown.file")) {
         return labUnknownInFile(args);
-    }
-    if (args.get("class").empty()) {
-        return refuseCall(args, "lab unknown needs --class, or --walk to look inside one file");
     }
     ContentRoot root{file::fromUtf8(args.positional[1])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
@@ -388,9 +368,6 @@ int labUnknown(const Args& args)
 
 int labDiff(const Args& args)
 {
-    if (args.positional.size() < 4) {
-        return refuseCall(args, missingFrom(args, "lab.diff"));
-    }
     const std::filesystem::path root = file::fromUtf8(args.positional[1]);
     Result<lab::Target> a = lab::openKey(root, args.positional[2]);
     if (!a) {
@@ -415,9 +392,6 @@ int labDiff(const Args& args)
 
 int labFind(const Args& args)
 {
-    if (namesNoTarget(args)) {
-        return refuseNoTarget(args);
-    }
     Result<lab::Target> target = labTarget(args, 1, true);
     if (!target) {
         return fail(target.error().message);
@@ -440,11 +414,10 @@ int labFind(const Args& args)
         if (!lab::parseHexBytes(args.get("bytes"), query.pattern)) {
             return fail("--bytes expects an even number of hex digits, for instance 4f4e");
         }
-    } else if (args.has("text")) {
+    } else {
+        // the forms take exactly one of the four, and --text is the last
         query.mode = lab::FindQuery::Mode::Text;
         query.text = args.get("text");
-    } else {
-        return refuseCall(args, "one of --f32 lo[:hi], --i32 N, --bytes 4f4e or --text <string> is expected");
     }
 
     Result<lab::FindResult> found = lab::findValues(target->bytes(), target->span, query);
@@ -475,13 +448,36 @@ const lab::ClassSchema* schemaClassOf(const std::string& text)
     return nullptr;
 }
 
+constexpr std::string_view kNoSchemaClass =
+    "--class expects a class of the schema (mesh, entity) or four bytes (53,0,65,0)";
+
+/// lab schema --class <c> --markdown: the field table a format note carries,
+/// or with --json the class and that table as one string.
+int labSchemaMarkdown(const Args& args)
+{
+    const lab::ClassSchema* schema = schemaClassOf(args.get("class"));
+    if (!schema) {
+        return fail(std::string(kNoSchemaClass));
+    }
+    const std::string table = lab::renderSchemaMarkdown(*schema);
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("class", std::string(schema->name));
+        out.set("markdown", table);
+        printJson(out);
+        return 0;
+    }
+    print(table);
+    return 0;
+}
+
 int labSchema(const Args& args)
 {
+    if (args.fits("lab.schema.markdown")) {
+        return labSchemaMarkdown(args);
+    }
     const std::string classText = args.get("class");
     if (classText.empty()) {
-        if (args.has("markdown")) {
-            return refuseCall(args, "--markdown needs --class: the markdown table is one class at a time");
-        }
         if (args.has("json")) {
             printJson(lab::schemaListJson());
         } else {
@@ -491,11 +487,9 @@ int labSchema(const Args& args)
     }
     const lab::ClassSchema* schema = schemaClassOf(classText);
     if (!schema) {
-        return fail("--class expects a class of the schema (mesh, entity) or four bytes (53,0,65,0)");
+        return fail(std::string(kNoSchemaClass));
     }
-    if (args.has("markdown")) {
-        print(lab::renderSchemaMarkdown(*schema));
-    } else if (args.has("json")) {
+    if (args.has("json")) {
         printJson(lab::schemaClassJson(*schema));
     } else {
         print(lab::renderSchemaClass(*schema));
@@ -525,15 +519,15 @@ constexpr Option kMinShare{.name = "min-share",
 
 constexpr Argument kTreeRecordArguments[] = {kLabRoot, kLabRecord};
 constexpr Argument kTreeFileArguments[] = {kLabFile};
-constexpr Option kTreeOptions[] = {kDepth, kChildren};
+constexpr Option kTreeOptions[] = {kDepth, kChildren, kJsonOption};
 constexpr Form kTreeForms[] = {
     {.id = "lab.tree.record",
-     .usage = "thcli lab tree <root> <file>|<chunk> [--depth N] [--children N]",
+     .usage = "thcli lab tree <root> <file>|<chunk> [--depth N] [--children N] [--json]",
      .description = "structure tree of one record (dump does the same for a whole file)",
      .arguments = kTreeRecordArguments,
      .options = kTreeOptions},
     {.id = "lab.tree.file",
-     .usage = "thcli lab tree <file> [--depth N] [--children N]",
+     .usage = "thcli lab tree <file> [--depth N] [--children N] [--json]",
      .description = "structure tree of a whole file",
      .arguments = kTreeFileArguments,
      .options = kTreeOptions},
@@ -720,22 +714,32 @@ constexpr Form kFindForms[] = {
 };
 constexpr Description kFindDescription{.summary = "offsets of a value in a file or in one record", .forms = kFindForms};
 
+constexpr std::string_view kSchemaClassMeaning = "a class of the schema by its name or its four bytes";
 constexpr Option kSchemaOptions[] = {
+    {.name = "class", .kind = Kind::Text, .placeholder = "<name|a,b,c,d>", .meaning = kSchemaClassMeaning},
+    kJsonOption,
+};
+constexpr Option kSchemaMarkdownOptions[] = {
     {.name = "class",
      .kind = Kind::Text,
      .placeholder = "<name|a,b,c,d>",
-     .meaning = "a class of the schema by its name or its four bytes"},
-    kJsonOption,
+     .required = true,
+     .meaning = kSchemaClassMeaning},
     {.name = "markdown",
-     .meaning = "print the field table the format notes carry, path/name/type/confidence only; needs --class"},
+     .required = true,
+     .meaning = "the field table the format notes carry, path/name/type/confidence only"},
+    kJsonOption,
 };
 constexpr Form kSchemaForms[] = {
     {.id = "lab.schema",
-     .usage = "thcli lab schema [--class <name|a,b,c,d>] [--json | --markdown]",
-     .description = "classes of the schema, or the fields of one class; needs no game root, the schema is fixed "
-                    "data; --markdown prints the field table a format note carries, path/name/type/confidence, one "
-                    "class at a time",
+     .usage = "thcli lab schema [--class <name|a,b,c,d>] [--json]",
+     .description = "classes of the schema, or the fields of one class; needs no game root, the schema is fixed data",
      .options = kSchemaOptions},
+    {.id = "lab.schema.markdown",
+     .usage = "thcli lab schema --class <name|a,b,c,d> --markdown [--json]",
+     .description = "the field table a format note carries, path/name/type/confidence, one class at a time; --json "
+                    "gives the class and the table as one string",
+     .options = kSchemaMarkdownOptions},
 };
 constexpr Description kSchemaDescription{.summary = "classes of the schema, or the fields of one class",
                                          .forms = kSchemaForms};

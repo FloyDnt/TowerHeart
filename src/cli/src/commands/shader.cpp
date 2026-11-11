@@ -513,9 +513,6 @@ const Description kShaderDescription{.summary = "the vertex and pixel programs o
 
 int runShader(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "shader"));
-    }
     const std::filesystem::path path = shaderPackPath(file::fromUtf8(args.positional[0]));
     Result<container::Pack> opened = container::Pack::open(path);
     if (!opened) {

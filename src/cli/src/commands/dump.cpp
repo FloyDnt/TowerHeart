@@ -6,6 +6,8 @@
 #include <th/container/tree.hpp>
 #include <th/container/writer.hpp>
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
+#include <th/lab/report.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
@@ -34,10 +36,11 @@ constexpr Option kDumpOptions[] = {
      .meaning = "end offset; the end of the file unless given"},
     {.name = "depth", .kind = Kind::Number, .placeholder = "N", .meaning = "max tree depth, 6 unless given"},
     {.name = "children", .kind = Kind::Number, .placeholder = "N", .meaning = "max children per node, 48 unless given"},
+    kJsonOption,
 };
 constexpr Form kDumpForms[] = {
     {.id = "dump",
-     .usage = "thcli dump <file> [--offset N] [--end N] [--depth N] [--children N]",
+     .usage = "thcli dump <file> [--offset N] [--end N] [--depth N] [--children N] [--json]",
      .description = "structure tree of any list based file",
      .arguments = kDumpArguments,
      .options = kDumpOptions},
@@ -49,9 +52,6 @@ const Description kDumpDescription{.summary = "structure tree of any list based 
 
 int runDump(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "dump"));
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<Bytes> data = file::readAll(path);
     if (!data) {
@@ -81,6 +81,15 @@ int runDump(const Args& args)
     limits.maxDepth = static_cast<int>(args.getInt("depth", 6));
     limits.maxChildren = static_cast<size_t>(args.getInt("children", 48));
     const container::Node root = container::buildTree(*data, Span{offset, end}, limits);
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("file", file::toUtf8(path));
+        out.set("offset", offset);
+        out.set("end", end);
+        out.set("tree", lab::treeJson(root, nullptr, limits.maxDepth));
+        printJson(out);
+        return 0;
+    }
     print(container::renderTree(root, *data, limits.maxDepth));
     return 0;
 }
