@@ -97,9 +97,6 @@ int extractAll(const Args& args, const std::filesystem::path& path, const contai
 /// wrote; returns the exit code of the command.
 int extractOne(const Args& args, const std::filesystem::path& path, const container::Pack& pack)
 {
-    if (args.positional.size() < 2) {
-        return refuseCall(args, missingFrom(args, "extract.one"));
-    }
     const std::string& chunk = args.positional[1];
     const container::AssetRecord* record = pack.findRecord(chunk);
     if (record == nullptr) {
@@ -133,15 +130,12 @@ int extractOne(const Args& args, const std::filesystem::path& path, const contai
 
 int runExtract(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "extract.one"));
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<container::Pack> pack = container::Pack::open(path);
     if (!pack) {
         return fail(pack.error().message);
     }
-    if (args.has("all")) {
+    if (args.fits("extract.all")) {
         return extractAll(args, path, *pack);
     }
     return extractOne(args, path, *pack);

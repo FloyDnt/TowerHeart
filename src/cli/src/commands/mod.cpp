@@ -130,9 +130,6 @@ Status applySets(lab::EditSession& session, const std::vector<std::string>& sets
 int modRecipe(const Args& args)
 {
     const std::vector<std::string> sets = args.getAll("set");
-    if (args.positional.size() < 2 || sets.empty() || !args.has("out") || !args.has("game")) {
-        return refuseCall(args, missingFrom(args, "mod.recipe"));
-    }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
         return fail(root.error().message);
@@ -181,9 +178,6 @@ int modRecipe(const Args& args)
 /// folder with the recipe beside it.
 int modApply(const Args& args)
 {
-    if (args.positional.size() < 2 || !args.has("out") || !args.has("game")) {
-        return refuseCall(args, missingFrom(args, "mod.apply"));
-    }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
         return fail(root.error().message);

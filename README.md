@@ -303,13 +303,30 @@ error: info takes no option --depth; thcli help info lists what it takes
 usage: thcli info <file> [--json]
 ```
 
+A line runs when it fits a form of its command: the count of its arguments lies between the required ones
+and all of them, it gives no option the form does not list (the common options aside), every option the form
+requires, and exactly one option of each group of the form (`--value` or `--value-file`). A line that fits no
+form is refused with the reason of the form nearest it: what that form needs and the line does not give, what
+the line gives and that form does not take. The nearest form is the one that leaves the fewest of the line's
+arguments and options untaken, then the one that misses the fewest of what it needs; forms that tie are all
+named, and a command of several forms names the form:
+
+```
+error: lab copy needs --entity (form lab.copy.entity)
+usage: thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] --out <copy>
+       thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <id>] --out <copy>
+```
+
+The two forms of `text` both take one path, a game root or a file of one; a line fits both, and the command
+tells them apart by what the path is.
+
 Every command ends with one of three exit codes:
 
 | code | meaning |
 |---|---|
 | 0 | the command did what it was asked |
 | 1 | the command ran and failed: a file it could not read or write, a name it could not find, data it refused, an asset an export could not write; or the tool found a fault in itself (`error: internal`) |
-| 2 | a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an option the command does not take, more arguments than it takes, a number that is not one, an argument or an option it needs and was not given; the reason and the usage of the command go to stderr, nothing to stdout |
+| 2 | a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an option the command does not take, more arguments than it takes, a number that is not one, a line that fits no form of the command (an argument or an option the form needs and the line does not give, an option of another form, two options of a group); the reason and the usage of the command go to stderr, nothing to stdout |
 
 `thcli help --json` prints the manifest, one JSON document from which a script or a program that drives the
 tool learns the commands; `thcli help <command> [<subcommand>] --json` (or `--help --json` behind the

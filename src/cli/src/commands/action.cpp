@@ -447,9 +447,6 @@ const Description kActionDescription{.summary = "the sound actions of the namesp
 
 int runAction(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "action"));
-    }
     const std::filesystem::path given = file::fromUtf8(args.positional[0]);
     const std::filesystem::path path = effectPackPath(given);
     Result<container::Pack> opened = container::Pack::open(path);

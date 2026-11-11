@@ -45,8 +45,9 @@ constexpr ExitCode kExitCodes[] = {
     {1, "the command ran and failed: a file it could not read or write, a name it could not find, data it "
         "refused, an asset an export could not write; or the tool found a fault in itself (error: internal)"},
     {2, "a wrong call, refused before the command writes anything: an unknown command, subcommand or option, an "
-        "option the command does not take, more arguments than it takes, a number that is not one, an argument or "
-        "an option it needs and was not given"},
+        "option the command does not take, more arguments than it takes, a number that is not one, a line that fits "
+        "no form of the command (an argument or an option the form needs and the line does not give, an option of "
+        "another form, two options of a group)"},
 };
 
 } // namespace

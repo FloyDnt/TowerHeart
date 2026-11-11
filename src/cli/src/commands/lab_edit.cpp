@@ -64,9 +64,6 @@ int readBackText(const std::filesystem::path& out, const std::filesystem::path& 
 /// set through a session of one request; the copy is read back.
 int labSetText(const Args& args)
 {
-    if (args.positional.size() < 2 || !args.has("out") || !args.has("language") || !args.has("value")) {
-        return refuseCall(args, missingFrom(args, "lab.set.text"));
-    }
     const std::filesystem::path path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
     const std::filesystem::path gameRoot = installationOf(path);
     const std::filesystem::path out = file::fromUtf8(args.get("out"));
@@ -242,7 +239,8 @@ Result<LabPlace> resolveLabPlace(const Args& args)
     if (!ContentRoot{place.gameRoot}.valid()) {
         return Error("not a game installation (Resources/ and Maps/ expected): " + args.positional[1]);
     }
-    const Status found = args.has("entity") ? placeEntity(args, place) : placeRecord(args, place);
+    const bool byEntity = args.fits("lab.copy.entity") || args.fits("lab.remove.entity");
+    const Status found = byEntity ? placeEntity(args, place) : placeRecord(args, place);
     if (!found) {
         return found.error();
     }
@@ -427,7 +425,7 @@ Status setRecordTarget(const Args& args, SetTarget& target)
 Result<SetTarget> findSetTarget(const Args& args)
 {
     SetTarget target;
-    if (args.has("walk")) {
+    if (args.fits("lab.set.walk")) {
         target.path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
         target.gameRoot = installationOf(target.path);
         return target;
@@ -437,7 +435,7 @@ Result<SetTarget> findSetTarget(const Args& args)
     if (!root.valid()) {
         return Error("not a game installation (Resources/ and Maps/ expected): " + args.positional[1]);
     }
-    const Status found = args.has("entity") ? setEntityTarget(args, target) : setRecordTarget(args, target);
+    const Status found = args.fits("lab.set.entity") ? setEntityTarget(args, target) : setRecordTarget(args, target);
     if (!found) {
         return found.error();
     }
@@ -911,9 +909,6 @@ const Description kLabAddDescription{.summary = "a new entity from a template pu
 /// parser holds, so a copy can be compared with the original byte for byte.
 int labRewrite(const Args& args)
 {
-    if (args.positional.size() < 2 || !args.has("out")) {
-        return refuseCall(args, missingFrom(args, "lab.rewrite"));
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[1]);
     const std::filesystem::path out = file::fromUtf8(args.get("out"));
     Result<Bytes> data = file::readAll(path);
@@ -949,19 +944,10 @@ int labRewrite(const Args& args)
 /// from the top list of the file; with --text one string of a string table.
 int labSet(const Args& args)
 {
-    if (args.has("text")) {
+    if (args.fits("lab.set.text")) {
         return labSetText(args);
     }
-    const bool byWalk = args.has("walk");
-    if (args.positional.size() < (byWalk ? 2u : 3u) || !args.has("out") ||
-        (!args.has("value") && !args.has("value-file")) || (!byWalk && !args.has("field"))) {
-        return refuseCall(args, missingFrom(args, byWalk               ? "lab.set.walk"
-                                                  : args.has("entity") ? "lab.set.entity"
-                                                                       : "lab.set.record"));
-    }
-    if (args.has("value") && args.has("value-file")) {
-        return refuseCall(args, "--value and --value-file both name the value; give one of them");
-    }
+    const bool byWalk = args.fits("lab.set.walk");
     Result<lab::EditValue> value = labSetValue(args);
     if (!value) {
         return fail(value.error().message);
@@ -993,9 +979,6 @@ int labSet(const Args& args)
 /// value it holds, found the way lab set finds it.
 int labGet(const Args& args)
 {
-    if (args.positional.size() < 2 || !args.has("walk")) {
-        return refuseCall(args, missingFrom(args, "lab.get"));
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[1]);
     Result<Bytes> bytes = file::readAll(path);
     if (!bytes) {
@@ -1043,9 +1026,6 @@ int labGet(const Args& args)
 /// into a copy of the file.
 int labCopy(const Args& args)
 {
-    if (args.positional.size() < 3 || !args.has("out")) {
-        return refuseCall(args, missingFrom(args, args.has("entity") ? "lab.copy.entity" : "lab.copy.record"));
-    }
     Result<LabPlace> place = resolveLabPlace(args);
     if (!place) {
         return fail(place.error().message);
@@ -1070,9 +1050,6 @@ int labCopy(const Args& args)
 /// into a copy of the file.
 int labAdd(const Args& args)
 {
-    if (args.positional.size() < 3 || !args.has("out") || !args.has("template") || !args.has("position")) {
-        return refuseCall(args, missingFrom(args, "lab.add"));
-    }
     Result<LabPlace> place = resolveAddPlace(args);
     if (!place) {
         return fail(place.error().message);
@@ -1104,9 +1081,6 @@ int labAdd(const Args& args)
 /// into a copy of the file.
 int labRemove(const Args& args)
 {
-    if (args.positional.size() < 3 || !args.has("out")) {
-        return refuseCall(args, missingFrom(args, args.has("entity") ? "lab.remove.entity" : "lab.remove.record"));
-    }
     Result<LabPlace> place = resolveLabPlace(args);
     if (!place) {
         return fail(place.error().message);

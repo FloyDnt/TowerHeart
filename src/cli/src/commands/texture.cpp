@@ -103,9 +103,6 @@ int writeTextureLevel(const Args& args, const image::Image& texture)
 
 int runTexture(const Args& args)
 {
-    if (args.positional.size() < 2) {
-        return refuseCall(args, missingFrom(args, "texture"));
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     const std::string& chunk = args.positional[1];
     Result<container::Pack> pack = container::Pack::open(path);

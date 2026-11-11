@@ -8,6 +8,7 @@ add_library(th_cli_commands STATIC
     src/commands.cpp
     src/description.hpp
     src/description.cpp
+    src/forms.cpp
     src/help.cpp
     src/manifest.cpp
     src/commands/action.cpp

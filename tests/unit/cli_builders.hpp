@@ -78,11 +78,11 @@ struct Ran
 };
 
 /// One run of a command as the dispatch makes it: the line passes the checks
-/// before a command runs, and the command asks for no option its description
-/// does not list.
+/// before a command runs, which name the forms it fits, and the command asks
+/// for no option its description does not list.
 inline Ran ran(int (*command)(const th::cli::Args&), const std::vector<std::string>& words)
 {
-    const th::cli::Args args = argsOf(words);
+    th::cli::Args args = argsOf(words);
     int refused = -1;
     const std::string refusal = captured(stderr, "ran_refusal.txt", [&] { refused = th::cli::checkCall(args); });
     INFO(refusal);

@@ -155,14 +155,11 @@ const Description kSoundDescription{.summary = "sound: record fields, codec, fra
 
 int runSound(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "sound.record"));
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     const bool asJson = args.has("json");
 
-    // one positional: a loose dialogue file, with no record around it
-    if (args.positional.size() < 2) {
+    // a loose dialogue file, with no record around it
+    if (args.fits("sound.file")) {
         Result<Bytes> bytes = file::readAll(path);
         if (!bytes) {
             return fail(bytes.error().message);

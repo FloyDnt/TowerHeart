@@ -758,9 +758,6 @@ const Description kMapDescription{.summary = "map summary: terrain, groups, came
 
 int runMap(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "map"));
-    }
     if (args.has("csv") && !args.has("root")) {
         return refuseCall(args, "--csv needs --root to resolve template names");
     }

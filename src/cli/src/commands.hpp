@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace th::cli {
 
@@ -69,20 +70,44 @@ extern const Description kModDescription;
 /// exit code 2.
 int refuseUnknownCommand(std::string_view name);
 /// A wrong call: `error: <message>` and the usage of every form of the
-/// command on stderr, nothing on stdout; exit code 2.
-int refuse(const Command& command, const std::string& message);
-/// A call its command finds wrong, refused with the usage of the command the
-/// line names.
+/// command on stderr, nothing on stdout; exit code 2. `form` is the id of the
+/// form nearest the line, empty for none.
+int refuse(const Command& command, const std::string& message, std::string_view form = {});
+/// A call its command finds wrong for a reason its forms cannot say (--markdown
+/// without --class), refused with the usage of the command the line names.
 int refuseCall(const Args& args, const std::string& message);
-/// `<words> needs ...`: what the form of that id needs and the line does not
-/// give, its required arguments and options and a group none of whose options
-/// is given.
-[[nodiscard]] std::string missingFrom(const Args& args, std::string_view formId);
 /// The checks of a line before its command runs: a command and, for lab and
 /// mod, a subcommand that exist; no option the forms of the command do not
 /// take; no more arguments than a form takes; a number where an option takes
-/// one. The exit code of the refusal, which is printed; -1 when it may run.
-int checkCall(const Args& args);
+/// one; then a form of the command the line fits, whose id goes into
+/// `args.forms`. The exit code of the refusal, which is printed; -1 when it
+/// may run.
+int checkCall(Args& args);
+
+// --- the forms a line fits (forms.cpp) ---
+
+/// What the forms of a command make of a line: the ids of those it fits, or
+/// when it fits none the ids of the nearest and the reason it is refused.
+struct FormFit
+{
+    std::vector<std::string_view> fitting;
+    std::vector<std::string_view> nearest;
+    std::string reason;
+};
+
+/// The line against every form of `running` (`given` arguments behind the
+/// words that name it). A line fits a form when the count of its arguments
+/// lies between the required ones and all of them, it gives no option the
+/// form does not list (the common ones aside), every required option and of
+/// every group exactly one. The nearest form of a line that fits none is the
+/// one that leaves the fewest things the line gives untaken, then the one
+/// that misses the fewest things it needs; forms that tie are all named.
+[[nodiscard]] FormFit fitForms(const Command& running, std::string_view words, const Args& args, size_t given);
+/// Whether the line gives the option: a flag or a text when it names it, a
+/// value of another kind when that is not empty.
+[[nodiscard]] bool isGiven(const Args& args, const Option& option);
+/// "takes at most 2 arguments, 3 given", "takes no argument, 1 given".
+[[nodiscard]] std::string argumentCountText(size_t most, size_t given);
 /// An option the command asked for that its description does not list is a
 /// fault of the tool: each is named on stderr and a run that went well ends
 /// with exit code 1; otherwise `code`.

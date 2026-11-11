@@ -147,7 +147,8 @@ TEST_CASE("a value of the kind number that is not a whole number is refused", "[
     CHECK(cli::readNumber("0x10") == 16);
     CHECK(cli::readNumber("010") == 8);
     CHECK_FALSE(cli::readNumber("1.5"));
-    CHECK(cli::checkCall(argsOf({"dump", path, "--depth", "0x2"})) == -1);
+    cli::Args hexadecimal = argsOf({"dump", path, "--depth", "0x2"});
+    CHECK(cli::checkCall(hexadecimal) == -1);
 }
 
 TEST_CASE("lab and mod without a subcommand or with an unknown one are refused", "[cli]")

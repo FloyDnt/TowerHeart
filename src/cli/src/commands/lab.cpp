@@ -75,17 +75,6 @@ void startAtStructure(lab::Target& target)
     target.address.span = target.span;
 }
 
-/// lab tree, hex and find given neither a file nor a game root and a key.
-bool namesNoTarget(const Args& args)
-{
-    return args.positional.size() < 2;
-}
-
-int refuseNoTarget(const Args& args)
-{
-    return refuseCall(args, "lab " + args.positional[0] + " needs a file, or a game root and a key");
-}
-
 /// The file or the record behind the subcommand word; `windowed` reads
 /// --offset and --end as the range of a whole file, where they also keep the
 /// start where it is.
@@ -181,9 +170,6 @@ lab::Progress sweepProgress(size_t& lastPercent)
 
 int labTree(const Args& args)
 {
-    if (namesNoTarget(args)) {
-        return refuseNoTarget(args);
-    }
     Result<lab::Target> target = labTarget(args, 1, false);
     if (!target) {
         return fail(target.error().message);
@@ -199,10 +185,7 @@ int labTree(const Args& args)
 
 int labHex(const Args& args)
 {
-    if (namesNoTarget(args)) {
-        return refuseNoTarget(args);
-    }
-    const bool byKey = args.positional.size() > 2;
+    const bool byKey = args.fits("lab.hex.record");
     Result<lab::Target> target = labTarget(args, 1, true);
     if (!target) {
         return fail(target.error().message);
@@ -237,9 +220,6 @@ int labHex(const Args& args)
 
 int labStats(const Args& args)
 {
-    if (args.positional.size() < 2 || args.get("class").empty()) {
-        return refuseCall(args, missingFrom(args, "lab.stats"));
-    }
     ContentRoot root{file::fromUtf8(args.positional[1])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
     if (!catalog) {
@@ -333,14 +313,8 @@ int labUnknownInFile(const Args& args)
 
 int labUnknown(const Args& args)
 {
-    if (args.positional.size() < 2) {
-        return refuseCall(args, missingFrom(args, args.has("walk") ? "lab.unknown.file" : "lab.unknown.catalog"));
-    }
-    if (args.has("walk")) {
+    if (args.fits("lab.unknown.file")) {
         return labUnknownInFile(args);
-    }
-    if (args.get("class").empty()) {
-        return refuseCall(args, "lab unknown needs --class, or --walk to look inside one file");
     }
     ContentRoot root{file::fromUtf8(args.positional[1])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
@@ -388,9 +362,6 @@ int labUnknown(const Args& args)
 
 int labDiff(const Args& args)
 {
-    if (args.positional.size() < 4) {
-        return refuseCall(args, missingFrom(args, "lab.diff"));
-    }
     const std::filesystem::path root = file::fromUtf8(args.positional[1]);
     Result<lab::Target> a = lab::openKey(root, args.positional[2]);
     if (!a) {
@@ -415,9 +386,6 @@ int labDiff(const Args& args)
 
 int labFind(const Args& args)
 {
-    if (namesNoTarget(args)) {
-        return refuseNoTarget(args);
-    }
     Result<lab::Target> target = labTarget(args, 1, true);
     if (!target) {
         return fail(target.error().message);
@@ -440,11 +408,10 @@ int labFind(const Args& args)
         if (!lab::parseHexBytes(args.get("bytes"), query.pattern)) {
             return fail("--bytes expects an even number of hex digits, for instance 4f4e");
         }
-    } else if (args.has("text")) {
+    } else {
+        // the forms take exactly one of the four, and --text is the last
         query.mode = lab::FindQuery::Mode::Text;
         query.text = args.get("text");
-    } else {
-        return refuseCall(args, "one of --f32 lo[:hi], --i32 N, --bytes 4f4e or --text <string> is expected");
     }
 
     Result<lab::FindResult> found = lab::findValues(target->bytes(), target->span, query);

@@ -302,9 +302,6 @@ int planOrRunExport(const Args& args, exporter::ExportRequest request, const exp
 
 int runExport(const Args& args)
 {
-    if (args.positional.empty() || args.get("out").empty()) {
-        return refuseCall(args, missingFrom(args, "export"));
-    }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     Result<project::Catalog> catalog = buildCatalog(root, args.get("cache"));
     if (!catalog) {

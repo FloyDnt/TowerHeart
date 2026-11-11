@@ -37,6 +37,11 @@ void Args::noteAsked(const std::string& key) const
     }
 }
 
+bool Args::fits(std::string_view form) const
+{
+    return std::find(forms.begin(), forms.end(), form) != forms.end();
+}
+
 bool Args::has(const std::string& key) const
 {
     noteAsked(key);

@@ -46,6 +46,14 @@ struct Args
     const Command* described = nullptr;
     std::shared_ptr<std::vector<std::string>> undeclared = std::make_shared<std::vector<std::string>>();
 
+    /// The ids of the forms of the command the line fits, set by the check
+    /// before the command runs (checkCall): one, or two whose arguments are
+    /// told apart by what they are rather than by the line (text.root and
+    /// text.file both take one path).
+    std::vector<std::string_view> forms;
+
+    /// Whether the line fits the form of that id.
+    [[nodiscard]] bool fits(std::string_view form) const;
     [[nodiscard]] bool has(const std::string& key) const;
     [[nodiscard]] std::string get(const std::string& key, const std::string& fallback = {}) const;
     /// Every value of an option given more than once (--set), in order.

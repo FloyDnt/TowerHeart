@@ -86,14 +86,6 @@ const Description kVideoDescription{.summary = "video: size, fps, frames, audio 
 
 int runVideo(const Args& args)
 {
-    if (args.positional.empty()) {
-        return refuseCall(args, missingFrom(args, "video.info"));
-    }
-    // --frame writes the frame to a file the line has to name, refused before
-    // the report is printed
-    if (args.has("frame") && args.positional.size() < 2) {
-        return refuseCall(args, missingFrom(args, "video.frame"));
-    }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     const bool asJson = args.has("json");
 
@@ -104,7 +96,7 @@ int runVideo(const Args& args)
     const video::VideoInfo& info = (*decoder)->info();
     reportVideo(asJson, path, info);
 
-    if (!args.has("frame")) {
+    if (!args.fits("video.frame")) {
         return 0;
     }
     const long long wanted = args.getInt("frame", 0);
