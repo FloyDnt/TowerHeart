@@ -1,0 +1,306 @@
+#include "cli_common.hpp"
+#include "commands.hpp"
+
+#include <th/core/version.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cxxopts.hpp>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace th::cli {
+
+std::optional<long long> readNumber(std::string_view text)
+{
+    const std::string whole(text);
+    size_t used = 0;
+    try {
+        const long long value = std::stoll(whole, &used, 0);
+        if (used == whole.size()) {
+            return value;
+        }
+    } catch (const std::logic_error&) {
+        // no digits, or more than a long long holds
+    }
+    return std::nullopt;
+}
+
+void Args::noteAsked(const std::string& key) const
+{
+    if (described != nullptr && undeclared && !isCommonOption(key) && findOption(*described, key) == nullptr) {
+        undeclared->push_back(key);
+    }
+}
+
+bool Args::has(const std::string& key) const
+{
+    noteAsked(key);
+    return std::any_of(options.begin(), options.end(), [&key](const auto& option) { return option.first == key; });
+}
+
+std::vector<std::string> Args::getAll(const std::string& key) const
+{
+    noteAsked(key);
+    std::vector<std::string> out;
+    for (const auto& [k, v] : options) {
+        if (k == key) {
+            out.push_back(v);
+        }
+    }
+    return out;
+}
+
+std::string Args::get(const std::string& key, const std::string& fallback) const
+{
+    noteAsked(key);
+    for (const auto& [k, v] : options) {
+        if (k == key) {
+            return v;
+        }
+    }
+    return fallback;
+}
+
+long long Args::getInt(const std::string& key, long long fallback) const
+{
+    const std::string text = get(key);
+    if (text.empty()) {
+        return fallback;
+    }
+    return readNumber(text).value_or(fallback);
+}
+
+namespace {
+
+/// Every option the descriptions know: the common ones, then those of every
+/// form of every command.
+std::vector<const Option*> describedOptions()
+{
+    std::vector<const Option*> options;
+    for (const Option& option : commonOptions()) {
+        options.push_back(&option);
+    }
+    for (const Command& command : commandTable()) {
+        for (const Form* form : formsOf(command)) {
+            for (const Option& option : form->options) {
+                options.push_back(&option);
+            }
+        }
+    }
+    return options;
+}
+
+/// An option a description lets be given more than once; it is taken out of
+/// the line before cxxopts reads it, which would split a value at its commas.
+bool isRepeatable(std::string_view name)
+{
+    const std::vector<const Option*> options = describedOptions();
+    return std::any_of(options.begin(), options.end(),
+                       [name](const Option* option) { return option->name == name && option->repeatable; });
+}
+
+/// Whether every description that lists the option gives it a value; the
+/// option of two kinds and a name no description has take none.
+bool takesValueEverywhere(std::string_view name)
+{
+    bool listed = false;
+    for (const Option* option : describedOptions()) {
+        if (option->name == name) {
+            if (option->kind == Kind::Flag) {
+                return false;
+            }
+            listed = true;
+        }
+    }
+    return listed;
+}
+
+/// A name cxxopts takes for a long option: a letter or a digit, then letters,
+/// digits, dashes, underscores and dots, two characters at least.
+bool isOptionName(std::string_view name)
+{
+    const auto allowed = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.';
+    };
+    return name.size() > 1 && std::isalnum(static_cast<unsigned char>(name.front())) &&
+           std::all_of(name.begin(), name.end(), allowed) && name != "command" && name != "positional";
+}
+
+/// What the line holds before cxxopts reads it: its first two words that are
+/// neither an option nor the value of one (the command, and the subcommand of
+/// lab and mod), and the names of the options it gives.
+struct LineShape
+{
+    std::vector<std::string> words;
+    std::set<std::string> names;
+};
+
+LineShape lineShape(int argc, char** argv)
+{
+    LineShape shape;
+    bool optionsEnded = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (optionsEnded || !arg.starts_with("--")) {
+            if (shape.words.size() < 2 && (optionsEnded || !arg.starts_with("-") || arg == "-")) {
+                shape.words.emplace_back(arg);
+            }
+            continue;
+        }
+        if (arg == "--") {
+            optionsEnded = true;
+            continue;
+        }
+        const size_t equals = arg.find('=');
+        const std::string name(arg.substr(2, equals == std::string_view::npos ? std::string_view::npos : equals - 2));
+        shape.names.insert(name);
+        if (equals == std::string_view::npos && takesValueEverywhere(name)) {
+            ++i;
+        }
+    }
+    return shape;
+}
+
+/// The row of an option for the running command: a common option, or one of
+/// the forms of the command; null when the command does not take it.
+const Option* takenOption(const Command* running, std::string_view name)
+{
+    for (const Option& option : commonOptions()) {
+        if (option.name == name) {
+            return &option;
+        }
+    }
+    return running != nullptr ? findOption(*running, name) : nullptr;
+}
+
+/// Every option the descriptions or the line name, declared the way the
+/// running command takes it: a flag or a value. An option it does not take is
+/// read as the descriptions read it, and one they do not agree on or do not
+/// know as a value that may stand alone; the check before the command runs
+/// refuses either by name.
+void declareOptions(cxxopts::Options& opts, const Command* running, const std::set<std::string>& seen)
+{
+    std::set<std::string> names;
+    for (const std::string& name : seen) {
+        if (isOptionName(name)) {
+            names.insert(name);
+        }
+    }
+    for (const Option* option : describedOptions()) {
+        names.emplace(option->name);
+    }
+    for (const std::string& name : names) {
+        if (isRepeatable(name)) {
+            continue;
+        }
+        const Option* taken = takenOption(running, name);
+        const bool value = taken != nullptr ? taken->kind != Kind::Flag : takesValueEverywhere(name);
+        if (taken == nullptr && !value) {
+            opts.add_options()(name, "", cxxopts::value<std::string>()->implicit_value(""));
+        } else if (!value) {
+            opts.add_options()(name, "");
+        } else {
+            opts.add_options()(name, "", cxxopts::value<std::string>());
+        }
+    }
+    opts.add_options()("command", "", cxxopts::value<std::string>())("positional", "",
+                                                                     cxxopts::value<std::vector<std::string>>());
+    opts.parse_positional({"command", "positional"});
+}
+
+/// The parse refused: the reason and the usage of the running command on
+/// stderr, exit code 2.
+void refuseLine(Args& args, const Command* running, const std::string& reason)
+{
+    std::fprintf(stderr, "error: %s\n", reason.c_str());
+    if (running != nullptr) {
+        std::fputs(usageText(*running).c_str(), stderr);
+    }
+    args.exitCode = 2;
+}
+
+/// The repeatable options taken out of the line before cxxopts sees it, their
+/// values into `args` in order; what is left of the line.
+std::vector<char*> takeRepeated(int argc, char** argv, Args& args, const Command* running)
+{
+    std::vector<char*> rest;
+    rest.reserve(static_cast<size_t>(argc));
+    for (int i = 0; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        const size_t equals = arg.find('=');
+        const std::string name(
+            arg.starts_with("--")
+                ? arg.substr(2, equals == std::string_view::npos ? std::string_view::npos : equals - 2)
+                : std::string_view());
+        if (i == 0 || name.empty() || !isRepeatable(name)) {
+            rest.push_back(argv[i]);
+        } else if (equals != std::string_view::npos) {
+            args.options.emplace_back(name, std::string(arg.substr(equals + 1)));
+        } else if (i + 1 < argc) {
+            args.options.emplace_back(name, argv[++i]);
+        } else {
+            refuseLine(args, running, "Option '" + name + "' is missing an argument");
+        }
+    }
+    return rest;
+}
+
+/// The command, its arguments and the options cxxopts read in the order of
+/// the line, a flag as "true"; the last value of an option given twice counts.
+void fillArgs(const cxxopts::ParseResult& result, const Command* running, Args& args)
+{
+    if (result.count("command")) {
+        args.command = result["command"].as<std::string>();
+    }
+    if (result.count("positional")) {
+        args.positional = result["positional"].as<std::vector<std::string>>();
+    }
+    for (const cxxopts::KeyValue& given : result.arguments()) {
+        if (given.key() == "command" || given.key() == "positional") {
+            continue;
+        }
+        const Option* taken = takenOption(running, given.key());
+        const std::string value = taken != nullptr && taken->kind == Kind::Flag ? "true" : given.value();
+        const auto found = std::find_if(args.options.begin(), args.options.end(),
+                                        [&given](const auto& option) { return option.first == given.key(); });
+        if (found != args.options.end()) {
+            found->second = value;
+        } else {
+            args.options.emplace_back(given.key(), value);
+        }
+    }
+}
+
+} // namespace
+
+Args parseArgs(int argc, char** argv)
+{
+    const LineShape shape = lineShape(argc, argv);
+    const Command* running = findDescribed(shape.words.empty() ? std::string() : shape.words[0],
+                                           shape.words.size() > 1 ? shape.words[1] : std::string());
+    cxxopts::Options opts("thcli", kProductName);
+    declareOptions(opts, running, shape.names);
+
+    Args args;
+    std::vector<char*> rest = takeRepeated(argc, argv, args, running);
+    if (args.exitCode >= 0) {
+        return args;
+    }
+    cxxopts::ParseResult result;
+    try {
+        result = opts.parse(static_cast<int>(rest.size()), rest.data());
+    } catch (const std::exception& e) {
+        refuseLine(args, running, e.what());
+        return args;
+    }
+    fillArgs(result, running, args);
+    args.described = running;
+    return args;
+}
+
+} // namespace th::cli

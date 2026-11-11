@@ -3,8 +3,13 @@
 add_library(th_cli_commands STATIC
     src/cli_common.hpp
     src/cli_common.cpp
+    src/args.cpp
     src/commands.hpp
     src/commands.cpp
+    src/description.hpp
+    src/description.cpp
+    src/help.cpp
+    src/manifest.cpp
     src/commands/action.cpp
     src/commands/catalog.cpp
     src/commands/cutscene.cpp

@@ -9,16 +9,30 @@
 
 namespace th::cli {
 
-/// The lines of `thcli help` about this command.
-void helpScan()
-{
-    line("  thcli scan <game root>                       list the content files of an installation");
-}
+namespace {
+
+constexpr Argument kScanArguments[] = {
+    {.name = "game root", .kind = Kind::GameRoot, .meaning = "the folder of the installation"},
+};
+constexpr Option kScanOptions[] = {
+    {.name = "list", .meaning = "list files: every content file with its kind, size and path"},
+};
+constexpr Form kScanForms[] = {
+    {.id = "scan",
+     .usage = "thcli scan <game root> [--list]",
+     .description = "list the content files of an installation",
+     .arguments = kScanArguments,
+     .options = kScanOptions},
+};
+
+} // namespace
+
+const Description kScanDescription{.summary = "list the content files of an installation", .forms = kScanForms};
 
 int runScan(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli scan <game root>");
+        return refuseCall(args, missingFrom(args, "scan"));
     }
     ContentRoot root{file::fromUtf8(args.positional[0])};
     if (!root.valid()) {

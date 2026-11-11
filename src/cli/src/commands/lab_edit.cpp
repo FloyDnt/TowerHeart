@@ -65,8 +65,7 @@ int readBackText(const std::filesystem::path& out, const std::filesystem::path& 
 int labSetText(const Args& args)
 {
     if (args.positional.size() < 2 || !args.has("out") || !args.has("language") || !args.has("value")) {
-        return fail("usage: thcli lab set <pack|file.8ld> --text <TAG@SCENE ID@TEXT ID> --language "
-                    "<english|french|german|spanish|italian> --value <text> --out <copy>");
+        return refuseCall(args, missingFrom(args, "lab.set.text"));
     }
     const std::filesystem::path path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
     const std::filesystem::path gameRoot = installationOf(path);
@@ -236,11 +235,8 @@ Status placeRecord(const Args& args, LabPlace& place)
 
 /// `<root> <map.omp> --entity <id|name>` or `<root> <file>|<chunk>`, the way
 /// lab set reads them; --out must not lie in the game or be the file itself.
-Result<LabPlace> resolveLabPlace(const Args& args, std::string_view usage)
+Result<LabPlace> resolveLabPlace(const Args& args)
 {
-    if (args.positional.size() < 3 || !args.has("out")) {
-        return Error(std::string(usage));
-    }
     LabPlace place;
     place.gameRoot = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
     if (!ContentRoot{place.gameRoot}.valid()) {
@@ -665,60 +661,258 @@ Status addOptions(const Args& args, lab::EditRequest& request)
     return Status::success();
 }
 
+constexpr Option kOut{.name = "out",
+                      .kind = Kind::OutFile,
+                      .placeholder = "<copy>",
+                      .required = true,
+                      .meaning = "the copy of the file with the edit; refused inside the game and on the file itself"};
+constexpr Argument kMapOmp{
+    .name = "map.omp", .kind = Kind::File, .meaning = "a map below the root, or a copy given by its full path"};
+constexpr Option kEntity{.name = "entity",
+                         .kind = Kind::Text,
+                         .placeholder = "<id|name>",
+                         .required = true,
+                         .meaning = "id or script name of the map entity"};
+
+constexpr Argument kRewriteArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "a pack, map, .env or .spf"},
+};
+constexpr Option kRewriteOptions[] = {kOut};
+constexpr Form kRewriteForms[] = {
+    {.id = "lab.rewrite",
+     .usage = "thcli lab rewrite <file> --out <copy>",
+     .description = "a pack, map, .env or .spf written back from what the parser holds, byte for byte; a console "
+                    "pack comes out as the plain pack inside it",
+     .arguments = kRewriteArguments,
+     .options = kRewriteOptions,
+     .writes = true},
+};
+
+constexpr Option kField{.name = "field",
+                        .kind = Kind::Text,
+                        .placeholder = "<path>",
+                        .required = true,
+                        .meaning = "the field by its schema path or name"};
+constexpr Option kValue{.name = "value",
+                        .kind = Kind::Text,
+                        .placeholder = "<text>",
+                        .group = "value",
+                        .meaning = "the new value of the field"};
+constexpr Option kValueFile{.name = "value-file",
+                            .kind = Kind::File,
+                            .placeholder = "<f>",
+                            .group = "value",
+                            .meaning = "a file whose bytes are the new value"};
+constexpr Argument kSetRecordArguments[] = {kLabRoot, kLabRecord};
+constexpr Argument kSetEntityArguments[] = {kLabRoot, kMapOmp};
+constexpr Argument kSetWalkArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "the file the walk starts in: a pack, map, .env or .spf"},
+};
+constexpr Argument kSetTextArguments[] = {
+    {.name = "pack|file.8ld", .kind = Kind::File, .meaning = "a pack or a Language/*.8ld file"},
+};
+constexpr Option kSetRecordOptions[] = {kField, kValue, kValueFile, kOut};
+constexpr Option kSetEntityOptions[] = {kEntity, kField, kValue, kValueFile, kOut};
+constexpr Option kSetWalkOptions[] = {
+    {.name = "walk",
+     .kind = Kind::Text,
+     .placeholder = "<path>",
+     .required = true,
+     .meaning = "the field path from the top list: field ids, #<id> or #'<name>' for a record, :<type> a type"},
+    kValue,
+    kValueFile,
+    kOut,
+};
+constexpr Option kSetTextOptions[] = {
+    {.name = "text",
+     .kind = Kind::Text,
+     .placeholder = "<key>",
+     .required = true,
+     .meaning = "the key of the string, TAG@SCENE ID@TEXT ID"},
+    {.name = "language",
+     .kind = Kind::Choice,
+     .placeholder = "<name>",
+     .choices = kLanguageNames,
+     .required = true,
+     .meaning = "the language of the string --text names"},
+    {.name = "value", .kind = Kind::Text, .placeholder = "<text>", .required = true, .meaning = "the new text"},
+    kOut,
+};
+constexpr Form kSetForms[] = {
+    {.id = "lab.set.record",
+     .usage = "thcli lab set <root> <file>|<chunk> --field <path> --value <text> | --value-file <f> --out <copy>",
+     .description = "one field of one record changed in a copy of the file: the record found as lab tree finds it "
+                    "(main list and namespaces; <file> may be a copy given by its full path), the field by its "
+                    "schema path or name, the value read by its schema type (int32, float, a vec3 as three numbers, "
+                    "a string, bytes as hex); every list above the field is laid out again, string lengths and the "
+                    "size 28/11 of a text block are recomputed; --out inside the game is refused; a value starting "
+                    "with - goes as --value=-1",
+     .arguments = kSetRecordArguments,
+     .options = kSetRecordOptions,
+     .writes = true},
+    {.id = "lab.set.entity",
+     .usage = "thcli lab set <root> <map.omp> --entity <id|name> --field <path> --value <text> | --value-file <f> "
+              "--out <copy>",
+     .description = "one field of the record of the map --entity names by its id or name, changed in a copy of "
+                    "the file: the field by its schema path or name, the value read by its schema type; --out "
+                    "inside the game is refused",
+     .arguments = kSetEntityArguments,
+     .options = kSetEntityOptions,
+     .writes = true},
+    {.id = "lab.set.walk",
+     .usage = "thcli lab set <file> --walk <path> --value <text> | --value-file <f> --out <copy>",
+     .description = "the field --walk names from the top list changed in a copy of the file (28/12, its value from "
+                    "a file); #<id> a record of a list of records by its field 1 (70/92/#7/44, the cost of the "
+                    "buyable with id 7; #'<name>' by its name), :<type> types a field the schema does not name "
+                    "(66/41:float32); --out inside the game is refused; a value starting with - goes as --value=-1",
+     .arguments = kSetWalkArguments,
+     .options = kSetWalkOptions,
+     .writes = true},
+    {.id = "lab.set.text",
+     .usage = "thcli lab set <pack|file.8ld> --text <key> --language <name> --value <text> --out <copy>",
+     .description = "one string of a string table: the cell of the key in the column of the language rewritten in "
+                    "the XML, every other byte kept; 28/11 (82-85, 90 of System.psp) set, a .8ld enciphered again "
+                    "with its seed; the copy read back",
+     .arguments = kSetTextArguments,
+     .options = kSetTextOptions,
+     .writes = true},
+};
+
+constexpr Argument kGetArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "the file the walk starts in: a pack, map, .env or .spf"},
+};
+constexpr Option kGetOptions[] = {
+    {.name = "walk",
+     .kind = Kind::Text,
+     .placeholder = "<path>",
+     .required = true,
+     .meaning = "the field path from the top list, as lab set takes it"},
+    kJsonOption,
+};
+constexpr Form kGetForms[] = {
+    {.id = "lab.get",
+     .usage = "thcli lab get <file> --walk <path> [--json]",
+     .description = "the field a walk path names, as lab set finds it: its class, name, type, confidence and "
+                    "meaning, and the value as lab set takes it back",
+     .arguments = kGetArguments,
+     .options = kGetOptions},
+};
+
+constexpr Option kNewId{.name = "id",
+                        .kind = Kind::Number,
+                        .placeholder = "<id>",
+                        .meaning = "the id of the copy: an entity id, the global id of a record; the next free one "
+                                   "unless given"};
+constexpr Option kCopyEntityOptions[] = {
+    kEntity,
+    {.name = "position",
+     .kind = Kind::Text,
+     .placeholder = "<x,y,z>",
+     .meaning = "x,y,z where the copy of an entity stands; the place of the original unless given"},
+    kNewId,
+    {.name = "keep-name", .meaning = "the copy of an entity keeps the script name"},
+    kOut,
+};
+constexpr Option kCopyRecordOptions[] = {
+    {.name = "chunk",
+     .kind = Kind::Text,
+     .placeholder = "<chunk>",
+     .meaning = "the chunk of the copy of a record; the next index of its namespace and kind unless given"},
+    kNewId,
+    kOut,
+};
+constexpr Form kCopyForms[] = {
+    {.id = "lab.copy.entity",
+     .usage = "thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] "
+              "--out <copy>",
+     .description = "a copy of an entity at the end of the list of its group, with the next free id of the map (one "
+                    "above the highest id of its records), the position given with the navigation cell 22/23 "
+                    "following it, and no script name unless kept",
+     .arguments = kSetEntityArguments,
+     .options = kCopyEntityOptions,
+     .writes = true},
+    {.id = "lab.copy.record",
+     .usage = "thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <id>] --out <copy>",
+     .description = "a copy of a record of a pack: the next chunk index of its namespace and kind, the global id "
+                    "from item 19, which goes up by one",
+     .arguments = kSetRecordArguments,
+     .options = kCopyRecordOptions,
+     .writes = true},
+};
+
+constexpr Option kRemoveEntityOptions[] = {kEntity, kOut};
+constexpr Option kRemoveRecordOptions[] = {kOut};
+constexpr Form kRemoveForms[] = {
+    {.id = "lab.remove.entity",
+     .usage = "thcli lab remove <root> <map.omp> --entity <id|name> --out <copy>",
+     .description = "an entity taken out of its list; what refers to an entity by id or by name is listed and left "
+                    "as it is",
+     .arguments = kSetEntityArguments,
+     .options = kRemoveEntityOptions,
+     .writes = true},
+    {.id = "lab.remove.record",
+     .usage = "thcli lab remove <root> <file>|<chunk> --out <copy>",
+     .description = "a record of a pack taken out of its list",
+     .arguments = kSetRecordArguments,
+     .options = kRemoveRecordOptions,
+     .writes = true},
+};
+
+constexpr Option kAddOptions[] = {
+    {.name = "template",
+     .kind = Kind::Text,
+     .placeholder = "<global id|name>",
+     .required = true,
+     .meaning = "the global id or the name of the template"},
+    {.name = "position",
+     .kind = Kind::Text,
+     .placeholder = "<x,y,z>",
+     .required = true,
+     .meaning = "x,y,z where the new entity stands"},
+    {.name = "group",
+     .kind = Kind::Text,
+     .placeholder = "<name>",
+     .meaning = "the group of the map the entity goes into, BASE unless named"},
+    {.name = "rotation", .kind = Kind::Text, .placeholder = "<yaw,pitch,roll>", .meaning = "yaw,pitch,roll in degrees"},
+    {.name = "seed", .kind = Kind::Number, .placeholder = "<0..255>", .meaning = "the seed byte of field 41, 0 to 255"},
+    {.name = "id",
+     .kind = Kind::Number,
+     .placeholder = "<id>",
+     .meaning = "the id of the new entity; the next free id of the map unless given"},
+    kOut,
+};
+constexpr Form kAddForms[] = {
+    {.id = "lab.add",
+     .usage = "thcli lab add <root> <map.omp> --template <global id|name> --position <x,y,z> [--group <name>] "
+              "[--rotation <yaw,pitch,roll>] [--seed <0..255>] [--id <id>] --out <copy>",
+     .description = "a new entity from a template at the end of the list of a group (BASE unless named): the class "
+                    "bytes from the template's, the fields every entity of its class carries with the values most "
+                    "of them hold, the id, template, position, navigation cell and rotation from the request; a "
+                    "spawner, a logic entity or a point light is refused",
+     .arguments = kSetEntityArguments,
+     .options = kAddOptions,
+     .writes = true},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpLabEdit()
-{
-    line("  thcli lab rewrite <file> --out <copy>        a pack, map, .env or .spf written back from what the");
-    line("                                                parser holds, byte for byte; a console pack comes out");
-    line("                                                as the plain pack inside it");
-    line("  thcli lab set <root> <file>|<chunk>          one field of one record changed in a copy of the file:");
-    line("            --field <path> --value <text>        the record found as lab tree finds it (main list and");
-    line("            --out <copy>                         namespaces; <file> may be a copy given by its full path),");
-    line("  thcli lab set <root> <map.omp>               the field by its schema path or name, the value read by");
-    line("            --entity <id|name> --field <path>    its schema type (int32, float, a vec3 as three numbers,");
-    line("            --value <text> --out <copy>          a string, bytes as hex); every list above the field is");
-    line("  thcli lab set <file> --walk <path>           laid out again, string lengths and the size 28/11 of a");
-    line("            --value <text> | --value-file <f>    text block are recomputed; --walk names a field from the");
-    line("            --out <copy>                         top list (28/12, its value from a file), #<id> a record");
-    line("                                                of a list of records by its field 1 (70/92/#7/44, the");
-    line("                                                cost of the buyable with id 7; #'<name>' by its name),");
-    line("                                                :<type> types a field the schema does not name");
-    line("                                                (66/41:float32); --out inside the game is refused; a");
-    line("                                                value starting with - goes as --value=-1");
-    line("  thcli lab get <file> --walk <path> [--json]  the field a walk path names, as lab set finds it: its");
-    line("                                                class, name, type, confidence and meaning, and the");
-    line("                                                value as lab set takes it back");
-    line("  thcli lab set <pack|file.8ld> --text <key>   one string of a string table: the cell of the key in");
-    line("            --language <name> --value <text>     the column of the language rewritten in the XML, every");
-    line("            --out <copy>                         other byte kept; 28/11 (82-85, 90 of System.psp) set, a");
-    line("                                                .8ld enciphered again with its seed; the copy read back");
-    line("  thcli lab copy <root> <map.omp>              a copy of an entity at the end of the list of its group,");
-    line("            --entity <id|name>                   with the next free id of the map (one above the highest id");
-    line("            [--position <x,y,z>] [--id <id>]     of its records), the position given with the navigation");
-    line("            [--keep-name] --out <copy>           cell 22/23 following it, and no script name unless kept");
-    line("  thcli lab copy <root> <file>|<chunk>         a copy of a record of a pack: the next chunk index of its");
-    line("            [--chunk <chunk>] [--id <id>]        namespace and kind, the global id from item 19, which");
-    line("            --out <copy>                         goes up by one");
-    line("  thcli lab remove <root> <map.omp>            an entity, or a record of a pack, taken out of its list;");
-    line("            --entity <id|name> --out <copy>      what refers to an entity by id or by name is listed and");
-    line("  thcli lab remove <root> <file>|<chunk>       left as it is");
-    line("            --out <copy>");
-    line("  thcli lab add <root> <map.omp>               a new entity from a template at the end of the list of a");
-    line("            --template <global id|name>          group (BASE unless named): the class bytes from the");
-    line("            --position <x,y,z> [--group <name>]  template's, the fields every entity of its class carries");
-    line("            [--rotation <yaw,pitch,roll>]        with the values most of them hold, the id, template,");
-    line("            [--seed <0..255>] [--id <id>]        position, navigation cell and rotation from the request;");
-    line("            --out <copy>                         a spawner, a logic entity or a point light is refused");
-}
+const Description kLabRewriteDescription{.summary = "a file written back from what the parser holds",
+                                         .forms = kRewriteForms};
+const Description kLabSetDescription{.summary = "one field or one string changed in a copy of a file",
+                                     .forms = kSetForms};
+const Description kLabGetDescription{.summary = "the field a walk path names and its value", .forms = kGetForms};
+const Description kLabCopyDescription{.summary = "a copy of an entity of a map or of a record of a pack",
+                                      .forms = kCopyForms};
+const Description kLabRemoveDescription{.summary = "an entity of a map or a record of a pack taken out",
+                                        .forms = kRemoveForms};
+const Description kLabAddDescription{.summary = "a new entity from a template put into a map", .forms = kAddForms};
 
 /// lab rewrite <file> --out <copy>: the file written back from what the
 /// parser holds, so a copy can be compared with the original byte for byte.
 int labRewrite(const Args& args)
 {
     if (args.positional.size() < 2 || !args.has("out")) {
-        return fail("usage: thcli lab rewrite <file> --out <copy>");
+        return refuseCall(args, missingFrom(args, "lab.rewrite"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[1]);
     const std::filesystem::path out = file::fromUtf8(args.get("out"));
@@ -761,12 +955,12 @@ int labSet(const Args& args)
     const bool byWalk = args.has("walk");
     if (args.positional.size() < (byWalk ? 2u : 3u) || !args.has("out") ||
         (!args.has("value") && !args.has("value-file")) || (!byWalk && !args.has("field"))) {
-        return fail("usage: thcli lab set <root> <file>|<chunk> --field <path> --value <text> --out <copy>, "
-                    "thcli lab set <root> <map.omp> --entity <id|name> --field <path> --value <text> --out <copy>, "
-                    "or thcli lab set <file> --walk <path> --value <text> | --value-file <file> --out <copy>");
+        return refuseCall(args, missingFrom(args, byWalk               ? "lab.set.walk"
+                                                  : args.has("entity") ? "lab.set.entity"
+                                                                       : "lab.set.record"));
     }
     if (args.has("value") && args.has("value-file")) {
-        return fail("--value and --value-file both name the value; give one of them");
+        return refuseCall(args, "--value and --value-file both name the value; give one of them");
     }
     Result<lab::EditValue> value = labSetValue(args);
     if (!value) {
@@ -800,7 +994,7 @@ int labSet(const Args& args)
 int labGet(const Args& args)
 {
     if (args.positional.size() < 2 || !args.has("walk")) {
-        return fail("usage: thcli lab get <file> --walk <path> [--json]");
+        return refuseCall(args, missingFrom(args, "lab.get"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[1]);
     Result<Bytes> bytes = file::readAll(path);
@@ -849,10 +1043,10 @@ int labGet(const Args& args)
 /// into a copy of the file.
 int labCopy(const Args& args)
 {
-    constexpr std::string_view kUsage =
-        "usage: thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [--id <id>] [--keep-name] "
-        "--out <copy>, or thcli lab copy <root> <file>|<chunk> [--chunk <chunk>] [--id <global id>] --out <copy>";
-    Result<LabPlace> place = resolveLabPlace(args, kUsage);
+    if (args.positional.size() < 3 || !args.has("out")) {
+        return refuseCall(args, missingFrom(args, args.has("entity") ? "lab.copy.entity" : "lab.copy.record"));
+    }
+    Result<LabPlace> place = resolveLabPlace(args);
     if (!place) {
         return fail(place.error().message);
     }
@@ -876,11 +1070,8 @@ int labCopy(const Args& args)
 /// into a copy of the file.
 int labAdd(const Args& args)
 {
-    constexpr std::string_view kUsage =
-        "usage: thcli lab add <root> <map.omp> --template <global id|name> --position <x,y,z> [--group <name>] "
-        "[--rotation <yaw,pitch,roll>] [--seed <0..255>] [--id <id>] --out <copy>";
     if (args.positional.size() < 3 || !args.has("out") || !args.has("template") || !args.has("position")) {
-        return fail(std::string(kUsage));
+        return refuseCall(args, missingFrom(args, "lab.add"));
     }
     Result<LabPlace> place = resolveAddPlace(args);
     if (!place) {
@@ -913,9 +1104,10 @@ int labAdd(const Args& args)
 /// into a copy of the file.
 int labRemove(const Args& args)
 {
-    constexpr std::string_view kUsage = "usage: thcli lab remove <root> <map.omp> --entity <id|name> --out <copy>, or "
-                                        "thcli lab remove <root> <file>|<chunk> --out <copy>";
-    Result<LabPlace> place = resolveLabPlace(args, kUsage);
+    if (args.positional.size() < 3 || !args.has("out")) {
+        return refuseCall(args, missingFrom(args, args.has("entity") ? "lab.remove.entity" : "lab.remove.record"));
+    }
+    Result<LabPlace> place = resolveLabPlace(args);
     if (!place) {
         return fail(place.error().message);
     }

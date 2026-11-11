@@ -18,17 +18,39 @@
 
 namespace th::cli {
 
-/// The lines of `thcli help` about this command.
-void helpDump()
-{
-    line("  thcli dump <file> [--offset N] [--end N]     structure tree of any list based file");
-    line("                     [--depth N] [--children N]");
-}
+namespace {
+
+constexpr Argument kDumpArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "any list based file: a pack, a map, a .env, a .spf"},
+};
+constexpr Option kDumpOptions[] = {
+    {.name = "offset",
+     .kind = Kind::Number,
+     .placeholder = "N",
+     .meaning = "start offset; where the structure of the file starts unless given"},
+    {.name = "end",
+     .kind = Kind::Number,
+     .placeholder = "N",
+     .meaning = "end offset; the end of the file unless given"},
+    {.name = "depth", .kind = Kind::Number, .placeholder = "N", .meaning = "max tree depth, 6 unless given"},
+    {.name = "children", .kind = Kind::Number, .placeholder = "N", .meaning = "max children per node, 48 unless given"},
+};
+constexpr Form kDumpForms[] = {
+    {.id = "dump",
+     .usage = "thcli dump <file> [--offset N] [--end N] [--depth N] [--children N]",
+     .description = "structure tree of any list based file",
+     .arguments = kDumpArguments,
+     .options = kDumpOptions},
+};
+
+} // namespace
+
+const Description kDumpDescription{.summary = "structure tree of any list based file", .forms = kDumpForms};
 
 int runDump(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli dump <file> [--offset N] [--end N] [--depth N] [--children N]");
+        return refuseCall(args, missingFrom(args, "dump"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<Bytes> data = file::readAll(path);

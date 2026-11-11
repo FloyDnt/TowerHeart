@@ -414,26 +414,41 @@ int showActions(const ActionCommand& command, const effect::ActionLoader& loader
     return 0;
 }
 
+constexpr Argument kActionArguments[] = {
+    {.name = "pack|game root",
+     .kind = Kind::FileOrRoot,
+     .meaning = "a pack, or a game root standing for its Resources/System.psp"},
+    {.name = "name|chunk", .required = false, .meaning = "an action by its name or chunk"},
+};
+constexpr Option kActionOptions[] = {
+    kJsonOption,
+    {.name = "root",
+     .kind = Kind::GameRoot,
+     .placeholder = "<game root>",
+     .meaning = "the installation the sound records are found in; found above the pack unless given"},
+    {.name = "slots", .meaning = "the slots of item 78 of the system pack"},
+    {.name = "priorities", .meaning = "the target priority sets of item 71 of the system pack"},
+};
+constexpr Form kActionForms[] = {
+    {.id = "action",
+     .usage = "thcli action <pack|game root> [<name|chunk>] [--json] [--root <game root>] [--slots] [--priorities]",
+     .description = "the sound actions of the namespaces of a pack (a game root names System.psp): one line each, "
+                    "or for one name its events with the sound record each one plays, the pack that holds it when "
+                    "the installation is found above the pack or by --root, and the fields the schema names; "
+                    "--slots lists item 78 of the system pack, the engine events bound to an action, --priorities "
+                    "item 71, the target priority sets of the minion colours",
+     .arguments = kActionArguments,
+     .options = kActionOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpAction()
-{
-    line("  thcli action <pack|game root>                the sound actions of the namespaces of a pack (a game");
-    line("               [<name|chunk>] [--json]         root names System.psp): one line each, or for one name");
-    line("               [--root <game root>]            its events with the sound record each one plays, the");
-    line("               [--slots] [--priorities]        pack that holds it when the installation is found above");
-    line("                                                the pack or by --root, and the fields the schema names;");
-    line("                                                --slots lists item 78 of the system pack, the engine");
-    line("                                                events bound to an action, --priorities item 71, the");
-    line("                                                target priority sets of the minion colours");
-}
+const Description kActionDescription{.summary = "the sound actions of the namespaces of a pack", .forms = kActionForms};
 
 int runAction(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli action <pack|game root> [<name|chunk>] [--root <game root>] [--slots] "
-                    "[--priorities] [--json]");
+        return refuseCall(args, missingFrom(args, "action"));
     }
     const std::filesystem::path given = file::fromUtf8(args.positional[0]);
     const std::filesystem::path path = effectPackPath(given);

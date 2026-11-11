@@ -354,22 +354,44 @@ void printTimelineText(const Timeline& t)
     }
 }
 
+constexpr Argument kCutsceneArguments[] = {
+    {.name = "file.omp", .kind = Kind::File, .meaning = "the map file"},
+    {.name = "body",
+     .required = false,
+     .meaning = "a cutscene body of the map by its name; the table of bodies unless given"},
+};
+constexpr Option kCutsceneOptions[] = {
+    {.name = "root",
+     .kind = Kind::GameRoot,
+     .placeholder = "<gameRoot>",
+     .meaning = "the installation the lines and the records are read from; found above the map unless given"},
+    {.name = "lang",
+     .kind = Kind::Choice,
+     .placeholder = "L",
+     .choices = kLanguageNames,
+     .meaning = "the language column the lines are read in"},
+    {.name = "source", .meaning = "a script event printed whole"},
+    kJsonOption,
+};
+constexpr Form kCutsceneForms[] = {
+    {.id = "cutscene",
+     .usage = "thcli cutscene <file.omp> [<body>] [--root <gameRoot>] [--lang L] [--source] [--json]",
+     .description = "cutscene bodies of a map, or the timeline of one: every event with its camera, its line as "
+                    "text, the record it plays and the Lua it runs; --source prints a script event whole, --root is "
+                    "found above the map",
+     .arguments = kCutsceneArguments,
+     .options = kCutsceneOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpCutscene()
-{
-    line("  thcli cutscene <file.omp> [<body>]           cutscene bodies of a map, or the timeline of one:");
-    line("               [--root <gameRoot>] [--lang L]    every event with its camera, its line as text, the");
-    line("               [--source] [--json]               record it plays and the Lua it runs; --source prints");
-    line("                                                 a script event whole, --root is found above the map");
-}
+const Description kCutsceneDescription{.summary = "cutscene bodies of a map, or the timeline of one",
+                                       .forms = kCutsceneForms};
 
 int runCutscene(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli cutscene <file.omp> [<body>] [--root <game root>] [--lang <language>]"
-                    " [--source] [--json]");
+        return refuseCall(args, missingFrom(args, "cutscene"));
     }
     bool badLanguage = false;
     const std::optional<text::Language> wanted = languageOption(args, badLanguage);

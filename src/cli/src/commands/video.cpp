@@ -50,19 +50,49 @@ void reportVideo(bool asJson, const std::filesystem::path& path, const video::Vi
                                    : "");
 }
 
+constexpr Argument kVideoInfoArguments[] = {
+    {.name = "file.bik", .kind = Kind::File, .meaning = "the Bink video"},
+};
+constexpr Argument kVideoFrameArguments[] = {
+    {.name = "file.bik", .kind = Kind::File, .meaning = "the Bink video"},
+    {.name = "out.tga", .kind = Kind::OutFile, .meaning = "the frame written as a TGA picture"},
+};
+constexpr Option kVideoInfoOptions[] = {kJsonOption};
+constexpr Option kVideoFrameOptions[] = {
+    {.name = "frame",
+     .kind = Kind::Number,
+     .placeholder = "N",
+     .required = true,
+     .meaning = "frame to decode and write, the first one 0"},
+    kJsonOption,
+};
+constexpr Form kVideoForms[] = {
+    {.id = "video.info",
+     .usage = "thcli video <file.bik> [--json]",
+     .description = "video: size, fps, frames, audio track",
+     .arguments = kVideoInfoArguments,
+     .options = kVideoInfoOptions},
+    {.id = "video.frame",
+     .usage = "thcli video <file.bik> --frame N <out.tga> [--json]",
+     .description = "--frame writes one decoded frame",
+     .arguments = kVideoFrameArguments,
+     .options = kVideoFrameOptions,
+     .writes = true},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpVideo()
-{
-    line("  thcli video <file.bik> [--json]              video: size, fps, frames, audio track");
-    line("              [--frame N <out.tga>]             --frame writes one decoded frame");
-}
+const Description kVideoDescription{.summary = "video: size, fps, frames, audio track", .forms = kVideoForms};
 
 int runVideo(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli video <file.bik> [--json] | thcli video <file.bik> --frame N <out.tga>");
+        return refuseCall(args, missingFrom(args, "video.info"));
+    }
+    // --frame writes the frame to a file the line has to name, refused before
+    // the report is printed
+    if (args.has("frame") && args.positional.size() < 2) {
+        return refuseCall(args, missingFrom(args, "video.frame"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     const bool asJson = args.has("json");
@@ -76,9 +106,6 @@ int runVideo(const Args& args)
 
     if (!args.has("frame")) {
         return 0;
-    }
-    if (args.positional.size() < 2) {
-        return fail("usage: thcli video <file.bik> --frame N <out.tga>");
     }
     const long long wanted = args.getInt("frame", 0);
     if (wanted < 0) {

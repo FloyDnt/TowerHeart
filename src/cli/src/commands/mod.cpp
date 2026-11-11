@@ -64,9 +64,6 @@ void printSessionEdit(size_t number, const lab::SessionEdit& edit)
 /// that --out does not lie in.
 Result<std::filesystem::path> modGameRoot(const Args& args)
 {
-    if (!args.has("game")) {
-        return Error("--game <root> names the installation the edits are made to");
-    }
     const std::filesystem::path root = std::filesystem::absolute(file::fromUtf8(args.get("game")));
     if (!ContentRoot{root}.valid()) {
         return Error("not a game installation (Resources/ and Maps/ expected): " + args.get("game"));
@@ -133,9 +130,8 @@ Status applySets(lab::EditSession& session, const std::vector<std::string>& sets
 int modRecipe(const Args& args)
 {
     const std::vector<std::string> sets = args.getAll("set");
-    if (args.positional.size() < 2 || sets.empty() || !args.has("out")) {
-        return fail("usage: thcli mod recipe <file> --game <root> --set \"<locator> <field> <value>\" ... "
-                    "[--batch \"<label>\"] --out <folder>");
+    if (args.positional.size() < 2 || sets.empty() || !args.has("out") || !args.has("game")) {
+        return refuseCall(args, missingFrom(args, "mod.recipe"));
     }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
@@ -185,8 +181,8 @@ int modRecipe(const Args& args)
 /// folder with the recipe beside it.
 int modApply(const Args& args)
 {
-    if (args.positional.size() < 2 || !args.has("out")) {
-        return fail("usage: thcli mod apply <recipe.json> --game <root> --out <folder>");
+    if (args.positional.size() < 2 || !args.has("out") || !args.has("game")) {
+        return refuseCall(args, missingFrom(args, "mod.apply"));
     }
     Result<std::filesystem::path> root = modGameRoot(args);
     if (!root) {
@@ -207,41 +203,86 @@ int modApply(const Args& args)
     return printSavedMod(*session, *saved);
 }
 
+constexpr Option kGame{.name = "game",
+                       .kind = Kind::GameRoot,
+                       .placeholder = "<root>",
+                       .required = true,
+                       .meaning = "the game root the edits are made to"};
+constexpr Option kModOut{.name = "out",
+                         .kind = Kind::OutFolder,
+                         .placeholder = "<folder>",
+                         .required = true,
+                         .meaning =
+                             "the mod folder the file and its recipe are written under; refused inside the game"};
+
+constexpr Argument kRecipeArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "a file of the installation, by its path below the game root"},
+};
+constexpr Option kRecipeOptions[] = {
+    kGame,
+    {.name = "set",
+     .kind = Kind::Text,
+     .placeholder = "\"<locator> <field> <value>\"",
+     .required = true,
+     .repeatable = true,
+     .meaning = "one edit: a locator, a field and a value, or a line of copy, remove, add or text; once per edit"},
+    {.name = "batch",
+     .kind = Kind::Text,
+     .placeholder = "\"<label>\"",
+     .meaning = "every --set line as one batch of that name"},
+    kModOut,
+};
+constexpr Form kRecipeForms[] = {
+    {.id = "mod.recipe",
+     .usage = "thcli mod recipe <file> --game <root> --set \"<locator> <field> <value>\" [--set ...] "
+              "[--batch \"<label>\"] --out <folder>",
+     .description = "edits of one file in one session, written under <folder> as <file> and <file>.recipe.json; "
+                    "the locator is record=<chunk>, entity=<id> or walk=<field path> (a walk is followed by the "
+                    "value alone), a value @<path> is the bytes of a file; a field the record lacks is put in at "
+                    "its place; \"copy entity=<id> position=<x,y,z>\", \"remove entity=<id>\" and \"add "
+                    "template=<global id> position=<x,y,z> [group=<name>]\" are lines as well; \"text=<key> "
+                    "<language> <text>\" sets a string (a pack or Language/<name>.8ld); --batch: every --set line "
+                    "as one batch: one edit of the session, written to the recipe as one; a refused line refuses "
+                    "them all; <folder> inside the game is refused",
+     .arguments = kRecipeArguments,
+     .options = kRecipeOptions,
+     .writes = true},
+};
+constexpr Description kRecipeDescription{.summary = "edits of one file written into a mod folder with their recipe",
+                                         .forms = kRecipeForms};
+
+constexpr Argument kApplyArguments[] = {
+    {.name = "recipe.json", .kind = Kind::File, .meaning = "a recipe mod recipe wrote"},
+};
+constexpr Option kApplyOptions[] = {kGame, kModOut};
+constexpr Form kApplyForms[] = {
+    {.id = "mod.apply",
+     .usage = "thcli mod apply <recipe.json> --game <root> --out <folder>",
+     .description = "the edits of a recipe replayed on the file of this installation, refused when its size or "
+                    "first and last bytes are not the ones the recipe was made for",
+     .arguments = kApplyArguments,
+     .options = kApplyOptions,
+     .writes = true},
+};
+constexpr Description kApplyDescription{.summary = "the edits of a recipe replayed on this installation",
+                                        .forms = kApplyForms};
+
+/// The subcommands in the order of the help.
+constexpr Command kModSubcommands[] = {
+    {"recipe", modRecipe, &kRecipeDescription},
+    {"apply", modApply, &kApplyDescription},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpMod()
-{
-    line("");
-    line("  mod folders - edited files in the layout of the game, outside it, each with a recipe of its edits:");
-    line("  thcli mod recipe <file> --game <root>        edits of one file in one session, written under <folder>");
-    line("            --set \"<locator> <field> <value>\"   as <file> and <file>.recipe.json; the locator is");
-    line("            [--set ...] --out <folder>           record=<chunk>, entity=<id> or walk=<field path> (a walk");
-    line("                                                is followed by the value alone), a value @<path> is the");
-    line("                                                bytes of a file; a field the record lacks is put in at");
-    line("                                                its place; \"copy entity=<id> position=<x,y,z>\",");
-    line("                                                \"remove entity=<id>\" and \"add template=<global id>");
-    line("                                                position=<x,y,z> [group=<name>]\" are lines as well;");
-    line("                                                \"text=<key> <language> <text>\" sets a string (a pack");
-    line("                                                or Language/<name>.8ld);");
-    line("            [--batch \"<label>\"]                  every --set line as one batch: one edit of the");
-    line("                                                session, written to the recipe as one; a refused line");
-    line("                                                refuses them all; <folder> inside the game is refused");
-    line("  thcli mod apply <recipe.json> --game <root>  the edits of a recipe replayed on the file of this");
-    line("            --out <folder>                       installation, refused when its size or first and last");
-    line("                                                bytes are not the ones the recipe was made for");
-}
+const Description kModDescription{
+    .summary = "mod folders: edited files in the layout of the game, each with a recipe of its edits",
+    .subcommands = kModSubcommands,
+    .heading = "mod folders - edited files in the layout of the game, outside it, each with a recipe of its edits:"};
 
 int runMod(const Args& args)
 {
-    const std::string sub = args.positional.empty() ? std::string() : args.positional[0];
-    if (sub == "apply") {
-        return modApply(args);
-    }
-    if (sub == "recipe") {
-        return modRecipe(args);
-    }
-    return fail("usage: thcli mod apply|recipe ...  (thcli help lists the arguments)");
+    return runSubcommand(*findCommand("mod"), args);
 }
 
 } // namespace th::cli

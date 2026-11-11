@@ -37,12 +37,12 @@ TEST_CASE("every command the help names maps to a run function, in the order of 
 {
     const std::string help = captured(stdout, "help.txt", [] { CHECK(th::cli::runHelp({}) == 0); });
     const std::vector<std::string> named = helpCommands(help);
-    REQUIRE(named.size() == 21);
+    REQUIRE(named.size() == 22);
     std::vector<std::string> table;
     for (const th::cli::Command& command : th::cli::commandTable()) {
         table.emplace_back(command.name);
         CHECK(command.run != nullptr);
-        CHECK(command.help != nullptr);
+        CHECK(command.description != nullptr);
     }
     CHECK(table == named);
     for (const std::string& name : named) {
@@ -53,7 +53,7 @@ TEST_CASE("every command the help names maps to a run function, in the order of 
     }
 }
 
-TEST_CASE("an unknown command is refused with its message and the help", "[cli]")
+TEST_CASE("an unknown command is refused with its message alone", "[cli]")
 {
     CHECK(th::cli::findCommand("frobnicate") == nullptr);
     CHECK(th::cli::findCommand("") == nullptr);
@@ -67,5 +67,5 @@ TEST_CASE("an unknown command is refused with its message and the help", "[cli]"
     CHECK(code == 2);
     CHECK(error == "unknown command: frobnicate\n");
     CHECK(error == th::cli::unknownCommandMessage("frobnicate"));
-    CHECK(help == captured(stdout, "help_again.txt", [] { th::cli::runHelp({}); }));
+    CHECK(help.empty());
 }

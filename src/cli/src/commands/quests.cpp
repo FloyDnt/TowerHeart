@@ -11,12 +11,31 @@
 
 namespace th::cli {
 
-/// The lines of `thcli help` about this command.
-void helpQuests()
-{
-    line("  thcli quests <game root> [--lang <language>] the 82 quest records with their strings resolved");
-    line("               [--json]");
-}
+namespace {
+
+constexpr Argument kQuestsArguments[] = {
+    {.name = "game root", .kind = Kind::GameRoot, .meaning = "the folder of the installation"},
+};
+constexpr Option kQuestsOptions[] = {
+    {.name = "lang",
+     .kind = Kind::Choice,
+     .placeholder = "<language>",
+     .choices = kLanguageNames,
+     .meaning = "language column to read"},
+    kJsonOption,
+};
+constexpr Form kQuestsForms[] = {
+    {.id = "quests",
+     .usage = "thcli quests <game root> [--lang <language>] [--json]",
+     .description = "the 82 quest records with their strings resolved",
+     .arguments = kQuestsArguments,
+     .options = kQuestsOptions},
+};
+
+} // namespace
+
+const Description kQuestsDescription{.summary = "the 82 quest records with their strings resolved",
+                                     .forms = kQuestsForms};
 
 namespace {
 
@@ -98,7 +117,7 @@ void printQuest(const quest::Quest& item, const text::LocalizationIndex& index)
 int runQuests(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli quests <game root> [--lang <language>] [--json]");
+        return refuseCall(args, missingFrom(args, "quests"));
     }
     bool badLanguage = false;
     const std::optional<text::Language> wanted = languageOption(args, badLanguage);

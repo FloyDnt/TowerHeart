@@ -287,23 +287,38 @@ int showLayouts(const LayoutCommand& command, const container::Pack& pack, const
     return 0;
 }
 
+constexpr Argument kLayoutArguments[] = {
+    {.name = "pack|game root",
+     .kind = Kind::FileOrRoot,
+     .meaning = "an interface pack, or a game root standing for its Resources/Interface.prp"},
+    {.name = "window", .required = false, .meaning = "a window of the pack by its name"},
+};
+constexpr Option kLayoutOptions[] = {
+    {.name = "root",
+     .kind = Kind::GameRoot,
+     .placeholder = "<game root>",
+     .meaning = "the installation the string tables are read from; found above the pack unless given"},
+    kJsonOption,
+};
+constexpr Form kLayoutForms[] = {
+    {.id = "layout",
+     .usage = "thcli layout <pack|game root> [<window>] [--root <game root>] [--json]",
+     .description = "the window layouts of an interface pack (a game root names Interface.prp): one line per "
+                    "window, or for one window its tree of controls with their place in the 1920 x 1080 design "
+                    "space, their pictures, fonts and text; a key of the string tables is read when the "
+                    "installation is found above the pack or by --root",
+     .arguments = kLayoutArguments,
+     .options = kLayoutOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpLayout()
-{
-    line("  thcli layout <pack|game root> [<window>]     the window layouts of an interface pack (a game root");
-    line("               [--root <game root>] [--json]    names Interface.prp): one line per window, or for one");
-    line("                                                window its tree of controls with their place in the");
-    line("                                                1920 x 1080 design space, their pictures, fonts and");
-    line("                                                text; a key of the string tables is read when the");
-    line("                                                installation is found above the pack or by --root");
-}
+const Description kLayoutDescription{.summary = "the window layouts of an interface pack", .forms = kLayoutForms};
 
 int runLayout(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli layout <pack|game root> [<window>] [--root <game root>] [--json]");
+        return refuseCall(args, missingFrom(args, "layout"));
     }
     const std::filesystem::path given = file::fromUtf8(args.positional[0]);
     const std::filesystem::path path = layoutPackPath(given);

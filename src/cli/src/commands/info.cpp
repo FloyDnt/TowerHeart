@@ -258,18 +258,27 @@ int runRawInfo(const FileProbe& probe)
     return 0;
 }
 
+constexpr Argument kInfoArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "a pack, a map, a video, a sound or any other file"},
+};
+constexpr Option kInfoOptions[] = {kJsonOption};
+constexpr Form kInfoForms[] = {
+    {.id = "info",
+     .usage = "thcli info <file> [--json]",
+     .description = "header and record summary of a pack / map / media file",
+     .arguments = kInfoArguments,
+     .options = kInfoOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpInfo()
-{
-    line("  thcli info <file> [--json]                   header and record summary of a pack / map / media file");
-}
+const Description kInfoDescription{.summary = "header and record summary of a pack / map / media file",
+                                   .forms = kInfoForms};
 
 int runInfo(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli info <file>");
+        return refuseCall(args, missingFrom(args, "info"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     Result<Bytes> head = file::readHead(path, 512);
@@ -293,7 +302,10 @@ int runInfo(const Args& args)
     case container::FileKind::PackedPack:
     case container::FileKind::ResourcePack: return runPackInfo(probe);
     case container::FileKind::MapFile: {
+        // the summary of map, read with its description: the line gave the
+        // options of info alone
         Args mapArgs = args;
+        mapArgs.described = findCommand("map");
         return runMap(mapArgs);
     }
     case container::FileKind::BinkVideo: return runBinkInfo(probe);

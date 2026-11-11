@@ -128,19 +128,35 @@ void reportSound(bool asJson, const SoundReport& report)
     printSoundText(report);
 }
 
+constexpr Argument kSoundRecordArguments[] = {
+    {.name = "pack", .kind = Kind::File, .meaning = "the resource pack"},
+    {.name = "chunk|name", .meaning = "the sound record by its chunk, or a sound effect by its name"},
+};
+constexpr Argument kSoundFileArguments[] = {
+    {.name = "file.mp3", .kind = Kind::File, .meaning = "a loose dialogue file"},
+};
+constexpr Option kSoundOptions[] = {kJsonOption};
+constexpr Form kSoundForms[] = {
+    {.id = "sound.record",
+     .usage = "thcli sound <pack> <chunk|name> [--json]",
+     .description = "sound: record fields, codec, frames, loop",
+     .arguments = kSoundRecordArguments,
+     .options = kSoundOptions},
+    {.id = "sound.file",
+     .usage = "thcli sound <file.mp3> [--json]",
+     .description = "the same for a loose dialogue file",
+     .arguments = kSoundFileArguments,
+     .options = kSoundOptions},
+};
+
 } // namespace
 
-/// The lines of `thcli help` about this command.
-void helpSound()
-{
-    line("  thcli sound <pack> <chunk|name> [--json]     sound: record fields, codec, frames, loop");
-    line("  thcli sound <file.mp3> [--json]              the same for a loose dialogue file");
-}
+const Description kSoundDescription{.summary = "sound: record fields, codec, frames, loop", .forms = kSoundForms};
 
 int runSound(const Args& args)
 {
     if (args.positional.empty()) {
-        return fail("usage: thcli sound <pack> <chunk|name> [--json] | thcli sound <file.mp3> [--json]");
+        return refuseCall(args, missingFrom(args, "sound.record"));
     }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     const bool asJson = args.has("json");
