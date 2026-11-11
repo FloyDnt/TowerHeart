@@ -82,17 +82,6 @@ int refuse(const Command& command, const std::string& message, std::string_view 
     return 2;
 }
 
-int refuseCall(const Args& args, const std::string& message)
-{
-    const Command* command = args.described != nullptr ? args.described : findCommand(args.command);
-    if (command == nullptr) {
-        std::fprintf(stderr, "error: %s\n", message.c_str());
-        noteRefusal(message, nullptr, {});
-        return 2;
-    }
-    return refuse(*command, message, args.forms.empty() ? std::string_view() : args.forms.front());
-}
-
 namespace {
 
 /// The words of the line that name its command: `lab set` for a subcommand.

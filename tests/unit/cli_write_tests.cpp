@@ -171,3 +171,39 @@ TEST_CASE("every form that writes names with --json each file it wrote, and writ
     std::filesystem::remove_all(asJson);
     std::filesystem::remove_all(asText);
 }
+
+TEST_CASE("an export with an asset it cannot write ends with 1 and its report beside error", "[cli][game]")
+{
+    const std::filesystem::path game = th::test::gameRootOrSkip();
+    const std::filesystem::path out = th::test::scratchFolder("th_cli_write_blocked");
+    // a folder stands at the path the picture of one of the two assets goes to
+    std::filesystem::create_directories(out / "[FIRE_BEETLE]TX_9.png");
+    std::vector<std::string> line{"export",
+                                  file::toUtf8(game),
+                                  "--out",
+                                  file::toUtf8(out),
+                                  "--kind",
+                                  "texture",
+                                  "--search",
+                                  "Green_Beetle_Color",
+                                  "--layout",
+                                  "flat",
+                                  "--texture-format",
+                                  "png"};
+    const std::string message = "1 of 2 assets could not be exported; the report names them";
+    const Ran text = dispatched(line);
+    CHECK(text.code == 1);
+    CHECK(text.error.find("error: " + message + "\n") != std::string::npos);
+    line.push_back("--json");
+    const Ran asJson = dispatched(line);
+    CHECK(asJson.code == 1);
+    CHECK(asJson.error.find("error: " + message + "\n") != std::string::npos);
+    Result<json::Value> document = json::parse(asJson.out);
+    REQUIRE(document);
+    CHECK(document->asObject().front().first == "error");
+    CHECK(document->get("error").get("kind").asString() == "failed");
+    CHECK(document->get("error").get("message").asString() == message);
+    CHECK(document->get("totals").get("failed").asInt() == 1);
+    CHECK(document->get("written").asArray().size() == 1);
+    std::filesystem::remove_all(out);
+}

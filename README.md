@@ -320,6 +320,11 @@ usage: thcli lab copy <root> <map.omp> --entity <id|name> [--position <x,y,z>] [
 The two forms of `text` both take one path, a game root or a file of one; a line fits both, and the command
 tells them apart by what the path is.
 
+A token that starts with two dashes is never the value of the option in front of it: `--root --json` and
+`--depth --children 3` give `--root` and `--depth` no value and are refused with exit 2 and the usage. A value
+that starts with two dashes goes with `=` (`--value=--json`); one that starts with one dash stands as it is
+(`--value -1`, `--i32 -5`).
+
 Every command ends with one of three exit codes:
 
 | code | meaning |
@@ -349,9 +354,11 @@ is known: the document of the command, or an error document; stderr keeps its te
 refusal of the parser), `failed` for a command that ran and failed (exit 1) and `internal` for a fault of the
 tool (exit 1); `message` is the text stderr prints behind `error:` (for an unknown command its line). A wrong
 call adds `form`, the id of the form nearest the line (null when the line names no command or subcommand or the
-parser refused it), and `usage`, the usage of each form of the command (none for an unknown command). `export`
-ends with 1 and its own document when an asset could not be written (the report says which), and so does
-`lab rewrite` when the copy is not the image it is compared with.
+parser refused it), and `usage`, the usage of each form of the command (none for an unknown command). A run that
+ends with a code other than 0 always carries `error`, and stderr carries the same message behind `error:`, with
+`--json` or without. A command that fails with a result of its own keeps the result beside `error` in the one
+document: `export` its report when an asset could not be written (the message says how many), `lab rewrite`
+its members when the copy is not the image it is compared with (the message says where it differs).
 
 `thcli help --json` prints the manifest, one JSON document from which a script or a program that drives the
 tool learns the commands; `thcli help <command> [<subcommand>] --json` (or `--help --json` behind the
@@ -420,7 +427,9 @@ and `tree`; `lab tree --json` the file or the record (`file`, `chunk`, `name`, `
 `class` and `fields`) and `tree`. A node of the tree has `id`, `offset`, `size`, `type` (`list`, `record`,
 `string`, `int32`, `floats` or `raw`), `name` (as the schema names it, empty where it does not), a leaf its
 `value` as the text shows it, a list or a record its `entries` and a record its `class`, then `children` and
-`cut`, whether `--depth` or `--children` left nodes below it out; the tree is cut where the text is.
+`cut`, whether `--depth` or `--children` left nodes below it out; the tree is cut where the text is. The
+markdown table of `lab schema --class <c> --markdown` is a form of its own (`lab.schema.markdown`, both options
+required); with `--json` its document holds `class` and the table as one string, `markdown`.
 
 Seven loose files in the root of the installation (`lightset1.dta` to `lightset6.dta` and `diffuse1.clr`)
 are packs of the console build written through its compressor. Every command that takes a pack, and the
@@ -550,6 +559,7 @@ thcli lab unknown $game --class mesh           # only the fields the schema does
 thcli lab diff $game $key "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\5"   # two records
 thcli lab find $pack --text beet_hop01 --limit 3   # offsets of a value
 thcli lab schema --class model                 # the known fields of a class; needs no game
+thcli lab schema --class model --markdown      # the same as the field table of a format note
 thcli lab rewrite $pack --out copy.prp         # the file written back from the parsed lists, byte for byte
 thcli lab set $game $key --field 21 --value Bug --out copy.prp   # one field changed in a copy of the file
 thcli lab set $game Maps/Tower/Tower.omp --entity 33554756 --field position --value "308.5,168.08,255.35" --out copy.omp
@@ -615,7 +625,7 @@ folder instead: `folder`, `report` (its `report.json`), `files` and `bytes` (the
   `map ... --csv <out>`: the summary of the map; the CSV with its `entities`;
 - `lab rewrite`: `file`, `kind`, `read` (the bytes read), `comparedWith` (`original`, or `unpacked image` for a
   console pack), `identical` and `differsAt` (the first byte that differs, null when none); a copy that differs
-  ends with 1 and this document;
+  ends with 1, `error` in front of these members;
 - `lab set`: `file`, `record` and `flag` (null for a walk), `class`, `field` (`path`, `name`, `type`), `edit`
   (the request as a recipe keeps it), `oldValue`, `newValue`, `size` (`old`, `new`), `lists` (each list from the
   top to the field: `offset`, `size`, `entries`, `type` and `widePairs` as `old` and `new`, `relaid`,

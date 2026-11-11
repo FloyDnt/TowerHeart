@@ -31,8 +31,9 @@ void printDocument(const json::Value& value)
 }
 
 /// The faults the reply finds in the run itself: text beside the document,
-/// more documents than one, none for a run that went well or failed without
-/// saying why. The exit code of the run, 1 for such a fault.
+/// more documents than one, none for a run that went well, and a run that
+/// ended with a code other than 0 without saying why. The exit code of the
+/// run, 1 for such a fault.
 int checkRun(const JsonReply::State& state, int code)
 {
     const int faulty = code == 0 ? 1 : code;
@@ -45,27 +46,38 @@ int checkRun(const JsonReply::State& state, int code)
         faultOfTool(std::to_string(state.documents) + " JSON documents printed for one line");
         return faulty;
     }
-    if (state.documents == 0 && (code == 0 || (code == 1 && state.failure.empty() && state.fault.empty()))) {
-        faultOfTool(str::format("the run ended with {} and printed no JSON document", code));
+    if (code == 0 && state.documents == 0) {
+        faultOfTool("the run ended with 0 and printed no JSON document");
+        return faulty;
+    }
+    const bool said = code == 2 ? state.refusal.has_value() : !state.failure.empty();
+    if (code != 0 && !said && state.fault.empty()) {
+        faultOfTool(str::format("the run ended with {} and gave no error", code));
         return faulty;
     }
     return code;
 }
 
-/// The one document of a run that ended with `code`.
+/// The one document of a run that ended with `code`: a run that failed with a
+/// result of its own keeps the members of its document beside `error`.
 json::Value answerOf(const JsonReply::State& state, int code)
 {
     if (!state.fault.empty()) {
         return errorJson("internal", state.fault);
     }
     if (code == 2) {
-        return state.refusal ? *state.refusal : refusalJson("wrong call", nullptr, {});
+        return *state.refusal;
     }
-    if (code != 0 && !state.failure.empty()) {
-        return errorJson("failed", state.failure);
+    if (code == 0) {
+        return *state.document;
     }
-    // a run that ended with 1 and a document of its own says in it what failed
-    return *state.document;
+    json::Value out = errorJson("failed", state.failure);
+    if (state.document && state.document->isObject()) {
+        for (const auto& [key, value] : state.document->asObject()) {
+            out.set(key, value);
+        }
+    }
+    return out;
 }
 
 } // namespace

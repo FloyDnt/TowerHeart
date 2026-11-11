@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cxxopts.hpp>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -172,11 +173,29 @@ LineShape lineShape(int argc, char** argv)
         const size_t equals = arg.find('=');
         const std::string name(arg.substr(2, equals == std::string_view::npos ? std::string_view::npos : equals - 2));
         shape.names.insert(name);
-        if (equals == std::string_view::npos && takesValueEverywhere(name)) {
+        // a token that starts with two dashes is never the value of the option in front of it
+        if (equals == std::string_view::npos && takesValueEverywhere(name) && i + 1 < argc &&
+            !std::string_view(argv[i + 1]).starts_with("--")) {
             ++i;
         }
     }
     return shape;
+}
+
+/// Whether the line holds --json, read off its tokens in front of `--`:
+/// `--json` or `--json=...`.
+bool holdsJsonToken(int argc, char** argv)
+{
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--") {
+            return false;
+        }
+        if (arg == "--json" || arg.starts_with("--json=")) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The row of an option for the running command: a common option, or one of
@@ -189,6 +208,37 @@ const Option* takenOption(const Command* running, std::string_view name)
         }
     }
     return running != nullptr ? findOption(*running, name) : nullptr;
+}
+
+/// Whether the option takes a value the way the running command takes it, or
+/// the descriptions read it where the command does not.
+bool takesValueOn(const Command* running, std::string_view name)
+{
+    const Option* taken = takenOption(running, name);
+    return taken != nullptr ? taken->kind != Kind::Flag : takesValueEverywhere(name);
+}
+
+/// The first option of the line that takes a value and is followed by a token
+/// that starts with two dashes, or by nothing: such a token is never a value
+/// (a value that starts with two dashes goes as --value=--x; one dash, -1, is a
+/// value). Nothing when every value is there.
+std::optional<std::string> missingValue(int argc, char** argv, const Command* running)
+{
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--") {
+            break;
+        }
+        if (!arg.starts_with("--") || arg.find('=') != std::string_view::npos ||
+            !takesValueOn(running, arg.substr(2))) {
+            continue;
+        }
+        if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with("--")) {
+            return std::string(arg.substr(2));
+        }
+        ++i;
+    }
+    return std::nullopt;
 }
 
 /// Every option the descriptions or the line name, declared the way the
@@ -212,7 +262,7 @@ void declareOptions(cxxopts::Options& opts, const Command* running, const std::s
             continue;
         }
         const Option* taken = takenOption(running, name);
-        const bool value = taken != nullptr ? taken->kind != Kind::Flag : takesValueEverywhere(name);
+        const bool value = takesValueOn(running, name);
         if (taken == nullptr && !value) {
             opts.add_options()(name, "", cxxopts::value<std::string>()->implicit_value(""));
         } else if (!value) {
@@ -311,7 +361,11 @@ Args parseArgs(int argc, char** argv)
     declareOptions(opts, running, shape.names);
 
     Args args;
-    const Refused refused{running, shape.names.count(std::string(kJsonOption.name)) != 0};
+    const Refused refused{running, holdsJsonToken(argc, argv)};
+    if (const std::optional<std::string> name = missingValue(argc, argv, running)) {
+        refuseLine(args, refused, "Option '" + *name + "' is missing an argument");
+        return args;
+    }
     std::vector<char*> rest = takeRepeated(argc, argv, args, refused);
     if (args.exitCode >= 0) {
         return args;

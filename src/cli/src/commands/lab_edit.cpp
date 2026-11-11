@@ -878,7 +878,7 @@ constexpr Form kSetForms[] = {
                     "schema path or name, the value read by its schema type (int32, float, a vec3 as three numbers, "
                     "a string, bytes as hex); every list above the field is laid out again, string lengths and the "
                     "size 28/11 of a text block are recomputed; --out inside the game is refused; a value starting "
-                    "with - goes as --value=-1",
+                    "with two dashes goes as --value=--x",
      .arguments = kSetRecordArguments,
      .options = kSetRecordOptions,
      .writes = true},
@@ -896,7 +896,8 @@ constexpr Form kSetForms[] = {
      .description = "the field --walk names from the top list changed in a copy of the file (28/12, its value from "
                     "a file); #<id> a record of a list of records by its field 1 (70/92/#7/44, the cost of the "
                     "buyable with id 7; #'<name>' by its name), :<type> types a field the schema does not name "
-                    "(66/41:float32); --out inside the game is refused; a value starting with - goes as --value=-1",
+                    "(66/41:float32); --out inside the game is refused; a value starting with two dashes goes as "
+                    "--value=--x",
      .arguments = kSetWalkArguments,
      .options = kSetWalkOptions,
      .writes = true},
@@ -1071,16 +1072,19 @@ int labRewrite(const Args& args)
     }
     if (args.has("json")) {
         printJson(rewriteJson(path, out, outcome));
-        return outcome.differsAt ? 1 : 0;
+    } else {
+        line("{}: {} bytes read, {} bytes written to {}", container::fileKindName(kind), data->size(), written.size(),
+             file::toUtf8(out));
+        if (!outcome.differsAt) {
+            line("identical to the {}", comparedWith(kind));
+        } else {
+            line("differs from the {} at byte {}", comparedWith(kind), *outcome.differsAt);
+        }
     }
-    line("{}: {} bytes read, {} bytes written to {}", container::fileKindName(kind), data->size(), written.size(),
-         file::toUtf8(out));
-    if (!outcome.differsAt) {
-        line("identical to the {}", comparedWith(kind));
-        return 0;
+    if (outcome.differsAt) {
+        return fail(str::format("the copy differs from the {} at byte {}", comparedWith(kind), *outcome.differsAt));
     }
-    line("differs from the {} at byte {}", comparedWith(kind), *outcome.differsAt);
-    return 1;
+    return 0;
 }
 
 /// lab set: one field of one record changed in a copy of the file, found

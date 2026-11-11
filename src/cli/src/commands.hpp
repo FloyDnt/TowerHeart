@@ -73,9 +73,6 @@ int refuseUnknownCommand(std::string_view name);
 /// command on stderr, nothing on stdout; exit code 2. `form` is the id of the
 /// form nearest the line, empty for none.
 int refuse(const Command& command, const std::string& message, std::string_view form = {});
-/// A call its command finds wrong for a reason its forms cannot say (--markdown
-/// without --class), refused with the usage of the command the line names.
-int refuseCall(const Args& args, const std::string& message);
 /// The checks of a line before its command runs: a command and, for lab and
 /// mod, a subcommand that exist; no option the forms of the command do not
 /// take; no more arguments than a form takes; a number where an option takes

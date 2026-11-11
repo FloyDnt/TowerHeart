@@ -105,7 +105,9 @@ void noteRefusal(const std::string& message, const Command* command, std::string
 /// The answer of a line that holds --json: exactly one JSON document on stdout,
 /// printed once the outcome is known - the document of the command, or the
 /// error document of a refusal (kind "usage", exit 2), a failure ("failed",
-/// exit 1) or a fault of the tool ("internal", exit 1). While it is open,
+/// exit 1) or a fault of the tool ("internal", exit 1). A run that ends with a
+/// code other than 0 always answers with `error`; one that failed with a result
+/// of its own keeps the members of its document beside it. While it is open,
 /// printJson() hands it the document, fail(), the refusals and the faults of
 /// the tool hand it the error, and text printed on stdout is kept and found
 /// as a fault of the tool; stderr keeps its text. Without one (a line without

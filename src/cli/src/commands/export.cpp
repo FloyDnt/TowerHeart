@@ -316,7 +316,11 @@ int planOrRunExport(const Args& args, exporter::ExportRequest request, const exp
     } else {
         printReport(*report);
     }
-    return report->totals.failed > 0 ? 1 : 0;
+    if (report->totals.failed > 0) {
+        return fail(str::format("{} of {} assets could not be exported; the report names them", report->totals.failed,
+                                report->totals.assets));
+    }
+    return 0;
 }
 
 } // namespace

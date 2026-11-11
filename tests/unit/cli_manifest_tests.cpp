@@ -167,7 +167,7 @@ TEST_CASE("json is true for exactly the forms whose options hold it, writes for 
             }
         }
     }
-    CHECK(forms == 51);
+    CHECK(forms == 52);
     // every form takes --json
     CHECK(withJson == forms);
 }

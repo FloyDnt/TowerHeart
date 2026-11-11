@@ -6,6 +6,8 @@
 #include "cli_builders.hpp"
 #include "commands.hpp"
 
+#include <th/core/json.hpp>
+
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
@@ -174,6 +176,32 @@ TEST_CASE("the shortest line of every form fits it, and of the forms of its comm
     CHECK(checked == everyForm().size());
 }
 
+TEST_CASE("lab schema tells the classes, one class and its markdown table apart by the line", "[cli]")
+{
+    const std::vector<std::pair<std::vector<std::string>, std::string_view>> lines{
+        {{"lab", "schema"}, "lab.schema"},
+        {{"lab", "schema", "--class", "mesh"}, "lab.schema"},
+        {{"lab", "schema", "--class", "mesh", "--markdown"}, "lab.schema.markdown"},
+        {{"lab", "schema", "--class", "mesh", "--markdown", "--json"}, "lab.schema.markdown"},
+    };
+    for (const auto& [words, form] : lines) {
+        INFO(form);
+        cli::Args line = argsOf(words);
+        REQUIRE(cli::checkCall(line) == -1);
+        CHECK(line.forms == std::vector<std::string_view>{form});
+    }
+    // with --json the table is one member of the document, the text byte for byte
+    const th::test::cli::Ran text = dispatched({"lab", "schema", "--class", "mesh", "--markdown"});
+    const th::test::cli::Ran json = dispatched({"lab", "schema", "--class", "mesh", "--markdown", "--json"});
+    REQUIRE(text.code == 0);
+    REQUIRE(json.code == 0);
+    Result<th::json::Value> document = th::json::parse(json.out);
+    REQUIRE(document);
+    CHECK(document->get("class").asString() == "mesh");
+    CHECK(document->get("markdown").asString() == text.out);
+    CHECK_FALSE(text.out.empty());
+}
+
 TEST_CASE("a line that fits no form is refused with what the nearest form needs or does not take", "[cli]")
 {
     const std::vector<std::pair<std::vector<std::string>, std::string>> lines{
@@ -195,6 +223,7 @@ TEST_CASE("a line that fits no form is refused with what the nearest form needs 
          "lab find takes one of --f32, --i32, --bytes and --text, 2 given (form lab.find.file)"},
         {{"map"}, "map needs <file.omp> (form map)"},
         {{"map", "m.omp", "--csv", "out.csv"}, "map needs --root (form map.csv)"},
+        {{"lab", "schema", "--markdown"}, "lab schema needs --class (form lab.schema.markdown)"},
         {{"texture", "p", "c", "--mip", "2"}, "texture needs <out.tga> (form texture.tga)"},
     };
     for (const auto& [words, reason] : lines) {

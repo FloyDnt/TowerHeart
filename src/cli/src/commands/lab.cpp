@@ -448,13 +448,36 @@ const lab::ClassSchema* schemaClassOf(const std::string& text)
     return nullptr;
 }
 
+constexpr std::string_view kNoSchemaClass =
+    "--class expects a class of the schema (mesh, entity) or four bytes (53,0,65,0)";
+
+/// lab schema --class <c> --markdown: the field table a format note carries,
+/// or with --json the class and that table as one string.
+int labSchemaMarkdown(const Args& args)
+{
+    const lab::ClassSchema* schema = schemaClassOf(args.get("class"));
+    if (!schema) {
+        return fail(std::string(kNoSchemaClass));
+    }
+    const std::string table = lab::renderSchemaMarkdown(*schema);
+    if (args.has("json")) {
+        json::Value out = json::Value::object();
+        out.set("class", std::string(schema->name));
+        out.set("markdown", table);
+        printJson(out);
+        return 0;
+    }
+    print(table);
+    return 0;
+}
+
 int labSchema(const Args& args)
 {
+    if (args.fits("lab.schema.markdown")) {
+        return labSchemaMarkdown(args);
+    }
     const std::string classText = args.get("class");
     if (classText.empty()) {
-        if (args.has("markdown")) {
-            return refuseCall(args, "--markdown needs --class: the markdown table is one class at a time");
-        }
         if (args.has("json")) {
             printJson(lab::schemaListJson());
         } else {
@@ -464,11 +487,9 @@ int labSchema(const Args& args)
     }
     const lab::ClassSchema* schema = schemaClassOf(classText);
     if (!schema) {
-        return fail("--class expects a class of the schema (mesh, entity) or four bytes (53,0,65,0)");
+        return fail(std::string(kNoSchemaClass));
     }
-    if (args.has("markdown")) {
-        print(lab::renderSchemaMarkdown(*schema));
-    } else if (args.has("json")) {
+    if (args.has("json")) {
         printJson(lab::schemaClassJson(*schema));
     } else {
         print(lab::renderSchemaClass(*schema));
@@ -693,22 +714,32 @@ constexpr Form kFindForms[] = {
 };
 constexpr Description kFindDescription{.summary = "offsets of a value in a file or in one record", .forms = kFindForms};
 
+constexpr std::string_view kSchemaClassMeaning = "a class of the schema by its name or its four bytes";
 constexpr Option kSchemaOptions[] = {
+    {.name = "class", .kind = Kind::Text, .placeholder = "<name|a,b,c,d>", .meaning = kSchemaClassMeaning},
+    kJsonOption,
+};
+constexpr Option kSchemaMarkdownOptions[] = {
     {.name = "class",
      .kind = Kind::Text,
      .placeholder = "<name|a,b,c,d>",
-     .meaning = "a class of the schema by its name or its four bytes"},
-    kJsonOption,
+     .required = true,
+     .meaning = kSchemaClassMeaning},
     {.name = "markdown",
-     .meaning = "print the field table the format notes carry, path/name/type/confidence only; needs --class"},
+     .required = true,
+     .meaning = "the field table the format notes carry, path/name/type/confidence only"},
+    kJsonOption,
 };
 constexpr Form kSchemaForms[] = {
     {.id = "lab.schema",
-     .usage = "thcli lab schema [--class <name|a,b,c,d>] [--json | --markdown]",
-     .description = "classes of the schema, or the fields of one class; needs no game root, the schema is fixed "
-                    "data; --markdown prints the field table a format note carries, path/name/type/confidence, one "
-                    "class at a time",
+     .usage = "thcli lab schema [--class <name|a,b,c,d>] [--json]",
+     .description = "classes of the schema, or the fields of one class; needs no game root, the schema is fixed data",
      .options = kSchemaOptions},
+    {.id = "lab.schema.markdown",
+     .usage = "thcli lab schema --class <name|a,b,c,d> --markdown [--json]",
+     .description = "the field table a format note carries, path/name/type/confidence, one class at a time; --json "
+                    "gives the class and the table as one string",
+     .options = kSchemaMarkdownOptions},
 };
 constexpr Description kSchemaDescription{.summary = "classes of the schema, or the fields of one class",
                                          .forms = kSchemaForms};
