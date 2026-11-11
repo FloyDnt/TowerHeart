@@ -177,8 +177,14 @@ int labTree(const Args& args)
     container::TreeLimits limits;
     limits.maxDepth = static_cast<int>(args.getInt("depth", 6));
     limits.maxChildren = static_cast<size_t>(args.getInt("children", 48));
-    line("{}", lab::describe(*target));
     const container::Node root = container::buildTree(target->bytes(), target->span, limits);
+    if (args.has("json")) {
+        json::Value out = lab::targetJson(*target);
+        out.set("tree", lab::treeJson(root, schemaOf(*target), limits.maxDepth));
+        printJson(out);
+        return 0;
+    }
+    line("{}", lab::describe(*target));
     print(lab::renderTree(root, schemaOf(*target), limits.maxDepth));
     return 0;
 }
@@ -492,15 +498,15 @@ constexpr Option kMinShare{.name = "min-share",
 
 constexpr Argument kTreeRecordArguments[] = {kLabRoot, kLabRecord};
 constexpr Argument kTreeFileArguments[] = {kLabFile};
-constexpr Option kTreeOptions[] = {kDepth, kChildren};
+constexpr Option kTreeOptions[] = {kDepth, kChildren, kJsonOption};
 constexpr Form kTreeForms[] = {
     {.id = "lab.tree.record",
-     .usage = "thcli lab tree <root> <file>|<chunk> [--depth N] [--children N]",
+     .usage = "thcli lab tree <root> <file>|<chunk> [--depth N] [--children N] [--json]",
      .description = "structure tree of one record (dump does the same for a whole file)",
      .arguments = kTreeRecordArguments,
      .options = kTreeOptions},
     {.id = "lab.tree.file",
-     .usage = "thcli lab tree <file> [--depth N] [--children N]",
+     .usage = "thcli lab tree <file> [--depth N] [--children N] [--json]",
      .description = "structure tree of a whole file",
      .arguments = kTreeFileArguments,
      .options = kTreeOptions},

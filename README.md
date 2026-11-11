@@ -414,6 +414,14 @@ lightset2.dta: packed resource pack (1 094 bytes)
   title      : CS_gates
 ```
 
+`scan --json` gives `root`, `files` (their count) and `kinds` (each `kind` with its `files` and `bytes`), with
+`--list` also `list`, each file with its `kind`, `bytes` and `path`. `dump --json` gives `file`, `offset`, `end`
+and `tree`; `lab tree --json` the file or the record (`file`, `chunk`, `name`, `offset`, `size`, a record also
+`class` and `fields`) and `tree`. A node of the tree has `id`, `offset`, `size`, `type` (`list`, `record`,
+`string`, `int32`, `floats` or `raw`), `name` (as the schema names it, empty where it does not), a leaf its
+`value` as the text shows it, a list or a record its `entries` and a record its `class`, then `children` and
+`cut`, whether `--depth` or `--children` left nodes below it out; the tree is cut where the text is.
+
 Seven loose files in the root of the installation (`lightset1.dta` to `lightset6.dta` and `diffuse1.clr`)
 are packs of the console build written through its compressor. Every command that takes a pack, and the
 Format Lab, reads them as the pack inside.
@@ -634,9 +642,9 @@ Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record
 common options: --verbose  --quiet  --log <file>  --help
 ```
 
-`--json` replaces the text report of a command that takes it with one machine readable JSON document on
-stdout, for scripting and automated checks; the forms that take it say so in the help and in the manifest,
-and a line with `--json` that fails or is refused gets the error document instead.
+`--json` replaces the text report of a command with one machine readable JSON document on stdout, for
+scripting and automated checks; every form takes it, and a line with `--json` that fails or is refused gets
+the error document instead.
 `--quiet` lowers logging to errors only; `--log <file>` also writes every log line to that file; `--help`
 prints the help of the command instead of running it.
 

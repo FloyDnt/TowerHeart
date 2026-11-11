@@ -168,8 +168,8 @@ TEST_CASE("json is true for exactly the forms whose options hold it, writes for 
         }
     }
     CHECK(forms == 51);
-    CHECK(withJson > 0);
-    CHECK(withJson < forms);
+    // every form takes --json
+    CHECK(withJson == forms);
 }
 
 TEST_CASE("the manifest of one command or subcommand equals its part of the whole", "[cli]")

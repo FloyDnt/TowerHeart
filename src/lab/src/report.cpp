@@ -229,6 +229,44 @@ void renderNode(const container::Node& node, const std::string& path, const Clas
     }
 }
 
+/// What the nodes of one tree share on the way down: the schema that names
+/// the fields and the depth the text stops at.
+struct TreeWalk
+{
+    const ClassSchema* schema = nullptr;
+    int maxDepth = 0;
+};
+
+/// One node of the structure tree as JSON, with the nodes below it the text
+/// prints.
+json::Value nodeJson(const container::Node& node, const std::string& path, int depth, const TreeWalk& walk)
+{
+    json::Value out = json::Value::object();
+    out.set("id", node.id);
+    out.set("offset", node.span.offset);
+    out.set("size", node.span.size());
+    out.set("type", container::nodeKindName(node.kind));
+    const FieldEntry* named = (walk.schema && depth > 0) ? fieldEntry(*walk.schema, path) : nullptr;
+    out.set("name", named ? std::string(named->name) : std::string());
+    if (node.record) {
+        out.set("class", node.record->flagText());
+        out.set("entries", node.record->list.size());
+    } else if (node.list) {
+        out.set("entries", node.list->size());
+    } else {
+        out.set("value", node.preview);
+    }
+    json::Value children = json::Value::array();
+    if (depth < walk.maxDepth) {
+        for (const container::Node& child : node.children) {
+            children.push(nodeJson(child, joinPath(path, child.id), depth + 1, walk));
+        }
+    }
+    out.set("children", std::move(children));
+    out.set("cut", node.truncated);
+    return out;
+}
+
 const char* modeName(FindQuery::Mode mode)
 {
     switch (mode) {
@@ -334,6 +372,11 @@ std::string renderTree(const container::Node& root, const ClassSchema* schema, i
     std::string out;
     renderNode(root, std::string(), schema, 0, maxDepth, out);
     return out;
+}
+
+json::Value treeJson(const container::Node& root, const ClassSchema* schema, int maxDepth)
+{
+    return nodeJson(root, std::string(), 0, TreeWalk{schema, maxDepth});
 }
 
 std::string renderStats(const ClassStats& stats, std::optional<u32> field, const ClassSchema* schema)

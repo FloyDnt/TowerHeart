@@ -23,6 +23,12 @@ namespace th::lab {
 
 /// The structure tree with the name the schema gives every field it knows.
 [[nodiscard]] std::string renderTree(const container::Node& root, const ClassSchema* schema, int maxDepth);
+/// The same tree as JSON, cut where the text is: every node with its "id",
+/// "offset", "size", "type" (list, record, string, int32, floats, raw), the
+/// "name" the schema gives it (empty when none), a leaf its "value" as the text
+/// shows it, a list or a record its "entries" and a record its "class", then
+/// its "children" and "cut", whether the limits left children of it out.
+[[nodiscard]] json::Value treeJson(const container::Node& root, const ClassSchema* schema, int maxDepth);
 
 /// `field`, when set, prints that field id alone and in full. A field the
 /// schema does not name and that at least one record in a hundred carries is
