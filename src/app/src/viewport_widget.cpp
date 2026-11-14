@@ -157,6 +157,9 @@ void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
     // switches start over with every map and the panel fills them in again;
     // the family and stand-in switches belong to the user and stay
     m_mapFilter.groups.clear();
+    // the cameras of another map: the view stands in none of them
+    m_standingCamera = 0;
+    m_mapFilter.hiddenCamera = -1;
     m_keepView = false;
     // what was shown ahead of the file belongs to the map before
     m_interaction->forget();
@@ -583,10 +586,8 @@ void ViewportWidget::setCutsceneOverlay(float cover, const QColor& color, const 
 
 void ViewportWidget::showCutsceneCameras(const std::vector<u32>& cameraIds)
 {
+    // the camera the view stands in stays as it is: a pick of a panel moves no eye
     m_cutsceneCameras = cameraIds;
-    // a pick that is not a camera event puts the marker of the camera the
-    // viewport stood in back; standInCamera() hides the new one right after
-    hideCameraMarker(0);
     refreshCutsceneCameras();
     update();
 }
@@ -597,13 +598,14 @@ void ViewportWidget::hideCameraMarker(u32 cameraId)
         return;
     }
     m_standingCamera = cameraId;
+    const u32 hidden = cameraMarks(m_cutsceneCameras, m_standingCamera).hiddenMarker;
     // the filter knows a marker by its place in the cameras of the file, the
     // number MapMarker::layer carries
     m_mapFilter.hiddenCamera = -1;
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    if (file && cameraId != 0) {
+    if (file && hidden != 0) {
         for (size_t i = 0; i < file->cameras.size(); ++i) {
-            if (file->cameras[i].id == cameraId) {
+            if (file->cameras[i].id == hidden) {
                 m_mapFilter.hiddenCamera = static_cast<int>(i);
                 break;
             }
@@ -629,15 +631,16 @@ void ViewportWidget::refreshCutsceneCameras()
     }
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
     // the frame of the camera the viewport stands in would sit around the eye
-    std::vector<u32> shown;
-    shown.reserve(m_cutsceneCameras.size());
-    for (const u32 id : m_cutsceneCameras) {
-        if (id != m_standingCamera) {
-            shown.push_back(id);
-        }
-    }
+    const CameraMarks marks = cameraMarks(m_cutsceneCameras, m_standingCamera);
     m_scene.lines[static_cast<size_t>(m_cutsceneLine)] =
-        file ? render::cutsceneCameraLines(*file, shown, kSelectionColor) : render::LineBatch{};
+        file ? render::cutsceneCameraLines(*file, marks.frames, kSelectionColor) : render::LineBatch{};
+}
+
+void ViewportWidget::leaveCamera()
+{
+    if (m_standingCamera != 0) {
+        hideCameraMarker(0);
+    }
 }
 
 void ViewportWidget::refreshLinks()
@@ -943,6 +946,7 @@ void ViewportWidget::stepFly(u64 dtUs)
     if (delta == glm::vec3(0.0f)) {
         return;
     }
+    leaveCamera();
     const glm::vec3 from = m_camera.position();
     m_camera.move(delta);
     glm::vec3 lo, hi;
@@ -1080,6 +1084,7 @@ void ViewportWidget::countPaintedFrame()
 
 void ViewportWidget::frameScene()
 {
+    leaveCamera();
     frameCamera();
     update();
 }
@@ -1096,6 +1101,7 @@ bool ViewportWidget::frameSelectedEntity()
     // ground a few units around it as well
     constexpr float kMinimumReach = 6.0f;
     const float reach = std::max(glm::length(glm::vec3(box.halfSize.x, box.halfSize.y, box.halfSize.z)), kMinimumReach);
+    leaveCamera();
     m_camera.frame(centre - glm::vec3(reach), centre + glm::vec3(reach));
     m_cullDirty = true;
     update();
@@ -1104,6 +1110,7 @@ bool ViewportWidget::frameSelectedEntity()
 
 void ViewportWidget::applyCameraPreset(render::Camera::Preset preset)
 {
+    leaveCamera();
     if (m_map) {
         m_camera.turnToPreset(preset, presetPivot());
     } else {
@@ -1270,11 +1277,14 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
             // the direction from the target to the camera, so dragging right
             // turns the box away from the cursor, while fly's are the look
             // direction itself, so dragging right has to turn toward it
+            leaveCamera();
             m_camera.look(static_cast<float>(delta.x()) * sensitivity, -static_cast<float>(delta.y()) * sensitivity);
         }
     } else if (m_buttons & Qt::LeftButton) {
+        leaveCamera();
         m_camera.orbit(-static_cast<float>(delta.x()) * sensitivity, static_cast<float>(delta.y()) * sensitivity);
     } else if (m_buttons & (Qt::MiddleButton | Qt::RightButton)) {
+        leaveCamera();
         const float panScale = 0.0015f;
         m_camera.pan(static_cast<float>(delta.x()) * panScale, static_cast<float>(delta.y()) * panScale);
     }
@@ -1332,6 +1342,7 @@ void ViewportWidget::wheelEvent(QWheelEvent* event)
         emit flySpeedChanged(m_flySpeed);
         return;
     }
+    leaveCamera();
     m_camera.dolly(notch > 0 ? 0.85f : 1.0f / 0.85f);
     update();
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "camera_marks.hpp"
 #include "map_interaction.hpp"
 
 #include <th/render/camera.hpp>
@@ -150,8 +151,8 @@ public:
     void standInCamera(u32 cameraId, const Vec3& position, const Vec3& forward);
 
     /// Frames the cameras of the picked cutscene body among the markers; an
-    /// empty list takes the frames down again and brings back the marker of
-    /// whichever camera the viewport was standing in.
+    /// empty list takes the frames down again. The camera the viewport stands
+    /// in keeps its marker and its frame out (cameraMarks()).
     void showCutsceneCameras(const std::vector<u32>& cameraIds);
 
     /// Lays the colour of a cutscene fade (`cover` 0..1 of it) and the line
@@ -356,6 +357,9 @@ private:
     /// Leaves the marker of that camera out of the map filter (zero: none),
     /// and fills the marker batches again when it changes.
     void hideCameraMarker(u32 cameraId);
+    /// The view moved on its own (a fly step, a look, a framing, a preset):
+    /// it stands in no camera any more, whose marker and frame come back.
+    void leaveCamera();
     /// The pose the overlay draws and the bone names are read off.
     [[nodiscard]] const std::vector<Mat4>& overlayWorlds() const;
     /// Names the joint under the cursor, or takes the tip down.
