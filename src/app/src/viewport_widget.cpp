@@ -39,13 +39,6 @@ constexpr int kFrameIntervalMs = 16;
 /// How often the painted frame rate is reported.
 constexpr qint64 kRateWindowMs = 500;
 
-/// How much continuous painting goes into one frame time reading.
-constexpr double kTimingWindowMs = 1000.0;
-
-/// A pause between two paints longer than this is the viewport standing
-/// still, not a frame that took this long.
-constexpr double kFrameGapMs = 500.0;
-
 /// Wall time one paint spends uploading the models of a map; the rest wait
 /// for the next paint. Half a display frame, so the interface keeps moving
 /// while the largest maps come up over a dozen frames.
@@ -100,6 +93,7 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
     m_frameTimer = new QTimer(this);
     m_frameTimer->setInterval(kFrameIntervalMs);
     connect(m_frameTimer, &QTimer::timeout, this, &ViewportWidget::onFrameTick);
+    m_paintClock.start();
 
     m_cutsceneOverlay = new CutsceneOverlay(this);
     MapInteraction::Host& host = *this;
@@ -233,10 +227,7 @@ void ViewportWidget::showContent()
     m_uploadPending = true;
     m_cullDirty = true;
     // frame times of the document before say nothing about this one
-    m_timingSumMs = 0.0;
-    m_timingMaxMs = 0.0;
-    m_timingFrames = 0;
-    m_paintClock.invalidate();
+    m_frameTimes.reset();
     emit frameTimingChanged(0.0, 0.0, QString());
     if (!m_renderer.ready()) {
         update(); // the first paint has the context and does the upload
@@ -882,6 +873,7 @@ void ViewportWidget::syncFrameTimer()
         if (!m_frameTimer->isActive()) {
             m_frameClock.start();
             m_frameTimer->start();
+            ++m_timerRun;
         }
         return;
     }
@@ -1034,33 +1026,26 @@ void ViewportWidget::cullForFrame(u32 w, u32 h)
 
 void ViewportWidget::measurePaintTime()
 {
-    if (m_paintClock.isValid()) {
-        const double ms = static_cast<double>(m_paintClock.nsecsElapsed()) / 1e6;
-        if (ms < kFrameGapMs) {
-            m_timingSumMs += ms;
-            m_timingMaxMs = std::max(m_timingMaxMs, ms);
-            ++m_timingFrames;
-            if (m_timingSumMs >= kTimingWindowMs) {
-                QString passes;
-#ifndef NDEBUG
-                const render::Renderer::PassTimes& gpu = m_renderer.passTimes();
-                passes = QStringLiteral("GPU main %1, outline %2, lines %3 ms")
-                             .arg(gpu.mainMs, 0, 'f', 2)
-                             .arg(gpu.outlineMs, 0, 'f', 2)
-                             .arg(gpu.linesMs, 0, 'f', 2);
-#endif
-                emit frameTimingChanged(m_timingSumMs / m_timingFrames, m_timingMaxMs, passes);
-                m_timingSumMs = 0.0;
-                m_timingMaxMs = 0.0;
-                m_timingFrames = 0;
-            }
-        } else {
-            m_timingSumMs = 0.0;
-            m_timingMaxMs = 0.0;
-            m_timingFrames = 0;
-        }
+    // a frame only while the frame timer ran from the paint before to this
+    // one, in one run: a flight, a clip or a cutscene that did not stop
+    const bool animating = m_frameTimer->isActive();
+    const bool through = animating && m_paintAnimating && m_paintRun == m_timerRun;
+    m_paintAnimating = animating;
+    m_paintRun = m_timerRun;
+    const double nowMs = static_cast<double>(m_paintClock.nsecsElapsed()) / 1e6;
+    const std::optional<FrameTimes::Window> window = m_frameTimes.paint(nowMs, through);
+    if (!window) {
+        return;
     }
-    m_paintClock.restart();
+    QString passes;
+#ifndef NDEBUG
+    const render::Renderer::PassTimes& gpu = m_renderer.passTimes();
+    passes = QStringLiteral("GPU main %1, outline %2, lines %3 ms")
+                 .arg(gpu.mainMs, 0, 'f', 2)
+                 .arg(gpu.outlineMs, 0, 'f', 2)
+                 .arg(gpu.linesMs, 0, 'f', 2);
+#endif
+    emit frameTimingChanged(window->meanMs, window->maxMs, passes);
 }
 
 void ViewportWidget::countPaintedFrame()

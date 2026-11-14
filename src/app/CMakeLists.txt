@@ -86,6 +86,8 @@ th_add_executable(th_app
         src/template_drop.cpp
         src/camera_marks.hpp
         src/camera_marks.cpp
+        src/frame_times.hpp
+        src/frame_times.cpp
         src/shortcut_layout.hpp
         src/shortcut_layout.cpp
         src/shortcut_table.hpp

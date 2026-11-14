@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera_marks.hpp"
+#include "frame_times.hpp"
 #include "map_interaction.hpp"
 
 #include <th/render/camera.hpp>
@@ -429,12 +430,17 @@ private:
     QElapsedTimer m_frameClock;
     QElapsedTimer m_rateClock;
     unsigned m_paintedFrames = 0;
-    /// Wall clock between paints; a gap longer than kFrameGapMs means the
-    /// viewport stood still and says nothing about a frame.
+    /// The clock the paints are read on, started with the widget.
     QElapsedTimer m_paintClock;
-    double m_timingSumMs = 0.0;
-    double m_timingMaxMs = 0.0;
-    unsigned m_timingFrames = 0;
+    /// The frames of the frame text (FrameTimes): a gap between two paints
+    /// counts while the frame timer ran through it, in one run.
+    FrameTimes m_frameTimes;
+    /// Runs of the frame timer so far: a stop and a start between two paints
+    /// make them two runs, and the gap between them no frame.
+    u64 m_timerRun = 0;
+    /// The frame timer ran at the paint before, and in which run.
+    bool m_paintAnimating = false;
+    u64 m_paintRun = 0;
     /// The camera and filter the instance buffers of the open map were last
     /// culled for; a paint with the same pair reuses what the buffers hold.
     glm::mat4 m_culledViewProj{0.0f};
