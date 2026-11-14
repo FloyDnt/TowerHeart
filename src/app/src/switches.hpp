@@ -26,9 +26,12 @@ namespace th::app {
 /// as it is open, --part N highlights one part of it (the Material section of
 /// the inspector follows that highlight), --overlays "skeleton,bounds"
 /// switches viewer overlays on beforehand, --texture "channel=a,face=3" says
-/// how the picture is to be shown, --view front|side|top points the camera at
-/// a preset once the model of --open finishes loading ("top,selected" then
-/// frames the entity --map-select names), --map-show
+/// how the picture is to be shown, --view "scene|front|side|top|selected,..."
+/// moves the camera once the document of --open finishes loading, the words in
+/// order: scene frames the scene as F does, front, side and top are the presets
+/// of 1, 3 and 7 (on a map they turn the view about the point it looks at, so
+/// "scene,top" is the whole map from above), selected frames the entity
+/// --map-select names ("top,selected" frames it from above), --map-show
 /// "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
 /// once a map is open, families by their labels plus helpers, spawns,
 /// cameras, links, calls, lights and zones, --map-env "<name part>" picks the

@@ -219,7 +219,7 @@ TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.
 `--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
 and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
 lighting preset and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
-above. `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
+above, and `--view scene,top` shows the whole map from above (`scene` frames it as `F` does). `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
 "x0,y0,x1,y1"` the ones whose position a box of the viewport holds (logical pixels), the way the mouse
 does; a `--drag`, `--nudge`, `--rotate` or `--move-axis` of an object of the selection then takes the whole
 selection. `--outliner` runs steps of the Outliner in order: `search=<text>`, `select=<id>`, `ctrl=<id>`,

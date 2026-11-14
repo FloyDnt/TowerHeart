@@ -1064,7 +1064,11 @@ void MainWindow::applyPendingCameraView()
     m_pendingCameraView.clear();
     for (const QString& part : names) {
         const QString name = part.trimmed();
-        if (name == QLatin1String("front")) {
+        if (name == QLatin1String("scene")) {
+            // the whole of it, as F frames it: on a map "scene,top" is the map
+            // from above, where "top" alone turns about the point looked at
+            m_viewport->frameScene();
+        } else if (name == QLatin1String("front")) {
             m_viewport->applyCameraPreset(render::Camera::Preset::Front);
         } else if (name == QLatin1String("side")) {
             m_viewport->applyCameraPreset(render::Camera::Preset::Side);
