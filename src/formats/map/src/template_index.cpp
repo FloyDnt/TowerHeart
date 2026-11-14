@@ -34,6 +34,9 @@ inline constexpr u32 kScaleMin = 36;
 inline constexpr u32 kScaleMax = 37;
 inline constexpr u32 kStructureModel = 50;
 inline constexpr u32 kSpawnerModel = 67;
+inline constexpr u32 kStates = 70;     // structures: the entries 40 to 47 and 60
+inline constexpr u32 kFirstState = 40; // state n is the entry 40 + n
+inline constexpr u32 kStateModel = 42; // of an entry: {20 chunk, 21 name}
 } // namespace templateField
 
 /// Third flag byte of a template record. The other records of the namespace
@@ -133,6 +136,28 @@ void readModel(ByteSpan data, const List& fields, ObjectTemplate& out)
     }
 }
 
+/// Field 42 of the entry of one state, when the entry is a list holding one.
+TemplateState stateLink(ByteSpan data, const Entry& state)
+{
+    TemplateState out;
+    const std::optional<List> fields = container::parseList(data, state);
+    const Entry* link = fields ? fields->find(templateField::kStateModel) : nullptr;
+    if (link == nullptr) {
+        return out;
+    }
+    // one zero byte when the state names no model
+    const std::optional<List> sub = container::parseList(data, *link);
+    if (!sub) {
+        return out;
+    }
+    out.chunk = stringField(data, *sub, templateField::kChunk);
+    if (!out.chunk.empty() && out.chunk.front() != '[') {
+        out.chunk.clear();
+    }
+    out.name = stringField(data, *sub, templateField::kName);
+    return out;
+}
+
 void readDistances(ByteSpan data, const List& fields, ObjectTemplate& out)
 {
     if (!carriesDistances(out.family())) {
@@ -199,6 +224,9 @@ PackScan scanPack(const std::filesystem::path& file)
             entry.name = record.name;
             readModel(data, fields, entry);
             readDistances(data, fields, entry);
+            if (entry.family() == EntityFamily::Structure) {
+                entry.states = readTemplateStates(data, fields);
+            }
             out.templates.push_back(std::move(entry));
         }
     }
@@ -221,6 +249,53 @@ struct CachedFile
 };
 
 using CacheMap = std::unordered_map<std::string, CachedFile>;
+
+/// One template of the cache, the fields in the order writeCachedTemplate puts
+/// them. False for a count of states no template stores.
+bool readCachedTemplate(ByteReader& r, ObjectTemplate& entry)
+{
+    entry.id = r.u32v();
+    for (u8& flag : entry.flag) {
+        flag = r.u8v();
+    }
+    entry.chunk = r.lengthString();
+    entry.name = r.lengthString();
+    entry.modelChunk = r.lengthString();
+    entry.modelName = r.lengthString();
+    entry.viewDistance = r.f32v();
+    entry.fadeDistance = r.f32v();
+    entry.scaleMin = r.f32v();
+    entry.scaleMax = r.f32v();
+    const u8 states = r.u8v();
+    if (states != 0 && states != kTemplateStateCount) {
+        return false;
+    }
+    entry.states.resize(states);
+    for (TemplateState& state : entry.states) {
+        state.chunk = r.lengthString();
+        state.name = r.lengthString();
+    }
+    return true;
+}
+
+void writeCachedTemplate(ByteWriter& w, const ObjectTemplate& entry)
+{
+    w.u32v(entry.id);
+    w.bytes(entry.flag.data(), entry.flag.size());
+    w.lengthString(entry.chunk);
+    w.lengthString(entry.name);
+    w.lengthString(entry.modelChunk);
+    w.lengthString(entry.modelName);
+    w.f32v(entry.viewDistance);
+    w.f32v(entry.fadeDistance);
+    w.f32v(entry.scaleMin);
+    w.f32v(entry.scaleMax);
+    w.u8v(static_cast<u8>(entry.states.size()));
+    for (const TemplateState& state : entry.states) {
+        w.lengthString(state.chunk);
+        w.lengthString(state.name);
+    }
+}
 
 /// Loads the cache written by a previous run. Damage of any kind answers with
 /// an empty map: the caller then pays for a full pass, which is always correct.
@@ -256,18 +331,9 @@ bool readCache(const std::filesystem::path& path, CacheMap& out)
             cached.scan.templates.reserve(std::min<size_t>(templateCount, 4096));
             for (u32 t = 0; t < templateCount; ++t) {
                 ObjectTemplate entry;
-                entry.id = r.u32v();
-                for (u8& flag : entry.flag) {
-                    flag = r.u8v();
+                if (!readCachedTemplate(r, entry)) {
+                    return false;
                 }
-                entry.chunk = r.lengthString();
-                entry.name = r.lengthString();
-                entry.modelChunk = r.lengthString();
-                entry.modelName = r.lengthString();
-                entry.viewDistance = r.f32v();
-                entry.fadeDistance = r.f32v();
-                entry.scaleMin = r.f32v();
-                entry.scaleMax = r.f32v();
                 cached.scan.templates.push_back(std::move(entry));
             }
 
@@ -305,16 +371,7 @@ Status writeCache(const std::filesystem::path& path, const std::vector<const Con
 
         w.u32v(static_cast<u32>(scans[i].templates.size()));
         for (const ObjectTemplate& entry : scans[i].templates) {
-            w.u32v(entry.id);
-            w.bytes(entry.flag.data(), entry.flag.size());
-            w.lengthString(entry.chunk);
-            w.lengthString(entry.name);
-            w.lengthString(entry.modelChunk);
-            w.lengthString(entry.modelName);
-            w.f32v(entry.viewDistance);
-            w.f32v(entry.fadeDistance);
-            w.f32v(entry.scaleMin);
-            w.f32v(entry.scaleMax);
+            writeCachedTemplate(w, entry);
         }
 
         w.u32v(static_cast<u32>(scans[i].modelChunks.size()));
@@ -341,6 +398,36 @@ Status writeCache(const std::filesystem::path& path, const std::vector<const Con
 }
 
 } // namespace
+
+std::vector<TemplateState> readTemplateStates(ByteSpan data, const List& fields)
+{
+    const Entry* field = fields.find(templateField::kStates);
+    const std::optional<List> list = field ? container::parseList(data, *field) : std::nullopt;
+    if (!list) {
+        return {};
+    }
+    std::vector<TemplateState> states(kTemplateStateCount);
+    bool listed = false;
+    for (size_t n = 0; n < kTemplateStateCount; ++n) {
+        const Entry* state = list->find(templateField::kFirstState + static_cast<u32>(n));
+        if (state != nullptr) {
+            states[n] = stateLink(data, *state);
+            listed = true;
+        }
+    }
+    // the other structure classes keep other lists in 70 ({1 -> ...}, {20, 21})
+    return listed ? states : std::vector<TemplateState>{};
+}
+
+std::string stateModel(const ObjectTemplate& tpl, int state)
+{
+    if (state < 0 || static_cast<size_t>(state) >= tpl.states.size()) {
+        return {};
+    }
+    const std::string& own = tpl.states[static_cast<size_t>(state)].chunk;
+    const std::string& chunk = own.empty() ? tpl.modelChunk : own;
+    return chunk == kStateStandIn ? std::string() : chunk;
+}
 
 const ObjectTemplate* TemplateIndex::find(u32 id) const
 {

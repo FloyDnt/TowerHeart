@@ -36,6 +36,8 @@ struct TemplateSpec
     f32 fadeDistance = 0;
     f32 scaleMin = 0;
     f32 scaleMax = 0;
+    /// Field 70 as a list of states, entry 40 + n per link; none when empty.
+    std::vector<map::TemplateState> states;
 };
 
 Bytes f32Bytes(f32 value)
@@ -43,6 +45,33 @@ Bytes f32Bytes(f32 value)
     ByteWriter w;
     w.f32v(value);
     return w.take();
+}
+
+/// One entry of a list of states: field 42 a chunk with a name, a name alone,
+/// or one zero byte, between the empty fields the packs store around it.
+ListBuilder stateEntry(const map::TemplateState& link)
+{
+    ListBuilder entry;
+    entry.add(40, test::u8Bytes(0));
+    entry.add(41, test::u8Bytes(0));
+    if (link.chunk.empty() && link.name.empty()) {
+        entry.add(42, test::u8Bytes(0));
+    } else {
+        ListBuilder model;
+        if (!link.chunk.empty()) {
+            model.add(20, std::string_view{link.chunk});
+        }
+        model.add(21, std::string_view{link.name});
+        entry.addList(42, model);
+    }
+    ListBuilder empty20;
+    empty20.add(20, test::u8Bytes(0));
+    ListBuilder empty1;
+    empty1.add(1, test::u8Bytes(0));
+    entry.addList(43, empty20);
+    entry.addList(44, empty1);
+    entry.addList(45, empty1);
+    return entry;
 }
 
 Bytes templateRecord(const TemplateSpec& spec)
@@ -61,6 +90,14 @@ Bytes templateRecord(const TemplateSpec& spec)
         fields.add(34, f32Bytes(spec.fadeDistance));
         fields.add(36, f32Bytes(spec.scaleMin));
         fields.add(37, f32Bytes(spec.scaleMax));
+    }
+    if (!spec.states.empty()) {
+        ListBuilder states;
+        for (size_t n = 0; n < spec.states.size(); ++n) {
+            states.addList(40 + static_cast<u32>(n), stateEntry(spec.states[n]));
+        }
+        states.add(60, test::i32Bytes(0));
+        fields.addList(70, states);
     }
     return test::recordBytes(spec.flag, fields);
 }
@@ -161,7 +198,7 @@ void checkSameIndex(const map::TemplateIndex& a, const map::TemplateIndex& b)
             left.modelChunk != right->modelChunk || left.modelName != right->modelName ||
             left.sourceFile != right->sourceFile || left.viewDistance != right->viewDistance ||
             left.fadeDistance != right->fadeDistance || left.scaleMin != right->scaleMin ||
-            left.scaleMax != right->scaleMax) {
+            left.scaleMax != right->scaleMax || left.states != right->states) {
             firstDifferent = id;
             different = true;
             break;
@@ -514,6 +551,146 @@ TEST_CASE("a damaged template index cache falls back to a full pass", "[template
     }
 
     std::filesystem::remove_all(root);
+}
+
+namespace {
+
+const std::string kStandIn{map::kStateStandIn};
+
+/// A structure with its models in a list of states, beside the stand-in in
+/// field 50: the three forms of a link and a link that names the stand-in.
+TemplateSpec throneSpec()
+{
+    TemplateSpec throne;
+    throne.id = 200;
+    throne.flag = {19, 80, 70, 0};
+    throne.name = "Throne";
+    throne.chunk = "[100]0\\0";
+    throne.modelField = 50;
+    throne.modelChunk = kStandIn;
+    throne.modelName = "Dummy Model [DO NOT REMOVE]";
+    throne.states = {{"[TEST]OBJ\\10", "Throne Broken"},
+                     {"[TEST]OBJ\\11", "Throne Fixed"},
+                     {"", "Throne Fixed"},
+                     {kStandIn, "Dummy Model [DO NOT REMOVE]"},
+                     {},
+                     {},
+                     {},
+                     {}};
+    return throne;
+}
+
+/// The pack of the state tests: the throne; a door with a model of its own in
+/// 50 and a list of two entries; a structure without a list; a structure whose
+/// 70 is another list; a destructible prop with a list.
+std::vector<Bytes> stateTemplates()
+{
+    TemplateSpec door = throneSpec();
+    door.id = 201;
+    door.name = "Door";
+    door.chunk = "[100]0\\1";
+    door.modelChunk = "[TEST]OBJ\\20";
+    door.states = {{}, {"[TEST]OBJ\\21", "Door Open"}};
+
+    TemplateSpec wall = door;
+    wall.id = 202;
+    wall.chunk = "[100]0\\2";
+    wall.states.clear();
+
+    ListBuilder other; // the shape class (33,80,70,0) keeps in 70
+    other.add(1, test::u8Bytes(0));
+    ListBuilder rope;
+    rope.add(20, std::string_view{"[100]0\\3"});
+    rope.add(21, std::string_view{"Rope"});
+    rope.add(22, test::i32Bytes(203));
+    rope.addList(70, other);
+
+    TemplateSpec barrel = door;
+    barrel.id = 204;
+    barrel.flag = {24, 48, 70, 0};
+    barrel.chunk = "[100]0\\4";
+    barrel.modelField = 31;
+    return {templateRecord(throneSpec()), templateRecord(door), templateRecord(wall),
+            test::recordBytes({33, 80, 70, 0}, rope), templateRecord(barrel)};
+}
+
+} // namespace
+
+TEST_CASE("the states of a structure template are read from the list of its field 70", "[templates]")
+{
+    const std::filesystem::path root = scratchInstallation("th_template_index_states");
+    REQUIRE(file::writeAll(root / "Resources" / "States.prp",
+                           templatePack(1, "States", stateTemplates(), {"[TEST]OBJ\\10", "[TEST]OBJ\\11"})));
+    const std::filesystem::path cacheFile = root / "cache" / "templates.bin";
+
+    Result<map::TemplateIndex> index = map::TemplateIndex::buildCached(packsOf(root), cacheFile);
+    REQUIRE(index);
+    const map::ObjectTemplate* throne = index->find(200);
+    REQUIRE(throne != nullptr);
+    CHECK(throne->modelChunk == kStandIn); // field 50 is read as before
+    REQUIRE(throne->states.size() == map::kTemplateStateCount);
+    CHECK(throne->states[0] == map::TemplateState{"[TEST]OBJ\\10", "Throne Broken"});
+    CHECK(throne->states[1] == map::TemplateState{"[TEST]OBJ\\11", "Throne Fixed"});
+    CHECK(throne->states[2] == map::TemplateState{"", "Throne Fixed"}); // a name alone
+    CHECK(throne->states[3] == map::TemplateState{kStandIn, "Dummy Model [DO NOT REMOVE]"});
+    CHECK(throne->states[4] == map::TemplateState{}); // one zero byte
+
+    // a list that lacks entries gives the empty link for each of them
+    REQUIRE(index->find(201) != nullptr);
+    REQUIRE(index->find(201)->states.size() == map::kTemplateStateCount);
+    CHECK(index->find(201)->states[1].chunk == "[TEST]OBJ\\21");
+    CHECK(index->find(201)->states[7] == map::TemplateState{});
+    for (const u32 id : {202u, 203u, 204u}) { // no list, another list, not a structure
+        INFO("template " << id);
+        REQUIRE(index->find(id) != nullptr);
+        CHECK_FALSE(index->find(id)->hasStates());
+    }
+
+    // the cache carries the states, and a cache of the layout before them is
+    // read again from the packs
+    Result<map::TemplateIndex> warm = map::TemplateIndex::buildCached(packsOf(root), cacheFile);
+    REQUIRE(warm);
+    CHECK(warm->cacheStats().loaded);
+    checkSameIndex(*index, *warm);
+    Result<Bytes> raw = file::readAll(cacheFile);
+    REQUIRE(raw);
+    REQUIRE(raw->size() > 8);
+    (*raw)[4] = 1; // the version, little endian behind the four magic bytes
+    REQUIRE(file::writeAll(cacheFile, *raw));
+    Result<map::TemplateIndex> again = map::TemplateIndex::buildCached(packsOf(root), cacheFile);
+    REQUIRE(again);
+    CHECK_FALSE(again->cacheStats().loaded);
+    CHECK(again->cacheStats().scanned == 1);
+    checkSameIndex(*index, *again);
+
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("the model of a template in a state is the model of its link, else its own", "[templates]")
+{
+    map::ObjectTemplate throne;
+    throne.flag = {19, 80, 70, 0};
+    throne.modelChunk = kStandIn;
+    throne.states = {
+        {"[TEST]OBJ\\10", "Throne Broken"}, {"", "Throne Broken"}, {kStandIn, "Dummy"}, {}, {}, {}, {}, {}};
+    CHECK(map::stateModel(throne, 0) == "[TEST]OBJ\\10");
+    CHECK(map::stateModel(throne, 1).empty()); // a name alone leaves field 50, the stand-in
+    CHECK(map::stateModel(throne, 2).empty()); // the stand-in named by the link
+    CHECK(map::stateModel(throne, 3).empty()); // nothing
+    CHECK(map::stateModel(throne, -1).empty());
+    CHECK(map::stateModel(throne, 8).empty());
+
+    map::ObjectTemplate door = throne; // a model of its own in field 50
+    door.modelChunk = "[TEST]OBJ\\20";
+    CHECK(map::stateModel(door, 0) == "[TEST]OBJ\\10");
+    CHECK(map::stateModel(door, 1) == "[TEST]OBJ\\20");
+    CHECK(map::stateModel(door, 2).empty());
+    CHECK(map::stateModel(door, 3) == "[TEST]OBJ\\20");
+    CHECK(map::stateModel(door, 9).empty());
+
+    map::ObjectTemplate wall; // no states: no model in any
+    wall.modelChunk = "[TEST]OBJ\\30";
+    CHECK(map::stateModel(wall, 0).empty());
 }
 
 TEST_CASE("the template index of the installation resolves the map references", "[templates][game]")

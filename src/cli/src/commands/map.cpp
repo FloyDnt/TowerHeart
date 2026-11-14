@@ -247,6 +247,22 @@ json::Value cutsceneBodiesJson(const map::Map& m)
     return bodies;
 }
 
+/// The states a structure template lists: per state its number, the model
+/// link of its entry and the model the piece shows in it (empty for none).
+json::Value templateStatesJson(const map::ObjectTemplate& tpl)
+{
+    json::Value states = json::Value::array();
+    for (size_t n = 0; n < tpl.states.size(); ++n) {
+        json::Value state = json::Value::object();
+        state.set("state", n);
+        state.set("chunk", tpl.states[n].chunk);
+        state.set("name", tpl.states[n].name);
+        state.set("model", map::stateModel(tpl, static_cast<int>(n)));
+        states.push(std::move(state));
+    }
+    return states;
+}
+
 /// One entity as a JSON object, with the resolved template fields under --root.
 json::Value entityJson(const MapRun& run, const map::Entity& e)
 {
@@ -270,6 +286,11 @@ json::Value entityJson(const MapRun& run, const map::Entity& e)
     }
     if (run.templates) {
         exporter::addResolvedEntityFields(entity, e, run.m, *run.templates);
+        const map::ObjectTemplate* tpl =
+            e.templateId != map::kNoTemplateId ? run.templates->find(e.templateId) : nullptr;
+        if (tpl != nullptr && tpl->hasStates()) {
+            entity.set("states", templateStatesJson(*tpl));
+        }
     }
     return entity;
 }
