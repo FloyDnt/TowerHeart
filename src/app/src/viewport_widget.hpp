@@ -358,9 +358,17 @@ private:
     /// Leaves the marker of that camera out of the map filter (zero: none),
     /// and fills the marker batches again when it changes.
     void hideCameraMarker(u32 cameraId);
-    /// The view moved on its own (a fly step, a look, a framing, a preset):
-    /// it stands in no camera any more, whose marker and frame come back.
+    /// The marker and the frame of the camera stood in left out of the map
+    /// filter and the lines (none: every camera drawn), the batches filled
+    /// again.
+    void applyStandingCamera();
+    /// A framing or a preset took the eye elsewhere: the view stands in no
+    /// camera any more, whose marker and frame come back.
     void leaveCamera();
+    /// The eye moved on its own (a fly step, a look, an orbit, a pan, a
+    /// dolly): the view stays in the camera while the eye is inside its mark,
+    /// widened by the reach of the near plane, and leaves it once it is out.
+    void followStandingCamera();
     /// The pose the overlay draws and the bone names are read off.
     [[nodiscard]] const std::vector<Mat4>& overlayWorlds() const;
     /// Names the joint under the cursor, or takes the tip down.
@@ -471,8 +479,8 @@ private:
     std::vector<u32> m_cutsceneCameras;
     /// The fade and the subtitle of a playing cutscene, over the picture.
     CutsceneOverlay* m_cutsceneOverlay = nullptr;
-    /// The camera of item 102 the viewport is standing in, 0 for none.
-    u32 m_standingCamera = 0;
+    /// The camera of item 102 the viewport is standing in.
+    StandingCamera m_standing;
     /// Bone the tool tip is showing, -1 when none is.
     int m_hoverBone = -1;
 

@@ -83,6 +83,24 @@ inline constexpr f32 kCameraNeedle = 4.0f;
 /// unturned marker rather than to a degenerate basis.
 [[nodiscard]] glm::mat4 cameraMarkerTransform(const Vec3& position, const Vec3& forward, const Vec3& up);
 
+/// A box around the origin of a marker, in the frame of its instance matrix.
+struct MarkerBox
+{
+    glm::vec3 min{0.0f};
+    glm::vec3 max{0.0f};
+};
+
+/// The box of the mark of a camera: kMarkerRadius each way and kMarkerRadius *
+/// kCameraNeedle along the needle, the way the camera looks.
+[[nodiscard]] MarkerBox cameraMarkerBox();
+
+/// Whether `eye` stands inside a mark: the eye carried into the frame of
+/// `transform` lies in `box` widened by `margin` on every side. The view that
+/// stands in a camera has its eye at the place of the mark; with the reach of
+/// the near plane as the margin (Camera::nearReach()) an eye outside sees the
+/// whole mark beyond the near plane, no face of it cut.
+[[nodiscard]] bool eyeInsideMark(const glm::vec3& eye, const glm::mat4& transform, const MarkerBox& box, f32 margin);
+
 /// One entity standing behind a marker. The matrix itself lives in
 /// MapMarkerBatch::transforms at the same index, because that array goes to
 /// the GPU as it is.

@@ -889,3 +889,60 @@ TEST_CASE("the spawn group rows of the Slave Camp select the points of their gro
     CHECK(tree.rows[0].children[first->child + 12].id == 33555099u);
     CHECK(tree.rows[0].children[first->child + 14].id == 33555155u);
 }
+
+TEST_CASE("the eye of a view stands in the mark of a camera until it is out of it", "[render][map]")
+{
+    // C_CAM_TROLL5 of the Slave Camp, as the Inspector reads it
+    const Vec3 place{251.54f, 16.80f, 247.29f};
+    const Vec3 forward{-0.82f, 0.41f, 0.40f};
+    const glm::mat4 mark = render::cameraMarkerTransform(place, forward, Vec3{0.37f, 0.91f, -0.18f});
+    const render::MarkerBox box = render::cameraMarkerBox();
+    const glm::vec3 at(place.x, place.y, place.z);
+    render::Camera view;
+    view.setMode(render::Camera::Mode::Fly);
+    view.setClip(0.05f, 4000.0f);
+    view.setFov(50.0f);
+    const float aspect = 3.2f;
+    const float margin = view.nearReach(aspect);
+    CHECK(margin ==
+          Approx(0.05f * std::sqrt(1.0f + std::pow(std::tan(glm::radians(25.0f)), 2.0f) * (1.0f + aspect * aspect))));
+
+    // at the place of the camera: in, and so for the mark of a camera turned any way
+    CHECK(render::eyeInsideMark(at, mark, box, margin));
+    for (const Vec3& way : {Vec3{0, 0, 1}, Vec3{1, 0, 0}, Vec3{0, -1, 0.01f}, Vec3{-0.3f, 0.2f, -0.9f}}) {
+        CHECK(render::eyeInsideMark(at, render::cameraMarkerTransform(place, way, Vec3{0, 1, 0}), box, margin));
+    }
+    // a step that stays inside the mark: along the needle, aside, up
+    CHECK(render::eyeInsideMark(at + glm::vec3(mark[2]) * 3.5f, mark, box, margin));
+    CHECK(render::eyeInsideMark(at + glm::vec3(mark[0]) * 0.75f, mark, box, margin));
+    CHECK(render::eyeInsideMark(at + glm::vec3(mark[1]) * 0.75f, mark, box, margin));
+
+    // walking aside in quarter units: the fifth step is the first one out, a
+    // radius and the reach of the near plane away from the needle
+    glm::vec3 eye = at;
+    int steps = 0;
+    while (render::eyeInsideMark(eye, mark, box, margin) && steps < 40) {
+        eye += glm::vec3(mark[0]) * 0.25f;
+        ++steps;
+    }
+    CHECK(steps == 5);
+    // there no corner of the near plane lies in the mark, the view looking any way
+    const glm::mat4 back = glm::inverse(mark);
+    const float halfHeight = 0.05f * std::tan(glm::radians(25.0f));
+    for (const glm::vec3 look : {glm::vec3(-1, 0, 0), glm::vec3(0, 0, 1), glm::vec3(0.6f, -0.3f, -0.74f)}) {
+        view.setPosition(eye);
+        view.setLookDirection(look);
+        const glm::vec3 ahead = view.forward();
+        const glm::vec3 side = glm::normalize(glm::cross(ahead, glm::vec3(0, 1, 0)));
+        const glm::vec3 above = glm::cross(side, ahead);
+        for (const float sx : {-1.0f, 1.0f}) {
+            for (const float sy : {-1.0f, 1.0f}) {
+                const glm::vec3 corner =
+                    eye + ahead * 0.05f + side * (sx * halfHeight * aspect) + above * (sy * halfHeight);
+                const glm::vec3 local(back * glm::vec4(corner, 1.0f));
+                CHECK_FALSE(
+                    (glm::all(glm::greaterThanEqual(local, box.min)) && glm::all(glm::lessThanEqual(local, box.max))));
+            }
+        }
+    }
+}

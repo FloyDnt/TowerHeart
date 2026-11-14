@@ -93,6 +93,9 @@ public:
     void setOrthoHeight(float height);
 
     void setFov(float degrees) { m_fovDegrees = degrees; }
+    /// The distance from the eye to the farthest corner of the near plane seen
+    /// at `aspect`: a face nearer the eye than this can cut the near plane.
+    [[nodiscard]] float nearReach(float aspect) const;
     void setClip(float near, float far)
     {
         m_near = near;

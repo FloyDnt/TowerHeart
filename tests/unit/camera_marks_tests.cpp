@@ -41,3 +41,26 @@ TEST_CASE("the camera the view stands in keeps its marker and its frame out", "[
     CHECK(marks.frames == body);
     CHECK(marks.hiddenMarker == 268436400);
 }
+
+TEST_CASE("the view leaves a camera once its eye is out of the mark and comes back only by standing in it",
+          "[app][cutscene]")
+{
+    StandingCamera standing;
+    CHECK(standing.camera() == 0);
+    standing.standIn(268436325);
+    // a pick of a panel, a look, a step that stays inside the mark: still in it
+    CHECK_FALSE(standing.eyeMoved(true));
+    CHECK(standing.camera() == 268436325);
+    // the first position outside the mark: the view leaves the camera, once
+    CHECK(standing.eyeMoved(false));
+    CHECK(standing.camera() == 0);
+    CHECK_FALSE(standing.eyeMoved(false));
+    // out stays out when the eye comes back into the mark
+    CHECK_FALSE(standing.eyeMoved(true));
+    CHECK(standing.camera() == 0);
+    // standing in it is the one way back; a framing or a preset leaves at once
+    standing.standIn(268436325);
+    CHECK(standing.camera() == 268436325);
+    standing.leave();
+    CHECK(standing.camera() == 0);
+}

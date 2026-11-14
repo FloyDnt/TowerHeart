@@ -67,6 +67,17 @@ glm::mat4 Camera::projection(float aspect) const
     return glm::perspective(glm::radians(m_fovDegrees), safeAspect, m_near, m_far);
 }
 
+float Camera::nearReach(float aspect) const
+{
+    const float wide = std::max(aspect, 0.01f);
+    if (m_projection == Projection::Orthographic) {
+        const float half = m_orthoHeight * 0.5f;
+        return std::sqrt(m_near * m_near + half * half * (1.0f + wide * wide));
+    }
+    const float slope = std::tan(glm::radians(m_fovDegrees) * 0.5f);
+    return m_near * std::sqrt(1.0f + slope * slope * (1.0f + wide * wide));
+}
+
 void Camera::setOrthoHeight(float height)
 {
     m_orthoHeight = std::max(height, 0.01f);

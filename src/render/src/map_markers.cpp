@@ -174,6 +174,19 @@ geometry::Mesh cameraMarkerMesh(f32 radius)
     return mesh;
 }
 
+MarkerBox cameraMarkerBox()
+{
+    return MarkerBox{glm::vec3(-kMarkerRadius), glm::vec3(kMarkerRadius, kMarkerRadius, kMarkerRadius * kCameraNeedle)};
+}
+
+bool eyeInsideMark(const glm::vec3& eye, const glm::mat4& transform, const MarkerBox& box, f32 margin)
+{
+    const glm::vec3 local(glm::inverse(transform) * glm::vec4(eye, 1.0f));
+    const glm::vec3 low = box.min - glm::vec3(margin);
+    const glm::vec3 high = box.max + glm::vec3(margin);
+    return glm::all(glm::greaterThanEqual(local, low)) && glm::all(glm::lessThanEqual(local, high));
+}
+
 glm::mat4 cameraMarkerTransform(const Vec3& position, const Vec3& forward, const Vec3& up)
 {
     const glm::vec3 origin(position.x, position.y, position.z);
@@ -315,8 +328,8 @@ MapMarkers buildMapMarkers(const map::Map& map, const MapObjects& objects)
     MapMarkerBatch cameras;
     cameras.kind = MarkerKind::CutsceneCamera;
     cameras.color = cameraColor();
-    cameras.localMin = glm::vec3(-kMarkerRadius, -kMarkerRadius, -kMarkerRadius);
-    cameras.localMax = glm::vec3(kMarkerRadius, kMarkerRadius, kMarkerRadius * kCameraNeedle);
+    cameras.localMin = cameraMarkerBox().min;
+    cameras.localMax = cameraMarkerBox().max;
     for (size_t c = 0; c < map.cameras.size(); ++c) {
         const map::MapCamera& camera = map.cameras[c];
         if (!camera.hasTransform) {

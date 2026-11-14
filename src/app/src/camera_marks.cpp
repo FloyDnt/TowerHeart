@@ -15,4 +15,13 @@ CameraMarks cameraMarks(std::span<const u32> bodyCameras, u32 standingCamera)
     return marks;
 }
 
+bool StandingCamera::eyeMoved(bool insideMark)
+{
+    if (m_camera == 0 || insideMark) {
+        return false;
+    }
+    m_camera = 0;
+    return true;
+}
+
 } // namespace th::app
