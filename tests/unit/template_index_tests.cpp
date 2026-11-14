@@ -4,6 +4,7 @@
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/map/map.hpp>
+#include <th/map/placement.hpp>
 #include <th/map/template_index.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -691,6 +692,74 @@ TEST_CASE("the model of a template in a state is the model of its link, else its
     map::ObjectTemplate wall; // no states: no model in any
     wall.modelChunk = "[TEST]OBJ\\30";
     CHECK(map::stateModel(wall, 0).empty());
+}
+
+namespace {
+
+/// Four structures with a list of states: a gate that links no chunk, a tomb
+/// that links one in state 0 alone (both with a model in field 50), a throne
+/// that links one in 0 and in 1, a statue that links one in 1 alone (both on
+/// the stand-in).
+std::vector<Bytes> offeredTemplates()
+{
+    TemplateSpec gate = throneSpec();
+    gate.id = 300;
+    gate.modelChunk = "[TEST]OBJ\\30";
+    gate.states.assign(map::kTemplateStateCount, {});
+    TemplateSpec tomb = gate;
+    tomb.id = 301;
+    tomb.chunk = "[100]0\\1";
+    tomb.modelChunk = "[TEST]OBJ\\31";
+    tomb.states[0] = {"[TEST]OBJ\\31", "Tomb"};
+    TemplateSpec throne = throneSpec();
+    throne.id = 302;
+    throne.chunk = "[100]0\\2";
+    throne.states = {{"[TEST]OBJ\\10", "Throne Broken"}, {"[TEST]OBJ\\11", "Throne Fixed"}, {}, {}, {}, {}, {}, {}};
+    TemplateSpec statue = throne;
+    statue.id = 303;
+    statue.chunk = "[100]0\\3";
+    statue.states = {{}, {"[TEST]OBJ\\12", "Statue Bought"}, {}, {}, {}, {}, {}, {}};
+    return {templateRecord(gate), templateRecord(tomb), templateRecord(throne), templateRecord(statue)};
+}
+
+/// A map placing one piece of each template id.
+map::Map piecesOf(const std::vector<u32>& templateIds)
+{
+    map::Map out;
+    map::EntityGroup base;
+    base.name = "BASE";
+    for (const u32 id : templateIds) {
+        map::Entity entity;
+        entity.templateId = id;
+        entity.hasTransform = true;
+        base.entities.push_back(entity);
+    }
+    out.groups.push_back(std::move(base));
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("a map offers state 0 and the states one of its pieces links a chunk in", "[templates]")
+{
+    const std::filesystem::path root = scratchInstallation("th_template_index_offered");
+    REQUIRE(file::writeAll(root / "Resources" / "Offered.prp", templatePack(1, "Offered", offeredTemplates(), {})));
+    Result<map::TemplateIndex> index = map::TemplateIndex::build(packsOf(root));
+    REQUIRE(index);
+    using Offered = std::vector<map::StateCount>;
+    // no chunk anywhere: every state draws field 50, so no list
+    CHECK(map::structureStateCounts(piecesOf({300, 300}), *index).empty());
+    // a chunk in state 0 alone leaves state 0 alone: no list either
+    CHECK(map::structureStateCounts(piecesOf({301, 300}), *index).empty());
+    // chunks in 0 and 1; the gate has a model in both, the one of field 50
+    CHECK(map::structureStateCounts(piecesOf({302, 300}), *index) == Offered{{0, 2}, {1, 2}});
+    // a chunk in 1 alone: 0 is offered beside it, here with no piece drawn
+    CHECK(map::structureStateCounts(piecesOf({303}), *index) == Offered{{0, 0}, {1, 1}});
+    // a piece without a position is no piece of the map
+    map::Map unplaced = piecesOf({302});
+    unplaced.groups[0].entities[0].hasTransform = false;
+    CHECK(map::structureStateCounts(unplaced, *index).empty());
+    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("the template index of the installation resolves the map references", "[templates][game]")

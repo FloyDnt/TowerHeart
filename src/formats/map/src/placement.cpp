@@ -1,6 +1,7 @@
 #include <th/map/placement.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 
@@ -44,6 +45,9 @@ std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex
     for (size_t state = 0; state < kTemplateStateCount; ++state) {
         counts.push_back({static_cast<int>(state), 0});
     }
+    // state 0 is the one a map opens in; another one is offered where a piece
+    // links a chunk of its own in it, since elsewhere every state draws field 50
+    std::array<bool, kTemplateStateCount> linked{true};
     for (const EntityGroup& group : map.groups) {
         for (const Entity& entity : group.entities) {
             const ObjectTemplate* tpl =
@@ -52,11 +56,16 @@ std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex
                 continue;
             }
             for (StateCount& count : counts) {
+                const size_t n = static_cast<size_t>(count.state);
                 count.pieces += stateModel(*tpl, count.state).empty() ? 0 : 1;
+                linked[n] = linked[n] || !tpl->states[n].chunk.empty();
             }
         }
     }
-    std::erase_if(counts, [](const StateCount& count) { return count.pieces == 0; });
+    std::erase_if(counts, [&linked](const StateCount& count) { return !linked[static_cast<size_t>(count.state)]; });
+    if (counts.size() < 2) {
+        counts.clear(); // state 0 alone: no list
+    }
     return counts;
 }
 

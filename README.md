@@ -38,9 +38,10 @@ on the command line.
      script calls, point lights and environment zones on and off, picks the lighting preset and the
      object groups, and sets the groups the way one of the map states of the file does. Its *Structure
      states* list draws every structure piece whose template lists states (the rooms of the Tower among
-     them) in the state picked, 0 when a map opens, each number with the count of the pieces that have
-     a model in it, and a piece without one is left out of the view while the *Outliner* still selects
-     it. Click an object
+     them) in the state picked, 0 when a map opens. It offers state 0 and every state in which a piece
+     links a model of its own, each number with the count of the pieces that have a model in it, and
+     is left out on a map where that leaves state 0 alone; a piece without a model in the state picked
+     is left out of the view while the *Outliner* still selects it. Click an object
      to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
      it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
      while `1` `3` `7` turn the view to the front, side and top of the point it looks at (the

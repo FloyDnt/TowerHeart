@@ -1,9 +1,12 @@
 // The structure pieces of a map drawn in a state: what a piece draws, as a
-// plain function, and the scene of the Tower in the states 0, 1 and 5.
+// plain function, the scene of the Tower in the states 0, 1 and 5, and the
+// states the maps offer.
 
 #include "map_fixture.hpp"
 #include "test_env.hpp"
 
+#include <th/core/content_root.hpp>
+#include <th/core/file.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
 #include <th/map/template_index.hpp>
@@ -13,6 +16,7 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -203,4 +207,65 @@ TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]"
     REQUIRE(hull != nullptr);
     REQUIRE(hullPick != nullptr);
     CHECK(pivotOf(broken, *hullPick, hull->position) == Approx(95.35f).margin(0.01f));
+}
+
+TEST_CASE("the maps offer state 0 and the states one of their pieces links a chunk in", "[map][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const TemplateFixture& templates = TemplateFixture::instance();
+    INFO(templates.failure());
+    REQUIRE(templates.index() != nullptr);
+    const auto offered = [&](const char* folder, const char* name) {
+        INFO(name);
+        const Result<map::Map> m = map::loadMap(mapFile(root, folder, name));
+        REQUIRE(m);
+        return map::structureStateCounts(*m, *templates.index());
+    };
+    using Offered = std::vector<map::StateCount>;
+    // every piece has a model in every state, field 50 where its link names
+    // none, and none links a chunk past state 0: no list (the tower keeps
+    // its eight, see the case above)
+    CHECK(offered("domain_03/Sub 01 - Blue Cave", "BlueCave.omp").empty());
+    CHECK(offered("domain_04/Sub 03 - Homey Halls", "HomeyHalls1of2.omp").empty());
+    CHECK(offered("domain_04/Sub 03 - Homey Halls", "HomeyHalls2of2.omp").empty());
+    CHECK(offered("domain_05/Main Domain", "WarriorMain.omp").empty());
+    // one piece with a chunk in state 0 alone
+    CHECK(offered("domain_02/Sub 03 - Troll Temple", "TrollTemple.omp").empty());
+    // 17 of the 41 pieces link a chunk in 0 and 1, none further
+    CHECK(offered("domain_01/Sub 02 - Halfling Homes", "HalflingHomes1of2.omp") == Offered{{0, 41}, {1, 41}});
+    CHECK(offered("domain_04/Sub 05 - Royal Halls", "RoyalHalls.omp") ==
+          Offered{{0, 62}, {1, 62}, {2, 62}, {3, 62}, {4, 62}, {7, 62}});
+}
+
+TEST_CASE("census of the states the maps offer", "[map][game][.sweep]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const TemplateFixture& templates = TemplateFixture::instance();
+    REQUIRE(templates.index() != nullptr);
+    size_t placing = 0; // maps that place a piece whose template lists states
+    std::vector<std::string> listless;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::Map) {
+            continue;
+        }
+        const Result<map::Map> m = map::loadMap(f.path);
+        REQUIRE(m);
+        bool places = false;
+        for (const map::EntityGroup& group : m->groups) {
+            for (const map::Entity& entity : group.entities) {
+                const map::ObjectTemplate* tpl = templates.index()->find(entity.templateId);
+                places = places || (tpl != nullptr && tpl->hasStates() && entity.hasTransform);
+            }
+        }
+        placing += places ? 1 : 0;
+        if (places && map::structureStateCounts(*m, *templates.index()).empty()) {
+            listless.push_back(file::toUtf8(f.relative.filename()));
+        }
+    }
+    std::sort(listless.begin(), listless.end());
+    CHECK(placing == 34);
+    // 26 show a list; these 8 link no chunk past state 0
+    CHECK(listless == std::vector<std::string>{"2P_Gates.omp", "2P_PartyCrashers.omp", "BlueCave.omp",
+                                               "HomeyHalls1of2.omp", "HomeyHalls2of2.omp", "Tower_Dungeon.omp",
+                                               "TrollTemple.omp", "WarriorMain.omp"});
 }
