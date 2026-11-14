@@ -192,6 +192,15 @@ private:
     json::Value m_accessors = json::Value::array();
 };
 
+/// An attribute of the tool's own, its name starting with an underscore, as
+/// one float per vertex. A reader that finds an integer accessor under such a
+/// name may make an integer attribute of it and then refuse the normalised
+/// values it is handed, the whole file with them; floats it takes as they are.
+void setToolAttribute(json::Value& attributes, const std::string& name, Buffer& buffer, const std::vector<f32>& values)
+{
+    attributes.set(name, buffer.addFloats(values, "SCALAR", values.size(), kArrayBuffer));
+}
+
 /// Does the declaration of the mesh name that element? A mesh built in memory
 /// carries no declaration at all, and its vertices are then taken as they are.
 bool carries(const geometry::Mesh& mesh, geometry::AttributeUsage usage)
@@ -292,6 +301,87 @@ Primitive convert(const geometry::Mesh& mesh)
         out.indices.push_back(mesh.indices[i + 1]);
     }
     return out;
+}
+
+/// One byte of every vertex colour over 255, the value a program reads: 0
+/// red, 1 green, 2 blue, 3 alpha.
+std::vector<f32> channelOver255(const std::vector<u8>& rgba, size_t channel)
+{
+    std::vector<f32> out(rgba.size() / 4);
+    for (size_t i = 0; i < out.size(); ++i) {
+        out[i] = static_cast<f32>(rgba[i * 4 + channel]) / 255.0f;
+    }
+    return out;
+}
+
+/// The colour element of a slot by what the program of its material makes of
+/// each byte: COLOR_0 holds what the program multiplies into the surface, the
+/// alpha with it where the alpha reaches the pixel and the red as a grey where
+/// the red alone is the light, and is left out where the program reads no
+/// colour; a byte the program reads as a weight goes out as a float attribute
+/// of its own; an alpha left out of COLOR_0 and of the weights travels as
+/// _VERTEX_ALPHA where it is not opaque. A slot without a material keeps the
+/// bytes as stored and the alpha apart.
+void setColorAttributes(json::Value& attributes, const Primitive& primitive, const GltfMaterial* material,
+                        Buffer& buffer)
+{
+    const size_t count = primitive.colors.size() / 4;
+    std::vector<u8> rgba = primitive.colors;
+    if (material != nullptr && material->vertexLight) {
+        for (size_t i = 0; i < count; ++i) {
+            rgba[i * 4 + 1] = rgba[i * 4];
+            rgba[i * 4 + 2] = rgba[i * 4];
+        }
+    }
+    const bool alphaInColour = material != nullptr && material->vertexAlpha;
+    if (material == nullptr || material->vertexColor) {
+        // a vertex attribute element starts on four bytes, so three colour
+        // bytes are read through a stride over all four
+        const int view = buffer.addView(ByteSpan(rgba.data(), rgba.size()), kArrayBuffer, alphaInColour ? 0 : 4);
+        attributes.set("COLOR_0",
+                       buffer.addAccessor(view, kUnsignedByte, alphaInColour ? "VEC4" : "VEC3", count, true));
+    }
+    bool alphaIsWeight = false;
+    if (material != nullptr) {
+        for (const GltfVertexWeight& weight : material->vertexWeights) {
+            setToolAttribute(attributes, weight.attribute, buffer, channelOver255(primitive.colors, weight.byte));
+            alphaIsWeight = alphaIsWeight || weight.byte == 3;
+        }
+    }
+    bool opaque = true;
+    for (size_t i = 0; i < count; ++i) {
+        opaque = opaque && primitive.colors[i * 4 + 3] == 255;
+    }
+    if (!alphaInColour && !alphaIsWeight && !opaque) {
+        setToolAttribute(attributes, "_VERTEX_ALPHA", buffer, channelOver255(primitive.colors, 3));
+    }
+}
+
+/// The extras of a slot set on the object it goes out as, when it has any.
+void setExtras(json::Value& target, const json::Value& extras)
+{
+    if (extras.isObject() && extras.size() > 0) {
+        target.set("extras", extras);
+    }
+}
+
+/// The triangles of a primitive as an index accessor: the narrow form wherever
+/// the vertex count lets it, which is all but a handful of the meshes of the
+/// game.
+int addIndices(Buffer& buffer, const std::vector<u32>& indices, size_t vertexCount)
+{
+    if (vertexCount <= kShortIndexLimit) {
+        std::vector<u16> narrow(indices.size());
+        for (size_t i = 0; i < indices.size(); ++i) {
+            narrow[i] = static_cast<u16>(indices[i]);
+        }
+        const int view = buffer.addView(
+            ByteSpan(reinterpret_cast<const u8*>(narrow.data()), narrow.size() * sizeof(u16)), kElementArrayBuffer);
+        return buffer.addAccessor(view, kUnsignedShort, "SCALAR", narrow.size());
+    }
+    const int view = buffer.addView(ByteSpan(reinterpret_cast<const u8*>(indices.data()), indices.size() * sizeof(u32)),
+                                    kElementArrayBuffer);
+    return buffer.addAccessor(view, kUnsignedInt, "SCALAR", indices.size());
 }
 
 /// The influences of every vertex laid out for JOINTS_0 and WEIGHTS_0: the
@@ -786,32 +876,9 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
                 attributes.set("TEXCOORD_0", buffer.addFloats(primitive.uvs, "VEC2", vertexCount, kArrayBuffer));
             }
             if (primitive.hasColors) {
-                // the bytes as stored, whatever the class makes of them: the
-                // extras of the material say whether they are a colour at all
-                const ByteSpan rgba(primitive.colors.data(), primitive.colors.size());
-                const bool vertexAlpha = part.material >= 0 &&
-                                         static_cast<size_t>(part.material) < scene.materials.size() &&
-                                         scene.materials[static_cast<size_t>(part.material)].vertexAlpha;
-                if (vertexAlpha) {
-                    const int view = buffer.addView(rgba, kArrayBuffer);
-                    attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC4", vertexCount, true));
-                } else {
-                    // a vertex attribute element starts on four bytes, so the
-                    // three colour bytes are read through a stride over all four
-                    const int view = buffer.addView(rgba, kArrayBuffer, 4);
-                    attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC3", vertexCount, true));
-                    std::vector<u8> alpha(vertexCount * 4, 0);
-                    bool opaque = true;
-                    for (size_t i = 0; i < vertexCount; ++i) {
-                        alpha[i * 4] = primitive.colors[i * 4 + 3];
-                        opaque = opaque && alpha[i * 4] == 255;
-                    }
-                    if (!opaque) {
-                        const int alphaView = buffer.addView(ByteSpan(alpha.data(), alpha.size()), kArrayBuffer, 4);
-                        attributes.set("_VERTEX_ALPHA",
-                                       buffer.addAccessor(alphaView, kUnsignedByte, "SCALAR", vertexCount, true));
-                    }
-                }
+                const bool known = part.material >= 0 && static_cast<size_t>(part.material) < scene.materials.size();
+                setColorAttributes(attributes, primitive,
+                                   known ? &scene.materials[static_cast<size_t>(part.material)] : nullptr, buffer);
             }
 
             if (skinned) {
@@ -866,37 +933,20 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
                 node.set("skin", static_cast<int>(skins.size()) - 1);
             }
 
-            // the narrow form wherever the vertex count lets it, which is all
-            // but a handful of the meshes of the game
-            int indices = -1;
-            if (vertexCount <= kShortIndexLimit) {
-                std::vector<u16> narrow(primitive.indices.size());
-                for (size_t i = 0; i < primitive.indices.size(); ++i) {
-                    narrow[i] = static_cast<u16>(primitive.indices[i]);
-                }
-                const int view =
-                    buffer.addView(ByteSpan(reinterpret_cast<const u8*>(narrow.data()), narrow.size() * sizeof(u16)),
-                                   kElementArrayBuffer);
-                indices = buffer.addAccessor(view, kUnsignedShort, "SCALAR", narrow.size());
-            } else {
-                const int view = buffer.addView(ByteSpan(reinterpret_cast<const u8*>(primitive.indices.data()),
-                                                         primitive.indices.size() * sizeof(u32)),
-                                                kElementArrayBuffer);
-                indices = buffer.addAccessor(view, kUnsignedInt, "SCALAR", primitive.indices.size());
-            }
-
             json::Value drawn = json::Value::object();
             drawn.set("attributes", std::move(attributes));
-            drawn.set("indices", indices);
+            drawn.set("indices", addIndices(buffer, primitive.indices, vertexCount));
             if (part.material >= 0 && static_cast<size_t>(part.material) < scene.materials.size()) {
                 drawn.set("material", part.material);
             }
             if (group >= 0) {
+                setExtras(drawn, part.extras);
                 groupPrimitives[static_cast<size_t>(group)].push(std::move(drawn));
             } else {
                 json::Value mesh = json::Value::object();
                 mesh.set("name", part.name);
                 mesh.set("primitives", json::Value(json::Value::Array{std::move(drawn)}));
+                setExtras(mesh, part.extras);
                 meshes.push(std::move(mesh));
                 node.set("mesh", static_cast<int>(meshes.size()) - 1);
             }

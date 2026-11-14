@@ -41,6 +41,14 @@ enum class GltfAlphaMode
     Blend
 };
 
+/// A byte of the vertex colour that the program of a material reads as a
+/// weight rather than as colour, and the attribute it goes out under.
+struct GltfVertexWeight
+{
+    std::string attribute; // starts with an underscore: an attribute of the tool's own
+    u8 byte = 0;           // 0 red, 1 green, 2 blue, 3 alpha
+};
+
 /// A material reduced to what glTF carries: a base colour map, a normal map,
 /// the colour of the highlight and how the alpha is read. The highlight of
 /// the game is an exponent and a multiplier, which the metallic roughness
@@ -66,8 +74,20 @@ struct GltfMaterial
     /// The program of the class lets the alpha of the vertex colour through
     /// to the pixel, so COLOR_0 goes out with its alpha. Otherwise it goes
     /// out as red, green and blue, and a stored alpha other than 255 travels
-    /// as _VERTEX_ALPHA, which no viewer multiplies into the surface.
+    /// as _VERTEX_ALPHA, the byte over 255 as a float, which no viewer
+    /// multiplies into the surface.
     bool vertexAlpha = false;
+    /// The program multiplies the lit colour by the red byte alone, so COLOR_0
+    /// carries the red as a grey: the green and the blue are no colour.
+    bool vertexLight = false;
+    /// The programs of the class read some of the colour of the vertex; where
+    /// they read none, no COLOR_0 is written: its bytes have no name to go out
+    /// under, and the alpha travels as it does for any other class.
+    bool vertexColor = true;
+    /// The bytes the program reads as weights, each written beside COLOR_0 as
+    /// a float attribute of its own, the byte over 255. An alpha written so
+    /// does not travel as _VERTEX_ALPHA as well.
+    std::vector<GltfVertexWeight> vertexWeights;
     /// What the record says beyond glTF: the shader class and its type, how
     /// its program reads the vertex colour, the blend byte and every number by
     /// field id. Written as the extras of the material when not empty.
@@ -89,8 +109,9 @@ struct GltfPart
     /// Triangles wound clockwise seen from outside, as the records wind them.
     /// On a skinned slot the vertex bone indices select an entry of `joints`.
     /// A declared colour element goes out as COLOR_0, with or without its
-    /// alpha as GltfMaterial::vertexAlpha of the slot says; a slot without a
-    /// material keeps the alpha out of it.
+    /// alpha and its green and blue as the material of the slot says, or not
+    /// at all where its programs read no colour; a slot without a material
+    /// keeps the bytes as stored and the alpha out of COLOR_0.
     geometry::Mesh mesh;
     int material = -1; // index into GltfScene::materials, -1 for none
     /// Palette of a skinned slot: entry i is the index of a bone of
@@ -103,6 +124,11 @@ struct GltfPart
     std::vector<Mat4> inverseBind;
     /// The bone a rigid slot hangs under, -1 for a slot under the root.
     int bone = -1;
+    /// What the slot says beyond glTF, written when it is a non-empty object:
+    /// as the extras of the mesh of a slot that stands on its own, of its
+    /// primitive in a group. The leaf cards of a tree say there that the game
+    /// turns them to its camera.
+    json::Value extras;
 };
 
 /// Slots written once and placed by nodes: the parts listed here become the
@@ -195,6 +221,11 @@ struct GltfOutput
 /// A clip becomes one animation: rotation keys on the frame grid of the record
 /// fps, neighbours turned onto one hemisphere so that an interpolating viewer
 /// takes the short arc, position keys at their own times, both linear.
+///
+/// An attribute of the tool's own, its name starting with an underscore, is
+/// written as one float per vertex, never as an integer: a reader makes an
+/// integer attribute of an integer accessor it does not know, and may refuse
+/// the file over it.
 [[nodiscard]] Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path& outputPath,
                                            const GltfOptions& options = {});
 

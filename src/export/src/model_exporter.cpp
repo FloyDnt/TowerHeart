@@ -9,9 +9,15 @@
 #include <th/image/loader.hpp>
 #include <th/project/installation_packs.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <set>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace th::exporter {
 
@@ -237,6 +243,72 @@ Result<image::Image> withMaskAlpha(const image::Image& colour, const image::Imag
     return rgbaPicture(colour, std::move(out));
 }
 
+/// The attribute a byte of the vertex colour goes out under when the program
+/// reads it as a weight, named for what the weight does; null for a byte that
+/// is colour or that the programs leave.
+const char* weightAttribute(geometry::VertexByteUse use)
+{
+    switch (use) {
+    case geometry::VertexByteUse::WindFlutter: return "_WIND_FLUTTER";
+    case geometry::VertexByteUse::WindBend: return "_WIND_BEND";
+    case geometry::VertexByteUse::WindPulse: return "_WIND_PULSE";
+    default: return nullptr;
+    }
+}
+
+/// How the colour element of a slot goes out under this class: the alpha in
+/// COLOR_0 where it reaches the pixel, the red alone where it is the light
+/// and the other bytes weights, each weight an attribute of its own, and no
+/// COLOR_0 where the programs read none of the colour.
+void setVertexBytes(GltfMaterial& entry, const geometry::MaterialClass* type)
+{
+    if (type == nullptr) {
+        return;
+    }
+    entry.vertexAlpha = type->vertexAlpha;
+    entry.vertexLight = type->vertexBytes[0] == geometry::VertexByteUse::Light;
+    // Fill and the unlit Default declare no colour input at all
+    entry.vertexColor = std::any_of(type->vertexBytes.begin(), type->vertexBytes.begin() + 3,
+                                    [](geometry::VertexByteUse use) { return use != geometry::VertexByteUse::Unread; });
+    for (u8 byte = 0; byte < 4; ++byte) {
+        if (const char* attribute = weightAttribute(type->vertexBytes[byte]); attribute != nullptr) {
+            entry.vertexWeights.push_back(GltfVertexWeight{attribute, byte});
+        }
+    }
+}
+
+/// What each attribute of the colour element holds under a class whose
+/// program reads some of its bytes as weights: the byte and its use. Null on
+/// a class whose colour is colour throughout, whose extras stay as they were.
+json::Value vertexAttributeExtras(const geometry::MaterialClass& type)
+{
+    static constexpr std::array<const char*, 4> kBytes{"red", "green", "blue", "alpha"};
+    const auto describe = [&type](size_t byte) {
+        json::Value held = json::Value::object();
+        held.set("byte", kBytes[byte]);
+        held.set("use", geometry::vertexByteUseName(type.vertexBytes[byte]));
+        return held;
+    };
+    const bool weights = std::any_of(type.vertexBytes.begin(), type.vertexBytes.end(),
+                                     [](geometry::VertexByteUse use) { return weightAttribute(use) != nullptr; });
+    if (!weights) {
+        return json::Value();
+    }
+    json::Value out = json::Value::object();
+    out.set("COLOR_0", describe(0));
+    for (size_t byte = 0; byte < 4; ++byte) {
+        if (const char* attribute = weightAttribute(type.vertexBytes[byte]); attribute != nullptr) {
+            out.set(attribute, describe(byte));
+        }
+    }
+    // an alpha neither in COLOR_0 nor a weight travels apart where it is not
+    // opaque, and is what the use says when it does
+    if (!type.vertexAlpha && weightAttribute(type.vertexBytes[3]) == nullptr) {
+        out.set("_VERTEX_ALPHA", describe(3));
+    }
+    return out;
+}
+
 /// What the record says beyond glTF, for the extras of the material.
 json::Value materialExtras(const geometry::Material& record, const geometry::MaterialClass* type)
 {
@@ -247,13 +319,15 @@ json::Value materialExtras(const geometry::Material& record, const geometry::Mat
         extras.set("shadingModel", geometry::shadingModelName(type->model));
         extras.set("vertexShader", std::string(type->vertexShader));
         extras.set("pixelShader", std::string(type->pixelShader));
-        // the colour of COLOR_0 goes out as stored; on the wind and tree
-        // classes only its red lights the surface and green and blue are
-        // sway weights
+        // on the wind and tree classes only the red lights the surface and
+        // COLOR_0 carries it alone; green and blue are sway weights
         extras.set("vertexColorUse", geometry::vertexColorUseName(type->vertexColor));
         // whose alpha the game draws with: COLOR_0 carries the vertex alpha
         // only where it is the one that reaches the pixel
         extras.set("vertexAlpha", type->vertexAlpha ? "vertex" : "material");
+        if (json::Value held = vertexAttributeExtras(*type); held.isObject()) {
+            extras.set("vertexAttributes", std::move(held));
+        }
     }
     extras.set("blendMode", geometry::blendModeName(geometry::blendModeOf(record)));
     if (record.flags) {
@@ -451,6 +525,171 @@ private:
     std::unordered_map<std::string, int> m_known;
 };
 
+/// How the alpha of a material reads: as its blend byte says, or cut out the
+/// way the renderer draws it where the record says opaque over a colour map
+/// whose alpha is a coverage mask (25 records); true in that case, which the
+/// extras then name.
+bool setAlphaMode(GltfMaterial& entry, const geometry::Material& record, const TextureTable& textures)
+{
+    const geometry::MaterialClass* type = geometry::materialClass(record.shaderClass);
+    const geometry::BlendMode blend = geometry::blendModeOf(record);
+    switch (blend) {
+    case geometry::BlendMode::AlphaTest:
+        entry.alphaMode = GltfAlphaMode::Mask;
+        entry.alphaCutoff = 0.5f; // the threshold the renderer discards at
+        break;
+    case geometry::BlendMode::Blend:
+    case geometry::BlendMode::Effect: entry.alphaMode = GltfAlphaMode::Blend; break;
+    case geometry::BlendMode::Opaque: break;
+    }
+    const image::Image* picture = textures.pictureAt(entry.baseColorTexture);
+    const bool cutByMap = blend == geometry::BlendMode::Opaque && (type == nullptr || !type->alphaFromMask) &&
+                          picture != nullptr && picture->cutoutAlpha;
+    if (cutByMap) {
+        entry.alphaMode = GltfAlphaMode::Mask;
+        entry.alphaCutoff = 0.5f;
+    }
+    return cutByMap;
+}
+
+/// A material record as glTF carries it: its maps read into the texture list
+/// of the scene, how its alpha reads, whether it is lit, what its vertex
+/// colour is, and what the record says beyond glTF as extras.
+GltfMaterial materialEntry(const geometry::Material& record, const std::string& chunk, TextureTable& textures,
+                           std::vector<std::string>& warnings)
+{
+    GltfMaterial entry;
+    entry.name = record.name.empty() ? chunk : record.name;
+    const geometry::MaterialClass* type = geometry::materialClass(record.shaderClass);
+    const geometry::BlendMode blend = geometry::blendModeOf(record);
+    const geometry::TextureSlot* mask = geometry::maskOf(record);
+    if (const geometry::TextureSlot* diffuse = record.diffuse(); diffuse != nullptr) {
+        // Metal, Relief and Overlord keep the alpha in the red of the mask,
+        // so a cut out or blended one goes out with that channel as the
+        // alpha of its colour map
+        const bool maskAlpha = type != nullptr && type->alphaFromMask && blend != geometry::BlendMode::Opaque;
+        entry.baseColorTexture =
+            maskAlpha && mask != nullptr ? textures.addWithMaskAlpha(*diffuse, *mask) : textures.add(*diffuse);
+        if (maskAlpha && mask == nullptr) {
+            warnings.push_back("the material " + chunk +
+                               " blends by a mask it does not name, so its alpha stays that of the colour map");
+        }
+    }
+    if (const geometry::TextureSlot* normal = geometry::normalMapOf(record); normal != nullptr) {
+        entry.normalTexture = textures.addNormalMap(*normal);
+    }
+    if (const geometry::TextureSlot* specular = geometry::specularColorMapOf(record); specular != nullptr) {
+        entry.specularColorTexture = textures.add(*specular);
+    }
+    const bool cutByMap = setAlphaMode(entry, record, textures);
+    // the classes whose programs carry no light say so, and the flat colour
+    // of a Fill record is the whole of its surface: it has no colour map
+    entry.unlit = type != nullptr && !type->lit;
+    setVertexBytes(entry, type);
+    if (const geometry::FillColor fill = geometry::fillColorOf(record); fill.set) {
+        const bool blended = blend == geometry::BlendMode::Blend || blend == geometry::BlendMode::Effect;
+        entry.baseColorFactor = {fill.r, fill.g, fill.b, blended ? geometry::blendValueOf(record) : 1.0f};
+    }
+    if (type == nullptr) {
+        warnings.push_back("the material " + chunk + " is of the shader class " + std::to_string(record.shaderClass) +
+                           " the table does not know, so only its colour map goes out");
+    }
+    entry.extras = materialExtras(record, type);
+    if (cutByMap) {
+        entry.extras.set("cutoutByColourMap", true);
+    }
+    return entry;
+}
+
+/// How far a card is tipped back from upright where a document lays the cards
+/// out: at 30 degrees a card shows from the side at 0.87 of its height and
+/// from above at 0.5 of it, so a crown reads from the side and from above.
+constexpr f32 kCardTipDegrees = 30.0f;
+
+/// The name the extras give the layout of the cards.
+constexpr const char* kCardLayout = "awayFromCrownAxis";
+
+/// The middle of a sheet of cards: the centre of the box of its anchors.
+Vec3 middleOf(const std::vector<Vec3>& anchors)
+{
+    Vec3 lo{std::numeric_limits<f32>::max(), std::numeric_limits<f32>::max(), std::numeric_limits<f32>::max()};
+    Vec3 hi{std::numeric_limits<f32>::lowest(), std::numeric_limits<f32>::lowest(), std::numeric_limits<f32>::lowest()};
+    for (const Vec3& a : anchors) {
+        lo = Vec3{std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)};
+        hi = Vec3{std::max(hi.x, a.x), std::max(hi.y, a.y), std::max(hi.z, a.z)};
+    }
+    return Vec3{(lo.x + hi.x) / 2.0f, (lo.y + hi.y) / 2.0f, (lo.z + hi.z) / 2.0f};
+}
+
+/// Every triangle of a mesh of cards turned over where it faces away from the
+/// card it belongs to (`backs`, one per vertex) by the winding of the records,
+/// whose front is clockwise seen from outside. The layout of a card swaps two
+/// axes of the stored quad, which turns its front round, and the stored quads
+/// are not all wound one way, so each triangle is judged by itself.
+void faceCardsForward(geometry::Mesh& cards, const std::vector<Vec3>& backs)
+{
+    for (size_t t = 0; t + 2 < cards.indices.size(); t += 3) {
+        const Vec3& a = cards.vertices[cards.indices[t]].position;
+        const Vec3& b = cards.vertices[cards.indices[t + 1]].position;
+        const Vec3& c = cards.vertices[cards.indices[t + 2]].position;
+        const Vec3 u{b.x - a.x, b.y - a.y, b.z - a.z};
+        const Vec3 v{c.x - a.x, c.y - a.y, c.z - a.z};
+        const Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+        const Vec3& back = backs[cards.indices[t]];
+        // the records' front lies against the cross product of the two edges
+        if (n.x * back.x + n.y * back.y + n.z * back.z > 0.0f) {
+            std::swap(cards.indices[t + 1], cards.indices[t + 2]);
+        }
+    }
+}
+
+/// The leaf cards of a sprite sheet laid out the way a document can hold them.
+/// The game turns every card to its camera each frame and a document has no
+/// camera, so each card looks away from the upright line through the middle of
+/// its crown, tipped back by kCardTipDegrees: the crown shows from every side
+/// and from above. A corner goes where the Tree program puts it for that frame,
+/// its normal is the way its card faces, and so is the front of every triangle.
+geometry::Mesh cardsLaidOut(const geometry::Mesh& sheet)
+{
+    geometry::Mesh out = sheet;
+    out.rawVertices.clear();
+    out.rawVertices.shrink_to_fit();
+    const size_t count = std::min(out.vertices.size(), sheet.spriteAnchors.size());
+    // the anchors go through the placement of the record and the offsets
+    // through the frame alone: the program keeps the two apart
+    std::vector<Vec3> anchors(count);
+    for (size_t i = 0; i < count; ++i) {
+        anchors[i] = transformPoint(sheet.spriteAnchors[i], sheet.placement);
+    }
+    const Vec3 middle = middleOf(anchors);
+    std::vector<Vec3> backs(out.vertices.size(), Vec3{0.0f, 0.0f, 1.0f});
+    for (size_t i = 0; i < count; ++i) {
+        const geometry::CardFrame frame = geometry::cardFrameAway(anchors[i], middle, kCardTipDegrees);
+        out.vertices[i].position = geometry::placeCardCorner(anchors[i], sheet.vertices[i].position, frame);
+        out.vertices[i].normal = frame.back;
+        backs[i] = frame.back;
+    }
+    faceCardsForward(out, backs);
+    out.spriteAnchors.clear();
+    out.space = geometry::Space::Game;
+    out.placement = Mat4{};
+    return out;
+}
+
+/// The extras of a mesh of leaf cards: how many cards, that the game turns
+/// them to its camera, and the layout the document holds them in instead.
+json::Value cardExtras(const geometry::Mesh& sheet)
+{
+    json::Value cards = json::Value::object();
+    cards.set("count", sheet.vertices.size() / 4); // four corners to a card on every sheet of the game
+    cards.set("turnedToCamera", true);
+    cards.set("layout", kCardLayout);
+    cards.set("tipDegrees", static_cast<double>(kCardTipDegrees));
+    json::Value extras = json::Value::object();
+    extras.set("cards", std::move(cards));
+    return extras;
+}
+
 /// The mesh as the record stores it, without the raw vertex block nothing
 /// downstream reads.
 geometry::Mesh stored(const geometry::Mesh& mesh)
@@ -589,7 +828,13 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
         if (!slot.mesh->name.empty()) {
             part.name = slot.mesh->name;
         }
-        const geometry::Mesh& mesh = *slot.mesh;
+        // the leaf cards of a tree, which the game turns to its camera every
+        // frame: the document holds them laid out about their crown
+        std::optional<geometry::Mesh> cards;
+        const geometry::Mesh& mesh = slot.mesh->isSpriteSheet() ? cards.emplace(cardsLaidOut(*slot.mesh)) : *slot.mesh;
+        if (cards) {
+            part.extras = cardExtras(*slot.mesh);
+        }
         const bool palette = skeleton != nullptr && !mesh.skinIds.empty();
         if (rest) {
             // the palette applied once here: a skinned slot becomes game
@@ -629,75 +874,7 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
                 if (!material) {
                     warnings.push_back(material.error().message);
                 } else {
-                    const geometry::Material& record = **material;
-                    GltfMaterial entry;
-                    entry.name = record.name.empty() ? materialChunk : record.name;
-                    const geometry::MaterialClass* type = geometry::materialClass(record.shaderClass);
-                    const geometry::BlendMode blend = geometry::blendModeOf(record);
-                    const geometry::TextureSlot* mask = geometry::maskOf(record);
-                    if (const geometry::TextureSlot* diffuse = record.diffuse(); diffuse != nullptr) {
-                        // Metal, Relief and Overlord keep the alpha in the red of
-                        // the mask, so a cut out or blended one goes out with
-                        // that channel as the alpha of its colour map
-                        const bool maskAlpha =
-                            type != nullptr && type->alphaFromMask && blend != geometry::BlendMode::Opaque;
-                        entry.baseColorTexture = maskAlpha && mask != nullptr
-                                                     ? textures.addWithMaskAlpha(*diffuse, *mask)
-                                                     : textures.add(*diffuse);
-                        if (maskAlpha && mask == nullptr) {
-                            warnings.push_back("the material " + materialChunk +
-                                               " blends by a mask it does not name, so its alpha stays that of "
-                                               "the colour map");
-                        }
-                    }
-                    if (const geometry::TextureSlot* normal = geometry::normalMapOf(record); normal != nullptr) {
-                        entry.normalTexture = textures.addNormalMap(*normal);
-                    }
-                    if (const geometry::TextureSlot* specular = geometry::specularColorMapOf(record);
-                        specular != nullptr) {
-                        entry.specularColorTexture = textures.add(*specular);
-                    }
-                    switch (blend) {
-                    case geometry::BlendMode::AlphaTest:
-                        entry.alphaMode = GltfAlphaMode::Mask;
-                        entry.alphaCutoff = 0.5f; // the threshold the renderer discards at
-                        break;
-                    case geometry::BlendMode::Blend:
-                    case geometry::BlendMode::Effect: entry.alphaMode = GltfAlphaMode::Blend; break;
-                    case geometry::BlendMode::Opaque: break;
-                    }
-                    // 25 records say opaque over a colour map whose alpha is a
-                    // coverage mask; they go out cut out the way the renderer
-                    // draws them, and the extras say which rule decided
-                    const image::Image* picture = textures.pictureAt(entry.baseColorTexture);
-                    const bool cutByMap = blend == geometry::BlendMode::Opaque &&
-                                          (type == nullptr || !type->alphaFromMask) && picture != nullptr &&
-                                          picture->cutoutAlpha;
-                    if (cutByMap) {
-                        entry.alphaMode = GltfAlphaMode::Mask;
-                        entry.alphaCutoff = 0.5f;
-                    }
-                    // the classes whose programs carry no light say so, and
-                    // the flat colour of a Fill record is the whole of its
-                    // surface: it has no colour map to carry it
-                    entry.unlit = type != nullptr && !type->lit;
-                    entry.vertexAlpha = type != nullptr && type->vertexAlpha;
-                    if (const geometry::FillColor fill = geometry::fillColorOf(record); fill.set) {
-                        const bool blended =
-                            blend == geometry::BlendMode::Blend || blend == geometry::BlendMode::Effect;
-                        entry.baseColorFactor = {fill.r, fill.g, fill.b,
-                                                 blended ? geometry::blendValueOf(record) : 1.0f};
-                    }
-                    if (type == nullptr) {
-                        warnings.push_back("the material " + materialChunk + " is of the shader class " +
-                                           std::to_string(record.shaderClass) +
-                                           " the table does not know, so only its colour map goes out");
-                    }
-                    entry.extras = materialExtras(record, type);
-                    if (cutByMap) {
-                        entry.extras.set("cutoutByColourMap", true);
-                    }
-                    scene.materials.push_back(std::move(entry));
+                    scene.materials.push_back(materialEntry(**material, materialChunk, textures, warnings));
                     index = static_cast<int>(scene.materials.size()) - 1;
                 }
                 materialIndex.emplace(materialChunk, index);

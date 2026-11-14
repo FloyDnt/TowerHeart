@@ -688,7 +688,25 @@ their vertices as `COLOR_0` - RGBA where the material of the game reads the alph
 reflective and waterfall classes), RGB elsewhere, with an alpha that is not opaque kept beside it as
 `_VERTEX_ALPHA` - sounds as a decoded 16 bit PCM wave file or as the record stores them
 (`--audio-format`), and video as a numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
-build carries encoders for one (`--video-format`). Scripts go out as Lua source, rebuilt from the
+build carries encoders for one (`--video-format`). `COLOR_0` holds only what the program of the material
+multiplies into the surface: a class whose programs read no vertex colour (*Fill* and the unlit *Default*)
+writes none, its alpha going apart as on any other class, and the wind and tree classes light by the
+red byte alone and move the vertex
+by the others, so there it is the red as a grey, and each byte read as a weight goes beside it as an
+attribute of its own - `_WIND_FLUTTER` (the green: a shake of the vertex about its place),
+`_WIND_BEND` (the blue: a bend along the wind that grows with the height of the vertex) and
+`_WIND_PULSE` (the alpha of *Wind Vertex Lighting*: a push away from a pulse); the extras of the
+material name the byte each attribute holds and what the program makes of it. Every attribute of the
+tool's own, its name starting with an underscore, is one float per vertex, the stored byte over 255:
+the one form a reader takes for a name it does not know. The leaves of a tree are cards around points
+of its crown, which the game turns to its camera every frame; a document has no camera, so each card
+looks away from the upright line through the middle of its crown, tipped back by 30 degrees, and faces
+that way by its normal and by the winding of its triangles: the crown shows from every side and from
+above. The extras of the mesh (of the primitive, in a map scene) say so under `cards`: how many, that
+the game turns them to its camera, and the layout with its angle. An OBJ (`--model-format obj`) holds the rest pose without a skin and names the material of
+every part; a part the record leaves without one (a collision box) names a neutral material, mid grey
+and without maps, written once into the `.mtl`, so it never takes the material of the part before it.
+Scripts go out as Lua source, rebuilt from the
 byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,
 of an entity template or of the quest file; where the record kept the source its editor compiled, a
 `<name>.stored.lua` lies beside it, and `--script-listing` adds the byte code listing. A chunk the
@@ -715,7 +733,9 @@ same from the application. Every table goes out as a `.csv` (UTF-8, the two ids 
 language columns) and a `.json` of the same shape, a table stored in a pack also as the XML the
 editor wrote, and the quests as one `quests.json` with every string resolved in all five languages.
 They travel through the same plan as the assets, so they carry the same layout, the same collision
-handling and the same lines in `report.json`.
+handling and the same lines in `report.json`. A spreadsheet program set to a locale whose list
+separator is a semicolon opens such a `.csv` as one column: it takes the file in through *Data > From
+Text/CSV* with the comma as the separator, and the `.json` beside it holds the same rows.
 
 A sequence is named `<clip>_0000.png` upwards, wide enough for the frame count, so the files sort
 in playing order. The MP4 uses the encoders FFmpeg ships itself (MPEG-4 part 2 pictures, AAC

@@ -97,6 +97,48 @@ const ObjMaterial* ObjDocument::findMaterial(const std::string& name) const
     return nullptr;
 }
 
+namespace {
+
+/// The materials of the .mtl a document names in its mtllib, read into the
+/// document; a file that cannot be read is a problem of the document.
+void readMaterials(ObjDocument& doc, const std::filesystem::path& path)
+{
+    const std::filesystem::path mtlPath = path.parent_path() / file::fromUtf8(doc.mtllib);
+    const Result<Bytes> mtlRaw = file::readAll(mtlPath);
+    if (!mtlRaw) {
+        doc.problems.push_back("mtllib " + doc.mtllib + " cannot be read: " + mtlRaw.error().message);
+    } else {
+        const std::string mtlText(asText(*mtlRaw));
+        std::istringstream mtlStream(mtlText);
+        std::string mtlRawLine;
+        ObjMaterial* material = nullptr;
+        while (std::getline(mtlStream, mtlRawLine)) {
+            const std::string mtlLine = stripCr(mtlRawLine);
+            const std::vector<std::string> tokens = tokenize(mtlLine);
+            if (tokens.empty()) {
+                continue;
+            }
+            if (tokens[0] == "newmtl") {
+                doc.materials.push_back(ObjMaterial{});
+                material = &doc.materials.back();
+                material->name = tokens.size() > 1 ? tokens[1] : std::string();
+            } else if (material == nullptr) {
+                continue;
+            } else if (tokens[0] == "Kd" && tokens.size() >= 4) {
+                material->diffuseColor = Vec3{std::stof(tokens[1]), std::stof(tokens[2]), std::stof(tokens[3])};
+            } else if (tokens[0] == "map_Kd" && tokens.size() > 1) {
+                material->diffuseMap = remainderAfterKeyword(mtlLine, tokens[0]);
+            } else if (tokens[0] == "map_bump" && tokens.size() > 1) {
+                material->bumpMap = remainderAfterKeyword(mtlLine, tokens[0]);
+            } else if (tokens[0] == "norm" && tokens.size() > 1) {
+                material->normalMap = remainderAfterKeyword(mtlLine, tokens[0]);
+            }
+        }
+    }
+}
+
+} // namespace
+
 ObjDocument readObj(const std::filesystem::path& path)
 {
     ObjDocument doc;
@@ -149,6 +191,7 @@ ObjDocument readObj(const std::filesystem::path& path)
             activeMaterial = tokens.size() > 1 ? tokens[1] : std::string();
             if (current != nullptr) {
                 current->material = activeMaterial;
+                current->namesMaterial = true;
             }
         } else if (key == "mtllib") {
             doc.mtllib = remainderAfterKeyword(line, key);
@@ -201,38 +244,7 @@ ObjDocument readObj(const std::filesystem::path& path)
     }
 
     if (!doc.mtllib.empty()) {
-        const std::filesystem::path mtlPath = path.parent_path() / file::fromUtf8(doc.mtllib);
-        const Result<Bytes> mtlRaw = file::readAll(mtlPath);
-        if (!mtlRaw) {
-            doc.problems.push_back("mtllib " + doc.mtllib + " cannot be read: " + mtlRaw.error().message);
-        } else {
-            const std::string mtlText(asText(*mtlRaw));
-            std::istringstream mtlStream(mtlText);
-            std::string mtlRawLine;
-            ObjMaterial* material = nullptr;
-            while (std::getline(mtlStream, mtlRawLine)) {
-                const std::string mtlLine = stripCr(mtlRawLine);
-                const std::vector<std::string> tokens = tokenize(mtlLine);
-                if (tokens.empty()) {
-                    continue;
-                }
-                if (tokens[0] == "newmtl") {
-                    doc.materials.push_back(ObjMaterial{});
-                    material = &doc.materials.back();
-                    material->name = tokens.size() > 1 ? tokens[1] : std::string();
-                } else if (material == nullptr) {
-                    continue;
-                } else if (tokens[0] == "Kd" && tokens.size() >= 4) {
-                    material->diffuseColor = Vec3{std::stof(tokens[1]), std::stof(tokens[2]), std::stof(tokens[3])};
-                } else if (tokens[0] == "map_Kd" && tokens.size() > 1) {
-                    material->diffuseMap = remainderAfterKeyword(mtlLine, tokens[0]);
-                } else if (tokens[0] == "map_bump" && tokens.size() > 1) {
-                    material->bumpMap = remainderAfterKeyword(mtlLine, tokens[0]);
-                } else if (tokens[0] == "norm" && tokens.size() > 1) {
-                    material->normalMap = remainderAfterKeyword(mtlLine, tokens[0]);
-                }
-            }
-        }
+        readMaterials(doc, path);
     }
 
     for (const ObjObject& object : doc.objects) {

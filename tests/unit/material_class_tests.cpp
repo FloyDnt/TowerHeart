@@ -7,6 +7,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -129,6 +130,94 @@ TEST_CASE("the vertex alpha reaches the pixel on Reflective Per Pixel Lighting a
     for (const geometry::MaterialClass& type : geometry::materialClasses()) {
         INFO(static_cast<int>(type.id));
         CHECK(type.vertexAlpha == (type.id == 18 || type.id == 50));
+    }
+}
+
+TEST_CASE("every class reads the four bytes of the vertex colour as its programs do", "[geometry][material]")
+{
+    using Use = geometry::VertexByteUse;
+    for (const geometry::MaterialClass& type : geometry::materialClasses()) {
+        INFO(static_cast<int>(type.id));
+        // the summary the viewport draws by says what the bytes say
+        const bool tint =
+            type.vertexBytes[0] == Use::Tint && type.vertexBytes[1] == Use::Tint && type.vertexBytes[2] == Use::Tint;
+        CHECK((type.vertexColor == geometry::VertexColorUse::Tint) == tint);
+        CHECK((type.vertexColor == geometry::VertexColorUse::LightOnly) == (type.vertexBytes[0] == Use::Light));
+        CHECK((type.vertexColor == geometry::VertexColorUse::Ignored) == (type.vertexBytes[0] == Use::Unread));
+        CHECK(type.vertexAlpha == (type.vertexBytes[3] == Use::Alpha));
+    }
+    // the wind and tree programs light by the red and move the vertex by the
+    // green, which shakes it, and the blue, which bends it with the wind
+    for (const int id : {27, 40, 42}) {
+        INFO(id);
+        const geometry::VertexBytes& bytes = geometry::materialClass(static_cast<u8>(id))->vertexBytes;
+        CHECK(bytes[0] == Use::Light);
+        CHECK(bytes[1] == Use::WindFlutter);
+        CHECK(bytes[2] == Use::WindBend);
+    }
+    // their alpha: the pulse weight of the vertex lit wind, the sign of the
+    // bitangent of the per pixel one, nothing to the tree
+    CHECK(geometry::materialClass(27)->vertexBytes[3] == Use::WindPulse);
+    CHECK(geometry::materialClass(42)->vertexBytes[3] == Use::BitangentSign);
+    CHECK(geometry::materialClass(40)->vertexBytes[3] == Use::Unread);
+    CHECK(geometry::materialClass(22)->vertexBytes[3] == Use::Unread);
+    CHECK(std::string(geometry::vertexByteUseName(Use::WindBend)) == "windBend");
+}
+
+TEST_CASE("a corner of a card is its anchor plus its offset turned to the camera", "[geometry][material]")
+{
+    const Vec3 anchor{1.0f, 9.0f, -2.0f};
+    const Vec3 offset{0.5f, 0.25f, -0.75f}; // right, along the line of sight, up
+    // a camera in front of a model looks along -Z: the x of the offset stays
+    // x, its z goes up and its y towards the camera
+    const Vec3 front = geometry::placeCardCorner(anchor, offset, geometry::CardFrame{});
+    CHECK(front.x == Approx(1.5f));
+    CHECK(front.y == Approx(8.25f));
+    CHECK(front.z == Approx(-1.75f));
+    // a camera on the right of the model looks along -X: its right is -Z
+    geometry::CardFrame side;
+    side.right = Vec3{0.0f, 0.0f, -1.0f};
+    side.back = Vec3{1.0f, 0.0f, 0.0f};
+    const Vec3 turned = geometry::placeCardCorner(anchor, offset, side);
+    CHECK(turned.x == Approx(1.25f));
+    CHECK(turned.y == Approx(8.25f));
+    CHECK(turned.z == Approx(-2.5f));
+}
+
+TEST_CASE("a card looks away from the middle line of its crown and is tipped back by the angle", "[geometry][material]")
+{
+    const auto dot = [](const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    const auto cross = [](const Vec3& a, const Vec3& b) {
+        return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    };
+    const Vec3 middle{1.0f, 2.0f, 1.0f};
+    struct Case
+    {
+        Vec3 anchor;
+        Vec3 level; // the level direction the card looks along
+    };
+    // off the line the card looks from the line to its anchor; on it, to the
+    // front of the model
+    for (const Case& c : {Case{{4.0f, 6.0f, 5.0f}, {0.6f, 0.0f, 0.8f}}, Case{{1.0f, 9.0f, 1.0f}, {0.0f, 0.0f, 1.0f}}}) {
+        INFO(c.anchor.x);
+        const geometry::CardFrame f = geometry::cardFrameAway(c.anchor, middle, 30.0f);
+        // three unit axes, square to one another, right handed
+        CHECK(dot(f.right, f.right) == Approx(1.0f));
+        CHECK(dot(f.up, f.up) == Approx(1.0f));
+        CHECK(dot(f.back, f.back) == Approx(1.0f));
+        CHECK(dot(f.right, f.up) == Approx(0.0f).margin(1e-6));
+        CHECK(dot(f.right, f.back) == Approx(0.0f).margin(1e-6));
+        CHECK(dot(f.up, f.back) == Approx(0.0f).margin(1e-6));
+        const Vec3 handed = cross(f.right, f.up);
+        CHECK(handed.x == Approx(f.back.x).margin(1e-6));
+        CHECK(handed.y == Approx(f.back.y).margin(1e-6));
+        CHECK(handed.z == Approx(f.back.z).margin(1e-6));
+        // up rises, back stands 30 degrees above level along the direction
+        CHECK(f.up.y > 0.0f);
+        CHECK(std::asin(f.back.y) * 180.0 / 3.14159265358979 == Approx(30.0));
+        const float level = std::cos(30.0f * 3.14159265f / 180.0f);
+        CHECK(f.back.x == Approx(c.level.x * level).margin(1e-6));
+        CHECK(f.back.z == Approx(c.level.z * level).margin(1e-6));
     }
 }
 

@@ -3,6 +3,7 @@
 #include <th/core/types.hpp>
 #include <th/geometry/model.hpp>
 
+#include <array>
 #include <optional>
 #include <string_view>
 
@@ -66,6 +67,34 @@ enum class VertexColorUse : u8
 
 [[nodiscard]] const char* vertexColorUseName(VertexColorUse use);
 
+/// What the vertex programs of a class make of one byte of the colour element,
+/// which reaches a program as red, green, blue and alpha in x, y, z and w.
+/// Read off the byte code of every program of the class; a byte only some
+/// programs of the class read is named for what those make of it.
+enum class VertexByteUse : u8
+{
+    Unread,
+    Tint,  // one channel of the colour the lit colour is multiplied by
+    Light, // the whole lit colour is multiplied by it, so it is a grey
+    Alpha, // multiplied into the alpha of the pixel
+    /// Amplitude of a shake of the vertex about its place on all three axes,
+    /// its phase taken from the world position of the vertex.
+    WindFlutter,
+    /// Weight of a push along the wind on the ground plane, which grows with
+    /// the height of the vertex.
+    WindBend,
+    /// Weight of a push away from up to five pulse points, held to the
+    /// weight; the Pulse5 programs read it, the others leave it.
+    WindPulse,
+    /// The bitangent is scaled by 1 - 2 * byte / 255: its sign.
+    BitangentSign,
+};
+
+[[nodiscard]] const char* vertexByteUseName(VertexByteUse use);
+
+/// The use of red, green, blue and alpha, in that order.
+using VertexBytes = std::array<VertexByteUse, 4>;
+
 /// Field ids shared by every class: the colour map, the blend byte and the
 /// blend value. Every other id changes meaning with the class.
 namespace materialField {
@@ -110,6 +139,10 @@ struct MaterialClass
     /// alpha of the material, and the wind programs read the vertex alpha as
     /// a pulse weight (vertex lit) or as the sign of the bitangent (per pixel).
     bool vertexAlpha = false;
+    /// What the programs make of each byte of the colour element. The wind
+    /// and tree programs light by the red alone and move the vertex by the
+    /// green and the blue; Fill and the unlit Default declare no colour.
+    VertexBytes vertexBytes{VertexByteUse::Tint, VertexByteUse::Tint, VertexByteUse::Tint, VertexByteUse::Unread};
 
     [[nodiscard]] bool hasNormalMap() const { return normalMapField != 0; }
     [[nodiscard]] bool hasSpecular() const { return specularPowerField != 0; }
@@ -121,6 +154,30 @@ struct MaterialClass
 
 /// Every class of the table, in ascending id order.
 [[nodiscard]] std::span<const MaterialClass> materialClasses();
+
+/// The way a card of the Tree class faces, as game space axes. The vertex
+/// program of the class places a corner at the anchor of its card (position1)
+/// plus the whole corner offset (position) turned by a rotation the engine
+/// hands it every frame, which faces each card to the camera; the offset holds
+/// x along the right of the card, z along its up and y along the line of
+/// sight. The default is an upright card that faces +Z.
+struct CardFrame
+{
+    Vec3 right{1.0f, 0.0f, 0.0f};
+    Vec3 up{0.0f, 1.0f, 0.0f};
+    Vec3 back{0.0f, 0.0f, 1.0f}; // the way the card faces, towards its viewer
+};
+
+/// A corner of a card where the Tree program puts it for a camera of this
+/// frame: anchor + right * offset.x + up * offset.z + back * offset.y.
+[[nodiscard]] Vec3 placeCardCorner(const Vec3& anchor, const Vec3& offset, const CardFrame& frame);
+
+/// The frame of one card of a sheet laid out with no camera to turn to: the
+/// card looks away from the upright line through `middle`, level towards its
+/// anchor (towards +Z, the front of the model, for an anchor on that line),
+/// tipped back by `tipDegrees` towards the sky; up is the sky brought into the
+/// plane of the card and right = up x back.
+[[nodiscard]] CardFrame cardFrameAway(const Vec3& anchor, const Vec3& middle, f32 tipDegrees);
 
 /// Blend mode of a material out of its field 40; Opaque when the record
 /// carries none or a byte the table does not know.

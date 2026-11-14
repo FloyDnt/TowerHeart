@@ -285,6 +285,51 @@ TEST_CASE("the unlit class goes out with its colour map and no light", "[model][
     CHECK(materialWarnings(warnings).empty());
 }
 
+TEST_CASE("a class whose programs read no vertex colour writes no COLOR_0", "[model][export][material]")
+{
+    // a rigid mesh with a colour element, a dark one: the builder writes the
+    // bytes 11 + i, 21 + i, 31 + i and an alpha of 255
+    test::MeshOptions mesh;
+    mesh.skinned = false;
+    mesh.matrices = 0;
+    mesh.color = true;
+    mesh.stride = static_cast<i32>(test::kColoredRigidStride);
+    test::ModelOptions model;
+    model.slots = {test::MeshSlot{}};
+    const std::filesystem::path dir = scratchFolder("th_gltf_no_colour");
+    for (const u8 shaderClass : {u8{22}, u8{32}}) {
+        INFO(static_cast<int>(shaderClass));
+        test::MaterialOptions material;
+        material.shaderClass = shaderClass;
+        material.flags = 0x00;
+        std::vector<std::string> warnings;
+        Result<GltfScene> scene =
+            sceneOf(test::packOf({test::meshRecord(mesh), test::modelRecord(model), test::materialRecord(material)},
+                                 "No Colour"),
+                    warnings);
+        REQUIRE(scene);
+        REQUIRE(scene->materials.size() == 1);
+        CHECK_FALSE(scene->materials[0].vertexColor);
+        // an alpha other than 255 goes apart as it does on any class
+        geometry::Mesh& coloured = scene->parts[0].mesh;
+        REQUIRE(coloured.hasVertexColors());
+        REQUIRE(coloured.vertices.size() == 3);
+        coloured.vertices[1].color = (coloured.vertices[1].color & 0x00FFFFFFu) | (100u << 24);
+        const std::filesystem::path path = dir / (std::to_string(shaderClass) + ".gltf");
+        REQUIRE(writeGltf(*scene, path));
+        const thtest::GltfDocument doc = thtest::readGltf(path);
+        INFO(doc.report());
+        REQUIRE(doc.valid());
+        const thtest::GltfPrimitive& primitive = doc.meshes[0].primitives[0];
+        CHECK_FALSE(primitive.hasColors);
+        CHECK_FALSE(
+            doc.json.get("meshes").asArray()[0].get("primitives").asArray()[0].get("attributes").has("COLOR_0"));
+        REQUIRE(primitive.hasVertexAlpha);
+        CHECK(primitive.vertexAlpha == std::vector<u8>{255, 100, 255});
+    }
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("the blend byte of a default material says how its alpha reads", "[model][export][material]")
 {
     struct Case
