@@ -174,6 +174,10 @@ struct GltfScene
     std::vector<geometry::Animation> animations;
     std::vector<GltfGroup> groups;
     std::vector<GltfInstance> instances;
+    /// What the document says beyond glTF as a whole (a map: the state its
+    /// structure pieces go out in); written as the extras of the document when
+    /// not empty.
+    json::Value extras;
 };
 
 struct GltfOptions
