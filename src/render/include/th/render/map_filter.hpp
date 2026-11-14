@@ -102,6 +102,20 @@ struct ShownSelection
 [[nodiscard]] ShownSelection shownSelection(const map::Map& map, const MapFilter& filter, std::span<const u32> ids,
                                             u32 current = 0);
 
+/// What a click on an entity makes of the selection.
+enum class SelectionClick : u8
+{
+    Replace, // the entity is shown: it alone is selected (Ctrl toggles it, Shift adds it)
+    Clear,   // the click picked nothing: a plain click empties the selection
+    Leave,   // the entity is hidden: the selection stays as it was
+};
+
+/// The decision of a click of the viewport or of a row of the Outliner that
+/// picked `entityId`, zero when it picked nothing. An entity the filter hides
+/// (the rule of shownSelection()) is never selected and does not empty the
+/// selection either.
+[[nodiscard]] SelectionClick selectionClick(const map::Map& map, const MapFilter& filter, u32 entityId);
+
 /// What came through the filter, for the counters of the status bar.
 struct MapFilterCounts
 {

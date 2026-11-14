@@ -402,14 +402,17 @@ void MapPart::selectEntity(u32 pickId)
     // an id no longer in the table is the same as none: the map behind it was
     // replaced while the click was in flight
     const render::MapPick* pick = m_mapScene ? render::mapPickOf(*m_mapScene, pickId) : nullptr;
-    if (pick != nullptr && !entityShown(pick->entityId)) {
-        reportHiddenEntity(pick->entityId);
-        pick = nullptr;
+    const u32 entityId = pick != nullptr ? pick->entityId : 0;
+    // a hidden entity is said in the status bar and leaves the selection
+    const render::SelectionClick click = clickOn(entityId);
+    if (click == render::SelectionClick::Leave) {
+        reportHiddenEntity(entityId);
+        return;
     }
-    const u32 wanted = pick != nullptr ? pickId : 0;
+    const u32 wanted = click == render::SelectionClick::Replace ? pickId : 0;
     std::vector<u32> selection;
-    if (pick != nullptr) {
-        selection.push_back(pick->entityId);
+    if (wanted != 0) {
+        selection.push_back(entityId);
     }
     if (m_mapPick == wanted && m_selection == selection) {
         return;
@@ -449,7 +452,7 @@ void MapPart::toggleSelection(u32 pickId)
     if (pick == nullptr) {
         return;
     }
-    if (!entityShown(pick->entityId)) {
+    if (clickOn(pick->entityId) == render::SelectionClick::Leave) {
         reportHiddenEntity(pick->entityId);
         return;
     }
@@ -474,7 +477,7 @@ void MapPart::extendSelection(u32 pickId)
     if (pick == nullptr) {
         return;
     }
-    if (!entityShown(pick->entityId)) {
+    if (clickOn(pick->entityId) == render::SelectionClick::Leave) {
         reportHiddenEntity(pick->entityId);
         return;
     }
@@ -554,10 +557,12 @@ void MapPart::setFilter(const render::MapFilter& filter)
     emit mapEntitySelected(m_mapPick);
 }
 
-bool MapPart::entityShown(u32 entityId) const
+render::SelectionClick MapPart::clickOn(u32 entityId) const
 {
-    const u32 one[] = {entityId};
-    return m_map && !render::shownSelection(*m_map, m_mapFilter, one).ids.empty();
+    if (!m_map) {
+        return entityId == 0 ? render::SelectionClick::Clear : render::SelectionClick::Leave;
+    }
+    return render::selectionClick(*m_map, m_mapFilter, entityId);
 }
 
 void MapPart::reportHiddenEntity(u32 entityId)

@@ -117,6 +117,15 @@ ShownSelection shownSelection(const map::Map& map, const MapFilter& filter, std:
     return out;
 }
 
+SelectionClick selectionClick(const map::Map& map, const MapFilter& filter, u32 entityId)
+{
+    if (entityId == 0) {
+        return SelectionClick::Clear;
+    }
+    const u32 one[] = {entityId};
+    return shownSelection(map, filter, one).ids.empty() ? SelectionClick::Leave : SelectionClick::Replace;
+}
+
 Result<MapCullCounts> cullMapInstances(MapScene& built, Scene& scene, const MapFilter& filter, const Frustum& frustum,
                                        const glm::vec3& eye, bool lod)
 {
