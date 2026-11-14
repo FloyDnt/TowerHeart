@@ -2161,15 +2161,20 @@ void MainWindow::moveSelectedEntityTo()
         return;
     }
     // the other selected entities by the same delta
-    const glm::vec3 delta = glm::vec3(values[0], values[1], values[2]) - *shown;
-    std::vector<std::pair<u32, Vec3>> moves{{id, Vec3{values[0], values[1], values[2]}}};
+    const glm::vec3 target(values[0], values[1], values[2]);
+    const glm::vec3 delta = target - *shown;
+    std::vector<render::EntityMove> moves{{id, *shown, target}};
     for (const map::Entity* other : m_context.mapSelectionEntities()) {
         if (other->id != id && other->hasTransform) {
-            const glm::vec3 to = m_viewport->shownPositionOf(*other) + delta;
-            moves.emplace_back(other->id, Vec3{to.x, to.y, to.z});
+            const glm::vec3 from = m_viewport->shownPositionOf(*other);
+            moves.push_back({other->id, from, from + delta});
         }
     }
-    m_context.moveMapEntities(moves);
+    // the shown place again is no move and no step of the Edit menu
+    const std::vector<render::EntityMove> changing = render::changingMoves(moves);
+    if (!changing.empty()) {
+        m_context.moveMapEntities(changing);
+    }
 }
 
 bool MainWindow::templateDragOverViewport(const QMimeData* mime, const QPointF& at) const

@@ -17,7 +17,12 @@
 #include <array>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 using namespace th;
@@ -121,6 +126,49 @@ TEST_CASE("a selection moves by the delta of its current entity, each on its own
     // the same delta as a nudge of each: the rule a nudge of one entity keeps
     CHECK(render::groupMovedPosition(terrain, onGround, glm::vec3(1.0f, 0.0f, 0.0f), true) ==
           render::nudgedPosition(terrain, onGround, glm::vec3(1.0f, 0.0f, 0.0f)));
+}
+
+TEST_CASE("a move to where an entity is shown is no move", "[map][select]")
+{
+    // OK on the untouched text of Move to...: the walkway of the row, shown at
+    // 315.862183, 168, 259.700073, sent to the same place
+    const glm::vec3 walkway(315.862183f, 168.0f, 259.700073f);
+    CHECK(render::changingMoves(std::vector<render::EntityMove>{{33555411, walkway, walkway}}).empty());
+
+    // the dialog shows nine digits; a place typed in fewer that read back to
+    // the same floats is the shown place again
+    const glm::vec3 shown(0.1f, 168.0f, 259.7f);
+    char nine[64];
+    std::snprintf(nine, sizeof nine, "%.9g %.9g", static_cast<double>(shown.x), static_cast<double>(shown.z));
+    REQUIRE(std::string(nine) == "0.100000001 259.700012");
+    const auto read = [](std::string_view text) {
+        float value = 0.0f;
+        REQUIRE(std::from_chars(text.data(), text.data() + text.size(), value).ec == std::errc{});
+        return value;
+    };
+    const glm::vec3 typed(read("0.1"), read("168"), read("259.7"));
+    CHECK(render::changingMoves(std::vector<render::EntityMove>{{7, shown, typed}}).empty());
+    // a last digit that reads to another float is a move
+    const glm::vec3 nudged(read("0.1"), read("168"), read("259.70003"));
+    REQUIRE(nudged.z != shown.z);
+    CHECK(render::changingMoves(std::vector<render::EntityMove>{{7, shown, nudged}}).size() == 1);
+
+    // a selection of three moved by the delta of its current entity, the
+    // walkway, typed back to its place: the delta is zero and none moves
+    const std::vector<glm::vec3> places{walkway, shown, glm::vec3(-12.5f, 40.0f, 3.25f)};
+    const glm::vec3 delta = walkway - places[0];
+    std::vector<render::EntityMove> group;
+    for (u32 i = 0; i < 3; ++i) {
+        group.push_back({100 + i, places[i], places[i] + delta});
+    }
+    CHECK(render::changingMoves(group).empty());
+    // one member of the group moved: that one alone, with the place asked for
+    group[1].to = shown + glm::vec3(0.0f, 0.0f, 0.5f);
+    const std::vector<render::EntityMove> changed = render::changingMoves(group);
+    REQUIRE(changed.size() == 1);
+    CHECK(changed.front().entityId == 101);
+    CHECK(changed.front().from == shown);
+    CHECK(changed.front().to == glm::vec3(0.1f, 168.0f, 260.2f));
 }
 
 TEST_CASE("a selection turns about the pivot of its current entity", "[map][select]")

@@ -150,7 +150,7 @@ public:
     void selectMapEntityById(u32 entityId) { m_map.selectEntityById(entityId); }
     [[nodiscard]] u32 pickOfEntity(u32 entityId) const { return m_map.pickOfEntity(entityId); }
     [[nodiscard]] const map::Entity* mapEntityById(u32 entityId) const { return m_map.entityById(entityId); }
-    void moveMapEntities(const std::vector<std::pair<u32, Vec3>>& moves) { m_map.moveEntities(moves); }
+    void moveMapEntities(std::span<const render::EntityMove> moves) { m_map.moveEntities(moves); }
     void copyMapEntities(const std::vector<std::pair<u32, Vec3>>& copies) { m_map.copyEntities(copies); }
     void removeMapEntities(const std::vector<u32>& entityIds) { m_map.removeEntities(entityIds); }
     void turnMapEntities(const std::vector<EntityTurn>& turns, const std::string& label)

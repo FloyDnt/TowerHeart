@@ -9,6 +9,7 @@
 #include <th/map/template_index.hpp>
 #include <th/render/map_filter.hpp>
 #include <th/render/map_scene.hpp>
+#include <th/render/map_select.hpp>
 
 #include <QObject>
 #include <QString>
@@ -16,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -133,8 +135,10 @@ public:
     /// the map (lab::EditSession::applyBatch()) and one step of the Edit menu:
     /// "move of 3 entities", "copy of 3 entities", "removal of 3 entities". One
     /// entity alone is the single request above. The copies are selected once
-    /// they are in.
-    void moveEntities(const std::vector<std::pair<u32, Vec3>>& moves);
+    /// they are in. A move sends only the entities whose target differs from
+    /// where they are shown (render::changingMoves()); when none does it sends
+    /// nothing and makes no step.
+    void moveEntities(std::span<const render::EntityMove> moves);
     void copyEntities(const std::vector<std::pair<u32, Vec3>>& copies);
     void removeEntities(const std::vector<u32>& entityIds);
     /// A turn of several entities, or of one about a pivot of its own: the

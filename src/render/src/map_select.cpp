@@ -34,6 +34,17 @@ glm::vec3 groupMovedPosition(const map::Terrain& terrain, const glm::vec3& posit
     return position + delta;
 }
 
+std::vector<EntityMove> changingMoves(std::span<const EntityMove> moves)
+{
+    std::vector<EntityMove> out;
+    for (const EntityMove& move : moves) {
+        if (move.to != move.from) {
+            out.push_back(move);
+        }
+    }
+    return out;
+}
+
 TurnedPlace turnedAbout(const glm::vec3& pivot, const glm::vec3& axis, f32 radians, const glm::vec3& position,
                         const Quat& rotation)
 {

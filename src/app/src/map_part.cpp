@@ -680,18 +680,20 @@ void MapPart::applyBatch(std::string label, std::vector<lab::EditRequest> reques
     m_edits.applyBatch(m_mapRef->file, std::move(label), std::move(requests));
 }
 
-void MapPart::moveEntities(const std::vector<std::pair<u32, Vec3>>& moves)
+void MapPart::moveEntities(std::span<const render::EntityMove> asked)
 {
+    const std::vector<render::EntityMove> moves = render::changingMoves(asked);
     if (moves.size() == 1) {
-        moveEntity(moves.front().first, moves.front().second);
+        const glm::vec3& to = moves.front().to;
+        moveEntity(moves.front().entityId, Vec3{to.x, to.y, to.z});
         return;
     }
     std::vector<lab::EditRequest> requests;
-    for (const auto& [id, position] : moves) {
+    for (const render::EntityMove& move : moves) {
         lab::EditRequest request;
-        request.locator = lab::EditLocator::ofEntity(id);
+        request.locator = lab::EditLocator::ofEntity(move.entityId);
         request.field = "20";
-        request.value.text = positionText(position);
+        request.value.text = positionText(Vec3{move.to.x, move.to.y, move.to.z});
         requests.push_back(std::move(request));
     }
     applyBatch("move of " + entityCount(moves.size()), std::move(requests));
