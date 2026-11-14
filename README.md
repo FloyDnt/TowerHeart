@@ -731,7 +731,9 @@ same from the application. Every table goes out as a `.csv` (UTF-8, the two ids 
 language columns) and a `.json` of the same shape, a table stored in a pack also as the XML the
 editor wrote, and the quests as one `quests.json` with every string resolved in all five languages.
 They travel through the same plan as the assets, so they carry the same layout, the same collision
-handling and the same lines in `report.json`.
+handling and the same lines in `report.json`. A spreadsheet program set to a locale whose list
+separator is a semicolon opens such a `.csv` as one column: it takes the file in through *Data > From
+Text/CSV* with the comma as the separator, and the `.json` beside it holds the same rows.
 
 A sequence is named `<clip>_0000.png` upwards, wide enough for the frame count, so the files sort
 in playing order. The MP4 uses the encoders FFmpeg ships itself (MPEG-4 part 2 pictures, AAC
