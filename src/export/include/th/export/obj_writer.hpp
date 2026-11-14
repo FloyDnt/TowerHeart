@@ -39,7 +39,10 @@ struct ObjOutput
 /// glTF) reads the top row first, so v is written as 1 - v.
 ///
 /// Vertices are numbered once across the whole file (`v`/`vn`/`vt`, OBJ's
-/// 1-based indexing), one `o` per mesh slot, one `usemtl` per material. The
+/// 1-based indexing), one `o` per mesh slot, each slot with the `usemtl` of
+/// its material. A reader keeps the material of the slot before for a slot
+/// that names none, so where some slot carries no material and others do, it
+/// names a neutral one the .mtl holds once: mid grey, no map. The
 /// pictures a material names go out as PNG beside the document, named after
 /// their record exactly as writeGltf() names them, so a file already written
 /// for the other format is found and left alone rather than written twice.

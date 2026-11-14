@@ -34,6 +34,9 @@ struct ObjObject
 {
     std::string name;
     std::string material;
+    /// A `usemtl` stands inside the block; without one the block keeps the
+    /// material of the block before it.
+    bool namesMaterial = false;
     std::vector<ObjFace> faces;
 };
 

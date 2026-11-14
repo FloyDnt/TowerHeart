@@ -3,9 +3,9 @@
 #include <th/core/file.hpp>
 #include <th/export/obj_writer.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <set>
 
 namespace th::exporter {
 
@@ -63,6 +63,81 @@ std::string faceCorner(u32 index, bool hasUvs, bool hasNormals)
     return number;
 }
 
+/// Does the part name a material of the scene?
+bool carriesMaterial(const GltfScene& scene, const GltfPart& part)
+{
+    return part.material >= 0 && static_cast<size_t>(part.material) < scene.materials.size();
+}
+
+/// Does a part with geometry name no material while the scene holds some? A
+/// reader keeps the material of the part before for a part that names none.
+bool needsNeutral(const GltfScene& scene)
+{
+    return !scene.materials.empty() && std::any_of(scene.parts.begin(), scene.parts.end(), [&](const GltfPart& part) {
+        return !part.mesh.vertices.empty() && part.mesh.indices.size() >= 3 && !carriesMaterial(scene, part);
+    });
+}
+
+/// `base`, or `base` with the first suffix that no name of `taken` carries.
+std::string uniqueName(const std::string& base, const std::vector<std::string>& taken)
+{
+    std::string name = base;
+    for (size_t suffix = 1; std::find(taken.begin(), taken.end(), name) != taken.end(); ++suffix) {
+        name = base + "_" + std::to_string(suffix);
+    }
+    return name;
+}
+
+/// One newmtl name per material, made safe for the token and unique: two
+/// records may carry the same display name.
+std::vector<std::string> materialNamesOf(const GltfScene& scene)
+{
+    std::vector<std::string> names;
+    names.reserve(scene.materials.size() + 1);
+    for (size_t i = 0; i < scene.materials.size(); ++i) {
+        const GltfMaterial& material = scene.materials[i];
+        names.push_back(
+            uniqueName(objToken(material.name.empty() ? "material_" + std::to_string(i) : material.name), names));
+    }
+    return names;
+}
+
+/// The .mtl: one block per material with its colour map and normal map where
+/// it has them, and the neutral material of the parts without one last when
+/// `names` holds it: mid grey, the colour the viewport gives a part without a
+/// picture, and no map.
+std::string mtlText(const GltfScene& scene, const std::vector<std::string>& names,
+                    const std::vector<std::string>& textureFiles)
+{
+    const auto textureOf = [&textureFiles](int slot) -> const std::string* {
+        if (slot < 0 || static_cast<size_t>(slot) >= textureFiles.size() ||
+            textureFiles[static_cast<size_t>(slot)].empty()) {
+            return nullptr;
+        }
+        return &textureFiles[static_cast<size_t>(slot)];
+    };
+    std::string mtl;
+    for (size_t i = 0; i < scene.materials.size(); ++i) {
+        const GltfMaterial& material = scene.materials[i];
+        mtl += "newmtl " + names[i] + "\n";
+        mtl += "Kd 1 1 1\n";
+        if (const std::string* diffuse = textureOf(material.baseColorTexture); diffuse != nullptr) {
+            mtl += "map_Kd " + *diffuse + "\n";
+        }
+        // no field of the records says which of the two spellings a reader
+        // expects, so both point at the same picture
+        if (const std::string* normal = textureOf(material.normalTexture); normal != nullptr) {
+            mtl += "map_bump " + *normal + "\n";
+            mtl += "norm " + *normal + "\n";
+        }
+        mtl += "\n";
+    }
+    if (names.size() > scene.materials.size()) {
+        mtl += "newmtl " + names.back() + "\nKd 0.5 0.5 0.5\n\n";
+    }
+    return mtl;
+}
+
 } // namespace
 
 Result<ObjOutput> writeObj(const GltfScene& scene, const std::filesystem::path& outputPath, const ObjOptions& options)
@@ -71,20 +146,12 @@ Result<ObjOutput> writeObj(const GltfScene& scene, const std::filesystem::path& 
     const std::string stem = options.baseName.empty() ? file::toUtf8(outputPath.stem()) : options.baseName;
     const std::filesystem::path directory = outputPath.parent_path();
 
-    // one newmtl per material, sanitised and made unique: two records may
-    // carry the same display name
-    std::vector<std::string> materialNames(scene.materials.size());
-    {
-        std::set<std::string> used;
-        for (size_t i = 0; i < scene.materials.size(); ++i) {
-            const std::string base =
-                objToken(scene.materials[i].name.empty() ? "material_" + std::to_string(i) : scene.materials[i].name);
-            std::string name = base;
-            for (size_t suffix = 1; !used.insert(name).second; ++suffix) {
-                name = base + "_" + std::to_string(suffix);
-            }
-            materialNames[i] = name;
-        }
+    // a reader keeps the material of the part before for a part that names
+    // none, so a part without a material names a neutral one of its own
+    std::vector<std::string> materialNames = materialNamesOf(scene);
+    const bool neutral = needsNeutral(scene);
+    if (neutral) {
+        materialNames.push_back(uniqueName("neutral", materialNames));
     }
 
     // pictures beside the document, named exactly as writeGltf() names them,
@@ -105,32 +172,9 @@ Result<ObjOutput> writeObj(const GltfScene& scene, const std::filesystem::path& 
         }
     }
 
-    const auto textureOf = [&textureFiles](int slot) -> const std::string* {
-        if (slot < 0 || static_cast<size_t>(slot) >= textureFiles.size() ||
-            textureFiles[static_cast<size_t>(slot)].empty()) {
-            return nullptr;
-        }
-        return &textureFiles[static_cast<size_t>(slot)];
-    };
-
     const std::string mtlName = file::safeFileName(stem) + ".mtl";
     if (!scene.materials.empty()) {
-        std::string mtl;
-        for (size_t i = 0; i < scene.materials.size(); ++i) {
-            const GltfMaterial& material = scene.materials[i];
-            mtl += "newmtl " + materialNames[i] + "\n";
-            mtl += "Kd 1 1 1\n";
-            if (const std::string* diffuse = textureOf(material.baseColorTexture); diffuse != nullptr) {
-                mtl += "map_Kd " + *diffuse + "\n";
-            }
-            // no field of the records says which of the two spellings a
-            // reader expects, so both point at the same picture
-            if (const std::string* normal = textureOf(material.normalTexture); normal != nullptr) {
-                mtl += "map_bump " + *normal + "\n";
-                mtl += "norm " + *normal + "\n";
-            }
-            mtl += "\n";
-        }
+        const std::string mtl = mtlText(scene, materialNames, textureFiles);
         const std::filesystem::path mtlPath = directory / file::fromUtf8(mtlName);
         if (!options.overwrite && std::filesystem::exists(mtlPath)) {
             output.warnings.push_back("kept the file already there: " + file::toUtf8(mtlPath));
@@ -198,8 +242,10 @@ Result<ObjOutput> writeObj(const GltfScene& scene, const std::filesystem::path& 
             output.warnings.push_back(std::to_string(flatNormals) + " normals of the slot " + part.name +
                                       " have no length and stay as they are");
         }
-        if (part.material >= 0 && static_cast<size_t>(part.material) < materialNames.size()) {
+        if (carriesMaterial(scene, part)) {
             obj += "usemtl " + materialNames[static_cast<size_t>(part.material)] + "\n";
+        } else if (neutral) {
+            obj += "usemtl " + materialNames.back() + "\n";
         }
 
         // the records wind clockwise seen from outside and OBJ, like glTF,

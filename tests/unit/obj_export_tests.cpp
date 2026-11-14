@@ -202,6 +202,39 @@ TEST_CASE("a written OBJ document comes back through a reader that never saw the
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("an OBJ whose parts all carry a material names each one and nothing else", "[model][export]")
+{
+    const std::filesystem::path dir = scratchFolder("th_obj_all_materials");
+    GltfScene scene = makeScene(makeSquare());
+    GltfPart second;
+    second.name = "second";
+    second.mesh = makeSquare();
+    scene.parts.push_back(std::move(second));
+    for (const char* name : {"stone", "moss"}) {
+        GltfMaterial material;
+        material.name = name;
+        scene.materials.push_back(material);
+    }
+    scene.parts[0].material = 0;
+    scene.parts[1].material = 1;
+    REQUIRE(writeObj(scene, dir / "pair.obj"));
+
+    // the bytes the writer wrote before a part without a material named one
+    // of its own: no neutral material where no part needs it
+    const std::string square = "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nvt 0 1\nvt 1 1\nvt 1 0\nvt 0 0\n"
+                               "vn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\n";
+    const std::string expected = "mtllib pair.mtl\n\no square\n" + square +
+                                 "usemtl stone\nf 1/1/1 3/3/3 4/4/4\nf 1/1/1 2/2/2 3/3/3\n\no second\n" + square +
+                                 "usemtl moss\nf 5/5/5 7/7/7 8/8/8\nf 5/5/5 6/6/6 7/7/7\n\n";
+    const Result<Bytes> obj = file::readAll(dir / "pair.obj");
+    const Result<Bytes> mtl = file::readAll(dir / "pair.mtl");
+    REQUIRE(obj);
+    REQUIRE(mtl);
+    CHECK(std::string(asText(*obj)) == expected);
+    CHECK(std::string(asText(*mtl)) == "newmtl stone\nKd 1 1 1\n\nnewmtl moss\nKd 1 1 1\n\n");
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("the v flip lands the same corner of a texture on the same texel as glTF", "[model][export]")
 {
     if (!image::pngWriterAvailable()) {
@@ -449,6 +482,59 @@ TEST_CASE("the statue and the beetle come out as OBJ documents a reader takes", 
             }));
         }
     }
+    std::filesystem::remove_all(out);
+}
+
+TEST_CASE("every part of the statue names its material and the collision slot a neutral one", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+    std::vector<AssetRef> assets;
+    for (const project::AssetEntry& asset : catalog->assets()) {
+        if (asset.kind == AssetKind::Model && asset.chunk == kStatue) {
+            assets.push_back(catalog->refOf(asset));
+        }
+    }
+    REQUIRE(assets.size() == 1);
+    const std::filesystem::path out = scratchFolder("th_obj_export_neutral");
+    project::PackCache packs;
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &packs;
+    context.catalog = &*catalog;
+    const ExporterRegistry registry = modelOnly();
+    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "obj"), registry, context);
+    REQUIRE(report);
+    REQUIRE(report->totals.ok == 1);
+    std::filesystem::path document;
+    for (const std::string& name : report->entries[0].files) {
+        if (file::extension(file::fromUtf8(name)) == "obj") {
+            document = out / file::fromUtf8(name);
+        }
+    }
+    const thtest::ObjDocument doc = thtest::readObj(document);
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+    REQUIRE(doc.objects.size() == 2);
+
+    // a part that names no material keeps the one of the part before it in a
+    // reader, so the collision slot, which the record leaves without one,
+    // names a neutral material: no maps, the grey of a part without a picture
+    for (const thtest::ObjObject& object : doc.objects) {
+        INFO(object.name);
+        CHECK(object.namesMaterial);
+        const bool collision = object.name == "LargeStatue_01_collision_lambert1";
+        CHECK(object.material == (collision ? "neutral" : "AR_MAT_Statue_01"));
+    }
+    const thtest::ObjMaterial* neutral = doc.findMaterial("neutral");
+    REQUIRE(neutral != nullptr);
+    CHECK(neutral->diffuseMap.empty());
+    CHECK(neutral->bumpMap.empty());
+    CHECK(neutral->normalMap.empty());
+    CHECK(neutral->diffuseColor.x == 0.5f);
+    CHECK(std::count_if(doc.materials.begin(), doc.materials.end(),
+                        [](const thtest::ObjMaterial& material) { return material.name == "neutral"; }) == 1);
     std::filesystem::remove_all(out);
 }
 

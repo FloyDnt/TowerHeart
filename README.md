@@ -701,7 +701,10 @@ of its crown, which the game turns to its camera every frame; a document holds o
 card goes out turned to a viewer in front of the model - a model faces +Z and that viewer looks along
 -Z, the side a viewer meets a model from first - and the extras of the mesh (`cards`) say that the game
 turns them and for which direction they were laid out. From the side or from above the cards show
-their edges. Scripts go out as Lua source, rebuilt from the
+their edges. An OBJ (`--model-format obj`) holds the rest pose without a skin and names the material of
+every part; a part the record leaves without one (a collision box) names a neutral material, mid grey
+and without maps, written once into the `.mtl`, so it never takes the material of the part before it.
+Scripts go out as Lua source, rebuilt from the
 byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,
 of an entity template or of the quest file; where the record kept the source its editor compiled, a
 `<name>.stored.lua` lies beside it, and `--script-listing` adds the byte code listing. A chunk the
