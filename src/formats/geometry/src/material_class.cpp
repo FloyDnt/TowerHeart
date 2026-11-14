@@ -1,6 +1,8 @@
 #include <th/geometry/material_class.hpp>
 
 #include <array>
+#include <cmath>
+#include <numbers>
 
 namespace th::geometry {
 
@@ -136,6 +138,32 @@ Vec3 placeCardCorner(const Vec3& anchor, const Vec3& offset, const CardFrame& fr
     return Vec3{anchor.x + frame.right.x * offset.x + frame.up.x * offset.z + frame.back.x * offset.y,
                 anchor.y + frame.right.y * offset.x + frame.up.y * offset.z + frame.back.y * offset.y,
                 anchor.z + frame.right.z * offset.x + frame.up.z * offset.z + frame.back.z * offset.y};
+}
+
+CardFrame cardFrameAway(const Vec3& anchor, const Vec3& middle, f32 tipDegrees)
+{
+    // the level direction from the line to the anchor; an anchor on the line
+    // (every sheet of one card) looks to the front
+    f32 x = anchor.x - middle.x;
+    f32 z = anchor.z - middle.z;
+    const f32 reach = std::sqrt(x * x + z * z);
+    if (reach > 1e-6f) {
+        x /= reach;
+        z /= reach;
+    } else {
+        x = 0.0f;
+        z = 1.0f;
+    }
+    const f32 tip = tipDegrees * std::numbers::pi_v<f32> / 180.0f;
+    const f32 c = std::cos(tip);
+    const f32 s = std::sin(tip);
+    CardFrame frame;
+    frame.back = Vec3{x * c, s, z * c};
+    // the sky less its share along back, which leaves a unit vector
+    frame.up = Vec3{-x * s, c, -z * s};
+    // up x back, which with a level direction (x, 0, z) is (z, 0, -x)
+    frame.right = Vec3{z, 0.0f, -x};
+    return frame;
 }
 
 BlendMode blendModeOf(const Material& material)

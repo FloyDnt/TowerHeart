@@ -697,11 +697,11 @@ attribute of its own - `_WIND_FLUTTER` (the green: a shake of the vertex about i
 material name the byte each attribute holds and what the program makes of it. Every attribute of the
 tool's own, its name starting with an underscore, is one float per vertex, the stored byte over 255:
 the one form a reader takes for a name it does not know. The leaves of a tree are cards around points
-of its crown, which the game turns to its camera every frame; a document holds one direction, so every
-card goes out turned to a viewer in front of the model - a model faces +Z and that viewer looks along
--Z, the side a viewer meets a model from first - and the extras of the mesh (`cards`) say that the game
-turns them and for which direction they were laid out. From the side or from above the cards show
-their edges. An OBJ (`--model-format obj`) holds the rest pose without a skin and names the material of
+of its crown, which the game turns to its camera every frame; a document has no camera, so each card
+looks away from the upright line through the middle of its crown, tipped back by 30 degrees, and faces
+that way by its normal and by the winding of its triangles: the crown shows from every side and from
+above. The extras of the mesh (of the primitive, in a map scene) say so under `cards`: how many, that
+the game turns them to its camera, and the layout with its angle. An OBJ (`--model-format obj`) holds the rest pose without a skin and names the material of
 every part; a part the record leaves without one (a collision box) names a neutral material, mid grey
 and without maps, written once into the `.mtl`, so it never takes the material of the part before it.
 Scripts go out as Lua source, rebuilt from the

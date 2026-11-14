@@ -157,20 +157,27 @@ struct MaterialClass
 
 /// The way a card of the Tree class faces, as game space axes. The vertex
 /// program of the class places a corner at the anchor of its card (position1)
-/// plus the corner offset (position) turned by a rotation the engine hands it
-/// every frame, which faces each card to the camera; the offset holds x along
-/// the right of the card, z along its up and y along the line of sight. The
-/// default is a camera in front of a model, which faces +Z: it looks along -Z.
+/// plus the whole corner offset (position) turned by a rotation the engine
+/// hands it every frame, which faces each card to the camera; the offset holds
+/// x along the right of the card, z along its up and y along the line of
+/// sight. The default is an upright card that faces +Z.
 struct CardFrame
 {
     Vec3 right{1.0f, 0.0f, 0.0f};
     Vec3 up{0.0f, 1.0f, 0.0f};
-    Vec3 back{0.0f, 0.0f, 1.0f}; // towards the camera
+    Vec3 back{0.0f, 0.0f, 1.0f}; // the way the card faces, towards its viewer
 };
 
 /// A corner of a card where the Tree program puts it for a camera of this
 /// frame: anchor + right * offset.x + up * offset.z + back * offset.y.
 [[nodiscard]] Vec3 placeCardCorner(const Vec3& anchor, const Vec3& offset, const CardFrame& frame);
+
+/// The frame of one card of a sheet laid out with no camera to turn to: the
+/// card looks away from the upright line through `middle`, level towards its
+/// anchor (towards +Z, the front of the model, for an anchor on that line),
+/// tipped back by `tipDegrees` towards the sky; up is the sky brought into the
+/// plane of the card and right = up x back.
+[[nodiscard]] CardFrame cardFrameAway(const Vec3& anchor, const Vec3& middle, f32 tipDegrees);
 
 /// Blend mode of a material out of its field 40; Opaque when the record
 /// carries none or a byte the table does not know.

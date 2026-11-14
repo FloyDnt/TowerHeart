@@ -7,6 +7,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -181,6 +182,43 @@ TEST_CASE("a corner of a card is its anchor plus its offset turned to the camera
     CHECK(turned.x == Approx(1.25f));
     CHECK(turned.y == Approx(8.25f));
     CHECK(turned.z == Approx(-2.5f));
+}
+
+TEST_CASE("a card looks away from the middle line of its crown and is tipped back by the angle", "[geometry][material]")
+{
+    const auto dot = [](const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    const auto cross = [](const Vec3& a, const Vec3& b) {
+        return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    };
+    const Vec3 middle{1.0f, 2.0f, 1.0f};
+    struct Case
+    {
+        Vec3 anchor;
+        Vec3 level; // the level direction the card looks along
+    };
+    // off the line the card looks from the line to its anchor; on it, to the
+    // front of the model
+    for (const Case& c : {Case{{4.0f, 6.0f, 5.0f}, {0.6f, 0.0f, 0.8f}}, Case{{1.0f, 9.0f, 1.0f}, {0.0f, 0.0f, 1.0f}}}) {
+        INFO(c.anchor.x);
+        const geometry::CardFrame f = geometry::cardFrameAway(c.anchor, middle, 30.0f);
+        // three unit axes, square to one another, right handed
+        CHECK(dot(f.right, f.right) == Approx(1.0f));
+        CHECK(dot(f.up, f.up) == Approx(1.0f));
+        CHECK(dot(f.back, f.back) == Approx(1.0f));
+        CHECK(dot(f.right, f.up) == Approx(0.0f).margin(1e-6));
+        CHECK(dot(f.right, f.back) == Approx(0.0f).margin(1e-6));
+        CHECK(dot(f.up, f.back) == Approx(0.0f).margin(1e-6));
+        const Vec3 handed = cross(f.right, f.up);
+        CHECK(handed.x == Approx(f.back.x).margin(1e-6));
+        CHECK(handed.y == Approx(f.back.y).margin(1e-6));
+        CHECK(handed.z == Approx(f.back.z).margin(1e-6));
+        // up rises, back stands 30 degrees above level along the direction
+        CHECK(f.up.y > 0.0f);
+        CHECK(std::asin(f.back.y) * 180.0 / 3.14159265358979 == Approx(30.0));
+        const float level = std::cos(30.0f * 3.14159265f / 180.0f);
+        CHECK(f.back.x == Approx(c.level.x * level).margin(1e-6));
+        CHECK(f.back.z == Approx(c.level.z * level).margin(1e-6));
+    }
 }
 
 TEST_CASE("the two classes without light say so, and Fill carries a flat colour", "[geometry][material]")

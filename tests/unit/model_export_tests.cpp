@@ -9,6 +9,7 @@
 
 #include "geometry_builders.hpp"
 #include "gltf_reader.hpp"
+#include "obj_reader.hpp"
 #include "test_env.hpp"
 
 #include <th/core/file.hpp>
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -50,6 +52,7 @@ constexpr const char* kBeetle = "[FIRE_BEETLE]OBJ\\10";
 constexpr const char* kPedestal = "[SPAWNINGPIT_ROCKS]OBJ\\22";
 constexpr const char* kOak = "[HALFLING_VEGETATION]OBJ\\0";
 constexpr const char* kWaterfall = "[WATERFALL]OBJ\\0";
+constexpr const char* kPine = "[DWARF_VEGETATION]OBJ\\5";
 
 const ProgressCallback kQuiet = [](const JobProgress&) {};
 
@@ -1077,100 +1080,237 @@ TEST_CASE("the vertex colour goes out by what the program of the class makes of 
 
 namespace {
 
-/// The written cards of a sheet against the record, card by card (four
-/// corners to an anchor): each corner is its anchor plus its stored offset
-/// laid out for a viewer in front, who looks along -Z (x to the right, z of
-/// the offset upwards, y towards the viewer), so the anchor keeps its place;
-/// the corners of a card share one depth, a plane across the line of sight,
-/// and span the stored size of the card; every normal faces the viewer.
-void checkCards(const thtest::GltfPrimitive& written, const geometry::Mesh& sheet)
+/// Where the cards of a sheet have to lie, worked out from the record apart
+/// from the exporter: per vertex its corner and the way its card faces. A
+/// card looks away from the upright line through the middle of the box of the
+/// anchors, level towards its anchor (towards +Z on the line), tipped back by
+/// 30 degrees; up is the sky in its plane, right = up x back, and a corner is
+/// the anchor plus the stored offset, x along right, z along up, y along back.
+struct CardLayout
 {
-    REQUIRE(written.positions.size() == sheet.vertices.size());
+    std::vector<Vec3> corners;
+    std::vector<Vec3> backs;
+};
+
+using Vec3d = std::array<double, 3>;
+
+Vec3d crossOf(const Vec3d& a, const Vec3d& b)
+{
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+CardLayout layoutOf(const geometry::Mesh& sheet)
+{
     REQUIRE(sheet.spriteAnchors.size() == sheet.vertices.size());
-    size_t misplaced = 0;
-    size_t tilted = 0;
-    size_t resized = 0;
-    for (size_t card = 0; card + 3 < sheet.vertices.size(); card += 4) {
-        Vec3 lo{1e9f, 1e9f, 1e9f};
-        Vec3 hi{-1e9f, -1e9f, -1e9f};
-        Vec2 storedLo{1e9f, 1e9f};
-        Vec2 storedHi{-1e9f, -1e9f};
-        for (size_t i = card; i < card + 4; ++i) {
-            const Vec3& anchor = sheet.spriteAnchors[i];
-            const Vec3& offset = sheet.vertices[i].position;
-            const Vec3& p = written.positions[i];
-            misplaced += std::abs(p.x - offset.x - anchor.x) < 1e-5f && std::abs(p.y - offset.z - anchor.y) < 1e-5f &&
-                                 std::abs(p.z - offset.y - anchor.z) < 1e-5f
-                             ? 0
-                             : 1;
-            lo = Vec3{std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
-            hi = Vec3{std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
-            storedLo = Vec2{std::min(storedLo.x, offset.x), std::min(storedLo.y, offset.z)};
-            storedHi = Vec2{std::max(storedHi.x, offset.x), std::max(storedHi.y, offset.z)};
+    Vec3d lo{1e30, 1e30, 1e30};
+    Vec3d hi{-1e30, -1e30, -1e30};
+    for (const Vec3& a : sheet.spriteAnchors) {
+        lo = {std::min(lo[0], double(a.x)), std::min(lo[1], double(a.y)), std::min(lo[2], double(a.z))};
+        hi = {std::max(hi[0], double(a.x)), std::max(hi[1], double(a.y)), std::max(hi[2], double(a.z))};
+    }
+    const double tip = 30.0 * 3.14159265358979 / 180.0;
+    CardLayout out;
+    for (size_t i = 0; i < sheet.vertices.size(); ++i) {
+        const Vec3& a = sheet.spriteAnchors[i];
+        const Vec3& o = sheet.vertices[i].position;
+        Vec3d level{a.x - (lo[0] + hi[0]) / 2.0, 0.0, a.z - (lo[2] + hi[2]) / 2.0};
+        const double reach = std::hypot(level[0], level[2]);
+        level = reach > 1e-6 ? Vec3d{level[0] / reach, 0.0, level[2] / reach} : Vec3d{0.0, 0.0, 1.0};
+        const Vec3d back{level[0] * std::cos(tip), std::sin(tip), level[2] * std::cos(tip)};
+        Vec3d up{-back[0] * back[1], 1.0 - back[1] * back[1], -back[2] * back[1]}; // the sky less its share on back
+        const double length = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+        up = {up[0] / length, up[1] / length, up[2] / length};
+        const Vec3d right = crossOf(up, back);
+        Vec3d corner{};
+        for (int k = 0; k < 3; ++k) {
+            corner[k] = (k == 0 ? a.x : k == 1 ? a.y : a.z) + right[k] * o.x + up[k] * o.z + back[k] * o.y;
         }
-        tilted += hi.z - lo.z < 1e-6f ? 0 : 1;
-        resized += std::abs((hi.x - lo.x) - (storedHi.x - storedLo.x)) < 1e-5f &&
-                           std::abs((hi.y - lo.y) - (storedHi.y - storedLo.y)) < 1e-5f
-                       ? 0
-                       : 1;
+        out.corners.push_back(Vec3{float(corner[0]), float(corner[1]), float(corner[2])});
+        out.backs.push_back(Vec3{float(back[0]), float(back[1]), float(back[2])});
+    }
+    return out;
+}
+
+float distanceOf(const Vec3& a, const Vec3& b)
+{
+    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+}
+
+/// The written corners (and normals, where the format has them) of a sheet
+/// against its layout: every corner where the layout puts it, every normal the
+/// way its card faces, and the six distances between the corners of a card
+/// those of the record.
+void checkCardPlaces(const std::vector<Vec3>& corners, const std::vector<Vec3>& normals, const CardLayout& layout,
+                     const geometry::Mesh& sheet)
+{
+    REQUIRE(corners.size() == layout.corners.size());
+    size_t misplaced = 0;
+    size_t turned = 0;
+    size_t stretched = 0;
+    for (size_t i = 0; i < corners.size(); ++i) {
+        misplaced += distanceOf(corners[i], layout.corners[i]) < 1e-4f ? 0 : 1;
+        turned += normals.empty() || distanceOf(normals[i], layout.backs[i]) < 1e-5f ? 0 : 1;
+    }
+    for (size_t card = 0; card + 3 < corners.size(); card += 4) {
+        for (size_t j = card; j < card + 4; ++j) {
+            for (size_t k = j + 1; k < card + 4; ++k) {
+                const float stored = distanceOf(sheet.vertices[j].position, sheet.vertices[k].position);
+                stretched += std::abs(distanceOf(corners[j], corners[k]) - stored) < 1e-4f ? 0 : 1;
+            }
+        }
     }
     CHECK(misplaced == 0);
-    CHECK(tilted == 0);
-    CHECK(resized == 0);
-    CHECK(std::all_of(written.normals.begin(), written.normals.end(),
-                      [](const Vec3& n) { return n.x == 0.0f && n.y == 0.0f && n.z == 1.0f; }));
+    CHECK(turned == 0);
+    CHECK(stretched == 0);
+}
+
+/// The triangles of a written sheet that do not face the way their card
+/// faces by the winding of the document (counter clockwise in front); a
+/// triangle of no area has no side and is left out.
+size_t facingAway(const std::vector<Vec3>& corners, const std::vector<u32>& triangles, const CardLayout& layout)
+{
+    size_t away = 0;
+    for (size_t t = 0; t + 2 < triangles.size(); t += 3) {
+        const Vec3& a = corners[triangles[t]];
+        const Vec3& b = corners[triangles[t + 1]];
+        const Vec3& c = corners[triangles[t + 2]];
+        const Vec3d n = crossOf({b.x - a.x, b.y - a.y, b.z - a.z}, {c.x - a.x, c.y - a.y, c.z - a.z});
+        const Vec3& back = layout.backs[triangles[t]];
+        const double along = n[0] * back.x + n[1] * back.y + n[2] * back.z;
+        const double area = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        away += area > 1e-9 && along <= 0.0 ? 1 : 0;
+    }
+    return away;
+}
+
+/// The sheet of an exported model in the glTF document: its place, its
+/// triangles and the extras of its mesh.
+void checkSheetInGltf(const thtest::GltfDocument& doc, const geometry::Mesh& sheet, const CardLayout& layout)
+{
+    const thtest::GltfPrimitive* written = primitiveNamed(doc, sheet.name);
+    REQUIRE(written != nullptr);
+    checkCardPlaces(written->positions, written->normals, layout, sheet);
+    CHECK(facingAway(written->positions, written->indices, layout) == 0);
+    for (const json::Value& mesh : doc.json.get("meshes").asArray()) {
+        const json::Value& cards = mesh.get("extras").get("cards");
+        CHECK(cards.isObject() == (mesh.get("name").asString() == sheet.name));
+        if (cards.isObject()) {
+            CHECK(cards.get("count").asInt() == static_cast<long long>(sheet.vertices.size() / 4));
+            CHECK(cards.get("turnedToCamera").asBool());
+            CHECK(cards.get("layout").asString() == "awayFromCrownAxis");
+            CHECK(cards.get("tipDegrees").asNumber() == 30.0);
+            CHECK_FALSE(cards.has("viewDirection"));
+        }
+    }
+}
+
+/// The same sheet in the OBJ document of the model: the block named after it,
+/// its vertices numbered from the first one its faces name.
+void checkSheetInObj(const thtest::ObjDocument& doc, const geometry::Mesh& sheet, const CardLayout& layout)
+{
+    const auto block = std::find_if(doc.objects.begin(), doc.objects.end(),
+                                    [&](const thtest::ObjObject& object) { return object.name == sheet.name; });
+    REQUIRE(block != doc.objects.end());
+    int first = std::numeric_limits<int>::max();
+    for (const thtest::ObjFace& face : block->faces) {
+        for (const thtest::ObjCorner& corner : face.corners) {
+            first = std::min(first, corner.position);
+        }
+    }
+    REQUIRE(static_cast<size_t>(first) + sheet.vertices.size() <= doc.positions.size());
+    const std::vector<Vec3> corners(doc.positions.begin() + first,
+                                    doc.positions.begin() + first + static_cast<long long>(sheet.vertices.size()));
+    std::vector<u32> triangles;
+    for (const thtest::ObjFace& face : block->faces) {
+        REQUIRE(face.corners.size() == 3);
+        for (const thtest::ObjCorner& corner : face.corners) {
+            triangles.push_back(static_cast<u32>(corner.position - first));
+        }
+    }
+    checkCardPlaces(corners, {}, layout, sheet);
+    CHECK(facingAway(corners, triangles, layout) == 0);
+}
+
+/// The oak of the Halfling pack and the pine of the Dwarf pack, whose corners
+/// all carry a depth, exported in one format.
+std::vector<ExportEntry> exportTrees(const project::Catalog& catalog, const std::filesystem::path& out,
+                                     const std::string& format)
+{
+    std::vector<AssetRef> assets;
+    for (const project::AssetEntry& asset : catalog.assets()) {
+        const AssetRef ref = catalog.refOf(asset);
+        const std::filesystem::path pack = ref.file.filename();
+        if (asset.kind == AssetKind::Model && ((asset.chunk == kOak && pack == "Env Halfling.prp") ||
+                                               (asset.chunk == kPine && pack == "Env Dwarf.prp"))) {
+            assets.push_back(ref);
+        }
+    }
+    REQUIRE(assets.size() == 2);
+    project::PackCache packs;
+    ExportContext context;
+    context.gameRoot = gameRoot();
+    context.packs = &packs;
+    context.catalog = &catalog;
+    const ExporterRegistry registry = modelOnly();
+    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, format), registry, context);
+    REQUIRE(report);
+    REQUIRE(report->totals.ok == 2);
+    return report->entries;
+}
+
+/// The file of one format an entry of the report wrote.
+std::filesystem::path writtenFile(const ExportEntry& entry, const std::filesystem::path& out, const char* extension)
+{
+    for (const std::string& name : entry.files) {
+        if (file::extension(file::fromUtf8(name)) == extension) {
+            return out / file::fromUtf8(name);
+        }
+    }
+    return {};
 }
 
 } // namespace
 
-TEST_CASE("the leaf cards of the oak go out placed for a viewer in front of the tree", "[model][export][game]")
+TEST_CASE("the leaf cards look away from the middle line of their crown and face that way", "[model][export][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
-    std::vector<AssetRef> assets;
-    for (const project::AssetEntry& asset : catalog->assets()) {
-        const AssetRef ref = catalog->refOf(asset);
-        if (asset.kind == AssetKind::Model && asset.chunk == kOak && ref.file.filename() == "Env Halfling.prp") {
-            assets.push_back(ref);
-        }
-    }
-    REQUIRE(assets.size() == 1);
     const std::filesystem::path out = scratchFolder("th_model_export_cards");
-    project::PackCache packs;
-    ExportContext context;
-    context.gameRoot = root;
-    context.packs = &packs;
-    context.catalog = &*catalog;
-    const ExporterRegistry registry = modelOnly();
-    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "gltf"), registry, context);
-    REQUIRE(report);
-    REQUIRE(report->totals.ok == 1);
-    const thtest::GltfDocument doc = thtest::readGltf(gltfOf(report->entries[0], out));
-    INFO(doc.report());
-    REQUIRE(doc.valid());
-
-    Result<container::Pack> pack = container::Pack::open(root / assets[0].file);
-    REQUIRE(pack);
-    const Result<geometry::Mesh> sheet = geometry::GeometryLoader(*pack).loadMesh("[HALFLING_VEGETATION]MESH\\2");
-    REQUIRE(sheet);
-    REQUIRE(sheet->isSpriteSheet());
-    const thtest::GltfPrimitive* crown = primitiveNamed(doc, "D0_Oak_Trunk_PARTICLE");
-    const thtest::GltfPrimitive* trunk = primitiveNamed(doc, "D0_Oak_Trunk");
-    REQUIRE(crown != nullptr);
-    REQUIRE(trunk != nullptr);
-    checkCards(*crown, *sheet);
-    // the crown stands above the trunk instead of lying flat at its foot
-    CHECK(crown->min.y > 1.0f);
-    CHECK(crown->max.y > trunk->max.y);
-    // the mesh says that the game turns the cards to its camera
-    for (const json::Value& mesh : doc.json.get("meshes").asArray()) {
-        const json::Value& cards = mesh.get("extras").get("cards");
-        CHECK(cards.isObject() == (mesh.get("name").asString() == "D0_Oak_Trunk_PARTICLE"));
-        if (cards.isObject()) {
-            CHECK(cards.get("count").asInt() == 201);
-            CHECK(cards.get("turnedToCamera").asBool());
-            CHECK(json::stringify(cards.get("viewDirection"), false) == "[0,0,-1]");
+    const std::vector<ExportEntry> gltf = exportTrees(*catalog, out / "gltf", "gltf");
+    const std::vector<ExportEntry> obj = exportTrees(*catalog, out / "obj", "obj");
+    for (size_t e = 0; e < gltf.size(); ++e) {
+        INFO(gltf[e].asset.toString());
+        Result<container::Pack> pack = container::Pack::open(root / gltf[e].asset.file);
+        REQUIRE(pack);
+        const Result<geometry::Model> model = geometry::GeometryLoader(*pack).loadModel(gltf[e].asset.chunk);
+        REQUIRE(model);
+        const auto slot = std::find_if(model->meshes.begin(), model->meshes.end(),
+                                       [](const geometry::ModelMesh& m) { return m.mesh && m.mesh->isSpriteSheet(); });
+        REQUIRE(slot != model->meshes.end());
+        const geometry::Mesh& sheet = *slot->mesh;
+        const CardLayout layout = layoutOf(sheet);
+        const thtest::GltfDocument doc = thtest::readGltf(writtenFile(gltf[e], out / "gltf", "gltf"));
+        INFO(doc.report());
+        REQUIRE(doc.valid());
+        checkSheetInGltf(doc, sheet, layout);
+        const thtest::ObjDocument objDoc = thtest::readObj(writtenFile(obj[e], out / "obj", "obj"));
+        INFO(objDoc.report());
+        REQUIRE(objDoc.valid());
+        checkSheetInObj(objDoc, sheet, layout);
+        const size_t deep = std::count_if(sheet.vertices.begin(), sheet.vertices.end(),
+                                          [](const geometry::Vertex& v) { return v.position.y != 0.0f; });
+        if (gltf[e].asset.chunk == kOak) {
+            // no corner of the oak carries a depth; its crown stands over the trunk
+            CHECK(sheet.vertices.size() == 804);
+            CHECK(deep == 0);
+            const thtest::GltfPrimitive* crown = primitiveNamed(doc, sheet.name);
+            CHECK(crown->min.y > 1.0f);
+            CHECK(crown->max.y > primitiveNamed(doc, "D0_Oak_Trunk")->max.y);
+        } else {
+            // every corner of the pine does: the term of the line of sight
+            CHECK(sheet.vertices.size() == 592);
+            CHECK(deep == 592);
         }
     }
     std::filesystem::remove_all(out);

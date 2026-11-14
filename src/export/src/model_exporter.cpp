@@ -12,9 +12,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace th::exporter {
 
@@ -594,25 +597,75 @@ GltfMaterial materialEntry(const geometry::Material& record, const std::string& 
     return entry;
 }
 
-/// The leaf cards of a sprite sheet where the Tree program puts them for a
-/// camera in front of the model, which looks along -Z: every corner at its
-/// anchor plus its offset turned by the frame of that camera, every normal
-/// towards it. The game turns the cards to its own camera every frame; a
-/// document holds one direction, and this is the one a viewer meets a model
-/// from first.
-geometry::Mesh cardsTurnedToFront(const geometry::Mesh& sheet)
+/// How far a card is tipped back from upright where a document lays the cards
+/// out: at 30 degrees a card shows from the side at 0.87 of its height and
+/// from above at 0.5 of it, so a crown reads from the side and from above.
+constexpr f32 kCardTipDegrees = 30.0f;
+
+/// The name the extras give the layout of the cards.
+constexpr const char* kCardLayout = "awayFromCrownAxis";
+
+/// The middle of a sheet of cards: the centre of the box of its anchors.
+Vec3 middleOf(const std::vector<Vec3>& anchors)
 {
-    const geometry::CardFrame front;
+    Vec3 lo{std::numeric_limits<f32>::max(), std::numeric_limits<f32>::max(), std::numeric_limits<f32>::max()};
+    Vec3 hi{std::numeric_limits<f32>::lowest(), std::numeric_limits<f32>::lowest(), std::numeric_limits<f32>::lowest()};
+    for (const Vec3& a : anchors) {
+        lo = Vec3{std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)};
+        hi = Vec3{std::max(hi.x, a.x), std::max(hi.y, a.y), std::max(hi.z, a.z)};
+    }
+    return Vec3{(lo.x + hi.x) / 2.0f, (lo.y + hi.y) / 2.0f, (lo.z + hi.z) / 2.0f};
+}
+
+/// Every triangle of a mesh of cards turned over where it faces away from the
+/// card it belongs to (`backs`, one per vertex) by the winding of the records,
+/// whose front is clockwise seen from outside. The layout of a card swaps two
+/// axes of the stored quad, which turns its front round, and the stored quads
+/// are not all wound one way, so each triangle is judged by itself.
+void faceCardsForward(geometry::Mesh& cards, const std::vector<Vec3>& backs)
+{
+    for (size_t t = 0; t + 2 < cards.indices.size(); t += 3) {
+        const Vec3& a = cards.vertices[cards.indices[t]].position;
+        const Vec3& b = cards.vertices[cards.indices[t + 1]].position;
+        const Vec3& c = cards.vertices[cards.indices[t + 2]].position;
+        const Vec3 u{b.x - a.x, b.y - a.y, b.z - a.z};
+        const Vec3 v{c.x - a.x, c.y - a.y, c.z - a.z};
+        const Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+        const Vec3& back = backs[cards.indices[t]];
+        // the records' front lies against the cross product of the two edges
+        if (n.x * back.x + n.y * back.y + n.z * back.z > 0.0f) {
+            std::swap(cards.indices[t + 1], cards.indices[t + 2]);
+        }
+    }
+}
+
+/// The leaf cards of a sprite sheet laid out the way a document can hold them.
+/// The game turns every card to its camera each frame and a document has no
+/// camera, so each card looks away from the upright line through the middle of
+/// its crown, tipped back by kCardTipDegrees: the crown shows from every side
+/// and from above. A corner goes where the Tree program puts it for that frame,
+/// its normal is the way its card faces, and so is the front of every triangle.
+geometry::Mesh cardsLaidOut(const geometry::Mesh& sheet)
+{
     geometry::Mesh out = sheet;
     out.rawVertices.clear();
     out.rawVertices.shrink_to_fit();
-    for (size_t i = 0; i < out.vertices.size() && i < sheet.spriteAnchors.size(); ++i) {
-        // the anchor goes through the placement of the record and the offset
-        // through the frame alone: the program keeps the two apart
-        const Vec3 anchor = transformPoint(sheet.spriteAnchors[i], sheet.placement);
-        out.vertices[i].position = geometry::placeCardCorner(anchor, sheet.vertices[i].position, front);
-        out.vertices[i].normal = front.back;
+    const size_t count = std::min(out.vertices.size(), sheet.spriteAnchors.size());
+    // the anchors go through the placement of the record and the offsets
+    // through the frame alone: the program keeps the two apart
+    std::vector<Vec3> anchors(count);
+    for (size_t i = 0; i < count; ++i) {
+        anchors[i] = transformPoint(sheet.spriteAnchors[i], sheet.placement);
     }
+    const Vec3 middle = middleOf(anchors);
+    std::vector<Vec3> backs(out.vertices.size(), Vec3{0.0f, 0.0f, 1.0f});
+    for (size_t i = 0; i < count; ++i) {
+        const geometry::CardFrame frame = geometry::cardFrameAway(anchors[i], middle, kCardTipDegrees);
+        out.vertices[i].position = geometry::placeCardCorner(anchors[i], sheet.vertices[i].position, frame);
+        out.vertices[i].normal = frame.back;
+        backs[i] = frame.back;
+    }
+    faceCardsForward(out, backs);
     out.spriteAnchors.clear();
     out.space = geometry::Space::Game;
     out.placement = Mat4{};
@@ -620,15 +673,14 @@ geometry::Mesh cardsTurnedToFront(const geometry::Mesh& sheet)
 }
 
 /// The extras of a mesh of leaf cards: how many cards, that the game turns
-/// them to its camera, and the direction of view the document turned them for.
+/// them to its camera, and the layout the document holds them in instead.
 json::Value cardExtras(const geometry::Mesh& sheet)
 {
-    const geometry::CardFrame front;
     json::Value cards = json::Value::object();
     cards.set("count", sheet.vertices.size() / 4); // four corners to a card on every sheet of the game
     cards.set("turnedToCamera", true);
-    // the camera looks against its back axis
-    cards.set("viewDirection", json::Value(json::Value::Array{-front.back.x, -front.back.y, -front.back.z}));
+    cards.set("layout", kCardLayout);
+    cards.set("tipDegrees", static_cast<double>(kCardTipDegrees));
     json::Value extras = json::Value::object();
     extras.set("cards", std::move(cards));
     return extras;
@@ -773,10 +825,9 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
             part.name = slot.mesh->name;
         }
         // the leaf cards of a tree, which the game turns to its camera every
-        // frame: the document holds them turned to a viewer in front
+        // frame: the document holds them laid out about their crown
         std::optional<geometry::Mesh> cards;
-        const geometry::Mesh& mesh =
-            slot.mesh->isSpriteSheet() ? cards.emplace(cardsTurnedToFront(*slot.mesh)) : *slot.mesh;
+        const geometry::Mesh& mesh = slot.mesh->isSpriteSheet() ? cards.emplace(cardsLaidOut(*slot.mesh)) : *slot.mesh;
         if (cards) {
             part.extras = cardExtras(*slot.mesh);
         }
