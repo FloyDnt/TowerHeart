@@ -451,3 +451,52 @@ TEST_CASE("the scene follows a batch of moves, copies and removals part by part"
     CHECK(built.objects.models[0].instances.size() == before.objects.models[0].instances.size());
     CHECK(built.picks.size() == before.picks.size());
 }
+
+TEST_CASE("a piece its state shows nothing for keeps a pick and follows an edit in place", "[map][drag][edit]")
+{
+    const Bytes original = sceneMap();
+    Result<map::Map> parsed = map::parseMap(original, "Edit.omp");
+    REQUIRE(parsed);
+    // entity 13 stands for a structure piece whose state shown has no model
+    render::MapScene built = sceneOf(*parsed);
+    built.objects.undrawn.push_back({13, 7, 1, 0, render::instanceTransform(parsed->groups[1].entities[0], 1.0f)});
+    built.markers = render::buildMapMarkers(*parsed, built.objects);
+    render::numberMapPicks(built);
+    CHECK(built.markers.markerCount() == 0); // no marker either
+    REQUIRE(built.picks.size() == 3);
+    const render::MapPick piece = built.picks[2];
+    CHECK(piece.entityId == 13);
+    CHECK(piece.undrawn == 0);
+    CHECK(piece.model < 0);
+    CHECK(piece.markerBatch < 0);
+    // a box of no size where it stands: the gizmo, a framing and a turn in place take that
+    const geometry::Obb box = render::mapPickBounds(built, piece);
+    CHECK(glm::vec3(box.center.x, box.center.y, box.center.z) == glm::vec3(5.0f, 0.0f, 5.0f));
+    CHECK(box.halfSize.x == 0.0f);
+
+    Result<lab::EditSession> session = lab::EditSession::open(original, "Maps/Test/Edit.omp");
+    REQUIRE(session);
+    const map::Map moved = afterRequest(*session, "entity=13 20 6,0,9");
+    REQUIRE(render::updateMapScene(built, moved, render::MapEntityChange::Moved, 13));
+    CHECK(placeOf(built.objects.undrawn[0].transform) == glm::vec3(6.0f, 0.0f, 9.0f));
+    CHECK(built.markers.markerCount() == 0);
+
+    // a copy draws nothing either, and stands behind it in its group
+    const map::Map copied = afterRequest(*session, "copy entity=13 position=7,0,7");
+    const u32 copyId = copied.groups[1].entities.back().id;
+    REQUIRE(render::updateMapScene(built, copied, render::MapEntityChange::Added, copyId, 13));
+    REQUIRE(built.objects.undrawn.size() == 2);
+    CHECK(built.objects.undrawn[1].entityId == copyId);
+    CHECK(built.objects.undrawn[1].entity == 1);
+    CHECK(placeOf(built.objects.undrawn[1].transform) == glm::vec3(7.0f, 0.0f, 7.0f));
+    CHECK(built.picks.size() == 4);
+
+    // taken out, the copy behind it moves down by one
+    const map::Map removed = afterRequest(*session, "remove entity=13");
+    REQUIRE(render::updateMapScene(built, removed, render::MapEntityChange::Removed, 13));
+    REQUIRE(built.objects.undrawn.size() == 1);
+    CHECK(built.objects.undrawn[0].entityId == copyId);
+    CHECK(built.objects.undrawn[0].entity == 0);
+    CHECK(built.markers.markerCount() == 0);
+    CHECK(built.picks.size() == 3);
+}

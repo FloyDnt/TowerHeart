@@ -130,7 +130,7 @@ TEST_CASE("Heaven's Peak flies inside the frame budget from its heavy views", "[
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
     test::CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
     REQUIRE(built.objects.stats.placed == 5755);
 
     // the cutoff the culling applies is template field 33, carried onto every
@@ -296,7 +296,7 @@ TEST_CASE("two identical map frames disagree only by MSAA noise", "[render][gl][
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
     test::CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
 
     REQUIRE(gl.context().makeCurrent());
     render::Scene scene;

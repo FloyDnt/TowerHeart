@@ -33,6 +33,33 @@ EntityPlacement placementOf(const Entity& entity, const ObjectTemplate* tpl, boo
     return EntityPlacement::Model;
 }
 
+std::string drawnModel(const ObjectTemplate& tpl, int state)
+{
+    return tpl.hasStates() ? stateModel(tpl, state) : tpl.modelChunk;
+}
+
+std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex& templates)
+{
+    std::vector<StateCount> counts;
+    for (size_t state = 0; state < kTemplateStateCount; ++state) {
+        counts.push_back({static_cast<int>(state), 0});
+    }
+    for (const EntityGroup& group : map.groups) {
+        for (const Entity& entity : group.entities) {
+            const ObjectTemplate* tpl =
+                entity.templateId != kNoTemplateId ? templates.find(entity.templateId) : nullptr;
+            if (tpl == nullptr || !tpl->hasStates() || !entity.hasTransform) {
+                continue;
+            }
+            for (StateCount& count : counts) {
+                count.pieces += stateModel(*tpl, count.state).empty() ? 0 : 1;
+            }
+        }
+    }
+    std::erase_if(counts, [](const StateCount& count) { return count.pieces == 0; });
+    return counts;
+}
+
 bool isEditorHelperModel(const std::string& modelChunk)
 {
     for (const char* prefix : kEditorNamespaces) {

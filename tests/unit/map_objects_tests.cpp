@@ -263,7 +263,7 @@ TEST_CASE("the objects of SlaveCamp become instanced batches on the landscape", 
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
     CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
 
     const render::MapObjectStats& stats = built.objects.stats;
     INFO("entities " << stats.entities << ", placed " << stats.placed << ", models " << built.objects.models.size()
@@ -337,7 +337,7 @@ TEST_CASE("Heaven's Peak places its world entities as models", "[render][gl][gam
     CHECK(loaded->displayName == "Heaven's Peak");
     render::MapScene built = render::buildMapScene(*loaded);
     CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
 
     const render::MapObjectStats& stats = built.objects.stats;
     INFO("entities " << stats.entities << ", placed " << stats.placed << ", models " << built.objects.models.size());
@@ -448,7 +448,7 @@ TEST_CASE("the foliage of the Mellow Hills is cut out where its maps are clear",
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
     CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
 
     // how far the rule reaches on the map with the most foliage of the game
     size_t cutoutParts = 0;
@@ -574,7 +574,7 @@ TEST_CASE("the oaks of the Mellow Hills wear their crowns on the map", "[render]
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
     CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
 
     // the sprite sheets among the placed models: the leaves of the oaks and
     // the other trees of the set
@@ -651,7 +651,7 @@ TEST_CASE("the models of SlaveCamp go up the same in slices as in one call", "[r
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
     CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
     render::numberMapPicks(built);
     REQUIRE(gl.context().makeCurrent());
 

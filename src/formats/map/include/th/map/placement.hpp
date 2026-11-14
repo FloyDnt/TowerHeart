@@ -34,6 +34,26 @@ enum class EntityPlacement : u8
 /// is nowhere to put a marker for them.
 [[nodiscard]] EntityPlacement placementOf(const Entity& entity, const ObjectTemplate* tpl, bool modelFound);
 
+/// The model a piece of `tpl` is drawn with while the view shows `state`: the
+/// model of that state for a template whose field 70 lists states
+/// (stateModel), the model of the template for every other one. Empty for none.
+[[nodiscard]] std::string drawnModel(const ObjectTemplate& tpl, int state);
+
+/// One state the structure pieces of a map are shown in, and how many of the
+/// placed pieces whose template lists states have a model in it.
+struct StateCount
+{
+    int state = 0;
+    size_t pieces = 0;
+
+    friend bool operator==(const StateCount&, const StateCount&) = default;
+};
+
+/// The states in which at least one placed structure piece of `map` whose
+/// template lists states has a model, in order, with the count of those pieces.
+/// Empty on a map without such pieces.
+[[nodiscard]] std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex& templates);
+
 /// Is `modelChunk` one of the stand-in models the map editor draws for
 /// entities that have no shape of their own? Two namespaces of the
 /// installation hold nothing else: MAPEDITOR (the point light, the trigger

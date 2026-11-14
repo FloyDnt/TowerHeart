@@ -131,6 +131,187 @@ MapModel modelOf(const ModelScene& scene)
     return model;
 }
 
+/// The walk of buildMapObjects() over the entities of a map: the packs it has
+/// opened, the models it has read and the scale range it has seen.
+class ObjectWalk
+{
+public:
+    ObjectWalk(const map::TemplateIndex& templates, PackOpener& packs, const MapObjectOptions& options,
+               MapObjects& built)
+        : m_templates(templates), m_packs(packs), m_options(options), m_built(built)
+    {}
+
+    /// Entity `e` of group `g`: an instance of its model, a piece its state
+    /// shown draws nothing for, or a count of why neither.
+    void place(const map::Entity& entity, u32 g, u32 e);
+
+    /// The counts that sum over the whole walk.
+    void finish();
+
+private:
+    PackReader* readerFor(const std::filesystem::path& file);
+    /// The entry of the models for `chunk`: -2 when no pack holds it, -1 when
+    /// the record could not be read.
+    int modelFor(const std::string& chunk);
+    void addInstance(MapModel& model, const MapInstance& instance, const map::Entity& entity, bool ranged);
+
+    const map::TemplateIndex& m_templates;
+    PackOpener& m_packs;
+    const MapObjectOptions& m_options;
+    MapObjects& m_built;
+    std::map<std::filesystem::path, PackReader> m_readers;
+    // the pictures of every model of the map, decoded once each
+    PictureCache m_pictures;
+    // model chunk to the entry of the models, -1 or -2 for a chunk that was
+    // tried and failed: a map names the same missing record hundreds of times
+    // and each of them would cost another failed read
+    std::unordered_map<std::string, int> m_known;
+    f32 m_minScale = std::numeric_limits<f32>::max();
+    f32 m_maxScale = std::numeric_limits<f32>::lowest();
+};
+
+PackReader* ObjectWalk::readerFor(const std::filesystem::path& file)
+{
+    const auto open = m_readers.find(file);
+    if (open != m_readers.end()) {
+        return open->second.loader ? &open->second : nullptr;
+    }
+    PackReader reader;
+    Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(file);
+    if (!pack) {
+        log::warning(kLog, "{}: {}", file::toUtf8(file), pack.error().message);
+        m_readers.emplace(file, PackReader{});
+        return nullptr;
+    }
+    reader.pack = std::move(*pack);
+    reader.loader = std::make_unique<geometry::GeometryLoader>(*reader.pack, m_options.source);
+    return &m_readers.emplace(file, std::move(reader)).first->second;
+}
+
+int ObjectWalk::modelFor(const std::string& chunk)
+{
+    if (const auto seen = m_known.find(chunk); seen != m_known.end()) {
+        return seen->second;
+    }
+    bool fromEnvironment = false;
+    const std::filesystem::path* holder =
+        map::modelPackFor(m_templates, m_built.environmentPack, chunk, &fromEnvironment);
+    if (holder == nullptr) {
+        // no pack holds it: a different miss than a record that would not read
+        m_known.emplace(chunk, -2);
+        return -2;
+    }
+    const std::filesystem::path file = *holder;
+    PackReader* reader = readerFor(file);
+    if (reader == nullptr) {
+        m_known.emplace(chunk, -1);
+        return -1;
+    }
+    // through the loader of the pack, so a mesh or a material two models
+    // share is parsed once; without the clips, which a copy standing in its
+    // rest pose never plays
+    ModelSceneOptions options;
+    options.animations = false;
+    options.loader = reader->loader.get();
+    options.pictures = &m_pictures;
+    Result<ModelScene> scene = loadModelScene(*reader->pack, chunk, m_options.source, options);
+    if (!scene) {
+        log::warning(kLog, "{}: {}", chunk, scene.error().message);
+        m_known.emplace(chunk, -1);
+        return -1;
+    }
+    MapModel model = modelOf(*scene);
+    if (model.parts.empty()) {
+        m_known.emplace(chunk, -1);
+        return -1;
+    }
+    model.pack = file;
+    model.fromEnvironmentPack = fromEnvironment;
+    const int index = static_cast<int>(m_built.models.size());
+    m_built.models.push_back(std::move(model));
+    m_known.emplace(chunk, index);
+    return index;
+}
+
+void ObjectWalk::place(const map::Entity& entity, u32 g, u32 e)
+{
+    MapObjectStats& stats = m_built.stats;
+    ++stats.entities;
+    if (entity.templateId == kNoTemplateId) {
+        ++stats.noTemplateId;
+        return;
+    }
+    const map::ObjectTemplate* tpl = m_templates.find(entity.templateId);
+    if (tpl == nullptr) {
+        ++stats.unresolvedTemplate;
+        return;
+    }
+    const std::string chunk = map::drawnModel(*tpl, m_options.state);
+    if (chunk.empty()) {
+        // a piece whose state shown has no model draws nothing, not even a
+        // marker; it keeps a place for its pick
+        if (tpl->hasStates() && entity.hasTransform) {
+            m_built.undrawn.push_back({entity.id, entity.templateId, g, e, instanceTransform(entity, 1.0f)});
+        } else {
+            ++stats.templateWithoutModel;
+        }
+        return;
+    }
+    if (!entity.hasTransform) {
+        ++stats.withoutTransform;
+        return;
+    }
+    const int index = modelFor(chunk);
+    if (index < 0) {
+        ++(index == -2 ? stats.modelMissing : stats.modelFailed);
+        return;
+    }
+    MapInstance instance;
+    instance.entityId = entity.id;
+    instance.templateId = entity.templateId;
+    instance.group = g;
+    instance.entity = e;
+    instance.family = entity.family();
+    instance.scale = instanceScale(*tpl, entity);
+    instance.viewDistance = tpl->viewDistance;
+    instance.seeded = entity.seedPresent && tpl->scaleMax > tpl->scaleMin;
+    instance.editorHelper = isEditorHelperModel(chunk);
+    addInstance(m_built.models[static_cast<size_t>(index)], instance, entity, tpl->scaleMax > tpl->scaleMin);
+}
+
+void ObjectWalk::addInstance(MapModel& model, const MapInstance& instance, const map::Entity& entity, bool ranged)
+{
+    MapObjectStats& stats = m_built.stats;
+    stats.editorHelpers += instance.editorHelper ? 1 : 0;
+    if (ranged) {
+        ++stats.scaleRanges;
+        m_minScale = std::min(m_minScale, instance.scale);
+        m_maxScale = std::max(m_maxScale, instance.scale);
+    }
+    stats.seededScales += instance.seeded ? 1 : 0;
+    model.transforms.push_back(instanceTransform(entity, instance.scale));
+    model.instances.push_back(instance);
+    glm::vec3 lo(0.0f);
+    glm::vec3 hi(0.0f);
+    transformBounds(model.transforms.back(), model.boundsMin, model.boundsMax, lo, hi);
+    model.instanceMin.push_back(lo);
+    model.instanceMax.push_back(hi);
+    ++stats.placed;
+}
+
+void ObjectWalk::finish()
+{
+    for (const MapModel& model : m_built.models) {
+        if (model.fromEnvironmentPack) {
+            m_built.stats.fromEnvironmentPack += model.transforms.size();
+        }
+    }
+    if (m_built.stats.scaleRanges > 0) {
+        m_built.stats.minScale = m_minScale;
+        m_built.stats.maxScale = m_maxScale;
+    }
+}
+
 } // namespace
 
 size_t MapObjects::instanceCount() const
@@ -182,169 +363,32 @@ glm::mat4 instanceTransform(const map::Entity& entity, f32 scale)
 }
 
 MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
-                           const geometry::PackSource* source, const MapObjectProgress& progress,
-                           const CancelToken* cancel)
+                           const MapObjectOptions& options)
 {
     MapObjects built;
+    built.state = options.state;
     // main list item 27 names a record of the environment pack, and the high
     // bits of a global id are the pack that created the record
     if (const auto found = templates.packFiles().find(map.environmentPackId()); found != templates.packFiles().end()) {
         built.environmentPack = found->second;
     }
-
-    std::map<std::filesystem::path, PackReader> readers;
-    // the pictures of every model of the map, decoded once each
-    PictureCache pictures;
-    // model chunk to the entry of built.models, -1 for a chunk that was tried
-    // and could not be read: a map names the same missing record hundreds of
-    // times and each of them would cost another failed read
-    std::unordered_map<std::string, int> known;
-    f32 minScale = std::numeric_limits<f32>::max();
-    f32 maxScale = std::numeric_limits<f32>::lowest();
-
-    const auto readerFor = [&](const std::filesystem::path& file) -> PackReader* {
-        const auto open = readers.find(file);
-        if (open != readers.end()) {
-            return open->second.loader ? &open->second : nullptr;
-        }
-        PackReader reader;
-        Result<std::shared_ptr<const container::Pack>> pack = packs.open(file);
-        if (!pack) {
-            log::warning(kLog, "{}: {}", file::toUtf8(file), pack.error().message);
-            readers.emplace(file, PackReader{});
-            return nullptr;
-        }
-        reader.pack = std::move(*pack);
-        reader.loader = std::make_unique<geometry::GeometryLoader>(*reader.pack, source);
-        return &readers.emplace(file, std::move(reader)).first->second;
-    };
-
-    const auto modelFor = [&](const std::string& chunk) -> int {
-        if (const auto seen = known.find(chunk); seen != known.end()) {
-            return seen->second;
-        }
-        bool fromEnvironment = false;
-        const std::filesystem::path* holder =
-            map::modelPackFor(templates, built.environmentPack, chunk, &fromEnvironment);
-        if (holder == nullptr) {
-            // no pack holds it: a different miss than a record that would not read
-            known.emplace(chunk, -2);
-            return -2;
-        }
-        const std::filesystem::path file = *holder;
-        PackReader* reader = readerFor(file);
-        if (reader == nullptr) {
-            known.emplace(chunk, -1);
-            return -1;
-        }
-        // through the loader of the pack, so a mesh or a material two models
-        // share is parsed once; without the clips, which a copy standing in
-        // its rest pose never plays
-        ModelSceneOptions options;
-        options.animations = false;
-        options.loader = reader->loader.get();
-        options.pictures = &pictures;
-        Result<ModelScene> scene = loadModelScene(*reader->pack, chunk, source, options);
-        if (!scene) {
-            log::warning(kLog, "{}: {}", chunk, scene.error().message);
-            known.emplace(chunk, -1);
-            return -1;
-        }
-        MapModel model = modelOf(*scene);
-        if (model.parts.empty()) {
-            known.emplace(chunk, -1);
-            return -1;
-        }
-        model.pack = file;
-        model.fromEnvironmentPack = fromEnvironment;
-        const int index = static_cast<int>(built.models.size());
-        built.models.push_back(std::move(model));
-        known.emplace(chunk, index);
-        return index;
-    };
-
-    size_t total = 0;
-    for (const map::EntityGroup& group : map.groups) {
-        total += group.entities.size();
-    }
+    ObjectWalk walk(templates, packs, options, built);
+    const size_t total = map.entityCount();
     size_t done = 0;
     for (size_t g = 0; g < map.groups.size(); ++g) {
         const map::EntityGroup& group = map.groups[g];
         for (size_t e = 0; e < group.entities.size(); ++e) {
-            if (cancel != nullptr && cancel->cancelled()) {
+            if (options.cancel != nullptr && options.cancel->cancelled()) {
                 return built;
             }
             ++done;
-            if (progress && (done % 256 == 0 || done == total)) {
-                progress(done, total);
+            if (options.progress && (done % 256 == 0 || done == total)) {
+                options.progress(done, total);
             }
-            const map::Entity& entity = group.entities[e];
-            ++built.stats.entities;
-            if (entity.templateId == kNoTemplateId) {
-                ++built.stats.noTemplateId;
-                continue;
-            }
-            const map::ObjectTemplate* tpl = templates.find(entity.templateId);
-            if (tpl == nullptr) {
-                ++built.stats.unresolvedTemplate;
-                continue;
-            }
-            if (tpl->modelChunk.empty()) {
-                ++built.stats.templateWithoutModel;
-                continue;
-            }
-            if (!entity.hasTransform) {
-                ++built.stats.withoutTransform;
-                continue;
-            }
-            const int index = modelFor(tpl->modelChunk);
-            if (index == -2) {
-                ++built.stats.modelMissing;
-                continue;
-            }
-            if (index < 0) {
-                ++built.stats.modelFailed;
-                continue;
-            }
-
-            MapModel& model = built.models[static_cast<size_t>(index)];
-            MapInstance instance;
-            instance.entityId = entity.id;
-            instance.templateId = entity.templateId;
-            instance.group = static_cast<u32>(g);
-            instance.entity = static_cast<u32>(e);
-            instance.family = entity.family();
-            instance.scale = instanceScale(*tpl, entity);
-            instance.viewDistance = tpl->viewDistance;
-            instance.seeded = entity.seedPresent && tpl->scaleMax > tpl->scaleMin;
-            instance.editorHelper = isEditorHelperModel(tpl->modelChunk);
-            built.stats.editorHelpers += instance.editorHelper ? 1 : 0;
-            if (tpl->scaleMax > tpl->scaleMin) {
-                ++built.stats.scaleRanges;
-                minScale = std::min(minScale, instance.scale);
-                maxScale = std::max(maxScale, instance.scale);
-            }
-            built.stats.seededScales += instance.seeded ? 1 : 0;
-            model.transforms.push_back(instanceTransform(entity, instance.scale));
-            model.instances.push_back(instance);
-            glm::vec3 lo(0.0f);
-            glm::vec3 hi(0.0f);
-            transformBounds(model.transforms.back(), model.boundsMin, model.boundsMax, lo, hi);
-            model.instanceMin.push_back(lo);
-            model.instanceMax.push_back(hi);
-            ++built.stats.placed;
+            walk.place(group.entities[e], static_cast<u32>(g), static_cast<u32>(e));
         }
     }
-
-    for (const MapModel& model : built.models) {
-        if (model.fromEnvironmentPack) {
-            built.stats.fromEnvironmentPack += model.transforms.size();
-        }
-    }
-    if (built.stats.scaleRanges > 0) {
-        built.stats.minScale = minScale;
-        built.stats.maxScale = maxScale;
-    }
+    walk.finish();
     return built;
 }
 

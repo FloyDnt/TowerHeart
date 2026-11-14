@@ -36,7 +36,11 @@ on the command line.
    - A **map** loads its landscape and every placed object under the sky of its lighting preset. The
      *Map* panel switches families of objects, editor helpers, spawn groups, cutscene cameras, links,
      script calls, point lights and environment zones on and off, picks the lighting preset and the
-     object groups, and sets the groups the way one of the map states of the file does. Click an object
+     object groups, and sets the groups the way one of the map states of the file does. Its *Structure
+     states* list draws every structure piece whose template lists states (the rooms of the Tower among
+     them) in the state picked, 0 when a map opens, each number with the count of the pieces that have
+     a model in it, and a piece without one is left out of the view while the *Outliner* still selects
+     it. Click an object
      to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
      it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
      while `1` `3` `7` turn the view to the front, side and top of the point it looks at (the

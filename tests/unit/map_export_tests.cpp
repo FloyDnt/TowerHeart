@@ -934,7 +934,7 @@ TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
 
     // the objects as the viewport places them
     th::test::CachePacks packs(installation->packs);
-    const render::MapObjects objects = render::buildMapObjects(*parsed, *index, packs, installation->source.get());
+    const render::MapObjects objects = render::buildMapObjects(*parsed, *index, packs, {installation->source.get()});
     CHECK(built->counts.placed == objects.stats.placed);
     CHECK(built->counts.placed == 1465);
     CHECK(built->counts.models == objects.models.size());

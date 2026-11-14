@@ -726,6 +726,18 @@ void numberMapPicks(MapScene& built)
             built.picks.push_back(pick);
         }
     }
+    // ids no copy on the GPU carries: a selection holds such a piece, a click
+    // never names it
+    for (size_t u = 0; u < built.objects.undrawn.size(); ++u) {
+        const MapUndrawnPiece& piece = built.objects.undrawn[u];
+        MapPick pick;
+        pick.entityId = piece.entityId;
+        pick.templateId = piece.templateId;
+        pick.group = piece.group;
+        pick.entity = piece.entity;
+        pick.undrawn = static_cast<int>(u);
+        built.picks.push_back(pick);
+    }
 }
 
 const MapPick* mapPickOf(const MapScene& built, u32 pickId)
@@ -749,6 +761,11 @@ geometry::Obb mapPickBounds(const MapScene& built, const MapPick& pick)
         if (pick.instance < batch.transforms.size()) {
             return transformedObb(batch.transforms[pick.instance], batch.localMin, batch.localMax);
         }
+    }
+    if (pick.undrawn >= 0 && static_cast<size_t>(pick.undrawn) < built.objects.undrawn.size()) {
+        // nothing drawn, so a box of no size at the place of the piece
+        return transformedObb(built.objects.undrawn[static_cast<size_t>(pick.undrawn)].transform, glm::vec3(0.0f),
+                              glm::vec3(0.0f));
     }
     return {};
 }

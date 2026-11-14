@@ -161,8 +161,10 @@ struct WaterBasinQuad
 };
 
 /// What one pick id of an open map names: the entity behind the copy that was
-/// hit, and where that copy stands among the batches. The two indices are
-/// exclusive - a pick is either an instance of a placed model or a marker.
+/// hit, and where that copy stands among the batches. The three indices are
+/// exclusive - a pick is an instance of a placed model, a marker, or a piece
+/// its state shown draws nothing for, which no click on the viewport answers
+/// with and a selection made elsewhere holds.
 struct MapPick
 {
     u32 entityId = 0;               // field 10 of the record
@@ -171,6 +173,7 @@ struct MapPick
     u32 entity = 0;                 // index into the entities of that group
     int model = -1;                 // index into MapObjects::models
     int markerBatch = -1;           // index into MapMarkers::batches
+    int undrawn = -1;               // index into MapObjects::undrawn
     u32 instance = 0;               // place among the transforms of that batch
 };
 

@@ -272,7 +272,7 @@ TEST_CASE("a click on SlaveCamp answers with the entity under it", "[render][gl]
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
     CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
     built.markers = render::buildMapMarkers(*loaded, built.objects);
     render::numberMapPicks(built);
     // every instance and every marker takes an id but the cutscene cameras,

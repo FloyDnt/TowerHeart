@@ -102,6 +102,11 @@ public:
     /// switch that hides selected entities takes them out of the selection,
     /// the current one passing to the first shown one that stays.
     void setFilter(const render::MapFilter& filter);
+    /// Draws the structure pieces of the open map in `state`, a view of the
+    /// tool (0 when a map opens, kept while it is read again; the scene says
+    /// which in MapObjects::state): the objects of the map built again as a
+    /// reload does, the selection and the camera kept.
+    void setViewState(int state);
     /// Where the selected entity stands among the batches, or null when
     /// nothing is selected.
     [[nodiscard]] const render::MapPick* pick() const;
@@ -201,6 +206,8 @@ private:
         /// again by ids.
         bool reload = false;
         EditSessions::MapSelection selection;
+        /// The state the structure pieces are drawn in.
+        int state = 0;
     };
 
     /// The work of one map job, stage by stage (map_part.cpp).
@@ -256,6 +263,8 @@ private:
     std::vector<u32> m_selection;
     /// The switches of the Map panel the selection follows (setFilter()).
     render::MapFilter m_mapFilter;
+    /// The state the next reading of the open map draws its pieces in.
+    int m_viewState = 0;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
     MapLeaveGuard m_mapLeaveGuard;
 };

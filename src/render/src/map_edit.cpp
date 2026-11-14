@@ -43,10 +43,133 @@ void placeInstance(MapModel& model, size_t index, const map::Entity& entity)
                     model.instanceMax[index]);
 }
 
+/// The ends of the links and of the arrows of the calls at the entity, where it stands.
+void placeLineEnds(MapScene& built, const map::Entity& entity)
+{
+    const glm::vec3 position = toGlm(entity.position);
+    for (MapLink& link : built.links.links) {
+        if (link.fromId == entity.id) {
+            link.from = position;
+        }
+        if (link.toId == entity.id) {
+            link.to = position;
+        }
+    }
+    for (map::ScriptArrow& arrow : built.calls.arrows) {
+        if (arrow.fromId == entity.id) {
+            arrow.from = entity.position;
+        }
+        if (arrow.toId == entity.id) {
+            arrow.to = entity.position;
+        }
+    }
+}
+
 /// The two marker batches stand for the same thing: one family, or one layer.
 bool sameBatch(const MapMarkerBatch& a, const MapMarkerBatch& b)
 {
     return a.kind == b.kind && (a.kind != MarkerKind::Family || a.family == b.family);
+}
+
+/// Every instance, zone and undrawn place of the entity `sourceId` copied for
+/// `entity`, placed where it stands.
+void addCopies(MapObjects& objects, std::vector<MapZone>& zones, const map::Entity& entity, u32 sourceId)
+{
+    size_t added = 0;
+    for (MapModel& model : objects.models) {
+        const size_t count = model.instances.size();
+        for (size_t i = 0; i < count; ++i) {
+            if (model.instances[i].entityId != sourceId) {
+                continue;
+            }
+            MapInstance instance = model.instances[i];
+            instance.entityId = entity.id;
+            model.instances.push_back(instance);
+            model.transforms.emplace_back(1.0f);
+            model.instanceMin.emplace_back(0.0f);
+            model.instanceMax.emplace_back(0.0f);
+            placeInstance(model, model.instances.size() - 1, entity);
+            ++added;
+        }
+    }
+    // a copy of a piece its state shows nothing for shows nothing either
+    const size_t undrawn = objects.undrawn.size();
+    for (size_t i = 0; i < undrawn; ++i) {
+        if (objects.undrawn[i].entityId == sourceId) {
+            MapUndrawnPiece piece = objects.undrawn[i];
+            piece.entityId = entity.id;
+            piece.transform = instanceTransform(entity, 1.0f);
+            objects.undrawn.push_back(piece);
+        }
+    }
+    const size_t zoneCount = zones.size();
+    for (size_t i = 0; i < zoneCount; ++i) {
+        if (zones[i].zone.entityId == sourceId) {
+            MapZone zone = zones[i];
+            zone.zone.entityId = entity.id;
+            zone.zone.position = entity.position;
+            zone.zone.scriptName = entity.scriptName;
+            zones.push_back(std::move(zone));
+        }
+    }
+    ++objects.stats.entities;
+    objects.stats.placed += added;
+}
+
+/// The instances, the undrawn place and the zone of `entityId` taken out.
+void removeEntity(MapObjects& objects, std::vector<MapZone>& zones, u32 entityId)
+{
+    size_t removed = 0;
+    for (MapModel& model : objects.models) {
+        for (size_t i = model.instances.size(); i-- > 0;) {
+            if (model.instances[i].entityId != entityId) {
+                continue;
+            }
+            const auto at = static_cast<std::ptrdiff_t>(i);
+            model.instances.erase(model.instances.begin() + at);
+            model.transforms.erase(model.transforms.begin() + at);
+            model.instanceMin.erase(model.instanceMin.begin() + at);
+            model.instanceMax.erase(model.instanceMax.begin() + at);
+            ++removed;
+        }
+    }
+    std::erase_if(objects.undrawn, [entityId](const MapUndrawnPiece& piece) { return piece.entityId == entityId; });
+    std::erase_if(zones, [entityId](const MapZone& zone) { return zone.zone.entityId == entityId; });
+    objects.stats.entities -= objects.stats.entities > 0 ? 1 : 0;
+    objects.stats.placed -= std::min(objects.stats.placed, removed);
+}
+
+/// The group and entity indices of every instance, undrawn place and zone read
+/// off the file after the edit; false when one names an entity it lacks.
+bool readPlaces(MapObjects& objects, std::vector<MapZone>& zones, const std::unordered_map<u32, EntityPlace>& places)
+{
+    const auto take = [&places](u32 entityId, u32& group, u32& entity) {
+        const auto place = places.find(entityId);
+        if (place == places.end()) {
+            return false;
+        }
+        group = place->second.group;
+        entity = place->second.entity;
+        return true;
+    };
+    for (MapModel& model : objects.models) {
+        for (MapInstance& instance : model.instances) {
+            if (!take(instance.entityId, instance.group, instance.entity)) {
+                return false;
+            }
+        }
+    }
+    for (MapUndrawnPiece& piece : objects.undrawn) {
+        if (!take(piece.entityId, piece.group, piece.entity)) {
+            return false;
+        }
+    }
+    for (MapZone& zone : zones) {
+        if (!take(zone.zone.entityId, zone.zone.group, zone.zone.entity)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -83,6 +206,11 @@ PlacedCopies placeMapEntity(MapScene& built, const map::Entity& entity)
             }
         }
     }
+    for (MapUndrawnPiece& piece : built.objects.undrawn) {
+        if (piece.entityId == entity.id) {
+            piece.transform = instanceTransform(entity, 1.0f);
+        }
+    }
     const glm::vec3 position = toGlm(entity.position);
     for (MapMarkerBatch& batch : built.markers.batches) {
         if (batch.kind == MarkerKind::CutsceneCamera) {
@@ -108,22 +236,7 @@ PlacedCopies placeMapEntity(MapScene& built, const map::Entity& entity)
             zone.zone.position = entity.position;
         }
     }
-    for (MapLink& link : built.links.links) {
-        if (link.fromId == entity.id) {
-            link.from = position;
-        }
-        if (link.toId == entity.id) {
-            link.to = position;
-        }
-    }
-    for (map::ScriptArrow& arrow : built.calls.arrows) {
-        if (arrow.fromId == entity.id) {
-            arrow.from = entity.position;
-        }
-        if (arrow.toId == entity.id) {
-            arrow.to = entity.position;
-        }
-    }
+    placeLineEnds(built, entity);
     return placed;
 }
 
@@ -146,85 +259,16 @@ bool updateMapScene(MapScene& built, const map::Map& map, std::span<const MapEnt
     std::vector<MapZone> zones = built.zones;
     std::vector<const map::Entity*> moved;
     for (const MapEntityUpdate& update : updates) {
-        const u32 entityId = update.entityId;
-        const u32 sourceId = update.sourceId;
-        const auto found = places.find(entityId);
+        const auto found = places.find(update.entityId);
         switch (update.change) {
         case MapEntityChange::Moved: moved.push_back(found->second.record); break; // placed below, on the scene itself
-        case MapEntityChange::Added: {
-            const map::Entity& entity = *found->second.record;
-            size_t added = 0;
-            for (MapModel& model : objects.models) {
-                const size_t count = model.instances.size();
-                for (size_t i = 0; i < count; ++i) {
-                    if (model.instances[i].entityId != sourceId) {
-                        continue;
-                    }
-                    MapInstance instance = model.instances[i];
-                    instance.entityId = entityId;
-                    model.instances.push_back(instance);
-                    model.transforms.emplace_back(1.0f);
-                    model.instanceMin.emplace_back(0.0f);
-                    model.instanceMax.emplace_back(0.0f);
-                    placeInstance(model, model.instances.size() - 1, entity);
-                    ++added;
-                }
-            }
-            const size_t zoneCount = zones.size();
-            for (size_t i = 0; i < zoneCount; ++i) {
-                if (zones[i].zone.entityId == sourceId) {
-                    MapZone zone = zones[i];
-                    zone.zone.entityId = entityId;
-                    zone.zone.position = entity.position;
-                    zone.zone.scriptName = entity.scriptName;
-                    zones.push_back(std::move(zone));
-                }
-            }
-            ++objects.stats.entities;
-            objects.stats.placed += added;
-            break;
-        }
-        case MapEntityChange::Removed: {
-            size_t removed = 0;
-            for (MapModel& model : objects.models) {
-                for (size_t i = model.instances.size(); i-- > 0;) {
-                    if (model.instances[i].entityId != entityId) {
-                        continue;
-                    }
-                    const auto at = static_cast<std::ptrdiff_t>(i);
-                    model.instances.erase(model.instances.begin() + at);
-                    model.transforms.erase(model.transforms.begin() + at);
-                    model.instanceMin.erase(model.instanceMin.begin() + at);
-                    model.instanceMax.erase(model.instanceMax.begin() + at);
-                    ++removed;
-                }
-            }
-            std::erase_if(zones, [entityId](const MapZone& zone) { return zone.zone.entityId == entityId; });
-            objects.stats.entities -= objects.stats.entities > 0 ? 1 : 0;
-            objects.stats.placed -= std::min(objects.stats.placed, removed);
-            break;
-        }
+        case MapEntityChange::Added: addCopies(objects, zones, *found->second.record, update.sourceId); break;
+        case MapEntityChange::Removed: removeEntity(objects, zones, update.entityId); break;
         }
     }
-
     // the places of the entities after the edit, read off the file
-    for (MapModel& model : objects.models) {
-        for (MapInstance& instance : model.instances) {
-            const auto place = places.find(instance.entityId);
-            if (place == places.end()) {
-                return false;
-            }
-            instance.group = place->second.group;
-            instance.entity = place->second.entity;
-        }
-    }
-    for (MapZone& zone : zones) {
-        const auto place = places.find(zone.zone.entityId);
-        if (place == places.end()) {
-            return false;
-        }
-        zone.zone.group = place->second.group;
-        zone.zone.entity = place->second.entity;
+    if (!readPlaces(objects, zones, places)) {
+        return false;
     }
 
     // the markers follow from the file and the instances; each batch draws
