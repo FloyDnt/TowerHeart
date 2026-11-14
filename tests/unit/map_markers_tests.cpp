@@ -4,6 +4,7 @@
 // themselves when the machine cannot create an OpenGL 4.5 context.
 
 #include "map_fixture.hpp"
+#include "outliner_tree.hpp"
 #include "test_env.hpp"
 
 #include <th/map/map.hpp>
@@ -791,4 +792,100 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         REQUIRE(bare);
         CHECK(differingPixels(*withHelpers, *bare) > static_cast<size_t>(kSize) * kSize / 20);
     }
+}
+
+namespace {
+
+/// The rows of the Spawn groups section of the Outliner, by name.
+std::map<std::string, const app::OutlinerRow*> spawnRowsOf(const app::OutlinerTree& tree)
+{
+    std::map<std::string, const app::OutlinerRow*> rows;
+    for (const app::OutlinerRow& top : tree.rows) {
+        if (top.kind == app::OutlinerKind::Section && top.section == app::OutlinerSection::SpawnGroups) {
+            for (const app::OutlinerRow& row : top.children) {
+                rows[row.name] = &row;
+            }
+        }
+    }
+    return rows;
+}
+
+/// The ids of the entities whose field 70 names `link`, sorted.
+std::vector<u32> linkedTo(const map::Map& file, u32 link)
+{
+    std::vector<u32> linked;
+    for (const map::EntityGroup& group : file.groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (entity.linkId == link) {
+                linked.push_back(entity.id);
+            }
+        }
+    }
+    std::sort(linked.begin(), linked.end());
+    return linked;
+}
+
+/// The id of the entity the first pick of `entityId` names, the way the
+/// application finds the current entity of a selection; zero for none.
+u32 entityOfFirstPick(const render::MapScene& built, const map::Map& file, u32 entityId)
+{
+    const auto pick = std::find_if(built.picks.begin(), built.picks.end(),
+                                   [entityId](const render::MapPick& each) { return each.entityId == entityId; });
+    return pick == built.picks.end() ? 0 : file.groups[pick->group].entities[pick->entity].id;
+}
+
+} // namespace
+
+TEST_CASE("the spawn group rows of the Slave Camp select the points of their groups", "[render][map][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_01/Sub 01 - Slave Camp", "SlaveCamp.omp"));
+    REQUIRE(loaded);
+
+    // the row of A_SPWN_BACKUP holds the entities of its three points, those
+    // whose field 70 names the group, which is what the Inspector reads
+    const app::OutlinerTree tree = app::buildOutlinerTree(*loaded, {}, {});
+    std::map<std::string, const app::OutlinerRow*> spawnRows = spawnRowsOf(tree);
+    REQUIRE(spawnRows.size() == 4);
+    const app::OutlinerRow* backup = spawnRows["A_SPWN_BACKUP"];
+    REQUIRE(backup != nullptr);
+    CHECK(backup->id == 33554741u);
+    const std::vector<u32> points{33554592, 33555197, 33555189};
+    CHECK(app::outlinerSelectionOf(*backup) == points);
+    CHECK(linkedTo(*loaded, backup->id) == std::vector<u32>{33554592, 33555189, 33555197});
+    // the other three groups have no point on this map: a click selects nothing
+    CHECK(app::outlinerSelectionOf(*spawnRows["SLAVE_1"]).empty());
+    CHECK(app::outlinerSelectionOf(*spawnRows["SLAVE_2"]).empty());
+    CHECK(app::outlinerSelectionOf(*spawnRows["HALFLING_THROWER"]).empty());
+
+    // what the application selects for them: all three pass the filter with
+    // 33554592 as the current one, and each pick names its own entity
+    const render::ShownSelection shown = render::shownSelection(*loaded, render::MapFilter{}, points);
+    CHECK(shown.ids == points);
+    CHECK(shown.current == 33554592u);
+    render::MapScene built = render::buildMapScene(*loaded);
+    CachePacks opener(installation->packs);
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.markers = render::buildMapMarkers(*loaded, built.objects);
+    render::numberMapPicks(built);
+    for (const u32 id : points) {
+        CHECK(entityOfFirstPick(built, *loaded, id) == id);
+    }
+
+    // the sacks the run read: the click on A_SPWN_BACKUP opened BASE and
+    // scrolled the tree to the row of its first point, BASE 1225, and the next
+    // clicks at the old places of A_SPWN_BACKUP and SLAVE_2 met the rows 12
+    // and 14 below it, two of the Sacks - Stack of BASE
+    const std::optional<app::OutlinerPlace> first = tree.placeOf(33554592);
+    REQUIRE(first);
+    CHECK(first->group == 0);
+    CHECK(first->child == 1225);
+    CHECK(tree.rows[0].children[first->child + 12].id == 33555099u);
+    CHECK(tree.rows[0].children[first->child + 14].id == 33555155u);
 }

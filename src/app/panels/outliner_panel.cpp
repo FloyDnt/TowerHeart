@@ -24,6 +24,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPalette>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QStyle>
 #include <QStyledItemDelegate>
@@ -755,11 +756,8 @@ OutlinerPanel::OutlinerPanel(AppContext& context, QWidget* parent) : QWidget(par
     // a click on a check box hides or shows and nothing else: the selection
     // stays as it is
     connect(m_view, &QAbstractItemView::clicked, this, [this, view](const QModelIndex& index) {
-        if (view->onCheckBox()) {
-            return;
-        }
-        if (const OutlinerRow* row = m_model->rowAt(index)) {
-            activateRow(*row, QGuiApplication::keyboardModifiers());
+        if (!view->onCheckBox()) {
+            onClicked(index);
         }
     });
     connect(m_view, &QAbstractItemView::doubleClicked, this, [this, view](const QModelIndex& index) {
@@ -983,6 +981,12 @@ void OutlinerPanel::syncSelection()
         i = last + 1;
     }
     selectionModel->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    // a click on a row of this panel leaves the tree as it is: a group opened
+    // above that row, or a scroll to the first point of a spawn group, moves
+    // the rows under the pointer, and the next click lands on another row
+    if (m_clickedSelection) {
+        return;
+    }
     // the rows of the selection are revealed: their groups opened, the
     // current one scrolled to and made the current row
     for (const quintptr parent : parents) {
@@ -1067,6 +1071,14 @@ void OutlinerPanel::activateRow(const OutlinerRow& row, Qt::KeyboardModifiers mo
     }
 }
 
+void OutlinerPanel::onClicked(const QModelIndex& index)
+{
+    if (const OutlinerRow* row = m_model->rowAt(index)) {
+        const QScopedValueRollback<bool> clicked(m_clickedSelection, true);
+        activateRow(*row, QGuiApplication::keyboardModifiers());
+    }
+}
+
 void OutlinerPanel::onDoubleClicked(const QModelIndex& index)
 {
     const OutlinerRow* row = m_model->rowAt(index);
@@ -1098,6 +1110,7 @@ void OutlinerPanel::showContextMenu(const QPoint& where)
     const bool hiddenEntity = row->kind == OutlinerKind::Entity && m_model->entityHidden(*row);
     if (row->kind == OutlinerKind::Entity && row->placed && !hiddenEntity &&
         std::find(selection.begin(), selection.end(), row->id) == selection.end()) {
+        const QScopedValueRollback<bool> clicked(m_clickedSelection, true);
         activateRow(*row, Qt::NoModifier);
     }
     // the menu of an entity acts on the selection it is in; the one of a
