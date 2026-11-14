@@ -39,7 +39,7 @@ std::unordered_map<u32, EntityPlace> placesOf(const map::Map& map)
 void placeInstance(MapModel& model, size_t index, const map::Entity& entity)
 {
     model.transforms[index] = instanceTransform(entity, model.instances[index].scale);
-    transformBounds(model.transforms[index], model.boundsMin, model.boundsMax, model.instanceMin[index],
+    transformBounds(model.transforms[index], model.drawnMin, model.drawnMax, model.instanceMin[index],
                     model.instanceMax[index]);
 }
 

@@ -84,50 +84,67 @@ void meshBounds(const geometry::Mesh& mesh, const glm::mat4& transform, glm::vec
     }
 }
 
-/// Turns a model read for the viewport into the batches a map places. A part
+/// The batch of one drawable part of a model read for the viewport. A part
 /// deformed by a skeleton is baked into its rest pose; a part tied to a single
 /// bone rides that bone's matrix, which folds into the part transform.
+MapModelPart mapPartOf(const ModelPart& part)
+{
+    MapModelPart out;
+    out.diffuse = part.diffuse;
+    out.textureChunk = part.textureChunk;
+    out.look = part.look;
+    out.transform = part.transform;
+    if (!part.skinMatrices.empty()) {
+        if (part.mesh->skinned) {
+            out.mesh = std::make_shared<const geometry::Mesh>(bakeRestPose(*part.mesh, part.skinMatrices));
+        } else {
+            // a palette of one on a mesh without bone columns: the whole
+            // mesh rides that matrix, exactly as the renderer draws it
+            out.mesh = part.mesh;
+            out.transform = part.transform * part.skinMatrices.front();
+        }
+    } else {
+        out.mesh = part.mesh;
+    }
+    out.triangleCount = part.triangleCount;
+    meshBounds(*out.mesh, out.transform, out.boundsMin, out.boundsMax);
+    return out;
+}
+
+/// Turns a model read for the viewport into the batches a map places, with
+/// the box of the model (boxParts) and the box of everything it draws.
 MapModel modelOf(const ModelScene& scene)
 {
     MapModel model;
     model.chunk = scene.model.chunk;
     model.name = scene.model.name;
+    const std::vector<size_t> boxed = boxParts(scene.parts);
     glm::vec3 min(std::numeric_limits<float>::max());
     glm::vec3 max(std::numeric_limits<float>::lowest());
-    for (const ModelPart& part : scene.parts) {
+    glm::vec3 drawnMin = min;
+    glm::vec3 drawnMax = max;
+    for (size_t i = 0; i < scene.parts.size(); ++i) {
+        const ModelPart& part = scene.parts[i];
         if (!part.drawable || !part.mesh) {
             continue;
         }
-        MapModelPart out;
-        out.diffuse = part.diffuse;
-        out.textureChunk = part.textureChunk;
-        out.look = part.look;
-        out.transform = part.transform;
-        if (!part.skinMatrices.empty()) {
-            if (part.mesh->skinned) {
-                out.mesh = std::make_shared<const geometry::Mesh>(bakeRestPose(*part.mesh, part.skinMatrices));
-                model.restBaked = true;
-            } else {
-                // a palette of one on a mesh without bone columns: the whole
-                // mesh rides that matrix, exactly as the renderer draws it
-                out.mesh = part.mesh;
-                out.transform = part.transform * part.skinMatrices.front();
-            }
-        } else {
-            out.mesh = part.mesh;
+        model.restBaked = model.restBaked || (!part.skinMatrices.empty() && part.mesh->skinned);
+        MapModelPart out = mapPartOf(part);
+        drawnMin = glm::min(drawnMin, out.boundsMin);
+        drawnMax = glm::max(drawnMax, out.boundsMax);
+        if (std::binary_search(boxed.begin(), boxed.end(), i)) {
+            min = glm::min(min, out.boundsMin);
+            max = glm::max(max, out.boundsMax);
         }
-        out.triangleCount = part.triangleCount;
-        meshBounds(*out.mesh, out.transform, out.boundsMin, out.boundsMax);
-        min = glm::min(min, out.boundsMin);
-        max = glm::max(max, out.boundsMax);
         model.parts.push_back(std::move(out));
     }
     if (model.parts.empty()) {
-        min = glm::vec3(0.0f);
-        max = glm::vec3(0.0f);
+        min = max = drawnMin = drawnMax = glm::vec3(0.0f);
     }
     model.boundsMin = min;
     model.boundsMax = max;
+    model.drawnMin = drawnMin;
+    model.drawnMax = drawnMax;
     return model;
 }
 
@@ -293,7 +310,7 @@ void ObjectWalk::addInstance(MapModel& model, const MapInstance& instance, const
     model.instances.push_back(instance);
     glm::vec3 lo(0.0f);
     glm::vec3 hi(0.0f);
-    transformBounds(model.transforms.back(), model.boundsMin, model.boundsMax, lo, hi);
+    transformBounds(model.transforms.back(), model.drawnMin, model.drawnMax, lo, hi);
     model.instanceMin.push_back(lo);
     model.instanceMax.push_back(hi);
     ++stats.placed;

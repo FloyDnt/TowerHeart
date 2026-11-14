@@ -99,7 +99,7 @@ struct MapModel
     /// One matrix per placement, in the order the entities were walked.
     std::vector<glm::mat4> transforms;
     std::vector<MapInstance> instances; // aligned with transforms
-    /// World box of every placement: the box of the whole model carried
+    /// World box of every placement: the drawn box of the model carried
     /// through its matrix. Aligned with transforms, precomputed so a frustum
     /// pass over the copies costs plane tests alone.
     std::vector<glm::vec3> instanceMin;
@@ -108,8 +108,15 @@ struct MapModel
     /// id of instance i is pickBase + i. Zero until numberMapPicks() ran, and
     /// the batch then goes up without per instance ids.
     u32 pickBase = 0;
-    glm::vec3 boundsMin{0.0f}; // union of the part boxes
+    /// Box of the model: the union of the boxes of the parts boxParts()
+    /// names, so without a helper box beside other parts. The box of a pick,
+    /// its pivot and the framing of a selection.
+    glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
+    /// Union of the boxes of every part, a helper box too: everything a copy
+    /// draws, so the box it is culled by.
+    glm::vec3 drawnMin{0.0f};
+    glm::vec3 drawnMax{0.0f};
 };
 
 /// Why the entities of a map did or did not become instances. Everything here

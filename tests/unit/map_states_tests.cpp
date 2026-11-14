@@ -1,5 +1,5 @@
 // The structure pieces of a map drawn in a state: what a piece draws, as a
-// plain function, and the scene of the Tower in the states 0 and 1.
+// plain function, and the scene of the Tower in the states 0, 1 and 5.
 
 #include "map_fixture.hpp"
 #include "test_env.hpp"
@@ -13,6 +13,7 @@
 
 #include <glm/glm.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <memory>
@@ -21,10 +22,12 @@
 
 using namespace th;
 using namespace th::test;
+using Catch::Approx;
 
 namespace {
 
 constexpr u32 kThroneEntity = 33'554'446; // BLOCK_025, template 163578639
+constexpr u32 kHullEntity = 33'554'468;   // Tower_Exterior_HullArea1Broken_004, model OBJ\23
 const std::string kStandIn{map::kStateStandIn};
 
 /// The objects of the tower drawn in `state`, with their markers and picks.
@@ -86,6 +89,13 @@ size_t drawnPieces(const render::MapScene& built, const map::TemplateIndex& inde
     return count;
 }
 
+/// How far the middle of the box of a pick lies from a place.
+float pivotOf(const render::MapScene& built, const render::MapPick& pick, const Vec3& place)
+{
+    const geometry::Obb box = render::mapPickBounds(built, pick);
+    return glm::distance(glm::vec3(box.center.x, box.center.y, box.center.z), glm::vec3(place.x, place.y, place.z));
+}
+
 /// The throne draws `chunk`: its box is the box of that model, not the box of
 /// the stand-in, and its pivot (its position) lies off the middle of it.
 void checkThrone(const render::MapScene& built, const Vec3& place, const std::string& chunk)
@@ -102,10 +112,11 @@ void checkThrone(const render::MapScene& built, const Vec3& place, const std::st
     const render::MapModel* standIn = modelNamed(built, kStandIn);
     REQUIRE(standIn != nullptr);
     CHECK(half != (standIn->boundsMax - standIn->boundsMin) * 0.5f);
-    const float pivot =
-        glm::distance(glm::vec3(box.center.x, box.center.y, box.center.z), glm::vec3(place.x, place.y, place.z));
+    // the box of the throne mesh alone: the helper box at the origin of the
+    // piece stays out of it (it read 28.95, 28.93 and 29.46 with the box)
+    const float pivot = pivotOf(built, *pick, place);
     INFO("the pivot lies " << pivot << " units from the middle of " << chunk);
-    CHECK(pivot > 20.0f);
+    CHECK(pivot == Approx(57.0f).margin(0.5f));
 }
 
 /// No piece its state draws nothing for is a marker, and each has a pick.
@@ -179,4 +190,17 @@ TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]"
     CHECK(fixed.objects.undrawn.size() == 152 - 56);
     checkThrone(fixed, throne->position, "[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\141");
     checkUndrawn(fixed);
+
+    // state 5, the final corrupt look: the throne 56.89, 57.08 and 57.02
+    // units from the middle of its model in the states 0, 1 and 5
+    const render::MapScene corrupt = towerIn(*tower, index, *installation, 5);
+    checkThrone(corrupt, throne->position, "[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\145");
+
+    // the hull piece names the helper box of the throne first, with a floor
+    // material: its box is that of its 17 other meshes (90.41 with the box)
+    const map::Entity* hull = entityOf(*tower, kHullEntity);
+    const render::MapPick* hullPick = pickOf(broken, kHullEntity);
+    REQUIRE(hull != nullptr);
+    REQUIRE(hullPick != nullptr);
+    CHECK(pivotOf(broken, *hullPick, hull->position) == Approx(95.35f).margin(0.01f));
 }

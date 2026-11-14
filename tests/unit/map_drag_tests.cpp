@@ -255,6 +255,8 @@ render::MapScene sceneOf(const map::Map& file)
     model.chunk = "[TEST]OBJ\\1";
     model.boundsMin = glm::vec3(-0.5f, 0.0f, -0.5f);
     model.boundsMax = glm::vec3(0.5f, 2.0f, 0.5f);
+    model.drawnMin = model.boundsMin;
+    model.drawnMax = model.boundsMax;
     for (u32 e = 0; e < 2; ++e) {
         const map::Entity& entity = file.groups[0].entities[e];
         render::MapInstance instance;
