@@ -15,6 +15,11 @@
 
 namespace th::exporter {
 
+/// The state the structure pieces whose template lists states go out in, and
+/// the one the entity report names their model in: the state a map opens in
+/// in the viewer.
+inline constexpr int kExportedState = 0;
+
 /// Lower case, singular name of an entity family, in the style
 /// asset_kind_name() uses for machine readable output.
 [[nodiscard]] std::string familyName(map::EntityFamily family);
@@ -51,9 +56,11 @@ struct MapTemplateCounts
 /// needs and not meant for a hot path.
 [[nodiscard]] const map::Entity* findMapEntity(const map::Map& map, u32 id);
 
-/// Adds templateName, modelChunk, family and scale to one entity's JSON, plus
-/// targetName when the entity is a spawner whose target resolves to a named
-/// entity: most targets are logic entities (sides, squads, script agents)
+/// Adds templateName, modelChunk (the model the template names itself),
+/// drawnModel (the one the entity is drawn and exported with in
+/// kExportedState, map::drawnModel; empty for none), family and scale to one
+/// entity's JSON, plus targetName when the entity is a spawner whose target
+/// resolves to a named entity: most targets are logic entities (sides, squads, script agents)
 /// named through field 60 rather than a template, so that name is tried
 /// first, with the target's template name as a fallback. A pure function
 /// over Map + TemplateIndex so the --json path and its test build the exact
@@ -67,7 +74,8 @@ void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity,
 
 /// The full CSV text (UTF-8, comma separated, header row) of every entity of
 /// `map`, resolved against `templates`: id, template, templateName, family,
-/// group, x, y, z, yaw, scale, script, modelChunk, targetId.
+/// group, x, y, z, yaw, scale, script, modelChunk, targetId, drawnModel. The
+/// last column came last so that a reader by position keeps the others.
 [[nodiscard]] std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templates);
 
 /// The calls of the scripts of `map` the way the map command prints them

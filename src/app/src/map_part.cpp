@@ -116,6 +116,7 @@ public:
         if (scene->tiles.empty()) {
             return Status(Error("no terrain in " + file::toUtf8(path)));
         }
+        scene->objects.state = slot.state; // the state the objects are built in
         m_stages.mark("terrain");
         if (Status placed = placeObjects(catalog, *parsed, *scene); !placed) {
             return placed;
@@ -181,13 +182,16 @@ private:
         // its eviction as soon as the map is read
         const project::InstallationPacks source(*chunks, m_project.packs());
         CachePacks opener(m_project.packs());
-        scene.objects = render::buildMapObjects(
-            parsed, **templates, opener, &source,
-            [this](size_t done, size_t total) {
-                m_progress(0.45f + 0.5f * (total != 0 ? static_cast<float>(done) / static_cast<float>(total) : 1.0f),
-                           std::to_string(done) + " of " + std::to_string(total) + " entities");
-            },
-            &m_cancel);
+        render::MapObjectOptions options;
+        options.source = &source;
+        options.progress = [this](size_t done, size_t total) {
+            m_progress(0.45f + 0.5f * (total != 0 ? static_cast<float>(done) / static_cast<float>(total) : 1.0f),
+                       std::to_string(done) + " of " + std::to_string(total) + " entities");
+        };
+        options.cancel = &m_cancel;
+        options.state = scene.objects.state;
+        scene.objects = render::buildMapObjects(parsed, **templates, opener, options);
+        scene.objects.stateCounts = map::structureStateCounts(parsed, **templates);
         if (m_cancel.cancelled()) {
             return Status(Error(kCancelledMessage));
         }
@@ -299,6 +303,15 @@ void MapPart::reloadMap(std::optional<EditSessions::MapSelection> selection)
     startMapJob(*entry, session ? session->sharedBytes() : nullptr, true, std::move(selection));
 }
 
+void MapPart::setViewState(int state)
+{
+    if (!m_mapScene || state == m_mapScene->objects.state) {
+        return;
+    }
+    m_viewState = state;
+    reloadMap();
+}
+
 void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload,
                           std::optional<EditSessions::MapSelection> selection)
 {
@@ -313,6 +326,7 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     auto slot = std::make_shared<MapSlot>();
     slot->ref = catalog->refOf(entry);
     slot->reload = reload;
+    slot->state = reload ? m_viewState : 0; // a map opens in state 0
     if (selection) {
         slot->selection = std::move(*selection);
     } else if (reload) {
@@ -372,6 +386,7 @@ void MapPart::adoptMap(quint64 id)
         return;
     }
     m_mapScene = slot->scene;
+    m_viewState = m_mapScene->objects.state;
     m_map = slot->map;
     m_mapBytes = slot->bytes;
     m_mapScripts = slot->scripts;

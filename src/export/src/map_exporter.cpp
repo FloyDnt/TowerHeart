@@ -302,6 +302,72 @@ int mergeModel(GltfScene& into, GltfScene model, const std::string& groupName,
     return static_cast<int>(into.groups.size()) - 1;
 }
 
+/// The models of one map export, each read once by its chunk.
+struct ModelReader
+{
+    const map::TemplateIndex& templates;
+    const ExportContext& context;
+    // the pack the map names through main list item 27 holds the copy of a
+    // model the map itself loaded, which wins over the first pack by path
+    std::filesystem::path environmentPack;
+    std::unordered_map<std::string, ModelEntry> models;
+    std::unordered_map<std::string, int> textureOfChunk;
+};
+
+/// One model read into the scene of `built`, or why it could not be.
+ModelEntry readModelEntry(ModelReader& reader, const std::string& chunk, MapGltfScene& built,
+                          std::vector<std::string>& warnings)
+{
+    ModelEntry entry;
+    bool fromEnvironment = false;
+    const std::filesystem::path* holder =
+        map::modelPackFor(reader.templates, reader.environmentPack, chunk, &fromEnvironment);
+    if (holder == nullptr) {
+        entry.missing = true;
+        warnings.push_back("no pack of the installation holds the model " + chunk);
+        return entry;
+    }
+    const Result<std::shared_ptr<const container::Pack>> pack = reader.context.openPack(*holder);
+    Result<GltfScene> read =
+        pack ? buildGltfScene(**pack, chunk, reader.context, warnings, ClipSelection::None, SkinPose::Rest)
+             : Result<GltfScene>(pack.error());
+    if (!read) {
+        warnings.push_back(chunk + ": " + read.error().message);
+        return entry;
+    }
+    entry.fromEnvironmentPack = fromEnvironment;
+    entry.group = mergeModel(built.scene, std::move(*read), chunk, reader.textureOfChunk, entry.triangles);
+    if (entry.group < 0) {
+        warnings.push_back("no geometry in the model " + chunk);
+    } else {
+        ++built.counts.models;
+        built.counts.modelTriangles += entry.triangles;
+    }
+    return entry;
+}
+
+/// The model `chunk` names, read the first time an entity names it; null for
+/// no chunk. Counted per entity, the way the viewport counts them: one missing
+/// record costs every copy that names it.
+const ModelEntry* modelEntry(ModelReader& reader, const std::string& chunk, MapGltfScene& built,
+                             std::vector<std::string>& warnings)
+{
+    if (chunk.empty()) {
+        return nullptr;
+    }
+    auto known = reader.models.find(chunk);
+    if (known == reader.models.end()) {
+        known = reader.models.emplace(chunk, readModelEntry(reader, chunk, built, warnings)).first;
+    }
+    const ModelEntry& model = known->second;
+    if (model.group < 0 && model.missing) {
+        ++built.counts.modelMissing;
+    } else if (model.group < 0) {
+        ++built.counts.modelFailed;
+    }
+    return &model;
+}
+
 } // namespace
 
 geometry::Mesh buildTerrainMesh(const map::Terrain& terrain)
@@ -558,6 +624,8 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
 {
     MapGltfScene built;
     built.scene.name = map.displayName.empty() ? map.mapId : map.displayName;
+    built.scene.extras = json::Value::object();
+    built.scene.extras.set("structureState", kExportedState);
 
     // the landscape first: one mesh, its own material, and the albedo baked
     // with the arithmetic of the terrain shader
@@ -615,15 +683,10 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
         return Error(kCancelledMessage);
     }
 
-    // the pack the map names through main list item 27 holds the copy of a
-    // model the map itself loaded, which wins over the first pack by path
-    std::filesystem::path environmentPack;
+    ModelReader reader{templates, context, {}, {}, {}};
     if (const auto found = templates.packFiles().find(map.environmentPackId()); found != templates.packFiles().end()) {
-        environmentPack = found->second;
+        reader.environmentPack = found->second;
     }
-
-    std::unordered_map<std::string, ModelEntry> models; // by model chunk
-    std::unordered_map<std::string, int> textureOfChunk;
 
     size_t total = 0;
     for (const map::EntityGroup& group : map.groups) {
@@ -652,17 +715,19 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
 
             const map::ObjectTemplate* tpl =
                 entity.templateId != map::kNoTemplateId ? templates.find(entity.templateId) : nullptr;
+            // a structure piece goes out with the model of the exported state
+            const std::string chunk = tpl != nullptr ? map::drawnModel(*tpl, kExportedState) : std::string();
             if (entity.templateId == map::kNoTemplateId) {
                 ++built.counts.noTemplateId;
             } else if (tpl == nullptr) {
                 ++built.counts.unresolvedTemplate;
-            } else if (tpl->modelChunk.empty()) {
+            } else if (chunk.empty()) {
                 ++built.counts.templateWithoutModel;
             }
             if (tpl != nullptr) {
-                placement.modelChunk = tpl->modelChunk;
+                placement.modelChunk = chunk;
                 placement.scale = map::instanceScale(*tpl, entity);
-                placement.editorHelper = map::isEditorHelperModel(tpl->modelChunk);
+                placement.editorHelper = map::isEditorHelperModel(chunk);
             }
             if (!entity.hasTransform) {
                 placement.kind = map::EntityPlacement::Skipped;
@@ -671,49 +736,7 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
                 continue;
             }
 
-            const ModelEntry* model = nullptr;
-            if (tpl != nullptr && !tpl->modelChunk.empty()) {
-                const auto known = models.find(tpl->modelChunk);
-                if (known != models.end()) {
-                    model = &known->second;
-                } else {
-                    ModelEntry entry;
-                    bool fromEnvironment = false;
-                    const std::filesystem::path* holder =
-                        map::modelPackFor(templates, environmentPack, tpl->modelChunk, &fromEnvironment);
-                    if (holder == nullptr) {
-                        entry.missing = true;
-                        warnings.push_back("no pack of the installation holds the model " + tpl->modelChunk);
-                    } else {
-                        const Result<std::shared_ptr<const container::Pack>> pack = context.openPack(*holder);
-                        Result<GltfScene> read = pack ? buildGltfScene(**pack, tpl->modelChunk, context, warnings,
-                                                                       ClipSelection::None, SkinPose::Rest)
-                                                      : Result<GltfScene>(pack.error());
-                        if (!read) {
-                            warnings.push_back(tpl->modelChunk + ": " + read.error().message);
-                        } else {
-                            entry.fromEnvironmentPack = fromEnvironment;
-                            entry.group = mergeModel(built.scene, std::move(*read), tpl->modelChunk, textureOfChunk,
-                                                     entry.triangles);
-                            if (entry.group < 0) {
-                                warnings.push_back("no geometry in the model " + tpl->modelChunk);
-                            } else {
-                                ++built.counts.models;
-                                built.counts.modelTriangles += entry.triangles;
-                            }
-                        }
-                    }
-                    model = &models.emplace(tpl->modelChunk, entry).first->second;
-                }
-                // counted per entity, the way the viewport counts them: one
-                // missing record costs every copy that names it
-                if (model->group < 0 && model->missing) {
-                    ++built.counts.modelMissing;
-                } else if (model->group < 0) {
-                    ++built.counts.modelFailed;
-                }
-            }
-
+            const ModelEntry* model = modelEntry(reader, chunk, built, warnings);
             const int modelGroup = model != nullptr ? model->group : -1;
             placement.kind = map::placementOf(entity, tpl, modelGroup >= 0);
             if (placement.kind == map::EntityPlacement::Model) {

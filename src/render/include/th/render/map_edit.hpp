@@ -44,14 +44,15 @@ enum class MapEntityChange : u8
 /// describes, without building the scene again:
 ///
 /// - Moved: placeMapEntity() with the entity as `map` holds it;
-/// - Added: every instance and zone of the entity `sourceId` copied for the
-///   new entity `entityId`, placed where `map` puts it (the model, the scale
-///   and the preset of the original);
-/// - Removed: the instances and the zone of `entityId` taken out;
+/// - Added: every instance, undrawn piece and zone of the entity `sourceId`
+///   copied for the new entity `entityId`, placed where `map` puts it (the
+///   model, the scale and the preset of the original);
+/// - Removed: the instances, the undrawn piece and the zone of `entityId`
+///   taken out;
 ///
-/// then the group and entity indices of every instance and zone read off
-/// `map` again (an entity taken out moves the ones behind it in its group
-/// down by one, a copy stands at the end of its group), the markers sorted
+/// then the group and entity indices of every instance, undrawn piece and zone
+/// read off `map` again (an entity taken out moves the ones behind it in its
+/// group down by one, a copy stands at the end of its group), the markers sorted
 /// again from the file and the instances (buildMapMarkers(), every batch
 /// keeping the item it was uploaded into), the links and the lights read
 /// again, and the pick ids numbered again. The calls of the scripts are the

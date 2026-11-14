@@ -99,7 +99,7 @@ struct MapModel
     /// One matrix per placement, in the order the entities were walked.
     std::vector<glm::mat4> transforms;
     std::vector<MapInstance> instances; // aligned with transforms
-    /// World box of every placement: the box of the whole model carried
+    /// World box of every placement: the drawn box of the model carried
     /// through its matrix. Aligned with transforms, precomputed so a frustum
     /// pass over the copies costs plane tests alone.
     std::vector<glm::vec3> instanceMin;
@@ -108,8 +108,15 @@ struct MapModel
     /// id of instance i is pickBase + i. Zero until numberMapPicks() ran, and
     /// the batch then goes up without per instance ids.
     u32 pickBase = 0;
-    glm::vec3 boundsMin{0.0f}; // union of the part boxes
+    /// Box of the model: the union of the boxes of the parts boxParts()
+    /// names, so without a helper box beside other parts. The box of a pick,
+    /// its pivot and the framing of a selection.
+    glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
+    /// Union of the boxes of every part, a helper box too: everything a copy
+    /// draws, so the box it is culled by.
+    glm::vec3 drawnMin{0.0f};
+    glm::vec3 drawnMax{0.0f};
 };
 
 /// Why the entities of a map did or did not become instances. Everything here
@@ -133,6 +140,19 @@ struct MapObjectStats
     f32 maxScale = 1.0f;
 };
 
+/// A structure piece whose template lists states and whose state shown has no
+/// model: nothing is drawn for it, neither a model nor a marker, so the
+/// viewport cannot pick it, but it keeps a pick id, so a selection made
+/// elsewhere (the Outliner) holds it and the gizmo stands at its place.
+struct MapUndrawnPiece
+{
+    u32 entityId = 0;
+    u32 templateId = 0;
+    u32 group = 0;             // index into map.groups
+    u32 entity = 0;            // index into the entities of that group
+    glm::mat4 transform{1.0f}; // its instance matrix at the plain scale
+};
+
 /// Every model a map places, with the instance matrices behind it. Built off
 /// the OpenGL thread; uploadMapObjects() then turns the batches into draw
 /// items.
@@ -143,6 +163,13 @@ struct MapObjects
     /// Pack the map names through main list item 27, empty when no pack of the
     /// installation carries that id.
     std::filesystem::path environmentPack;
+    /// The state the structure pieces whose template lists states are drawn
+    /// in, and the pieces it has no model for, in the order of the entities.
+    int state = 0;
+    std::vector<MapUndrawnPiece> undrawn;
+    /// The states in which a placed piece has a model, with the count of those
+    /// pieces (map::structureStateCounts); filled by whoever builds the scene.
+    std::vector<map::StateCount> stateCounts;
 
     [[nodiscard]] size_t instanceCount() const;
     /// One batch per drawable slot of every placed model: the draw calls the
@@ -155,18 +182,29 @@ struct MapObjects
 /// Progress of the entity walk: how many entities have been looked at.
 using MapObjectProgress = std::function<void(size_t done, size_t total)>;
 
+/// How buildMapObjects() reads the models of a map.
+struct MapObjectOptions
+{
+    /// Resolves the meshes, materials and pictures a model names in other
+    /// packs; may be null.
+    const geometry::PackSource* source = nullptr;
+    MapObjectProgress progress;
+    const CancelToken* cancel = nullptr;
+    /// The state the structure pieces whose template lists states are drawn
+    /// in (map::drawnModel); 0 when a map opens.
+    int state = 0;
+};
+
 /// Resolves every entity of `map` to a model and collects the instance
 /// matrices: entity field 11 names a template, the template names a drawable
-/// record, and the record is read from the environment pack of the map when
+/// record (the one of the state shown, for a structure template that lists
+/// states), and the record is read from the environment pack of the map when
 /// that pack holds it, otherwise from the first pack by sorted path. The
 /// instance matrix is the position and the rotation of the entity with the
-/// scale the template range and the seed byte give.
-///
-/// `source` resolves the meshes, materials and pictures a model names in other
-/// packs and may be null. Nothing here touches OpenGL.
+/// scale the template range and the seed byte give. Nothing here touches
+/// OpenGL.
 [[nodiscard]] MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templates, PackOpener& packs,
-                                         const geometry::PackSource* source, const MapObjectProgress& progress = {},
-                                         const CancelToken* cancel = nullptr);
+                                         const MapObjectOptions& options);
 
 /// Uploads every batch of `built` and appends it to `scene`, noting on each
 /// part the item it became. The parts of one model share one instance buffer,

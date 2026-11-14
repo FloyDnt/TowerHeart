@@ -568,7 +568,7 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
     REQUIRE(loaded);
     render::MapScene built = render::buildMapScene(*loaded);
     CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
     built.markers = render::buildMapMarkers(*loaded, built.objects);
 
     const render::MapMarkerStats& stats = built.markers.stats;
@@ -871,7 +871,7 @@ TEST_CASE("the spawn group rows of the Slave Camp select the points of their gro
     CHECK(shown.current == 33554592u);
     render::MapScene built = render::buildMapScene(*loaded);
     CachePacks opener(installation->packs);
-    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, {installation->source.get()});
     built.markers = render::buildMapMarkers(*loaded, built.objects);
     render::numberMapPicks(built);
     for (const u32 id : points) {

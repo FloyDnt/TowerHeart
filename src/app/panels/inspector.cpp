@@ -773,7 +773,10 @@ void addIdentityRows(const EntityView& view, const AppContext& context)
             modelRow->setForeground(1, QBrush(QColor(120, 180, 250)));
         }
     } else {
-        row(QStringLiteral("Model"), QStringLiteral("marker"));
+        // a structure piece whose state shown has no model draws nothing at all
+        row(QStringLiteral("Model"), pick.undrawn >= 0
+                                         ? QStringLiteral("none in the state shown (%1)").arg(scene.objects.state)
+                                         : QStringLiteral("marker"));
     }
 
     row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity.family())));
@@ -789,6 +792,10 @@ void addPivotRow(const EntityView& view)
     const map::Entity& entity = view.entity;
     const render::MapPick& pick = view.pick;
     const auto row = [&view](const QString& key, const QString& value) { return entityRow(view.tree, key, value); };
+    if (pick.undrawn >= 0) {
+        row(QStringLiteral("Pivot"), QStringLiteral("its position; the state shown draws no model"));
+        return;
+    }
     // an entity turns about its position: how far that lies from the middle
     // of what it draws says how far a turn swings the model
     const geometry::Obb box = render::mapPickBounds(view.scene, pick);
@@ -806,6 +813,43 @@ void addPivotRow(const EntityView& view)
                           "Alt held it turns in place, about that centre, its position carried round it")
                .arg(distance, 0, 'f', 2)
                .arg(vectorText(Vec3{box.center.x, box.center.y, box.center.z})));
+}
+
+/// The states the template of a structure piece lists, state n being entry
+/// 40 + n of its field 70: the model link of each, the one the view shows
+/// marked.
+void addStateRows(const EntityView& view)
+{
+    const map::ObjectTemplate* tpl = view.tpl;
+    if (tpl == nullptr || !tpl->hasStates()) {
+        return;
+    }
+    const int shown = view.scene.objects.state;
+    auto* states = entityRow(view.tree, QStringLiteral("States"), QStringLiteral("state %1 shown").arg(shown));
+    states->setToolTip(1, QStringLiteral("The states field 70 of the template lists, each with the model its link "
+                                         "names; the one the Structure states of the Map panel shows is marked. A "
+                                         "link without a chunk leaves the model of the template (field 50), and the "
+                                         "stand-in of the tower draws nothing"));
+    for (size_t n = 0; n < tpl->states.size(); ++n) {
+        const map::TemplateState& link = tpl->states[n];
+        const QString name = QString::fromStdString(link.name);
+        const QString text = !link.chunk.empty()  ? name
+                             : !link.name.empty() ? QStringLiteral("%1 (a name alone)").arg(name)
+                                                  : QStringLiteral("none");
+        const bool current = static_cast<int>(n) == shown;
+        auto* state =
+            new QTreeWidgetItem(states, {current ? QStringLiteral("%1 shown").arg(n) : QString::number(n), text});
+        const std::string model = map::stateModel(*tpl, static_cast<int>(n));
+        state->setToolTip(1, model.empty() ? QStringLiteral("draws nothing")
+                                           : QStringLiteral("draws %1").arg(QString::fromStdString(model)));
+        if (current) {
+            QFont bold = state->font(0);
+            bold.setBold(true);
+            state->setFont(0, bold);
+            state->setFont(1, bold);
+        }
+    }
+    states->setExpanded(true);
 }
 
 /// The rotation, its angles and the quarter turns of a structure piece, edited
@@ -1040,6 +1084,7 @@ void Inspector::showEntity()
     }
     const EntityView view{m_entity, *entity, *pick, *built, *file, m_context.mapTemplate(), target, m_context.edits()};
     addIdentityRows(view, m_context);
+    addStateRows(view);
     addPivotRow(view);
     // the rotation and the seed are edited here as well, as one request on
     // field 21 (typed as angles) and on field 41

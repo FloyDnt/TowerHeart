@@ -13,6 +13,14 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QListWidget;
+class QVBoxLayout;
+
+namespace th::map {
+struct Map;
+}
+namespace th::render {
+struct MapScene;
+}
 
 namespace th::app {
 
@@ -87,6 +95,14 @@ private:
     /// Moves the group switches the way map state `index` of the open map
     /// does; a negative index moves nothing.
     void applyState(int index);
+    /// The boxes that pick one of a list: the lighting variant, the map state
+    /// that moves the group switches, the state the structure pieces are
+    /// drawn in.
+    void addChoiceBoxes(QVBoxLayout* switches);
+    /// Their lists for the open map; `file` and `scene` null while none is.
+    void refreshChoices(const map::Map* file, const render::MapScene* scene);
+    /// The list of the structure states alone, after a map was read again.
+    void refreshStructureStates(const render::MapScene* scene);
 
     AppContext& m_context;
     render::MapFilter m_filter;
@@ -104,6 +120,10 @@ private:
     /// The map states of item 35; picking one moves the group switches the
     /// way the state does (1 on, 0 off, -1 as they are).
     QComboBox* m_states = nullptr;
+    /// The states the structure pieces can be drawn in (MapObjects::stateCounts),
+    /// hidden with its label on a map without such pieces.
+    QComboBox* m_structureStates = nullptr;
+    QLabel* m_structureLabel = nullptr;
     QListWidget* m_groups = nullptr;
     QLabel* m_counts = nullptr;
     /// "3 entities selected" while the map has a selection.

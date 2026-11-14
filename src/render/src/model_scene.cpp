@@ -50,6 +50,21 @@ void growBounds(const geometry::Mesh& mesh, const geometry::Skeleton* skeleton, 
     }
 }
 
+/// Frames a model by the positions its box parts draw, not by the box of the
+/// model record.
+void boundModel(ModelScene& built)
+{
+    const geometry::Skeleton* skeleton = built.skeleton();
+    glm::vec3 min(std::numeric_limits<float>::max());
+    glm::vec3 max(std::numeric_limits<float>::lowest());
+    for (const size_t i : boxParts(built.parts)) {
+        const ModelPart& part = built.parts[i];
+        growBounds(*part.mesh, part.skinned ? skeleton : nullptr, built.worlds, part.transform, min, max);
+    }
+    built.boundsMin = min;
+    built.boundsMax = max;
+}
+
 /// The diffuse map a material names, with the chunk it came from so that two
 /// parts of one texture end up on one GPU texture.
 struct DiffuseMap
@@ -298,6 +313,47 @@ size_t ModelScene::textureCount() const
     return chunks.size();
 }
 
+bool isHelperBox(const geometry::Mesh& mesh)
+{
+    // a cube with a normal of its own on every face: four corners per face
+    constexpr size_t kVertices = 24;
+    constexpr size_t kIndices = 36;
+    constexpr float kHalf = 0.5f;
+    // 457 of the boxes lie within a millionth of the halves; the pivot block
+    // of Armory_Block_001 is 0.0004 off, the next box of that shape 0.0085
+    constexpr float kTolerance = 1e-3f;
+    if (mesh.vertices.size() != kVertices || mesh.indices.size() != kIndices) {
+        return false;
+    }
+    const glm::mat4 placement = placementOf(mesh);
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    for (const geometry::Vertex& vertex : mesh.vertices) {
+        const glm::vec3 p(placement * glm::vec4(vertex.position.x, vertex.position.y, vertex.position.z, 1.0f));
+        if (glm::any(glm::greaterThan(glm::abs(glm::abs(p) - kHalf), glm::vec3(kTolerance)))) {
+            return false;
+        }
+        lo = glm::min(lo, p);
+        hi = glm::max(hi, p);
+    }
+    // every corner at a half on every axis, and both halves met on each
+    return glm::all(glm::lessThan(lo, glm::vec3(0.0f))) && glm::all(glm::greaterThan(hi, glm::vec3(0.0f)));
+}
+
+std::vector<size_t> boxParts(const std::vector<ModelPart>& parts)
+{
+    std::vector<size_t> body;
+    std::vector<size_t> helpers;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const ModelPart& part = parts[i];
+        if (!part.drawable || !part.mesh) {
+            continue;
+        }
+        (isHelperBox(*part.mesh) ? helpers : body).push_back(i);
+    }
+    return body.empty() ? helpers : body;
+}
+
 Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string& chunk,
                                   const geometry::PackSource* source, const ModelSceneOptions& options)
 {
@@ -331,8 +387,6 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
         }
     }
 
-    glm::vec3 min(std::numeric_limits<float>::max());
-    glm::vec3 max(std::numeric_limits<float>::lowest());
     std::unordered_map<std::string, MaterialMaps> maps;
     built.parts.reserve(built.model.meshes.size());
     for (const geometry::ModelMesh& slot : built.model.meshes) {
@@ -375,16 +429,12 @@ Result<ModelScene> loadModelScene(const container::Pack& pack, const std::string
         part.look = map.look;
         part.mesh = slot.mesh;
         part.drawable = true;
-        // framed by the positions that are actually drawn, not by the box of
-        // the model record
-        growBounds(mesh, part.skinned ? skeleton : nullptr, built.worlds, part.transform, min, max);
         built.parts.push_back(std::move(part));
     }
     if (built.drawableParts() == 0) {
         return Error("nothing to draw in the model " + chunk);
     }
-    built.boundsMin = min;
-    built.boundsMax = max;
+    boundModel(built);
     return built;
 }
 

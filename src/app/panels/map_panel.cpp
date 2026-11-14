@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace th::app {
 namespace {
@@ -157,23 +158,7 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     // the label and the tooltip of this one carry counts, so refresh() writes them
     switches->addWidget(m_zones);
 
-    auto* environmentLabel = new QLabel(QStringLiteral("Environment"));
-    environmentLabel->setObjectName(QStringLiteral("hint"));
-    switches->addWidget(environmentLabel);
-    m_environment = new QComboBox;
-    m_environment->setToolTip(
-        QStringLiteral("Lighting variants of the map: the preset it starts with, the one the editor had selected, "
-                       "and the ones its environment influencer zones switch to in the game"));
-    switches->addWidget(m_environment);
-
-    auto* statesLabel = new QLabel(QStringLiteral("Map state"));
-    statesLabel->setObjectName(QStringLiteral("hint"));
-    switches->addWidget(statesLabel);
-    m_states = new QComboBox;
-    m_states->setToolTip(QStringLiteral(
-        "Map states of the file (item 35): picking one switches the groups the state puts at 1 on and the "
-        "ones it puts at 0 off, and leaves the rest as they are; the state the map starts in is DEFAULT"));
-    switches->addWidget(m_states);
+    addChoiceBoxes(switches);
 
     auto* groupsLabel = new QLabel(QStringLiteral("Groups"));
     groupsLabel->setObjectName(QStringLiteral("hint"));
@@ -236,16 +221,6 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     connect(m_calls, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_lights, &QCheckBox::toggled, this, [this](bool) { publish(); });
     connect(m_zones, &QCheckBox::toggled, this, [this](bool) { publish(); });
-    connect(m_states, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (!m_loading) {
-            applyState(index - 1); // the first entry leaves the groups alone
-        }
-    });
-    connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (!m_loading && index >= 0) {
-            emit environmentSelected(index);
-        }
-    });
     connect(m_groups, &QListWidget::itemChanged, this, [this](QListWidgetItem*) { publish(); });
     connect(all, &QPushButton::clicked, this, [this]() { setAllGroups(true); });
     connect(none, &QPushButton::clicked, this, [this]() { setAllGroups(false); });
@@ -260,6 +235,107 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     });
 
     refresh();
+}
+
+void MapPanel::addChoiceBoxes(QVBoxLayout* switches)
+{
+    const auto labelled = [switches](const QString& title, QComboBox* box, const QString& tip) {
+        auto* label = new QLabel(title);
+        label->setObjectName(QStringLiteral("hint"));
+        switches->addWidget(label);
+        box->setToolTip(tip);
+        switches->addWidget(box);
+        return label;
+    };
+    m_environment = new QComboBox;
+    labelled(QStringLiteral("Environment"), m_environment,
+             QStringLiteral("Lighting variants of the map: the preset it starts with, the one the editor had "
+                            "selected, and the ones its environment influencer zones switch to in the game"));
+    m_states = new QComboBox;
+    labelled(QStringLiteral("Map state"), m_states,
+             QStringLiteral("Map states of the file (item 35): picking one switches the groups the state puts at 1 on "
+                            "and the ones it puts at 0 off, and leaves the rest as they are; the state the map starts "
+                            "in is DEFAULT"));
+    m_structureStates = new QComboBox;
+    m_structureLabel = labelled(
+        QStringLiteral("Structure states"), m_structureStates,
+        QStringLiteral("The states of the structure pieces whose template lists them: every such piece is drawn with "
+                       "the model of the state shown, and a piece with none in it is not drawn. Beside each number "
+                       "the count of the pieces that have a model in it. A view of the tool, not a moment of the "
+                       "game: the scripts set the pieces one by one, and the states of a map are of several kinds "
+                       "(the look of the tower, a fill level, an upgrade, a style)"));
+    connect(m_states, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (!m_loading) {
+            applyState(index - 1); // the first entry leaves the groups alone
+        }
+    });
+    connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (!m_loading && index >= 0) {
+            emit environmentSelected(index);
+        }
+    });
+    connect(m_structureStates, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (!m_loading && index >= 0) {
+            m_context.setMapViewState(m_structureStates->itemData(index).toInt());
+        }
+    });
+    connect(&m_context, &AppContext::mapReloaded, this,
+            [this]() { refreshStructureStates(m_context.mapScene().get()); });
+}
+
+void MapPanel::refreshChoices(const map::Map* file, const render::MapScene* scene)
+{
+    // the map states of item 35 behind a first entry that leaves the groups
+    // where they are
+    m_states->clear();
+    m_states->addItem(QStringLiteral("(groups as switched)"));
+    static const std::vector<map::MapState> noStates;
+    for (const map::MapState& state : file != nullptr ? file->states : noStates) {
+        size_t on = 0;
+        size_t off = 0;
+        for (const map::MapStateLayer& layer : state.layers) {
+            on += layer.value == 1 ? 1 : 0;
+            off += layer.value == 0 ? 1 : 0;
+        }
+        m_states->addItem(
+            QStringLiteral("%1 (%2 on, %3 off of %4)")
+                .arg(QString::fromStdString(state.name), counted(on), counted(off), counted(state.layers.size())));
+    }
+    m_states->setCurrentIndex(0);
+    m_states->setEnabled(m_states->count() > 1);
+
+    // the lighting variants of the map, the active (start) one first; a map
+    // of a single preset shows it greyed rather than an empty box
+    m_environment->clear();
+    if (scene != nullptr) {
+        for (const render::MapEnvironmentChoice& choice : scene->environments) {
+            m_environment->addItem(environmentLabel(choice));
+        }
+        m_environment->setCurrentIndex(m_environment->count() > 0 ? 0 : -1);
+    }
+    m_environment->setEnabled(m_environment->count() > 1);
+
+    refreshStructureStates(scene);
+}
+
+void MapPanel::refreshStructureStates(const render::MapScene* scene)
+{
+    // the states the structure pieces are drawn in, absent on a map whose
+    // pieces have none; a reload after an edit or a change of the state
+    // comes here alone, the switches staying as they are
+    const bool loading = std::exchange(m_loading, true);
+    m_structureStates->clear();
+    static const std::vector<map::StateCount> noCounts;
+    for (const map::StateCount& count : scene != nullptr ? scene->objects.stateCounts : noCounts) {
+        m_structureStates->addItem(QStringLiteral("%1 (%2)")
+                                       .arg(count.state)
+                                       .arg(plural(count.pieces, QStringLiteral("piece"), QStringLiteral("pieces"))),
+                                   count.state);
+    }
+    m_structureStates->setCurrentIndex(m_structureStates->findData(scene != nullptr ? scene->objects.state : 0));
+    m_structureLabel->setVisible(m_structureStates->count() > 0);
+    m_structureStates->setVisible(m_structureStates->count() > 0);
+    m_loading = loading;
 }
 
 void MapPanel::refresh()
@@ -369,36 +445,7 @@ void MapPanel::refresh()
                             .arg(counted(zones), counted(ownRange)));
     m_zones->setEnabled(zones != 0);
 
-    // the map states of item 35 behind a first entry that leaves the groups
-    // where they are
-    m_states->clear();
-    m_states->addItem(QStringLiteral("(groups as switched)"));
-    if (open) {
-        for (const map::MapState& state : file->states) {
-            size_t on = 0;
-            size_t off = 0;
-            for (const map::MapStateLayer& layer : state.layers) {
-                on += layer.value == 1 ? 1 : 0;
-                off += layer.value == 0 ? 1 : 0;
-            }
-            m_states->addItem(
-                QStringLiteral("%1 (%2 on, %3 off of %4)")
-                    .arg(QString::fromStdString(state.name), counted(on), counted(off), counted(state.layers.size())));
-        }
-    }
-    m_states->setCurrentIndex(0);
-    m_states->setEnabled(m_states->count() > 1);
-
-    // the lighting variants of the map, the active (start) one first; a map
-    // of a single preset shows it greyed rather than an empty box
-    m_environment->clear();
-    if (open && scene != nullptr) {
-        for (const render::MapEnvironmentChoice& choice : scene->environments) {
-            m_environment->addItem(environmentLabel(choice));
-        }
-        m_environment->setCurrentIndex(m_environment->count() > 0 ? 0 : -1);
-    }
-    m_environment->setEnabled(m_environment->count() > 1);
+    refreshChoices(file.get(), open ? scene.get() : nullptr);
 
     m_groups->clear();
     if (open) {

@@ -143,6 +143,7 @@ public:
         m_map.selectEntities(ids, add, current);
     }
     void setMapFilter(const render::MapFilter& filter) { m_map.setFilter(filter); }
+    void setMapViewState(int state) { m_map.setViewState(state); }
     [[nodiscard]] const render::MapPick* mapPick() const { return m_map.pick(); }
     [[nodiscard]] const map::Entity* mapEntity() const { return m_map.entity(); }
     [[nodiscard]] const map::ObjectTemplate* mapTemplate() const { return m_map.entityTemplate(); }

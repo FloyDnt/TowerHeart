@@ -64,6 +64,31 @@ geometry::Obb boxOf(const glm::vec3& lo, const glm::vec3& hi)
     return box;
 }
 
+/// What became of every entity of the file, so that one walk in file order can
+/// build the batches: 0 nothing, 1 a model, or no marker either (a piece whose
+/// state shown has no model), 2 a stand-in of the editor.
+std::vector<std::vector<u8>> placedEntities(const map::Map& map, const MapObjects& objects)
+{
+    std::vector<std::vector<u8>> placed(map.groups.size());
+    for (size_t g = 0; g < map.groups.size(); ++g) {
+        placed[g].assign(map.groups[g].entities.size(), 0);
+    }
+    const auto mark = [&placed](u32 group, u32 entity, u8 what) {
+        if (group < placed.size() && entity < placed[group].size()) {
+            placed[group][entity] = what;
+        }
+    };
+    for (const MapModel& model : objects.models) {
+        for (const MapInstance& instance : model.instances) {
+            mark(instance.group, instance.entity, instance.editorHelper ? 2 : 1);
+        }
+    }
+    for (const MapUndrawnPiece& piece : objects.undrawn) {
+        mark(piece.group, piece.entity, 1);
+    }
+    return placed;
+}
+
 } // namespace
 
 size_t familyIndex(map::EntityFamily family)
@@ -229,21 +254,7 @@ size_t MapMarkers::markerCount() const
 
 MapMarkers buildMapMarkers(const map::Map& map, const MapObjects& objects)
 {
-    // what became of every entity of the file, so that one walk in file order
-    // can build the batches: 0 nothing, 1 a model, 2 a stand-in of the editor
-    std::vector<std::vector<u8>> placed(map.groups.size());
-    for (size_t g = 0; g < map.groups.size(); ++g) {
-        placed[g].assign(map.groups[g].entities.size(), 0);
-    }
-    for (const MapModel& model : objects.models) {
-        for (const MapInstance& instance : model.instances) {
-            if (instance.group >= placed.size() || instance.entity >= placed[instance.group].size()) {
-                continue;
-            }
-            placed[instance.group][instance.entity] = instance.editorHelper ? 2 : 1;
-        }
-    }
-
+    const std::vector<std::vector<u8>> placed = placedEntities(map, objects);
     MapMarkers built;
     built.batches.reserve(kFamilyCount + 2);
     const glm::vec3 diamondMin(-kMarkerRadius);

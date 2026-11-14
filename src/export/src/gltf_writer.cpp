@@ -357,6 +357,15 @@ void setColorAttributes(json::Value& attributes, const Primitive& primitive, con
     }
 }
 
+/// The asset block of a document: the version of glTF and the tool that wrote it.
+json::Value assetJson()
+{
+    json::Value asset = json::Value::object();
+    asset.set("version", "2.0");
+    asset.set("generator", std::string(kProductName) + " " + kVersionString);
+    return asset;
+}
+
 /// The extras of a slot set on the object it goes out as, when it has any.
 void setExtras(json::Value& target, const json::Value& extras)
 {
@@ -1130,12 +1139,9 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
     }
 
     buffer.pad();
-    json::Value asset = json::Value::object();
-    asset.set("version", "2.0");
-    asset.set("generator", std::string(kProductName) + " " + kVersionString);
-
     json::Value document = json::Value::object();
-    document.set("asset", std::move(asset));
+    document.set("asset", assetJson());
+    setExtras(document, scene.extras);
     json::Value extensionsUsed = json::Value::array();
     if (specularUsed) {
         extensionsUsed.push(json::Value("KHR_materials_specular"));

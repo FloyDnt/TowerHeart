@@ -1,5 +1,6 @@
 #pragma once
 
+#include <th/container/list.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
@@ -11,13 +12,36 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace th::map {
 
 /// Layout version of the on-disk template index cache. Bump it whenever the
 /// cached fields change shape; a cache written by any other version is discarded.
-inline constexpr u32 kTemplateIndexCacheVersion = 1;
+/// 2: the states of the structure templates.
+inline constexpr u32 kTemplateIndexCacheVersion = 2;
+
+/// Field 70 of a structure template lists its states as the entries 40 to 47,
+/// state n being entry 40 + n (the executable names them "State #0" to
+/// "State #7"); every one of the 1 037 lists of the installation has all eight.
+inline constexpr size_t kTemplateStateCount = 8;
+
+/// "Dummy Model [DO NOT REMOVE]", a 24 vertex box: field 50 of 128 structure
+/// templates of the Tower whose states carry the models, and the only model of
+/// its invisible walk planes. It stands for no model of a state.
+inline constexpr std::string_view kStateStandIn = "[OVERLORDTOWER_STATIC_OPTIMIZED]OBJ\\0";
+
+/// The model link of one state: field 42 of the entry of the state, {20 chunk,
+/// 21 name}. Either part may be empty: a link stored as one zero byte has
+/// neither, and 490 links of the installation keep a name without a chunk.
+struct TemplateState
+{
+    std::string chunk;
+    std::string name;
+
+    friend bool operator==(const TemplateState&, const TemplateState&) = default;
+};
 
 /// Object template (prefab) stored in the namespace lists of the packs.
 /// Map entities reference templates through the global id
@@ -37,13 +61,29 @@ struct ObjectTemplate
     f32 fadeDistance = 0; // field 34, same
     f32 scaleMin = 1;     // field 36, same
     f32 scaleMax = 1;     // field 37, same
+    /// The states of a structure template whose field 70 lists them, the
+    /// kTemplateStateCount of them in order; empty for every other template.
+    std::vector<TemplateState> states;
 
     [[nodiscard]] u32 creatorPackId() const { return id >> 22; }
     [[nodiscard]] u32 index() const { return id & 0x3FFFFF; }
+    [[nodiscard]] bool hasStates() const { return !states.empty(); }
 
     /// Second flag byte, the same families the map entities use.
     [[nodiscard]] EntityFamily family() const { return static_cast<EntityFamily>(flag[1]); }
 };
+
+/// The model links of the states a template record lists in its field 70,
+/// kTemplateStateCount of them with an empty one for an entry the list lacks;
+/// empty when field 70 holds none of the entries 40 to 47.
+[[nodiscard]] std::vector<TemplateState> readTemplateStates(ByteSpan data, const container::List& fields);
+
+/// The model a piece of `tpl` shows in `state`: the chunk of the state's link,
+/// else the model of the template (field 50) - a state whose link names no
+/// chunk, a name kept alone among them, changes nothing of the model; the
+/// stand-in is no model. Empty for none, for a state outside the list and for
+/// a template without states.
+[[nodiscard]] std::string stateModel(const ObjectTemplate& tpl, int state);
 
 /// Index of every template of every pack of an installation, plus which
 /// packs contain which model chunk. Built once per project and cached.

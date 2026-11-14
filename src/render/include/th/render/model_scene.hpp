@@ -161,9 +161,11 @@ struct ModelScene
     /// matched to the skeleton after the record's own, so the list can grow
     /// while the model stays open.
     std::vector<std::shared_ptr<const geometry::Animation>> animations;
-    /// Box over the positions that are drawn, deformed by the rest pose. Not
-    /// the box of the record: that one bounds the model with room to spare and
-    /// leaves a framed model small in its frame.
+    /// Box over the positions that are drawn, deformed by the rest pose, of
+    /// the parts boxParts() names: a helper box stays out of it while the
+    /// model draws anything else. Not the box of the record: that one bounds
+    /// the model with room to spare and leaves a framed model small in its
+    /// frame.
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
 
@@ -174,6 +176,21 @@ struct ModelScene
     /// Distinct diffuse maps behind the drawable parts.
     [[nodiscard]] size_t textureCount() const;
 };
+
+/// The helper box some models carry: a mesh of 24 vertices and 12 triangles
+/// whose corners lie at -0.5 and 0.5 on every axis of the space its placement
+/// puts it in, the origin of its model or of the bone it rides. 458 mesh
+/// records of the game have that shape; their names say collision, physics,
+/// hit box, pivot block, dummy or the default shader of the modelling tool, 457
+/// name no material of their own and 328 carry the volumes of their model.
+[[nodiscard]] bool isHelperBox(const geometry::Mesh& mesh);
+
+/// The parts the box of a model spans, by index: its drawable parts without
+/// the helper boxes, or the helper boxes when the model draws nothing else.
+/// The helper box of the throne of the tower lies at the origin of the piece,
+/// 57 units from the throne it carries the volumes of; drawn, picked and
+/// exported as any part, it is only kept out of the box.
+[[nodiscard]] std::vector<size_t> boxParts(const std::vector<ModelPart>& parts);
 
 /// Reads the model record `chunk` of `pack` with its meshes, materials,
 /// diffuse maps and clips, poses the skeleton in its rest pose and prepares

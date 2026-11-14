@@ -934,7 +934,7 @@ TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
 
     // the objects as the viewport places them
     th::test::CachePacks packs(installation->packs);
-    const render::MapObjects objects = render::buildMapObjects(*parsed, *index, packs, installation->source.get());
+    const render::MapObjects objects = render::buildMapObjects(*parsed, *index, packs, {installation->source.get()});
     CHECK(built->counts.placed == objects.stats.placed);
     CHECK(built->counts.placed == 1465);
     CHECK(built->counts.models == objects.models.size());
@@ -1003,6 +1003,117 @@ TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
     CHECK(parsedJson->get("environment").get("resolved").asBool());
     CHECK(parsedJson->get("water").get("source").asString() == "file");
     CHECK(parsedJson->get("water").get("level").asNumber() == Approx(16.0));
+}
+
+namespace {
+
+/// The structure pieces of `built` whose template lists states: each goes out
+/// with the model of state 0 and never with the stand-in; the count of them
+/// and of the ones of the throne room that have a model.
+std::pair<size_t, size_t> checkStatePieces(const MapGltfScene& built, const map::Map& tower,
+                                           const map::TemplateIndex& index)
+{
+    size_t pieces = 0;
+    size_t throneRoom = 0;
+    for (const MapEntityPlacement& placement : built.placements) {
+        const map::Entity& entity = tower.groups[placement.group].entities[placement.entity];
+        const map::ObjectTemplate* tpl = index.find(entity.templateId);
+        if (tpl == nullptr || !tpl->hasStates()) {
+            continue;
+        }
+        ++pieces;
+        INFO("entity " << entity.id << " " << tpl->name);
+        CHECK(placement.modelChunk == map::stateModel(*tpl, 0));
+        CHECK(placement.modelChunk != map::kStateStandIn);
+        if (tpl->name.starts_with("ThroneRoom") && !placement.modelChunk.empty()) {
+            ++throneRoom;
+            CHECK(placement.kind == map::EntityPlacement::Model);
+        }
+    }
+    return {pieces, throneRoom};
+}
+
+/// The files beside the written tower name the model each piece went out
+/// with beside field 50: the throne the model of its state 0, the sitting
+/// statue of the walkway, which has none in state 0, nothing; the table is the
+/// one the map command prints.
+void checkDrawnModels(const std::filesystem::path& folder, const map::Map& tower, const map::TemplateIndex& index)
+{
+    const Result<Bytes> text = file::readAll(folder / "Tower.map.json");
+    REQUIRE(text);
+    const Result<json::Value> scene = json::parse(asText(*text));
+    REQUIRE(scene);
+    std::map<i64, const json::Value*> entities;
+    for (const json::Value& group : scene->get("groups").asArray()) {
+        for (const json::Value& entity : group.get("entities").asArray()) {
+            entities[entity.get("id").asInt()] = &entity;
+        }
+    }
+    REQUIRE(entities.count(33'554'446) == 1); // BLOCK_025
+    const json::Value& throne = *entities.at(33'554'446);
+    CHECK(throne.get("modelChunk").asString() == std::string(map::kStateStandIn));
+    CHECK(throne.get("drawnModel").asString() == "[OVERLORDTOWER_BROKEN_OPTIMIZED]OBJ\\140");
+    CHECK(throne.get("node").asString() == "BLOCK_025");
+    REQUIRE(entities.count(33'554'467) == 1); // BLOCK_092
+    CHECK(entities.at(33'554'467)->get("modelChunk").asString() == std::string(map::kStateStandIn));
+    CHECK(entities.at(33'554'467)->get("drawnModel").asString().empty());
+    const Result<Bytes> csv = file::readAll(folder / "Tower.entities.csv");
+    REQUIRE(csv);
+    CHECK(std::string(asText(*csv)) == buildEntityCsv(tower, index));
+}
+
+} // namespace
+
+TEST_CASE("the tower goes out with the models of its pieces in state 0", "[map][export][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const map::TemplateIndex* index = th::test::TemplateFixture::instance().index();
+    REQUIRE(index != nullptr);
+    const std::filesystem::path file = th::test::mapFile(root, "Tower", "Tower.omp");
+    const Result<map::Map> parsed = map::loadMap(file);
+    REQUIRE(parsed);
+    std::unique_ptr<th::test::Installation> installation = th::test::openInstallation(root);
+    REQUIRE(installation);
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &installation->packs;
+    context.catalog = installation->catalog.get();
+    context.templates = sharedIndex(index);
+    ExportOptions options;
+    options.mapTerrainTexture = 0;
+    std::vector<std::string> warnings;
+    const Result<MapGltfScene> built = buildMapGltfScene(*parsed, *index, context, options, warnings);
+    REQUIRE(built);
+    CHECK(built->scene.extras.get("structureState").asInt(-1) == 0);
+    // the 152 pieces with states, the 16 of the throne room that have a model in 0 among them
+    CHECK(checkStatePieces(*built, *parsed, *index) == std::pair<size_t, size_t>{152, 16});
+    // the instances the viewport draws in state 0
+    th::test::CachePacks packs(installation->packs);
+    const render::MapObjects objects = render::buildMapObjects(*parsed, *index, packs, {installation->source.get()});
+    CHECK(built->counts.placed == objects.stats.placed);
+    CHECK(built->counts.models == objects.models.size());
+
+    // the written document names the state in its extras
+    const std::filesystem::path out = scratchFolder("th_map_export_tower_states");
+    ExporterRegistry registry;
+    registry.add(std::make_unique<MapExporter>());
+    ExportRequest request;
+    request.assets = {AssetRef::makeRef(AssetKind::Map, file, {}, "Tower", root)};
+    request.options = options;
+    request.options.outputDir = out;
+    const Result<ExportReport> report = exportAssets(request, registry, context, kQuiet);
+    REQUIRE(report);
+    REQUIRE(report->totals.ok == 1);
+    const Result<Bytes> text = file::readAll(out / "Maps" / "Tower" / "map" / "Tower.gltf");
+    REQUIRE(text);
+    const Result<json::Value> document = json::parse(asText(*text));
+    REQUIRE(document);
+    CHECK(document->get("extras").get("structureState").asInt(-1) == 0);
+    const thtest::GltfDocument doc = thtest::readGltf(out / "Maps" / "Tower" / "map" / "Tower.gltf");
+    INFO(doc.report());
+    CHECK(doc.valid());
+    CHECK(doc.findNode("BLOCK_025") >= 0);
+    checkDrawnModels(out / "Maps" / "Tower" / "map", *parsed, *index);
 }
 
 namespace {
