@@ -268,6 +268,18 @@ struct MapScene
     [[nodiscard]] u32 triangleCount() const;
 };
 
+/// The box of everything a map places: the terrain (MapScene::boundsMin and
+/// boundsMax), the world box of every instance of its models and the box of
+/// every marker. A flight is fenced round it (flyFence()), so an eye among the
+/// entities of a map built high above its terrain stays free.
+struct PlacedBounds
+{
+    glm::vec3 min{0.0f};
+    glm::vec3 max{0.0f};
+};
+
+[[nodiscard]] PlacedBounds placedBounds(const MapScene& scene);
+
 /// Turns the height grid of a map into tiles and, when part of the map lies
 /// under the water level, a water quad. A map that carries no water level gets
 /// one quad per inferred basin instead (map::waterBasins). One cell of the

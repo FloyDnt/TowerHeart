@@ -187,6 +187,27 @@ u32 MapScene::triangleCount() const
     return total;
 }
 
+PlacedBounds placedBounds(const MapScene& scene)
+{
+    PlacedBounds box{scene.boundsMin, scene.boundsMax};
+    for (const MapModel& model : scene.objects.models) {
+        const size_t count = std::min(model.instanceMin.size(), model.instanceMax.size());
+        for (size_t i = 0; i < count; ++i) {
+            box.min = glm::min(box.min, model.instanceMin[i]);
+            box.max = glm::max(box.max, model.instanceMax[i]);
+        }
+    }
+    for (const MapMarkerBatch& batch : scene.markers.batches) {
+        for (const glm::mat4& transform : batch.transforms) {
+            glm::vec3 lo, hi;
+            transformBounds(transform, batch.localMin, batch.localMax, lo, hi);
+            box.min = glm::min(box.min, lo);
+            box.max = glm::max(box.max, hi);
+        }
+    }
+    return box;
+}
+
 image::Image terrainPalette()
 {
     image::Image ramp;

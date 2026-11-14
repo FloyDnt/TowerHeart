@@ -1,5 +1,7 @@
 #pragma once
 
+#include "camera_marks.hpp"
+#include "frame_times.hpp"
 #include "map_interaction.hpp"
 
 #include <th/render/camera.hpp>
@@ -136,8 +138,9 @@ public:
     /// Frames the selected entity of the open map, with room around it; false
     /// when nothing is selected.
     bool frameSelectedEntity();
-    /// Points the camera at one of the axis presets, framing the same box
-    /// frameScene() would.
+    /// Points the camera at one of the axis presets. A model is framed the
+    /// way frameScene() frames it; on a map the view turns about the point it
+    /// looks at (presetPivot()), the distance to it kept.
     void applyCameraPreset(render::Camera::Preset preset);
 
     /// Stands the camera where the camera of item 102 with that id stands,
@@ -149,8 +152,8 @@ public:
     void standInCamera(u32 cameraId, const Vec3& position, const Vec3& forward);
 
     /// Frames the cameras of the picked cutscene body among the markers; an
-    /// empty list takes the frames down again and brings back the marker of
-    /// whichever camera the viewport was standing in.
+    /// empty list takes the frames down again. The camera the viewport stands
+    /// in keeps its marker and its frame out (cameraMarks()).
     void showCutsceneCameras(const std::vector<u32>& cameraIds);
 
     /// Lays the colour of a cutscene fade (`cover` 0..1 of it) and the line
@@ -295,6 +298,20 @@ private:
     /// map, or the scene's line batches (a bare grid), or a default when there
     /// is nothing at all.
     void framingBounds(glm::vec3& lo, glm::vec3& hi) const;
+    /// The box a flight is fenced round: everything the open map places
+    /// (render::placedBounds()), else the box framingBounds() gives.
+    void flightBounds(glm::vec3& lo, glm::vec3& hi) const;
+    /// The point a preset of a map turns the view about: the middle of the
+    /// selection, else where the middle ray of the view meets the scene,
+    /// else the point ahead at the distance to the middle of the fence.
+    [[nodiscard]] glm::vec3 presetPivot();
+    /// The middle of the boxes of the selected entities, none when nothing is
+    /// selected.
+    [[nodiscard]] std::optional<glm::vec3> selectionMiddle() const;
+    /// Where the ray through the middle of the view meets the scene: the
+    /// point of the ray nearest the middle of the box of the entity drawn
+    /// there, else the ground; none when it meets neither.
+    [[nodiscard]] std::optional<glm::vec3> middleRayHit();
     /// Puts the camera where a freshly opened document wants it: Orbit framed
     /// on the box for a model, Fly at the file's own camera for a map (Fly
     /// with a box frame instead when the file carries no usable direction).
@@ -341,6 +358,17 @@ private:
     /// Leaves the marker of that camera out of the map filter (zero: none),
     /// and fills the marker batches again when it changes.
     void hideCameraMarker(u32 cameraId);
+    /// The marker and the frame of the camera stood in left out of the map
+    /// filter and the lines (none: every camera drawn), the batches filled
+    /// again.
+    void applyStandingCamera();
+    /// A framing or a preset took the eye elsewhere: the view stands in no
+    /// camera any more, whose marker and frame come back.
+    void leaveCamera();
+    /// The eye moved on its own (a fly step, a look, an orbit, a pan, a
+    /// dolly): the view stays in the camera while the eye is inside its mark,
+    /// widened by the reach of the near plane, and leaves it once it is out.
+    void followStandingCamera();
     /// The pose the overlay draws and the bone names are read off.
     [[nodiscard]] const std::vector<Mat4>& overlayWorlds() const;
     /// Names the joint under the cursor, or takes the tip down.
@@ -410,12 +438,17 @@ private:
     QElapsedTimer m_frameClock;
     QElapsedTimer m_rateClock;
     unsigned m_paintedFrames = 0;
-    /// Wall clock between paints; a gap longer than kFrameGapMs means the
-    /// viewport stood still and says nothing about a frame.
+    /// The clock the paints are read on, started with the widget.
     QElapsedTimer m_paintClock;
-    double m_timingSumMs = 0.0;
-    double m_timingMaxMs = 0.0;
-    unsigned m_timingFrames = 0;
+    /// The frames of the frame text (FrameTimes): a gap between two paints
+    /// counts while the frame timer ran through it, in one run.
+    FrameTimes m_frameTimes;
+    /// Runs of the frame timer so far: a stop and a start between two paints
+    /// make them two runs, and the gap between them no frame.
+    u64 m_timerRun = 0;
+    /// The frame timer ran at the paint before, and in which run.
+    bool m_paintAnimating = false;
+    u64 m_paintRun = 0;
     /// The camera and filter the instance buffers of the open map were last
     /// culled for; a paint with the same pair reuses what the buffers hold.
     glm::mat4 m_culledViewProj{0.0f};
@@ -446,8 +479,8 @@ private:
     std::vector<u32> m_cutsceneCameras;
     /// The fade and the subtitle of a playing cutscene, over the picture.
     CutsceneOverlay* m_cutsceneOverlay = nullptr;
-    /// The camera of item 102 the viewport is standing in, 0 for none.
-    u32 m_standingCamera = 0;
+    /// The camera of item 102 the viewport is standing in.
+    StandingCamera m_standing;
     /// Bone the tool tip is showing, -1 when none is.
     int m_hoverBone = -1;
 

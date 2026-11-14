@@ -9,6 +9,7 @@
 #include <th/map/template_index.hpp>
 #include <th/render/map_filter.hpp>
 #include <th/render/map_scene.hpp>
+#include <th/render/map_select.hpp>
 
 #include <QObject>
 #include <QString>
@@ -16,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,10 +69,11 @@ public:
     /// until a map is open; rebuilt with every map.
     [[nodiscard]] const std::shared_ptr<const map::MapScriptIndex>& scripts() const { return m_mapScripts; }
 
-    /// Selects the entity a pick id of the open map names, and it alone; zero,
-    /// an id the map does not carry, or an entity the filter hides selects
-    /// nothing. Clicking the ground of a map ends up here with zero and takes
-    /// the selection down.
+    /// Selects the entity a pick id of the open map names, and it alone; zero
+    /// or an id the map does not carry selects nothing: clicking the ground of
+    /// a map ends up here with zero and takes the selection down. An entity
+    /// the filter hides is said in the status bar and leaves the selection as
+    /// it was (render::selectionClick()).
     void selectEntity(u32 pickId);
     /// The selection of the open map: the ids of the entities selected, in the
     /// order they were added, and among them the current one, the one a pick
@@ -133,8 +136,10 @@ public:
     /// the map (lab::EditSession::applyBatch()) and one step of the Edit menu:
     /// "move of 3 entities", "copy of 3 entities", "removal of 3 entities". One
     /// entity alone is the single request above. The copies are selected once
-    /// they are in.
-    void moveEntities(const std::vector<std::pair<u32, Vec3>>& moves);
+    /// they are in. A move sends only the entities whose target differs from
+    /// where they are shown (render::changingMoves()); when none does it sends
+    /// nothing and makes no step.
+    void moveEntities(std::span<const render::EntityMove> moves);
     void copyEntities(const std::vector<std::pair<u32, Vec3>>& copies);
     void removeEntities(const std::vector<u32>& entityIds);
     /// A turn of several entities, or of one about a pivot of its own: the
@@ -218,10 +223,11 @@ private:
     /// map draws and the filter shows, the current one by the first pick that
     /// stands for it.
     void restoreSelection(const EditSessions::MapSelection& selection);
-    /// Whether the filter shows that entity of the open map: shownSelection()
-    /// of it alone.
-    [[nodiscard]] bool entityShown(u32 entityId) const;
-    /// Says in the status bar that a click on a hidden entity selects nothing.
+    /// What a click that picked that entity of the open map (zero: nothing)
+    /// makes of the selection: render::selectionClick() under the filter.
+    [[nodiscard]] render::SelectionClick clickOn(u32 entityId) const;
+    /// Says in the status bar that a click on a hidden entity selects nothing;
+    /// the selection stays as it was.
     void reportHiddenEntity(u32 entityId);
     /// The request of an edit of the open map, applied to its file.
     void applyEdit(lab::EditRequest request);

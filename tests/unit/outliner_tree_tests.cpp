@@ -319,6 +319,37 @@ TEST_CASE("the selection of a map holds the entities the filter shows", "[outlin
     CHECK(shown.current == 0);
 }
 
+TEST_CASE("a click on a hidden entity leaves the selection", "[outliner]")
+{
+    const map::Map m = syntheticMap();
+    using render::SelectionClick;
+
+    // the three of BASE selected, the wall then hidden by its own box: a
+    // click on its dimmed row keeps the two others selected, a click on a
+    // shown row takes that one alone, a click on nothing empties the selection
+    render::MapFilter filter;
+    filter.hiddenEntities = {101};
+    CHECK(render::selectionClick(m, filter, 101) == SelectionClick::Leave);
+    CHECK(render::selectionClick(m, filter, 100) == SelectionClick::Replace);
+    CHECK(render::selectionClick(m, filter, 0) == SelectionClick::Clear);
+
+    // hidden by a family switch or by its group: the same
+    filter = render::MapFilter{};
+    filter.families[render::familyIndex(map::EntityFamily::Structure)] = false;
+    CHECK(render::selectionClick(m, filter, 101) == SelectionClick::Leave);
+    filter = render::MapFilter{};
+    filter.resizeGroups(m.groups.size());
+    filter.groups[1] = false;
+    CHECK(render::selectionClick(m, filter, 200) == SelectionClick::Leave);
+    CHECK(render::selectionClick(m, filter, 102) == SelectionClick::Replace);
+
+    // nothing hidden: every entity of the map is taken
+    filter = render::MapFilter{};
+    for (const u32 id : {100u, 101u, 102u, 200u}) {
+        CHECK(render::selectionClick(m, filter, id) == SelectionClick::Replace);
+    }
+}
+
 TEST_CASE("the hidden set of a map follows an edit and a reload", "[outliner]")
 {
     map::Map m = syntheticMap();

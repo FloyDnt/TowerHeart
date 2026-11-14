@@ -155,6 +155,9 @@ private:
     void updateCounts();
     /// A click on `row` with `modifiers`, the way the mouse makes one.
     void activateRow(const OutlinerRow& row, Qt::KeyboardModifiers modifiers);
+    /// A click on a row, its check box aside: the row is activated and the
+    /// tree stays where it is.
+    void onClicked(const QModelIndex& index);
     void onDoubleClicked(const QModelIndex& index);
     void showContextMenu(const QPoint& where);
     void setHidden(std::vector<u32> ids);
@@ -185,6 +188,9 @@ private:
     /// while the delay runs.
     QString m_searchText;
     bool m_loading = false;
+    /// A row of this panel was clicked: the selection it makes leaves the
+    /// tree where it is (syncSelection()), so the row stays under the pointer.
+    bool m_clickedSelection = false;
 };
 
 } // namespace th::app

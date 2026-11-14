@@ -38,7 +38,9 @@ on the command line.
      script calls, point lights and environment zones on and off, picks the lighting preset and the
      object groups, and sets the groups the way one of the map states of the file does. Click an object
      to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
-     it blends to and its two radii.
+     it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
+     while `1` `3` `7` turn the view to the front, side and top of the point it looks at (the
+     selection, else what lies in the middle of the view) and keep the distance to it.
      ![A map with the Map panel, its environment zones and map states, and a zone in the Inspector](media/map-panel.png)
    - The **Cutscenes** panel, next to *Map*, lists every cutscene of the open map with its events; a
      click on a row shows, in the *Inspector*, the camera, the line of dialogue as text, the voice
@@ -217,7 +219,7 @@ TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.
 `--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
 and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
 lighting preset and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
-above. `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
+above, and `--view scene,top` shows the whole map from above (`scene` frames it as `F` does). `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
 "x0,y0,x1,y1"` the ones whose position a box of the viewport holds (logical pixels), the way the mouse
 does; a `--drag`, `--nudge`, `--rotate` or `--move-axis` of an object of the selection then takes the whole
 selection. `--outliner` runs steps of the Outliner in order: `search=<text>`, `select=<id>`, `ctrl=<id>`,

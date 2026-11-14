@@ -402,14 +402,17 @@ void MapPart::selectEntity(u32 pickId)
     // an id no longer in the table is the same as none: the map behind it was
     // replaced while the click was in flight
     const render::MapPick* pick = m_mapScene ? render::mapPickOf(*m_mapScene, pickId) : nullptr;
-    if (pick != nullptr && !entityShown(pick->entityId)) {
-        reportHiddenEntity(pick->entityId);
-        pick = nullptr;
+    const u32 entityId = pick != nullptr ? pick->entityId : 0;
+    // a hidden entity is said in the status bar and leaves the selection
+    const render::SelectionClick click = clickOn(entityId);
+    if (click == render::SelectionClick::Leave) {
+        reportHiddenEntity(entityId);
+        return;
     }
-    const u32 wanted = pick != nullptr ? pickId : 0;
+    const u32 wanted = click == render::SelectionClick::Replace ? pickId : 0;
     std::vector<u32> selection;
-    if (pick != nullptr) {
-        selection.push_back(pick->entityId);
+    if (wanted != 0) {
+        selection.push_back(entityId);
     }
     if (m_mapPick == wanted && m_selection == selection) {
         return;
@@ -449,7 +452,7 @@ void MapPart::toggleSelection(u32 pickId)
     if (pick == nullptr) {
         return;
     }
-    if (!entityShown(pick->entityId)) {
+    if (clickOn(pick->entityId) == render::SelectionClick::Leave) {
         reportHiddenEntity(pick->entityId);
         return;
     }
@@ -474,7 +477,7 @@ void MapPart::extendSelection(u32 pickId)
     if (pick == nullptr) {
         return;
     }
-    if (!entityShown(pick->entityId)) {
+    if (clickOn(pick->entityId) == render::SelectionClick::Leave) {
         reportHiddenEntity(pick->entityId);
         return;
     }
@@ -554,10 +557,12 @@ void MapPart::setFilter(const render::MapFilter& filter)
     emit mapEntitySelected(m_mapPick);
 }
 
-bool MapPart::entityShown(u32 entityId) const
+render::SelectionClick MapPart::clickOn(u32 entityId) const
 {
-    const u32 one[] = {entityId};
-    return m_map && !render::shownSelection(*m_map, m_mapFilter, one).ids.empty();
+    if (!m_map) {
+        return entityId == 0 ? render::SelectionClick::Clear : render::SelectionClick::Leave;
+    }
+    return render::selectionClick(*m_map, m_mapFilter, entityId);
 }
 
 void MapPart::reportHiddenEntity(u32 entityId)
@@ -680,18 +685,20 @@ void MapPart::applyBatch(std::string label, std::vector<lab::EditRequest> reques
     m_edits.applyBatch(m_mapRef->file, std::move(label), std::move(requests));
 }
 
-void MapPart::moveEntities(const std::vector<std::pair<u32, Vec3>>& moves)
+void MapPart::moveEntities(std::span<const render::EntityMove> asked)
 {
+    const std::vector<render::EntityMove> moves = render::changingMoves(asked);
     if (moves.size() == 1) {
-        moveEntity(moves.front().first, moves.front().second);
+        const glm::vec3& to = moves.front().to;
+        moveEntity(moves.front().entityId, Vec3{to.x, to.y, to.z});
         return;
     }
     std::vector<lab::EditRequest> requests;
-    for (const auto& [id, position] : moves) {
+    for (const render::EntityMove& move : moves) {
         lab::EditRequest request;
-        request.locator = lab::EditLocator::ofEntity(id);
+        request.locator = lab::EditLocator::ofEntity(move.entityId);
         request.field = "20";
-        request.value.text = positionText(position);
+        request.value.text = positionText(Vec3{move.to.x, move.to.y, move.to.z});
         requests.push_back(std::move(request));
     }
     applyBatch("move of " + entityCount(moves.size()), std::move(requests));

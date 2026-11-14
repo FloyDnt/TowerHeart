@@ -39,13 +39,6 @@ constexpr int kFrameIntervalMs = 16;
 /// How often the painted frame rate is reported.
 constexpr qint64 kRateWindowMs = 500;
 
-/// How much continuous painting goes into one frame time reading.
-constexpr double kTimingWindowMs = 1000.0;
-
-/// A pause between two paints longer than this is the viewport standing
-/// still, not a frame that took this long.
-constexpr double kFrameGapMs = 500.0;
-
 /// Wall time one paint spends uploading the models of a map; the rest wait
 /// for the next paint. Half a display frame, so the interface keeps moving
 /// while the largest maps come up over a dozen frames.
@@ -100,6 +93,7 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
     m_frameTimer = new QTimer(this);
     m_frameTimer->setInterval(kFrameIntervalMs);
     connect(m_frameTimer, &QTimer::timeout, this, &ViewportWidget::onFrameTick);
+    m_paintClock.start();
 
     m_cutsceneOverlay = new CutsceneOverlay(this);
     MapInteraction::Host& host = *this;
@@ -157,6 +151,9 @@ void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
     // switches start over with every map and the panel fills them in again;
     // the family and stand-in switches belong to the user and stay
     m_mapFilter.groups.clear();
+    // the cameras of another map: the view stands in none of them
+    m_standing.leave();
+    m_mapFilter.hiddenCamera = -1;
     m_keepView = false;
     // what was shown ahead of the file belongs to the map before
     m_interaction->forget();
@@ -230,10 +227,7 @@ void ViewportWidget::showContent()
     m_uploadPending = true;
     m_cullDirty = true;
     // frame times of the document before say nothing about this one
-    m_timingSumMs = 0.0;
-    m_timingMaxMs = 0.0;
-    m_timingFrames = 0;
-    m_paintClock.invalidate();
+    m_frameTimes.reset();
     emit frameTimingChanged(0.0, 0.0, QString());
     if (!m_renderer.ready()) {
         update(); // the first paint has the context and does the upload
@@ -583,27 +577,35 @@ void ViewportWidget::setCutsceneOverlay(float cover, const QColor& color, const 
 
 void ViewportWidget::showCutsceneCameras(const std::vector<u32>& cameraIds)
 {
+    // the camera the view stands in stays as it is: a pick of a panel moves no eye
     m_cutsceneCameras = cameraIds;
-    // a pick that is not a camera event puts the marker of the camera the
-    // viewport stood in back; standInCamera() hides the new one right after
-    hideCameraMarker(0);
     refreshCutsceneCameras();
     update();
 }
 
 void ViewportWidget::hideCameraMarker(u32 cameraId)
 {
-    if (m_standingCamera == cameraId) {
+    if (m_standing.camera() == cameraId) {
         return;
     }
-    m_standingCamera = cameraId;
+    if (cameraId != 0) {
+        m_standing.standIn(cameraId);
+    } else {
+        m_standing.leave();
+    }
+    applyStandingCamera();
+}
+
+void ViewportWidget::applyStandingCamera()
+{
+    const u32 hidden = cameraMarks(m_cutsceneCameras, m_standing.camera()).hiddenMarker;
     // the filter knows a marker by its place in the cameras of the file, the
     // number MapMarker::layer carries
     m_mapFilter.hiddenCamera = -1;
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
-    if (file && cameraId != 0) {
+    if (file && hidden != 0) {
         for (size_t i = 0; i < file->cameras.size(); ++i) {
-            if (file->cameras[i].id == cameraId) {
+            if (file->cameras[i].id == hidden) {
                 m_mapFilter.hiddenCamera = static_cast<int>(i);
                 break;
             }
@@ -629,15 +631,39 @@ void ViewportWidget::refreshCutsceneCameras()
     }
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
     // the frame of the camera the viewport stands in would sit around the eye
-    std::vector<u32> shown;
-    shown.reserve(m_cutsceneCameras.size());
-    for (const u32 id : m_cutsceneCameras) {
-        if (id != m_standingCamera) {
-            shown.push_back(id);
+    const CameraMarks marks = cameraMarks(m_cutsceneCameras, m_standing.camera());
+    m_scene.lines[static_cast<size_t>(m_cutsceneLine)] =
+        file ? render::cutsceneCameraLines(*file, marks.frames, kSelectionColor) : render::LineBatch{};
+}
+
+void ViewportWidget::leaveCamera()
+{
+    if (m_standing.camera() != 0) {
+        hideCameraMarker(0);
+    }
+}
+
+void ViewportWidget::followStandingCamera()
+{
+    const u32 stood = m_standing.camera();
+    if (stood == 0) {
+        return;
+    }
+    bool inside = false;
+    if (const std::shared_ptr<const map::Map>& file = m_context.mapFile()) {
+        const float aspect = static_cast<float>(width()) / static_cast<float>(std::max(height(), 1));
+        for (const map::MapCamera& camera : file->cameras) {
+            if (camera.id == stood && camera.hasTransform) {
+                const glm::mat4 mark = render::cameraMarkerTransform(camera.position, camera.forward, camera.up);
+                inside = render::eyeInsideMark(m_camera.position(), mark, render::cameraMarkerBox(),
+                                               m_camera.nearReach(aspect));
+                break;
+            }
         }
     }
-    m_scene.lines[static_cast<size_t>(m_cutsceneLine)] =
-        file ? render::cutsceneCameraLines(*file, shown, kSelectionColor) : render::LineBatch{};
+    if (m_standing.eyeMoved(inside)) {
+        applyStandingCamera();
+    }
 }
 
 void ViewportWidget::refreshLinks()
@@ -879,6 +905,7 @@ void ViewportWidget::syncFrameTimer()
         if (!m_frameTimer->isActive()) {
             m_frameClock.start();
             m_frameTimer->start();
+            ++m_timerRun;
         }
         return;
     }
@@ -943,10 +970,12 @@ void ViewportWidget::stepFly(u64 dtUs)
     if (delta == glm::vec3(0.0f)) {
         return;
     }
+    const glm::vec3 from = m_camera.position();
     m_camera.move(delta);
     glm::vec3 lo, hi;
-    framingBounds(lo, hi);
-    m_camera.setPosition(render::clampFlyPosition(m_camera.position(), lo, hi));
+    flightBounds(lo, hi);
+    m_camera.setPosition(render::clampFlyStep(from, m_camera.position(), lo, hi));
+    followStandingCamera();
     update();
 }
 
@@ -1029,33 +1058,26 @@ void ViewportWidget::cullForFrame(u32 w, u32 h)
 
 void ViewportWidget::measurePaintTime()
 {
-    if (m_paintClock.isValid()) {
-        const double ms = static_cast<double>(m_paintClock.nsecsElapsed()) / 1e6;
-        if (ms < kFrameGapMs) {
-            m_timingSumMs += ms;
-            m_timingMaxMs = std::max(m_timingMaxMs, ms);
-            ++m_timingFrames;
-            if (m_timingSumMs >= kTimingWindowMs) {
-                QString passes;
-#ifndef NDEBUG
-                const render::Renderer::PassTimes& gpu = m_renderer.passTimes();
-                passes = QStringLiteral("GPU main %1, outline %2, lines %3 ms")
-                             .arg(gpu.mainMs, 0, 'f', 2)
-                             .arg(gpu.outlineMs, 0, 'f', 2)
-                             .arg(gpu.linesMs, 0, 'f', 2);
-#endif
-                emit frameTimingChanged(m_timingSumMs / m_timingFrames, m_timingMaxMs, passes);
-                m_timingSumMs = 0.0;
-                m_timingMaxMs = 0.0;
-                m_timingFrames = 0;
-            }
-        } else {
-            m_timingSumMs = 0.0;
-            m_timingMaxMs = 0.0;
-            m_timingFrames = 0;
-        }
+    // a frame only while the frame timer ran from the paint before to this
+    // one, in one run: a flight, a clip or a cutscene that did not stop
+    const bool animating = m_frameTimer->isActive();
+    const bool through = animating && m_paintAnimating && m_paintRun == m_timerRun;
+    m_paintAnimating = animating;
+    m_paintRun = m_timerRun;
+    const double nowMs = static_cast<double>(m_paintClock.nsecsElapsed()) / 1e6;
+    const std::optional<FrameTimes::Window> window = m_frameTimes.paint(nowMs, through);
+    if (!window) {
+        return;
     }
-    m_paintClock.restart();
+    QString passes;
+#ifndef NDEBUG
+    const render::Renderer::PassTimes& gpu = m_renderer.passTimes();
+    passes = QStringLiteral("GPU main %1, outline %2, lines %3 ms")
+                 .arg(gpu.mainMs, 0, 'f', 2)
+                 .arg(gpu.outlineMs, 0, 'f', 2)
+                 .arg(gpu.linesMs, 0, 'f', 2);
+#endif
+    emit frameTimingChanged(window->meanMs, window->maxMs, passes);
 }
 
 void ViewportWidget::countPaintedFrame()
@@ -1079,6 +1101,7 @@ void ViewportWidget::countPaintedFrame()
 
 void ViewportWidget::frameScene()
 {
+    leaveCamera();
     frameCamera();
     update();
 }
@@ -1095,6 +1118,7 @@ bool ViewportWidget::frameSelectedEntity()
     // ground a few units around it as well
     constexpr float kMinimumReach = 6.0f;
     const float reach = std::max(glm::length(glm::vec3(box.halfSize.x, box.halfSize.y, box.halfSize.z)), kMinimumReach);
+    leaveCamera();
     m_camera.frame(centre - glm::vec3(reach), centre + glm::vec3(reach));
     m_cullDirty = true;
     update();
@@ -1103,10 +1127,76 @@ bool ViewportWidget::frameSelectedEntity()
 
 void ViewportWidget::applyCameraPreset(render::Camera::Preset preset)
 {
-    glm::vec3 lo, hi;
-    framingBounds(lo, hi);
-    m_camera.framePreset(preset, lo, hi);
+    leaveCamera();
+    if (m_map) {
+        m_camera.turnToPreset(preset, presetPivot());
+    } else {
+        glm::vec3 lo, hi;
+        framingBounds(lo, hi);
+        m_camera.framePreset(preset, lo, hi);
+    }
     update();
+}
+
+void ViewportWidget::flightBounds(glm::vec3& lo, glm::vec3& hi) const
+{
+    if (!m_map) {
+        framingBounds(lo, hi);
+        return;
+    }
+    const render::PlacedBounds placed = render::placedBounds(*m_map);
+    lo = placed.min;
+    hi = placed.max;
+}
+
+glm::vec3 ViewportWidget::presetPivot()
+{
+    const std::optional<glm::vec3> selection = selectionMiddle();
+    const std::optional<glm::vec3> hit = selection ? std::nullopt : middleRayHit();
+    glm::vec3 lo, hi;
+    flightBounds(lo, hi);
+    return render::presetPivot(selection, hit, m_camera, (lo + hi) * 0.5f);
+}
+
+std::optional<glm::vec3> ViewportWidget::selectionMiddle() const
+{
+    if (!m_map) {
+        return std::nullopt;
+    }
+    std::optional<std::pair<glm::vec3, glm::vec3>> span;
+    for (const u32 id : m_context.mapSelection()) {
+        const render::MapPick* pick = render::mapPickOf(*m_map, m_context.pickOfEntity(id));
+        if (pick == nullptr) {
+            continue;
+        }
+        const geometry::Obb box = render::mapPickBounds(*m_map, *pick);
+        const glm::vec3 centre(box.center.x, box.center.y, box.center.z);
+        span =
+            span ? std::pair{glm::min(span->first, centre), glm::max(span->second, centre)} : std::pair{centre, centre};
+    }
+    if (!span) {
+        return std::nullopt;
+    }
+    return (span->first + span->second) * 0.5f;
+}
+
+std::optional<glm::vec3> ViewportWidget::middleRayHit()
+{
+    if (!m_map) {
+        return std::nullopt;
+    }
+    const QPointF middle(width() / 2.0, height() / 2.0);
+    const render::Ray ray = render::pixelRay(
+        viewProjection(), glm::vec2(static_cast<float>(middle.x()), static_cast<float>(middle.y())), viewSize());
+    if (const render::MapPick* pick = render::mapPickOf(*m_map, pickAt(middle))) {
+        const geometry::Obb box = render::mapPickBounds(*m_map, *pick);
+        const float along = glm::dot(glm::vec3(box.center.x, box.center.y, box.center.z) - ray.origin, ray.direction);
+        if (along > 0.0f) {
+            return ray.origin + ray.direction * along;
+        }
+    }
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    return file ? render::rayTerrain(file->terrain, ray) : std::nullopt;
 }
 
 void ViewportWidget::framingBounds(glm::vec3& lo, glm::vec3& hi) const
@@ -1212,6 +1302,7 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
         const float panScale = 0.0015f;
         m_camera.pan(static_cast<float>(delta.x()) * panScale, static_cast<float>(delta.y()) * panScale);
     }
+    followStandingCamera();
     update();
 }
 
@@ -1267,6 +1358,7 @@ void ViewportWidget::wheelEvent(QWheelEvent* event)
         return;
     }
     m_camera.dolly(notch > 0 ? 0.85f : 1.0f / 0.85f);
+    followStandingCamera();
     update();
 }
 

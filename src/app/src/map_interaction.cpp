@@ -315,7 +315,7 @@ bool MapInteraction::endGroupMove(bool commit)
 {
     const std::vector<GroupMember> group = std::exchange(m_group, {});
     std::vector<u32> ids;
-    std::vector<std::pair<u32, Vec3>> moves;
+    std::vector<render::EntityMove> moves;
     for (const GroupMember& member : group) {
         ids.push_back(member.entity);
         const auto shown = m_preview.find(member.entity);
@@ -324,7 +324,7 @@ bool MapInteraction::endGroupMove(bool commit)
         }
         const glm::vec3 position = shown->second.position;
         if (commit && position != member.start) {
-            moves.emplace_back(member.entity, Vec3{position.x, position.y, position.z});
+            moves.push_back({member.entity, member.start, position});
             // shown there until the session has it
             m_sent[member.entity] = shown->second;
         }

@@ -4,6 +4,7 @@
 // themselves when the machine cannot create an OpenGL 4.5 context.
 
 #include "map_fixture.hpp"
+#include "outliner_tree.hpp"
 #include "test_env.hpp"
 
 #include <th/map/map.hpp>
@@ -790,5 +791,158 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         const Result<Bytes> bare = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
         REQUIRE(bare);
         CHECK(differingPixels(*withHelpers, *bare) > static_cast<size_t>(kSize) * kSize / 20);
+    }
+}
+
+namespace {
+
+/// The rows of the Spawn groups section of the Outliner, by name.
+std::map<std::string, const app::OutlinerRow*> spawnRowsOf(const app::OutlinerTree& tree)
+{
+    std::map<std::string, const app::OutlinerRow*> rows;
+    for (const app::OutlinerRow& top : tree.rows) {
+        if (top.kind == app::OutlinerKind::Section && top.section == app::OutlinerSection::SpawnGroups) {
+            for (const app::OutlinerRow& row : top.children) {
+                rows[row.name] = &row;
+            }
+        }
+    }
+    return rows;
+}
+
+/// The ids of the entities whose field 70 names `link`, sorted.
+std::vector<u32> linkedTo(const map::Map& file, u32 link)
+{
+    std::vector<u32> linked;
+    for (const map::EntityGroup& group : file.groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (entity.linkId == link) {
+                linked.push_back(entity.id);
+            }
+        }
+    }
+    std::sort(linked.begin(), linked.end());
+    return linked;
+}
+
+/// The id of the entity the first pick of `entityId` names, the way the
+/// application finds the current entity of a selection; zero for none.
+u32 entityOfFirstPick(const render::MapScene& built, const map::Map& file, u32 entityId)
+{
+    const auto pick = std::find_if(built.picks.begin(), built.picks.end(),
+                                   [entityId](const render::MapPick& each) { return each.entityId == entityId; });
+    return pick == built.picks.end() ? 0 : file.groups[pick->group].entities[pick->entity].id;
+}
+
+} // namespace
+
+TEST_CASE("the spawn group rows of the Slave Camp select the points of their groups", "[render][map][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    TemplateFixture& templates = TemplateFixture::instance();
+    if (templates.index() == nullptr) {
+        SKIP("the template index could not be built: " << templates.failure());
+    }
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    const Result<map::Map> loaded = map::loadMap(mapFile(root, "domain_01/Sub 01 - Slave Camp", "SlaveCamp.omp"));
+    REQUIRE(loaded);
+
+    // the row of A_SPWN_BACKUP holds the entities of its three points, those
+    // whose field 70 names the group, which is what the Inspector reads
+    const app::OutlinerTree tree = app::buildOutlinerTree(*loaded, {}, {});
+    std::map<std::string, const app::OutlinerRow*> spawnRows = spawnRowsOf(tree);
+    REQUIRE(spawnRows.size() == 4);
+    const app::OutlinerRow* backup = spawnRows["A_SPWN_BACKUP"];
+    REQUIRE(backup != nullptr);
+    CHECK(backup->id == 33554741u);
+    const std::vector<u32> points{33554592, 33555197, 33555189};
+    CHECK(app::outlinerSelectionOf(*backup) == points);
+    CHECK(linkedTo(*loaded, backup->id) == std::vector<u32>{33554592, 33555189, 33555197});
+    // the other three groups have no point on this map: a click selects nothing
+    CHECK(app::outlinerSelectionOf(*spawnRows["SLAVE_1"]).empty());
+    CHECK(app::outlinerSelectionOf(*spawnRows["SLAVE_2"]).empty());
+    CHECK(app::outlinerSelectionOf(*spawnRows["HALFLING_THROWER"]).empty());
+
+    // what the application selects for them: all three pass the filter with
+    // 33554592 as the current one, and each pick names its own entity
+    const render::ShownSelection shown = render::shownSelection(*loaded, render::MapFilter{}, points);
+    CHECK(shown.ids == points);
+    CHECK(shown.current == 33554592u);
+    render::MapScene built = render::buildMapScene(*loaded);
+    CachePacks opener(installation->packs);
+    built.objects = render::buildMapObjects(*loaded, *templates.index(), opener, installation->source.get());
+    built.markers = render::buildMapMarkers(*loaded, built.objects);
+    render::numberMapPicks(built);
+    for (const u32 id : points) {
+        CHECK(entityOfFirstPick(built, *loaded, id) == id);
+    }
+
+    // the sacks the run read: the click on A_SPWN_BACKUP opened BASE and
+    // scrolled the tree to the row of its first point, BASE 1225, and the next
+    // clicks at the old places of A_SPWN_BACKUP and SLAVE_2 met the rows 12
+    // and 14 below it, two of the Sacks - Stack of BASE
+    const std::optional<app::OutlinerPlace> first = tree.placeOf(33554592);
+    REQUIRE(first);
+    CHECK(first->group == 0);
+    CHECK(first->child == 1225);
+    CHECK(tree.rows[0].children[first->child + 12].id == 33555099u);
+    CHECK(tree.rows[0].children[first->child + 14].id == 33555155u);
+}
+
+TEST_CASE("the eye of a view stands in the mark of a camera until it is out of it", "[render][map]")
+{
+    // C_CAM_TROLL5 of the Slave Camp, as the Inspector reads it
+    const Vec3 place{251.54f, 16.80f, 247.29f};
+    const Vec3 forward{-0.82f, 0.41f, 0.40f};
+    const glm::mat4 mark = render::cameraMarkerTransform(place, forward, Vec3{0.37f, 0.91f, -0.18f});
+    const render::MarkerBox box = render::cameraMarkerBox();
+    const glm::vec3 at(place.x, place.y, place.z);
+    render::Camera view;
+    view.setMode(render::Camera::Mode::Fly);
+    view.setClip(0.05f, 4000.0f);
+    view.setFov(50.0f);
+    const float aspect = 3.2f;
+    const float margin = view.nearReach(aspect);
+    CHECK(margin ==
+          Approx(0.05f * std::sqrt(1.0f + std::pow(std::tan(glm::radians(25.0f)), 2.0f) * (1.0f + aspect * aspect))));
+
+    // at the place of the camera: in, and so for the mark of a camera turned any way
+    CHECK(render::eyeInsideMark(at, mark, box, margin));
+    for (const Vec3& way : {Vec3{0, 0, 1}, Vec3{1, 0, 0}, Vec3{0, -1, 0.01f}, Vec3{-0.3f, 0.2f, -0.9f}}) {
+        CHECK(render::eyeInsideMark(at, render::cameraMarkerTransform(place, way, Vec3{0, 1, 0}), box, margin));
+    }
+    // a step that stays inside the mark: along the needle, aside, up
+    CHECK(render::eyeInsideMark(at + glm::vec3(mark[2]) * 3.5f, mark, box, margin));
+    CHECK(render::eyeInsideMark(at + glm::vec3(mark[0]) * 0.75f, mark, box, margin));
+    CHECK(render::eyeInsideMark(at + glm::vec3(mark[1]) * 0.75f, mark, box, margin));
+
+    // walking aside in quarter units: the fifth step is the first one out, a
+    // radius and the reach of the near plane away from the needle
+    glm::vec3 eye = at;
+    int steps = 0;
+    while (render::eyeInsideMark(eye, mark, box, margin) && steps < 40) {
+        eye += glm::vec3(mark[0]) * 0.25f;
+        ++steps;
+    }
+    CHECK(steps == 5);
+    // there no corner of the near plane lies in the mark, the view looking any way
+    const glm::mat4 back = glm::inverse(mark);
+    const float halfHeight = 0.05f * std::tan(glm::radians(25.0f));
+    for (const glm::vec3 look : {glm::vec3(-1, 0, 0), glm::vec3(0, 0, 1), glm::vec3(0.6f, -0.3f, -0.74f)}) {
+        view.setPosition(eye);
+        view.setLookDirection(look);
+        const glm::vec3 ahead = view.forward();
+        const glm::vec3 side = glm::normalize(glm::cross(ahead, glm::vec3(0, 1, 0)));
+        const glm::vec3 above = glm::cross(side, ahead);
+        for (const float sx : {-1.0f, 1.0f}) {
+            for (const float sy : {-1.0f, 1.0f}) {
+                const glm::vec3 corner =
+                    eye + ahead * 0.05f + side * (sx * halfHeight * aspect) + above * (sy * halfHeight);
+                const glm::vec3 local(back * glm::vec4(corner, 1.0f));
+                CHECK_FALSE(
+                    (glm::all(glm::greaterThanEqual(local, box.min)) && glm::all(glm::lessThanEqual(local, box.max))));
+            }
+        }
     }
 }

@@ -37,6 +37,21 @@ struct BoxCandidate
 [[nodiscard]] glm::vec3 groupMovedPosition(const map::Terrain& terrain, const glm::vec3& position,
                                            const glm::vec3& delta, bool sideways);
 
+/// One entity of a move: where it is shown and where it is to go.
+struct EntityMove
+{
+    u32 entityId = 0;
+    glm::vec3 from{0.0f};
+    glm::vec3 to{0.0f};
+};
+
+/// The moves that change something, in their order: those whose target
+/// differs from where the entity is shown, compared as the floats field 20
+/// holds. The shown place given again, or typed in fewer digits that read back
+/// to the same floats, is no move, so a selection whose members all stay
+/// gives none and records nothing.
+[[nodiscard]] std::vector<EntityMove> changingMoves(std::span<const EntityMove> moves);
+
 /// An entity turned with its selection: where it stands and how it is turned.
 struct TurnedPlace
 {

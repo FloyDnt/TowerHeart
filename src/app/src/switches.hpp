@@ -26,9 +26,12 @@ namespace th::app {
 /// as it is open, --part N highlights one part of it (the Material section of
 /// the inspector follows that highlight), --overlays "skeleton,bounds"
 /// switches viewer overlays on beforehand, --texture "channel=a,face=3" says
-/// how the picture is to be shown, --view front|side|top points the camera at
-/// a preset once the model of --open finishes loading ("top,selected" then
-/// frames the entity --map-select names), --map-show
+/// how the picture is to be shown, --view "scene|front|side|top|selected,..."
+/// moves the camera once the document of --open finishes loading, the words in
+/// order: scene frames the scene as F does, front, side and top are the presets
+/// of 1, 3 and 7 (on a map they turn the view about the point it looks at, so
+/// "scene,top" is the whole map from above), selected frames the entity
+/// --map-select names ("top,selected" frames it from above), --map-show
 /// "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
 /// once a map is open, families by their labels plus helpers, spawns,
 /// cameras, links, calls, lights and zones, --map-env "<name part>" picks the
@@ -73,8 +76,12 @@ namespace th::app {
 /// real tooltip, plus a final count, --audit perf times the run to the
 /// catalog, to the open map and to its first frame, logs every stall of the
 /// UI thread over 100 ms with its receiver, the peak memory, and quits once
-/// the scene has settled (all of them stand in for the addressed keyboard and
-/// mouse input the GUI automation rules keep off the owner's desktop); --edit
+/// the scene has settled, --audit drop=<template id> hands the window the
+/// enter, a move and the drop of a drag of that template from the Assets
+/// panel onto the middle of the viewport once the map is open, logs the
+/// answers and the entity added, and quits with 0 when one was added and 1
+/// when not (all of them stand in for the addressed keyboard and mouse input
+/// the GUI automation rules keep off the owner's desktop); --edit
 /// "<locator> <field> <value>" edits the file of the asset --open names once
 /// it is open (repeatable, applied in order: "entity=<id> position 1,2,3" on
 /// a map, "record=<chunk> 36 1.8" on a record of a pack, "walk=<path>

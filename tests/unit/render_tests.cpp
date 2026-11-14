@@ -15,6 +15,8 @@
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
+#include <th/render/map_drag.hpp>
+#include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/offscreen.hpp>
 #include <th/render/playback.hpp>
@@ -1592,22 +1594,159 @@ TEST_CASE("flying is clamped to a frame around the map box, but F always finds t
     const glm::vec3 hi(100.0f, 40.0f, 200.0f);
     const glm::vec3 centre = (lo + hi) * 0.5f;
 
-    // inside the box already: nothing moves
+    // a step inside the box: it goes where it says
     const glm::vec3 inside(50.0f, 25.0f, 100.0f);
-    CHECK(render::clampFlyPosition(inside, lo, hi) == inside);
+    const glm::vec3 near = inside + glm::vec3(3.0f, -2.0f, 1.0f);
+    CHECK(render::clampFlyStep(inside, near, lo, hi) == near);
 
-    // horizontal: clamped to the box widened 2x from its centre
+    // horizontal: from inside, held at the box widened 2x from its centre
     const glm::vec3 farAway(1'000'000.0f, 25.0f, -1'000'000.0f);
-    const glm::vec3 clampedFar = render::clampFlyPosition(farAway, lo, hi);
+    const glm::vec3 clampedFar = render::clampFlyStep(inside, farAway, lo, hi);
     CHECK(clampedFar.x == Approx(centre.x + (hi.x - lo.x))); // centre + half-width * 2
     CHECK(clampedFar.z == Approx(centre.z - (hi.z - lo.z))); // centre - half-depth * 2
     CHECK(clampedFar.y == Approx(25.0f));                    // y was already inside, untouched
 
     // vertical: the ceiling and floor sit kFlyVerticalMargin off the box
-    CHECK(render::clampFlyPosition(glm::vec3(50.0f, 1'000.0f, 100.0f), lo, hi).y ==
+    CHECK(render::clampFlyStep(inside, glm::vec3(50.0f, 1'000.0f, 100.0f), lo, hi).y ==
           Approx(hi.y + render::kFlyVerticalMargin));
-    CHECK(render::clampFlyPosition(glm::vec3(50.0f, -1'000.0f, 100.0f), lo, hi).y ==
+    CHECK(render::clampFlyStep(inside, glm::vec3(50.0f, -1'000.0f, 100.0f), lo, hi).y ==
           Approx(lo.y - render::kFlyVerticalMargin));
+    const render::FlyFence fence = render::flyFence(lo, hi);
+    CHECK(fence.min == glm::vec3(-50.0f, 10.0f - render::kFlyVerticalMargin, -100.0f));
+    CHECK(fence.max == glm::vec3(150.0f, 40.0f + render::kFlyVerticalMargin, 300.0f));
+}
+
+TEST_CASE("a fly step after a framing never pulls the eye to the fence", "[render]")
+{
+    // the terrain box of the Tower, flat at 17.9, and the rubble on its deck
+    // at 168, framed the way Shift+F frames one entity (six units round it)
+    const glm::vec3 lo(0.0f, 17.94f, 0.0f);
+    const glm::vec3 hi(511.0f, 17.97f, 511.0f);
+    const glm::vec3 rubble(304.54f, 168.08f, 255.35f);
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    camera.setLookDirection(glm::vec3(-0.5f, -0.5f, -0.7f));
+    camera.frame(rubble - glm::vec3(6.0f), rubble + glm::vec3(6.0f));
+    const glm::vec3 framed = camera.position();
+    // the guess: the framed eye stands above the ceiling of a fence round the
+    // terrain alone, and a clamp to that fence pulls it down by fifty units
+    const render::FlyFence terrainFence = render::flyFence(lo, hi);
+    REQUIRE(framed.y > terrainFence.max.y + 50.0f);
+
+    // one step of W from there: the step alone
+    render::FlyInput forward;
+    forward.forward = true;
+    camera.move(render::flyStep(forward, 10.0f, 0.05f));
+    const glm::vec3 stepped = camera.position();
+    CHECK(render::clampFlyStep(framed, stepped, lo, hi) == stepped);
+    CHECK(glm::length(stepped - framed) == Approx(0.5f).margin(1e-4f));
+
+    // a step further out (E, up) from outside does not move it at all
+    render::FlyInput up;
+    up.up = true;
+    render::Camera rising = camera;
+    rising.setPosition(framed);
+    rising.move(render::flyStep(up, 10.0f, 0.05f));
+    CHECK(render::clampFlyStep(framed, rising.position(), lo, hi) == framed);
+    // a step back inwards (Q, down) moves it by that step
+    render::FlyInput down;
+    down.down = true;
+    render::Camera sinking = camera;
+    sinking.setPosition(framed);
+    sinking.move(render::flyStep(down, 10.0f, 0.05f));
+    CHECK(render::clampFlyStep(framed, sinking.position(), lo, hi) == sinking.position());
+}
+
+TEST_CASE("the fence of a map holds every entity it places", "[render]")
+{
+    // terrain flat at 17.9 and one piece on a deck 150 units above it, one
+    // marker far out on the side: the box takes in both
+    render::MapScene scene;
+    scene.boundsMin = glm::vec3(0.0f, 17.94f, 0.0f);
+    scene.boundsMax = glm::vec3(511.0f, 17.97f, 511.0f);
+    render::MapModel piece;
+    piece.boundsMin = glm::vec3(-2.0f, 0.0f, -2.0f);
+    piece.boundsMax = glm::vec3(2.0f, 8.0f, 2.0f);
+    piece.transforms.push_back(glm::translate(glm::mat4(1.0f), glm::vec3(300.0f, 168.0f, 250.0f)));
+    piece.instanceMin.push_back(glm::vec3(298.0f, 168.0f, 248.0f));
+    piece.instanceMax.push_back(glm::vec3(302.0f, 176.0f, 252.0f));
+    scene.objects.models.push_back(piece);
+    render::MapMarkerBatch markers;
+    markers.transforms.push_back(glm::translate(glm::mat4(1.0f), glm::vec3(-40.0f, 30.0f, 600.0f)));
+    scene.markers.batches.push_back(markers);
+
+    const render::PlacedBounds box = render::placedBounds(scene);
+    CHECK(box.min == glm::vec3(-41.0f, 17.94f, 0.0f));
+    CHECK(box.max == glm::vec3(511.0f, 176.0f, 601.0f));
+    // an eye among the pieces flies there freely; the ceiling is 100 over
+    // the top of the highest one
+    const glm::vec3 eye(300.0f, 190.0f, 240.0f);
+    const glm::vec3 ahead = eye + glm::vec3(0.0f, 0.0f, 5.0f);
+    CHECK(render::clampFlyStep(eye, ahead, box.min, box.max) == ahead);
+    CHECK(render::flyFence(box.min, box.max).max.y == Approx(276.0f));
+}
+
+TEST_CASE("a preset on a map turns the view about the point it looks at", "[render]")
+{
+    const glm::vec2 size(1200.0f, 700.0f);
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    camera.setPosition(glm::vec3(240.0f, 210.0f, 320.0f));
+    camera.setLookDirection(glm::vec3(0.4f, -0.5f, -0.75f));
+    const glm::vec3 point(304.54f, 168.08f, 255.35f);
+    const float distance = glm::length(point - camera.position());
+
+    for (const render::Camera::Preset preset :
+         {render::Camera::Preset::Front, render::Camera::Preset::Side, render::Camera::Preset::Top}) {
+        render::Camera turned = camera;
+        turned.turnToPreset(preset, point);
+        INFO("preset " << static_cast<int>(preset));
+        CHECK(turned.mode() == render::Camera::Mode::Fly);
+        CHECK(glm::length(point - turned.position()) == Approx(distance).margin(1e-3f));
+        // the point in the middle of the view
+        const std::optional<glm::vec2> pixel =
+            render::projectToPixel(turned.projection(size.x / size.y) * turned.view(), point, size);
+        REQUIRE(pixel);
+        CHECK(pixel->x == Approx(size.x * 0.5f).margin(0.5f));
+        CHECK(pixel->y == Approx(size.y * 0.5f).margin(0.5f));
+    }
+    // front: on +Z of the point looking -Z; side: on +X looking -X; top:
+    // above it looking down
+    render::Camera front = camera;
+    front.turnToPreset(render::Camera::Preset::Front, point);
+    CHECK(front.forward().z == Approx(-1.0f));
+    CHECK(front.position().z == Approx(point.z + distance));
+    render::Camera side = camera;
+    side.turnToPreset(render::Camera::Preset::Side, point);
+    CHECK(side.forward().x == Approx(-1.0f));
+    CHECK(side.position().x == Approx(point.x + distance));
+    render::Camera top = camera;
+    top.turnToPreset(render::Camera::Preset::Top, point);
+    CHECK(top.forward().y < -0.99f);
+    CHECK(top.position().y > point.y + distance * 0.99f);
+}
+
+TEST_CASE("a preset of a map turns about the selection, the middle ray or the point ahead", "[render]")
+{
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    camera.setPosition(glm::vec3(240.0f, 210.0f, 320.0f));
+    camera.setLookDirection(glm::vec3(0.4f, -0.5f, -0.75f));
+    const glm::vec3 eye = camera.position();
+    const glm::vec3 selection(304.54f, 168.08f, 255.35f);
+    const glm::vec3 hit(250.0f, 17.95f, 280.0f);
+    const glm::vec3 fenceMiddle(255.5f, 97.0f, 255.5f);
+    CHECK(render::presetPivot(selection, hit, camera, fenceMiddle) == selection);
+    CHECK(render::presetPivot(std::nullopt, hit, camera, fenceMiddle) == hit);
+    const glm::vec3 ahead = render::presetPivot(std::nullopt, std::nullopt, camera, fenceMiddle);
+    CHECK(glm::length(ahead - eye) == Approx(glm::length(fenceMiddle - eye)));
+    CHECK(glm::dot(glm::normalize(ahead - eye), camera.forward()) == Approx(1.0f));
+
+    // a model frames as before: framePreset() of the box, in Orbit
+    render::Camera model;
+    model.framePreset(render::Camera::Preset::Top, glm::vec3(-1.0f), glm::vec3(1.0f));
+    CHECK(model.target() == glm::vec3(0.0f));
+    CHECK(model.forward().y < -0.99f);
 }
 
 namespace {
