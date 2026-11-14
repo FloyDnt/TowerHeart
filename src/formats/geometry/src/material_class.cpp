@@ -131,6 +131,13 @@ std::span<const MaterialClass> materialClasses()
     return kClasses;
 }
 
+Vec3 placeCardCorner(const Vec3& anchor, const Vec3& offset, const CardFrame& frame)
+{
+    return Vec3{anchor.x + frame.right.x * offset.x + frame.up.x * offset.z + frame.back.x * offset.y,
+                anchor.y + frame.right.y * offset.x + frame.up.y * offset.z + frame.back.y * offset.y,
+                anchor.z + frame.right.z * offset.x + frame.up.z * offset.z + frame.back.z * offset.y};
+}
+
 BlendMode blendModeOf(const Material& material)
 {
     if (!material.flags) {

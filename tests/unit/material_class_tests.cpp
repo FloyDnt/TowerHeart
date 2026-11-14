@@ -163,6 +163,26 @@ TEST_CASE("every class reads the four bytes of the vertex colour as its programs
     CHECK(std::string(geometry::vertexByteUseName(Use::WindBend)) == "windBend");
 }
 
+TEST_CASE("a corner of a card is its anchor plus its offset turned to the camera", "[geometry][material]")
+{
+    const Vec3 anchor{1.0f, 9.0f, -2.0f};
+    const Vec3 offset{0.5f, 0.25f, -0.75f}; // right, along the line of sight, up
+    // a camera in front of a model looks along -Z: the x of the offset stays
+    // x, its z goes up and its y towards the camera
+    const Vec3 front = geometry::placeCardCorner(anchor, offset, geometry::CardFrame{});
+    CHECK(front.x == Approx(1.5f));
+    CHECK(front.y == Approx(8.25f));
+    CHECK(front.z == Approx(-1.75f));
+    // a camera on the right of the model looks along -X: its right is -Z
+    geometry::CardFrame side;
+    side.right = Vec3{0.0f, 0.0f, -1.0f};
+    side.back = Vec3{1.0f, 0.0f, 0.0f};
+    const Vec3 turned = geometry::placeCardCorner(anchor, offset, side);
+    CHECK(turned.x == Approx(1.25f));
+    CHECK(turned.y == Approx(8.25f));
+    CHECK(turned.z == Approx(-2.5f));
+}
+
 TEST_CASE("the two classes without light say so, and Fill carries a flat colour", "[geometry][material]")
 {
     CHECK_FALSE(geometry::materialClass(22)->lit);

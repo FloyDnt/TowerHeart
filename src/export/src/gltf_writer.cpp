@@ -353,6 +353,33 @@ void setColorAttributes(json::Value& attributes, const Primitive& primitive, con
     }
 }
 
+/// The extras of a slot set on the object it goes out as, when it has any.
+void setExtras(json::Value& target, const json::Value& extras)
+{
+    if (extras.isObject() && extras.size() > 0) {
+        target.set("extras", extras);
+    }
+}
+
+/// The triangles of a primitive as an index accessor: the narrow form wherever
+/// the vertex count lets it, which is all but a handful of the meshes of the
+/// game.
+int addIndices(Buffer& buffer, const std::vector<u32>& indices, size_t vertexCount)
+{
+    if (vertexCount <= kShortIndexLimit) {
+        std::vector<u16> narrow(indices.size());
+        for (size_t i = 0; i < indices.size(); ++i) {
+            narrow[i] = static_cast<u16>(indices[i]);
+        }
+        const int view = buffer.addView(
+            ByteSpan(reinterpret_cast<const u8*>(narrow.data()), narrow.size() * sizeof(u16)), kElementArrayBuffer);
+        return buffer.addAccessor(view, kUnsignedShort, "SCALAR", narrow.size());
+    }
+    const int view = buffer.addView(ByteSpan(reinterpret_cast<const u8*>(indices.data()), indices.size() * sizeof(u32)),
+                                    kElementArrayBuffer);
+    return buffer.addAccessor(view, kUnsignedInt, "SCALAR", indices.size());
+}
+
 /// The influences of every vertex laid out for JOINTS_0 and WEIGHTS_0: the
 /// palette entries a vertex names with their weights, a bone named twice
 /// merged into one entry, the rest of the four slots left at joint 0 with no
@@ -902,37 +929,20 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
                 node.set("skin", static_cast<int>(skins.size()) - 1);
             }
 
-            // the narrow form wherever the vertex count lets it, which is all
-            // but a handful of the meshes of the game
-            int indices = -1;
-            if (vertexCount <= kShortIndexLimit) {
-                std::vector<u16> narrow(primitive.indices.size());
-                for (size_t i = 0; i < primitive.indices.size(); ++i) {
-                    narrow[i] = static_cast<u16>(primitive.indices[i]);
-                }
-                const int view =
-                    buffer.addView(ByteSpan(reinterpret_cast<const u8*>(narrow.data()), narrow.size() * sizeof(u16)),
-                                   kElementArrayBuffer);
-                indices = buffer.addAccessor(view, kUnsignedShort, "SCALAR", narrow.size());
-            } else {
-                const int view = buffer.addView(ByteSpan(reinterpret_cast<const u8*>(primitive.indices.data()),
-                                                         primitive.indices.size() * sizeof(u32)),
-                                                kElementArrayBuffer);
-                indices = buffer.addAccessor(view, kUnsignedInt, "SCALAR", primitive.indices.size());
-            }
-
             json::Value drawn = json::Value::object();
             drawn.set("attributes", std::move(attributes));
-            drawn.set("indices", indices);
+            drawn.set("indices", addIndices(buffer, primitive.indices, vertexCount));
             if (part.material >= 0 && static_cast<size_t>(part.material) < scene.materials.size()) {
                 drawn.set("material", part.material);
             }
             if (group >= 0) {
+                setExtras(drawn, part.extras);
                 groupPrimitives[static_cast<size_t>(group)].push(std::move(drawn));
             } else {
                 json::Value mesh = json::Value::object();
                 mesh.set("name", part.name);
                 mesh.set("primitives", json::Value(json::Value::Array{std::move(drawn)}));
+                setExtras(mesh, part.extras);
                 meshes.push(std::move(mesh));
                 node.set("mesh", static_cast<int>(meshes.size()) - 1);
             }

@@ -696,7 +696,12 @@ attribute of its own - `_WIND_FLUTTER` (the green: a shake of the vertex about i
 `_WIND_PULSE` (the alpha of *Wind Vertex Lighting*: a push away from a pulse); the extras of the
 material name the byte each attribute holds and what the program makes of it. Every attribute of the
 tool's own, its name starting with an underscore, is one float per vertex, the stored byte over 255:
-the one form a reader takes for a name it does not know. Scripts go out as Lua source, rebuilt from the
+the one form a reader takes for a name it does not know. The leaves of a tree are cards around points
+of its crown, which the game turns to its camera every frame; a document holds one direction, so every
+card goes out turned to a viewer in front of the model - a model faces +Z and that viewer looks along
+-Z, the side a viewer meets a model from first - and the extras of the mesh (`cards`) say that the game
+turns them and for which direction they were laid out. From the side or from above the cards show
+their edges. Scripts go out as Lua source, rebuilt from the
 byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,
 of an entity template or of the quest file; where the record kept the source its editor compiled, a
 `<name>.stored.lua` lies beside it, and `--script-listing` adds the byte code listing. A chunk the

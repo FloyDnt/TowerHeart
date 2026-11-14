@@ -1077,6 +1077,107 @@ TEST_CASE("the vertex colour goes out by what the program of the class makes of 
 
 namespace {
 
+/// The written cards of a sheet against the record, card by card (four
+/// corners to an anchor): each corner is its anchor plus its stored offset
+/// laid out for a viewer in front, who looks along -Z (x to the right, z of
+/// the offset upwards, y towards the viewer), so the anchor keeps its place;
+/// the corners of a card share one depth, a plane across the line of sight,
+/// and span the stored size of the card; every normal faces the viewer.
+void checkCards(const thtest::GltfPrimitive& written, const geometry::Mesh& sheet)
+{
+    REQUIRE(written.positions.size() == sheet.vertices.size());
+    REQUIRE(sheet.spriteAnchors.size() == sheet.vertices.size());
+    size_t misplaced = 0;
+    size_t tilted = 0;
+    size_t resized = 0;
+    for (size_t card = 0; card + 3 < sheet.vertices.size(); card += 4) {
+        Vec3 lo{1e9f, 1e9f, 1e9f};
+        Vec3 hi{-1e9f, -1e9f, -1e9f};
+        Vec2 storedLo{1e9f, 1e9f};
+        Vec2 storedHi{-1e9f, -1e9f};
+        for (size_t i = card; i < card + 4; ++i) {
+            const Vec3& anchor = sheet.spriteAnchors[i];
+            const Vec3& offset = sheet.vertices[i].position;
+            const Vec3& p = written.positions[i];
+            misplaced += std::abs(p.x - offset.x - anchor.x) < 1e-5f && std::abs(p.y - offset.z - anchor.y) < 1e-5f &&
+                                 std::abs(p.z - offset.y - anchor.z) < 1e-5f
+                             ? 0
+                             : 1;
+            lo = Vec3{std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = Vec3{std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+            storedLo = Vec2{std::min(storedLo.x, offset.x), std::min(storedLo.y, offset.z)};
+            storedHi = Vec2{std::max(storedHi.x, offset.x), std::max(storedHi.y, offset.z)};
+        }
+        tilted += hi.z - lo.z < 1e-6f ? 0 : 1;
+        resized += std::abs((hi.x - lo.x) - (storedHi.x - storedLo.x)) < 1e-5f &&
+                           std::abs((hi.y - lo.y) - (storedHi.y - storedLo.y)) < 1e-5f
+                       ? 0
+                       : 1;
+    }
+    CHECK(misplaced == 0);
+    CHECK(tilted == 0);
+    CHECK(resized == 0);
+    CHECK(std::all_of(written.normals.begin(), written.normals.end(),
+                      [](const Vec3& n) { return n.x == 0.0f && n.y == 0.0f && n.z == 1.0f; }));
+}
+
+} // namespace
+
+TEST_CASE("the leaf cards of the oak go out placed for a viewer in front of the tree", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+    std::vector<AssetRef> assets;
+    for (const project::AssetEntry& asset : catalog->assets()) {
+        const AssetRef ref = catalog->refOf(asset);
+        if (asset.kind == AssetKind::Model && asset.chunk == kOak && ref.file.filename() == "Env Halfling.prp") {
+            assets.push_back(ref);
+        }
+    }
+    REQUIRE(assets.size() == 1);
+    const std::filesystem::path out = scratchFolder("th_model_export_cards");
+    project::PackCache packs;
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &packs;
+    context.catalog = &*catalog;
+    const ExporterRegistry registry = modelOnly();
+    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "gltf"), registry, context);
+    REQUIRE(report);
+    REQUIRE(report->totals.ok == 1);
+    const thtest::GltfDocument doc = thtest::readGltf(gltfOf(report->entries[0], out));
+    INFO(doc.report());
+    REQUIRE(doc.valid());
+
+    Result<container::Pack> pack = container::Pack::open(root / assets[0].file);
+    REQUIRE(pack);
+    const Result<geometry::Mesh> sheet = geometry::GeometryLoader(*pack).loadMesh("[HALFLING_VEGETATION]MESH\\2");
+    REQUIRE(sheet);
+    REQUIRE(sheet->isSpriteSheet());
+    const thtest::GltfPrimitive* crown = primitiveNamed(doc, "D0_Oak_Trunk_PARTICLE");
+    const thtest::GltfPrimitive* trunk = primitiveNamed(doc, "D0_Oak_Trunk");
+    REQUIRE(crown != nullptr);
+    REQUIRE(trunk != nullptr);
+    checkCards(*crown, *sheet);
+    // the crown stands above the trunk instead of lying flat at its foot
+    CHECK(crown->min.y > 1.0f);
+    CHECK(crown->max.y > trunk->max.y);
+    // the mesh says that the game turns the cards to its camera
+    for (const json::Value& mesh : doc.json.get("meshes").asArray()) {
+        const json::Value& cards = mesh.get("extras").get("cards");
+        CHECK(cards.isObject() == (mesh.get("name").asString() == "D0_Oak_Trunk_PARTICLE"));
+        if (cards.isObject()) {
+            CHECK(cards.get("count").asInt() == 201);
+            CHECK(cards.get("turnedToCamera").asBool());
+            CHECK(json::stringify(cards.get("viewDirection"), false) == "[0,0,-1]");
+        }
+    }
+    std::filesystem::remove_all(out);
+}
+
+namespace {
+
 /// Writes `sample` models taken in turns from every family of packs as glTF
 /// and reads each document back: its triangles are those of the records, its
 /// pictures open, its clips keep their rotations on one hemisphere and no

@@ -155,6 +155,23 @@ struct MaterialClass
 /// Every class of the table, in ascending id order.
 [[nodiscard]] std::span<const MaterialClass> materialClasses();
 
+/// The way a card of the Tree class faces, as game space axes. The vertex
+/// program of the class places a corner at the anchor of its card (position1)
+/// plus the corner offset (position) turned by a rotation the engine hands it
+/// every frame, which faces each card to the camera; the offset holds x along
+/// the right of the card, z along its up and y along the line of sight. The
+/// default is a camera in front of a model, which faces +Z: it looks along -Z.
+struct CardFrame
+{
+    Vec3 right{1.0f, 0.0f, 0.0f};
+    Vec3 up{0.0f, 1.0f, 0.0f};
+    Vec3 back{0.0f, 0.0f, 1.0f}; // towards the camera
+};
+
+/// A corner of a card where the Tree program puts it for a camera of this
+/// frame: anchor + right * offset.x + up * offset.z + back * offset.y.
+[[nodiscard]] Vec3 placeCardCorner(const Vec3& anchor, const Vec3& offset, const CardFrame& frame);
+
 /// Blend mode of a material out of its field 40; Opaque when the record
 /// carries none or a byte the table does not know.
 [[nodiscard]] BlendMode blendModeOf(const Material& material);

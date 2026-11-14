@@ -119,6 +119,11 @@ struct GltfPart
     std::vector<Mat4> inverseBind;
     /// The bone a rigid slot hangs under, -1 for a slot under the root.
     int bone = -1;
+    /// What the slot says beyond glTF, written when it is a non-empty object:
+    /// as the extras of the mesh of a slot that stands on its own, of its
+    /// primitive in a group. The leaf cards of a tree say there that the game
+    /// turns them to its camera.
+    json::Value extras;
 };
 
 /// Slots written once and placed by nodes: the parts listed here become the
