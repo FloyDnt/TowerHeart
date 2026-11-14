@@ -13,6 +13,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,10 @@ struct GltfPrimitive
     std::vector<std::array<th::u16, 4>> joints;  // JOINTS_0, one entry per vertex
     std::vector<std::array<th::f32, 4>> weights; // WEIGHTS_0
     std::vector<std::array<th::u8, 4>> colors;   // COLOR_0 as normalised bytes, red first; 255 for a VEC3 alpha
-    std::vector<th::u8> vertexAlpha;             // _VERTEX_ALPHA, the stored alpha a VEC3 COLOR_0 leaves out
+    /// Every attribute of the writer's own (its name starts with an
+    /// underscore) by name: one float per vertex, the only form it may take.
+    std::map<std::string, std::vector<th::f32>> toolAttributes;
+    std::vector<th::u8> vertexAlpha; // _VERTEX_ALPHA back as the stored byte, the alpha a VEC3 COLOR_0 leaves out
     th::Vec3 min;
     th::Vec3 max;
     bool hasBounds = false;

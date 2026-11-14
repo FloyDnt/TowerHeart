@@ -414,6 +414,35 @@ TEST_CASE("a declared colour element goes out as COLOR_0 in red, green, blue ord
     std::filesystem::remove_all(dir);
 }
 
+namespace {
+
+/// The stored alpha of a slot whose class draws with the material alpha: out
+/// of COLOR_0, which goes out as VEC3, and beside it as _VERTEX_ALPHA, an
+/// attribute of the tool's own and so floats, the stored byte over 255, which
+/// a reader takes whatever it makes of the name.
+void checkAlphaApart(const thtest::GltfDocument& doc, const std::array<u8, 3>& alphas)
+{
+    const thtest::GltfPrimitive& primitive = doc.meshes[0].primitives[0];
+    CHECK(attributeAccessor(doc, 0, "COLOR_0").get("type").asString() == "VEC3");
+    CHECK(primitive.colorComponents == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK(primitive.colors[i][3] == 255);
+    }
+    REQUIRE(primitive.hasVertexAlpha);
+    CHECK(primitive.vertexAlpha == std::vector<u8>(alphas.begin(), alphas.end()));
+    const json::Value& accessor = attributeAccessor(doc, 0, "_VERTEX_ALPHA");
+    CHECK(accessor.get("componentType").asInt(0) == 5126);
+    CHECK(accessor.get("type").asString() == "SCALAR");
+    CHECK_FALSE(accessor.has("normalized"));
+    const std::vector<f32>& written = primitive.toolAttributes.at("_VERTEX_ALPHA");
+    REQUIRE(written.size() == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK(written[i] == static_cast<f32>(alphas[i]) / 255.0f);
+    }
+}
+
+} // namespace
+
 TEST_CASE("the alpha of the vertex colour rides COLOR_0 only where the class draws with it", "[model][export]")
 {
     const std::filesystem::path dir = scratchFolder("th_gltf_vertex_alpha");
@@ -461,17 +490,7 @@ TEST_CASE("the alpha of the vertex colour rides COLOR_0 only where the class dra
         } else {
             // the material alpha is what the game draws with, so a viewer
             // multiplies none of the stored alpha in, which travels apart
-            CHECK(attributeAccessor(doc, 0, "COLOR_0").get("type").asString() == "VEC3");
-            CHECK(primitive.colorComponents == 3);
-            for (size_t i = 0; i < 3; ++i) {
-                CHECK(primitive.colors[i][3] == 255);
-            }
-            REQUIRE(primitive.hasVertexAlpha);
-            CHECK(primitive.vertexAlpha == std::vector<u8>(alphas.begin(), alphas.end()));
-            const json::Value& accessor = attributeAccessor(doc, 0, "_VERTEX_ALPHA");
-            CHECK(accessor.get("componentType").asInt(0) == 5121);
-            CHECK(accessor.get("type").asString() == "SCALAR");
-            CHECK(accessor.get("normalized").asBool(false));
+            checkAlphaApart(doc, alphas);
         }
     }
     std::filesystem::remove_all(dir);

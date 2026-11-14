@@ -192,6 +192,15 @@ private:
     json::Value m_accessors = json::Value::array();
 };
 
+/// An attribute of the tool's own, its name starting with an underscore, as
+/// one float per vertex. A reader that finds an integer accessor under such a
+/// name may make an integer attribute of it and then refuse the normalised
+/// values it is handed, the whole file with them; floats it takes as they are.
+void setToolAttribute(json::Value& attributes, const std::string& name, Buffer& buffer, const std::vector<f32>& values)
+{
+    attributes.set(name, buffer.addFloats(values, "SCALAR", values.size(), kArrayBuffer));
+}
+
 /// Does the declaration of the mesh name that element? A mesh built in memory
 /// carries no declaration at all, and its vertices are then taken as they are.
 bool carries(const geometry::Mesh& mesh, geometry::AttributeUsage usage)
@@ -800,16 +809,16 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
                     // three colour bytes are read through a stride over all four
                     const int view = buffer.addView(rgba, kArrayBuffer, 4);
                     attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC3", vertexCount, true));
-                    std::vector<u8> alpha(vertexCount * 4, 0);
+                    // the stored byte over 255, the value the program reads
+                    std::vector<f32> alpha(vertexCount);
                     bool opaque = true;
                     for (size_t i = 0; i < vertexCount; ++i) {
-                        alpha[i * 4] = primitive.colors[i * 4 + 3];
-                        opaque = opaque && alpha[i * 4] == 255;
+                        const u8 stored = primitive.colors[i * 4 + 3];
+                        alpha[i] = static_cast<f32>(stored) / 255.0f;
+                        opaque = opaque && stored == 255;
                     }
                     if (!opaque) {
-                        const int alphaView = buffer.addView(ByteSpan(alpha.data(), alpha.size()), kArrayBuffer, 4);
-                        attributes.set("_VERTEX_ALPHA",
-                                       buffer.addAccessor(alphaView, kUnsignedByte, "SCALAR", vertexCount, true));
+                        setToolAttribute(attributes, "_VERTEX_ALPHA", buffer, alpha);
                     }
                 }
             }

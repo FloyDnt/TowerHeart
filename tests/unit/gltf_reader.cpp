@@ -344,6 +344,48 @@ void readPrimitiveSkin(Reader& reader, const json::Value& attributes, const Wind
     }
 }
 
+/// The attributes of the writer's own, their names starting with an
+/// underscore: each one float per vertex and never normalised, since that is
+/// the one form every reader takes for a name it does not know. Read after
+/// the positions and COLOR_0 of the primitive, which they stand beside.
+void readToolAttributes(Reader& reader, const json::Value& attributes, const std::string& where, GltfPrimitive& out)
+{
+    for (const auto& [name, index] : attributes.asObject()) {
+        if (!name.starts_with("_")) {
+            continue;
+        }
+        const Window values = reader.window(index.asInt(-1), where + " " + name);
+        if (!values.ok) {
+            continue;
+        }
+        const json::Value& accessor = reader.array("accessors").asArray()[static_cast<size_t>(index.asInt(-1))];
+        if (values.componentType != 5126 || values.components != 1 || accessor.has("normalized")) {
+            reader.fail(where + ": " + name + " is not a float SCALAR, the form of an attribute of the writer's own");
+            continue;
+        }
+        if (values.count != out.positions.size()) {
+            reader.fail(where + ": " + name + " counts " + std::to_string(values.count) + " against " +
+                        std::to_string(out.positions.size()) + " positions");
+            continue;
+        }
+        std::vector<f32>& read = out.toolAttributes[name];
+        for (size_t i = 0; i < values.count; ++i) {
+            read.push_back(reader.readF32(values, i, 0));
+        }
+    }
+    const auto alpha = out.toolAttributes.find("_VERTEX_ALPHA");
+    if (alpha == out.toolAttributes.end()) {
+        return;
+    }
+    out.hasVertexAlpha = true;
+    if (out.colorComponents != 3) {
+        reader.fail(where + ": _VERTEX_ALPHA stands beside a COLOR_0 that is not VEC3");
+    }
+    for (const f32 value : alpha->second) {
+        out.vertexAlpha.push_back(static_cast<u8>(std::lround(value * 255.0f)));
+    }
+}
+
 void readNodes(Reader& reader, GltfDocument& doc)
 {
     for (const json::Value& node : doc.json.get("nodes").asArray()) {
@@ -1120,31 +1162,7 @@ GltfDocument readGltf(const std::filesystem::path& path)
                     }
                 }
             }
-            if (attributes.has("_VERTEX_ALPHA")) {
-                const long long alphaIndex = attributes.get("_VERTEX_ALPHA").asInt(-1);
-                const Window alpha = reader.window(alphaIndex, where + " _VERTEX_ALPHA");
-                if (alpha.ok) {
-                    out.hasVertexAlpha = true;
-                    const json::Value& alphaAccessor =
-                        doc.json.get("accessors").asArray()[static_cast<size_t>(alphaIndex)];
-                    if (alpha.componentType != 5121 || alpha.components != 1 ||
-                        !alphaAccessor.get("normalized").asBool(false)) {
-                        reader.fail(where + ": _VERTEX_ALPHA is not a normalised unsigned byte SCALAR");
-                    } else if (alpha.stride % 4 != 0) {
-                        reader.fail(where + ": _VERTEX_ALPHA elements lie " + std::to_string(alpha.stride) +
-                                    " bytes apart, not on four byte boundaries");
-                    } else if (alpha.count != positions.count) {
-                        reader.fail(where + ": _VERTEX_ALPHA counts " + std::to_string(alpha.count) + " against " +
-                                    std::to_string(positions.count) + " positions");
-                    } else if (out.colorComponents != 3) {
-                        reader.fail(where + ": _VERTEX_ALPHA stands beside a COLOR_0 that is not VEC3");
-                    } else {
-                        for (size_t i = 0; i < alpha.count; ++i) {
-                            out.vertexAlpha.push_back(static_cast<u8>(reader.readIndex(alpha, i, 0)));
-                        }
-                    }
-                }
-            }
+            readToolAttributes(reader, attributes, where, out);
             readPrimitiveSkin(reader, attributes, positions, where, out);
 
             if (!primitive.has("indices")) {

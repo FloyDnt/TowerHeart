@@ -686,7 +686,9 @@ Pictures go out as PNG, TGA or DDS (`--texture-format`, `--mip`, `--flip`), mode
 with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`) and the colours of
 their vertices as `COLOR_0` - RGBA where the material of the game reads the alpha of the vertex (the
 reflective and waterfall classes), RGB elsewhere, with an alpha that is not opaque kept beside it as
-`_VERTEX_ALPHA` - sounds as a decoded 16 bit PCM wave file or as the record stores them
+`_VERTEX_ALPHA`, one float per vertex holding the stored byte over 255 (every attribute of the tool's own,
+its name starting with an underscore, goes out as floats, the one form a reader takes for a name it does
+not know) - sounds as a decoded 16 bit PCM wave file or as the record stores them
 (`--audio-format`), and video as a numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
 build carries encoders for one (`--video-format`). Scripts go out as Lua source, rebuilt from the
 byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,

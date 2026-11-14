@@ -16,9 +16,11 @@
 #include "test_env.hpp"
 
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/map_exporter.hpp>
 #include <th/export/map_report.hpp>
+#include <th/export/model_exporter.hpp>
 #include <th/map/placement.hpp>
 #include <th/render/map_objects.hpp>
 #include <th/render/map_scene.hpp>
@@ -30,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1000,6 +1003,129 @@ TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
     CHECK(parsedJson->get("environment").get("resolved").asBool());
     CHECK(parsedJson->get("water").get("source").asString() == "file");
     CHECK(parsedJson->get("water").get("level").asNumber() == Approx(16.0));
+}
+
+namespace {
+
+/// The primitives of one written document and the attributes of the tool's
+/// own they carry (names starting with an underscore), counted by name, with
+/// those whose accessor is not a plain float apart.
+struct ToolAttributes
+{
+    size_t primitives = 0;
+    std::map<std::string, size_t> byName; // primitives carrying the attribute
+    size_t notFloat = 0;
+
+    [[nodiscard]] size_t carrying(const std::string& name) const
+    {
+        const auto found = byName.find(name);
+        return found == byName.end() ? 0 : found->second;
+    }
+};
+
+ToolAttributes toolAttributesOf(const json::Value& document)
+{
+    ToolAttributes out;
+    const json::Value::Array& accessors = document.get("accessors").asArray();
+    for (const json::Value& mesh : document.get("meshes").asArray()) {
+        for (const json::Value& primitive : mesh.get("primitives").asArray()) {
+            ++out.primitives;
+            for (const auto& [name, index] : primitive.get("attributes").asObject()) {
+                if (!name.starts_with("_")) {
+                    continue;
+                }
+                ++out.byName[name];
+                const json::Value& accessor = accessors.at(static_cast<size_t>(index.asInt(-1)));
+                const bool plainFloat = accessor.get("componentType").asInt(0) == 5126 && !accessor.has("normalized");
+                out.notFloat += plainFloat ? 0 : 1;
+            }
+        }
+    }
+    return out;
+}
+
+/// The asset of the catalog with this chunk in the pack of this file name.
+AssetRef assetIn(const project::Catalog& catalog, const std::string& chunk, const std::string& pack)
+{
+    for (const project::AssetEntry& asset : catalog.assets()) {
+        const AssetRef ref = catalog.refOf(asset);
+        if (asset.kind == AssetKind::Model && asset.chunk == chunk && file::toUtf8(ref.file.filename()) == pack) {
+            return ref;
+        }
+    }
+    return {};
+}
+
+/// The documents the model and map exporters write for the Slave Camp, the
+/// oak, the pedestal and the waterfall, by the name of the asset.
+std::map<std::string, json::Value> witnessDocuments(const std::filesystem::path& root, const map::TemplateIndex& index,
+                                                    const std::filesystem::path& out)
+{
+    std::unique_ptr<th::test::Installation> installation = th::test::openInstallation(root);
+    REQUIRE(installation);
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &installation->packs;
+    context.catalog = installation->catalog.get();
+    context.templates = sharedIndex(&index);
+    ExporterRegistry registry;
+    registry.add(std::make_unique<MapExporter>());
+    registry.add(std::make_unique<ModelExporter>());
+    ExportRequest request;
+    const std::filesystem::path camp = th::test::mapFile(root, "domain_01\\Sub 01 - Slave Camp", "SlaveCamp.omp");
+    request.assets = {AssetRef::makeRef(AssetKind::Map, camp, {}, "SlaveCamp", root),
+                      assetIn(*installation->catalog, "[HALFLING_VEGETATION]OBJ\\0", "Env Halfling.prp"),
+                      assetIn(*installation->catalog, "[SPAWNINGPIT_ROCKS]OBJ\\22", "Env Elf - Green Minion Cave.prp"),
+                      assetIn(*installation->catalog, "[WATERFALL]OBJ\\0", "Waterfall.prp")};
+    request.options.outputDir = out;
+    request.options.modelFormat = "gltf";
+    request.options.mapTerrainTexture = 0; // the landscape carries no attribute of the tool's own
+    const Result<ExportReport> report = exportAssets(request, registry, context, kQuiet);
+    REQUIRE(report);
+    REQUIRE(report->totals.ok == 4);
+    std::map<std::string, json::Value> documents;
+    for (const ExportEntry& entry : report->entries) {
+        for (const std::string& name : entry.files) {
+            if (file::extension(file::fromUtf8(name)) == "gltf") {
+                const Result<Bytes> text = file::readAll(out / file::fromUtf8(name));
+                REQUIRE(text);
+                Result<json::Value> parsed = json::parse(asText(*text));
+                REQUIRE(parsed);
+                documents[entry.asset.chunk.empty() ? "SlaveCamp" : entry.asset.chunk] = std::move(*parsed);
+            }
+        }
+    }
+    return documents;
+}
+
+} // namespace
+
+TEST_CASE("no attribute of the tool's own goes out as an integer in the documents of the witnesses",
+          "[map][model][export][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const map::TemplateIndex* index = th::test::TemplateFixture::instance().index();
+    if (index == nullptr) {
+        SKIP(th::test::TemplateFixture::instance().failure());
+    }
+    const std::filesystem::path out = scratchFolder("th_export_tool_attributes");
+    const std::map<std::string, json::Value> documents = witnessDocuments(root, *index, out);
+    REQUIRE(documents.size() == 4);
+    for (const auto& [name, document] : documents) {
+        INFO(name);
+        CHECK(toolAttributesOf(document).notFloat == 0);
+    }
+    // the camp holds trees and other parts whose stored alpha the program
+    // does not draw with: those primitives carry it as an attribute
+    const ToolAttributes camp = toolAttributesOf(documents.at("SlaveCamp"));
+    CHECK(camp.primitives == 270);
+    CHECK(camp.carrying("_VERTEX_ALPHA") == 42);
+    const ToolAttributes oak = toolAttributesOf(documents.at("[HALFLING_VEGETATION]OBJ\\0"));
+    CHECK(oak.primitives == 3);
+    CHECK(oak.carrying("_VERTEX_ALPHA") == 3);
+    CHECK(toolAttributesOf(documents.at("[SPAWNINGPIT_ROCKS]OBJ\\22")).byName.empty());
+    CHECK(toolAttributesOf(documents.at("[WATERFALL]OBJ\\0")).byName.empty());
+    std::filesystem::remove_all(out);
 }
 
 TEST_CASE("the bake of SlaveCamp paints the cells it is meant to", "[map][export][game]")

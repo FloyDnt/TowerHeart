@@ -66,7 +66,8 @@ struct GltfMaterial
     /// The program of the class lets the alpha of the vertex colour through
     /// to the pixel, so COLOR_0 goes out with its alpha. Otherwise it goes
     /// out as red, green and blue, and a stored alpha other than 255 travels
-    /// as _VERTEX_ALPHA, which no viewer multiplies into the surface.
+    /// as _VERTEX_ALPHA, the byte over 255 as a float, which no viewer
+    /// multiplies into the surface.
     bool vertexAlpha = false;
     /// What the record says beyond glTF: the shader class and its type, how
     /// its program reads the vertex colour, the blend byte and every number by
@@ -195,6 +196,11 @@ struct GltfOutput
 /// A clip becomes one animation: rotation keys on the frame grid of the record
 /// fps, neighbours turned onto one hemisphere so that an interpolating viewer
 /// takes the short arc, position keys at their own times, both linear.
+///
+/// An attribute of the tool's own, its name starting with an underscore, is
+/// written as one float per vertex, never as an integer: a reader makes an
+/// integer attribute of an integer accessor it does not know, and may refuse
+/// the file over it.
 [[nodiscard]] Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path& outputPath,
                                            const GltfOptions& options = {});
 
