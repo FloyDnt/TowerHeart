@@ -80,6 +80,10 @@ struct GltfMaterial
     /// The program multiplies the lit colour by the red byte alone, so COLOR_0
     /// carries the red as a grey: the green and the blue are no colour.
     bool vertexLight = false;
+    /// The programs of the class read some of the colour of the vertex; where
+    /// they read none, no COLOR_0 is written: its bytes have no name to go out
+    /// under, and the alpha travels as it does for any other class.
+    bool vertexColor = true;
     /// The bytes the program reads as weights, each written beside COLOR_0 as
     /// a float attribute of its own, the byte over 255. An alpha written so
     /// does not travel as _VERTEX_ALPHA as well.
@@ -105,8 +109,9 @@ struct GltfPart
     /// Triangles wound clockwise seen from outside, as the records wind them.
     /// On a skinned slot the vertex bone indices select an entry of `joints`.
     /// A declared colour element goes out as COLOR_0, with or without its
-    /// alpha and its green and blue as the material of the slot says; a slot
-    /// without a material keeps the bytes as stored and the alpha out of it.
+    /// alpha and its green and blue as the material of the slot says, or not
+    /// at all where its programs read no colour; a slot without a material
+    /// keeps the bytes as stored and the alpha out of COLOR_0.
     geometry::Mesh mesh;
     int material = -1; // index into GltfScene::materials, -1 for none
     /// Palette of a skinned slot: entry i is the index of a bone of

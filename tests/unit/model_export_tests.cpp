@@ -53,6 +53,8 @@ constexpr const char* kPedestal = "[SPAWNINGPIT_ROCKS]OBJ\\22";
 constexpr const char* kOak = "[HALFLING_VEGETATION]OBJ\\0";
 constexpr const char* kWaterfall = "[WATERFALL]OBJ\\0";
 constexpr const char* kPine = "[DWARF_VEGETATION]OBJ\\5";
+constexpr const char* kLightRay = "[OVERLORDTOWER_STATIC_OPTIMIZED]OBJ\\316";
+constexpr const char* kEndBlock = "[HALFLING_DUNGEON_NEW]OBJ\\122";
 
 const ProgressCallback kQuiet = [](const JobProgress&) {};
 
@@ -1073,6 +1075,95 @@ TEST_CASE("the vertex colour goes out by what the program of the class makes of 
             CHECK(fileHash(binary) == 0x1f38c63912e64ff3ull);
         } else {
             checkOak(doc, *model);
+        }
+    }
+    std::filesystem::remove_all(out);
+}
+
+namespace {
+
+/// The mean of the stored red of a mesh, the byte of the record.
+double meanRed(const geometry::Mesh& mesh)
+{
+    double sum = 0.0;
+    for (const geometry::Vertex& vertex : mesh.vertices) {
+        sum += static_cast<double>((vertex.color >> 16) & 0xFFu);
+    }
+    return mesh.vertices.empty() ? 0.0 : sum / static_cast<double>(mesh.vertices.size());
+}
+
+/// The coloured parts of a written model: a Fill part without COLOR_0, its
+/// alpha opaque as on every Fill record, every other part as the records
+/// colour it. The stored red of each Fill part by its name.
+std::map<std::string, double> checkFillParts(const thtest::GltfDocument& doc, const geometry::Model& model)
+{
+    std::map<std::string, double> fills;
+    for (const geometry::ModelMesh& slot : model.meshes) {
+        REQUIRE(slot.mesh);
+        INFO(slot.mesh->name);
+        const thtest::GltfPrimitive* primitive = primitiveNamed(doc, slot.mesh->name);
+        REQUIRE(primitive != nullptr);
+        REQUIRE(slot.mesh->hasVertexColors());
+        if (materialExtrasOf(doc, *primitive).get("materialType").asString() == "Fill") {
+            CHECK_FALSE(primitive->hasColors);
+            CHECK_FALSE(primitive->hasVertexAlpha);
+            fills[slot.mesh->name] = meanRed(*slot.mesh);
+        } else {
+            CHECK(primitive->hasColors);
+            checkTintColours(*primitive, *slot.mesh);
+        }
+    }
+    return fills;
+}
+
+} // namespace
+
+TEST_CASE("a Fill part writes no COLOR_0 and the other parts of its model keep theirs", "[model][export][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
+    REQUIRE(catalog);
+    // the light ray of the tower: two Fill parts, a white fill over a grey
+    // stored colour; the end block of the halfling dungeon: one Fill part of
+    // nine, stored grey
+    std::vector<AssetRef> assets;
+    for (const project::AssetEntry& asset : catalog->assets()) {
+        const AssetRef ref = catalog->refOf(asset);
+        const std::filesystem::path pack = ref.file.filename();
+        if (asset.kind == AssetKind::Model && ((asset.chunk == kLightRay && pack == "Structures Tower.prp") ||
+                                               (asset.chunk == kEndBlock && pack == "Structures Halfling Set.prp"))) {
+            assets.push_back(ref);
+        }
+    }
+    REQUIRE(assets.size() == 2);
+    const std::filesystem::path out = scratchFolder("th_model_export_fill");
+    project::PackCache packs;
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &packs;
+    context.catalog = &*catalog;
+    const ExporterRegistry registry = modelOnly();
+    const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "gltf"), registry, context);
+    REQUIRE(report);
+    REQUIRE(report->totals.ok == 2);
+    for (const ExportEntry& entry : report->entries) {
+        INFO(entry.asset.toString());
+        const thtest::GltfDocument doc = thtest::readGltf(gltfOf(entry, out));
+        INFO(doc.report());
+        REQUIRE(doc.valid());
+        Result<container::Pack> pack = container::Pack::open(root / entry.asset.file);
+        REQUIRE(pack);
+        const Result<geometry::Model> model = geometry::GeometryLoader(*pack).loadModel(entry.asset.chunk);
+        REQUIRE(model);
+        const std::map<std::string, double> fills = checkFillParts(doc, *model);
+        if (entry.asset.chunk == kLightRay) {
+            REQUIRE(fills.size() == 2);
+            CHECK(fills.at("_102_NEW_Teleportation_LightRay_102_TWR_MAT_White") == Catch::Approx(214.8).margin(0.05));
+            CHECK(fills.at("_102_NEW_Teleportation_LightRay_102_TWR_MAT_Rays") == Catch::Approx(233.2).margin(0.05));
+        } else {
+            REQUIRE(fills.size() == 1);
+            CHECK(fills.at("Halfling_EndBlock_L1_Mat_black") == Catch::Approx(100.2).margin(0.05));
+            CHECK(model->meshes.size() == 9);
         }
     }
     std::filesystem::remove_all(out);

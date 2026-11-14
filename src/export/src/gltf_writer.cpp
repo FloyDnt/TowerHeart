@@ -317,10 +317,11 @@ std::vector<f32> channelOver255(const std::vector<u8>& rgba, size_t channel)
 /// The colour element of a slot by what the program of its material makes of
 /// each byte: COLOR_0 holds what the program multiplies into the surface, the
 /// alpha with it where the alpha reaches the pixel and the red as a grey where
-/// the red alone is the light; a byte the program reads as a weight goes out
-/// as a float attribute of its own; an alpha left out of COLOR_0 and of the
-/// weights travels as _VERTEX_ALPHA where it is not opaque. A slot without a
-/// material keeps the bytes as stored and the alpha apart.
+/// the red alone is the light, and is left out where the program reads no
+/// colour; a byte the program reads as a weight goes out as a float attribute
+/// of its own; an alpha left out of COLOR_0 and of the weights travels as
+/// _VERTEX_ALPHA where it is not opaque. A slot without a material keeps the
+/// bytes as stored and the alpha apart.
 void setColorAttributes(json::Value& attributes, const Primitive& primitive, const GltfMaterial* material,
                         Buffer& buffer)
 {
@@ -333,10 +334,13 @@ void setColorAttributes(json::Value& attributes, const Primitive& primitive, con
         }
     }
     const bool alphaInColour = material != nullptr && material->vertexAlpha;
-    // a vertex attribute element starts on four bytes, so three colour bytes
-    // are read through a stride over all four
-    const int view = buffer.addView(ByteSpan(rgba.data(), rgba.size()), kArrayBuffer, alphaInColour ? 0 : 4);
-    attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, alphaInColour ? "VEC4" : "VEC3", count, true));
+    if (material == nullptr || material->vertexColor) {
+        // a vertex attribute element starts on four bytes, so three colour
+        // bytes are read through a stride over all four
+        const int view = buffer.addView(ByteSpan(rgba.data(), rgba.size()), kArrayBuffer, alphaInColour ? 0 : 4);
+        attributes.set("COLOR_0",
+                       buffer.addAccessor(view, kUnsignedByte, alphaInColour ? "VEC4" : "VEC3", count, true));
+    }
     bool alphaIsWeight = false;
     if (material != nullptr) {
         for (const GltfVertexWeight& weight : material->vertexWeights) {

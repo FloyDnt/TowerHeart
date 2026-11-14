@@ -378,8 +378,10 @@ void readToolAttributes(Reader& reader, const json::Value& attributes, const std
         return;
     }
     out.hasVertexAlpha = true;
-    if (out.colorComponents != 3) {
-        reader.fail(where + ": _VERTEX_ALPHA stands beside a COLOR_0 that is not VEC3");
+    // the alpha goes apart only where COLOR_0 leaves it out: beside an RGB
+    // one, or alone where the class reads no colour
+    if (out.colorComponents == 4) {
+        reader.fail(where + ": _VERTEX_ALPHA stands beside a COLOR_0 that holds the alpha");
     }
     for (const f32 value : alpha->second) {
         out.vertexAlpha.push_back(static_cast<u8>(std::lround(value * 255.0f)));

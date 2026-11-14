@@ -689,7 +689,9 @@ reflective and waterfall classes), RGB elsewhere, with an alpha that is not opaq
 `_VERTEX_ALPHA` - sounds as a decoded 16 bit PCM wave file or as the record stores them
 (`--audio-format`), and video as a numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
 build carries encoders for one (`--video-format`). `COLOR_0` holds only what the program of the material
-multiplies into the surface: the wind and tree classes light by the red byte alone and move the vertex
+multiplies into the surface: a class whose programs read no vertex colour (*Fill* and the unlit *Default*)
+writes none, its alpha going apart as on any other class, and the wind and tree classes light by the
+red byte alone and move the vertex
 by the others, so there it is the red as a grey, and each byte read as a weight goes beside it as an
 attribute of its own - `_WIND_FLUTTER` (the green: a shake of the vertex about its place),
 `_WIND_BEND` (the blue: a bend along the wind that grows with the height of the vertex) and

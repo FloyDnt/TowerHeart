@@ -258,7 +258,8 @@ const char* weightAttribute(geometry::VertexByteUse use)
 
 /// How the colour element of a slot goes out under this class: the alpha in
 /// COLOR_0 where it reaches the pixel, the red alone where it is the light
-/// and the other bytes weights, each weight an attribute of its own.
+/// and the other bytes weights, each weight an attribute of its own, and no
+/// COLOR_0 where the programs read none of the colour.
 void setVertexBytes(GltfMaterial& entry, const geometry::MaterialClass* type)
 {
     if (type == nullptr) {
@@ -266,6 +267,9 @@ void setVertexBytes(GltfMaterial& entry, const geometry::MaterialClass* type)
     }
     entry.vertexAlpha = type->vertexAlpha;
     entry.vertexLight = type->vertexBytes[0] == geometry::VertexByteUse::Light;
+    // Fill and the unlit Default declare no colour input at all
+    entry.vertexColor = std::any_of(type->vertexBytes.begin(), type->vertexBytes.begin() + 3,
+                                    [](geometry::VertexByteUse use) { return use != geometry::VertexByteUse::Unread; });
     for (u8 byte = 0; byte < 4; ++byte) {
         if (const char* attribute = weightAttribute(type->vertexBytes[byte]); attribute != nullptr) {
             entry.vertexWeights.push_back(GltfVertexWeight{attribute, byte});
