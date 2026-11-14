@@ -136,8 +136,9 @@ public:
     /// Frames the selected entity of the open map, with room around it; false
     /// when nothing is selected.
     bool frameSelectedEntity();
-    /// Points the camera at one of the axis presets, framing the same box
-    /// frameScene() would.
+    /// Points the camera at one of the axis presets. A model is framed the
+    /// way frameScene() frames it; on a map the view turns about the point it
+    /// looks at (presetPivot()), the distance to it kept.
     void applyCameraPreset(render::Camera::Preset preset);
 
     /// Stands the camera where the camera of item 102 with that id stands,
@@ -295,6 +296,20 @@ private:
     /// map, or the scene's line batches (a bare grid), or a default when there
     /// is nothing at all.
     void framingBounds(glm::vec3& lo, glm::vec3& hi) const;
+    /// The box a flight is fenced round: everything the open map places
+    /// (render::placedBounds()), else the box framingBounds() gives.
+    void flightBounds(glm::vec3& lo, glm::vec3& hi) const;
+    /// The point a preset of a map turns the view about: the middle of the
+    /// selection, else where the middle ray of the view meets the scene,
+    /// else the point ahead at the distance to the middle of the fence.
+    [[nodiscard]] glm::vec3 presetPivot();
+    /// The middle of the boxes of the selected entities, none when nothing is
+    /// selected.
+    [[nodiscard]] std::optional<glm::vec3> selectionMiddle() const;
+    /// Where the ray through the middle of the view meets the scene: the
+    /// point of the ray nearest the middle of the box of the entity drawn
+    /// there, else the ground; none when it meets neither.
+    [[nodiscard]] std::optional<glm::vec3> middleRayHit();
     /// Puts the camera where a freshly opened document wants it: Orbit framed
     /// on the box for a model, Fly at the file's own camera for a map (Fly
     /// with a box frame instead when the file carries no usable direction).

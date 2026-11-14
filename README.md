@@ -38,7 +38,9 @@ on the command line.
      script calls, point lights and environment zones on and off, picks the lighting preset and the
      object groups, and sets the groups the way one of the map states of the file does. Click an object
      to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
-     it blends to and its two radii.
+     it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
+     while `1` `3` `7` turn the view to the front, side and top of the point it looks at (the
+     selection, else what lies in the middle of the view) and keep the distance to it.
      ![A map with the Map panel, its environment zones and map states, and a zone in the Inspector](media/map-panel.png)
    - The **Cutscenes** panel, next to *Map*, lists every cutscene of the open map with its events; a
      click on a row shows, in the *Inspector*, the camera, the line of dialogue as text, the voice

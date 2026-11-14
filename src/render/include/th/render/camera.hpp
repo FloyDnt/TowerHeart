@@ -2,6 +2,8 @@
 
 #include <glm/glm.hpp>
 
+#include <optional>
+
 namespace th::render {
 
 /// Orbit camera (model viewer) that can also fly (map viewer). Distances are
@@ -78,6 +80,13 @@ public:
     /// the look direction.
     void framePreset(Preset preset, const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
+    /// Turns the view along one of the three presets about `point`, keeping
+    /// the distance from the eye to it: the eye goes in front of the point,
+    /// beside it or above it and looks at it, so the point stays in the middle
+    /// of the view. What a preset does on a map, where a frame of the whole
+    /// grid would leave a view much like the one before; the clip planes stay.
+    void turnToPreset(Preset preset, const glm::vec3& point);
+
     void setProjectionMode(Projection projection) { m_projection = projection; }
     /// World units the frame covers vertically in the orthographic mode;
     /// frame() and framePreset() set it from the box they are given.
@@ -95,6 +104,8 @@ public:
     void setAngles(float yaw, float pitch);
 
 private:
+    /// The angles of a preset in the current mode.
+    void setPresetAngles(Preset preset);
     /// Target, distance and clip planes shared by frame() and framePreset();
     /// the angles are the only thing that tells the two apart.
     void frameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
@@ -144,16 +155,36 @@ inline constexpr float kFlySpeedMin = 0.5f;
 inline constexpr float kFlySpeedMax = 1000.0f;
 [[nodiscard]] float flySpeedStep(float speed, int notches);
 
-/// Margin clampFlyPosition() adds above and below the map box; only the
+/// Margin flyFence() adds above and below the map box; only the
 /// ceiling is asked for, but a symmetric floor is the same "cannot fly off to
 /// infinity" guarantee applied the other way, and it costs no extra state.
 inline constexpr float kFlyVerticalMargin = 100.0f;
 
-/// Keeps a fly position inside a reasonable frame around the map box: the
-/// horizontal (x, z) span widened 2x from its centre, the vertical span
-/// widened by kFlyVerticalMargin both ways. Frame scene (F) always finds the
-/// way back, so this only stops flying off from becoming flying off forever.
-[[nodiscard]] glm::vec3 clampFlyPosition(const glm::vec3& position, const glm::vec3& boundsMin,
-                                         const glm::vec3& boundsMax);
+/// The fence of a flight round the box of what a map places: the horizontal
+/// (x, z) span widened 2x from its centre, the vertical span widened by
+/// kFlyVerticalMargin both ways. Frame scene (F) always finds the way back, so
+/// the fence only stops flying off from becoming flying off forever.
+struct FlyFence
+{
+    glm::vec3 min{0.0f};
+    glm::vec3 max{0.0f};
+};
+
+[[nodiscard]] FlyFence flyFence(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
+
+/// Where a fly step from `from` to `to` leaves the eye, fenced by flyFence()
+/// of the box: a step inside the fence goes where it says and one out of it
+/// stops at its edge. An eye outside already (a framing places the eye where
+/// its distance says, fence or not) may stay or come inwards, axis by axis: a
+/// step neither carries it further out nor pulls it to the fence.
+[[nodiscard]] glm::vec3 clampFlyStep(const glm::vec3& from, const glm::vec3& to, const glm::vec3& boundsMin,
+                                     const glm::vec3& boundsMax);
+
+/// The point a preset turns the view of a map about (Camera::turnToPreset()):
+/// the middle of the selection when there is one, else where the middle ray
+/// of the view meets the scene, else the point ahead of the eye of `camera`
+/// at its distance to the middle of the fence.
+[[nodiscard]] glm::vec3 presetPivot(const std::optional<glm::vec3>& selection, const std::optional<glm::vec3>& hit,
+                                    const Camera& camera, const glm::vec3& fenceMiddle);
 
 } // namespace th::render

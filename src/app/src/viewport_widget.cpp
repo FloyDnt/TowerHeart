@@ -943,10 +943,11 @@ void ViewportWidget::stepFly(u64 dtUs)
     if (delta == glm::vec3(0.0f)) {
         return;
     }
+    const glm::vec3 from = m_camera.position();
     m_camera.move(delta);
     glm::vec3 lo, hi;
-    framingBounds(lo, hi);
-    m_camera.setPosition(render::clampFlyPosition(m_camera.position(), lo, hi));
+    flightBounds(lo, hi);
+    m_camera.setPosition(render::clampFlyStep(from, m_camera.position(), lo, hi));
     update();
 }
 
@@ -1103,10 +1104,75 @@ bool ViewportWidget::frameSelectedEntity()
 
 void ViewportWidget::applyCameraPreset(render::Camera::Preset preset)
 {
-    glm::vec3 lo, hi;
-    framingBounds(lo, hi);
-    m_camera.framePreset(preset, lo, hi);
+    if (m_map) {
+        m_camera.turnToPreset(preset, presetPivot());
+    } else {
+        glm::vec3 lo, hi;
+        framingBounds(lo, hi);
+        m_camera.framePreset(preset, lo, hi);
+    }
     update();
+}
+
+void ViewportWidget::flightBounds(glm::vec3& lo, glm::vec3& hi) const
+{
+    if (!m_map) {
+        framingBounds(lo, hi);
+        return;
+    }
+    const render::PlacedBounds placed = render::placedBounds(*m_map);
+    lo = placed.min;
+    hi = placed.max;
+}
+
+glm::vec3 ViewportWidget::presetPivot()
+{
+    const std::optional<glm::vec3> selection = selectionMiddle();
+    const std::optional<glm::vec3> hit = selection ? std::nullopt : middleRayHit();
+    glm::vec3 lo, hi;
+    flightBounds(lo, hi);
+    return render::presetPivot(selection, hit, m_camera, (lo + hi) * 0.5f);
+}
+
+std::optional<glm::vec3> ViewportWidget::selectionMiddle() const
+{
+    if (!m_map) {
+        return std::nullopt;
+    }
+    std::optional<std::pair<glm::vec3, glm::vec3>> span;
+    for (const u32 id : m_context.mapSelection()) {
+        const render::MapPick* pick = render::mapPickOf(*m_map, m_context.pickOfEntity(id));
+        if (pick == nullptr) {
+            continue;
+        }
+        const geometry::Obb box = render::mapPickBounds(*m_map, *pick);
+        const glm::vec3 centre(box.center.x, box.center.y, box.center.z);
+        span =
+            span ? std::pair{glm::min(span->first, centre), glm::max(span->second, centre)} : std::pair{centre, centre};
+    }
+    if (!span) {
+        return std::nullopt;
+    }
+    return (span->first + span->second) * 0.5f;
+}
+
+std::optional<glm::vec3> ViewportWidget::middleRayHit()
+{
+    if (!m_map) {
+        return std::nullopt;
+    }
+    const QPointF middle(width() / 2.0, height() / 2.0);
+    const render::Ray ray = render::pixelRay(
+        viewProjection(), glm::vec2(static_cast<float>(middle.x()), static_cast<float>(middle.y())), viewSize());
+    if (const render::MapPick* pick = render::mapPickOf(*m_map, pickAt(middle))) {
+        const geometry::Obb box = render::mapPickBounds(*m_map, *pick);
+        const float along = glm::dot(glm::vec3(box.center.x, box.center.y, box.center.z) - ray.origin, ray.direction);
+        if (along > 0.0f) {
+            return ray.origin + ray.direction * along;
+        }
+    }
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    return file ? render::rayTerrain(file->terrain, ray) : std::nullopt;
 }
 
 void ViewportWidget::framingBounds(glm::vec3& lo, glm::vec3& hi) const

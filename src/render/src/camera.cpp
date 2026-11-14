@@ -131,6 +131,26 @@ void Camera::frame(const glm::vec3& boundsMin, const glm::vec3& boundsMax)
 
 void Camera::framePreset(Preset preset, const glm::vec3& boundsMin, const glm::vec3& boundsMax)
 {
+    setPresetAngles(preset);
+    // the angles go first: frameBounds() reads them back for Fly's eye, so
+    // they have to already be the direction it places the eye along
+    frameBounds(boundsMin, boundsMax);
+}
+
+void Camera::turnToPreset(Preset preset, const glm::vec3& point)
+{
+    const float distance = std::max(glm::length(point - position()), 0.01f);
+    setPresetAngles(preset);
+    if (m_mode == Mode::Orbit) {
+        m_target = point;
+        m_distance = distance;
+    } else {
+        m_target = point - forward() * distance;
+    }
+}
+
+void Camera::setPresetAngles(Preset preset)
+{
     // the angles below are written for Orbit's forward = -direction: Front's
     // (0, 0) is the direction from the target to the camera, which is +Z, so
     // the camera stands on +Z looking back toward -Z, as the enum documents
@@ -151,9 +171,6 @@ void Camera::framePreset(Preset preset, const glm::vec3& boundsMin, const glm::v
         m_yaw += glm::pi<float>();
         m_pitch = -m_pitch;
     }
-    // the angles go first: frameBounds() reads them back for Fly's eye, so
-    // they have to already be the direction it places the eye along
-    frameBounds(boundsMin, boundsMax);
 }
 
 void Camera::frameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax)
@@ -217,15 +234,35 @@ float flySpeedStep(float speed, int notches)
     return std::clamp(scaled, kFlySpeedMin, kFlySpeedMax);
 }
 
-glm::vec3 clampFlyPosition(const glm::vec3& position, const glm::vec3& boundsMin, const glm::vec3& boundsMax)
+FlyFence flyFence(const glm::vec3& boundsMin, const glm::vec3& boundsMax)
 {
     const glm::vec3 centre = (boundsMin + boundsMax) * 0.5f;
     const glm::vec3 half = (boundsMax - boundsMin) * 0.5f;
-    glm::vec3 clamped = position;
-    clamped.x = std::clamp(clamped.x, centre.x - half.x * 2.0f, centre.x + half.x * 2.0f);
-    clamped.z = std::clamp(clamped.z, centre.z - half.z * 2.0f, centre.z + half.z * 2.0f);
-    clamped.y = std::clamp(clamped.y, boundsMin.y - kFlyVerticalMargin, boundsMax.y + kFlyVerticalMargin);
-    return clamped;
+    FlyFence fence;
+    fence.min = glm::vec3(centre.x - half.x * 2.0f, boundsMin.y - kFlyVerticalMargin, centre.z - half.z * 2.0f);
+    fence.max = glm::vec3(centre.x + half.x * 2.0f, boundsMax.y + kFlyVerticalMargin, centre.z + half.z * 2.0f);
+    return fence;
+}
+
+glm::vec3 clampFlyStep(const glm::vec3& from, const glm::vec3& to, const glm::vec3& boundsMin,
+                       const glm::vec3& boundsMax)
+{
+    const FlyFence fence = flyFence(boundsMin, boundsMax);
+    // the fence stretched, axis by axis, to take in where the eye already is
+    return glm::clamp(to, glm::min(fence.min, from), glm::max(fence.max, from));
+}
+
+glm::vec3 presetPivot(const std::optional<glm::vec3>& selection, const std::optional<glm::vec3>& hit,
+                      const Camera& camera, const glm::vec3& fenceMiddle)
+{
+    if (selection) {
+        return *selection;
+    }
+    if (hit) {
+        return *hit;
+    }
+    const glm::vec3 eye = camera.position();
+    return eye + camera.forward() * glm::length(fenceMiddle - eye);
 }
 
 } // namespace th::render
