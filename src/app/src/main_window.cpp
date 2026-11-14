@@ -2177,24 +2177,51 @@ void MainWindow::moveSelectedEntityTo()
     }
 }
 
-bool MainWindow::templateDragOverViewport(const QMimeData* mime, const QPointF& at) const
+DropScene MainWindow::templateDropScene(const QMimeData* mime) const
 {
-    if (m_viewport == nullptr || !m_viewport->isVisible() || !m_context.mapFile() || !templateIdOf(mime)) {
-        return false;
+    DropScene scene;
+    scene.templateId = templateIdOf(mime);
+    scene.mapOpen = m_context.mapFile() != nullptr;
+    scene.viewportShown = m_viewport != nullptr && m_viewport->isVisible();
+    if (m_viewport != nullptr) {
+        const QPoint corner = m_viewport->mapTo(this, QPoint(0, 0));
+        scene.viewportCorner = glm::vec2(static_cast<float>(corner.x()), static_cast<float>(corner.y()));
+        scene.viewportSize =
+            glm::vec2(static_cast<float>(m_viewport->width()), static_cast<float>(m_viewport->height()));
     }
-    return m_viewport->rect().contains(m_viewport->mapFrom(this, at.toPoint()));
+    return scene;
+}
+
+void MainWindow::logTemplateDrag(const char* step, const QDropEvent& event, DropRefusal answer)
+{
+    const bool move = event.type() == QEvent::DragMove;
+    if (move && m_lastDragAnswer == answer) {
+        return;
+    }
+    m_lastDragAnswer = move ? std::optional<DropRefusal>(answer) : std::nullopt;
+    const std::optional<u32> templateId = templateIdOf(event.mimeData());
+    log::debug("app", "template drag {} at {}, {} of the window, template {}, actions {}: {}", step,
+               event.position().x(), event.position().y(), templateId ? std::to_string(*templateId) : "none",
+               static_cast<int>(event.possibleActions()), dropRefusalText(answer));
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event)
 {
-    if (templateDragOverViewport(event->mimeData(), event->position())) {
+    // taken wherever it enters, over the Assets panel as a rule: the moves and
+    // the drop of a drag reach the widget that took its enter and no other
+    const DropRefusal answer = enterRefusal(templateDropScene(event->mimeData()));
+    logTemplateDrag("enter", *event, answer);
+    if (answer == DropRefusal::None) {
         event->acceptProposedAction();
     }
 }
 
 void MainWindow::dragMoveEvent(QDragMoveEvent* event)
 {
-    if (templateDragOverViewport(event->mimeData(), event->position())) {
+    const glm::vec2 at(static_cast<float>(event->position().x()), static_cast<float>(event->position().y()));
+    const DropRefusal answer = dragRefusal(templateDropScene(event->mimeData()), at);
+    logTemplateDrag("move", *event, answer);
+    if (answer == DropRefusal::None) {
         event->acceptProposedAction();
     } else {
         event->ignore();
@@ -2203,20 +2230,24 @@ void MainWindow::dragMoveEvent(QDragMoveEvent* event)
 
 void MainWindow::dropEvent(QDropEvent* event)
 {
-    if (!templateDragOverViewport(event->mimeData(), event->position())) {
-        return;
-    }
-    const std::optional<u32> templateId = templateIdOf(event->mimeData());
-    const std::optional<glm::vec3> place =
-        m_viewport->groundPointAt(m_viewport->mapFrom(this, event->position().toPoint()));
-    if (!templateId || !place) {
+    const DropScene scene = templateDropScene(event->mimeData());
+    const glm::vec2 at(static_cast<float>(event->position().x()), static_cast<float>(event->position().y()));
+    const std::optional<glm::vec2> local = viewportPointOf(scene, at);
+    const std::optional<glm::vec3> ground =
+        local && scene.mapOpen ? m_viewport->groundPointAt(QPointF(local->x, local->y)) : std::nullopt;
+    // into the group of the selected entity, or BASE
+    const DropDecision decision = dropDecision(scene, at, ground, m_context.selectedEntityGroup());
+    logTemplateDrag("drop", *event, decision.refusal);
+    if (decision.refusal == DropRefusal::NoGround) {
         m_toasts->push(ToastKind::Error, QStringLiteral("Add entity"),
                        QStringLiteral("The template was dropped where the pointer meets no ground"));
+    }
+    if (decision.refusal != DropRefusal::None) {
         return;
     }
     event->acceptProposedAction();
-    // into the group of the selected entity, or BASE
-    m_context.addMapEntity(*templateId, Vec3{place->x, place->y, place->z}, m_context.selectedEntityGroup());
+    const glm::vec3& place = decision.add.position;
+    m_context.addMapEntity(decision.add.templateId, Vec3{place.x, place.y, place.z}, decision.add.group);
 }
 
 void MainWindow::addEntityFromTemplate()

@@ -2,6 +2,7 @@
 
 #include "layout_state.hpp"
 #include "switches.hpp"
+#include "template_drop.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/project/project.hpp>
@@ -410,8 +411,12 @@ private:
     /// A template of the Assets panel dragged over the viewport of the open
     /// map: the window takes the drop, since the viewport (an OpenGL widget)
     /// cannot without turning into a native window, and puts the entity where
-    /// the pointer meets the ground.
-    [[nodiscard]] bool templateDragOverViewport(const QMimeData* mime, const QPointF& at) const;
+    /// the pointer meets the ground (dropDecision()). What a drag over the
+    /// window finds: the template its data names, the map and the viewport.
+    [[nodiscard]] DropScene templateDropScene(const QMimeData* mime) const;
+    /// Logs at the debug level what a handler of a template drag got and what
+    /// it made of it; a move only when its answer differs from the last one.
+    void logTemplateDrag(const char* step, const QDropEvent& event, DropRefusal answer);
     /// The entity items follow the selection of the open map.
     void syncEntityActions();
 
@@ -460,6 +465,8 @@ private:
     QString m_pendingCameraView;
     /// --view named "selected": the entity --map-select names is framed once selected.
     bool m_frameSelectedPending = false;
+    /// The answer to the last move of a template drag, for its log line.
+    std::optional<DropRefusal> m_lastDragAnswer;
     /// Switches named by --map-show, waiting for a map to open.
     QString m_pendingMapShow;
     /// Environment variant named by --map-env, waiting the same way.

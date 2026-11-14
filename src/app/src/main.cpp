@@ -1,4 +1,5 @@
 #include "app_context.hpp"
+#include "drop_audit.hpp"
 #include "launcher_window.hpp"
 #include "layout_state.hpp"
 #include "main_window.hpp"
@@ -98,13 +99,30 @@ std::optional<th::app::LayoutPreset> takeLayoutPreset(th::app::Switches& switche
     return preset;
 }
 
+/// --audit drop=<template id> on the main window of a project named on the
+/// command line; logged and left when there is none or the id is no number.
+void startDropAudit(const QString& audit, th::app::AppContext& context, QWidget* window)
+{
+    bool numeric = false;
+    const uint templateId = audit.section(QLatin1Char('='), 1).trimmed().toUInt(&numeric);
+    if (window == nullptr || !numeric) {
+        th::log::error("app", "--audit {}: expected drop=<template id> and a project to open", audit.toStdString());
+        return;
+    }
+    new th::app::DropAudit(context, *window, templateId);
+}
+
 /// Run once every window the switches build is up: --audit tooltips is the
 /// only way any of this reads a tooltip back, since neither a PrintWindow
-/// screenshot nor a Qt-free test can see one.
-void runAudit(const QString& audit, bool perf)
+/// screenshot nor a Qt-free test can see one; --audit drop hands the window
+/// a template drag that no addressed input can make.
+void runAudit(const QString& audit, bool perf, th::app::AppContext& context, QWidget* window)
 {
-    if (audit.trimmed().compare(QStringLiteral("tooltips"), Qt::CaseInsensitive) == 0) {
+    const QString name = audit.trimmed();
+    if (name.compare(QStringLiteral("tooltips"), Qt::CaseInsensitive) == 0) {
         th::app::auditTooltips();
+    } else if (name.startsWith(QStringLiteral("drop"), Qt::CaseInsensitive)) {
+        startDropAudit(name, context, window);
     } else if (!audit.isEmpty() && !perf) {
         th::log::error("app", "unknown audit: {}", audit.toStdString());
     }
@@ -151,13 +169,13 @@ int main(int argc, char** argv)
     };
     if (const std::optional<th::project::ProjectFile> project = projectNamed(parsed.switches.project)) {
         openMainWindow(*project);
-        runAudit(audit, perfAudit != nullptr);
+        runAudit(audit, perfAudit != nullptr, context, mainWindow.get());
         return app.exec();
     }
     auto* launcher = new th::app::LauncherWindow;
     launcher->setAttribute(Qt::WA_DeleteOnClose);
     QObject::connect(launcher, &th::app::LauncherWindow::projectChosen, &app, openMainWindow);
     launcher->show();
-    runAudit(audit, perfAudit != nullptr);
+    runAudit(audit, perfAudit != nullptr, context, nullptr);
     return app.exec();
 }

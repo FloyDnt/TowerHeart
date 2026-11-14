@@ -73,8 +73,12 @@ namespace th::app {
 /// real tooltip, plus a final count, --audit perf times the run to the
 /// catalog, to the open map and to its first frame, logs every stall of the
 /// UI thread over 100 ms with its receiver, the peak memory, and quits once
-/// the scene has settled (all of them stand in for the addressed keyboard and
-/// mouse input the GUI automation rules keep off the owner's desktop); --edit
+/// the scene has settled, --audit drop=<template id> hands the window the
+/// enter, a move and the drop of a drag of that template from the Assets
+/// panel onto the middle of the viewport once the map is open, logs the
+/// answers and the entity added, and quits with 0 when one was added and 1
+/// when not (all of them stand in for the addressed keyboard and mouse input
+/// the GUI automation rules keep off the owner's desktop); --edit
 /// "<locator> <field> <value>" edits the file of the asset --open names once
 /// it is open (repeatable, applied in order: "entity=<id> position 1,2,3" on
 /// a map, "record=<chunk> 36 1.8" on a record of a pack, "walk=<path>

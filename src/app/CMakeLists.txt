@@ -82,6 +82,8 @@ th_add_executable(th_app
         src/add_entity_dialog.cpp
         src/template_drag.hpp
         src/template_drag.cpp
+        src/template_drop.hpp
+        src/template_drop.cpp
         src/shortcut_layout.hpp
         src/shortcut_layout.cpp
         src/shortcut_table.hpp
@@ -92,6 +94,8 @@ th_add_executable(th_app
         src/tooltip_audit.cpp
         src/perf_audit.hpp
         src/perf_audit.cpp
+        src/drop_audit.hpp
+        src/drop_audit.cpp
         src/main_window.hpp
         src/main_window.cpp
         src/viewport_widget.hpp
