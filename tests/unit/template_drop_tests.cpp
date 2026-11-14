@@ -13,9 +13,8 @@ using namespace th::app;
 
 namespace {
 
-/// The window of the run of the row on a display at 125 %: the viewport of
-/// the layout preset at (229, 60) of the window, 681 x 209 logical pixels,
-/// the Forge Torch dragged.
+/// The window of the runs of the row: the viewport of the layout preset at
+/// (229, 60) of the window, 681 x 209 logical pixels, the Forge Torch dragged.
 DropScene towerScene()
 {
     DropScene scene;
@@ -76,21 +75,6 @@ TEST_CASE("the enter of a template drag is taken over the Assets panel", "[app][
     other = scene;
     other.viewportShown = false;
     CHECK(enterRefusal(other) == DropRefusal::ViewportHidden);
-}
-
-TEST_CASE("a point of the window in device pixels is taken at the scale of the display", "[app][drop]")
-{
-    const DropScene scene = towerScene();
-    // the middle of the viewport is (711, 205) device pixels at 125 %
-    const glm::vec2 device(711.25f, 205.0f);
-    CHECK(logicalPoint(device, 1.25f) == glm::vec2(569.0f, 164.0f));
-    CHECK(dragRefusal(scene, logicalPoint(device, 1.25f)) == DropRefusal::None);
-    // the same device pixels taken as logical ones miss the viewport
-    const glm::vec2 farDevice(1100.0f, 300.0f);
-    CHECK(dragRefusal(scene, logicalPoint(farDevice, 1.25f)) == DropRefusal::None);
-    CHECK(dragRefusal(scene, farDevice) == DropRefusal::OutsideViewport);
-    // at a scale of one the point stays
-    CHECK(logicalPoint(device, 1.0f) == device);
 }
 
 TEST_CASE("a template dropped on the ground adds an entity of it there", "[app][drop]")

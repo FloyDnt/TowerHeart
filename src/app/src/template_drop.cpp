@@ -17,11 +17,6 @@ const char* dropRefusalText(DropRefusal refusal)
     return "?";
 }
 
-glm::vec2 logicalPoint(const glm::vec2& devicePoint, f32 scale)
-{
-    return scale > 0.0f ? devicePoint / scale : devicePoint;
-}
-
 std::optional<glm::vec2> viewportPointOf(const DropScene& scene, const glm::vec2& windowPoint)
 {
     const glm::vec2 local = windowPoint - scene.viewportCorner;

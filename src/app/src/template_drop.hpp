@@ -37,11 +37,6 @@ struct DropScene
     glm::vec2 viewportSize{0.0f};
 };
 
-/// A point of the window in device pixels (what the system and a posted
-/// message count) in the logical pixels a drag event of Qt carries: divided
-/// by the scale of the display.
-[[nodiscard]] glm::vec2 logicalPoint(const glm::vec2& devicePoint, f32 scale);
-
 /// The point of the viewport under `windowPoint` (logical pixels of the
 /// window), from the top left corner of the viewport; none off it. The right
 /// and the bottom edge lie off it, as they do for a rectangle of Qt.
