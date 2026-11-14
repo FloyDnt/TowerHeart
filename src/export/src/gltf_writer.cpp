@@ -303,6 +303,56 @@ Primitive convert(const geometry::Mesh& mesh)
     return out;
 }
 
+/// One byte of every vertex colour over 255, the value a program reads: 0
+/// red, 1 green, 2 blue, 3 alpha.
+std::vector<f32> channelOver255(const std::vector<u8>& rgba, size_t channel)
+{
+    std::vector<f32> out(rgba.size() / 4);
+    for (size_t i = 0; i < out.size(); ++i) {
+        out[i] = static_cast<f32>(rgba[i * 4 + channel]) / 255.0f;
+    }
+    return out;
+}
+
+/// The colour element of a slot by what the program of its material makes of
+/// each byte: COLOR_0 holds what the program multiplies into the surface, the
+/// alpha with it where the alpha reaches the pixel and the red as a grey where
+/// the red alone is the light; a byte the program reads as a weight goes out
+/// as a float attribute of its own; an alpha left out of COLOR_0 and of the
+/// weights travels as _VERTEX_ALPHA where it is not opaque. A slot without a
+/// material keeps the bytes as stored and the alpha apart.
+void setColorAttributes(json::Value& attributes, const Primitive& primitive, const GltfMaterial* material,
+                        Buffer& buffer)
+{
+    const size_t count = primitive.colors.size() / 4;
+    std::vector<u8> rgba = primitive.colors;
+    if (material != nullptr && material->vertexLight) {
+        for (size_t i = 0; i < count; ++i) {
+            rgba[i * 4 + 1] = rgba[i * 4];
+            rgba[i * 4 + 2] = rgba[i * 4];
+        }
+    }
+    const bool alphaInColour = material != nullptr && material->vertexAlpha;
+    // a vertex attribute element starts on four bytes, so three colour bytes
+    // are read through a stride over all four
+    const int view = buffer.addView(ByteSpan(rgba.data(), rgba.size()), kArrayBuffer, alphaInColour ? 0 : 4);
+    attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, alphaInColour ? "VEC4" : "VEC3", count, true));
+    bool alphaIsWeight = false;
+    if (material != nullptr) {
+        for (const GltfVertexWeight& weight : material->vertexWeights) {
+            setToolAttribute(attributes, weight.attribute, buffer, channelOver255(primitive.colors, weight.byte));
+            alphaIsWeight = alphaIsWeight || weight.byte == 3;
+        }
+    }
+    bool opaque = true;
+    for (size_t i = 0; i < count; ++i) {
+        opaque = opaque && primitive.colors[i * 4 + 3] == 255;
+    }
+    if (!alphaInColour && !alphaIsWeight && !opaque) {
+        setToolAttribute(attributes, "_VERTEX_ALPHA", buffer, channelOver255(primitive.colors, 3));
+    }
+}
+
 /// The influences of every vertex laid out for JOINTS_0 and WEIGHTS_0: the
 /// palette entries a vertex names with their weights, a bone named twice
 /// merged into one entry, the rest of the four slots left at joint 0 with no
@@ -795,32 +845,9 @@ Result<GltfOutput> writeGltf(const GltfScene& scene, const std::filesystem::path
                 attributes.set("TEXCOORD_0", buffer.addFloats(primitive.uvs, "VEC2", vertexCount, kArrayBuffer));
             }
             if (primitive.hasColors) {
-                // the bytes as stored, whatever the class makes of them: the
-                // extras of the material say whether they are a colour at all
-                const ByteSpan rgba(primitive.colors.data(), primitive.colors.size());
-                const bool vertexAlpha = part.material >= 0 &&
-                                         static_cast<size_t>(part.material) < scene.materials.size() &&
-                                         scene.materials[static_cast<size_t>(part.material)].vertexAlpha;
-                if (vertexAlpha) {
-                    const int view = buffer.addView(rgba, kArrayBuffer);
-                    attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC4", vertexCount, true));
-                } else {
-                    // a vertex attribute element starts on four bytes, so the
-                    // three colour bytes are read through a stride over all four
-                    const int view = buffer.addView(rgba, kArrayBuffer, 4);
-                    attributes.set("COLOR_0", buffer.addAccessor(view, kUnsignedByte, "VEC3", vertexCount, true));
-                    // the stored byte over 255, the value the program reads
-                    std::vector<f32> alpha(vertexCount);
-                    bool opaque = true;
-                    for (size_t i = 0; i < vertexCount; ++i) {
-                        const u8 stored = primitive.colors[i * 4 + 3];
-                        alpha[i] = static_cast<f32>(stored) / 255.0f;
-                        opaque = opaque && stored == 255;
-                    }
-                    if (!opaque) {
-                        setToolAttribute(attributes, "_VERTEX_ALPHA", buffer, alpha);
-                    }
-                }
+                const bool known = part.material >= 0 && static_cast<size_t>(part.material) < scene.materials.size();
+                setColorAttributes(attributes, primitive,
+                                   known ? &scene.materials[static_cast<size_t>(part.material)] : nullptr, buffer);
             }
 
             if (skinned) {

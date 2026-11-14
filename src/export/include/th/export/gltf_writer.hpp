@@ -41,6 +41,14 @@ enum class GltfAlphaMode
     Blend
 };
 
+/// A byte of the vertex colour that the program of a material reads as a
+/// weight rather than as colour, and the attribute it goes out under.
+struct GltfVertexWeight
+{
+    std::string attribute; // starts with an underscore: an attribute of the tool's own
+    u8 byte = 0;           // 0 red, 1 green, 2 blue, 3 alpha
+};
+
 /// A material reduced to what glTF carries: a base colour map, a normal map,
 /// the colour of the highlight and how the alpha is read. The highlight of
 /// the game is an exponent and a multiplier, which the metallic roughness
@@ -69,6 +77,13 @@ struct GltfMaterial
     /// as _VERTEX_ALPHA, the byte over 255 as a float, which no viewer
     /// multiplies into the surface.
     bool vertexAlpha = false;
+    /// The program multiplies the lit colour by the red byte alone, so COLOR_0
+    /// carries the red as a grey: the green and the blue are no colour.
+    bool vertexLight = false;
+    /// The bytes the program reads as weights, each written beside COLOR_0 as
+    /// a float attribute of its own, the byte over 255. An alpha written so
+    /// does not travel as _VERTEX_ALPHA as well.
+    std::vector<GltfVertexWeight> vertexWeights;
     /// What the record says beyond glTF: the shader class and its type, how
     /// its program reads the vertex colour, the blend byte and every number by
     /// field id. Written as the extras of the material when not empty.
@@ -90,8 +105,8 @@ struct GltfPart
     /// Triangles wound clockwise seen from outside, as the records wind them.
     /// On a skinned slot the vertex bone indices select an entry of `joints`.
     /// A declared colour element goes out as COLOR_0, with or without its
-    /// alpha as GltfMaterial::vertexAlpha of the slot says; a slot without a
-    /// material keeps the alpha out of it.
+    /// alpha and its green and blue as the material of the slot says; a slot
+    /// without a material keeps the bytes as stored and the alpha out of it.
     geometry::Mesh mesh;
     int material = -1; // index into GltfScene::materials, -1 for none
     /// Palette of a skinned slot: entry i is the index of a bone of

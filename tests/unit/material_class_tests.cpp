@@ -132,6 +132,37 @@ TEST_CASE("the vertex alpha reaches the pixel on Reflective Per Pixel Lighting a
     }
 }
 
+TEST_CASE("every class reads the four bytes of the vertex colour as its programs do", "[geometry][material]")
+{
+    using Use = geometry::VertexByteUse;
+    for (const geometry::MaterialClass& type : geometry::materialClasses()) {
+        INFO(static_cast<int>(type.id));
+        // the summary the viewport draws by says what the bytes say
+        const bool tint =
+            type.vertexBytes[0] == Use::Tint && type.vertexBytes[1] == Use::Tint && type.vertexBytes[2] == Use::Tint;
+        CHECK((type.vertexColor == geometry::VertexColorUse::Tint) == tint);
+        CHECK((type.vertexColor == geometry::VertexColorUse::LightOnly) == (type.vertexBytes[0] == Use::Light));
+        CHECK((type.vertexColor == geometry::VertexColorUse::Ignored) == (type.vertexBytes[0] == Use::Unread));
+        CHECK(type.vertexAlpha == (type.vertexBytes[3] == Use::Alpha));
+    }
+    // the wind and tree programs light by the red and move the vertex by the
+    // green, which shakes it, and the blue, which bends it with the wind
+    for (const int id : {27, 40, 42}) {
+        INFO(id);
+        const geometry::VertexBytes& bytes = geometry::materialClass(static_cast<u8>(id))->vertexBytes;
+        CHECK(bytes[0] == Use::Light);
+        CHECK(bytes[1] == Use::WindFlutter);
+        CHECK(bytes[2] == Use::WindBend);
+    }
+    // their alpha: the pulse weight of the vertex lit wind, the sign of the
+    // bitangent of the per pixel one, nothing to the tree
+    CHECK(geometry::materialClass(27)->vertexBytes[3] == Use::WindPulse);
+    CHECK(geometry::materialClass(42)->vertexBytes[3] == Use::BitangentSign);
+    CHECK(geometry::materialClass(40)->vertexBytes[3] == Use::Unread);
+    CHECK(geometry::materialClass(22)->vertexBytes[3] == Use::Unread);
+    CHECK(std::string(geometry::vertexByteUseName(Use::WindBend)) == "windBend");
+}
+
 TEST_CASE("the two classes without light say so, and Fill carries a flat colour", "[geometry][material]")
 {
     CHECK_FALSE(geometry::materialClass(22)->lit);

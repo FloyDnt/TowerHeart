@@ -686,11 +686,17 @@ Pictures go out as PNG, TGA or DDS (`--texture-format`, `--mip`, `--flip`), mode
 with their skeletons and clips (`--model-format`, `--embed-textures`, `--animations`) and the colours of
 their vertices as `COLOR_0` - RGBA where the material of the game reads the alpha of the vertex (the
 reflective and waterfall classes), RGB elsewhere, with an alpha that is not opaque kept beside it as
-`_VERTEX_ALPHA`, one float per vertex holding the stored byte over 255 (every attribute of the tool's own,
-its name starting with an underscore, goes out as floats, the one form a reader takes for a name it does
-not know) - sounds as a decoded 16 bit PCM wave file or as the record stores them
+`_VERTEX_ALPHA` - sounds as a decoded 16 bit PCM wave file or as the record stores them
 (`--audio-format`), and video as a numbered sequence of PNG pictures beside a wave file of the sound track, or as one MP4 where the
-build carries encoders for one (`--video-format`). Scripts go out as Lua source, rebuilt from the
+build carries encoders for one (`--video-format`). `COLOR_0` holds only what the program of the material
+multiplies into the surface: the wind and tree classes light by the red byte alone and move the vertex
+by the others, so there it is the red as a grey, and each byte read as a weight goes beside it as an
+attribute of its own - `_WIND_FLUTTER` (the green: a shake of the vertex about its place),
+`_WIND_BEND` (the blue: a bend along the wind that grows with the height of the vertex) and
+`_WIND_PULSE` (the alpha of *Wind Vertex Lighting*: a push away from a pulse); the extras of the
+material name the byte each attribute holds and what the program makes of it. Every attribute of the
+tool's own, its name starting with an underscore, is one float per vertex, the stored byte over 255:
+the one form a reader takes for a name it does not know. Scripts go out as Lua source, rebuilt from the
 byte code so that the compiler of the game gives the same bytes back, one file per chunk of a map,
 of an entity template or of the quest file; where the record kept the source its editor compiled, a
 `<name>.stored.lua` lies beside it, and `--script-listing` adds the byte code listing. A chunk the

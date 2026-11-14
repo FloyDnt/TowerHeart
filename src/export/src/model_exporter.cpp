@@ -9,6 +9,8 @@
 #include <th/image/loader.hpp>
 #include <th/project/installation_packs.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <set>
 #include <unordered_map>
@@ -237,6 +239,68 @@ Result<image::Image> withMaskAlpha(const image::Image& colour, const image::Imag
     return rgbaPicture(colour, std::move(out));
 }
 
+/// The attribute a byte of the vertex colour goes out under when the program
+/// reads it as a weight, named for what the weight does; null for a byte that
+/// is colour or that the programs leave.
+const char* weightAttribute(geometry::VertexByteUse use)
+{
+    switch (use) {
+    case geometry::VertexByteUse::WindFlutter: return "_WIND_FLUTTER";
+    case geometry::VertexByteUse::WindBend: return "_WIND_BEND";
+    case geometry::VertexByteUse::WindPulse: return "_WIND_PULSE";
+    default: return nullptr;
+    }
+}
+
+/// How the colour element of a slot goes out under this class: the alpha in
+/// COLOR_0 where it reaches the pixel, the red alone where it is the light
+/// and the other bytes weights, each weight an attribute of its own.
+void setVertexBytes(GltfMaterial& entry, const geometry::MaterialClass* type)
+{
+    if (type == nullptr) {
+        return;
+    }
+    entry.vertexAlpha = type->vertexAlpha;
+    entry.vertexLight = type->vertexBytes[0] == geometry::VertexByteUse::Light;
+    for (u8 byte = 0; byte < 4; ++byte) {
+        if (const char* attribute = weightAttribute(type->vertexBytes[byte]); attribute != nullptr) {
+            entry.vertexWeights.push_back(GltfVertexWeight{attribute, byte});
+        }
+    }
+}
+
+/// What each attribute of the colour element holds under a class whose
+/// program reads some of its bytes as weights: the byte and its use. Null on
+/// a class whose colour is colour throughout, whose extras stay as they were.
+json::Value vertexAttributeExtras(const geometry::MaterialClass& type)
+{
+    static constexpr std::array<const char*, 4> kBytes{"red", "green", "blue", "alpha"};
+    const auto describe = [&type](size_t byte) {
+        json::Value held = json::Value::object();
+        held.set("byte", kBytes[byte]);
+        held.set("use", geometry::vertexByteUseName(type.vertexBytes[byte]));
+        return held;
+    };
+    const bool weights = std::any_of(type.vertexBytes.begin(), type.vertexBytes.end(),
+                                     [](geometry::VertexByteUse use) { return weightAttribute(use) != nullptr; });
+    if (!weights) {
+        return json::Value();
+    }
+    json::Value out = json::Value::object();
+    out.set("COLOR_0", describe(0));
+    for (size_t byte = 0; byte < 4; ++byte) {
+        if (const char* attribute = weightAttribute(type.vertexBytes[byte]); attribute != nullptr) {
+            out.set(attribute, describe(byte));
+        }
+    }
+    // an alpha neither in COLOR_0 nor a weight travels apart where it is not
+    // opaque, and is what the use says when it does
+    if (!type.vertexAlpha && weightAttribute(type.vertexBytes[3]) == nullptr) {
+        out.set("_VERTEX_ALPHA", describe(3));
+    }
+    return out;
+}
+
 /// What the record says beyond glTF, for the extras of the material.
 json::Value materialExtras(const geometry::Material& record, const geometry::MaterialClass* type)
 {
@@ -247,13 +311,15 @@ json::Value materialExtras(const geometry::Material& record, const geometry::Mat
         extras.set("shadingModel", geometry::shadingModelName(type->model));
         extras.set("vertexShader", std::string(type->vertexShader));
         extras.set("pixelShader", std::string(type->pixelShader));
-        // the colour of COLOR_0 goes out as stored; on the wind and tree
-        // classes only its red lights the surface and green and blue are
-        // sway weights
+        // on the wind and tree classes only the red lights the surface and
+        // COLOR_0 carries it alone; green and blue are sway weights
         extras.set("vertexColorUse", geometry::vertexColorUseName(type->vertexColor));
         // whose alpha the game draws with: COLOR_0 carries the vertex alpha
         // only where it is the one that reaches the pixel
         extras.set("vertexAlpha", type->vertexAlpha ? "vertex" : "material");
+        if (json::Value held = vertexAttributeExtras(*type); held.isObject()) {
+            extras.set("vertexAttributes", std::move(held));
+        }
     }
     extras.set("blendMode", geometry::blendModeName(geometry::blendModeOf(record)));
     if (record.flags) {
@@ -681,7 +747,7 @@ Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string&
                     // the flat colour of a Fill record is the whole of its
                     // surface: it has no colour map to carry it
                     entry.unlit = type != nullptr && !type->lit;
-                    entry.vertexAlpha = type != nullptr && type->vertexAlpha;
+                    setVertexBytes(entry, type);
                     if (const geometry::FillColor fill = geometry::fillColorOf(record); fill.set) {
                         const bool blended =
                             blend == geometry::BlendMode::Blend || blend == geometry::BlendMode::Effect;

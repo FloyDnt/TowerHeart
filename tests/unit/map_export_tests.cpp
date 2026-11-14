@@ -1115,14 +1115,20 @@ TEST_CASE("no attribute of the tool's own goes out as an integer in the document
         INFO(name);
         CHECK(toolAttributesOf(document).notFloat == 0);
     }
-    // the camp holds trees and other parts whose stored alpha the program
-    // does not draw with: those primitives carry it as an attribute
+    // the trees of the camp carry their sway weights, the vertex lit wind
+    // parts their pulse weight too, and the parts whose stored alpha the
+    // program does not draw with carry it apart
     const ToolAttributes camp = toolAttributesOf(documents.at("SlaveCamp"));
     CHECK(camp.primitives == 270);
-    CHECK(camp.carrying("_VERTEX_ALPHA") == 42);
+    CHECK(camp.carrying("_WIND_FLUTTER") == 35);
+    CHECK(camp.carrying("_WIND_BEND") == 35);
+    CHECK(camp.carrying("_WIND_PULSE") == 9);
+    CHECK(camp.carrying("_VERTEX_ALPHA") == 33);
     const ToolAttributes oak = toolAttributesOf(documents.at("[HALFLING_VEGETATION]OBJ\\0"));
     CHECK(oak.primitives == 3);
-    CHECK(oak.carrying("_VERTEX_ALPHA") == 3);
+    CHECK(oak.carrying("_WIND_FLUTTER") == 3);
+    CHECK(oak.carrying("_WIND_PULSE") == 1);
+    CHECK(oak.carrying("_VERTEX_ALPHA") == 2);
     CHECK(toolAttributesOf(documents.at("[SPAWNINGPIT_ROCKS]OBJ\\22")).byName.empty());
     CHECK(toolAttributesOf(documents.at("[WATERFALL]OBJ\\0")).byName.empty());
     std::filesystem::remove_all(out);

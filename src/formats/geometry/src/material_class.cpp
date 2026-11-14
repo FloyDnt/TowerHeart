@@ -6,32 +6,46 @@ namespace th::geometry {
 
 namespace {
 
+// The bytes of the colour element as the programs read them (the vertex
+// programs of each family, the pixel programs where the alpha goes on).
+using Use = VertexByteUse;
+constexpr VertexBytes kTintAndAlpha{Use::Tint, Use::Tint, Use::Tint, Use::Alpha};
+constexpr VertexBytes kNoColour{Use::Unread, Use::Unread, Use::Unread, Use::Unread};
+// WindVL and WindVL_PL4 leave the alpha, the two Pulse5 programs read it
+constexpr VertexBytes kWindVertexLit{Use::Light, Use::WindFlutter, Use::WindBend, Use::WindPulse};
+// all four WindPPL programs; the two Pulse5 ones push by the green as well
+constexpr VertexBytes kWindPerPixel{Use::Light, Use::WindFlutter, Use::WindBend, Use::BitangentSign};
+constexpr VertexBytes kTree{Use::Light, Use::WindFlutter, Use::WindBend, Use::Unread};
+
 // The table below is what the texture names of every slot, the sampler
 // names of the pixel programs and the value ranges of the numbers say about
-// each class; the type names are those of the editor of the game.
+// each class; the type names are those of the editor of the game. One record
+// a class, laid out by hand, so the formatter leaves it alone.
+// clang-format off
 constexpr std::array<MaterialClass, 14> kClasses{{
     {8, ShadingModel::DefaultVertexLit, "Default Vertex Lighting", "DefaultVL", "DefaultVL"},
     {10, ShadingModel::DefaultPerPixel, "Default Per Pixel Lighting", "DefaultPPL", "DefaultPPL", 50},
     {15, ShadingModel::ReflectiveVertexLit, "Reflective Vertex Lighting", "ReflectiveVL", "ReflectiveVL", 0, 42, 43},
     {18, ShadingModel::ReflectivePerPixel, "Reflective Per Pixel Lighting", "ReflectivePPL", "ReflectivePPL", 50, 42,
-     43, 0, 0, 0, 0, 51, 52, 0, false, true, VertexColorUse::Tint, true},
+     43, 0, 0, 0, 0, 51, 52, 0, false, true, VertexColorUse::Tint, true, kTintAndAlpha},
     {22, ShadingModel::Fill, "Fill", "Default", "Fill", 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, false, false,
-     VertexColorUse::Ignored},
+     VertexColorUse::Ignored, false, kNoColour},
     {27, ShadingModel::WindVertexLit, "Wind Vertex Lighting", "WindVL", "DefaultVL", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-     false, true, VertexColorUse::LightOnly},
+     false, true, VertexColorUse::LightOnly, false, kWindVertexLit},
     {32, ShadingModel::Unlit, "Default", "Default", "Default", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false,
-     VertexColorUse::Ignored},
+     VertexColorUse::Ignored, false, kNoColour},
     {36, ShadingModel::Metal, "Metal", "Metal", "Metal", 42, 43, 0, 44, 49, 47, 46, 45, 52, 0, true},
     {38, ShadingModel::Relief, "Relief", "Relief", "Relief", 42, 0, 0, 44, 49, 47, 0, 0, 0, 0, true},
     {40, ShadingModel::Tree, "Tree", "Tree", "Tree", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, true,
-     VertexColorUse::LightOnly},
+     VertexColorUse::LightOnly, false, kTree},
     {42, ShadingModel::WindPerPixel, "Wind Per Pixel Lighting", "WindPPL", "DefaultPPL", 50, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-     false, true, VertexColorUse::LightOnly},
+     false, true, VertexColorUse::LightOnly, false, kWindPerPixel},
     {48, ShadingModel::Lava, "Lava", "Lava", "Lava"},
     {50, ShadingModel::Waterfall, "Waterfall", "Waterfall", "Waterfall", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, true,
-     VertexColorUse::Tint, true},
+     VertexColorUse::Tint, true, kTintAndAlpha},
     {54, ShadingModel::Overlord, "Overlord", "Overlord", "Overlord", 42, 43, 0, 44, 0, 47, 46, 45, 52, 0, true},
 }};
+// clang-format on
 
 const TextureSlot* slotOfRole(const Material& material, u32 MaterialClass::* field)
 {
@@ -83,6 +97,21 @@ const char* vertexColorUseName(VertexColorUse use)
     case VertexColorUse::Ignored: return "ignored";
     case VertexColorUse::Tint: return "tint";
     case VertexColorUse::LightOnly: return "lightOnly";
+    }
+    return "?";
+}
+
+const char* vertexByteUseName(VertexByteUse use)
+{
+    switch (use) {
+    case VertexByteUse::Unread: return "unread";
+    case VertexByteUse::Tint: return "tint";
+    case VertexByteUse::Light: return "light";
+    case VertexByteUse::Alpha: return "alpha";
+    case VertexByteUse::WindFlutter: return "windFlutter";
+    case VertexByteUse::WindBend: return "windBend";
+    case VertexByteUse::WindPulse: return "windPulse";
+    case VertexByteUse::BitangentSign: return "bitangentSign";
     }
     return "?";
 }

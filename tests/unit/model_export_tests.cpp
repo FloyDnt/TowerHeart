@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cctype>
 #include <cmath>
@@ -33,6 +34,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <string>
 #include <vector>
@@ -47,6 +49,7 @@ constexpr const char* kStatue = "[PROPS_ANCIENT_RUINS]OBJ\\25";
 constexpr const char* kBeetle = "[FIRE_BEETLE]OBJ\\10";
 constexpr const char* kPedestal = "[SPAWNINGPIT_ROCKS]OBJ\\22";
 constexpr const char* kOak = "[HALFLING_VEGETATION]OBJ\\0";
+constexpr const char* kWaterfall = "[WATERFALL]OBJ\\0";
 
 const ProgressCallback kQuiet = [](const JobProgress&) {};
 
@@ -857,26 +860,182 @@ std::vector<AssetRef> familySample(const std::vector<AssetRef>& all, size_t want
     return assets;
 }
 
-TEST_CASE("the pedestal and the oak carry their vertex colours and say what the colours mean", "[model][export][game]")
+namespace {
+
+/// FNV-1a over the bytes of a file: enough to tell a written document from
+/// the one an earlier build wrote for the same record.
+u64 fileHash(const std::filesystem::path& path)
+{
+    const Result<Bytes> bytes = file::readAll(path);
+    REQUIRE(bytes);
+    u64 hash = 0xcbf29ce484222325ull;
+    for (const u8 byte : *bytes) {
+        hash = (hash ^ byte) * 0x100000001b3ull;
+    }
+    return hash;
+}
+
+/// The .gltf an entry of the report wrote, empty when it wrote none.
+std::filesystem::path gltfOf(const ExportEntry& entry, const std::filesystem::path& out)
+{
+    for (const std::string& name : entry.files) {
+        if (file::extension(file::fromUtf8(name)) == "gltf") {
+            return out / file::fromUtf8(name);
+        }
+    }
+    return {};
+}
+
+/// Red, green, blue and alpha of a stored colour word, which holds the file
+/// bytes blue, green, red, alpha.
+std::array<u8, 4> rgbaOf(u32 word)
+{
+    return {static_cast<u8>(word >> 16), static_cast<u8>(word >> 8), static_cast<u8>(word),
+            static_cast<u8>(word >> 24)};
+}
+
+/// A slot of a class whose colour is a tint, against the record: COLOR_0 the
+/// stored red, green and blue, and an alpha other than 255 beside it.
+void checkTintColours(const thtest::GltfPrimitive& primitive, const geometry::Mesh& mesh)
+{
+    REQUIRE(primitive.colors.size() == mesh.vertices.size());
+    CHECK(primitive.colorComponents == 3);
+    const bool translucent = std::any_of(mesh.vertices.begin(), mesh.vertices.end(),
+                                         [](const geometry::Vertex& v) { return (v.color >> 24) != 255; });
+    REQUIRE(primitive.hasVertexAlpha == translucent);
+    size_t mismatched = 0;
+    for (size_t i = 0; i < primitive.colors.size(); ++i) {
+        std::array<u8, 4> stored = rgbaOf(mesh.vertices[i].color);
+        const u8 alpha = translucent ? primitive.vertexAlpha[i] : u8{255};
+        mismatched += alpha == stored[3] ? 0 : 1;
+        stored[3] = 255;
+        mismatched += primitive.colors[i] == stored ? 0 : 1;
+    }
+    CHECK(mismatched == 0);
+    CHECK(primitive.toolAttributes.count("_WIND_FLUTTER") == 0);
+}
+
+/// A slot of a wind or tree class, against the record: COLOR_0 the red alone
+/// as a grey, the light the program multiplies in; the green and the blue the
+/// weights of the flutter and the bend, the byte over 255; the alpha the pulse
+/// weight on the vertex lit wind class and apart where it is not opaque on the
+/// other two.
+void checkWindColours(const thtest::GltfPrimitive& primitive, const geometry::Mesh& mesh, bool pulse)
+{
+    REQUIRE(primitive.colors.size() == mesh.vertices.size());
+    CHECK(primitive.colorComponents == 3);
+    const auto weight = [&](const char* name) -> const std::vector<f32>& {
+        REQUIRE(primitive.toolAttributes.count(name) == 1);
+        return primitive.toolAttributes.at(name);
+    };
+    const std::vector<f32>& flutter = weight("_WIND_FLUTTER");
+    const std::vector<f32>& bend = weight("_WIND_BEND");
+    const std::vector<f32>* pushed = pulse ? &weight("_WIND_PULSE") : nullptr;
+    CHECK(primitive.toolAttributes.count("_WIND_PULSE") == (pulse ? 1u : 0u));
+    CHECK_FALSE((pulse && primitive.hasVertexAlpha));
+    size_t mismatched = 0;
+    for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+        const std::array<u8, 4> stored = rgbaOf(mesh.vertices[i].color);
+        mismatched += primitive.colors[i] == std::array<u8, 4>{stored[0], stored[0], stored[0], 255} ? 0 : 1;
+        mismatched += flutter[i] == static_cast<f32>(stored[1]) / 255.0f ? 0 : 1;
+        mismatched += bend[i] == static_cast<f32>(stored[2]) / 255.0f ? 0 : 1;
+        if (pushed != nullptr) {
+            mismatched += (*pushed)[i] == static_cast<f32>(stored[3]) / 255.0f ? 0 : 1;
+        } else if (primitive.hasVertexAlpha) {
+            mismatched += primitive.vertexAlpha[i] == stored[3] ? 0 : 1;
+        }
+    }
+    CHECK(mismatched == 0);
+}
+
+/// The extras of the material a primitive names.
+json::Value materialExtrasOf(const thtest::GltfDocument& doc, const thtest::GltfPrimitive& primitive)
+{
+    REQUIRE(primitive.material >= 0);
+    return doc.json.get("materials").asArray()[static_cast<size_t>(primitive.material)].get("extras");
+}
+
+/// The pedestal: the rocks ride the palette and declare no colour; the stone
+/// is shaded by its colours, a quarter of them black, and the collision slot
+/// is black throughout.
+void checkPedestal(const thtest::GltfDocument& doc, const geometry::Model& model)
+{
+    for (const geometry::ModelMesh& slot : model.meshes) {
+        REQUIRE(slot.mesh);
+        INFO(slot.mesh->name);
+        const thtest::GltfPrimitive* primitive = primitiveNamed(doc, slot.mesh->name);
+        REQUIRE(primitive != nullptr);
+        REQUIRE(primitive->hasColors == slot.mesh->hasVertexColors());
+        if (primitive->hasColors) {
+            checkTintColours(*primitive, *slot.mesh);
+        }
+    }
+    const thtest::GltfPrimitive* stone = primitiveNamed(doc, "Pedestal03_lambert6");
+    REQUIRE(stone->colors.size() == 6760);
+    CHECK(std::count(stone->colors.begin(), stone->colors.end(), std::array<u8, 4>{0, 0, 0, 255}) == 1705);
+    CHECK(stone->colors[0] == std::array<u8, 4>{198, 198, 198, 255});
+    CHECK_FALSE(primitiveNamed(doc, "TopRocks_Mesh1")->hasColors);
+    const json::Value extras = materialExtrasOf(doc, *stone);
+    CHECK(extras.get("materialType").asString() == "Default Per Pixel Lighting");
+    CHECK(extras.get("vertexColorUse").asString() == "tint");
+    CHECK(extras.get("vertexAlpha").asString() == "material");
+    CHECK_FALSE(extras.has("vertexAttributes"));
+}
+
+/// The oak: every part coloured, none of them by colour. The branches are
+/// Wind Vertex Lighting, the trunk Wind Per Pixel Lighting, the crown Tree; on
+/// the two wind parts the green is the weight and the alpha repeats it.
+void checkOak(const thtest::GltfDocument& doc, const geometry::Model& model)
+{
+    for (const geometry::ModelMesh& slot : model.meshes) {
+        REQUIRE(slot.mesh);
+        INFO(slot.mesh->name);
+        const thtest::GltfPrimitive* primitive = primitiveNamed(doc, slot.mesh->name);
+        REQUIRE(primitive != nullptr);
+        REQUIRE(primitive->hasColors);
+        const json::Value extras = materialExtrasOf(doc, *primitive);
+        const bool branch = slot.mesh->name == "D0_Oak_Branch";
+        CHECK(extras.get("vertexColorUse").asString() == "lightOnly");
+        CHECK(extras.get("vertexAttributes").get("COLOR_0").get("use").asString() == "light");
+        CHECK(extras.get("vertexAttributes").get("_WIND_FLUTTER").get("byte").asString() == "green");
+        CHECK(extras.get("vertexAttributes").get("_WIND_BEND").get("byte").asString() == "blue");
+        CHECK(extras.get("vertexAttributes").has("_WIND_PULSE") == branch);
+        checkWindColours(*primitive, *slot.mesh, branch);
+    }
+    const auto meanOf = [&](const char* mesh, const char* attribute) {
+        const std::vector<f32>& values = primitiveNamed(doc, mesh)->toolAttributes.at(attribute);
+        return std::accumulate(values.begin(), values.end(), 0.0) * 255.0 / static_cast<double>(values.size());
+    };
+    // the weight averages 83.7 on the branches and 29.5 on the trunk, and
+    // the branches are lit in full
+    CHECK(meanOf("D0_Oak_Branch", "_WIND_FLUTTER") == Catch::Approx(83.73).margin(0.01));
+    CHECK(meanOf("D0_Oak_Trunk", "_WIND_FLUTTER") == Catch::Approx(29.45).margin(0.01));
+    CHECK(primitiveNamed(doc, "D0_Oak_Branch")->colors[0] == std::array<u8, 4>{255, 255, 255, 255});
+    CHECK(primitiveNamed(doc, "D0_Oak_Branch")->toolAttributes.at("_WIND_PULSE")[0] == 51.0f / 255.0f);
+    const json::Value leaves = materialExtrasOf(doc, *primitiveNamed(doc, "D0_Oak_Trunk_PARTICLE"));
+    CHECK(leaves.get("vertexAttributes").get("_VERTEX_ALPHA").get("use").asString() == "unread");
+}
+
+} // namespace
+
+TEST_CASE("the vertex colour goes out by what the program of the class makes of each byte", "[model][export][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
     const Result<project::Catalog> catalog = project::Catalog::build(ContentRoot{root});
     REQUIRE(catalog);
-    // the pedestal stands in three packs; the cave one is enough
+    // the pedestal stands in three packs and the waterfall in two
     std::vector<AssetRef> assets;
     for (const project::AssetEntry& asset : catalog->assets()) {
-        if (asset.kind != AssetKind::Model) {
-            continue;
-        }
         const AssetRef ref = catalog->refOf(asset);
         const std::string pack = file::toUtf8(ref.file.filename());
-        if ((asset.chunk == kPedestal && pack == "Env Elf - Green Minion Cave.prp") ||
-            (asset.chunk == kOak && pack == "Env Halfling.prp")) {
+        if (asset.kind == AssetKind::Model &&
+            ((asset.chunk == kPedestal && pack == "Env Elf - Green Minion Cave.prp") ||
+             (asset.chunk == kOak && pack == "Env Halfling.prp") ||
+             (asset.chunk == kWaterfall && pack == "Waterfall.prp"))) {
             assets.push_back(ref);
         }
     }
-    REQUIRE(assets.size() == 2);
-
+    REQUIRE(assets.size() == 3);
     const std::filesystem::path out = scratchFolder("th_model_export_colours");
     project::PackCache packs;
     ExportContext context;
@@ -886,106 +1045,31 @@ TEST_CASE("the pedestal and the oak carry their vertex colours and say what the 
     const ExporterRegistry registry = modelOnly();
     const Result<ExportReport> report = exportAssets(makeRequest(assets, out, "gltf"), registry, context);
     REQUIRE(report);
-    REQUIRE(report->totals.ok == 2);
-
+    REQUIRE(report->totals.ok == 3);
     for (const ExportEntry& entry : report->entries) {
         INFO(entry.asset.toString());
-        REQUIRE(entry.status == ExportStatus::Ok);
-        std::filesystem::path document;
-        for (const std::string& name : entry.files) {
-            if (file::extension(file::fromUtf8(name)) == "gltf") {
-                document = out / file::fromUtf8(name);
-            }
-        }
+        const std::filesystem::path document = gltfOf(entry, out);
         REQUIRE_FALSE(document.empty());
         const thtest::GltfDocument doc = thtest::readGltf(document);
         INFO(doc.report());
         REQUIRE(doc.valid());
-
-        // the colours of the document against the records, read without the writer
         Result<container::Pack> pack = container::Pack::open(root / entry.asset.file);
         REQUIRE(pack);
         const Result<geometry::Model> model = geometry::GeometryLoader(*pack).loadModel(entry.asset.chunk);
         REQUIRE(model);
-        size_t coloured = 0;
-        for (const geometry::ModelMesh& slot : model->meshes) {
-            REQUIRE(slot.mesh);
-            INFO(slot.mesh->name);
-            const thtest::GltfPrimitive* primitive = primitiveNamed(doc, slot.mesh->name);
-            REQUIRE(primitive != nullptr);
-            REQUIRE(primitive->hasColors == slot.mesh->hasVertexColors());
-            if (!primitive->hasColors) {
-                continue;
-            }
-            ++coloured;
-            REQUIRE(primitive->colors.size() == slot.mesh->vertices.size());
-            // no class of these models lets the vertex alpha through, so the
-            // alpha stays out of COLOR_0 and one other than 255 travels apart
-            CHECK(primitive->colorComponents == 3);
-            const bool translucent = std::any_of(slot.mesh->vertices.begin(), slot.mesh->vertices.end(),
-                                                 [](const geometry::Vertex& v) { return (v.color >> 24) != 255; });
-            REQUIRE(primitive->hasVertexAlpha == translucent);
-            size_t mismatched = 0;
-            for (size_t i = 0; i < primitive->colors.size(); ++i) {
-                const u32 word = slot.mesh->vertices[i].color;
-                const std::array<u8, 4> rgb{static_cast<u8>(word >> 16), static_cast<u8>(word >> 8),
-                                            static_cast<u8>(word), 255};
-                const u8 alpha = translucent ? primitive->vertexAlpha[i] : u8{255};
-                mismatched += primitive->colors[i] == rgb && alpha == static_cast<u8>(word >> 24) ? 0 : 1;
-            }
-            CHECK(mismatched == 0);
-        }
-
-        const json::Value::Array& materials = doc.json.get("materials").asArray();
-        const auto extrasOf = [&](const std::string& mesh) {
-            const thtest::GltfPrimitive* primitive = primitiveNamed(doc, mesh);
-            REQUIRE(primitive != nullptr);
-            REQUIRE(primitive->material >= 0);
-            return materials[static_cast<size_t>(primitive->material)].get("extras");
-        };
+        // a class whose colour is a tint writes the documents of the build
+        // before the wind classes were told apart, byte for byte
+        std::filesystem::path binary = document;
+        binary.replace_extension(".bin");
         if (entry.asset.chunk == kPedestal) {
-            // the rocks ride the palette and declare no colour; the stone
-            // pedestal is shaded by its colours, a quarter of them black, and
-            // the collision slot is black throughout
-            CHECK(coloured == 2);
-            const thtest::GltfPrimitive* stone = primitiveNamed(doc, "Pedestal03_lambert6");
-            REQUIRE(stone->colors.size() == 6760);
-            CHECK(std::count(stone->colors.begin(), stone->colors.end(), std::array<u8, 4>{0, 0, 0, 255}) == 1705);
-            CHECK(stone->colors[0] == std::array<u8, 4>{198, 198, 198, 255});
-            CHECK_FALSE(primitiveNamed(doc, "TopRocks_Mesh1")->hasColors);
-            const json::Value extras = extrasOf("Pedestal03_lambert6");
-            CHECK(extras.get("materialType").asString() == "Default Per Pixel Lighting");
-            CHECK(extras.get("vertexColorUse").asString() == "tint");
-            CHECK(extras.get("vertexAlpha").asString() == "material");
-            CHECK_FALSE(stone->hasVertexAlpha);
-            CHECK_FALSE(primitiveNamed(doc, "Pedestal01_lambert1")->hasVertexAlpha);
+            checkPedestal(doc, *model);
+            CHECK(fileHash(document) == 0x75496a83d4599b88ull);
+            CHECK(fileHash(binary) == 0x8663a3ad8d32792full);
+        } else if (entry.asset.chunk == kWaterfall) {
+            CHECK(fileHash(document) == 0x35975cc90c772a14ull);
+            CHECK(fileHash(binary) == 0x1f38c63912e64ff3ull);
         } else {
-            // every part of the oak is coloured, and none of them by colour:
-            // red lights the surface, green and blue are sway weights
-            CHECK(coloured == 3);
-            const json::Value leaves = extrasOf("D0_Oak_Trunk_PARTICLE");
-            CHECK(leaves.get("materialType").asString() == "Tree");
-            CHECK(leaves.get("vertexColorUse").asString() == "lightOnly");
-            const json::Value branches = extrasOf("D0_Oak_Branch");
-            CHECK(branches.get("materialType").asString() == "Wind Vertex Lighting");
-            CHECK(branches.get("vertexColorUse").asString() == "lightOnly");
-            CHECK(extrasOf("D0_Oak_Trunk").get("vertexColorUse").asString() == "lightOnly");
-            // the alpha is low on every branch and trunk vertex and on most
-            // leaves; COLOR_0 leaves it out, so a viewer cuts none of them
-            const auto lowAlpha = [&](const std::string& mesh) {
-                const thtest::GltfPrimitive* primitive = primitiveNamed(doc, mesh);
-                REQUIRE(primitive != nullptr);
-                CHECK(std::none_of(primitive->colors.begin(), primitive->colors.end(),
-                                   [](const std::array<u8, 4>& c) { return c[3] < 128; }));
-                CHECK(extrasOf(mesh).get("vertexAlpha").asString() == "material");
-                return std::count_if(primitive->vertexAlpha.begin(), primitive->vertexAlpha.end(),
-                                     [](u8 a) { return a < 128; });
-            };
-            CHECK(lowAlpha("D0_Oak_Branch") == 44);
-            CHECK(lowAlpha("D0_Oak_Trunk") == 537);
-            CHECK(lowAlpha("D0_Oak_Trunk_PARTICLE") == 680);
-            CHECK(primitiveNamed(doc, "D0_Oak_Branch")->colors[0] == std::array<u8, 4>{255, 51, 255, 255});
-            CHECK(primitiveNamed(doc, "D0_Oak_Branch")->vertexAlpha[0] == 51);
+            checkOak(doc, *model);
         }
     }
     std::filesystem::remove_all(out);

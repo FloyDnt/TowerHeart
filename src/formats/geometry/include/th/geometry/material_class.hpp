@@ -3,6 +3,7 @@
 #include <th/core/types.hpp>
 #include <th/geometry/model.hpp>
 
+#include <array>
 #include <optional>
 #include <string_view>
 
@@ -66,6 +67,34 @@ enum class VertexColorUse : u8
 
 [[nodiscard]] const char* vertexColorUseName(VertexColorUse use);
 
+/// What the vertex programs of a class make of one byte of the colour element,
+/// which reaches a program as red, green, blue and alpha in x, y, z and w.
+/// Read off the byte code of every program of the class; a byte only some
+/// programs of the class read is named for what those make of it.
+enum class VertexByteUse : u8
+{
+    Unread,
+    Tint,  // one channel of the colour the lit colour is multiplied by
+    Light, // the whole lit colour is multiplied by it, so it is a grey
+    Alpha, // multiplied into the alpha of the pixel
+    /// Amplitude of a shake of the vertex about its place on all three axes,
+    /// its phase taken from the world position of the vertex.
+    WindFlutter,
+    /// Weight of a push along the wind on the ground plane, which grows with
+    /// the height of the vertex.
+    WindBend,
+    /// Weight of a push away from up to five pulse points, held to the
+    /// weight; the Pulse5 programs read it, the others leave it.
+    WindPulse,
+    /// The bitangent is scaled by 1 - 2 * byte / 255: its sign.
+    BitangentSign,
+};
+
+[[nodiscard]] const char* vertexByteUseName(VertexByteUse use);
+
+/// The use of red, green, blue and alpha, in that order.
+using VertexBytes = std::array<VertexByteUse, 4>;
+
 /// Field ids shared by every class: the colour map, the blend byte and the
 /// blend value. Every other id changes meaning with the class.
 namespace materialField {
@@ -110,6 +139,10 @@ struct MaterialClass
     /// alpha of the material, and the wind programs read the vertex alpha as
     /// a pulse weight (vertex lit) or as the sign of the bitangent (per pixel).
     bool vertexAlpha = false;
+    /// What the programs make of each byte of the colour element. The wind
+    /// and tree programs light by the red alone and move the vertex by the
+    /// green and the blue; Fill and the unlit Default declare no colour.
+    VertexBytes vertexBytes{VertexByteUse::Tint, VertexByteUse::Tint, VertexByteUse::Tint, VertexByteUse::Unread};
 
     [[nodiscard]] bool hasNormalMap() const { return normalMapField != 0; }
     [[nodiscard]] bool hasSpecular() const { return specularPowerField != 0; }
