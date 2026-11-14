@@ -85,6 +85,7 @@ void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity,
         entity.templateId != map::kNoTemplateId ? templates.find(entity.templateId) : nullptr;
     entityJson.set("templateName", tpl ? tpl->name : std::string());
     entityJson.set("modelChunk", tpl ? tpl->modelChunk : std::string());
+    entityJson.set("drawnModel", tpl ? map::drawnModel(*tpl, kExportedState) : std::string());
     entityJson.set("family", familyName(entity.family()));
     entityJson.set("scale", resolvedScale(tpl, entity));
 
@@ -125,7 +126,7 @@ std::string csvField(const std::string& value)
 
 std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templates)
 {
-    std::string out = "id,template,templateName,family,group,x,y,z,yaw,scale,script,modelChunk,targetId\n";
+    std::string out = "id,template,templateName,family,group,x,y,z,yaw,scale,script,modelChunk,targetId,drawnModel\n";
     for (const map::EntityGroup& group : map.groups) {
         for (const map::Entity& entity : group.entities) {
             const map::ObjectTemplate* tpl =
@@ -158,6 +159,8 @@ std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templa
             out += csvField(tpl ? tpl->modelChunk : std::string());
             out += ',';
             out += csvField(hasTarget ? std::to_string(entity.targetId) : std::string());
+            out += ',';
+            out += csvField(tpl ? map::drawnModel(*tpl, kExportedState) : std::string());
             out += '\n';
         }
     }

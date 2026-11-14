@@ -302,10 +302,6 @@ int mergeModel(GltfScene& into, GltfScene model, const std::string& groupName,
     return static_cast<int>(into.groups.size()) - 1;
 }
 
-/// The state the structure pieces whose template lists states go out in: the
-/// state a map opens in in the viewer.
-constexpr int kExportedState = 0;
-
 /// The models of one map export, each read once by its chunk.
 struct ModelReader
 {

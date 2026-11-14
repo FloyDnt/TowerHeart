@@ -13,6 +13,7 @@
 #include <th/map/map.hpp>
 #include <th/map/template_index.hpp>
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -34,6 +35,7 @@ constexpr u32 kThrone = 163'578'639;       // ThroneRoom_ThroneBroken_025
 constexpr u32 kCeiling = 163'578'640;      // ThroneRoom_CeilingBroken_035
 constexpr u32 kPillarStatue = 163'578'648; // Walkway_PillarStatueBroken_087
 constexpr u32 kThroneEntity = 33'554'446;  // BLOCK_025 of Tower.omp
+constexpr u32 kStatueEntity = 33'554'467;  // BLOCK_092, Walkway_SittingStatueBroken_092: no model in state 0
 const std::string kStandIn{map::kStateStandIn};
 
 const map::TemplateIndex& installationIndex()
@@ -97,6 +99,33 @@ TEST_CASE("three templates of the tower name the models of their states", "[temp
     CHECK(map::stateModel(statue, 2) == towerState("STATES", 228));
 }
 
+/// The entity object of that id in the groups of a map document.
+const json::Value* entityIn(const json::Value& document, u32 id)
+{
+    for (const json::Value& group : document.get("groups").asArray()) {
+        for (const json::Value& entity : group.get("entities").asArray()) {
+            if (entity.get("id").asInt() == id) {
+                return &entity;
+            }
+        }
+    }
+    return nullptr;
+}
+
+/// The row of the entity of that id in a CSV of the entities of a map.
+std::string rowOf(const std::string& csv, u32 id)
+{
+    const std::string head = std::to_string(id) + ",";
+    for (size_t at = 0; at < csv.size();) {
+        const size_t end = std::min(csv.find('\n', at), csv.size());
+        if (csv.compare(at, head.size(), head) == 0) {
+            return csv.substr(at, end - at);
+        }
+        at = end + 1;
+    }
+    return {};
+}
+
 TEST_CASE("map --entities --json lists the states of a piece beside its model", "[cli][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
@@ -106,18 +135,21 @@ TEST_CASE("map --entities --json lists the states of a piece beside its model", 
     Result<json::Value> document = json::parse(run.out);
     REQUIRE(document);
     size_t listed = 0;
-    const json::Value* throne = nullptr;
     for (const json::Value& group : document->get("groups").asArray()) {
         for (const json::Value& entity : group.get("entities").asArray()) {
             listed += entity.has("states") ? 1 : 0;
-            if (entity.get("id").asInt() == kThroneEntity) {
-                throne = &entity;
-            }
         }
     }
     CHECK(listed == 152); // the pieces of the tower whose template lists states
+    const json::Value* throne = entityIn(*document, kThroneEntity);
     REQUIRE(throne != nullptr);
     CHECK(throne->get("modelChunk").asString() == kStandIn); // field 50, as before
+    // the model the piece is drawn and exported with, in state 0
+    CHECK(throne->get("drawnModel").asString() == towerState("BROKEN", 140));
+    const json::Value* statue = entityIn(*document, kStatueEntity);
+    REQUIRE(statue != nullptr);
+    CHECK(statue->get("modelChunk").asString() == kStandIn);
+    CHECK(statue->get("drawnModel").asString().empty());
     const json::Value::Array& states = throne->get("states").asArray();
     REQUIRE(states.size() == map::kTemplateStateCount);
     CHECK(states[1].get("state").asInt() == 1);
@@ -126,6 +158,28 @@ TEST_CASE("map --entities --json lists the states of a piece beside its model", 
     CHECK(states[1].get("model").asString() == towerState("STATES", 141));
     CHECK(states[6].get("chunk").asString().empty());
     CHECK(states[6].get("model").asString().empty());
+}
+
+TEST_CASE("map --csv names the model a piece is drawn with in its last column", "[cli][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::filesystem::path out = scratchFolder("th_map_csv_drawn") / "Tower.csv";
+    const Ran run = dispatched({"map", file::toUtf8(root / "Maps" / "Tower" / "Tower.omp"), "--csv", file::toUtf8(out),
+                                "--root", file::toUtf8(root)});
+    REQUIRE(run.code == 0);
+    const Result<Bytes> bytes = file::readAll(out);
+    REQUIRE(bytes);
+    const std::string csv(asText(*bytes));
+    // the columns before it as they were, so a reader by position keeps them
+    CHECK(csv.rfind("id,template,templateName,family,group,x,y,z,yaw,scale,script,modelChunk,targetId,drawnModel\n",
+                    0) == 0);
+    const std::string throne = rowOf(csv, kThroneEntity);
+    CHECK(throne.find("," + kStandIn + ",") != std::string::npos); // field 50 in modelChunk
+    CHECK(throne.ends_with("," + towerState("BROKEN", 140)));
+    const std::string statue = rowOf(csv, kStatueEntity);
+    REQUIRE_FALSE(statue.empty());
+    CHECK(statue.ends_with(",")); // no model in state 0
+    std::filesystem::remove_all(out.parent_path());
 }
 
 namespace {

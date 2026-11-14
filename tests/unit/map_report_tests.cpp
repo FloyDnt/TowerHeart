@@ -300,6 +300,7 @@ TEST_CASE("addResolvedEntityFields fills in the template name, model, family and
     exporter::addResolvedEntityFields(pineJson, map.groups[0].entities[0], map, index);
     CHECK(pineJson.get("templateName").asString() == "Pine");
     CHECK(pineJson.get("modelChunk").asString() == "[TEST]OBJ\\0");
+    CHECK(pineJson.get("drawnModel").asString() == "[TEST]OBJ\\0"); // no states: the model of the template
     CHECK(pineJson.get("family").asString() == "object");
     CHECK(pineJson.get("scale").asNumber() == Approx(1.0)); // never rolled, clamped into its range
     CHECK_FALSE(pineJson.has("targetName"));
@@ -308,6 +309,7 @@ TEST_CASE("addResolvedEntityFields fills in the template name, model, family and
     json::Value spawnerJson = json::Value::object();
     exporter::addResolvedEntityFields(spawnerJson, map.groups[0].entities[2], map, index);
     CHECK(spawnerJson.get("templateName").asString().empty());
+    CHECK(spawnerJson.get("drawnModel").asString().empty());
     CHECK(spawnerJson.get("family").asString() == "spawner");
     CHECK(spawnerJson.get("targetName").asString() == "Guard Post");
 
@@ -341,7 +343,7 @@ TEST_CASE("buildEntityCsv lists every entity with its resolved fields", "[map][c
     std::istringstream stream(csv);
     std::string header;
     std::getline(stream, header);
-    CHECK(header == "id,template,templateName,family,group,x,y,z,yaw,scale,script,modelChunk,targetId");
+    CHECK(header == "id,template,templateName,family,group,x,y,z,yaw,scale,script,modelChunk,targetId,drawnModel");
 
     std::vector<std::string> rows;
     std::string row;
@@ -353,7 +355,7 @@ TEST_CASE("buildEntityCsv lists every entity with its resolved fields", "[map][c
     REQUIRE(rows.size() == 6);
 
     const std::vector<std::string> pine = splitCsvLine(rows[0]);
-    REQUIRE(pine.size() == 13);
+    REQUIRE(pine.size() == 14);
     CHECK(pine[0] == "1");
     CHECK(pine[1] == "100");
     CHECK(pine[2] == "Pine");
@@ -362,12 +364,14 @@ TEST_CASE("buildEntityCsv lists every entity with its resolved fields", "[map][c
     CHECK(pine[5] == "10");
     CHECK(pine[9] == "1"); // scale: never rolled, clamped into its range
     CHECK(pine[11] == "[TEST]OBJ\\0");
+    CHECK(pine[13] == "[TEST]OBJ\\0"); // drawn with the model of its template, which lists no states
 
     // the logic entity has no position and no template: those columns sit empty
     const std::vector<std::string> logic = splitCsvLine(rows[4]);
     CHECK(logic[1].empty());
     CHECK(logic[5].empty());
     CHECK(logic[10] == "Player 1");
+    CHECK(logic[13].empty());
 }
 
 TEST_CASE("thcli map's CSV and JSON augmentation agree with the installation", "[map][cli][game]")

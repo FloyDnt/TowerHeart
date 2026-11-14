@@ -1033,6 +1033,35 @@ std::pair<size_t, size_t> checkStatePieces(const MapGltfScene& built, const map:
     return {pieces, throneRoom};
 }
 
+/// The files beside the written tower name the model each piece went out
+/// with beside field 50: the throne the model of its state 0, the sitting
+/// statue of the walkway, which has none in state 0, nothing; the table is the
+/// one the map command prints.
+void checkDrawnModels(const std::filesystem::path& folder, const map::Map& tower, const map::TemplateIndex& index)
+{
+    const Result<Bytes> text = file::readAll(folder / "Tower.map.json");
+    REQUIRE(text);
+    const Result<json::Value> scene = json::parse(asText(*text));
+    REQUIRE(scene);
+    std::map<i64, const json::Value*> entities;
+    for (const json::Value& group : scene->get("groups").asArray()) {
+        for (const json::Value& entity : group.get("entities").asArray()) {
+            entities[entity.get("id").asInt()] = &entity;
+        }
+    }
+    REQUIRE(entities.count(33'554'446) == 1); // BLOCK_025
+    const json::Value& throne = *entities.at(33'554'446);
+    CHECK(throne.get("modelChunk").asString() == std::string(map::kStateStandIn));
+    CHECK(throne.get("drawnModel").asString() == "[OVERLORDTOWER_BROKEN_OPTIMIZED]OBJ\\140");
+    CHECK(throne.get("node").asString() == "BLOCK_025");
+    REQUIRE(entities.count(33'554'467) == 1); // BLOCK_092
+    CHECK(entities.at(33'554'467)->get("modelChunk").asString() == std::string(map::kStateStandIn));
+    CHECK(entities.at(33'554'467)->get("drawnModel").asString().empty());
+    const Result<Bytes> csv = file::readAll(folder / "Tower.entities.csv");
+    REQUIRE(csv);
+    CHECK(std::string(asText(*csv)) == buildEntityCsv(tower, index));
+}
+
 } // namespace
 
 TEST_CASE("the tower goes out with the models of its pieces in state 0", "[map][export][game]")
@@ -1084,6 +1113,7 @@ TEST_CASE("the tower goes out with the models of its pieces in state 0", "[map][
     INFO(doc.report());
     CHECK(doc.valid());
     CHECK(doc.findNode("BLOCK_025") >= 0);
+    checkDrawnModels(out / "Maps" / "Tower" / "map", *parsed, *index);
 }
 
 namespace {
