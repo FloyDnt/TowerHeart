@@ -5,6 +5,7 @@
 
 #include "test_env.hpp"
 
+#include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
 #include <th/lab/address.hpp>
@@ -425,6 +426,36 @@ TEST_CASE("the bench addresses a record by its asset key", "[lab][game]")
     REQUIRE(byAddress->record);
     CHECK(byAddress->record->flagText() == byKey->record->flagText());
     CHECK(byAddress->record->list.size() == byKey->record->list.size());
+}
+
+TEST_CASE("a record of a namespace named by a number is found with and without a catalog", "[lab][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const AssetRef ref = AssetRef::fromString("Resources/Env Dwarf - Gold Mine.prp|[2957]0\\0");
+    Result<container::Pack> pack = container::Pack::open(root / ref.file);
+    REQUIRE(pack);
+    // the main list alone, which the Format Lab asked while no catalog was
+    // built, does not carry it
+    CHECK(pack->findRecord(ref.chunk) == nullptr);
+
+    // without a catalog: the namespaces of the pack, as the command line reads them
+    const std::optional<container::AssetRecord> record = lab::recordByChunk(pack->bytes(), pack->topList(), ref.chunk);
+    REQUIRE(record);
+    CHECK(record->name == "Dwarf_Indoor_Goldmine");
+    CHECK(record->span.offset == 8'511);
+    CHECK(record->span.size() == 513);
+    Result<lab::Target> byKey = lab::openKey(root, ref.toString());
+    REQUIRE(byKey);
+    CHECK(byKey->span.offset == record->span.offset);
+    CHECK(byKey->span.end == record->span.end);
+
+    // with one: the catalog stores the same range
+    const project::Catalog* catalog = gameCatalog();
+    REQUIRE(catalog != nullptr);
+    Result<lab::RecordAddress> address = lab::addressOf(*catalog, ref);
+    REQUIRE(address);
+    CHECK(address->span.offset == record->span.offset);
+    CHECK(address->span.end == record->span.end);
 }
 
 TEST_CASE("the byte of material field 40 takes its four values in the unlit class", "[lab][game]")

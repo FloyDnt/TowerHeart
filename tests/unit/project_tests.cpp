@@ -27,6 +27,26 @@ TEST_CASE("ProjectFile settings round-trip through save/load", "[project]")
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("ProjectFile loads a project file a text editor saved with a byte order mark", "[project]")
+{
+    const std::filesystem::path dir = scratchFolder("th_project_byte_order_mark");
+    project::ProjectFile project = project::ProjectFile::create("Marked", dir / "Marked.thproj", dir / "game");
+    project.settings.packCacheLimitMb = 512;
+    REQUIRE(project.save());
+    Result<Bytes> saved = file::readAll(project.path);
+    REQUIRE(saved);
+    Bytes marked = {0xEF, 0xBB, 0xBF};
+    marked.insert(marked.end(), saved->begin(), saved->end());
+    REQUIRE(file::writeAll(project.path, marked));
+
+    Result<project::ProjectFile> loaded = project::ProjectFile::load(project.path);
+    REQUIRE(loaded);
+    CHECK(loaded->name == "Marked");
+    CHECK(loaded->settings.packCacheLimitMb == 512);
+
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("ProjectFile falls back to default settings when the section is missing", "[project]")
 {
     const std::filesystem::path dir = scratchFolder("th_project_settings_defaults");

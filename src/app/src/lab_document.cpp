@@ -708,28 +708,18 @@ void LabDocument::open(const AssetRef& ref)
     const ByteSpan all = bytes();
     Span span{0, all.size()};
     if (!ref.chunk.empty()) {
-        bool found = false;
-        // the catalog knows the namespace records the main list of a pack does
-        // not carry; the pack itself answers when the catalog is not built yet
-        if (const project::Catalog* catalog = m_context.catalog()) {
-            if (const Result<lab::RecordAddress> address = lab::addressOf(*catalog, ref)) {
-                span = address->span;
-                found = true;
-            }
-        }
-        if (!found && m_pack) {
-            if (const container::AssetRecord* record = m_pack->findRecord(ref.chunk)) {
-                span = record->span;
-                found = true;
-            }
-        }
-        if (!found) {
+        // the records the catalog indexes, the namespaces among them, found the
+        // way the command line finds them, whether the catalog is built or not
+        const std::optional<container::AssetRecord> record =
+            m_pack ? lab::recordByChunk(m_pack->bytes(), m_pack->topList(), ref.chunk) : std::nullopt;
+        if (!record) {
             const QString message = QStringLiteral("no record %1 in %2")
                                         .arg(asQt(ref.chunk), QString::fromStdWString(path.filename().wstring()));
             m_placeholder->setText(message);
             emit failed(message);
             return;
         }
+        span = record->span;
     } else {
         span.offset = structureStart(all, kind);
     }

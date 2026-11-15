@@ -40,6 +40,24 @@ TEST_CASE("json rejects malformed text", "[core]")
     CHECK(json::parse("  {\"unicode\": \"\\u0041\"}  ")->get("unicode").asString() == "A");
 }
 
+TEST_CASE("json takes one byte order mark at the very start of a text and nowhere else", "[core]")
+{
+    const std::string mark = "\xEF\xBB\xBF";
+    const Result<json::Value> marked = json::parse(mark + "{\"name\": \"Overlord\"}");
+    REQUIRE(marked);
+    CHECK(marked->get("name").asString() == "Overlord");
+    // inside a text, behind a blank, or twice it is a character like any other
+    CHECK_FALSE(json::parse("[1, " + mark + "2]"));
+    CHECK_FALSE(json::parse(" " + mark + "{}"));
+    CHECK_FALSE(json::parse(mark + mark + "{}"));
+    // and the offset of a fault still counts the bytes of the text
+    const Result<json::Value> broken = json::parse(mark + "{\"a\": }");
+    REQUIRE_FALSE(broken);
+    CHECK(broken.error().message == "json: unexpected character at offset 9");
+    // a mark inside a string is kept as its bytes
+    CHECK(json::parse("[\"" + mark + "x\"]")->asArray()[0].asString() == mark + "x");
+}
+
 TEST_CASE("json refuses text nested deeper than 256 levels instead of running out of stack", "[core]")
 {
     const auto nested = [](size_t levels) { return std::string(levels, '[') + std::string(levels, ']'); };

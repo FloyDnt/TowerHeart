@@ -86,6 +86,8 @@ private:
     Object m_object;
 };
 
+/// One document; a UTF-8 byte order mark at the very start of `text` is
+/// skipped, as a text editor may save one in front of a project or a recipe.
 [[nodiscard]] Result<Value> parse(std::string_view text);
 [[nodiscard]] std::string stringify(const Value& value, bool pretty = true);
 
