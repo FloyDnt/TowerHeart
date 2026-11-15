@@ -329,9 +329,12 @@ void MainWindow::showFrontTab()
     const std::optional<std::uint64_t> front = m_tabs.front();
     const DocumentTab* tab = front ? m_tabs.find(*front) : nullptr;
     if (tab == nullptr) {
-        // no tab left: the centre is the empty viewport
+        // no tab left: the centre is the empty viewport and the line names
+        // nothing, as after the project closes; a message over it (the edits
+        // that stay) runs out on its own
         closeUntabbedDocuments();
         m_centre->setCurrentWidget(m_viewport);
+        m_status->clear();
         return;
     }
     if (tab->kind != TabKind::Asset) {
