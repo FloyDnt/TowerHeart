@@ -118,6 +118,9 @@ public:
     /// The title of a tab: its name, with the name of its file when another tab
     /// has the same name, and with its whole key when that is the same too.
     [[nodiscard]] std::string title(std::uint64_t id) const;
+    /// The name of a tab for a screen reader: the title as the strip shows it,
+    /// the mark of unsaved edits after it, and ", preview" for the preview tab.
+    [[nodiscard]] std::string spokenTitle(std::uint64_t id) const;
 
     [[nodiscard]] const std::vector<DocumentTab>& tabs() const { return m_tabs; }
     [[nodiscard]] bool empty() const { return m_tabs.empty(); }

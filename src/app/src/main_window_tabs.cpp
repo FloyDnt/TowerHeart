@@ -715,6 +715,10 @@ void MainWindow::syncTabStrip()
         m_tabBar->setTabData(index, QVariant::fromValue(static_cast<qulonglong>(tab.id)));
         m_tabBar->setTabButton(index, QTabBar::LeftSide, tabLabel(tab, m_tabs.title(tab.id)));
         m_tabBar->setTabToolTip(index, tabTip(tab));
+        // the tab itself has no text, its label draws the title: the name a
+        // screen reader gives the tab is set apart (the buttons of a tab are
+        // no children of its item, so the close cross has no name to take)
+        m_tabBar->setAccessibleTabName(index, QString::fromStdString(m_tabs.spokenTitle(tab.id)));
     }
     if (const std::optional<std::uint64_t> front = m_tabs.front()) {
         m_tabBar->setCurrentIndex(static_cast<int>(m_tabs.indexOf(*front).value_or(0)));

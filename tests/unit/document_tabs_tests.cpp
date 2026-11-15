@@ -267,3 +267,19 @@ TEST_CASE("the tab of an edited file that was in front last", "[app][tabs]")
     CHECK(tabs.lastUsedOf("Maps/b.omp") == nullptr);
     CHECK(tabs.lastUsedOf("") == nullptr);
 }
+
+TEST_CASE("a screen reader names a tab by its title, its mark and the preview", "[app][tabs]")
+{
+    DocumentTabs tabs;
+    const std::uint64_t map = openAsset(tabs, "Maps/Tower/Tower.omp|0", "Tower.omp", TabUse::Kept).id;
+    const std::uint64_t preview = openAsset(tabs, "Resources/Env Elf.prp|4", "Sacred_grass1.dds", TabUse::Preview).id;
+    CHECK(tabs.spokenTitle(map) == "Tower.omp");
+    CHECK(tabs.spokenTitle(preview) == "Sacred_grass1.dds, preview");
+    tabs.setDirtyFiles({"Maps/Tower/Tower.omp"});
+    CHECK(tabs.spokenTitle(map) == "Tower.omp *");
+    // a second tab of the same name: the file comes into the name as into the title
+    const std::uint64_t other = openAsset(tabs, "Maps/b.omp|0", "Tower.omp", TabUse::Preview).id;
+    CHECK(tabs.spokenTitle(other) == "Tower.omp (b.omp), preview");
+    CHECK(tabs.spokenTitle(map) == "Tower.omp (Tower.omp) *");
+    CHECK(tabs.spokenTitle(99).empty());
+}

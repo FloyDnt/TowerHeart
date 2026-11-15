@@ -178,6 +178,22 @@ std::string DocumentTabs::title(std::uint64_t id) const
     return tab->name + " (" + std::string(which) + ")";
 }
 
+std::string DocumentTabs::spokenTitle(std::uint64_t id) const
+{
+    const DocumentTab* tab = find(id);
+    if (tab == nullptr) {
+        return {};
+    }
+    std::string spoken = title(id);
+    if (tab->dirty) {
+        spoken += " *";
+    }
+    if (!tab->kept) {
+        spoken += ", preview";
+    }
+    return spoken;
+}
+
 const DocumentTab* DocumentTabs::find(std::uint64_t id) const
 {
     const auto found =
