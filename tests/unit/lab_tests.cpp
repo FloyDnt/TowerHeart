@@ -3,11 +3,14 @@
 // numbers the format notes were written from; the [.sweep] one takes the
 // census of a field over every class of a kind.
 
+#include "mini_pack.hpp"
 #include "test_env.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
+#include <th/core/file.hpp>
+#include <th/core/job_system.hpp>
 #include <th/lab/address.hpp>
 #include <th/lab/diff.hpp>
 #include <th/lab/find.hpp>
@@ -426,6 +429,44 @@ TEST_CASE("the bench addresses a record by its asset key", "[lab][game]")
     REQUIRE(byAddress->record);
     CHECK(byAddress->record->flagText() == byKey->record->flagText());
     CHECK(byAddress->record->list.size() == byKey->record->list.size());
+}
+
+TEST_CASE("a class survey cancelled before or during its sweep answers cancelled with no table", "[lab]")
+{
+    const std::filesystem::path root = scratchInstallation("th_lab_survey_cancel");
+    for (const char* name : {"A.prp", "B.prp", "C.prp"}) {
+        REQUIRE(file::writeAll(root / "Resources" / name, test::miniPack()));
+    }
+    Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
+    REQUIRE(catalog);
+    lab::StatsRequest request;
+    request.flag = {53, 0, 65, 0}; // the mesh of the mini pack
+
+    const Result<lab::ClassStats> whole = lab::fieldStats(*catalog, request);
+    REQUIRE(whole);
+    CHECK(whole->files == 3);
+    CHECK(whole->records == 3);
+
+    CancelToken before;
+    before.cancel();
+    const Result<lab::ClassStats> early = lab::fieldStats(*catalog, request, {}, &before);
+    REQUIRE_FALSE(early);
+    CHECK(early.error().message == "cancelled");
+
+    // taken back once the first pack was read: the two read are not reported
+    CancelToken during;
+    size_t reports = 0;
+    const lab::Progress progress = [&](size_t done, size_t, const std::string&) {
+        ++reports;
+        if (done == 1) {
+            during.cancel();
+        }
+    };
+    const Result<lab::ClassStats> halfway = lab::fieldStats(*catalog, request, progress, &during);
+    REQUIRE_FALSE(halfway);
+    CHECK(halfway.error().message == "cancelled");
+    CHECK(reports == 2);
+    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("a record of a namespace named by a number is found with and without a catalog", "[lab][game]")

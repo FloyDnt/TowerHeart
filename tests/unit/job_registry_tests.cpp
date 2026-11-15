@@ -108,6 +108,34 @@ TEST_CASE("cancelling a tracked job flags its token and stays a normal outcome",
     CHECK(registry.find(id)->state == JobState::Cancelled);
 }
 
+TEST_CASE("a job cancelled during its work ends with one finish its listener reads as done", "[jobs]")
+{
+    JobRegistry registry;
+    std::vector<std::pair<JobRegistry::Event, JobState>> seen;
+    registry.setListener([&](JobRegistry::Event event, u64 id) {
+        // what a panel and a document read when the event reaches them
+        const std::optional<app::JobInfo> info = registry.find(id);
+        seen.emplace_back(event, info ? info->state : JobState::Failed);
+    });
+    auto cancel = std::make_shared<CancelToken>();
+    const u64 id = registry.add("Surveying (8,6,65,0)", cancel);
+    registry.update(id, 0.5f, "Character Wisp.prp");
+    registry.cancel(id);
+    registry.finish(id, JobState::Cancelled, "cancelled");
+    // a report of the worker that lands after the end changes nothing
+    registry.update(id, 1.0f, "Structures Sewer.prp");
+    registry.finish(id, JobState::Finished, std::string());
+
+    REQUIRE(seen.size() == 4);
+    CHECK(seen[0] == std::pair{JobRegistry::Event::Started, JobState::Running});
+    CHECK(seen[1] == std::pair{JobRegistry::Event::Updated, JobState::Running});
+    CHECK(seen[2] == std::pair{JobRegistry::Event::Updated, JobState::Running}); // the flagged token
+    // the finish is the last event, and its state is set before it goes out
+    CHECK(seen[3] == std::pair{JobRegistry::Event::Finished, JobState::Cancelled});
+    CHECK(registry.find(id)->fraction == 0.5f);
+    CHECK(registry.find(id)->message == "cancelled");
+}
+
 TEST_CASE("cancelAll flags every running job", "[jobs]")
 {
     JobRegistry registry;
