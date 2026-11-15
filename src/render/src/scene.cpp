@@ -51,6 +51,14 @@ void Scene::clear()
     lines.clear();
 }
 
+void Scene::resetLook(const glm::vec4& clearColor)
+{
+    light = Light{};
+    fog = Fog{};
+    sky = Sky{};
+    background = clearColor;
+}
+
 bool Scene::bounds(glm::vec3& outMin, glm::vec3& outMax) const
 {
     bool any = false;

@@ -61,6 +61,9 @@ struct DocumentTab
     bool kept = false;
     /// Its file holds edits no mod folder holds.
     bool dirty = false;
+    /// What the status line of the window said when the tab last left the
+    /// front; shown again when it comes back without its document read again.
+    std::string status;
 };
 
 /// What DocumentTabs::open() did.
@@ -96,6 +99,8 @@ public:
     /// Makes a tab no longer the preview; false when it was kept already or is
     /// not there.
     bool keep(std::uint64_t id);
+    /// Notes the line of the status bar of a tab that leaves the front.
+    void setStatus(std::uint64_t id, std::string status);
     /// Closes a tab. When it was in front, the tab in front before it comes to
     /// the front, else the tab beside it in the strip; false when there is no
     /// such tab.

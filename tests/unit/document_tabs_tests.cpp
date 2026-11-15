@@ -232,6 +232,27 @@ TEST_CASE("the title adds the file when two names are equal", "[app][tabs]")
     CHECK(tabs.title(99).empty());
 }
 
+TEST_CASE("a tab keeps the status line it left the front with", "[app][tabs]")
+{
+    DocumentTabs tabs;
+    const std::uint64_t map = openAsset(tabs, "Maps/Tower/Tower.omp|0", "Tower", TabUse::Kept).id;
+    const std::uint64_t preview = openAsset(tabs, "a.psp|1", "a", TabUse::Preview).id;
+    tabs.setStatus(map, "The Tower - 512 x 512 cells");
+    tabs.setStatus(preview, "a - 512 x 512, DXT3");
+    tabs.setStatus(99, "nothing");
+    CHECK(tabs.find(map)->status == "The Tower - 512 x 512 cells");
+    // kept and moved, the line stays with its tab
+    tabs.keep(preview);
+    tabs.move(1, 0);
+    CHECK(tabs.find(preview)->status == "a - 512 x 512, DXT3");
+    // a preview taken over is a new tab with no line of its own
+    const std::uint64_t next = openAsset(tabs, "b.psp|1", "b", TabUse::Preview).id;
+    CHECK(tabs.find(next)->status.empty());
+    // the same document opened again keeps its tab and its line
+    openAsset(tabs, "Maps/Tower/Tower.omp|0", "Tower", TabUse::Preview);
+    CHECK(tabs.find(map)->status == "The Tower - 512 x 512 cells");
+}
+
 TEST_CASE("the tab of an edited file that was in front last", "[app][tabs]")
 {
     DocumentTabs tabs;

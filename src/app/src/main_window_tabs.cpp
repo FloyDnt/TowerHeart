@@ -248,6 +248,7 @@ bool MainWindow::routeOpen(const AssetRef& ref, TabUse use)
     if (!target) {
         return true; // no tab shows it: the context reads it, or says why it does not
     }
+    noteFrontStatus();
     const TabOpening opening = m_tabs.open(target->document, use);
     if (opening.dropped) {
         // the preview taken over lets its document go, unless the new one
@@ -270,9 +271,11 @@ bool MainWindow::routeOpen(const AssetRef& ref, TabUse use)
 
 void MainWindow::showSingleTab(TabKind kind, std::string file)
 {
-    m_tabs.open(TabDocument{kind, {}, singleName(kind), std::move(file)}, TabUse::Kept);
+    noteFrontStatus();
+    const TabOpening opening = m_tabs.open(TabDocument{kind, {}, singleName(kind), std::move(file)}, TabUse::Kept);
     syncTabStrip();
     m_centre->setCurrentWidget(singlePage(kind));
+    showTabStatus(*m_tabs.find(opening.id));
 }
 
 QWidget* MainWindow::singlePage(TabKind kind) const
@@ -302,9 +305,11 @@ QWidget* MainWindow::pageOf(Viewer viewer) const
 
 void MainWindow::activateTab(std::uint64_t id)
 {
-    if (m_tabs.front() == id) {
+    const std::optional<std::uint64_t> front = m_tabs.front();
+    if (front == id || m_tabs.find(id) == nullptr) {
         return;
     }
+    noteFrontStatus();
     if (m_tabs.bringToFront(id)) {
         syncTabStrip();
         showFrontTab();
@@ -332,6 +337,7 @@ void MainWindow::showFrontTab()
     if (tab->kind != TabKind::Asset) {
         // the documents with one tab keep their state in their widget
         m_centre->setCurrentWidget(singlePage(tab->kind));
+        showTabStatus(*tab);
         return;
     }
     if (!showHeldTab(tab->id) && beginRead(tab->id)) {
@@ -377,7 +383,24 @@ bool MainWindow::showHeldTab(std::uint64_t id)
     }
     m_centre->setCurrentWidget(pageOf(record.viewer));
     selectTabAsset(record.ref);
+    showTabStatus(*m_tabs.find(id));
     return true;
+}
+
+void MainWindow::noteFrontStatus()
+{
+    // the line goes back up when the tab comes back without a read
+    if (const std::optional<std::uint64_t> front = m_tabs.front()) {
+        m_tabs.setStatus(*front, m_status->text().toStdString());
+    }
+}
+
+void MainWindow::showTabStatus(const DocumentTab& tab)
+{
+    // a document shown again sends no signal that writes the line of its own
+    if (!tab.status.empty()) {
+        m_status->setText(QString::fromStdString(tab.status));
+    }
 }
 
 bool MainWindow::beginRead(std::uint64_t id)

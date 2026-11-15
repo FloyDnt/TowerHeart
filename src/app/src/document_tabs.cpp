@@ -78,6 +78,13 @@ bool DocumentTabs::keep(std::uint64_t id)
     return true;
 }
 
+void DocumentTabs::setStatus(std::uint64_t id, std::string status)
+{
+    if (DocumentTab* tab = findTab(id)) {
+        tab->status = std::move(status);
+    }
+}
+
 bool DocumentTabs::close(std::uint64_t id)
 {
     if (findTab(id) == nullptr) {

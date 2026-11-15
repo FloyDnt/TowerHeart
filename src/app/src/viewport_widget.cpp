@@ -259,11 +259,9 @@ void ViewportWidget::uploadContent()
     m_uploadPending = false;
     m_scene.items.clear(); // the GPU objects of the document before go here
     // the map before may have set its environment; a model (or a map whose
-    // preset did not resolve) gets the default lighting back and the
+    // preset did not resolve) gets the default lighting back, no sky and the
     // background the settings ask for
-    m_scene.light = render::Light{};
-    m_scene.fog = render::Fog{};
-    m_scene.background = m_backgroundWanted;
+    m_scene.resetLook(m_backgroundWanted);
     rebuildOverlays();
     m_mapUploader.reset();
     m_mapUploadLeft = 0;

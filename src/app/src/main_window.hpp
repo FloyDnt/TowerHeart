@@ -377,6 +377,10 @@ private:
     void applyPendingMapState();
     /// Makes the asset of a tab in front the selected one, for the inspector.
     void selectTabAsset(const AssetRef& ref);
+    /// Notes the status line on the tab in front before another one takes its
+    /// place, and puts it back when that tab comes back.
+    void noteFrontStatus();
+    void showTabStatus(const DocumentTab& tab);
     void closeTab(std::uint64_t id);
     /// Closes every tab but `kept`, or all of them.
     void closeTabsBut(std::optional<std::uint64_t> kept);
