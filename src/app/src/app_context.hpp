@@ -117,6 +117,8 @@ public:
     void selectPart(int index) { m_model.selectPart(index); }
     [[nodiscard]] int selectedPart() const { return m_model.selectedPart(); }
     void selectPartWhenOpened(int index) { m_model.selectPartWhenOpened(index); }
+    void viewModelWhenOpened(const ModelState& state) { m_model.viewWhenOpened(state); }
+    [[nodiscard]] ModelState modelView() const { return m_model.view(); }
     [[nodiscard]] const std::shared_ptr<const OpenMaterial>& material() const { return m_model.material(); }
     [[nodiscard]] const std::vector<TextureFrame>& materialThumbnails() const { return m_model.materialThumbnails(); }
     [[nodiscard]] const render::AnimationPlayer& player() const { return m_model.player(); }
@@ -148,6 +150,7 @@ public:
     }
     void setMapFilter(const render::MapFilter& filter) { m_map.setFilter(filter); }
     void setMapViewState(int state) { m_map.setViewState(state); }
+    void setMapStateWhenOpened(int state) { m_map.setStateWhenOpened(state); }
     [[nodiscard]] const render::MapPick* mapPick() const { return m_map.pick(); }
     [[nodiscard]] const map::Entity* mapEntity() const { return m_map.entity(); }
     [[nodiscard]] const map::ObjectTemplate* mapTemplate() const { return m_map.entityTemplate(); }

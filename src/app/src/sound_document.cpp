@@ -396,39 +396,42 @@ void SoundDocument::showSound()
 
 void SoundDocument::applyPlayback(const QString& settings)
 {
-    for (const QString& raw : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
-        const QString entry = raw.trimmed().toLower();
-        const qsizetype equals = entry.indexOf(QLatin1Char('='));
-        const QString key = equals < 0 ? entry : entry.left(equals).trimmed();
-        const QString value = equals < 0 ? QString() : entry.mid(equals + 1).trimmed();
-        if (key == QLatin1String("play")) {
-            m_wantedPlay = true;
-        } else if (key == QLatin1String("pause") || key == QLatin1String("stop")) {
-            m_wantedPlay = false;
-        } else if (key == QLatin1String("loop") && (value == QLatin1String("on") || value == QLatin1String("off"))) {
-            m_wantedLoop = value == QLatin1String("on");
-        } else if (key == QLatin1String("volume")) {
-            bool number = false;
-            const int percent = value.toInt(&number);
-            if (!number) {
-                log::warning("app", "volume is not a number: {}", value.toStdString());
-                continue;
-            }
-            storeVolumePercent(percent); // clamped and stored the way the slider stores it
-        } else if (key == QLatin1String("variant") || key == QLatin1String("all")) {
-            m_wantedPlan = key;
-        } else if (key == QLatin1String("seek")) {
-            bool number = false;
-            const double seconds = value.toDouble(&number);
-            if (!number) {
-                log::warning("app", "seek is not a number of seconds: {}", value.toStdString());
-                continue;
-            }
-            m_wantedSeek = seconds;
-        } else {
-            log::warning("app", "unknown sound setting: {}", entry.toStdString());
-        }
+    const ReadState<PlaybackState> read = readSoundSwitch(settings.toStdString());
+    for (const std::string& problem : read.problems) {
+        log::warning("app", "{}", problem);
     }
+    wantPlayback(read.state);
+}
+
+void SoundDocument::wantPlayback(const PlaybackState& state)
+{
+    if (state.volume) {
+        storeVolumePercent(*state.volume); // clamped and stored the way the slider stores it
+    }
+    if (state.play) {
+        m_wantedPlay = state.play;
+    }
+    if (state.loop) {
+        m_wantedLoop = state.loop;
+    }
+    if (state.seekSeconds) {
+        m_wantedSeek = state.seekSeconds;
+    }
+    if (!state.plan.empty()) {
+        m_wantedPlan = QString::fromStdString(state.plan);
+    }
+}
+
+PlaybackState SoundDocument::playbackState() const
+{
+    PlaybackState state;
+    state.play = false;
+    state.loop = m_loop->isChecked();
+    const std::shared_ptr<const AppContext::OpenSound>& open = m_context.sound();
+    if (open && open->clip.sampleRate > 0) {
+        state.seekSeconds = secondsOfFrame(m_player->positionFrame(), open->clip.sampleRate);
+    }
+    return state;
 }
 
 void SoundDocument::takeWantedPlayback()

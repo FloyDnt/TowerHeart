@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document_state.hpp"
+
 #include <QString>
 #include <QWidget>
 
@@ -39,6 +41,13 @@ public:
     /// Clicks the row of the Mentions list carrying that name, which selects
     /// the entity it stands for. Entry point of the --script switch.
     void selectMention(const QString& name);
+
+    /// Shows the open chunk the way the state says: the view, the search, the
+    /// mention clicked and the scroll, whatever of them it names. The --script
+    /// switch and a tab that comes back both land here once the chunk is open.
+    void applyState(const SourceState& state);
+    /// The view, the search and the scroll of the open chunk.
+    [[nodiscard]] SourceState state() const;
 
 private:
     /// The three views, in the order the combo lists them.

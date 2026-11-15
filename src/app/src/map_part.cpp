@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <unordered_set>
+#include <utility>
 
 namespace th::app {
 namespace {
@@ -262,6 +263,9 @@ void MapPart::open(const AssetRef& ref)
         return;
     }
     const project::AssetEntry* entry = catalog->find(ref);
+    if (entry == nullptr || entry->kind != AssetKind::Map) {
+        m_openState = 0; // asked for the map that does not open
+    }
     if (entry == nullptr) {
         emit mapFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
         return;
@@ -326,7 +330,8 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     auto slot = std::make_shared<MapSlot>();
     slot->ref = catalog->refOf(entry);
     slot->reload = reload;
-    slot->state = reload ? m_viewState : 0; // a map opens in state 0
+    // a map opens in state 0, or in the one it was left in
+    slot->state = reload ? m_viewState : std::exchange(m_openState, 0);
     if (selection) {
         slot->selection = std::move(*selection);
     } else if (reload) {

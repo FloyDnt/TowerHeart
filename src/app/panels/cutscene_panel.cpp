@@ -471,7 +471,12 @@ void CutscenePanel::applySelection(const QString& bodyAndEvent)
             log::warning("app", "no event of {} is named {}", body->name, wantedEvent.toStdString());
         }
     }
-    m_context.selectCutscene(selection);
+    pick(CutscenePick{selection.body, selection.track, selection.event});
+}
+
+void CutscenePanel::pick(const CutscenePick& selection)
+{
+    m_context.selectCutscene(AppContext::CutsceneSelection{selection.body, selection.track, selection.event});
     if (QTreeWidgetItem* row = rowOf(selection.body, selection.track, selection.event); row != nullptr) {
         for (QTreeWidgetItem* parent = row->parent(); parent != nullptr; parent = parent->parent()) {
             parent->setExpanded(true);

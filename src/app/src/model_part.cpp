@@ -218,9 +218,8 @@ void ModelPart::close()
     m_matchSlot.reset();
     m_animationMatch.clear();
     m_project.dropHeldAsset();
-    m_pendingAnimation.clear();
+    m_pending = {};
     m_selectedPart = -1;
-    m_pendingPart = -1;
     if (!m_modelScene) {
         return;
     }
@@ -254,29 +253,37 @@ void ModelPart::adoptModel(quint64 id)
     emit modelOpened(QString::fromStdString(m_modelRef->name));
     emit playbackChanged();
     matchSharedAnimations();
-    if (m_pendingPart >= 0) {
-        selectPart(std::exchange(m_pendingPart, -1));
+    if (m_pending.part) {
+        selectPart(*std::exchange(m_pending.part, std::nullopt));
     } else {
         refreshMaterial(); // the parts of the previous model are gone
     }
-
-    if (m_pendingAnimation.empty()) {
-        return;
-    }
     // the panels have rebuilt their lists by now, so the clip lands on a row
-    const int index = m_player.findClip(m_pendingAnimation);
-    if (index >= 0) {
-        m_pendingAnimation.clear();
-        selectAnimation(index);
-        setPlaying(true);
+    takePendingClip();
+}
+
+void ModelPart::takePendingClip()
+{
+    if (m_pending.clip.empty()) {
+        m_pending = {};
         return;
     }
-    if (m_matchJob != 0) {
+    const int index = m_player.findClip(m_pending.clip);
+    if (index < 0 && m_matchJob != 0) {
         return; // the name may be a shared clip; adoptSharedAnimations() retries
     }
-    const std::string wanted = std::exchange(m_pendingAnimation, std::string());
-    emit modelFailed(QStringLiteral("no animation %1 in %2")
-                         .arg(QString::fromStdString(wanted), QString::fromStdString(m_modelRef->name)));
+    const ModelState pending = std::exchange(m_pending, ModelState{});
+    if (index < 0) {
+        emit modelFailed(QStringLiteral("no animation %1 in %2")
+                             .arg(QString::fromStdString(pending.clip),
+                                  QString::fromStdString(m_modelRef ? m_modelRef->name : std::string())));
+        return;
+    }
+    selectAnimation(index);
+    if (pending.time && m_player.seek(*pending.time)) {
+        emit playbackTimeChanged();
+    }
+    setPlaying(pending.play);
 }
 
 void ModelPart::selectAnimation(int index)
@@ -343,7 +350,26 @@ void ModelPart::advancePlayback(u64 dtUs)
 
 void ModelPart::playAnimationWhenOpened(const QString& name)
 {
-    m_pendingAnimation = name.toStdString();
+    m_pending.clip = name.toStdString();
+    m_pending.play = true;
+}
+
+void ModelPart::viewWhenOpened(const ModelState& state)
+{
+    m_pending = state;
+}
+
+ModelState ModelPart::view() const
+{
+    ModelState state;
+    if (const geometry::Animation* clip = m_player.current(); clip != nullptr) {
+        state.clip = clip->name;
+        state.time = m_player.timeUs();
+    }
+    if (m_selectedPart >= 0) {
+        state.part = m_selectedPart;
+    }
+    return state;
 }
 
 void ModelPart::setPartVisible(int index, bool visible)
@@ -378,7 +404,7 @@ void ModelPart::selectPartWhenOpened(int index)
         selectPart(index);
         return;
     }
-    m_pendingPart = index;
+    m_pending.part = index;
 }
 
 void ModelPart::refreshMaterial()
@@ -615,21 +641,9 @@ void ModelPart::adoptSharedAnimations(quint64 id)
         emit sharedAnimationsAdded();
     }
 
-    if (m_pendingAnimation.empty()) {
-        return;
-    }
-    // --play waited for the shared list; the name either landed on a row now
-    // or is in no clip this model can play
-    const std::string wanted = std::exchange(m_pendingAnimation, std::string());
-    const int index = m_player.findClip(wanted);
-    if (index < 0) {
-        emit modelFailed(QStringLiteral("no animation %1 in %2")
-                             .arg(QString::fromStdString(wanted),
-                                  QString::fromStdString(m_modelRef ? m_modelRef->name : std::string())));
-        return;
-    }
-    selectAnimation(index);
-    setPlaying(true);
+    // a clip asked for waited for the shared list; the name either landed on
+    // a row now or is in no clip this model can play
+    takePendingClip();
 }
 
 } // namespace th::app

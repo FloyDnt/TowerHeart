@@ -804,7 +804,14 @@ void MainWindow::applyOutliner(const QString& settings)
 
 void MainWindow::applyScript(const QString& settings)
 {
-    m_pendingScript = settings;
+    // the selector stands first; the view is applied when the chunk arrives
+    const QString selector = settings.section(QLatin1Char(','), 0, 0).trimmed();
+    m_pendingScriptSelector = selector.contains(QLatin1Char('=')) ? QString() : selector;
+    const ReadState<SourceState> read = readScriptSwitch(settings.toStdString());
+    for (const std::string& problem : read.problems) {
+        log::warning("app", "{}", problem);
+    }
+    m_pendingScriptState = read.state;
 }
 
 void MainWindow::applyMapEnvironment(const QString& name)
@@ -814,7 +821,11 @@ void MainWindow::applyMapEnvironment(const QString& name)
 
 void MainWindow::applyXml(const QString& settings)
 {
-    m_pendingXml = settings;
+    const ReadState<SourceState> read = readXmlSwitch(settings.toStdString());
+    for (const std::string& problem : read.problems) {
+        log::warning("app", "{}", problem);
+    }
+    m_pendingXmlState = read.state;
 }
 
 void MainWindow::openInLab(const AssetRef& ref)
@@ -858,11 +869,9 @@ void MainWindow::applyPendingMapShow()
         m_viewport->frameSelectedEntity();
     }
     applyPendingCutscene();
-    if (!m_pendingScript.isEmpty()) {
-        // the selector stands first; the rest is applied when the chunk arrives
-        const std::optional<AssetRef>& map = m_context.mapRef();
-        const QString selector = m_pendingScript.section(QLatin1Char(','), 0, 0).trimmed();
-        if (map && !selector.isEmpty() && !selector.contains(QLatin1Char('='))) {
+    if (!m_pendingScriptSelector.isEmpty()) {
+        const QString selector = std::exchange(m_pendingScriptSelector, QString());
+        if (const std::optional<AssetRef>& map = m_context.mapRef()) {
             m_context.openScript(AppContext::scriptRef(map->file, selector.toStdString()));
         }
     }
@@ -886,26 +895,8 @@ void MainWindow::selectMapEntityNamed(const QString& name)
 
 void MainWindow::applyPendingScript()
 {
-    if (m_pendingScript.isEmpty()) {
-        return;
-    }
-    const QString settings = m_pendingScript;
-    m_pendingScript.clear();
-    for (const QString& part : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
-        const QString key = part.section(QLatin1Char('='), 0, 0).trimmed().toLower();
-        const QString value = part.section(QLatin1Char('='), 1).trimmed();
-        if (!part.contains(QLatin1Char('='))) {
-            continue; // the selector, already used to open the chunk
-        }
-        if (key == QLatin1String("view")) {
-            m_script->setView(value);
-        } else if (key == QLatin1String("find")) {
-            m_script->setSearch(value);
-        } else if (key == QLatin1String("mention")) {
-            m_script->selectMention(value);
-        } else {
-            log::warning("app", "unknown script setting: {}", part.toStdString());
-        }
+    if (m_pendingScriptState) {
+        m_script->applyState(*std::exchange(m_pendingScriptState, std::nullopt));
     }
 }
 
@@ -1010,21 +1001,8 @@ void MainWindow::showCutsceneSelection()
 
 void MainWindow::applyPendingXml()
 {
-    if (m_pendingXml.isEmpty()) {
-        return;
-    }
-    const QString settings = m_pendingXml;
-    m_pendingXml.clear();
-    for (const QString& part : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
-        const QString key = part.section(QLatin1Char('='), 0, 0).trimmed().toLower();
-        const QString value = part.section(QLatin1Char('='), 1).trimmed();
-        if (key == QLatin1String("view")) {
-            m_xml->setView(value);
-        } else if (key == QLatin1String("find")) {
-            m_xml->setSearch(value);
-        } else {
-            log::warning("app", "unknown xml setting: {}", part.toStdString());
-        }
+    if (m_pendingXmlState) {
+        m_xml->applyState(*std::exchange(m_pendingXmlState, std::nullopt));
     }
 }
 

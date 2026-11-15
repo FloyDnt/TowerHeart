@@ -107,6 +107,9 @@ public:
     /// which in MapObjects::state): the objects of the map built again as a
     /// reload does, the selection and the camera kept.
     void setViewState(int state);
+    /// The next map opened draws its structure pieces in `state` from its
+    /// first reading, as it was left; a map opens in 0 otherwise.
+    void setStateWhenOpened(int state) { m_openState = state; }
     /// Where the selected entity stands among the batches, or null when
     /// nothing is selected.
     [[nodiscard]] const render::MapPick* pick() const;
@@ -265,6 +268,8 @@ private:
     render::MapFilter m_mapFilter;
     /// The state the next reading of the open map draws its pieces in.
     int m_viewState = 0;
+    /// The state the next map opened draws its pieces in, asked for once.
+    int m_openState = 0;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
     MapLeaveGuard m_mapLeaveGuard;
 };

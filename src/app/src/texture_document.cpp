@@ -23,6 +23,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace th::app {
 namespace {
@@ -178,61 +179,58 @@ void TextureDocument::showTexture()
     describe();
     takeWantedView();
     compose(false);
-    if (m_wantedZoom) {
-        const float zoom = *m_wantedZoom;
-        m_wantedZoom.reset();
-        m_view->setZoom(zoom);
+    // asked for once, for the picture the switch or the tab was given with
+    const TextureState wanted = std::exchange(m_wanted, TextureState{});
+    if (wanted.zoom && wanted.origin) {
+        m_view->setView(*wanted.zoom, QPointF((*wanted.origin)[0], (*wanted.origin)[1]));
+    } else if (wanted.zoom) {
+        m_view->setZoom(*wanted.zoom);
     }
 }
 
 void TextureDocument::applyView(const QString& settings)
 {
-    for (const QString& raw : settings.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
-        const QString entry = raw.trimmed().toLower();
-        const qsizetype equals = entry.indexOf(QLatin1Char('='));
-        const QString key = equals < 0 ? entry : entry.left(equals).trimmed();
-        const QString value = equals < 0 ? QString() : entry.mid(equals + 1).trimmed();
-        bool number = false;
-        const int amount = value.toInt(&number);
-        if (key == QLatin1String("channel")) {
-            const auto named =
-                std::find_if(kChannelButtons.begin(), kChannelButtons.end(), [&value](const ChannelButton& button) {
-                    return value == QString::fromLatin1(button.label).toLower();
-                });
-            if (named == kChannelButtons.end()) {
-                log::warning("app", "unknown channel: {}", value.toStdString());
-                continue;
-            }
-            if (QAbstractButton* button = m_channels->button(static_cast<int>(named->channels))) {
-                button->setChecked(true);
-            }
-        } else if (key == QLatin1String("face") && number) {
-            m_wantedFace = amount;
-        } else if (key == QLatin1String("mip") && number) {
-            m_wantedMip = amount;
-        } else if (key == QLatin1String("zoom") && value == QLatin1String("fit")) {
-            m_wantedZoom.reset(); // what an opened picture does anyway
-        } else if (key == QLatin1String("zoom") && number) {
-            m_wantedZoom = static_cast<float>(amount) / 100.0f;
-        } else {
-            log::warning("app", "unknown texture view setting: {}", entry.toStdString());
-        }
+    const ReadState<TextureState> read = readTextureSwitch(settings.toStdString());
+    for (const std::string& problem : read.problems) {
+        log::warning("app", "{}", problem);
     }
+    wantView(read.state);
+}
+
+void TextureDocument::wantView(const TextureState& state)
+{
+    m_wanted = state;
+}
+
+TextureState TextureDocument::viewState() const
+{
+    TextureState state;
+    state.channel = channels();
+    state.face = m_face->currentIndex();
+    state.mip = m_mip->currentIndex();
+    if (!m_view->fitted()) {
+        state.zoom = m_view->zoom();
+        state.origin = std::array<double, 2>{m_view->origin().x(), m_view->origin().y()};
+    }
+    return state;
 }
 
 void TextureDocument::takeWantedView()
 {
     const QSignalBlocker mipBlocker(m_mip);
     const QSignalBlocker faceBlocker(m_face);
-    if (m_wantedFace && m_face->count() > 0) {
-        m_face->setCurrentIndex(std::clamp(*m_wantedFace, 0, m_face->count() - 1));
+    const QSignalBlocker channelBlocker(m_channels);
+    if (m_wanted.face && m_face->count() > 0) {
+        m_face->setCurrentIndex(std::clamp(*m_wanted.face, 0, m_face->count() - 1));
     }
-    if (m_wantedMip && m_mip->count() > 0) {
-        m_mip->setCurrentIndex(std::clamp(*m_wantedMip, 0, m_mip->count() - 1));
+    if (m_wanted.mip && m_mip->count() > 0) {
+        m_mip->setCurrentIndex(std::clamp(*m_wanted.mip, 0, m_mip->count() - 1));
     }
-    // asked for once, for the picture the switch was given with
-    m_wantedFace.reset();
-    m_wantedMip.reset();
+    if (m_wanted.channel) {
+        if (QAbstractButton* button = m_channels->button(static_cast<int>(*m_wanted.channel))) {
+            button->setChecked(true);
+        }
+    }
 }
 
 void TextureDocument::addRow(const QString& key, const QString& value)

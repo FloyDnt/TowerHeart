@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QVBoxLayout>
@@ -114,6 +115,32 @@ void XmlDocument::setView(const QString& name)
         return;
     }
     m_view->setCurrentIndex(index);
+}
+
+void XmlDocument::applyState(const SourceState& state)
+{
+    if (!state.view.empty()) {
+        setView(QString::fromStdString(state.view));
+    }
+    if (state.find) {
+        setSearch(QString::fromStdString(*state.find));
+    }
+    if (state.scroll) {
+        m_text->verticalScrollBar()->setValue(*state.scroll);
+    }
+    if (state.sideScroll) {
+        m_text->horizontalScrollBar()->setValue(*state.sideScroll);
+    }
+}
+
+SourceState XmlDocument::state() const
+{
+    SourceState state;
+    state.view = m_view->currentIndex() == Stored ? "stored" : "formatted";
+    state.find = m_search->text().toStdString();
+    state.scroll = m_text->verticalScrollBar()->value();
+    state.sideScroll = m_text->horizontalScrollBar()->value();
+    return state;
 }
 
 void XmlDocument::clear()

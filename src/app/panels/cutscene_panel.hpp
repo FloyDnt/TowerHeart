@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document_state.hpp"
+
 #include <th/audio/audio.hpp>
 #include <th/core/types.hpp>
 #include <th/export/cutscene_clock.hpp>
@@ -73,6 +75,11 @@ public:
     /// by the label the editor gave it, or "#N" for the Nth row of the
     /// timeline. Reports and ignores a name the map does not carry.
     void applySelection(const QString& bodyAndEvent);
+    /// Picks a body, track and event of the open map by their places and
+    /// shows the row of the pick in the tree, the way a click would; what
+    /// --document "cutscene:..." picks and what a map tab that comes back
+    /// picked when it was left.
+    void pick(const CutscenePick& selection);
 
     /// Sets the clock of the picked track to `seconds` and shows that frame,
     /// paused: the --play switch of a cutscene document.

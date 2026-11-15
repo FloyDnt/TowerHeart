@@ -655,6 +655,26 @@ void MapPanel::setGroupShown(size_t index, bool on)
     item->setCheckState(on ? Qt::Checked : Qt::Unchecked);
 }
 
+void MapPanel::setGroupsShown(const std::vector<bool>& shown)
+{
+    m_loading = true;
+    for (int row = 0; row < m_groups->count() && static_cast<size_t>(row) < shown.size(); ++row) {
+        QListWidgetItem* item = m_groups->item(row);
+        if ((item->flags() & Qt::ItemIsUserCheckable) != 0) {
+            item->setCheckState(shown[static_cast<size_t>(row)] ? Qt::Checked : Qt::Unchecked);
+        }
+    }
+    m_loading = false;
+    publish();
+}
+
+void MapPanel::setEnvironmentIndex(int index)
+{
+    if (index >= 0 && index < m_environment->count()) {
+        m_environment->setCurrentIndex(index);
+    }
+}
+
 void MapPanel::setFamilyShown(size_t index, bool on)
 {
     if (index < m_families.size()) {

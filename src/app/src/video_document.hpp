@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document_state.hpp"
+
 #include <th/core/types.hpp>
 
 #include <QWidget>
@@ -29,12 +31,16 @@ public:
     ~VideoDocument() override;
 
     /// Applies transport settings from a comma separated list, the way the
-    /// --video switch spells them: "play", "pause", "stop", "seek=<seconds>",
-    /// "volume=0..100" and "step=<pictures>". The volume takes effect at once
-    /// and is the one setting the sound document keeps; the rest lands on the
-    /// video the switch was given for. An unknown entry is reported and left
-    /// out.
+    /// --video switch spells them (readVideoSwitch()). An unknown entry is
+    /// reported and left out.
     void applyPlayback(const QString& settings);
+    /// The volume takes effect at once and is the one setting the sound
+    /// document keeps; the play or the pause, the seek and the steps land on
+    /// the next video opened, the one the switch or the tab was given for.
+    /// The --video switch and a tab that comes back both land here.
+    void wantPlayback(const PlaybackState& state);
+    /// Where the open video is, paused.
+    [[nodiscard]] PlaybackState playbackState() const;
 
 signals:
     /// The player could not open the audio device, or the decoder gave up;

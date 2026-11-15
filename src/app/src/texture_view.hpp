@@ -28,6 +28,13 @@ public:
     void setZoom(float zoom);
     /// Zoom around a point of the widget, so the texel under it stays put.
     void setZoomAt(float zoom, const QPointF& anchor);
+    /// The zoom came from fit() and nothing moved the frame since.
+    [[nodiscard]] bool fitted() const { return m_fitted; }
+    /// The top left of the frame in widget coordinates.
+    [[nodiscard]] const QPointF& origin() const { return m_origin; }
+    /// Puts the frame at that zoom with its top left there, as a view left
+    /// earlier had it; kept inside the window as a drag would be.
+    void setView(float zoom, const QPointF& origin);
 
 signals:
     void zoomChanged(float zoom);

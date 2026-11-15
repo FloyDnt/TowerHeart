@@ -1,0 +1,101 @@
+// The state of a document as a value per kind, free of Qt: the switches that
+// put state on a document once it has opened are read into the same values a
+// tab put aside keeps, and the viewer of every kind of the catalog.
+
+#include <catch2/catch_test_macros.hpp>
+#include <document_state.hpp>
+#include <string>
+#include <vector>
+
+using namespace th;
+using app::PlaybackState;
+using app::readScriptSwitch;
+using app::readSoundSwitch;
+using app::readTextureSwitch;
+using app::readVideoSwitch;
+using app::readXmlSwitch;
+using app::TextureChannels;
+using app::Viewer;
+using app::viewerOf;
+
+TEST_CASE("the --texture switch reads into the state of a picture", "[app][state]")
+{
+    const auto read = readTextureSwitch("channel=A, face=3,mip=2,zoom=800");
+    CHECK(read.problems.empty());
+    CHECK(read.state.channel == TextureChannels::Alpha);
+    CHECK(read.state.face == 3);
+    CHECK(read.state.mip == 2);
+    REQUIRE(read.state.zoom);
+    CHECK(*read.state.zoom == 8.0f);
+    CHECK_FALSE(read.state.origin);
+    // fit is what an opened picture does: the zoom asked before is dropped
+    CHECK_FALSE(readTextureSwitch("zoom=400,zoom=fit").state.zoom);
+    const auto wrong = readTextureSwitch("channel=x,face=two,shine");
+    CHECK(wrong.problems == std::vector<std::string>{"unknown channel: x", "unknown texture view setting: face=two",
+                                                     "unknown texture view setting: shine"});
+    CHECK_FALSE(wrong.state.channel);
+    CHECK_FALSE(wrong.state.face);
+    CHECK(readTextureSwitch("").problems.empty());
+}
+
+TEST_CASE("the --sound and --video switches read into the state of a transport", "[app][state]")
+{
+    const auto sound = readSoundSwitch("play,loop=on,volume=40,seek=1.5,variant");
+    CHECK(sound.problems.empty());
+    CHECK(sound.state.play == true);
+    CHECK(sound.state.loop == true);
+    CHECK(sound.state.volume == 40);
+    CHECK(sound.state.seekSeconds == 1.5);
+    CHECK(sound.state.plan == "variant");
+    CHECK(readSoundSwitch("play,stop").state.play == false);
+    const auto badSound = readSoundSwitch("loop=maybe,volume=loud,seek=soon,step=2");
+    CHECK(badSound.problems ==
+          std::vector<std::string>{"unknown sound setting: loop=maybe", "volume is not a number: loud",
+                                   "seek is not a number of seconds: soon", "unknown sound setting: step=2"});
+    CHECK_FALSE(badSound.state.loop);
+    CHECK_FALSE(badSound.state.volume);
+
+    const auto video = readVideoSwitch("pause,seek=20,volume=40,step=2");
+    CHECK(video.problems.empty());
+    CHECK(video.state.play == false);
+    CHECK(video.state.seekSeconds == 20.0);
+    CHECK(video.state.steps == 2);
+    CHECK(readVideoSwitch("step=-3").state.steps == 0);
+    CHECK(readVideoSwitch("loop=on,step=x").problems ==
+          std::vector<std::string>{"unknown video setting: loop=on", "step is not a number of pictures: x"});
+    // a state with nothing named leaves the transport as it is
+    const PlaybackState none;
+    CHECK_FALSE(none.play);
+    CHECK_FALSE(none.seekSeconds);
+}
+
+TEST_CASE("the --script and --xml switches read into the state of a text", "[app][state]")
+{
+    const auto script = readScriptSwitch("Main_Script, view=listing,find=SetTeam,mention=Bob_01");
+    CHECK(script.problems.empty());
+    CHECK(script.state.view == "listing");
+    // the text of a search and a name keep their case
+    CHECK(script.state.find == std::string("SetTeam"));
+    CHECK(script.state.mention == "Bob_01");
+    CHECK_FALSE(script.state.scroll);
+    CHECK(readScriptSwitch("7,colour=red").problems == std::vector<std::string>{"unknown script setting: colour=red"});
+    const auto xml = readXmlSwitch("view=stored,find=<Item a=1>");
+    CHECK(xml.problems.empty());
+    CHECK(xml.state.view == "stored");
+    CHECK(xml.state.find == std::string("<Item a=1>"));
+    CHECK(readXmlSwitch("listing").problems == std::vector<std::string>{"unknown xml setting: listing"});
+}
+
+TEST_CASE("every kind a document reads has its viewer", "[app][state]")
+{
+    CHECK(viewerOf(AssetKind::Model) == Viewer::Viewport);
+    CHECK(viewerOf(AssetKind::Map) == Viewer::Viewport);
+    CHECK(viewerOf(AssetKind::Texture) == Viewer::Texture);
+    CHECK(viewerOf(AssetKind::Sound) == Viewer::Sound);
+    CHECK(viewerOf(AssetKind::Voice) == Viewer::Sound);
+    CHECK(viewerOf(AssetKind::Speech) == Viewer::Sound);
+    CHECK(viewerOf(AssetKind::Action) == Viewer::Sound);
+    CHECK(viewerOf(AssetKind::Video) == Viewer::Video);
+    CHECK_FALSE(viewerOf(AssetKind::Material));
+    CHECK_FALSE(viewerOf(AssetKind::Unknown));
+}

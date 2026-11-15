@@ -15,6 +15,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QTextCursor>
 #include <QTextEdit>
@@ -198,6 +199,39 @@ void ScriptDocument::selectMention(const QString& name)
         }
     }
     log::warning("app", "this chunk names no entity called {}", name.toStdString());
+}
+
+void ScriptDocument::applyState(const SourceState& state)
+{
+    if (!state.view.empty()) {
+        setView(QString::fromStdString(state.view));
+    }
+    if (state.find) {
+        setSearch(QString::fromStdString(*state.find));
+    }
+    if (!state.mention.empty()) {
+        selectMention(QString::fromStdString(state.mention));
+    }
+    if (state.scroll) {
+        m_text->verticalScrollBar()->setValue(*state.scroll);
+    }
+    if (state.sideScroll) {
+        m_text->horizontalScrollBar()->setValue(*state.sideScroll);
+    }
+}
+
+SourceState ScriptDocument::state() const
+{
+    SourceState state;
+    switch (m_view->currentIndex()) {
+    case Listing: state.view = "listing"; break;
+    case Stored: state.view = "stored"; break;
+    default: state.view = "source"; break;
+    }
+    state.find = m_search->text().toStdString();
+    state.scroll = m_text->verticalScrollBar()->value();
+    state.sideScroll = m_text->horizontalScrollBar()->value();
+    return state;
 }
 
 void ScriptDocument::clear()

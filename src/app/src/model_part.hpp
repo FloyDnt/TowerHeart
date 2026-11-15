@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document_state.hpp"
 #include "material_view.hpp"
 #include "project_part.hpp"
 
@@ -59,6 +60,11 @@ public:
     /// Selects part `index` as soon as a model is open, the way
     /// playAnimationWhenOpened() waits for one. Entry point of --part.
     void selectPartWhenOpened(int index);
+    /// The next model opened is shown so: the part, the clip at that time,
+    /// playing or paused. --play, --part and a tab that comes back land here.
+    void viewWhenOpened(const ModelState& state);
+    /// The clip, its time and the part of the open model.
+    [[nodiscard]] ModelState view() const;
 
     /// The material of the selected material asset, or of the selected model
     /// part; null when neither names one.
@@ -163,6 +169,10 @@ private:
     /// against the animation index and reads the clips that fit.
     void matchSharedAnimations();
     void adoptSharedAnimations(quint64 id);
+    /// Selects the clip the view waiting for the model names, puts its clock
+    /// on the time asked and plays or pauses it; while shared clips are still
+    /// being matched a name not listed yet waits for them.
+    void takePendingClip();
 
     JobsPart& m_jobs;
     ProjectPart& m_project;
@@ -181,9 +191,9 @@ private:
     std::shared_ptr<MaterialThumbnailSlot> m_materialThumbnailSlot;
     u64 m_materialThumbnailJob = 0;
     int m_selectedPart = -1;
-    int m_pendingPart = -1;
     render::AnimationPlayer m_player;
-    std::string m_pendingAnimation;
+    /// What the next model opened is shown with.
+    ModelState m_pending;
 };
 
 } // namespace th::app

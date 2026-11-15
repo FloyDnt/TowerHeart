@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document_state.hpp"
 #include "layout_state.hpp"
 #include "switches.hpp"
 #include "template_drop.hpp"
@@ -344,9 +345,9 @@ private:
     void applyPendingCameraView();
     /// The same for m_pendingMapShow, once a map is open.
     void applyPendingMapShow();
-    /// The same for m_pendingScript, once the script it names is open.
+    /// The same for m_pendingScriptState, once the script it names is open.
     void applyPendingScript();
-    /// The same for m_pendingXml, once the block it names is open.
+    /// The same for m_pendingXmlState, once the block it names is open.
     void applyPendingXml();
     /// The same for m_pendingCutscene, once a map is open.
     void applyPendingCutscene();
@@ -475,10 +476,12 @@ private:
     QString m_pendingMapSelect;
     /// Steps of --outliner, waiting the same way.
     QString m_pendingOutliner;
-    /// Settings of --script, waiting for the map and then for the script.
-    QString m_pendingScript;
-    /// Settings of --xml, waiting for the block it names to open.
-    QString m_pendingXml;
+    /// The record --script names, waiting for a map to open it on.
+    QString m_pendingScriptSelector;
+    /// How --script shows the script once it is open.
+    std::optional<SourceState> m_pendingScriptState;
+    /// How --xml shows the block --open names once it is open.
+    std::optional<SourceState> m_pendingXmlState;
     /// Body and event of --document "cutscene:...", waiting for a map to open.
     QString m_pendingCutscene;
     /// Seconds of --play for that cutscene, waiting for it to be picked.

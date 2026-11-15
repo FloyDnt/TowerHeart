@@ -160,6 +160,18 @@ void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
     showContent();
 }
 
+void ViewportWidget::setCamera(const render::Camera& camera)
+{
+    const render::Camera::Mode before = m_camera.mode();
+    m_camera = camera;
+    // a document still to be uploaded would frame itself on the first paint
+    m_keepView = m_keepView || m_uploadPending;
+    if (m_camera.mode() != before) {
+        emit cameraModeChanged(m_camera.mode());
+    }
+    update();
+}
+
 void ViewportWidget::replaceMap(std::shared_ptr<render::MapScene> map)
 {
     if (!map) {
