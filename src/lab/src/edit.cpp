@@ -1557,6 +1557,19 @@ Result<std::vector<container::ChainStep>> chainOf(const EditableFile& file, cons
     return chain;
 }
 
+Result<Bytes> replaceAt(const EditableFile& file, const FieldPlace& place, ByteSpan bytes)
+{
+    Result<std::vector<container::ChainStep>> chain = chainOf(file, place);
+    if (!chain) {
+        return chain.error();
+    }
+    Result<container::EntryReplacement> replaced = replaceIn(file, *chain, bytes);
+    if (!replaced) {
+        return replaced.error();
+    }
+    return std::move(replaced->bytes);
+}
+
 Result<std::vector<container::ChainStep>> chainOfRecord(const EditableFile& file, const RecordPlace& place)
 {
     if (place.top >= file.tops.size() || place.route.empty()) {

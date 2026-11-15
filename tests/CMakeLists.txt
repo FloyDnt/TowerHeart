@@ -72,6 +72,7 @@ add_executable(th_tests
     unit/map_water_tests.cpp
     unit/map_report_tests.cpp
     unit/lua50_tests.cpp
+    unit/script_places_tests.cpp
     unit/shader_tests.cpp
     unit/shader_disasm_tests.cpp
     unit/effect_tests.cpp
