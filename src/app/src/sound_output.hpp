@@ -43,9 +43,17 @@ public:
     /// sounds like, not the fraction itself.
     void setVolume(float volume);
 
-    /// Frames the device has taken but not played yet. The player subtracts
-    /// them from what it handed out to show where the sound actually is.
+    /// Frames the sink has taken but not written into the device yet.
     [[nodiscard]] u64 pendingFrames() const;
+
+    /// Frames handed out that have not been heard yet: those the sink still
+    /// buffers and those it gave the device ahead of the wall clock. The sink
+    /// empties its buffer into the device tens of milliseconds before the
+    /// device plays the last of it, and a stop drops what the device holds.
+    /// The wall clock counts from the start, so the estimate leaves out the
+    /// time the device took to begin playing and any time the stream stood
+    /// still: it runs early by those, never late.
+    [[nodiscard]] u64 heldFrames() const;
 
     /// The device is gone: it ran to the end of the stream, or it was lost.
     /// A device that merely has nothing to play this instant is not stopped.
