@@ -350,15 +350,22 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
         });
 }
 
-void MapPart::close()
+void MapPart::cancelOpen()
 {
     m_jobs.cancel(m_mapJob);
     m_mapJob = 0;
     m_mapSlot.reset();
     m_pendingScriptRef.reset();
+    m_openState = 0;
+}
+
+void MapPart::close()
+{
+    cancelOpen();
     if (!m_mapScene) {
         return;
     }
+    emit mapLeaving();
     m_mapScene.reset();
     m_map.reset();
     m_mapBytes.reset();
@@ -389,6 +396,9 @@ void MapPart::adoptMap(quint64 id)
             emit scriptDue(*pendingScript);
         }
         return;
+    }
+    if (!slot->reload && m_mapScene) {
+        emit mapLeaving();
     }
     m_mapScene = slot->scene;
     m_viewState = m_mapScene->objects.state;

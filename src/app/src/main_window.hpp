@@ -1,19 +1,23 @@
 #pragma once
 
 #include "document_state.hpp"
+#include "document_tabs.hpp"
 #include "layout_state.hpp"
 #include "switches.hpp"
 #include "template_drop.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/project/project.hpp>
+#include <th/render/camera.hpp>
 #include <th/render/map_filter.hpp>
 
 #include <QMainWindow>
 #include <QStringList>
 
 #include <array>
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +33,7 @@ class QProgressBar;
 class QLabel;
 class QMenu;
 class QStackedWidget;
+class QTabBar;
 
 namespace th::app {
 
@@ -70,9 +75,10 @@ struct EntitySwitch
 /// Editor style main window: the open document in the centre, dockable panels
 /// around it (Content, Jobs, Assets, Inspector, Timeline, Console), menus, tool
 /// bar and status bar. The centre holds the viewport, the texture document and
-/// the documents of sound, video, text and scripts, and shows whichever kind
-/// was opened last; a model and a map are both documents of the viewport,
-/// which keeps the application on one OpenGL context (see ViewportWidget). The
+/// the documents of sound, video, text and scripts under a strip of tabs, one
+/// per document opened, and shows the viewer of the tab in front; a model and
+/// a map are both documents of the viewport, which keeps the application on
+/// one OpenGL context (see ViewportWidget). The
 /// text of the game has two documents of its own, opened from the View menu
 /// rather than by picking an asset: the string tables and the quests are of
 /// the installation, not of one record. The script document is of one Lua
@@ -291,6 +297,96 @@ private:
     void connectEditSaves();
 
     void buildDocuments();
+
+    /// The tabs over the centre (main_window_tabs.cpp). A tab is an asset, the
+    /// key of a document of one viewer, or one of the documents with one tab;
+    /// what a tab keeps while another document has its viewer, its key and
+    /// viewer, and what a viewer is reading are kept here, the list itself in
+    /// m_tabs.
+    struct TabTarget
+    {
+        TabDocument document;
+        Viewer viewer = Viewer::Viewport;
+        AssetRef ref;
+    };
+    /// The state of a document put aside: the state of its viewer, and the
+    /// camera when the viewer is the viewport.
+    struct ParkedState
+    {
+        DocumentState state;
+        std::optional<render::Camera> camera;
+    };
+    struct TabRecord
+    {
+        Viewer viewer = Viewer::Viewport;
+        AssetRef ref;
+        std::optional<ParkedState> parked;
+    };
+    /// The strip and the widget the strip and the centre share.
+    QWidget* buildTabStrip();
+    /// The router of the opens of the context, the documents that leave their
+    /// viewers, the failures that close a tab, the edits that mark one.
+    void connectTabs();
+    /// What an open asked for anywhere makes of the tabs (AppContext::OpenRouter):
+    /// a tab for the asset, its viewer shown when it holds the document; true
+    /// when the document is to be read.
+    bool routeOpen(const AssetRef& ref, TabUse use);
+    /// The tab an asset is shown in, the key and viewer of its document; none
+    /// for an asset no viewer reads, or one the catalog cannot place yet.
+    [[nodiscard]] std::optional<TabTarget> tabTarget(const AssetRef& asked) const;
+    /// The part of tabTarget() an asset of the catalog or a loose media file
+    /// answers; false for any other.
+    bool assetTarget(const AssetRef& asked, TabTarget& target) const;
+    /// The tab of Localization, Quests, System Tables or the Format Lab to the
+    /// front, kept, and its page; `file` the file its edits go to.
+    void showSingleTab(TabKind kind, std::string file);
+    [[nodiscard]] QWidget* singlePage(TabKind kind) const;
+    [[nodiscard]] QWidget* pageOf(Viewer viewer) const;
+    void activateTab(std::uint64_t id);
+    /// Ctrl+Tab (1) and Ctrl+Shift+Tab (-1).
+    void stepTab(int step);
+    /// The page of the tab in front: its viewer when it holds the document,
+    /// else the document read again; the empty viewport with no tab left.
+    void showFrontTab();
+    [[nodiscard]] bool holdsDocument(const TabRecord& record) const;
+    /// Shows the viewer of a tab whose document it still holds; false when it
+    /// does not hold it.
+    bool showHeldTab(std::uint64_t id);
+    /// Hands the viewer the state the tab kept and notes that its document is
+    /// on its way; false when it is already.
+    bool beginRead(std::uint64_t id);
+    /// A document landed in its viewer: the tab that was reading it, or the
+    /// tab of that key, holds it now; its page shows when the tab is in front.
+    void documentArrived(Viewer viewer, const AssetRef& ref);
+    /// The document a viewer was reading failed: its tab closes.
+    void documentFailed(Viewer viewer);
+    /// The state of a document about to leave its viewer goes to its tab.
+    void documentLeaving(Viewer viewer, const AssetRef& ref);
+    [[nodiscard]] ParkedState captureState(Viewer viewer, const AssetRef& ref) const;
+    [[nodiscard]] MapState captureMapState() const;
+    /// The state goes to the wishes the viewer takes once the document has
+    /// opened, the same ones the switches fill; dropWishes() empties them.
+    void wishState(Viewer viewer, const ParkedState& parked);
+    void dropWishes(Viewer viewer);
+    /// The group switches, the lighting, the selection and the cutscene of a
+    /// map tab, once its map is open again.
+    void applyPendingMapState();
+    /// Makes the asset of a tab in front the selected one, for the inspector.
+    void selectTabAsset(const AssetRef& ref);
+    void closeTab(std::uint64_t id);
+    /// Closes every tab but `kept`, or all of them.
+    void closeTabsBut(std::optional<std::uint64_t> kept);
+    /// The document of a tab leaves its viewer, or stops on its way there.
+    void closeTabDocument(std::uint64_t id);
+    /// Every viewer emptied, for a centre with no tab.
+    void closeUntabbedDocuments();
+    /// The status line names the files whose tabs closed with unsaved edits.
+    void sayEditsStay(const std::vector<std::string>& files);
+    void syncTabStrip();
+    void showTabMenu(const QPoint& at);
+    /// The tab of the document of the viewport to the front: what a cutscene
+    /// camera or the Outliner does when it stands the view somewhere.
+    void frontViewportTab();
     /// The menus in the order of the menu bar, then the tool bar.
     void buildMenus();
     void buildFileMenu();
@@ -423,6 +519,18 @@ private:
 
     AppContext& m_context;
     QStackedWidget* m_centre = nullptr;
+    QTabBar* m_tabBar = nullptr;
+    DocumentTabs m_tabs;
+    std::map<std::uint64_t, TabRecord> m_tabRecords;
+    /// The tab whose document each viewer is reading, until it lands or fails.
+    std::map<Viewer, std::uint64_t> m_reading;
+    /// The viewers whose wishes hold the state of that tab, until it lands.
+    std::map<Viewer, std::uint64_t> m_restoring;
+    /// The camera of a tab that comes back, for the document the viewport
+    /// opens next.
+    std::optional<render::Camera> m_pendingCamera;
+    /// The rest of the state of a map tab that comes back.
+    std::optional<MapState> m_pendingMapState;
     ToastStack* m_toasts = nullptr;
     ViewportWidget* m_viewport = nullptr;
     TextureDocument* m_texture = nullptr;

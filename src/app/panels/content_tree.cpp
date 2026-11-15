@@ -7,6 +7,7 @@
 #include <th/core/strings.hpp>
 
 #include <QAction>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QMenu>
 #include <QTreeWidget>
@@ -182,7 +183,9 @@ void ContentTree::onItemDoubleClicked(QTreeWidgetItem* item)
     const AssetRef ref = AssetRef::makeRef(project::AssetKind::Text, std::filesystem::path(file.toStdWString()),
                                            std::string(AppContext::kXmlChunkPrefix), item->text(0).toStdString(),
                                            m_context.project()->gameRoot);
-    m_context.openAsset(ref);
+    // browsing takes the preview tab, Ctrl a tab of its own
+    const bool own = QGuiApplication::keyboardModifiers().testFlag(Qt::ControlModifier);
+    m_context.openAssetAs(ref, own ? TabUse::Kept : TabUse::Preview);
 }
 
 void ContentTree::showContextMenu(const QPoint& where)
@@ -203,6 +206,15 @@ void ContentTree::showContextMenu(const QPoint& where)
     const AssetRef ref = AssetRef::makeRef(kind, std::filesystem::path(file.toStdWString()), std::string(),
                                            item->text(0).toStdString(), m_context.project()->gameRoot);
     QMenu menu(this);
+    if (!kindValue.isValid()) {
+        // a pack row: its XML block, the document a double click opens
+        const AssetRef xml = AssetRef::makeRef(project::AssetKind::Text, std::filesystem::path(file.toStdWString()),
+                                               std::string(AppContext::kXmlChunkPrefix), item->text(0).toStdString(),
+                                               m_context.project()->gameRoot);
+        QAction* open = menu.addAction(QStringLiteral("Open in new tab"));
+        open->setToolTip(QStringLiteral("The XML block of the pack in a tab of its own"));
+        connect(open, &QAction::triggered, this, [this, xml]() { m_context.openAssetAs(xml, TabUse::Kept); });
+    }
     QAction* lab = menu.addAction(QStringLiteral("Open in Format Lab"));
     lab->setToolTip(QStringLiteral("Bytes and structure of the whole file"));
     connect(lab, &QAction::triggered, this, [this, ref]() { emit openInLabRequested(ref); });

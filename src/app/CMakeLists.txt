@@ -110,6 +110,7 @@ th_add_executable(th_app
         src/drop_audit.cpp
         src/main_window.hpp
         src/main_window.cpp
+        src/main_window_tabs.cpp
         src/viewport_widget.hpp
         src/viewport_widget.cpp
         src/cutscene_overlay.hpp

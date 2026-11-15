@@ -137,7 +137,7 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
     buildDocuments();
-    setCentralWidget(m_centre);
+    setCentralWidget(buildTabStrip());
     // over whichever page m_centre shows, not one of its own - a toast has no
     // business replacing the document in the middle of the window
     m_toasts = new ToastStack(m_centre);
@@ -163,6 +163,7 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     connectToasts();
     connectEditSteps();
     connectEditSaves();
+    connectTabs();
 
     connect(&m_context, &AppContext::settingsChanged, this, &MainWindow::syncSettings);
     // the stored settings reach the viewport and the menus before the first paint
@@ -249,7 +250,6 @@ void MainWindow::connectModelDocument()
 {
     connect(&m_context, &AppContext::modelOpened, this, [this](const QString& name) {
         const std::shared_ptr<render::ModelScene>& model = m_context.modelScene();
-        m_centre->setCurrentWidget(m_viewport);
         m_viewport->setModel(model);
         const auto counted = [](size_t count, const QString& noun) {
             return QStringLiteral("%1 %2%3").arg(count).arg(noun, count == 1 ? QString() : QStringLiteral("s"));
@@ -260,6 +260,7 @@ void MainWindow::connectModelDocument()
                               .arg(counted(model->parts.size(), QStringLiteral("part")),
                                    QString::fromStdString(str::groupDigits(model->triangleCount())),
                                    counted(model->textureCount(), QStringLiteral("texture"))));
+        documentArrived(Viewer::Viewport, *m_context.modelRef());
         applyPendingCameraView();
     });
     connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
@@ -291,7 +292,6 @@ void MainWindow::connectMapDocument()
                               .arg(built->maxHeight, 0, 'f', 2)
                               .arg(water)
                               .arg(QString::fromStdString(str::groupDigits(built->triangleCount())));
-        m_centre->setCurrentWidget(m_viewport);
         // the switches are rebuilt from the file before the viewport is told
         // about it, so the first frame already goes through the right filter
         m_map->refresh();
@@ -299,6 +299,9 @@ void MainWindow::connectMapDocument()
         m_outliner->setFilter(m_map->filter());
         m_viewport->setMap(built);
         m_viewport->setMapFilter(m_map->filter());
+        documentArrived(Viewer::Viewport, *m_context.mapRef());
+        // what a tab that comes back left, then what the switches ask
+        applyPendingMapState();
         applyPendingCameraView();
         applyPendingMapShow();
         syncEntityActions();
@@ -365,7 +368,7 @@ void MainWindow::connectPictureAndSourceDocuments()
         log::error("model", "{}", message.toStdString());
     });
     connect(&m_context, &AppContext::textureOpened, this, [this](const QString& name) {
-        m_centre->setCurrentWidget(m_texture);
+        documentArrived(Viewer::Texture, *m_context.textureRef());
         const std::shared_ptr<const AppContext::OpenTexture>& picture = m_context.texture();
         if (!picture) {
             return;
@@ -380,23 +383,20 @@ void MainWindow::connectPictureAndSourceDocuments()
                               .arg(image.faces())
                               .arg(image.faces() == 1 ? QString() : QStringLiteral("s")));
     });
-    connect(&m_context, &AppContext::textureClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
     connect(&m_context, &AppContext::scriptOpened, this, [this](const QString& name) {
-        m_centre->setCurrentWidget(m_script);
+        documentArrived(Viewer::Script, m_context.script()->ref);
         m_status->setText(QStringLiteral("Script %1").arg(name));
         applyPendingScript();
     });
-    connect(&m_context, &AppContext::scriptClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
     connect(&m_context, &AppContext::scriptFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("script", "{}", message.toStdString());
     });
     connect(&m_context, &AppContext::xmlOpened, this, [this](const QString& name) {
-        m_centre->setCurrentWidget(m_xml);
+        documentArrived(Viewer::Xml, m_context.xml()->ref);
         m_status->setText(QStringLiteral("XML %1").arg(name));
         applyPendingXml();
     });
-    connect(&m_context, &AppContext::xmlClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
     connect(&m_context, &AppContext::xmlFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("xml", "{}", message.toStdString());
@@ -410,7 +410,7 @@ void MainWindow::connectPictureAndSourceDocuments()
 void MainWindow::connectSoundDocument()
 {
     connect(&m_context, &AppContext::soundOpened, this, [this](const QString& name) {
-        m_centre->setCurrentWidget(m_sound);
+        documentArrived(Viewer::Sound, *m_context.soundRef());
         const std::shared_ptr<const AppContext::OpenSound>& open = m_context.sound();
         if (!open) {
             return;
@@ -428,14 +428,13 @@ void MainWindow::connectSoundDocument()
         }
         m_status->setText(line);
     });
-    connect(&m_context, &AppContext::soundClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
     connect(&m_context, &AppContext::soundFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("sound", "{}", message.toStdString());
     });
     // a sound action is listed by the sound document, above the player
     connect(&m_context, &AppContext::actionOpened, this, [this](const QString& name) {
-        m_centre->setCurrentWidget(m_sound);
+        documentArrived(Viewer::Sound, *m_context.actionRef());
         const std::shared_ptr<const AppContext::OpenAction>& open = m_context.action();
         m_status->setText(QStringLiteral("Sound action %1 - %2 events").arg(name).arg(open ? open->rows.size() : 0));
     });
@@ -450,7 +449,7 @@ void MainWindow::connectSoundDocument()
 void MainWindow::connectVideoDocument()
 {
     connect(&m_context, &AppContext::videoOpened, this, [this](const QString& name) {
-        m_centre->setCurrentWidget(m_video);
+        documentArrived(Viewer::Video, *m_context.videoRef());
         const std::shared_ptr<const AppContext::OpenVideo>& open = m_context.video();
         if (!open) {
             return;
@@ -471,7 +470,6 @@ void MainWindow::connectVideoDocument()
                           .arg(info.audioChannels == 1 ? QStringLiteral("mono") : QStringLiteral("stereo"));
         m_status->setText(line);
     });
-    connect(&m_context, &AppContext::videoClosed, this, [this]() { m_centre->setCurrentWidget(m_viewport); });
     connect(&m_context, &AppContext::videoFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("video", "{}", message.toStdString());
@@ -763,16 +761,17 @@ void MainWindow::showDocument(const QString& name)
         m_pendingCutscene = search;
         applyPendingCutscene();
     } else if (wanted == QLatin1String("localization") || wanted == QLatin1String("text")) {
-        m_centre->setCurrentWidget(m_localization);
+        showSingleTab(TabKind::Localization, {});
         m_localization->open();
         m_localization->setSearch(search);
     } else if (wanted == QLatin1String("quests")) {
-        m_centre->setCurrentWidget(m_quests);
+        showSingleTab(TabKind::Quests, {});
         m_quests->open();
         m_quests->setSearch(search);
     } else if (wanted == QLatin1String("tables")) {
-        // "tables:60" or "tables:buyables" picks a table
-        m_centre->setCurrentWidget(m_tables);
+        // "tables:60" or "tables:buyables" picks a table; its edits go to the
+        // session of System.psp
+        showSingleTab(TabKind::Tables, m_context.editKey(std::filesystem::path("Resources/System.psp")));
         m_tables->open();
         if (!search.isEmpty()) {
             m_tables->showTable(search);
@@ -830,7 +829,7 @@ void MainWindow::applyXml(const QString& settings)
 
 void MainWindow::openInLab(const AssetRef& ref)
 {
-    m_centre->setCurrentWidget(m_lab);
+    showSingleTab(TabKind::Lab, m_context.editKey(ref.file));
     m_lab->open(ref);
 }
 
@@ -960,7 +959,7 @@ void MainWindow::showCutsceneFrame(const CutsceneFrame& frame)
         m_viewport->showCutsceneCameras({});
     }
     if (frame.hasEye) {
-        m_centre->setCurrentWidget(m_viewport);
+        frontViewportTab();
         m_viewport->standInCamera(frame.cameraId, frame.position, frame.forward);
     }
     m_viewport->setCutsceneOverlay(frame.cover, frame.coverColor, frame.line);
@@ -977,7 +976,7 @@ void MainWindow::showCutsceneSelection()
     if (event->cameraId != 0) {
         const map::MapCamera* camera = exporter::findMapCamera(*file, event->cameraId);
         if (camera != nullptr && camera->hasTransform) {
-            m_centre->setCurrentWidget(m_viewport);
+            frontViewportTab();
             m_viewport->standInCamera(camera->id, camera->position, camera->forward);
             statusBar()->showMessage(QStringLiteral("Standing in %1").arg(QString::fromStdString(camera->name)), 5000);
         } else {
@@ -1043,6 +1042,11 @@ void MainWindow::showMapStatus(const render::MapFilterCounts& counts)
 
 void MainWindow::applyPendingCameraView()
 {
+    if (m_pendingCamera) {
+        // where a tab that comes back left its camera; the presets of --view
+        // turn it from there
+        m_viewport->setCamera(*std::exchange(m_pendingCamera, std::nullopt));
+    }
     if (m_pendingCameraView.isEmpty()) {
         return;
     }
@@ -1099,6 +1103,14 @@ void MainWindow::buildFileMenu()
                                          "the game, with a recipe of its edits beside it"));
     connect(m_saveMod, &QAction::triggered, this, [this]() { saveEditsAsModFolder(); });
     file->addSeparator();
+    QAction* closeFront = file->addAction(QStringLiteral("Close &tab"));
+    closeFront->setShortcut(keysOf(Shortcut::CloseTab));
+    closeFront->setToolTip(QStringLiteral("Close the tab in front; the edits of its file stay in their session"));
+    connect(closeFront, &QAction::triggered, this, [this]() {
+        if (const std::optional<std::uint64_t> front = m_tabs.front()) {
+            closeTab(*front);
+        }
+    });
     QAction* closeProject = file->addAction(QStringLiteral("&Close project"));
     closeProject->setToolTip(QStringLiteral("Close the open project and its catalog"));
     connect(closeProject, &QAction::triggered, this, &MainWindow::closeProjectAsked);
@@ -1467,6 +1479,16 @@ void MainWindow::buildWindowMenu()
         connect(action, &QAction::triggered, this, [this, preset]() { applyLayoutPreset(preset); });
     }
     window->addSeparator();
+    QAction* next = window->addAction(QStringLiteral("&Next tab"));
+    next->setShortcut(keysOf(Shortcut::NextTab));
+    next->setToolTip(QStringLiteral("Bring the next tab of the strip to the front"));
+    connect(next, &QAction::triggered, this, [this]() { stepTab(1); });
+    QAction* previous = window->addAction(QStringLiteral("&Previous tab"));
+    // Shift+Tab arrives as Backtab
+    previous->setShortcuts({keysOf(Shortcut::PreviousTab), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Backtab)});
+    previous->setToolTip(QStringLiteral("Bring the tab before it in the strip to the front"));
+    connect(previous, &QAction::triggered, this, [this]() { stepTab(-1); });
+    window->addSeparator();
     QAction* reset = window->addAction(actionIcon("reset_layout"), QStringLiteral("&Reset layout"));
     reset->setToolTip(QStringLiteral("Put every panel back where the default layout starts it"));
     connect(reset, &QAction::triggered, this, &MainWindow::resetLayout);
@@ -1633,7 +1655,7 @@ void MainWindow::connectOutliner()
             statusBar()->showMessage(QStringLiteral("This camera carries no position"), 5000);
             return;
         }
-        m_centre->setCurrentWidget(m_viewport);
+        frontViewportTab();
         m_viewport->standInCamera(camera->id, camera->position, camera->forward);
         statusBar()->showMessage(QStringLiteral("Standing in %1").arg(QString::fromStdString(camera->name)), 5000);
     });
@@ -2617,7 +2639,7 @@ void MainWindow::runPendingEdit(PendingEdits& pending)
             m_pendingEdits.reset();
             return;
         }
-        m_centre->setCurrentWidget(m_localization);
+        showSingleTab(TabKind::Localization, {});
         m_localization->revealKey(QString::fromStdString(request->key),
                                   text::languageFromName(request->language).value_or(text::Language::English));
         pending.waiting = 1;

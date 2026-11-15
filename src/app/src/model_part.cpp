@@ -208,21 +208,28 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
         });
 }
 
-void ModelPart::close()
+void ModelPart::cancelOpen()
 {
     m_jobs.cancel(m_modelJob);
     m_modelJob = 0;
     m_modelSlot.reset();
+    m_pending = {};
+}
+
+void ModelPart::close()
+{
+    cancelOpen();
     m_jobs.cancel(m_matchJob);
     m_matchJob = 0;
     m_matchSlot.reset();
     m_animationMatch.clear();
     m_project.dropHeldAsset();
-    m_pending = {};
-    m_selectedPart = -1;
     if (!m_modelScene) {
+        m_selectedPart = -1;
         return;
     }
+    emit modelLeaving();
+    m_selectedPart = -1;
     m_player.setModel(nullptr);
     m_modelScene.reset();
     m_modelRef.reset();
@@ -243,6 +250,9 @@ void ModelPart::adoptModel(quint64 id)
         emit modelFailed(info->message.empty() ? QStringLiteral("the model produced nothing")
                                                : QString::fromStdString(info->message));
         return;
+    }
+    if (m_modelScene) {
+        emit modelLeaving();
     }
     m_modelScene = slot->scene;
     m_modelRef = slot->ref;

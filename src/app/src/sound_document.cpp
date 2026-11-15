@@ -356,6 +356,14 @@ void SoundDocument::connectContext()
     // a double click asks for the clip it opens to play; a clip that does not
     // decode leaves no wish behind for the next one
     connect(&m_context, &AppContext::playWanted, this, [this]() { m_wantedPlay = true; });
+    // the clip of a tab shown again by a double click: from its start, as an
+    // opened one plays
+    connect(&m_context, &AppContext::replayWanted, this, [this]() {
+        if (m_context.sound()) {
+            m_player->stop();
+            m_player->play();
+        }
+    });
     connect(&m_context, &AppContext::soundFailed, this, [this](const QString&) {
         m_wantedPlay.reset();
         if (m_plan == Plan::Starting) {

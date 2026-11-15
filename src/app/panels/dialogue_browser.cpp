@@ -8,6 +8,7 @@
 #include <th/core/content_root.hpp>
 #include <th/core/strings.hpp>
 
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -49,7 +50,10 @@ DialogueBrowser::DialogueBrowser(AppContext& context, QWidget* parent) : QWidget
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
         const QVariant ref = item->data(0, kRoleRef);
         if (ref.isValid()) {
-            m_context.openAssetToPlay(AssetRef::fromString(ref.toString().toStdString())); // the line plays
+            // the line plays; browsing takes the preview tab, Ctrl a tab of its own
+            const bool own = QGuiApplication::keyboardModifiers().testFlag(Qt::ControlModifier);
+            m_context.openAssetToPlay(AssetRef::fromString(ref.toString().toStdString()),
+                                      own ? TabUse::Kept : TabUse::Preview);
         }
     });
     connect(&m_context, &AppContext::catalogReady, this, &DialogueBrowser::rebuild);

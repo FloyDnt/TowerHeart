@@ -39,6 +39,9 @@ constexpr std::array<ShortcutEntry, kShortcutCount> kShortcuts = {{
     {Shortcut::TurnEntity, "Ring drag",
      "Turn the selected entity about one world axis (Ctrl: 15 degrees, Shift: 90; a structure piece: 90)", "Map"},
     {Shortcut::CancelEntityMove, "Esc", "Put an entity being dragged, nudged or turned back", "Map"},
+    {Shortcut::CloseTab, "Ctrl+W", "Close the tab in front", "Window"},
+    {Shortcut::NextTab, "Ctrl+Tab", "Bring the next tab of the strip to the front", "Window"},
+    {Shortcut::PreviousTab, "Ctrl+Shift+Tab", "Bring the tab before it in the strip to the front", "Window"},
 }};
 
 } // namespace

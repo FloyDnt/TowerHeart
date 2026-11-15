@@ -80,6 +80,8 @@ public:
     /// .dds file next to the packs land here.
     void openTexture(const AssetRef& ref);
     void closeTexture();
+    /// Drops the picture on its way, if one is: the open picture stays.
+    void cancelTexture();
     /// The open picture, or null. Shared: the document reads it while the
     /// next one is already being read on a worker.
     [[nodiscard]] const std::shared_ptr<const OpenTexture>& texture() const { return m_texture; }
@@ -91,6 +93,7 @@ public:
     /// 189 seconds, which is why the UI thread never does this.
     void openSound(const AssetRef& ref);
     void closeSound();
+    void cancelSound();
     /// The open sound, or null. Shared: the player reads its samples on the
     /// audio thread while the next one is already being decoded.
     [[nodiscard]] const std::shared_ptr<const OpenSound>& sound() const { return m_sound; }
@@ -100,6 +103,7 @@ public:
     /// publishes it with actionOpened(); the sound document lists it.
     void openAction(const AssetRef& ref);
     void closeAction();
+    void cancelAction();
     [[nodiscard]] const std::shared_ptr<const OpenAction>& action() const { return m_action; }
     [[nodiscard]] const std::optional<AssetRef>& actionRef() const { return m_actionRef; }
 
@@ -109,6 +113,7 @@ public:
     /// packs of the game carry no video.
     void openVideo(const AssetRef& ref);
     void closeVideo();
+    void cancelVideo();
     [[nodiscard]] const std::shared_ptr<const OpenVideo>& video() const { return m_video; }
     [[nodiscard]] const std::optional<AssetRef>& videoRef() const { return m_videoRef; }
 
@@ -119,6 +124,12 @@ public:
     [[nodiscard]] static bool namesVideoFile(const std::filesystem::path& file);
 
 signals:
+    /// Each document of the part is about to be closed or replaced by another
+    /// one, its document still the one it showed.
+    void textureLeaving();
+    void soundLeaving();
+    void actionLeaving();
+    void videoLeaving();
     void textureOpened(const QString& name);
     void textureClosed();
     void textureFailed(const QString& message);

@@ -252,14 +252,20 @@ void SourcePart::openScript(const AssetRef& ref)
         });
 }
 
-void SourcePart::closeScript()
+void SourcePart::cancelScript()
 {
     m_jobs.cancel(m_scriptJob);
     m_scriptJob = 0;
     m_scriptSlot.reset();
+}
+
+void SourcePart::closeScript()
+{
+    cancelScript();
     if (!m_script) {
         return;
     }
+    emit scriptLeaving();
     m_script.reset();
     emit scriptClosed();
 }
@@ -276,6 +282,9 @@ void SourcePart::adoptScript(quint64 id)
         emit scriptFailed(info->message.empty() ? QStringLiteral("the script produced nothing")
                                                 : QString::fromStdString(info->message));
         return;
+    }
+    if (m_script) {
+        emit scriptLeaving();
     }
     m_script = slot->script;
     emit scriptOpened(QString::fromStdString(m_script->name));
@@ -320,14 +329,20 @@ void SourcePart::openXml(const AssetRef& ref)
         });
 }
 
-void SourcePart::closeXml()
+void SourcePart::cancelXml()
 {
     m_jobs.cancel(m_xmlJob);
     m_xmlJob = 0;
     m_xmlSlot.reset();
+}
+
+void SourcePart::closeXml()
+{
+    cancelXml();
     if (!m_xml) {
         return;
     }
+    emit xmlLeaving();
     m_xml.reset();
     emit xmlClosed();
 }
@@ -344,6 +359,9 @@ void SourcePart::adoptXml(quint64 id)
         emit xmlFailed(info->message.empty() ? QStringLiteral("the XML block produced nothing")
                                              : QString::fromStdString(info->message));
         return;
+    }
+    if (m_xml) {
+        emit xmlLeaving();
     }
     m_xml = slot->xml;
     emit xmlOpened(QString::fromStdString(m_xml->ref.name.empty() ? m_xml->ref.toString() : m_xml->ref.name));

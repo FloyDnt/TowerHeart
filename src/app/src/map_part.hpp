@@ -56,6 +56,8 @@ public:
     /// landed (scriptDue()), whether the map came up or not.
     void openForScript(const AssetRef& ref, const AssetRef& script);
     void close();
+    /// Drops the map on its way, if one is: the open map stays.
+    void cancelOpen();
 
     /// The open map and its landscape, or null. The parsed file rides along:
     /// the entities of it belong to the tasks that place objects.
@@ -183,6 +185,9 @@ public:
 
 signals:
     void mapOpened(const QString& name);
+    /// The open map is about to be closed or replaced by another one: the
+    /// selection, the state and the scene are still the ones it had.
+    void mapLeaving();
     void mapClosed();
     void mapFailed(const QString& message);
     void mapEntitySelected(unsigned pickId);

@@ -46,6 +46,8 @@ public:
     /// uploads it from there. A second call replaces the model that is open.
     void open(const AssetRef& ref);
     void close();
+    /// Drops the model on its way, if one is: the open model stays.
+    void cancelOpen();
 
     /// The open model, or null. Shared: the panels read its parts, the
     /// viewport keeps the items it uploaded from them.
@@ -105,6 +107,9 @@ public:
 
 signals:
     void modelOpened(const QString& name);
+    /// The open model is about to be closed or replaced by another one: the
+    /// clip, its time and the part are still the ones it had.
+    void modelLeaving();
     void modelClosed();
     void modelFailed(const QString& message);
     void modelPartVisibilityChanged(int index, bool visible);
