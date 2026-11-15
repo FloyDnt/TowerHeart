@@ -14,7 +14,6 @@
 #include <QObject>
 #include <QString>
 
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -42,10 +41,6 @@ public:
         Quat rotation;
     };
 
-    /// Asked before the open map gives way to another map while its session
-    /// holds edits no mod folder holds; true lets the other map open.
-    using MapLeaveGuard = std::function<bool(const AssetRef& next)>;
-
     MapPart(JobsPart& jobs, ProjectPart& project, EditsPart& edits, QObject* parent = nullptr);
 
     /// Reads the map file into a landscape on the worker pool (a row in Jobs)
@@ -56,6 +51,8 @@ public:
     /// landed (scriptDue()), whether the map came up or not.
     void openForScript(const AssetRef& ref, const AssetRef& script);
     void close();
+    /// Drops the map on its way, if one is: the open map stays.
+    void cancelOpen();
 
     /// The open map and its landscape, or null. The parsed file rides along:
     /// the entities of it belong to the tasks that place objects.
@@ -107,6 +104,9 @@ public:
     /// which in MapObjects::state): the objects of the map built again as a
     /// reload does, the selection and the camera kept.
     void setViewState(int state);
+    /// The next map opened draws its structure pieces in `state` from its
+    /// first reading, as it was left; a map opens in 0 otherwise.
+    void setStateWhenOpened(int state) { m_openState = state; }
     /// Where the selected entity stands among the batches, or null when
     /// nothing is selected.
     [[nodiscard]] const render::MapPick* pick() const;
@@ -167,9 +167,6 @@ public:
     /// removal leaves dangling (map::referencesTo).
     [[nodiscard]] std::vector<map::EntityReference> referencesTo(u32 entityId) const;
 
-    /// The window answers the guard with a dialog: save, discard or stay.
-    void setLeaveGuard(MapLeaveGuard guard) { m_mapLeaveGuard = std::move(guard); }
-
     /// The steps of the session of the open map (EditsPart): a step refused
     /// puts back what the viewport showed ahead of it, a step taken brings the
     /// scene up to the file, the session gone reads the map from the file.
@@ -180,6 +177,9 @@ public:
 
 signals:
     void mapOpened(const QString& name);
+    /// The open map is about to be closed or replaced by another one: the
+    /// selection, the state and the scene are still the ones it had.
+    void mapLeaving();
     void mapClosed();
     void mapFailed(const QString& message);
     void mapEntitySelected(unsigned pickId);
@@ -265,8 +265,9 @@ private:
     render::MapFilter m_mapFilter;
     /// The state the next reading of the open map draws its pieces in.
     int m_viewState = 0;
+    /// The state the next map opened draws its pieces in, asked for once.
+    int m_openState = 0;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
-    MapLeaveGuard m_mapLeaveGuard;
 };
 
 } // namespace th::app

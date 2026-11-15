@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <unordered_set>
+#include <utility>
 
 namespace th::app {
 namespace {
@@ -262,6 +263,9 @@ void MapPart::open(const AssetRef& ref)
         return;
     }
     const project::AssetEntry* entry = catalog->find(ref);
+    if (entry == nullptr || entry->kind != AssetKind::Map) {
+        m_openState = 0; // asked for the map that does not open
+    }
     if (entry == nullptr) {
         emit mapFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
         return;
@@ -271,16 +275,9 @@ void MapPart::open(const AssetRef& ref)
                            .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
         return;
     }
-    // the session of the map that is open stays either way; the window asks
-    // before another map takes its place while it holds unsaved edits
-    const std::string key = m_project.editKey(entry->file);
-    if (m_mapRef && m_project.editKey(m_mapRef->file) != key && m_mapLeaveGuard) {
-        const EditSessions::Session open = m_edits.sessions().find(m_project.editKey(m_mapRef->file));
-        if (open && open->dirty() && !m_mapLeaveGuard(catalog->refOf(*entry))) {
-            return;
-        }
-    }
-    const EditSessions::Session session = m_edits.sessions().find(key);
+    // the session of the map that is open stays when another map takes its
+    // place, and an edited map opens again from the bytes of its session
+    const EditSessions::Session session = m_edits.sessions().find(m_project.editKey(entry->file));
     startMapJob(*entry, session ? session->sharedBytes() : nullptr, false);
 }
 
@@ -326,7 +323,8 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     auto slot = std::make_shared<MapSlot>();
     slot->ref = catalog->refOf(entry);
     slot->reload = reload;
-    slot->state = reload ? m_viewState : 0; // a map opens in state 0
+    // a map opens in state 0, or in the one it was left in
+    slot->state = reload ? m_viewState : std::exchange(m_openState, 0);
     if (selection) {
         slot->selection = std::move(*selection);
     } else if (reload) {
@@ -345,15 +343,22 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
         });
 }
 
-void MapPart::close()
+void MapPart::cancelOpen()
 {
     m_jobs.cancel(m_mapJob);
     m_mapJob = 0;
     m_mapSlot.reset();
     m_pendingScriptRef.reset();
+    m_openState = 0;
+}
+
+void MapPart::close()
+{
+    cancelOpen();
     if (!m_mapScene) {
         return;
     }
+    emit mapLeaving();
     m_mapScene.reset();
     m_map.reset();
     m_mapBytes.reset();
@@ -384,6 +389,9 @@ void MapPart::adoptMap(quint64 id)
             emit scriptDue(*pendingScript);
         }
         return;
+    }
+    if (!slot->reload && m_mapScene) {
+        emit mapLeaving();
     }
     m_mapScene = slot->scene;
     m_viewState = m_mapScene->objects.state;

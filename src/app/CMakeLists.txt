@@ -74,6 +74,10 @@ th_add_executable(th_app
         src/catalog_status.cpp
         src/window_title.hpp
         src/window_title.cpp
+        src/document_tabs.hpp
+        src/document_tabs.cpp
+        src/document_state.hpp
+        src/document_state.cpp
         src/toast_queue.hpp
         src/toast_queue.cpp
         src/toast_stack.hpp
@@ -106,6 +110,7 @@ th_add_executable(th_app
         src/drop_audit.cpp
         src/main_window.hpp
         src/main_window.cpp
+        src/main_window_tabs.cpp
         src/viewport_widget.hpp
         src/viewport_widget.cpp
         src/cutscene_overlay.hpp

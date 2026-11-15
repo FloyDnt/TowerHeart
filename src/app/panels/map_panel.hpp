@@ -67,11 +67,18 @@ public:
     /// The environment variant the combo box shows, a place in
     /// MapScene::environments; -1 while no map is open.
     [[nodiscard]] int environmentIndex() const;
+    /// Picks the variant at that place the way the combo box would; a place
+    /// the map does not have moves nothing.
+    void setEnvironmentIndex(int index);
 
     /// Moves the switch of group `index` of the open map the way its check
     /// box would: the Outliner shows the same switches, one setting in two
     /// places. BASE stays on.
     void setGroupShown(size_t index, bool on);
+    /// Moves the switches of every group at once, one per group of the open
+    /// map in its order, and publishes the filter once; BASE stays on and a
+    /// group past the list keeps its switch.
+    void setGroupsShown(const std::vector<bool>& shown);
     /// Moves the switch of the family at `index` of render::kEntityFamilies.
     void setFamilyShown(size_t index, bool on);
     /// The entities hidden one by one (sorted, each once), a setting of the

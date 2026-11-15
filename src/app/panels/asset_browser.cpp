@@ -10,6 +10,7 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -220,17 +221,22 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     });
     connect(m_view->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& current, const QModelIndex&) { m_context.select(m_model->at(current.row())); });
-    connect(m_view, &QAbstractItemView::doubleClicked, this, [this](const QModelIndex& index) {
-        const project::AssetEntry* entry = m_model->at(index.row());
-        const project::Catalog* catalog = m_context.catalog();
-        if (entry != nullptr && catalog != nullptr) {
-            // the context picks the document that fits the kind; a sound plays
-            m_context.openAssetToPlay(catalog->refOf(*entry));
-        }
-    });
+    connect(m_view, &QAbstractItemView::doubleClicked, this, &AssetBrowser::openRow);
     connect(m_view, &QWidget::customContextMenuRequested, this, &AssetBrowser::showContextMenu);
     connect(&m_context, &AppContext::catalogReady, this, &AssetBrowser::refresh);
     connect(&m_context, &AppContext::projectClosed, this, &AssetBrowser::forgetProject);
+}
+
+void AssetBrowser::openRow(const QModelIndex& index)
+{
+    const project::AssetEntry* entry = m_model->at(index.row());
+    const project::Catalog* catalog = m_context.catalog();
+    if (entry != nullptr && catalog != nullptr) {
+        // the context picks the document that fits the kind; a sound plays;
+        // browsing takes the preview tab, Ctrl a tab of its own
+        const bool own = QGuiApplication::keyboardModifiers().testFlag(Qt::ControlModifier);
+        m_context.openAssetToPlay(catalog->refOf(*entry), own ? TabUse::Kept : TabUse::Preview);
+    }
 }
 
 void AssetBrowser::setFilter(const std::filesystem::path& file, project::AssetKind kind, bool anyKind,
@@ -292,6 +298,12 @@ void AssetBrowser::showContextMenu(const QPoint& where)
         return;
     }
     QMenu menu(this);
+    // the row the menu was asked on opens, in a tab of its own
+    const AssetRef first = assets.front();
+    QAction* open = menu.addAction(QStringLiteral("Open in new tab"));
+    open->setToolTip(QStringLiteral("Open the asset in a tab of its own, which the next browse leaves alone"));
+    connect(open, &QAction::triggered, this, [this, first]() { m_context.openAssetAs(first, TabUse::Kept); });
+    menu.addSeparator();
     QAction* action = menu.addAction(assets.size() == 1 ? QStringLiteral("Export selected...")
                                                         : QStringLiteral("Export %1 selected...").arg(assets.size()));
     action->setToolTip(QStringLiteral("Export the selected rows"));
@@ -300,7 +312,6 @@ void AssetBrowser::showContextMenu(const QPoint& where)
     // the menu was asked on
     QAction* lab = menu.addAction(QStringLiteral("Open in Format Lab"));
     lab->setToolTip(QStringLiteral("Bytes, structure and field names of this record"));
-    const AssetRef first = assets.front();
     connect(lab, &QAction::triggered, this, [this, first]() { emit openInLabRequested(first); });
     menu.exec(m_view->viewport()->mapToGlobal(where));
 }

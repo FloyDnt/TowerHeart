@@ -87,6 +87,16 @@ void TextureView::setZoomAt(float zoom, const QPointF& anchor)
     update();
 }
 
+void TextureView::setView(float zoom, const QPointF& origin)
+{
+    m_zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    m_origin = origin;
+    m_fitted = false;
+    clampOrigin();
+    emit zoomChanged(m_zoom);
+    update();
+}
+
 void TextureView::centre()
 {
     if (m_frame.isNull()) {

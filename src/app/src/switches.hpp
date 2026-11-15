@@ -14,8 +14,12 @@ namespace th::app {
 /// UTF-8, and a text left empty is a switch the run did not name.
 ///
 /// TowerHeart.exe <project.thproj> skips the launcher; --open "<file>|<chunk>"
-/// opens the document that fits that asset as soon as the catalog can resolve
-/// the key, and a chunk spelled "script:<name>" opens one Lua chunk of that
+/// opens the document that fits that asset in a tab of its own as soon as the
+/// catalog can resolve the key (given several times, a tab each in their order,
+/// the last one in front and the others read when they come to the front; the
+/// switches below that act on a document act on the last one), --tab N brings
+/// the Nth tab of the strip to the front once the documents of the switches
+/// have opened, and a chunk spelled "script:<name>" opens one Lua chunk of that
 /// file instead (a record name on a map, a record chunk or name in a pack,
 /// the field path of a campaign record of the system pack, or the number of
 /// the chunk in the file; an .omp file also raises the map, so Mentions and
@@ -107,7 +111,9 @@ struct Switches
 {
     /// The first argument when it names a .thproj file.
     std::string project;
-    std::string open;
+    /// The --open switches in their order.
+    std::vector<std::string> opens;
+    std::string tab;
     std::string play;
     /// The text of --part, read as a number where it is applied; absent when
     /// the run names no part.
@@ -154,7 +160,7 @@ struct ParsedSwitches
 /// Every argument is looked at as a name, the value of a switch included: a
 /// switch with a value takes the argument behind it (none when it stands
 /// last), --undo is counted wherever it stands, a repeated switch keeps its
-/// last value (--edit, --add and the switches of `moves` add up). An unknown
+/// last value (--open, --edit, --add and the switches of `moves` add up). An unknown
 /// name is refused and the arguments after it are read on: the one behind it
 /// is no value of it, but read as a name in its turn.
 [[nodiscard]] ParsedSwitches parseSwitches(const std::vector<std::string>& arguments);

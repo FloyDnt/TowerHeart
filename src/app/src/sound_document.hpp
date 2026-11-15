@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document_state.hpp"
+
 #include <th/core/types.hpp>
 #include <th/export/action_playback.hpp>
 
@@ -40,13 +42,19 @@ public:
     ~SoundDocument() override;
 
     /// Applies transport settings from a comma separated list, the way the
-    /// --sound switch spells them: "play", "pause", "stop", "loop=on|off",
-    /// "volume=0..100" and "seek=<seconds>". The volume takes effect at once,
-    /// the rest lands on the next sound opened, which is the one the switch
-    /// was given for. "variant" and "all" press the button of that name once
-    /// the next sound action is listed. An unknown entry is reported and left
-    /// out.
+    /// --sound switch spells them (readSoundSwitch()). An unknown entry is
+    /// reported and left out.
     void applyPlayback(const QString& settings);
+    /// The volume takes effect at once; the pause or the play, the loop and
+    /// the seek land on the next sound opened, which is the one the switch or
+    /// the tab was given for; a plan presses the button of that name once the
+    /// next sound action is listed. The --sound switch and a tab that comes
+    /// back both land here.
+    void wantPlayback(const PlaybackState& state);
+    /// Where the open sound is and whether it loops, paused.
+    [[nodiscard]] PlaybackState playbackState() const;
+    /// A sound action is listed above the player.
+    [[nodiscard]] bool showsAction() const { return m_actionShown; }
 
     /// The two buttons of a listed action.
     void playVariant();
@@ -92,7 +100,7 @@ private:
     /// Fills the fact table from the open sound.
     void describe();
     void addRow(const QString& key, const QString& value);
-    /// Moves the transport onto what applyPlayback() asked for and forgets
+    /// Moves the transport onto what wantPlayback() asked for and forgets
     /// the ask.
     void takeWantedPlayback();
     void refreshPosition();
@@ -134,7 +142,7 @@ private:
     std::vector<exporter::ActionStep> m_steps;
     size_t m_step = 0;
     QString m_planName;
-    /// "variant" or "all" from applyPlayback(), for the next action listed.
+    /// "variant" or "all" from wantPlayback(), for the next action listed.
     QString m_wantedPlan;
     /// True while the slider is being moved from the position of the player,
     /// so its own signal does not seek back to where it already is.

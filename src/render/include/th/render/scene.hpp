@@ -189,6 +189,11 @@ struct Scene
     float gridSize = 10.0f;
 
     void clear();
+    /// The look a document starts from: the default light and fog, no sky and
+    /// `clearColor` behind it. A map puts the look of its environment on top
+    /// (applyEnvironmentLook()); a model keeps this one, so nothing of a map
+    /// before it stays on screen.
+    void resetLook(const glm::vec4& clearColor);
     [[nodiscard]] bool bounds(glm::vec3& outMin, glm::vec3& outMax) const;
 };
 

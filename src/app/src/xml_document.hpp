@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document_state.hpp"
+
 #include <QString>
 #include <QWidget>
 
@@ -35,6 +37,13 @@ public:
     /// Picks a view by the name the --xml switch spells it with: "formatted"
     /// or "stored".
     void setView(const QString& name);
+
+    /// Shows the open block the way the state says: the view, the search and
+    /// the scroll, whatever of them it names. The --xml switch and a tab that
+    /// comes back both land here once the block is open.
+    void applyState(const SourceState& state);
+    /// The view, the search and the scroll of the open block.
+    [[nodiscard]] SourceState state() const;
 
 private:
     /// The two views, in the order the combo lists them.

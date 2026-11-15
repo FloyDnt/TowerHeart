@@ -2,6 +2,8 @@
 
 #include "app_settings.hpp"
 #include "cutscene_part.hpp"
+#include "document_state.hpp"
+#include "document_tabs.hpp"
 #include "edits_part.hpp"
 #include "exports_part.hpp"
 #include "jobs_part.hpp"
@@ -15,6 +17,7 @@
 #include <QObject>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -49,7 +52,11 @@ public:
     using TextData = TextPart::TextData;
     using CutsceneSelection = CutscenePart::CutsceneSelection;
     using EntityTurn = MapPart::EntityTurn;
-    using MapLeaveGuard = MapPart::MapLeaveGuard;
+    /// Asked before an asset opened anywhere (a panel, a link, a switch) is
+    /// read: how the tabs of the window take it, and whether it is to be read
+    /// at all - false when its viewer still holds it, or when it is parked in
+    /// a tab of its own and read once that tab comes to the front.
+    using OpenRouter = std::function<bool(const AssetRef& ref, TabUse use)>;
 
     static constexpr std::string_view kScriptChunkPrefix = SourcePart::kScriptChunkPrefix;
     static constexpr std::string_view kXmlChunkPrefix = SourcePart::kXmlChunkPrefix;
@@ -91,19 +98,29 @@ public:
     /// useCatalogCache takes effect the next time the project is opened.
     void applyProjectSettings(const project::ProjectFile& project) { m_project.applySettings(project); }
 
-    /// Opens whichever document fits the asset that key names: the viewport
-    /// for a model, the texture document for a picture. A script chunk of a
-    /// map file raises the map first, so Mentions and the Map panel have
-    /// something to show against. An asset of a kind no document reads yet
-    /// only says so in the status bar.
+    /// The window takes every open through its tabs (see OpenRouter); without
+    /// a router every open is read.
+    void setOpenRouter(OpenRouter router) { m_openRouter = std::move(router); }
+    /// Opens whichever document fits the asset that key names, through the
+    /// router, as browsing does: the preview tab.
     void openAsset(const AssetRef& ref);
+    /// The same, the tabs taking it as `use` says.
+    void openAssetAs(const AssetRef& ref, TabUse use);
+    /// Reads the asset into the document that fits it, asking no router: the
+    /// viewport for a model, the texture document for a picture. A script
+    /// chunk of a map file raises the map first, so Mentions and the Map panel
+    /// have something to show against, unless that map is open already. An
+    /// asset of a kind no document reads yet only says so in the status bar.
+    void readAsset(const AssetRef& ref);
     /// The same, held back until there is a catalog to resolve the key
     /// against. Entry point of the --open switch and of the deep links to come.
-    void openAssetWhenReady(const AssetRef& ref);
+    void openAssetsWhenReady(std::vector<AssetRef> refs);
     /// openAsset for a double click: a sound, a voice line or a speech clip
     /// also plays once it is read (playWanted reaches the sound document
     /// before the open); every other open stays silent.
-    void openAssetToPlay(const AssetRef& ref);
+    /// A sound the router shows without a read (its tab holds it) plays again
+    /// from its start (replayWanted).
+    void openAssetToPlay(const AssetRef& ref, TabUse use = TabUse::Preview);
 
     /// Asset the user selected anywhere in the UI (browser, tree, viewport);
     /// the Material section follows it.
@@ -113,10 +130,13 @@ public:
     // --- the model document (ModelPart) ---
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& modelScene() const { return m_model.scene(); }
     [[nodiscard]] const std::optional<AssetRef>& modelRef() const { return m_model.ref(); }
+    void closeModel() { m_model.close(); }
     void setPartVisible(int index, bool visible) { m_model.setPartVisible(index, visible); }
     void selectPart(int index) { m_model.selectPart(index); }
     [[nodiscard]] int selectedPart() const { return m_model.selectedPart(); }
     void selectPartWhenOpened(int index) { m_model.selectPartWhenOpened(index); }
+    void viewModelWhenOpened(const ModelState& state) { m_model.viewWhenOpened(state); }
+    [[nodiscard]] ModelState modelView() const { return m_model.view(); }
     [[nodiscard]] const std::shared_ptr<const OpenMaterial>& material() const { return m_model.material(); }
     [[nodiscard]] const std::vector<TextureFrame>& materialThumbnails() const { return m_model.materialThumbnails(); }
     [[nodiscard]] const render::AnimationPlayer& player() const { return m_model.player(); }
@@ -132,6 +152,7 @@ public:
 
     // --- the map document (MapPart) ---
     void openMap(const AssetRef& ref) { m_map.open(ref); }
+    void closeMap() { m_map.close(); }
     [[nodiscard]] const std::shared_ptr<const map::Map>& mapFile() const { return m_map.file(); }
     [[nodiscard]] const std::shared_ptr<render::MapScene>& mapScene() const { return m_map.scene(); }
     [[nodiscard]] const std::optional<AssetRef>& mapRef() const { return m_map.ref(); }
@@ -148,6 +169,7 @@ public:
     }
     void setMapFilter(const render::MapFilter& filter) { m_map.setFilter(filter); }
     void setMapViewState(int state) { m_map.setViewState(state); }
+    void setMapStateWhenOpened(int state) { m_map.setStateWhenOpened(state); }
     [[nodiscard]] const render::MapPick* mapPick() const { return m_map.pick(); }
     [[nodiscard]] const map::Entity* mapEntity() const { return m_map.entity(); }
     [[nodiscard]] const map::ObjectTemplate* mapTemplate() const { return m_map.entityTemplate(); }
@@ -172,7 +194,6 @@ public:
     {
         return m_map.referencesTo(entityId);
     }
-    void setMapLeaveGuard(MapLeaveGuard guard) { m_map.setLeaveGuard(std::move(guard)); }
 
     // --- the cutscene of the open map (CutscenePart) ---
     void selectCutscene(const CutsceneSelection& selection) { m_cutscenes.select(selection); }
@@ -189,7 +210,9 @@ public:
         return SourcePart::scriptRef(file, selector);
     }
     [[nodiscard]] static bool isXmlRef(const AssetRef& ref) { return SourcePart::isXmlRef(ref); }
-    void openScript(const AssetRef& ref) { m_sources.openScript(ref); }
+    /// Opens one Lua chunk through the router, the map it may belong to left as
+    /// it is.
+    void openScript(const AssetRef& ref, TabUse use = TabUse::Preview);
     void closeScript() { m_sources.closeScript(); }
     [[nodiscard]] const std::shared_ptr<const OpenScript>& script() const { return m_sources.script(); }
     void openXml(const AssetRef& ref) { m_sources.openXml(ref); }
@@ -255,6 +278,10 @@ public:
     void discardEdits(const std::string& file) { m_edits.discard(file); }
     void discardAllEdits() { m_edits.discardAll(); }
 
+    /// Drops the document a viewer is reading, if one is on its way: what the
+    /// viewer shows stays.
+    void cancelOpen(Viewer viewer);
+
 signals:
     void projectOpened(const QString& name);
     void projectClosed();
@@ -291,6 +318,9 @@ signals:
     void soundOpened(const QString& name);
     /// The next sound read is to play at once (openAssetToPlay).
     void playWanted();
+    /// The sound that is open is to play again from its start: it was opened
+    /// to play and the router showed it without a read.
+    void replayWanted();
     void soundClosed();
     void soundFailed(const QString& message);
 
@@ -313,6 +343,10 @@ signals:
     void mapOpened(const QString& name);
     void mapClosed();
     void mapFailed(const QString& message);
+    /// The document `ref` names is about to leave `viewer`: it closes, or
+    /// another document of that viewer replaces it. What the viewer shows is
+    /// still that document.
+    void documentLeaving(th::app::Viewer viewer, const th::AssetRef& ref);
     /// The selection of the map changed (mapSelection()); `pickId` names the
     /// current entity, zero when nothing is selected.
     void mapEntitySelected(unsigned pickId);
@@ -389,9 +423,18 @@ private:
     void forwardDocumentSignals();
     void forwardMapSignals();
     void forwardEditSignals();
+    /// The documents about to leave their viewers, as documentLeaving().
+    void forwardLeavingSignals();
     /// What waited for the catalog: the asset of --open, then the export of
     /// --export.
     void openWhatWaited();
+    /// readAsset() of a script chunk or an XML block, which no catalog names;
+    /// false for any other key.
+    bool readSource(const AssetRef& ref);
+    /// readAsset() of an asset of the catalog: the document of its kind.
+    void readEntry(const project::AssetEntry& entry, const AssetRef& ref);
+    /// The router's answer, true without a router.
+    [[nodiscard]] bool routed(const AssetRef& ref, TabUse use) const;
 
     // the jobs first: every other part runs its work there, and it goes last
     JobsPart m_jobs;
@@ -411,6 +454,7 @@ private:
     // its worker thread reads through the pack cache of the project part, so
     // the destructor lets it go before anything else
     std::unique_ptr<ThumbnailProvider> m_thumbnails;
+    OpenRouter m_openRouter;
 };
 
 } // namespace th::app

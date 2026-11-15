@@ -148,7 +148,7 @@ int main(int argc, char** argv)
     if (audit.trimmed().compare(QStringLiteral("perf"), Qt::CaseInsensitive) == 0) {
         // before the window: the catalog starts with the window, and the
         // audit has to be listening by then
-        perfAudit = new th::app::PerfAudit(app, context, sinceStart, !parsed.switches.open.empty());
+        perfAudit = new th::app::PerfAudit(app, context, sinceStart, !parsed.switches.opens.empty());
     }
     // the switches belong to the window the run starts with, whichever way the
     // project reaches it: the launcher opens the same window, and a switch

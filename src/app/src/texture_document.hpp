@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document_state.hpp"
 #include "texture_frame.hpp"
 
 #include <QWidget>
@@ -26,12 +27,18 @@ public:
     explicit TextureDocument(AppContext& context, QWidget* parent = nullptr);
 
     /// Applies view settings from a comma separated list, the way the
-    /// --texture switch spells them: "channel=rgb|r|g|b|a", "face=3", "mip=2"
-    /// and "zoom=800" or "zoom=fit". The channel moves its button right away;
-    /// the face, the mip and the zoom land on the next picture opened, which
-    /// is the one the switch was given for. An unknown entry is reported and
-    /// left out.
+    /// --texture switch spells them (readTextureSwitch()): they land on the
+    /// next picture opened, which is the one the switch was given for. An
+    /// unknown entry is reported and left out.
     void applyView(const QString& settings);
+    /// The next picture opened is shown so: what the state names, the rest as
+    /// an opened picture is (fitted, the first face and level); the channel
+    /// left unnamed stays as it is. The --texture switch and a tab that comes
+    /// back both land here.
+    void wantView(const TextureState& state);
+    /// How the open picture is shown: the channel, face, level, and the zoom
+    /// and scroll unless the picture is fitted.
+    [[nodiscard]] TextureState viewState() const;
 
 private:
     void showTexture();
@@ -42,7 +49,7 @@ private:
     /// `keepView` holds zoom and pan, which is what changing a switch wants.
     void compose(bool keepView);
     void addRow(const QString& key, const QString& value);
-    /// Moves the lists onto what applyView() asked for and forgets the ask.
+    /// Moves the lists and the channel onto what wantView() asked for.
     void takeWantedView();
     [[nodiscard]] TextureChannels channels() const;
 
@@ -56,9 +63,8 @@ private:
     QLabel* m_faceLabel = nullptr;
     QButtonGroup* m_channels = nullptr;
     QLabel* m_zoom = nullptr;
-    std::optional<int> m_wantedFace;
-    std::optional<int> m_wantedMip;
-    std::optional<float> m_wantedZoom;
+    /// What the next picture opened is shown with, asked for once.
+    TextureState m_wanted;
 };
 
 } // namespace th::app

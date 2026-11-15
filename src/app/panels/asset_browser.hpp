@@ -83,6 +83,8 @@ public slots:
 
 private:
     void refresh();
+    /// A double click on a row opens its asset, Ctrl in a tab of its own.
+    void openRow(const QModelIndex& index);
     /// Nothing of a closed project stays: the search text, the rows, the count.
     void forgetProject();
     void showContextMenu(const QPoint& where);

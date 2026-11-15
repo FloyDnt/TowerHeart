@@ -143,6 +143,33 @@ void AppContext::forwardDocumentSignals()
     connect(&m_text, &TextPart::textClosed, this, &AppContext::textClosed);
     connect(&m_text, &TextPart::textFailed, this, &AppContext::textFailed);
     connect(&m_text, &TextPart::textEdited, this, &AppContext::textEdited);
+    forwardLeavingSignals();
+}
+
+void AppContext::forwardLeavingSignals()
+{
+    // each with the key of the document that leaves, read before the part lets it go
+    const auto leaving = [this](Viewer viewer, const std::optional<AssetRef>& ref) {
+        if (ref) {
+            emit documentLeaving(viewer, *ref);
+        }
+    };
+    connect(&m_model, &ModelPart::modelLeaving, this, [this, leaving]() { leaving(Viewer::Viewport, m_model.ref()); });
+    connect(&m_map, &MapPart::mapLeaving, this, [this, leaving]() { leaving(Viewer::Viewport, m_map.ref()); });
+    connect(&m_media, &MediaPart::textureLeaving, this,
+            [this, leaving]() { leaving(Viewer::Texture, m_media.textureRef()); });
+    connect(&m_media, &MediaPart::soundLeaving, this,
+            [this, leaving]() { leaving(Viewer::Sound, m_media.soundRef()); });
+    connect(&m_media, &MediaPart::actionLeaving, this,
+            [this, leaving]() { leaving(Viewer::Sound, m_media.actionRef()); });
+    connect(&m_media, &MediaPart::videoLeaving, this,
+            [this, leaving]() { leaving(Viewer::Video, m_media.videoRef()); });
+    connect(&m_sources, &SourcePart::scriptLeaving, this, [this, leaving]() {
+        leaving(Viewer::Script, m_sources.script() ? std::optional<AssetRef>(m_sources.script()->ref) : std::nullopt);
+    });
+    connect(&m_sources, &SourcePart::xmlLeaving, this, [this, leaving]() {
+        leaving(Viewer::Xml, m_sources.xml() ? std::optional<AssetRef>(m_sources.xml()->ref) : std::nullopt);
+    });
 }
 
 void AppContext::forwardMapSignals()
@@ -211,28 +238,52 @@ void AppContext::closeProject()
     m_project.close();
 }
 
+bool AppContext::routed(const AssetRef& ref, TabUse use) const
+{
+    return !m_openRouter || m_openRouter(ref, use);
+}
+
 void AppContext::openAsset(const AssetRef& ref)
 {
-    m_project.dropHeldAsset();
-    if (isScriptRef(ref)) {
-        // no catalog entry to resolve: a Lua chunk is a field of a record, not
-        // a record of its own; a map's own script still needs the map open,
-        // for Mentions and the Map panel to have something to show against.
-        // The chunk opens once the map job lands, not before it, so the map
-        // does not steal the centre widget back from the script afterwards.
-        if (file::extension(ref.file) == "omp") {
-            AssetRef mapRef;
-            mapRef.kind = AssetKind::Map;
-            mapRef.file = ref.file;
-            m_map.openForScript(mapRef, ref);
-            return;
-        }
-        m_sources.openScript(ref);
-        return;
+    openAssetAs(ref, TabUse::Preview);
+}
+
+void AppContext::openAssetAs(const AssetRef& ref, TabUse use)
+{
+    if (routed(ref, use)) {
+        readAsset(ref);
     }
-    if (isXmlRef(ref)) {
-        // an XML block is a field of the pack itself, not a record either
-        m_sources.openXml(ref);
+}
+
+void AppContext::openScript(const AssetRef& ref, TabUse use)
+{
+    if (routed(ref, use)) {
+        m_sources.openScript(ref);
+    }
+}
+
+void AppContext::cancelOpen(Viewer viewer)
+{
+    switch (viewer) {
+    case Viewer::Viewport:
+        m_map.cancelOpen();
+        m_model.cancelOpen();
+        break;
+    case Viewer::Texture: m_media.cancelTexture(); break;
+    case Viewer::Sound:
+        m_media.cancelSound();
+        m_media.cancelAction();
+        break;
+    case Viewer::Video: m_media.cancelVideo(); break;
+    case Viewer::Script: m_sources.cancelScript(); break;
+    case Viewer::Xml: m_sources.cancelXml(); break;
+    }
+}
+
+void AppContext::readAsset(const AssetRef& ref)
+{
+    m_project.dropHeldAsset();
+    if (readSource(ref)) {
         return;
     }
     const project::AssetEntry* entry = m_project.catalog() ? m_project.catalog()->find(ref) : nullptr;
@@ -255,7 +306,40 @@ void AppContext::openAsset(const AssetRef& ref)
         emit openFailed(message);
         return;
     }
-    switch (entry->kind) {
+    readEntry(*entry, ref);
+}
+
+bool AppContext::readSource(const AssetRef& ref)
+{
+    if (isScriptRef(ref)) {
+        // no catalog entry to resolve: a Lua chunk is a field of a record, not
+        // a record of its own; a map's own script still needs the map open,
+        // for Mentions and the Map panel to have something to show against.
+        // The chunk opens once the map job lands, not before it, so the map
+        // does not steal the centre widget back from the script afterwards.
+        // The map that is open already is not read again.
+        const std::optional<AssetRef>& open = m_map.ref();
+        if (file::extension(ref.file) == "omp" && !(open && open->file == ref.file)) {
+            AssetRef mapRef;
+            mapRef.kind = AssetKind::Map;
+            mapRef.file = ref.file;
+            m_map.openForScript(mapRef, ref);
+            return true;
+        }
+        m_sources.openScript(ref);
+        return true;
+    }
+    if (isXmlRef(ref)) {
+        // an XML block is a field of the pack itself, not a record either
+        m_sources.openXml(ref);
+        return true;
+    }
+    return false;
+}
+
+void AppContext::readEntry(const project::AssetEntry& entry, const AssetRef& ref)
+{
+    switch (entry.kind) {
     case AssetKind::Model: m_model.open(ref); return;
     case AssetKind::Texture: m_media.openTexture(ref); return;
     case AssetKind::Map: m_map.open(ref); return;
@@ -265,50 +349,64 @@ void AppContext::openAsset(const AssetRef& ref)
     case AssetKind::Video: m_media.openVideo(ref); return;
     case AssetKind::Action:
         // the inspector still describes the record while the document lists it
-        select(entry);
+        select(&entry);
         m_media.openAction(ref);
         return;
     default: break;
     }
     // a kind no document reads is still shown: the inspector describes the
     // record, which is what a link row of a template or an action leads to
-    select(entry);
+    select(&entry);
     emit statusMessage(QStringLiteral("%1 is a %2; no document reads that kind yet")
-                           .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))),
+                           .arg(QString::fromStdString(entry.name), QString::fromLatin1(assetKindName(entry.kind))),
                        8000);
 }
 
-void AppContext::openAssetToPlay(const AssetRef& ref)
+void AppContext::openAssetToPlay(const AssetRef& ref, TabUse use)
 {
     const project::AssetEntry* entry = m_project.catalog() ? m_project.catalog()->find(ref) : nullptr;
     const bool clip = entry != nullptr ? entry->kind == AssetKind::Sound || entry->kind == AssetKind::Voice ||
                                              entry->kind == AssetKind::Speech
                                        : ref.chunk.empty() && MediaPart::namesSoundFile(ref.file);
+    if (!routed(ref, use)) {
+        if (clip) {
+            emit replayWanted();
+        }
+        return;
+    }
     if (clip) {
         emit playWanted();
     }
-    openAsset(ref);
+    readAsset(ref);
 }
 
-void AppContext::openAssetWhenReady(const AssetRef& ref)
+void AppContext::openAssetsWhenReady(std::vector<AssetRef> refs)
 {
     // a whole pack is no asset of the catalog: --open names it for the edits
     // of --edit, and a document of its own (--lab, --document tables) shows it
-    if (ref.chunk.empty() && ContentRoot::classify(ref.file) == ContentKind::ResourcePack) {
-        log::info("app", "{} is opened as a whole for its edits, by no document of its own", file::toUtf8(ref.file));
-        return;
+    std::erase_if(refs, [](const AssetRef& ref) {
+        const bool pack = ref.chunk.empty() && ContentRoot::classify(ref.file) == ContentKind::ResourcePack;
+        if (pack) {
+            log::info("app", "{} is opened as a whole for its edits, by no document of its own",
+                      file::toUtf8(ref.file));
+        }
+        return pack;
+    });
+    for (const AssetRef& ref : refs) {
+        m_project.holdForCatalog(ref);
     }
     if (m_project.catalog()) {
-        openAsset(ref);
-        return;
+        openWhatWaited();
     }
-    m_project.holdForCatalog(ref);
 }
 
 void AppContext::openWhatWaited()
 {
-    if (const std::optional<AssetRef> held = m_project.takeHeldAsset()) {
-        openAsset(*held);
+    // the ones before the last wait in tabs of their own, read when they come
+    // to the front; the last one opens in front
+    const std::vector<AssetRef> held = m_project.takeHeldAssets();
+    for (size_t i = 0; i < held.size(); ++i) {
+        openAssetAs(held[i], i + 1 < held.size() ? TabUse::Parked : TabUse::Kept);
     }
     m_exports.exportHeld();
 }

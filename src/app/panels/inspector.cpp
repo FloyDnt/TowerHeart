@@ -574,20 +574,18 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
         // only the template row of an entity that draws a model carries a key
         const QString key = item != nullptr ? item->data(0, Qt::UserRole).toString() : QString();
         if (!key.isEmpty()) {
-            m_context.openAsset(AssetRef::fromString(key.toStdString()));
+            m_context.openAssetAs(AssetRef::fromString(key.toStdString()), TabUse::Step);
         }
     });
     connect(m_scripts, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
-        const std::optional<AssetRef>& map = m_context.mapRef();
-        if (item != nullptr && map) {
-            m_context.openScript(AppContext::scriptRef(map->file, item->text().toStdString()));
+        if (item != nullptr) {
+            openMapScript(item->text());
         }
     });
     connect(m_calls, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
         // the row carries the name of its script; the text is the call
-        const std::optional<AssetRef>& map = m_context.mapRef();
-        if (item != nullptr && map) {
-            m_context.openScript(AppContext::scriptRef(map->file, item->data(Qt::UserRole).toString().toStdString()));
+        if (item != nullptr) {
+            openMapScript(item->data(Qt::UserRole).toString());
         }
     });
     connect(&m_context, &AppContext::cutsceneSelected, this, &Inspector::showCutsceneEvent);
@@ -601,7 +599,7 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
         // only the rows of the Links and Sounds sections carry a key
         const QString key = item != nullptr ? item->data(0, Qt::UserRole).toString() : QString();
         if (!key.isEmpty()) {
-            m_context.openAsset(AssetRef::fromString(key.toStdString()));
+            m_context.openAssetAs(AssetRef::fromString(key.toStdString()), TabUse::Step);
         }
     });
 
@@ -1324,6 +1322,13 @@ void Inspector::showMaterialThumbnails()
     }
 }
 
+void Inspector::openMapScript(const QString& name)
+{
+    if (const std::optional<AssetRef>& map = m_context.mapRef()) {
+        m_context.openScript(AppContext::scriptRef(map->file, name.toStdString()), TabUse::Step);
+    }
+}
+
 void Inspector::openSlot(QTreeWidgetItem* item)
 {
     const std::shared_ptr<const AppContext::OpenMaterial>& open = m_context.material();
@@ -1334,7 +1339,7 @@ void Inspector::openSlot(QTreeWidgetItem* item)
     if (slot < 0 || slot >= static_cast<int>(open->slotRefs.size())) {
         return;
     }
-    m_context.openAsset(open->slotRefs[static_cast<size_t>(slot)]);
+    m_context.openAssetAs(open->slotRefs[static_cast<size_t>(slot)], TabUse::Step);
 }
 
 QTreeWidgetItem* Inspector::addRow(const QString& key, const QString& value, const QString& group)

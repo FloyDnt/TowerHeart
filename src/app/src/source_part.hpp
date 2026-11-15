@@ -75,6 +75,8 @@ public:
     /// are built there, not on the UI thread.
     void openScript(const AssetRef& ref);
     void closeScript();
+    /// Drops the chunk on its way, if one is: the open chunk stays.
+    void cancelScript();
     [[nodiscard]] const std::shared_ptr<const OpenScript>& script() const { return m_script; }
 
     /// Reads the block that key names on the worker pool (a row in Jobs) and
@@ -84,9 +86,14 @@ public:
     /// at all fails.
     void openXml(const AssetRef& ref);
     void closeXml();
+    void cancelXml();
     [[nodiscard]] const std::shared_ptr<const OpenXml>& xml() const { return m_xml; }
 
 signals:
+    /// The open chunk or block is about to be closed or replaced by another
+    /// one, its document still the one it showed.
+    void scriptLeaving();
+    void xmlLeaving();
     void scriptOpened(const QString& name);
     void scriptClosed();
     void scriptFailed(const QString& message);

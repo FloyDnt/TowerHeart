@@ -134,14 +134,20 @@ Status MediaPart::readTexture(const std::filesystem::path& path, TextureSlot& sl
     return Status::success();
 }
 
-void MediaPart::closeTexture()
+void MediaPart::cancelTexture()
 {
     m_jobs.cancel(m_textureJob);
     m_textureJob = 0;
     m_textureSlot.reset();
+}
+
+void MediaPart::closeTexture()
+{
+    cancelTexture();
     if (!m_texture) {
         return;
     }
+    emit textureLeaving();
     m_texture.reset();
     m_textureRef.reset();
     emit textureClosed();
@@ -159,6 +165,9 @@ void MediaPart::adoptTexture(quint64 id)
         emit textureFailed(info->message.empty() ? QStringLiteral("the picture produced nothing")
                                                  : QString::fromStdString(info->message));
         return;
+    }
+    if (m_texture) {
+        emit textureLeaving();
     }
     m_texture = slot->texture;
     m_textureRef = slot->ref;
@@ -265,14 +274,20 @@ Status MediaPart::readSound(const std::filesystem::path& path, SoundSlot& slot, 
     return Status::success();
 }
 
-void MediaPart::closeSound()
+void MediaPart::cancelSound()
 {
     m_jobs.cancel(m_soundJob);
     m_soundJob = 0;
     m_soundSlot.reset();
+}
+
+void MediaPart::closeSound()
+{
+    cancelSound();
     if (!m_sound) {
         return;
     }
+    emit soundLeaving();
     m_sound.reset();
     m_soundRef.reset();
     emit soundClosed();
@@ -290,6 +305,9 @@ void MediaPart::adoptSound(quint64 id)
         emit soundFailed(info->message.empty() ? QStringLiteral("the sound produced no samples")
                                                : QString::fromStdString(info->message));
         return;
+    }
+    if (m_sound) {
+        emit soundLeaving();
     }
     m_sound = slot->sound;
     m_soundRef = slot->ref;
@@ -388,14 +406,20 @@ Status MediaPart::readAction(ActionRead read, ActionSlot& slot, const JobsPart::
     return Status::success();
 }
 
-void MediaPart::closeAction()
+void MediaPart::cancelAction()
 {
     m_jobs.cancel(m_actionJob);
     m_actionJob = 0;
     m_actionSlot.reset();
+}
+
+void MediaPart::closeAction()
+{
+    cancelAction();
     if (!m_action) {
         return;
     }
+    emit actionLeaving();
     m_action.reset();
     m_actionRef.reset();
     emit actionClosed();
@@ -413,6 +437,9 @@ void MediaPart::adoptAction(quint64 id)
         emit actionFailed(info->message.empty() ? QStringLiteral("the action could not be read")
                                                 : QString::fromStdString(info->message));
         return;
+    }
+    if (m_action) {
+        emit actionLeaving();
     }
     m_action = slot->action;
     m_actionRef = slot->ref;
@@ -473,14 +500,20 @@ void MediaPart::openVideo(const AssetRef& ref)
                           });
 }
 
-void MediaPart::closeVideo()
+void MediaPart::cancelVideo()
 {
     m_jobs.cancel(m_videoJob);
     m_videoJob = 0;
     m_videoSlot.reset();
+}
+
+void MediaPart::closeVideo()
+{
+    cancelVideo();
     if (!m_video) {
         return;
     }
+    emit videoLeaving();
     m_video.reset();
     m_videoRef.reset();
     emit videoClosed();
@@ -498,6 +531,9 @@ void MediaPart::adoptVideo(quint64 id)
         emit videoFailed(info->message.empty() ? QStringLiteral("the video did not open")
                                                : QString::fromStdString(info->message));
         return;
+    }
+    if (m_video) {
+        emit videoLeaving();
     }
     m_video = slot->video;
     m_videoRef = slot->ref;

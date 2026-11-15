@@ -24,6 +24,8 @@ class AppContext;
 /// does the template row of an entity that draws a model. A template lists
 /// the effects and sound actions its links name and the target priority set
 /// of its chase behaviour; a sound action lists the sounds of its events.
+/// Whatever these rows open is a step from the document in front: its tab
+/// is kept, and what was opened takes a preview tab of its own.
 ///
 /// The fields of a record (Structure) and of the picked entity (Fields) are
 /// edited in place: a field the schema types as a number, a vector, a
@@ -68,6 +70,8 @@ private:
     void showMaterial();
     void showMaterialThumbnails();
     void openSlot(QTreeWidgetItem* item);
+    /// Opens the script of the open map named `name`, a step from the map.
+    void openMapScript(const QString& name);
     /// The value typed into the cell at `index` goes to the session of its
     /// file; the cell itself keeps the stored value.
     void commitField(const QModelIndex& index, const QString& text);

@@ -1,0 +1,156 @@
+#pragma once
+
+#include "texture_frame.hpp"
+
+#include <th/core/asset.hpp>
+#include <th/core/types.hpp>
+
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace th::app {
+
+/// The viewers of the centre of the window, one of each: a model and a map share
+/// the viewport, a sound action is listed by the sound document.
+enum class Viewer
+{
+    Viewport,
+    Texture,
+    Sound,
+    Video,
+    Script,
+    Xml
+};
+
+/// The viewer of an asset of that kind of the catalog; none for a kind no
+/// document reads. A script or an XML block is no kind of the catalog: its key
+/// says what it is.
+[[nodiscard]] std::optional<Viewer> viewerOf(AssetKind kind);
+
+/// What a read of a switch made of it: the values, and a line for each entry it
+/// could not read, which the caller reports before it applies the rest.
+template <typename State>
+struct ReadState
+{
+    State state;
+    std::vector<std::string> problems;
+};
+
+/// How the texture document shows a picture. The --texture switch fills what it
+/// names; a tab put aside fills all of it. Whatever is set lands on the next
+/// picture the document shows.
+struct TextureState
+{
+    std::optional<TextureChannels> channel;
+    std::optional<int> face;
+    std::optional<int> mip;
+    /// 1 is a texel per pixel; absent, the picture is fitted to the canvas, as an
+    /// opened picture is.
+    std::optional<float> zoom;
+    /// The top left of the frame in the canvas at that zoom: where it was
+    /// scrolled to; absent, the zoom keeps the middle of the canvas.
+    std::optional<std::array<double, 2>> origin;
+};
+
+/// "channel=rgb|r|g|b|a", "face=3", "mip=2", "zoom=800" or "zoom=fit", comma
+/// separated, as the --texture switch spells them.
+[[nodiscard]] ReadState<TextureState> readTextureSwitch(std::string_view settings);
+
+/// What the transport of the sound or the video document does once its clip is
+/// read. The --sound and --video switches fill what they name; a tab put aside
+/// fills the position, the pause and the loop.
+struct PlaybackState
+{
+    /// True plays, false stays paused.
+    std::optional<bool> play;
+    /// The Loop box of the sound document.
+    std::optional<bool> loop;
+    /// Percent; set at once, for both documents.
+    std::optional<int> volume;
+    std::optional<double> seekSeconds;
+    /// Pictures the video steps once its seek is done.
+    int steps = 0;
+    /// "variant" or "all": the button of a sound action pressed once its events
+    /// are listed.
+    std::string plan;
+};
+
+/// "play", "pause", "stop", "loop=on|off", "volume=0..100", "seek=<seconds>",
+/// "variant", "all", as the --sound switch spells them.
+[[nodiscard]] ReadState<PlaybackState> readSoundSwitch(std::string_view settings);
+/// "play", "pause", "stop", "volume=0..100", "seek=<seconds>", "step=N", as the
+/// --video switch spells them.
+[[nodiscard]] ReadState<PlaybackState> readVideoSwitch(std::string_view settings);
+
+/// How the script or the XML document shows its text. The --script and --xml
+/// switches fill what they name; a tab put aside fills the view, the search and
+/// the scroll.
+struct SourceState
+{
+    /// "source", "listing", "stored" of a script, "formatted", "stored" of a
+    /// block; empty leaves the view as it is.
+    std::string view;
+    std::optional<std::string> find;
+    /// A row of the Mentions list of a script, clicked.
+    std::string mention;
+    /// The values of the vertical and the horizontal scroll bar of the text.
+    std::optional<int> scroll;
+    std::optional<int> sideScroll;
+};
+
+/// "<record>,view=source|listing|stored,find=<text>,mention=<name>", as the
+/// --script switch spells them; the record (an entry without "=") names the
+/// script and is no part of the view.
+[[nodiscard]] ReadState<SourceState> readScriptSwitch(std::string_view settings);
+/// "view=formatted|stored,find=<text>", as the --xml switch spells them.
+[[nodiscard]] ReadState<SourceState> readXmlSwitch(std::string_view settings);
+
+/// What the model part does with the next model once it is open: --play names
+/// a clip that plays, --part a part; a tab put aside names the clip, the time
+/// and the part, paused.
+struct ModelState
+{
+    /// The clip by name; empty leaves the rest pose.
+    std::string clip;
+    bool play = false;
+    /// Microseconds into the clip.
+    std::optional<u64> time;
+    std::optional<int> part;
+};
+
+/// A body, track and event of the cutscenes of a map, by their places in the
+/// file; -1 where none is picked.
+struct CutscenePick
+{
+    int body = -1;
+    int track = -1;
+    int event = -1;
+
+    [[nodiscard]] bool operator==(const CutscenePick& other) const = default;
+};
+
+/// What a map shows besides its camera, which the window keeps beside it: the
+/// selection, the group switches, the lighting variant, the state its structure
+/// pieces are drawn in and the cutscene picked. The family and stand-in switches
+/// belong to the user and stay as they are across maps.
+struct MapState
+{
+    /// Entity ids, the current one among them.
+    std::vector<u32> selection;
+    u32 current = 0;
+    /// One per group of the file, in its order.
+    std::vector<bool> groups;
+    int environment = 0;
+    int structureState = 0;
+    CutscenePick cutscene;
+};
+
+/// The state of a document while its tab is not in front and another document
+/// took its viewer: one of the above, by the viewer of the document.
+using DocumentState = std::variant<std::monostate, MapState, ModelState, TextureState, PlaybackState, SourceState>;
+
+} // namespace th::app

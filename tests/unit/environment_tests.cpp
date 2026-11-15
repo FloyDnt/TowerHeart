@@ -210,6 +210,25 @@ TEST_CASE("an environment preset turns into scene lighting", "[render][map]")
     CHECK(dark.water.color.a == Approx(0.55f));
 }
 
+TEST_CASE("the look of a map does not stay with the document after it", "[render][map]")
+{
+    // the scene of the viewport carries the look of a map into the next
+    // document unless the upload of that document starts it over
+    render::Scene scene;
+    const render::MapScene built;
+    render::applyEnvironmentLook(render::environmentLook(syntheticPreset()), built, scene);
+    REQUIRE(scene.sky.enabled);
+    REQUIRE(scene.fog.enabled);
+    const glm::vec4 clear(0.2f, 0.3f, 0.4f, 1.0f);
+    scene.resetLook(clear);
+    CHECK_FALSE(scene.sky.enabled);
+    CHECK_FALSE(scene.fog.enabled);
+    CHECK(scene.light.color2 == glm::vec3(0.0f));
+    CHECK(scene.light.intensity == render::Light{}.intensity);
+    CHECK(scene.light.ambient == render::Light{}.ambient);
+    CHECK(scene.background == clear);
+}
+
 TEST_CASE("the environment presets of the installation parse", "[map][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();

@@ -72,6 +72,9 @@ public:
 
     [[nodiscard]] render::Scene& scene() { return m_scene; }
     [[nodiscard]] render::Camera& camera() { return m_camera; }
+    /// Puts the camera where a view of the open document left it: its mode,
+    /// eye, angles and frustum, kept over an upload still due.
+    void setCamera(const render::Camera& camera);
     [[nodiscard]] render::Renderer& renderer() { return m_renderer; }
 
     /// Shows that model, releasing the GPU objects of the one before. Null
