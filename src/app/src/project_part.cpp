@@ -124,6 +124,11 @@ void ProjectPart::onJobFinished(quint64 id)
 void ProjectPart::adoptCatalog(std::shared_ptr<project::Catalog> catalog)
 {
     m_catalog = std::move(catalog);
+    // a file the scan could not open is left out of the catalog: each warning
+    // names one, cold and from the cache alike
+    for (const std::string& warning : m_catalog->warnings()) {
+        log::warning("catalog", "{}", warning);
+    }
     emit catalogReady();
     if (m_selectedRef) {
         // the same key still resolves after the rebuild, or the asset is gone

@@ -120,6 +120,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/switches.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/shortcut_table.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/console_log.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/catalog_status.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/app_settings.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/toast_queue.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/template_drop.cpp

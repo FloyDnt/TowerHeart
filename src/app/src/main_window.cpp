@@ -2,6 +2,7 @@
 
 #include "add_entity_dialog.hpp"
 #include "app_context.hpp"
+#include "catalog_status.hpp"
 #include "edit_history.hpp"
 #include "export_action.hpp"
 #include "icons.hpp"
@@ -189,9 +190,7 @@ void MainWindow::connectProjectStatus()
     connect(&m_context, &AppContext::catalogReady, this, [this]() {
         m_progress->setVisible(false);
         const auto* catalog = m_context.catalog();
-        m_status->setText(QStringLiteral("%1 packs, %2 assets")
-                              .arg(catalog ? catalog->packs().size() : 0)
-                              .arg(catalog ? catalog->assets().size() : 0));
+        m_status->setText(catalog ? QString::fromStdString(catalogStatusText(*catalog)) : QString());
     });
     connect(&m_context, &AppContext::catalogCancelled, this, [this]() {
         // the user stopped the indexing: no dialog, and the next open restarts it
