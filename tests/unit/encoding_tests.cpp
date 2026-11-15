@@ -3,7 +3,6 @@
 // reader hands out is UTF-8. The census counts the strings of the installation
 // that carry a byte above 0x7F, field by field, from the raw bytes.
 
-#include "lua_oracle.hpp"
 #include "test_env.hpp"
 
 #include <th/container/file_kind.hpp>
@@ -20,6 +19,7 @@
 #include <th/map/map.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/pack_scripts.hpp>
+#include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 #include <th/text/localisation.hpp>
 
@@ -416,6 +416,14 @@ bool storesString(ByteSpan code, std::string_view raw)
     return asText(code).find(stored) != std::string_view::npos;
 }
 
+/// The bytes the compiler of the game read for `utf8`: the Windows-1252 form,
+/// or the text itself when the code page lacks one of its characters.
+std::string windows1252Of(std::string_view utf8)
+{
+    Result<std::string> bytes = str::windows1252FromUtf8(utf8);
+    return bytes ? std::move(*bytes) : std::string(utf8);
+}
+
 /// The parser hands the constants out as UTF-8; the census wants the bytes
 /// the chunk stores, which are the Windows-1252 form when the chunk holds
 /// that and the text itself otherwise.
@@ -425,7 +433,7 @@ void addConstants(Census& census, const std::string& key, ByteSpan code, const s
         if (constant.type != script::LuaType::String) {
             continue;
         }
-        const std::string raw = oracle::windows1252Of(constant.string);
+        const std::string raw = windows1252Of(constant.string);
         census.add(key, raw != constant.string && storesString(code, raw) ? raw : constant.string);
     }
     for (const script::LuaFunction& child : function.children) {

@@ -810,5 +810,7 @@ could play.
 ## Licence
 
 MIT — see `LICENSE`. The libraries the tool is built with, and the licences they are used under, are
-listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The game and its content belong to their owners; this
+listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). Both executables carry Lua 5.0.3 (MIT, Copyright (C) 2003-2006
+Tecgraf, PUC-Rio; `licenses/Lua-5.0.3.txt`), built from its released sources in `src/vendor/lua50`: it is the
+compiler of the game's scripts, and an edited script is compiled with it. The game and its content belong to their owners; this
 tool reads files you already have.

@@ -3,7 +3,6 @@
 // The synthetic case builds a pack with such a branch; the [game] cases hold
 // the walk against the installation, where one pack of 192 carries one.
 
-#include "lua_oracle.hpp"
 #include "mini_pack.hpp"
 #include "test_env.hpp"
 
@@ -13,6 +12,7 @@
 #include <th/core/file.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/pack_scripts.hpp>
+#include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 
 #include <algorithm>
@@ -33,7 +33,7 @@ namespace {
 
 Bytes compile(std::string_view source)
 {
-    Result<Bytes> chunk = oracle::compileLua50(source);
+    script::Compiled chunk = script::compile(source);
     REQUIRE(chunk);
     return std::move(*chunk);
 }
@@ -299,7 +299,7 @@ TEST_CASE("every chunk of the campaign records parses and comes back byte for by
                 continue;
             }
             ++decompiled;
-            const Result<Bytes> again = oracle::compileLua50(*source);
+            const script::Compiled again = script::compile(*source);
             REQUIRE(again);
             if (again->size() == code.size() && std::equal(again->begin(), again->end(), code.begin())) {
                 ++identical;

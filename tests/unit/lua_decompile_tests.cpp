@@ -1,13 +1,13 @@
 // The decompiler of the Lua 5.0 byte code and the compiler it is held
-// against. The oracle is Lua 5.0.3 built from its own sources; loop A proves
+// against. The compiler is Lua 5.0.3 built from its own sources; loop A proves
 // it on the maps, which store the source beside the byte code: compiling the
 // stored source has to give back the stored bytes, one for one.
 
-#include "lua_oracle.hpp"
 #include "test_env.hpp"
 
 #include <th/core/file.hpp>
 #include <th/map/map.hpp>
+#include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 
 #include <algorithm>
@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace th;
@@ -175,9 +176,9 @@ void runLoopA(const map::Map& m, LoopA& totals)
             continue;
         }
         totals.withCode += 1;
-        Result<Bytes> compiled = oracle::compileLua50(entry.source);
+        script::Compiled compiled = script::compile(entry.source);
         if (!compiled) {
-            totals.mismatches.push_back(entry.name + ": " + compiled.error().message);
+            totals.mismatches.push_back(entry.name + ": " + compiled.error->text());
             continue;
         }
         if (*compiled == entry.bytecode) {
@@ -197,12 +198,12 @@ struct RoundTrip
     std::string detail; // what went wrong
 };
 
-RoundTrip roundTrip(std::string_view source, oracle::Numerals numerals = oracle::Numerals::Game)
+RoundTrip roundTrip(std::string_view source, script::Numerals numerals = script::Numerals::Game)
 {
     RoundTrip r;
-    Result<Bytes> original = oracle::compileLua50(source, "", numerals);
+    script::Compiled original = script::compile(source, numerals);
     if (!original) {
-        r.detail = "does not compile: " + original.error().message;
+        r.detail = "does not compile: " + original.error->text();
         return r;
     }
     Result<script::LuaChunk> chunk = script::parseChunk(*original);
@@ -216,9 +217,9 @@ RoundTrip roundTrip(std::string_view source, oracle::Numerals numerals = oracle:
         return r;
     }
     r.text = *text;
-    Result<Bytes> again = oracle::compileLua50(*text, "", numerals);
+    script::Compiled again = script::compile(*text, numerals);
     if (!again) {
-        r.detail = "the decompiled text does not compile: " + again.error().message;
+        r.detail = "the decompiled text does not compile: " + again.error->text();
         return r;
     }
     if (*again != *original) {
@@ -245,7 +246,7 @@ void checkRoundTrip(std::string_view source, std::string_view expected = {})
     }
 }
 
-/// Round trip of stored byte code: decompile, compile with the oracle, compare.
+/// Round trip of stored byte code: decompile, compile again, compare.
 struct GameRoundTrip
 {
     u64 chunks = 0;
@@ -272,16 +273,9 @@ void runGameRoundTrip(ByteSpan bytecode, const std::string& where, GameRoundTrip
     }
     // Six chunks of the game keep fractions as doubles; the constants say
     // which compiler built a chunk.
-    oracle::Numerals numerals = oracle::Numerals::Game;
-    for (const script::LuaConstant& k : chunk->main.constants) {
-        if (k.type == script::LuaType::Number && k.number != std::floor(k.number) &&
-            static_cast<f64>(static_cast<f32>(k.number)) != k.number) {
-            numerals = oracle::Numerals::Double;
-        }
-    }
-    Result<Bytes> again = oracle::compileLua50(*text, "", numerals);
+    script::Compiled again = script::compile(*text, script::numeralsOf(*chunk));
     if (!again) {
-        totals.mismatches.push_back(where + ": the decompiled text does not compile: " + again.error().message + "\n" +
+        totals.mismatches.push_back(where + ": the decompiled text does not compile: " + again.error->text() + "\n" +
                                     *text);
         return;
     }
@@ -294,10 +288,10 @@ void runGameRoundTrip(ByteSpan bytecode, const std::string& where, GameRoundTrip
 
 } // namespace
 
-TEST_CASE("the oracle writes chunks in the layout of the game", "[script]")
+TEST_CASE("the compiler writes chunks in the layout of the game", "[script]")
 {
-    Result<Bytes> compiled = oracle::compileLua50("SetMetaBool(\"D1_SUB1_C_GATE\", true)");
-    REQUIRE(compiled.ok());
+    script::Compiled compiled = script::compile("SetMetaBool(\"D1_SUB1_C_GATE\", true)");
+    REQUIRE(bool(compiled));
     Result<script::LuaChunk> chunk = script::parseChunk(*compiled);
     REQUIRE(chunk.ok());
     CHECK(chunk->size == compiled->size());
@@ -316,10 +310,10 @@ TEST_CASE("the oracle writes chunks in the layout of the game", "[script]")
     CHECK(chunk->main.constants[1].string == "D1_SUB1_C_GATE");
 }
 
-TEST_CASE("the oracle rebuilds c_open_gate from its ten lines", "[script]")
+TEST_CASE("the compiler rebuilds c_open_gate from its ten lines", "[script]")
 {
-    Result<Bytes> compiled = oracle::compileLua50(kOpenGateSource);
-    REQUIRE(compiled.ok());
+    script::Compiled compiled = script::compile(kOpenGateSource);
+    REQUIRE(bool(compiled));
     CHECK(compiled->size() == 263);
     Result<script::LuaChunk> chunk = script::parseChunk(*compiled);
     REQUIRE(chunk.ok());
@@ -347,18 +341,73 @@ TEST_CASE("the oracle rebuilds c_open_gate from its ten lines", "[script]")
     CHECK(script::disassemble(*chunk) == expected);
 }
 
-TEST_CASE("the oracle reports a chunk that does not compile", "[script]")
+TEST_CASE("the compiler reports a text that does not compile with its line", "[script]")
 {
-    Result<Bytes> compiled = oracle::compileLua50("x = = 1", "=broken");
-    REQUIRE_FALSE(compiled.ok());
-    CHECK(compiled.error().message.find("broken:1:") != std::string::npos);
+    const script::Compiled compiled = script::compile("x = 1\ny = = 2");
+    REQUIRE_FALSE(compiled);
+    CHECK(compiled.error->line == 2);
+    CHECK(compiled.error->text() == "line 2: " + compiled.error->message);
+    CHECK(compiled.error->message.find("near") != std::string::npos);
 
     // An empty chunk is a single RETURN.
-    Result<Bytes> empty = oracle::compileLua50("");
-    REQUIRE(empty.ok());
+    script::Compiled empty = script::compile("");
+    REQUIRE(empty);
     Result<script::LuaChunk> chunk = script::parseChunk(*empty);
     REQUIRE(chunk.ok());
     CHECK(chunk->main.code.size() == 1);
+}
+
+TEST_CASE("the compiler takes the text back to Windows-1252 and refuses a character it lacks", "[script]")
+{
+    // the euro sign is byte 0x80 of the code page, the left arrow is none
+    const script::Compiled euro = script::compile("x = \"\xE2\x82\xAC\"");
+    REQUIRE(euro);
+    Result<script::LuaChunk> chunk = script::parseChunk(*euro);
+    REQUIRE(chunk);
+    CHECK(std::string_view(reinterpret_cast<const char*>(euro->data()), euro->size()).find("\x80") !=
+          std::string_view::npos);
+    const script::Compiled arrow = script::compile("x = 1\ny = 2\nz = \"\xE2\x86\x90\"");
+    REQUIRE_FALSE(arrow);
+    CHECK(arrow.error->line == 3);
+    CHECK(arrow.error->message.find("U+2190") != std::string::npos);
+}
+
+TEST_CASE("the compiler takes calls from several threads in turn", "[script]")
+{
+    // the numerals are a setting of the compiler: two threads asking for
+    // both readings at once must each get their own
+    std::vector<f64> seen(64);
+    std::vector<std::thread> threads;
+    for (size_t t = 0; t < 4; ++t) {
+        threads.emplace_back([&seen, t] {
+            for (size_t i = t; i < seen.size(); i += 4) {
+                const script::Numerals numerals = i % 2 == 0 ? script::Numerals::Game : script::Numerals::Double;
+                const script::Compiled compiled = script::compile("x = 0.2", numerals);
+                Result<script::LuaChunk> chunk = compiled ? script::parseChunk(*compiled) : Error("no byte code");
+                seen[i] = chunk ? chunk->main.constants[1].number : -1.0;
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    for (size_t i = 0; i < seen.size(); ++i) {
+        CHECK(seen[i] == (i % 2 == 0 ? static_cast<f64>(0.2f) : 0.2));
+    }
+}
+
+TEST_CASE("the compiler compiles a chunk the way its stored byte code was", "[script]")
+{
+    const script::Compiled game = script::compile("x = 0.2");
+    const script::Compiled plain = script::compile("x = 0.25 + 0.1", script::Numerals::Double);
+    REQUIRE(game);
+    REQUIRE(plain);
+    const Result<script::LuaChunk> gameChunk = script::parseChunk(*game);
+    const Result<script::LuaChunk> plainChunk = script::parseChunk(*plain);
+    REQUIRE(gameChunk);
+    REQUIRE(plainChunk);
+    CHECK(script::numeralsOf(*gameChunk) == script::Numerals::Game);
+    CHECK(script::numeralsOf(*plainChunk) == script::Numerals::Double);
 }
 
 TEST_CASE("loop A: the stored source of every SlaveCamp script compiles to its byte code", "[script][game]")
@@ -420,19 +469,19 @@ TEST_CASE("loop A: the stored source of every map script compiles to its byte co
     CHECK(totals.equal == 4888);
 }
 
-TEST_CASE("the oracle reads numerals the way the game did", "[script]")
+TEST_CASE("the compiler reads numerals the way the game did", "[script]")
 {
     // 0.2 is the float 0.2f widened; the nine digit ids stay exact.
-    Result<Bytes> game = oracle::compileLua50("x = 0.2 + 574619671");
-    REQUIRE(game.ok());
+    script::Compiled game = script::compile("x = 0.2 + 574619671");
+    REQUIRE(bool(game));
     Result<script::LuaChunk> chunk = script::parseChunk(*game);
     REQUIRE(chunk.ok());
     REQUIRE(chunk->main.constants.size() == 3);
     CHECK(chunk->main.constants[1].number == static_cast<f64>(0.2f));
     CHECK(chunk->main.constants[2].number == 574619671.0);
 
-    Result<Bytes> plain = oracle::compileLua50("x = 0.2 + 574619671", "", oracle::Numerals::Double);
-    REQUIRE(plain.ok());
+    script::Compiled plain = script::compile("x = 0.2 + 574619671", script::Numerals::Double);
+    REQUIRE(bool(plain));
     Result<script::LuaChunk> chunkPlain = script::parseChunk(*plain);
     REQUIRE(chunkPlain.ok());
     REQUIRE(chunkPlain->main.constants.size() == 3);
@@ -447,8 +496,8 @@ TEST_CASE("listing and decompiled text of TH_LUA_SNIPPET", "[.snippet]")
         SUCCEED("TH_LUA_SNIPPET is not set");
         return;
     }
-    Result<Bytes> compiled = oracle::compileLua50(snippet);
-    REQUIRE(compiled.ok());
+    script::Compiled compiled = script::compile(snippet);
+    REQUIRE(bool(compiled));
     Result<script::LuaChunk> chunk = script::parseChunk(*compiled);
     REQUIRE(chunk.ok());
     WARN(script::disassemble(*chunk));
@@ -607,16 +656,16 @@ TEST_CASE("round trip: loops", "[script][decompile]")
 
 TEST_CASE("the decompiler refuses what the game never compiled", "[script][decompile]")
 {
-    Result<Bytes> closure = oracle::compileLua50("f = function() end\n");
-    REQUIRE(closure.ok());
+    script::Compiled closure = script::compile("f = function() end\n");
+    REQUIRE(bool(closure));
     Result<script::LuaChunk> chunk = script::parseChunk(*closure);
     REQUIRE(chunk.ok());
     Result<std::string> text = script::decompile(*chunk);
     REQUIRE_FALSE(text.ok());
     CHECK(text.error().message.find("CLOSURE not used by the game") != std::string::npos);
 
-    Result<Bytes> table = oracle::compileLua50("t.x = 1\n");
-    REQUIRE(table.ok());
+    script::Compiled table = script::compile("t.x = 1\n");
+    REQUIRE(bool(table));
     chunk = script::parseChunk(*table);
     REQUIRE(chunk.ok());
     text = script::decompile(*chunk);

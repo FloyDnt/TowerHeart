@@ -4,13 +4,13 @@
 // byte code, and which places come back byte for byte when every chunk is
 // written again with the bytes compiled from its own decompiled text.
 
-#include "lua_oracle.hpp"
 #include "test_env.hpp"
 
 #include <th/container/list.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 #include <th/lab/script_edit.hpp>
+#include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 
 #include <algorithm>
@@ -43,19 +43,6 @@ std::vector<std::filesystem::path> filesWith(const std::filesystem::path& root, 
     }
     std::sort(out.begin(), out.end());
     return out;
-}
-
-/// The numerals a chunk was compiled with: six chunks of the maps keep a
-/// fraction no float holds, the compiler of the game read every fraction as a float.
-oracle::Numerals numeralsOf(const script::LuaChunk& chunk)
-{
-    for (const script::LuaConstant& k : chunk.main.constants) {
-        if (k.type == script::LuaType::Number && k.number != std::floor(k.number) &&
-            static_cast<f64>(static_cast<f32>(k.number)) != k.number) {
-            return oracle::Numerals::Double;
-        }
-    }
-    return oracle::Numerals::Game;
 }
 
 /// The list an entry holds, or the list of the record it holds.
@@ -168,9 +155,9 @@ std::string joinedSource(ByteSpan file, const Entry& lines)
     return text;
 }
 
-bool compilesTo(const std::string& source, ByteSpan code, oracle::Numerals numerals)
+bool compilesTo(const std::string& source, ByteSpan code, script::Numerals numerals)
 {
-    const Result<Bytes> compiled = oracle::compileLua50(source, "", numerals);
+    const script::Compiled compiled = script::compile(source, numerals);
     return compiled && std::equal(compiled->begin(), compiled->end(), code.begin(), code.end());
 }
 
@@ -200,7 +187,7 @@ void countChunk(ByteSpan file, const ChunkSite& site, const script::LuaChunk& ch
         facts.tails += 1;
     }
     facts.otherSizes += sizeTwins(file, site.block, chunk.size);
-    const oracle::Numerals numerals = numeralsOf(chunk);
+    const script::Numerals numerals = script::numeralsOf(chunk);
     if (const Entry* lines = site.block.find(21)) {
         facts.sources += 1;
         facts.linesBack += linesComeBack(file, *lines) ? 1 : 0;
@@ -308,9 +295,9 @@ void rewriteFile(const std::filesystem::path& path, std::map<std::string, Rewrit
         REQUIRE(chunk);
         Bytes written(code.begin(), code.end());
         const Result<std::string> text = script::decompile(*chunk);
-        const Result<Bytes> compiled =
-            text ? oracle::compileLua50(*text, "", numeralsOf(*chunk)) : Result<Bytes>(text.error());
-        if (compiled && *compiled == written) {
+        const script::Compiled compiled =
+            text ? script::compile(*text, script::numeralsOf(*chunk)) : script::Compiled{};
+        if (text && compiled && *compiled == written) {
             facts.fromText += 1;
         } else {
             facts.asStored += 1;
@@ -417,10 +404,10 @@ LongerChunk writeLonger(const std::filesystem::path& path, std::string_view name
     const Result<std::string> text = script::decompile(*chunk);
     REQUIRE(text);
     LongerChunk out{*before, {}, *at, {}, *text + "\nSetMetaBool(\"TH_WRITTEN_BACK\", true)"};
-    Result<Bytes> code = oracle::compileLua50(out.source, "", numeralsOf(*chunk));
+    script::Compiled code = script::compile(out.source, script::numeralsOf(*chunk));
     REQUIRE(code);
     CHECK(code->size() > at->bytecode.size());
-    out.code = std::move(*code);
+    out.code = std::move(code.bytecode);
     Result<Bytes> written = lab::writeChunk(*before, *at, out.code, lab::sourceLines(out.source));
     REQUIRE(written);
     Result<lab::EditableFile> after = lab::openEditable(std::move(*written), file::extension(path));

@@ -1,11 +1,10 @@
 // The script exporter: the byte code of the game as source, as the listing
 // beside it and as the source the record stored. The synthetic cases compile
-// their chunks with the oracle (Lua 5.0.3 itself) and hold every written file
+// their chunks with the compiler of th_script (Lua 5.0.3 itself) and hold every written file
 // against what th_script answers for the same chunk; the [game] cases run over
 // the installation and are skipped unless TH_GAME_ROOT is set. The [.sweep]
 // one writes every chunk there is and is left out of a plain run.
 
-#include "lua_oracle.hpp"
 #include "test_env.hpp"
 
 #include <th/core/byte_writer.hpp>
@@ -17,6 +16,7 @@
 #include <th/map/map.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/pack_cache.hpp>
+#include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 
 #include <algorithm>
@@ -91,7 +91,7 @@ std::vector<std::string> namesUnder(const std::filesystem::path& dir)
 /// A chunk of byte code compiled the way the game compiled its scripts.
 Bytes compile(std::string_view source)
 {
-    Result<Bytes> chunk = oracle::compileLua50(source);
+    script::Compiled chunk = script::compile(source);
     REQUIRE(chunk);
     return std::move(*chunk);
 }
@@ -215,7 +215,7 @@ TEST_CASE("a chunk goes out as the source, the listing and the stored source", "
     CHECK(file::toUtf8(written->written[0].filename()) == "Beetle_lua_0.lua");
     CHECK(textOf(written->written[0]) == *decompiled);
     // and what came out compiles back to the bytes it was read from
-    const Result<Bytes> again = oracle::compileLua50(*decompiled);
+    const script::Compiled again = script::compile(*decompiled);
     REQUIRE(again);
     CHECK(*again == code);
 

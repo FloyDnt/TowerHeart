@@ -65,7 +65,8 @@ contains:
 - The Microsoft Visual C++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`, `concrt140.dll`), which Microsoft
   allows to be redistributed with an application, so that the archive starts on a machine without it.
 
-The archive also carries `LICENSE`, this file, and a `licenses/` folder: the LGPL v3 text (`LGPL-3.0.txt`, for Qt)
+The archive also carries `LICENSE`, this file, and a `licenses/` folder: the LGPL v3 text (`LGPL-3.0.txt`, for Qt),
+the licence of Lua 5.0.3 (`Lua-5.0.3.txt`, the compiler linked into both executables)
 and the `copyright` file of every vcpkg package that ends up in the binaries (`glm`, `glad`, `nlohmann-json`,
 `stb`, `cxxopts`, `minimp3`, `drlibs`, and `ffmpeg` when the build has the `video` feature).
 
@@ -73,13 +74,14 @@ and the `copyright` file of every vcpkg package that ends up in the binaries (`g
 
 | Item | Where | Licence | Used for |
 |---|---|---|---|
-| Lua 5.0.3 (core and `lauxlib`, byte for byte as released) | `tests/vendor/lua50` | MIT, Copyright (C) 2003-2006 Tecgraf, PUC-Rio (`COPYRIGHT` in the same folder) | the compiler the script tests compare the decompiler against; built as a static library that only `th_tests` links, never shipped |
+| Lua 5.0.3 (core and `lauxlib`, byte for byte as released) | `src/vendor/lua50` | MIT, Copyright (C) 2003-2006 Tecgraf, PUC-Rio (`COPYRIGHT` in the same folder; the same text as `licenses/Lua-5.0.3.txt`, which the archive ships) | the compiler of the game's scripts: a static library that `th_script` links, so `thcli.exe` and `TowerHeart.exe` compile an edited script with it; the tests compare the decompiler against it |
 
-`licenses/LGPL-3.0.txt` is the text of the GNU LGPL v3, kept for the archive; it is a licence text, not code.
+`licenses/LGPL-3.0.txt` is the text of the GNU LGPL v3 and `licenses/Lua-5.0.3.txt` the licence of Lua 5.0.3, kept
+for the archive; they are licence texts, not code.
 
 This is the only third-party source in the repository. The check: a search for licence and copyright notices
 (`Copyright`, `SPDX`, `Licensed under`, `Permission is hereby`) under `src/`, `tests/`, `scripts/`, `cmake/` and
-`.github/` finds files only in `tests/vendor/lua50`.
+`.github/` finds files only in `src/vendor/lua50`.
 
 ## Fonts, icons and other resources of the application
 

@@ -1,7 +1,3 @@
-# The compiler oracle of the script tests: Lua 5.0.3 itself, test only.
-add_subdirectory(vendor/lua50)
-add_subdirectory(oracle)
-
 add_executable(th_tests
     unit/byte_reader_tests.cpp
     unit/mapped_file_tests.cpp
@@ -145,7 +141,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/system_tables.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/cell_text.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_cli_commands th_lua_oracle Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_cli_commands Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the

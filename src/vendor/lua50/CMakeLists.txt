@@ -1,7 +1,7 @@
 # Lua 5.0.3 as released on lua.org, unmodified (MIT, see COPYRIGHT): the
-# compiler the script tests hold the decompiler against. Only the core and
-# lauxlib are built; the standard libraries, the interpreter and luac are not
-# part of this copy. Nothing outside the tests links it.
+# compiler of the game's scripts, which th_script links to compile an edited
+# script. Only the core and lauxlib are built; the standard libraries, the
+# interpreter and luac are not part of this copy.
 add_library(lua50 STATIC
     src/lapi.c
     src/lcode.c
@@ -24,8 +24,8 @@ add_library(lua50 STATIC
     src/lzio.c
     src/lib/lauxlib.c
 )
-# The oracle reads the compiled prototype straight out of the state, so the
-# internal headers are exported along with the public ones.
+# The dump of th_script reads the compiled prototype straight out of the
+# state, so the internal headers are exported along with the public ones.
 target_include_directories(lua50 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(MSVC)
     target_compile_definitions(lua50 PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -42,4 +42,4 @@ if(MSVC)
         string(REPLACE "/O2" "/O1" CMAKE_C_FLAGS_${config} "${CMAKE_C_FLAGS_${config}}")
     endforeach()
 endif()
-set_target_properties(lua50 PROPERTIES FOLDER "Tests/Vendor")
+set_target_properties(lua50 PROPERTIES FOLDER "Vendor")
