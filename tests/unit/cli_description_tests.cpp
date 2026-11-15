@@ -289,6 +289,35 @@ TEST_CASE("help of one subcommand prints its forms alone", "[cli]")
     CHECK(flag == help);
 }
 
+TEST_CASE("no line of the help is longer than its width but a word that is longer by itself", "[cli]")
+{
+    std::vector<std::vector<std::string>> calls{{"help"}};
+    for (const Command& command : commandTable()) {
+        calls.push_back({"help", std::string(command.name)});
+        for (const Command& subcommand : command.description->subcommands) {
+            calls.push_back({"help", std::string(command.name), std::string(subcommand.name)});
+        }
+    }
+    size_t lines = 0;
+    std::set<std::string> longWords;
+    for (const std::vector<std::string>& call : calls) {
+        const std::string help = captured(stdout, "help_width.txt", [&] { CHECK(runHelp(argsOf(call)) == 0); });
+        std::istringstream in(help);
+        for (std::string row; std::getline(in, row); ++lines) {
+            if (row.size() <= kHelpWidth) {
+                continue;
+            }
+            const size_t first = row.find_first_not_of(' ');
+            const std::string word = row.substr(first);
+            INFO(call.back() << ": " << row);
+            CHECK(word.find(' ') == std::string::npos);
+            longWords.insert(word);
+        }
+    }
+    CHECK(lines > 1000);
+    CHECK(longWords.empty());
+}
+
 TEST_CASE("help of a name no command or subcommand has is refused as an unknown command is", "[cli]")
 {
     for (const std::vector<std::string>& words : std::vector<std::vector<std::string>>{
