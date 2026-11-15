@@ -150,6 +150,11 @@ struct OutlinerViewNode
 /// spawn points of a spawn group. Nothing for the other rows.
 [[nodiscard]] std::vector<u32> outlinerSelectionOf(const OutlinerRow& row);
 
+/// What the status bar says when a click on `row` selects nothing: a spawn
+/// group with no spawn point on the map, a group or a section with no entity
+/// placed. Empty for every other row, and for one that selects something.
+[[nodiscard]] std::string outlinerNothingText(const OutlinerRow& row);
+
 /// The hidden set with `ids` hidden (`hide`) or shown again, sorted and each
 /// once.
 [[nodiscard]] std::vector<u32> withHidden(std::vector<u32> hidden, std::span<const u32> ids, bool hide);

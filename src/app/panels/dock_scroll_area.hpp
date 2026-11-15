@@ -10,6 +10,11 @@ namespace th::app {
 /// The area asks for the height of a few lines and scrolls the rest; its width
 /// and the size it prefers are those of the contents, so the docks lay out as
 /// they would without it while the window is tall enough.
+///
+/// A combo or spin box inside takes the wheel only while it has the keyboard
+/// focus, which a click gives it and a pass of the pointer does not; the wheel
+/// over a box without the focus scrolls the area, so scrolling past a box never
+/// changes it.
 class DockScrollArea : public QScrollArea
 {
     Q_OBJECT
@@ -21,6 +26,10 @@ public:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    /// Puts every combo and spin box of the contents under the rule above.
+    void guardBoxes();
 };
 
 } // namespace th::app

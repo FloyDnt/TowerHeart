@@ -313,6 +313,19 @@ std::vector<OutlinerViewNode> filterOutliner(const OutlinerTree& tree, const Out
     return view;
 }
 
+std::string outlinerNothingText(const OutlinerRow& row)
+{
+    if (!outlinerSelectionOf(row).empty()) {
+        return {};
+    }
+    switch (row.kind) {
+    case OutlinerKind::SpawnGroup: return "spawn group " + row.name + " has no spawn point on this map";
+    case OutlinerKind::Group:
+    case OutlinerKind::Section: return row.name + " holds no entity placed on this map";
+    default: return {};
+    }
+}
+
 std::vector<u32> outlinerSelectionOf(const OutlinerRow& row)
 {
     std::vector<u32> ids;
