@@ -553,6 +553,46 @@ TEST_CASE("a record of a namespace named by a number is found with and without a
     CHECK(address->span.end == record->span.end);
 }
 
+TEST_CASE("a script key of the system pack names its record by its path, with or without a catalog", "[lab][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "System.psp");
+    REQUIRE(pack);
+    // a record of the campaign item, in neither the main list nor a namespace
+    const std::string key = "Resources/System.psp|script:70/92/1/0";
+    const AssetRef ref = AssetRef::fromString(key);
+    CHECK_FALSE(lab::recordByChunk(pack->bytes(), pack->topList(), ref.chunk));
+    const std::optional<container::AssetRecord> record = lab::recordOfKey(*pack, ref.chunk);
+    REQUIRE(record);
+    CHECK(record->span.offset == 4'677'476);
+    CHECK(record->span.size() == 775);
+    CHECK(record->record.flagText() == "(191,0,70,0)");
+
+    Result<lab::Target> byKey = lab::openKey(root, key);
+    REQUIRE(byKey);
+    CHECK(byKey->span.offset == record->span.offset);
+    CHECK(byKey->span.end == record->span.end);
+    REQUIRE(byKey->record);
+    CHECK(byKey->record->flagText() == "(191,0,70,0)");
+
+    // the catalog stores the same range for the key
+    const project::Catalog* catalog = gameCatalog();
+    REQUIRE(catalog != nullptr);
+    Result<lab::RecordAddress> address = lab::addressOf(*catalog, ref);
+    REQUIRE(address);
+    CHECK(address->span.offset == record->span.offset);
+    CHECK(address->span.end == record->span.end);
+
+    // every other chunk as before; a path that leads nowhere names nothing
+    CHECK_FALSE(lab::recordOfKey(*pack, "script:70/92/1/99999").has_value());
+    CHECK_FALSE(lab::openKey(root, "Resources/System.psp|script:70/92/1/99999"));
+    Result<container::Pack> goldMine = container::Pack::open(root / "Resources" / "Env Dwarf - Gold Mine.prp");
+    REQUIRE(goldMine);
+    const std::optional<container::AssetRecord> preset = lab::recordOfKey(*goldMine, "[2957]0\\0");
+    REQUIRE(preset);
+    CHECK(preset->span.offset == 8'511);
+}
+
 TEST_CASE("the byte of material field 40 takes its four values in the unlit class", "[lab][game]")
 {
     const project::Catalog* catalog = gameCatalog();

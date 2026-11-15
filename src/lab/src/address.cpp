@@ -4,6 +4,7 @@
 #include <th/core/strings.hpp>
 #include <th/lab/address.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/pack_scripts.hpp>
 
 #include <algorithm>
 
@@ -57,6 +58,24 @@ std::optional<container::AssetRecord> recordByChunk(ByteSpan pack, const contain
         }
     }
     return std::nullopt;
+}
+
+std::optional<container::AssetRecord> recordOfKey(const container::Pack& pack, std::string_view chunk)
+{
+    const std::string_view path = project::scriptChunkPath(chunk);
+    if (path.empty()) {
+        return recordByChunk(pack.bytes(), pack.topList(), chunk);
+    }
+    const std::optional<project::PackScriptRecord> script = project::packScriptRecordAt(pack, path);
+    if (!script) {
+        return std::nullopt;
+    }
+    container::AssetRecord out;
+    out.record = container::parseRecord(pack.bytes(), script->span).value_or(container::Record{});
+    out.chunk = std::string(chunk);
+    out.name = script->name;
+    out.span = script->span;
+    return out;
 }
 
 std::string Target::label() const
@@ -130,7 +149,7 @@ Result<Target> openKey(const std::filesystem::path& root, std::string_view key)
     if (!pack) {
         return pack.error();
     }
-    const std::optional<container::AssetRecord> record = recordByChunk(pack->bytes(), pack->topList(), ref.chunk);
+    const std::optional<container::AssetRecord> record = recordOfKey(*pack, ref.chunk);
     if (!record) {
         return Error("no record with the chunk " + ref.chunk + " in " + file::toUtf8(path.filename()));
     }

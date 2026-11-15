@@ -207,3 +207,26 @@ TEST_CASE("an export with an asset it cannot write ends with 1 and its report be
     CHECK(document->get("written").asArray().size() == 1);
     std::filesystem::remove_all(out);
 }
+
+TEST_CASE("the reading forms of lab take a script key and the writing ones refuse it with the walk", "[cli][game]")
+{
+    const std::string game = file::toUtf8(th::test::gameRootOrSkip());
+    const std::filesystem::path out = th::test::scratchFolder("th_cli_script_key");
+    const std::string key = "Resources/System.psp|script:70/92/1/0";
+    const Ran tree = dispatched({"lab", "tree", game, key, "--depth", "1"});
+    CHECK(tree.code == 0);
+    CHECK(tree.out.find("(191,0,70,0)") != std::string::npos);
+    const std::vector<std::vector<std::string>> writing{
+        {"lab", "set", game, key, "--field", "2", "--value", "x", "--out", file::toUtf8(out / "set.psp")},
+        {"lab", "copy", game, key, "--out", file::toUtf8(out / "copy.psp")},
+        {"lab", "remove", game, key, "--out", file::toUtf8(out / "remove.psp")},
+    };
+    for (const std::vector<std::string>& line : writing) {
+        INFO(line[1]);
+        const Ran refused = dispatched(line);
+        CHECK(refused.code == 1);
+        CHECK(refused.error.find("script:70/92/1/0 names a script record of the pack") != std::string::npos);
+        CHECK(refused.error.find("lab set <file> --walk 70/92/1/0/<field>") != std::string::npos);
+    }
+    CHECK(std::filesystem::is_empty(out)); // nothing written
+}

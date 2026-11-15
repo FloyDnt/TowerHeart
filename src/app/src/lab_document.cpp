@@ -708,10 +708,10 @@ void LabDocument::open(const AssetRef& ref)
     const ByteSpan all = bytes();
     Span span{0, all.size()};
     if (!ref.chunk.empty()) {
-        // the records the catalog indexes, the namespaces among them, found the
-        // way the command line finds them, whether the catalog is built or not
+        // the records the catalog indexes, the namespaces and the script keys
+        // among them, found the way the command line finds them, catalog or not
         const std::optional<container::AssetRecord> record =
-            m_pack ? lab::recordByChunk(m_pack->bytes(), m_pack->topList(), ref.chunk) : std::nullopt;
+            m_pack ? lab::recordOfKey(*m_pack, ref.chunk) : std::nullopt;
         if (!record) {
             const QString message = QStringLiteral("no record %1 in %2")
                                         .arg(asQt(ref.chunk), QString::fromStdWString(path.filename().wstring()));

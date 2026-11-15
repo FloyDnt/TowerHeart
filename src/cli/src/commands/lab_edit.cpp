@@ -7,6 +7,7 @@
 #include <th/container/packed_pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/container/writer.hpp>
+#include <th/core/asset.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
@@ -21,6 +22,7 @@
 #include <th/map/script_calls.hpp>
 #include <th/map/script_index.hpp>
 #include <th/map/template_index.hpp>
+#include <th/project/pack_scripts.hpp>
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
 
@@ -231,6 +233,21 @@ Status placeEntity(const Args& args, LabPlace& place)
     return Status::success();
 }
 
+/// A script key of the catalog ("script:<path>") names a record outside the
+/// main list and the namespaces, the lists an edit by chunk writes into; a
+/// walk from the top list reaches its fields.
+Status refuseScriptRecord(const std::string& key)
+{
+    const std::string chunk = AssetRef::fromString(key).chunk;
+    const std::string_view path = project::scriptChunkPath(chunk);
+    if (path.empty()) {
+        return Status::success();
+    }
+    return Error(str::format("{} names a script record of the pack, outside the main list and the namespaces an edit "
+                             "by chunk writes into; lab set <file> --walk {}/<field> changes a field of it",
+                             chunk, path));
+}
+
 /// The record `<file>|<chunk>` names, as the place of lab copy and lab
 /// remove; a console pack is refused.
 Status placeRecord(const Args& args, LabPlace& place)
@@ -239,6 +256,9 @@ Status placeRecord(const Args& args, LabPlace& place)
     if (key.find('|') == std::string::npos) {
         return Error("a record is addressed as <file>|<chunk>, the file relative to the game root or a copy "
                      "given by its full path; an entity by --entity <id|name>");
+    }
+    if (Status script = refuseScriptRecord(key); !script) {
+        return script;
     }
     Result<lab::Target> target = lab::openKey(place.gameRoot, key);
     if (!target) {
@@ -487,6 +507,9 @@ Status setRecordTarget(const Args& args, SetTarget& target)
     if (key.find('|') == std::string::npos) {
         return Error("a record is addressed as <file>|<chunk>, the file relative to the game root or a copy "
                      "given by its full path");
+    }
+    if (Status script = refuseScriptRecord(key); !script) {
+        return script;
     }
     Result<lab::Target> found = lab::openKey(target.gameRoot, key);
     if (!found) {

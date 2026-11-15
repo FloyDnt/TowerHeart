@@ -559,8 +559,10 @@ report: out/report.json
 
 ### Format Lab on the command line
 
-The Format Lab reads a record by `<file>|<chunk>` under the game root. These commands print what the
-Format Lab window shows:
+The Format Lab reads a record by `<file>|<chunk>` under the game root; a script record of the system pack
+goes by the key the catalog gives it, `Resources/System.psp|script:70/92/1/0`, which `lab tree`, `lab hex`,
+`lab diff` and `lab find` take and `lab set`, `lab copy` and `lab remove` refuse (a walk reaches its fields).
+These commands print what the Format Lab window shows:
 
 ```powershell
 $key = "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\10"
