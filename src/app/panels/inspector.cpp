@@ -365,13 +365,20 @@ void addFieldRows(QTreeWidgetItem* parent, ByteSpan bytes, Span record, const th
 /// row once the session holds an edit of that field.
 /// Keeps the name column of a tree whose first column is sized to its contents
 /// from taking the whole width: the column stops where a share of the view is
-/// left to the values, which then end left of whatever scroll bar takes its
-/// share of a narrow dock, and a name too long for it is cut.
+/// left to the values, the header is as wide as the view, so the values end
+/// at the edge of the scroll bar, and a name or a value too long is elided.
 class NameColumnLimit : public QObject
 {
 public:
     explicit NameColumnLimit(QTreeView* tree) : QObject(tree), m_tree(tree)
     {
+        // a stretched last section never shrinks below the size it had when
+        // the stretch was set, the default 100 px: set again from the least
+        // size, it ends at the edge of the view however narrow
+        QHeaderView* header = tree->header();
+        header->setStretchLastSection(false);
+        header->resizeSection(header->count() - 1, header->minimumSectionSize());
+        header->setStretchLastSection(true);
         tree->viewport()->installEventFilter(this);
     }
 
