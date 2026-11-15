@@ -87,6 +87,12 @@ void AppContext::wireParts()
     connect(&m_edits, &EditsPart::stepLanded, &m_map, &MapPart::followStep);
     connect(&m_edits, &EditsPart::sessionDropped, &m_map, &MapPart::followDiscard);
     connect(&m_edits, &EditsPart::bytesChanged, &m_text, &TextPart::followFile);
+    // a script of an edited file is read from its session, and read again after a step
+    m_sources.setSessionBytes([this](const std::filesystem::path& file) {
+        const EditSessions::Session session = m_edits.session(file);
+        return session ? session->sharedBytes() : std::shared_ptr<const Bytes>();
+    });
+    connect(&m_edits, &EditsPart::bytesChanged, &m_sources, &SourcePart::followFile);
     connect(&m_project, &ProjectPart::catalogAdopted, this, &AppContext::openWhatWaited);
 }
 

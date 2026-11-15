@@ -87,8 +87,8 @@ struct PlaybackState
 [[nodiscard]] ReadState<PlaybackState> readVideoSwitch(std::string_view settings);
 
 /// How the script or the XML document shows its text. The --script and --xml
-/// switches fill what they name; a tab put aside fills the view, the search and
-/// the scroll.
+/// switches fill what they name; a tab put aside fills the view, the search,
+/// the scroll and the text typed into a script.
 struct SourceState
 {
     /// "source", "listing", "stored" of a script, "formatted", "stored" of a
@@ -100,11 +100,18 @@ struct SourceState
     /// The values of the vertical and the horizontal scroll bar of the text.
     std::optional<int> scroll;
     std::optional<int> sideScroll;
+    /// The text typed into the editor of a script and not applied; none when
+    /// the script is not edited or holds what the editor started from.
+    std::optional<std::string> draft;
+    /// The --script switch: "start" edits the text the document starts from,
+    /// "@<path>" the text of a file; `apply` then compiles it as Apply does.
+    std::string edit;
+    bool apply = false;
 };
 
-/// "<record>,view=source|listing|stored,find=<text>,mention=<name>", as the
-/// --script switch spells them; the record (an entry without "=") names the
-/// script and is no part of the view.
+/// "<record>,view=source|listing|stored,find=<text>,mention=<name>,
+/// edit=start|@<path>,apply=1", as the --script switch spells them; the
+/// record (an entry without "=") names the script and is no part of the view.
 [[nodiscard]] ReadState<SourceState> readScriptSwitch(std::string_view settings);
 /// "view=formatted|stored,find=<text>", as the --xml switch spells them.
 [[nodiscard]] ReadState<SourceState> readXmlSwitch(std::string_view settings);

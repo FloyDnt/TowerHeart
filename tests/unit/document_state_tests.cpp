@@ -79,6 +79,17 @@ TEST_CASE("the --script and --xml switches read into the state of a text", "[app
     CHECK(script.state.mention == "Bob_01");
     CHECK_FALSE(script.state.scroll);
     CHECK(readScriptSwitch("7,colour=red").problems == std::vector<std::string>{"unknown script setting: colour=red"});
+    // the editor of a script: the text it starts from or the text of a file, then Apply
+    const auto edited = readScriptSwitch("c_open_gate,edit=@D:/scripts/Gate.lua,apply=1");
+    CHECK(edited.problems.empty());
+    CHECK(edited.state.edit == "@D:/scripts/Gate.lua");
+    CHECK(edited.state.apply);
+    CHECK_FALSE(edited.state.draft);
+    CHECK(readScriptSwitch("c_open_gate,edit=start").state.edit == "start");
+    CHECK(readScriptSwitch("c_open_gate,edit=all").problems ==
+          std::vector<std::string>{"unknown script setting: edit=all"});
+    CHECK(readScriptSwitch("c_open_gate,apply=yes").problems ==
+          std::vector<std::string>{"unknown script setting: apply=yes"});
     const auto xml = readXmlSwitch("view=stored,find=<Item a=1>");
     CHECK(xml.problems.empty());
     CHECK(xml.state.view == "stored");
