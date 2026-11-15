@@ -11,6 +11,7 @@
 #include <th/container/file_kind.hpp>
 #include <th/container/list.hpp>
 #include <th/container/pack.hpp>
+#include <th/container/tree.hpp>
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
@@ -31,6 +32,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 using namespace th;
 using namespace th::test;
@@ -256,6 +258,125 @@ TEST_CASE("a whole file gets the schema of its structure, a bare .env that of th
     CHECK(lab::fileSchema(container::FileKind::DdsTexture, "dds") == nullptr);
     CHECK(lab::fileSchema(container::FileKind::Text, "env") == nullptr);
     CHECK(lab::fileSchema(container::FileKind::Unknown, "omp") == nullptr);
+}
+
+namespace {
+
+/// What the tree of item 120 of a map names: the rows with a name, the records
+/// and those of a class the schema does not know, and the paths of the fields
+/// the class of their record names that read no name.
+struct BodyNames
+{
+    size_t named = 0;
+    size_t records = 0;
+    size_t unknownRecords = 0;
+    std::vector<std::string> missed;
+};
+
+/// The class bytes of the text "(83,6,70,0)".
+std::array<u8, 4> flagOfText(const std::string& text)
+{
+    std::array<u8, 4> flag{};
+    size_t at = 1;
+    for (u8& byte : flag) {
+        const size_t end = text.find_first_of(",)", at);
+        byte = static_cast<u8>(std::stoi(text.substr(at, end - at)));
+        at = end + 1;
+    }
+    return flag;
+}
+
+/// Walks the children of a node of treeJson; `cls` is the class of the record
+/// they stand in and `path` the path of the node inside it.
+void walkNames(const json::Value& node, const lab::ClassSchema* cls, const std::string& path, BodyNames& out)
+{
+    for (const json::Value& child : node.get("children").asArray()) {
+        const std::string inner = lab::joinPath(path, static_cast<u32>(child.get("id").asInt()));
+        const bool named = !child.get("name").asString().empty();
+        out.named += named ? 1 : 0;
+        if (cls != nullptr && !named && lab::fieldEntry(*cls, inner) != nullptr) {
+            out.missed.push_back(std::string(cls->name) + " " + inner);
+        }
+        if (child.has("class")) {
+            const lab::ClassSchema* record =
+                lab::classSchema(flagOfText(child.get("class").asString()), lab::Scope::Map);
+            ++out.records;
+            out.unknownRecords += record != nullptr ? 0 : 1;
+            walkNames(child, record, std::string(), out);
+        } else {
+            walkNames(child, cls, inner, out);
+        }
+    }
+}
+
+BodyNames namesBelow(const json::Value& bodies)
+{
+    BodyNames out;
+    walkNames(bodies, lab::classSchema("map"), "120", out);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("a field of a record nested in a map is named through the outer paths of its classes", "[lab]")
+{
+    const lab::ClassSchema* map = lab::classSchema("map");
+    REQUIRE(map != nullptr);
+    const auto named = [map](std::string_view path, std::vector<lab::RecordOnPath> records = {}) {
+        const lab::NamedField field = lab::nestedField(*map, path, records);
+        return field.schema != nullptr
+                   ? std::string(field.schema->name) + "." + std::string(field.field->name) + " " + field.path
+                   : std::string();
+    };
+    CHECK(named("120") == "map.cutsceneBodies 120");
+    // a body at 120/1/*, a track at 20/1/* of a body, a hook at 40/*/10/1/*
+    CHECK(named("120/1/3/12") == "cutsceneBody.name 12");
+    CHECK(named("120/1/0/20/1/1/20") == "cutsceneTrack.title 20");
+    CHECK(named("120/1/0/40/2/10/1/0/10") == "scriptHook.scriptId 10");
+    // the kinds of event of a track share their outer path: the class bytes of
+    // the record say which, without them none is taken
+    const std::string event = "120/1/0/20/1/0/34/30/1/2";
+    CHECK(named(event + "/40/20").empty());
+    CHECK(named(event + "/40/20", {{event, {99, 6, 70, 0}}}) == "cutsceneDialogue.textKey 40/20");
+    CHECK(named(event + "/40/20", {{event, {97, 6, 70, 0}}}).empty()); // a script has no 40/20
+    // bytes of another class at the place of a body name nothing there
+    CHECK(named("120/1/3/12", {{"120/1/3", {9, 0, 70, 0}}}).empty());
+    // the walk of the classes without class bytes stays as it was
+    CHECK(lab::namedField(*map, "120/1/3/12").schema == nullptr);
+}
+
+TEST_CASE("the tree of a whole map names the fields of its cutscene bodies", "[lab][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::filesystem::path slaveCamp = root / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp";
+    const Result<Bytes> bytes = file::readAll(slaveCamp);
+    REQUIRE(bytes);
+    const Result<u64> main = map::mainListOffset(*bytes);
+    REQUIRE(main);
+    const Result<lab::Target> target = lab::openFile(slaveCamp, *main, std::nullopt);
+    REQUIRE(target);
+    container::TreeLimits limits;
+    limits.maxDepth = 16;
+    limits.maxChildren = 65536;
+    limits.maxNodes = 2'000'000;
+    const container::Node tree = container::buildTree(target->bytes(), target->span, limits);
+    const lab::ClassSchema* schema = lab::fileSchema(container::FileKind::MapFile, "omp");
+    REQUIRE(schema != nullptr);
+    const json::Value doc = lab::treeJson(tree, schema, limits.maxDepth);
+    const json::Value* bodies = nullptr;
+    for (const json::Value& item : doc.get("children").asArray()) {
+        bodies = item.get("id").asInt() == 120 ? &item : bodies;
+    }
+    REQUIRE(bodies != nullptr);
+    CHECK(bodies->get("name").asString() == "cutsceneBodies");
+    const BodyNames names = namesBelow(*bodies);
+    // 2 bodies, 2 tracks, 40 events and 5 script hooks, all of known classes;
+    // 247 of the 635 rows below item 120 carry a name (none did before)
+    CHECK(names.named == 247);
+    CHECK(names.records == 49);
+    CHECK(names.unknownRecords == 0);
+    // every field the class of its record names carries the name
+    CHECK(names.missed.empty());
 }
 
 TEST_CASE("the bare preset beside the Blue Cave map opens with the names of the environment preset", "[lab][game]")

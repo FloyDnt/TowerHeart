@@ -60,6 +60,9 @@ public:
     [[nodiscard]] Span spanOf(const QModelIndex& index) const;
     /// Field path from the record, "" for the root itself.
     [[nodiscard]] std::string pathOf(const QModelIndex& index) const;
+    /// The schema entry of the node, through the records nested on the way to
+    /// it; null for the root and for a field the schema does not name.
+    [[nodiscard]] const lab::FieldEntry* entryAt(const QModelIndex& index) const;
 
     /// The deepest node whose bytes hold `offset`, opening the nodes it passes
     /// through on the way down.

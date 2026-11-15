@@ -180,7 +180,21 @@ const lab::FieldEntry* LabTreeModel::entryOf(const Item& item) const
     if (m_schema == nullptr || item.path.empty()) {
         return nullptr;
     }
-    return lab::fieldEntry(*m_schema, item.path);
+    // the class bytes of the records on the way down say which classes nested
+    // in the one of the file name the rest of the path
+    std::vector<lab::RecordOnPath> records;
+    for (const Item* up = item.parent; up != nullptr && !up->path.empty(); up = up->parent) {
+        if (up->node.record) {
+            records.push_back({up->path, up->node.record->flag});
+        }
+    }
+    return lab::nestedField(*m_schema, item.path, records).field;
+}
+
+const lab::FieldEntry* LabTreeModel::entryAt(const QModelIndex& index) const
+{
+    const Item* item = itemOf(index);
+    return item != nullptr ? entryOf(*item) : nullptr;
 }
 
 Span LabTreeModel::spanOf(const QModelIndex& index) const
@@ -839,8 +853,7 @@ void LabDocument::showValues(u64 offset, const QModelIndex& node)
         card += QStringLiteral("\nField %1 - %2 bytes at %3")
                     .arg(path.empty() ? QStringLiteral("(the record itself)") : asQt(path))
                     .arg(grouped(span.size()), grouped(span.offset));
-        const lab::FieldEntry* named =
-            (m_schema != nullptr && !path.empty()) ? lab::fieldEntry(*m_schema, path) : nullptr;
+        const lab::FieldEntry* named = m_model->entryAt(node);
         if (named != nullptr) {
             card += QStringLiteral("\n%1 - %2, %3\n%4")
                         .arg(asQt(named->name), QString::fromLatin1(lab::typeName(named->type)),
