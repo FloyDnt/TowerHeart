@@ -162,6 +162,24 @@ bool clipOver(bool readerFinished, u64 heldFrames, bool outputGone)
     return outputGone || (readerFinished && heldFrames == 0);
 }
 
+void OutputRelease::arm(u64 nowMs, u64 starts)
+{
+    m_armedAtMs = nowMs;
+    m_starts = starts;
+    m_armed = true;
+}
+
+bool OutputRelease::due(u64 nowMs, u64 starts) const
+{
+    return m_armed && starts == m_starts && nowMs >= m_armedAtMs + m_delayMs;
+}
+
+u64 OutputRelease::waitMs(u64 nowMs) const
+{
+    const u64 at = m_armedAtMs + m_delayMs;
+    return m_armed && nowMs < at ? at - nowMs : 0;
+}
+
 void SoundReader::blendWrap(i16* out, u64 done, u64 count) const
 {
     const u64 length = m_crossfade;

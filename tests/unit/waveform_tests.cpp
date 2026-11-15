@@ -24,6 +24,7 @@ using app::clipOver;
 using app::columnOfFrame;
 using app::frameOfColumn;
 using app::frameOfSeconds;
+using app::OutputRelease;
 using app::playRange;
 using app::reduceWaveform;
 using app::secondsOfFrame;
@@ -292,6 +293,48 @@ TEST_CASE("a clip is over when the output has played what the reader handed out"
         CHECK_FALSE(reader.finished());
         CHECK_FALSE(clipOver(reader.finished(), 0, false));
         CHECK(clipOver(reader.finished(), 0, true));
+    }
+}
+
+TEST_CASE("the output of a finished clip is let go a fixed time after the end", "[waveform]")
+{
+    OutputRelease release(200);
+    CHECK_FALSE(release.due(1000, 1)); // never armed
+
+    SECTION("due once the delay passed, with nothing started since")
+    {
+        release.arm(1000, 1);
+        CHECK_FALSE(release.due(1000, 1));
+        CHECK_FALSE(release.due(1199, 1));
+        CHECK(release.waitMs(1150) == 50);
+        CHECK(release.due(1200, 1));
+        CHECK(release.due(5000, 1));
+        CHECK(release.waitMs(1200) == 0);
+    }
+
+    SECTION("a start after the end is a new output the release never closes")
+    {
+        release.arm(1000, 1);
+        CHECK_FALSE(release.due(1100, 2)); // Play again at the end
+        CHECK_FALSE(release.due(1300, 2)); // the next step of Play all, 50 to 150 ms on
+        CHECK_FALSE(release.due(9000, 2));
+    }
+
+    SECTION("a stop or a seek disarms it")
+    {
+        release.arm(1000, 1);
+        release.disarm();
+        CHECK_FALSE(release.armed());
+        CHECK_FALSE(release.due(1300, 1));
+        CHECK(release.waitMs(1100) == 0);
+    }
+
+    SECTION("armed again at a later end, the delay counts from that end")
+    {
+        release.arm(1000, 1);
+        release.arm(1500, 2);
+        CHECK_FALSE(release.due(1600, 2));
+        CHECK(release.due(1700, 2));
     }
 }
 

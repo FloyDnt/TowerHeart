@@ -5,6 +5,7 @@
 
 #include <th/audio/audio.hpp>
 
+#include <QElapsedTimer>
 #include <QObject>
 
 #include <memory>
@@ -69,11 +70,17 @@ private:
     u64 pull(i16* out, u64 frames);
     /// Opens the device for the clip and starts it at the reader's position.
     bool startOutput();
+    /// Stops the device and whatever release of it was pending.
+    void dropOutput();
     void setPlaying(bool playing);
 
     std::shared_ptr<const audio::AudioClip> m_clip;
     SoundOutput m_output;
     QTimer* m_clock = nullptr;
+    QTimer* m_releaseClock = nullptr; // fires the release of a finished clip
+    OutputRelease m_release;
+    QElapsedTimer m_since;      // the time line of the release
+    u64 m_starts = 0;           // outputs started so far
     mutable std::mutex m_mutex; // guards m_reader against the audio thread
     SoundReader m_reader;
     bool m_playing = false;

@@ -50,6 +50,9 @@ public:
     /// buffers and those it gave the device ahead of the wall clock. The sink
     /// empties its buffer into the device tens of milliseconds before the
     /// device plays the last of it, and a stop drops what the device holds.
+    /// The wall clock counts from the start, so the estimate leaves out the
+    /// time the device took to begin playing and any time the stream stood
+    /// still: it runs early by those, never late.
     [[nodiscard]] u64 heldFrames() const;
 
     /// The device is gone: it ran to the end of the stream, or it was lost.

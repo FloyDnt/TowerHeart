@@ -128,4 +128,32 @@ private:
 /// looping reader never runs out, so only a lost output ends it.
 [[nodiscard]] bool clipOver(bool readerFinished, u64 heldFrames, bool outputGone);
 
+/// When the output of a clip that played out is let go. The end is signalled
+/// at once; the output is stopped a fixed time later, because the frames still
+/// held are an estimate and a stop drops what the device has not played. An
+/// output started after the end was seen (Play again, the next step of Play
+/// all) is a new one, and this release never closes it.
+class OutputRelease
+{
+public:
+    explicit OutputRelease(u64 delayMs) : m_delayMs(delayMs) {}
+
+    /// The end was seen at `nowMs`, the output having been started `starts`
+    /// times so far.
+    void arm(u64 nowMs, u64 starts);
+    void disarm() { m_armed = false; }
+    [[nodiscard]] bool armed() const { return m_armed; }
+    /// Whether the output may be stopped at `nowMs`: armed, the delay passed and
+    /// no start since the end.
+    [[nodiscard]] bool due(u64 nowMs, u64 starts) const;
+    /// Milliseconds until the release is due, 0 when it is or never will be.
+    [[nodiscard]] u64 waitMs(u64 nowMs) const;
+
+private:
+    u64 m_delayMs = 0;
+    u64 m_armedAtMs = 0;
+    u64 m_starts = 0;
+    bool m_armed = false;
+};
+
 } // namespace th::app

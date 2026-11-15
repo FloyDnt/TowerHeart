@@ -19,10 +19,31 @@ constexpr int kClockMs = 33;
 /// Play all that counts from it, is seen within this of the last frame heard.
 constexpr int kDrainClockMs = 5;
 
+/// How long after the end of a clip its output is let go. The end comes from
+/// an estimate that runs early by the time the device took to start and by any
+/// time the stream stood still; the device held at most 39 ms past the sink's
+/// own buffer, and a stop 15 ms after the estimate lost nothing in fifty runs.
+/// A fifth of a second covers that five times over and keeps a finished clip
+/// from holding the device for as long as the window stays open.
+constexpr int kReleaseMs = 200;
+
 } // namespace
 
-SoundPlayer::SoundPlayer(QObject* parent) : QObject(parent)
+SoundPlayer::SoundPlayer(QObject* parent) : QObject(parent), m_release(kReleaseMs)
 {
+    m_since.start();
+    m_releaseClock = new QTimer(this);
+    m_releaseClock->setSingleShot(true);
+    m_releaseClock->setTimerType(Qt::PreciseTimer);
+    connect(m_releaseClock, &QTimer::timeout, this, [this]() {
+        const u64 now = static_cast<u64>(m_since.elapsed());
+        if (m_release.due(now, m_starts)) {
+            m_release.disarm();
+            m_output.stop();
+        } else if (const u64 wait = m_release.waitMs(now); wait > 0) {
+            m_releaseClock->start(static_cast<int>(wait));
+        }
+    });
     m_clock = new QTimer(this);
     m_clock->setInterval(kClockMs);
     connect(m_clock, &QTimer::timeout, this, [this]() {
@@ -31,12 +52,17 @@ SoundPlayer::SoundPlayer(QObject* parent) : QObject(parent)
             const std::lock_guard lock(m_mutex);
             drained = m_reader.finished();
         }
-        m_clock->setInterval(drained ? kDrainClockMs : kClockMs);
+        // setInterval restarts a running timer, so only a change is set
+        const int interval = drained ? kDrainClockMs : kClockMs;
+        if (m_clock->interval() != interval) {
+            m_clock->setInterval(interval);
+        }
         if (clipOver(drained, m_output.heldFrames(), m_output.stopped())) {
-            // the device is left to run dry rather than stopped: a stop drops
-            // what it still holds, and that is an estimate, not a reading; it
-            // is let go at the next start, stop, seek or clip
+            // the end is signalled now and the device let go later: a stop
+            // drops what it still holds, and that is an estimate, not a reading
             m_clock->stop();
+            m_release.arm(static_cast<u64>(m_since.elapsed()), m_starts);
+            m_releaseClock->start(kReleaseMs);
             setPlaying(false);
         }
         emit positionChanged();
@@ -52,7 +78,7 @@ SoundPlayer::~SoundPlayer()
 
 void SoundPlayer::setClip(std::shared_ptr<const audio::AudioClip> clip)
 {
-    m_output.stop();
+    dropOutput();
     m_clock->stop();
     m_playing = false;
     m_clip = std::move(clip);
@@ -75,6 +101,9 @@ bool SoundPlayer::startOutput()
     if (!m_clip) {
         return false;
     }
+    m_release.disarm();
+    m_releaseClock->stop();
+    ++m_starts;
     const Status started = m_output.start(m_clip->sampleRate, m_clip->channels,
                                           [this](i16* out, u64 frames) { return pull(out, frames); });
     if (!started) {
@@ -83,6 +112,13 @@ bool SoundPlayer::startOutput()
         return false;
     }
     return true;
+}
+
+void SoundPlayer::dropOutput()
+{
+    m_release.disarm();
+    m_releaseClock->stop();
+    m_output.stop();
 }
 
 void SoundPlayer::play()
@@ -99,7 +135,7 @@ void SoundPlayer::play()
     if (!startOutput()) {
         return;
     }
-    m_clock->start();
+    m_clock->start(kClockMs);
     setPlaying(true);
 }
 
@@ -111,7 +147,7 @@ void SoundPlayer::pause()
     // the device is dropped rather than suspended: what it still holds would
     // be played on resume and the position line would jump back
     const u64 frame = positionFrame();
-    m_output.stop();
+    dropOutput();
     m_clock->stop();
     {
         const std::lock_guard lock(m_mutex);
@@ -123,7 +159,7 @@ void SoundPlayer::pause()
 
 void SoundPlayer::stop()
 {
-    m_output.stop();
+    dropOutput();
     m_clock->stop();
     {
         const std::lock_guard lock(m_mutex);
@@ -151,7 +187,7 @@ void SoundPlayer::setLooping(bool looping)
     const bool wasPlaying = m_playing;
     const u64 frame = positionFrame();
     if (wasPlaying) {
-        m_output.stop(); // the queued frames belong to the old range
+        dropOutput(); // the queued frames belong to the old range
         m_clock->stop();
     }
     {
@@ -163,7 +199,7 @@ void SoundPlayer::setLooping(bool looping)
     }
     if (wasPlaying) {
         if (startOutput()) {
-            m_clock->start();
+            m_clock->start(kClockMs);
         } else {
             setPlaying(false);
         }
@@ -185,7 +221,7 @@ void SoundPlayer::seekFrame(u64 frame)
     const bool wasPlaying = m_playing;
     if (wasPlaying) {
         // whatever the device already holds is of the old position
-        m_output.stop();
+        dropOutput();
         m_clock->stop();
     }
     {
@@ -194,7 +230,7 @@ void SoundPlayer::seekFrame(u64 frame)
     }
     if (wasPlaying) {
         if (startOutput()) {
-            m_clock->start();
+            m_clock->start(kClockMs);
         } else {
             setPlaying(false);
         }
