@@ -43,8 +43,7 @@ Bytes testMap()
 /// The installation the sessions read their originals from.
 std::filesystem::path testGame()
 {
-    const std::filesystem::path root = std::filesystem::temp_directory_path() / "th_edit_sessions_game";
-    std::filesystem::remove_all(root);
+    const std::filesystem::path root = scratchFolder("th_edit_sessions_game");
     for (const auto& [relative, bytes] : {std::pair{kMap, testMap()}, std::pair{kPack, miniPack()}}) {
         const std::filesystem::path path = root / file::fromUtf8(relative);
         std::filesystem::create_directories(path.parent_path());

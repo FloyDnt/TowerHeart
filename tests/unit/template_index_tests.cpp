@@ -797,9 +797,7 @@ TEST_CASE("the template index of the installation resolves the map references", 
     CHECK(packs.size() == 192);
     CHECK(maps.size() == 37);
 
-    const std::filesystem::path cacheFile =
-        std::filesystem::temp_directory_path() / "th_template_index_game" / "templates.bin";
-    std::filesystem::remove_all(cacheFile.parent_path());
+    const std::filesystem::path cacheFile = scratchFolder("th_template_index_game") / "templates.bin";
 
     const auto coldStart = std::chrono::steady_clock::now();
     Result<map::TemplateIndex> cold = map::TemplateIndex::buildCached(packs, cacheFile);

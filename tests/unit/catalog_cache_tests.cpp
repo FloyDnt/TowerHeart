@@ -421,9 +421,7 @@ TEST_CASE("every asset key in the installation resolves and duplicates are count
 TEST_CASE("the cached catalog of the installation matches a full scan", "[game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
-    const std::filesystem::path cacheFile =
-        std::filesystem::temp_directory_path() / "th_catalog_cache_game" / "catalog.bin";
-    std::filesystem::remove_all(cacheFile.parent_path());
+    const std::filesystem::path cacheFile = scratchFolder("th_catalog_cache_game") / "catalog.bin";
 
     Result<project::Catalog> plain = project::Catalog::build(ContentRoot(root));
     REQUIRE(plain);
@@ -458,9 +456,7 @@ TEST_CASE("the cached catalog of the installation matches a full scan", "[game]"
 TEST_CASE("cancelling the catalog build of the installation stops it quickly", "[catalog][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
-    const std::filesystem::path cacheFile =
-        std::filesystem::temp_directory_path() / "th_catalog_cancel_game" / "catalog.bin";
-    std::filesystem::remove_all(cacheFile.parent_path());
+    const std::filesystem::path cacheFile = scratchFolder("th_catalog_cancel_game") / "catalog.bin";
 
     CancelToken cancel;
     Result<project::Catalog> result = Error("the build never ran");
