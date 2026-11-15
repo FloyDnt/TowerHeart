@@ -76,4 +76,33 @@ struct FileScript
 [[nodiscard]] Result<Bytes> writeChunk(const EditableFile& file, const FileScript& script, ByteSpan bytecode,
                                        const std::optional<std::vector<std::string>>& source);
 
+/// The chunk `name` names in the file, the way `thcli script` names it: on a
+/// map the name of a record (any case) or its number; in a pack the chunk or
+/// the name of a record, or the path of a campaign record or its name. `#<n>`
+/// behind the name picks the chunk of a record that holds several. Refused
+/// when no chunk answers to the name, when chunks of several records do, and
+/// when the record holds several and the name picks none.
+[[nodiscard]] Result<FileScript> findScript(const EditableFile& file, std::string_view name);
+
+/// A script written from its source, and what that did.
+struct ScriptWrite
+{
+    Bytes file;
+    FileScript script; // the chunk as it stood before
+    u64 oldCode = 0;   // the size of the byte code before and after
+    u64 newCode = 0;
+    /// The lines field 21 held and holds; none when the block keeps no source.
+    std::optional<size_t> oldLines;
+    std::optional<size_t> newLines;
+};
+
+/// The script `name` names (findScript) given `source`: its carriage returns
+/// before a line feed dropped, the text compiled the way the stored chunk was
+/// (script::numeralsOf), then written with writeChunk(), the lines of the text
+/// into field 21 where the block keeps one. Refused, and nothing written, for
+/// a place that is not written (scriptPlaceRefusal), a character Windows-1252
+/// lacks and a text that does not compile, each with the line it stands on
+/// ("line 3: ...").
+[[nodiscard]] Result<ScriptWrite> writeScript(const EditableFile& file, std::string_view name, std::string_view source);
+
 } // namespace th::lab

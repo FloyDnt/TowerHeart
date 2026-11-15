@@ -6,6 +6,7 @@
 #include <th/lab/script_edit.hpp>
 #include <th/map/map.hpp>
 #include <th/project/pack_scripts.hpp>
+#include <th/script/compile.hpp>
 
 #include <cstring>
 #include <utility>
@@ -327,6 +328,147 @@ Result<Bytes> writeChunk(const EditableFile& file, const FileScript& script, Byt
         return block.error();
     }
     return replaceAt(file, *place, *block);
+}
+
+namespace {
+
+/// A name as a request gives it: the name of the script, and the chunk of
+/// its record when "#<n>" stands behind it.
+struct ScriptName
+{
+    std::string_view name;
+    std::optional<size_t> chunk;
+};
+
+ScriptName splitName(std::string_view text)
+{
+    const size_t hash = text.rfind('#');
+    if (hash == std::string_view::npos || hash + 1 == text.size() || hash + 4 < text.size() ||
+        text.find_first_not_of("0123456789", hash + 1) != std::string_view::npos) {
+        return {text, std::nullopt};
+    }
+    return {text.substr(0, hash), static_cast<size_t>(std::stoul(std::string(text.substr(hash + 1))))};
+}
+
+/// The script answers to `name`: on a map its record name or its number, in a
+/// pack its chunk, its path or the name of its record.
+bool answersTo(const FileScript& script, std::string_view name)
+{
+    if (str::iequals(script.name, name) || (!script.title.empty() && str::iequals(script.title, name))) {
+        return true;
+    }
+    return script.place == ScriptPlace::MapRecord && !name.empty() &&
+           name.find_first_not_of("0123456789") == std::string_view::npos && name.size() < 10 &&
+           std::stoul(std::string(name)) == script.index;
+}
+
+std::vector<FileScript> scriptsAnswering(const EditableFile& file, std::string_view name)
+{
+    std::vector<FileScript> out;
+    for (FileScript& script : scriptsOf(file)) {
+        if (answersTo(script, name)) {
+            out.push_back(std::move(script));
+        }
+    }
+    return out;
+}
+
+/// The one chunk of `found` the request picks.
+Result<FileScript> pickChunk(std::vector<FileScript> found, std::string_view name, std::optional<size_t> chunk)
+{
+    for (const FileScript& script : found) {
+        if (script.record.offset != found.front().record.offset) {
+            return Error(str::format("{} records answer to {}: name one by its chunk, its path or its number",
+                                     found.size(), name));
+        }
+    }
+    if (chunk) {
+        if (*chunk >= found.size()) {
+            return Error(str::format("{} holds {} chunks; #{} names none of them", name, found.size(), *chunk));
+        }
+        return std::move(found[*chunk]);
+    }
+    if (found.size() > 1) {
+        return Error(str::format("{} holds {} chunks: name one with #0 to #{}", name, found.size(), found.size() - 1));
+    }
+    return std::move(found.front());
+}
+
+std::string withoutCarriageReturns(std::string_view text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (!(text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n')) {
+            out.push_back(text[i]);
+        }
+    }
+    return out;
+}
+
+/// The line count field 21 of the block of `script` holds.
+std::optional<size_t> storedLineCount(const FileScript& script)
+{
+    if (!script.stored) {
+        return std::nullopt;
+    }
+    return sourceLines(*script.stored).size();
+}
+
+} // namespace
+
+Result<FileScript> findScript(const EditableFile& file, std::string_view name)
+{
+    std::vector<FileScript> found = scriptsAnswering(file, name);
+    ScriptName asked{name, std::nullopt};
+    if (found.empty()) {
+        asked = splitName(name);
+        if (asked.chunk) {
+            found = scriptsAnswering(file, asked.name);
+        }
+    }
+    if (found.empty()) {
+        return Error(file.kind == container::FileKind::MapFile
+                         ? str::format("no script of the map answers to {}: a record of item 25 is named by its "
+                                       "name or its number",
+                                       name)
+                         : str::format("no script of the file answers to {}", name));
+    }
+    return pickChunk(std::move(found), asked.name, asked.chunk);
+}
+
+Result<ScriptWrite> writeScript(const EditableFile& file, std::string_view name, std::string_view source)
+{
+    Result<FileScript> script = findScript(file, name);
+    if (!script) {
+        return script.error();
+    }
+    if (std::optional<std::string> refusal = scriptPlaceRefusal(script->place)) {
+        return Error(str::format("{} is a script of a {}: {}", name, scriptPlaceName(script->place), *refusal));
+    }
+    const ByteSpan stored = file.bytes().subspan(static_cast<size_t>(script->bytecode.offset),
+                                                 static_cast<size_t>(script->bytecode.size()));
+    const Result<script::LuaChunk> chunk = script::parseChunk(stored);
+    const std::string text = withoutCarriageReturns(source);
+    script::Compiled compiled = script::compile(text, chunk ? script::numeralsOf(*chunk) : script::Numerals::Game);
+    if (!compiled) {
+        return Error(compiled.error->text());
+    }
+    ScriptWrite out;
+    if (script->stored) {
+        out.newLines = sourceLines(text).size();
+    }
+    Result<Bytes> written =
+        writeChunk(file, *script, compiled.bytecode, script->stored ? std::optional(sourceLines(text)) : std::nullopt);
+    if (!written) {
+        return written.error();
+    }
+    out.file = std::move(*written);
+    out.oldCode = script->bytecode.size();
+    out.newCode = compiled.bytecode.size();
+    out.oldLines = storedLineCount(*script);
+    out.script = std::move(*script);
+    return out;
 }
 
 } // namespace th::lab
