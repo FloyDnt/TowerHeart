@@ -65,11 +65,13 @@ public:
     bool select(const project::AssetEntry* asset);
     [[nodiscard]] const project::AssetEntry* selected() const;
 
-    /// The key of an asset to open as soon as there is a catalog to resolve it
-    /// against: one at a time, the last one asked.
-    void holdForCatalog(const AssetRef& ref) { m_heldAsset = ref; }
-    void dropHeldAsset() { m_heldAsset.reset(); }
-    [[nodiscard]] std::optional<AssetRef> takeHeldAsset() { return std::exchange(m_heldAsset, std::nullopt); }
+    /// The keys of the assets to open as soon as there is a catalog to resolve
+    /// them against, in the order asked: the --open switches of a run, or the
+    /// one asset a part was asked for before the catalog came (a part drops
+    /// what was held before it holds its own).
+    void holdForCatalog(const AssetRef& ref) { m_heldAssets.push_back(ref); }
+    void dropHeldAsset() { m_heldAssets.clear(); }
+    [[nodiscard]] std::vector<AssetRef> takeHeldAssets() { return std::exchange(m_heldAssets, {}); }
 
     /// The key of a file among the edit sessions: its path below the game root,
     /// with forward slashes. `file` is absolute (an entry of the catalog) or
@@ -131,7 +133,7 @@ private:
     std::optional<th::AssetRef> m_selectedRef;
     std::shared_ptr<CatalogSlot> m_catalogSlot;
     u64 m_catalogJob = 0;
-    std::optional<AssetRef> m_heldAsset;
+    std::vector<AssetRef> m_heldAssets;
     std::mutex m_indexMutex;
     std::shared_ptr<const project::Catalog> m_indexCatalog;
     std::shared_ptr<const project::ChunkIndex> m_chunkIndex;

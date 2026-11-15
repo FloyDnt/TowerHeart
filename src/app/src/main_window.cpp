@@ -2385,7 +2385,12 @@ void MainWindow::applyDocumentSwitches(Switches& switches)
 
 void MainWindow::applyOpenSwitches(Switches& switches)
 {
-    if (switches.open.empty()) {
+    if (!switches.tab.empty()) {
+        // after the document of the last --open, when there is one
+        m_tabAfterOpens = !switches.opens.empty();
+        applyTabSwitch(textOf(std::exchange(switches.tab, {})));
+    }
+    if (switches.opens.empty()) {
         if (!switches.exportTo.empty()) {
             log::error("app", "--export needs --open to name what it exports");
         }
@@ -2397,7 +2402,12 @@ void MainWindow::applyOpenSwitches(Switches& switches)
     if (const int part = switches.part ? textOf(*switches.part).toInt() : -1; part >= 0) {
         m_context.selectPartWhenOpened(part);
     }
-    const AssetRef ref = AssetRef::fromString(std::exchange(switches.open, {}));
+    // a tab each, the last one in front; the switches act on the last
+    std::vector<AssetRef> refs;
+    for (const std::string& open : std::exchange(switches.opens, {})) {
+        refs.push_back(AssetRef::fromString(open));
+    }
+    const AssetRef ref = refs.back();
     // before the asset opens, so the switches see it arrive
     applyEditSwitches(ref, textsOf(std::exchange(switches.edits, {})), std::exchange(switches.undo, 0),
                       textOf(std::exchange(switches.saveMod, {})), entitySwitchesOf(std::exchange(switches.moves, {})),
@@ -2405,7 +2415,7 @@ void MainWindow::applyOpenSwitches(Switches& switches)
     if (!switches.exportTo.empty()) {
         applyExportSwitch(ref, std::exchange(switches.exportTo, {}));
     }
-    m_context.openAssetWhenReady(ref);
+    m_context.openAssetsWhenReady(std::move(refs));
 }
 
 void MainWindow::applyExportSwitch(const AssetRef& ref, const std::string& value)
@@ -2610,6 +2620,7 @@ void MainWindow::runPendingEdits()
     if (!folder.isEmpty()) {
         m_context.saveEditsAsMod(file::fromUtf8(folder.toStdString()));
     }
+    applyPendingTab();
 }
 
 void MainWindow::runPendingEdit(PendingEdits& pending)

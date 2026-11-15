@@ -257,6 +257,11 @@ private:
     void applyOpenSwitches(Switches& switches);
     /// --export of the asset `ref` names.
     void applyExportSwitch(const AssetRef& ref, const std::string& value);
+    /// --tab N: the Nth tab of the strip (from 1) comes to the front once the
+    /// documents of the switches have opened and their edits have landed.
+    void applyTabSwitch(const QString& value);
+    /// The same, once nothing is on its way any more.
+    void applyPendingTab();
     /// The --edit lines that set strings, and the report of the edit switches
     /// left without --open.
     void applyStringSwitches(Switches& switches);
@@ -534,6 +539,10 @@ private:
     std::optional<render::Camera> m_pendingCamera;
     /// The rest of the state of a map tab that comes back.
     std::optional<MapState> m_pendingMapState;
+    /// The tab --tab names, from 1, waiting for the documents of the switches.
+    int m_pendingTab = 0;
+    /// --tab waits for the document of the last --open.
+    bool m_tabAfterOpens = false;
     ToastStack* m_toasts = nullptr;
     ViewportWidget* m_viewport = nullptr;
     TextureDocument* m_texture = nullptr;

@@ -28,6 +28,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabBar>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -424,6 +425,9 @@ void MainWindow::documentArrived(Viewer viewer, const AssetRef& ref)
     if (m_tabs.front() == id) {
         m_centre->setCurrentWidget(pageOf(viewer));
         selectTabAsset(ref);
+        // after the switches the opened handler applies next
+        m_tabAfterOpens = false;
+        QTimer::singleShot(0, this, &MainWindow::applyPendingTab);
     }
 }
 
@@ -734,6 +738,31 @@ void MainWindow::frontViewportTab()
     } else {
         m_centre->setCurrentWidget(m_viewport);
     }
+}
+
+void MainWindow::applyTabSwitch(const QString& value)
+{
+    bool number = false;
+    const int tab = value.trimmed().toInt(&number);
+    if (!number || tab < 1) {
+        log::warning("app", "--tab takes the place of a tab in the strip, from 1, not {}", value.toStdString());
+        return;
+    }
+    m_pendingTab = tab;
+    QTimer::singleShot(0, this, &MainWindow::applyPendingTab);
+}
+
+void MainWindow::applyPendingTab()
+{
+    if (m_pendingTab == 0 || m_tabAfterOpens || !m_reading.empty() || m_pendingEdits) {
+        return; // a document or an edit of the switches is still on its way
+    }
+    const auto place = static_cast<size_t>(std::exchange(m_pendingTab, 0) - 1);
+    if (place >= m_tabs.tabs().size()) {
+        log::warning("app", "--tab {}: the strip holds {} tabs", place + 1, m_tabs.tabs().size());
+        return;
+    }
+    activateTab(m_tabs.tabs()[place].id);
 }
 
 void MainWindow::frontTabOfFile(const QString& file)

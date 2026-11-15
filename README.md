@@ -27,7 +27,7 @@ on the command line.
    leaves that map file alone; the *Assets* table lists what is left, and the search field matches
    names and chunk keys (`beetle`, `[FIRE_BEETLE]OBJ`). The *All / Base game / Expansion* box narrows
    the table to one half of the installation. A single click selects a row and fills the *Inspector*;
-   a double click opens it, and a sound plays at once.
+   a double click opens it in the preview tab over the centre, and a sound plays at once (step 11).
 4. **Look at it.**
    - A **model** opens in the viewport: drag with the left button to orbit, with the right or middle
      button to pan, wheel to zoom, `F` to frame, `1` `3` `7` for the front, side and top view, `F5` for
@@ -139,6 +139,24 @@ on the command line.
     out of the selection, and a group row selects only the objects shown. The search field narrows
     the tree to the names, templates and ids that hold the text, *Families* to the families of the *Map*
     panel, *Selected only* to the selection. A copy, a new object and a removal change the rows in place.
+11. **Keep several documents open.** Every document opens in a tab of the strip over the centre. What is
+    opened by browsing (a double click in *Content*, *Assets* or *Dialogue*, a link of the *Inspector*)
+    takes the preview tab, whose title is in italics, and replaces what it showed, so listening through
+    thirty sounds leaves one tab. A tab is kept when its title is double-clicked, by *Keep open* of its
+    menu, when its file holds unsaved edits, and when it was opened as one: *Open in new tab* in the menu
+    of a row, `Ctrl` with the double click, the *View* menu, *Open in Format Lab*, `--open`. Localization,
+    Quests, System Tables and the Format Lab have one tab each. A tab that comes back to the front shows
+    its document as it was left: a map its camera, selection, group switches, lighting, structure state
+    and cutscene, a model its camera, part, clip and time, a picture its level, face, channel, zoom and
+    scroll, a sound or a video its place, paused, a script or an XML block its view, search and scroll.
+    One viewer of each kind stands behind the tabs, so a tab whose document another one of its kind took
+    in between reads it again (an edited map from its session); one whose document is still in its
+    viewer comes back at once. One sound plays at a time: it goes on under another tab until another
+    sound opens or its tab is closed. The cross of a tab, the middle button, `Ctrl+W` and *Close*,
+    *Close others*, *Close all* of the menu of a tab close it, after which the tab used before it comes
+    back; `Ctrl+Tab` and `Ctrl+Shift+Tab` walk the strip, a tab can be dragged along it. Closing never
+    asks: the edits of a file stay in its session, its tab is marked `*` while they are unsaved, and
+    *Undo* or *Redo* of an edit of another file brings the tab of that file to the front.
 
 Anything the tool has no viewer for opens in the Format Lab: *Open in Format Lab* in the context
 menu of the table shows the bytes of the record, its structure tree, the names of the fields that
@@ -206,6 +224,15 @@ supersedes. `format` checks the tree with clang-format and `build` builds with w
 `TowerHeart.exe` opens the launcher: pick a recent project, create one from a game installation
 folder (the one with `Resources/` and `Maps/`) or open a `.thproj` file.
 `TowerHeart.exe <project.thproj>` skips the launcher.
+
+`--open "<file>|<chunk>"` opens that asset in a tab of its own; given several times it opens a tab for
+each in their order, the last one in front (the others are read when they come to the front), and the
+switches that act on a document act on the last one. `--tab N` brings the Nth tab of the strip to the
+front once the documents of the switches have opened and their edits have landed:
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Maps/Tower/Tower.omp" --open "Maps/domain_01/Main Domain/HalflingMain.omp" --tab 1
+```
 
 The Format Lab document opens from the context menu of the asset browser or the content tree, from
 *View → Format Lab*, or from a switch of its own:

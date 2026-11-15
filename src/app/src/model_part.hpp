@@ -102,7 +102,7 @@ public:
     /// viewport, which owns the paint loop; this only turns time into a pose.
     void advancePlayback(u64 dtUs);
     /// Plays the clip of that name as soon as a model is open, the way
-    /// openAssetWhenReady() waits for the catalog. Entry point of --play.
+    /// openAssetsWhenReady() waits for the catalog. Entry point of --play.
     void playAnimationWhenOpened(const QString& name);
 
 signals:

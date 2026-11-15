@@ -380,25 +380,33 @@ void AppContext::openAssetToPlay(const AssetRef& ref, TabUse use)
     readAsset(ref);
 }
 
-void AppContext::openAssetWhenReady(const AssetRef& ref)
+void AppContext::openAssetsWhenReady(std::vector<AssetRef> refs)
 {
     // a whole pack is no asset of the catalog: --open names it for the edits
     // of --edit, and a document of its own (--lab, --document tables) shows it
-    if (ref.chunk.empty() && ContentRoot::classify(ref.file) == ContentKind::ResourcePack) {
-        log::info("app", "{} is opened as a whole for its edits, by no document of its own", file::toUtf8(ref.file));
-        return;
+    std::erase_if(refs, [](const AssetRef& ref) {
+        const bool pack = ref.chunk.empty() && ContentRoot::classify(ref.file) == ContentKind::ResourcePack;
+        if (pack) {
+            log::info("app", "{} is opened as a whole for its edits, by no document of its own",
+                      file::toUtf8(ref.file));
+        }
+        return pack;
+    });
+    for (const AssetRef& ref : refs) {
+        m_project.holdForCatalog(ref);
     }
     if (m_project.catalog()) {
-        openAssetAs(ref, TabUse::Kept);
-        return;
+        openWhatWaited();
     }
-    m_project.holdForCatalog(ref);
 }
 
 void AppContext::openWhatWaited()
 {
-    if (const std::optional<AssetRef> held = m_project.takeHeldAsset()) {
-        openAssetAs(*held, TabUse::Kept);
+    // the ones before the last wait in tabs of their own, read when they come
+    // to the front; the last one opens in front
+    const std::vector<AssetRef> held = m_project.takeHeldAssets();
+    for (size_t i = 0; i < held.size(); ++i) {
+        openAssetAs(held[i], i + 1 < held.size() ? TabUse::Parked : TabUse::Kept);
     }
     m_exports.exportHeld();
 }

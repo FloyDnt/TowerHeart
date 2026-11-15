@@ -114,7 +114,7 @@ public:
     void readAsset(const AssetRef& ref);
     /// The same, held back until there is a catalog to resolve the key
     /// against. Entry point of the --open switch and of the deep links to come.
-    void openAssetWhenReady(const AssetRef& ref);
+    void openAssetsWhenReady(std::vector<AssetRef> refs);
     /// openAsset for a double click: a sound, a voice line or a speech clip
     /// also plays once it is read (playWanted reaches the sound document
     /// before the open); every other open stays silent.

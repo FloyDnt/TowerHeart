@@ -11,6 +11,7 @@ namespace {
 enum class SwitchKind
 {
     Text,   // a text of its own, the last one given
+    Open,   // one more asset of --open
     Part,   // the text of --part
     Undo,   // no value: counted
     Edit,   // one more edit line
@@ -27,7 +28,8 @@ struct SwitchRow
 
 /// Every switch the window reads.
 constexpr SwitchRow kSwitchRows[] = {
-    {"--open", SwitchKind::Text, &Switches::open},
+    {"--open", SwitchKind::Open},
+    {"--tab", SwitchKind::Text, &Switches::tab},
     {"--play", SwitchKind::Text, &Switches::play},
     {"--part", SwitchKind::Part},
     {"--overlays", SwitchKind::Text, &Switches::overlays},
@@ -77,6 +79,7 @@ void takeSwitch(Switches& switches, const SwitchRow& row, const std::string& val
 {
     switch (row.kind) {
     case SwitchKind::Text: switches.*row.text = value; break;
+    case SwitchKind::Open: switches.opens.push_back(value); break;
     case SwitchKind::Part: switches.part = value; break;
     case SwitchKind::Undo: break;
     case SwitchKind::Edit: switches.edits.push_back(value); break;

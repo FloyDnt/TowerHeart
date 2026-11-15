@@ -34,7 +34,8 @@ std::string firstMove(const Switches& switches)
 const std::vector<NamedSwitch>& namedSwitches()
 {
     static const std::vector<NamedSwitch> all = {
-        {"--open", [](const Switches& s) { return s.open; }},
+        {"--open", [](const Switches& s) { return s.opens.empty() ? std::string() : s.opens.back(); }},
+        {"--tab", [](const Switches& s) { return s.tab; }},
         {"--layout-preset", [](const Switches& s) { return s.layoutPreset; }},
         {"--map-show", [](const Switches& s) { return s.mapShow; }},
         {"--map-env", [](const Switches& s) { return s.mapEnvironment; }},
@@ -100,14 +101,14 @@ TEST_CASE("an unknown switch is refused and the switches around it still parse",
     CHECK(parsed.refused[0].message == "unknown switch: --frobnicate");
     CHECK(parsed.refused[1].message == "unknown switch: --nonesuch");
     CHECK(parsed.switches.project == "Overlord.thproj");
-    CHECK(parsed.switches.open == "Maps/Tower/Tower.omp");
+    CHECK(parsed.switches.opens == std::vector<std::string>{"Maps/Tower/Tower.omp"});
     CHECK(parsed.switches.undo == 1);
 
     // the argument behind an unknown switch is no value of it: it is read as
     // a name in its turn
     const ParsedSwitches behind = parse({"--frobnicate", "--open", "a"});
     CHECK(behind.refused.size() == 1);
-    CHECK(behind.switches.open == "a");
+    CHECK(behind.switches.opens == std::vector<std::string>{"a"});
 
     // a single dash and a plain word are no switch to refuse
     CHECK(parse({"-style", "fusion", "word"}).refused.empty());
@@ -121,11 +122,14 @@ TEST_CASE("the command line is read as main always read it", "[app][switches]")
     CHECK(values.refused.empty());
     CHECK(values.switches.edits == std::vector<std::string>{"--frobnicate", "--undo"});
     CHECK(values.switches.undo == 1);
-    CHECK(values.switches.open.empty());
+    CHECK(values.switches.opens.empty());
 
-    // the last value of a repeated switch, every --undo counted
-    const Switches repeated = parse({"--open", "a", "--undo", "--open", "b", "--undo"}).switches;
-    CHECK(repeated.open == "b");
+    // the last value of a repeated switch, every --open kept in its order and
+    // every --undo counted
+    const Switches repeated =
+        parse({"--tab", "1", "--open", "a", "--undo", "--open", "b", "--undo", "--tab", "3"}).switches;
+    CHECK(repeated.opens == std::vector<std::string>{"a", "b"});
+    CHECK(repeated.tab == "3");
     CHECK(repeated.undo == 2);
     CHECK_FALSE(repeated.part.has_value());
     CHECK(parse({"--part", ""}).switches.part == std::string());
