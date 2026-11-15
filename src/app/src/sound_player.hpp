@@ -36,8 +36,9 @@ public:
     void stop();
     [[nodiscard]] bool playing() const { return m_playing; }
 
-    /// Loop switch. On by default; a clip with sampler loop points then plays
-    /// its loop region alone, any other clip repeats from the start.
+    /// Loop switch, off by default so a clip plays once. On, a clip with
+    /// sampler loop points plays its loop region alone, any other clip repeats
+    /// from the start.
     void setLooping(bool looping);
     [[nodiscard]] bool looping() const { return m_looping; }
 
@@ -76,7 +77,7 @@ private:
     mutable std::mutex m_mutex; // guards m_reader against the audio thread
     SoundReader m_reader;
     bool m_playing = false;
-    bool m_looping = true;
+    bool m_looping = false;
     int m_volume = 70;
 };
 

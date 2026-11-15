@@ -121,7 +121,7 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
     m_time->setMinimumWidth(120);
 
     m_loop = new QCheckBox(QStringLiteral("Loop"));
-    m_loop->setChecked(true);
+    m_loop->setChecked(false); // as the player starts: a clip plays once
     m_loop->setToolTip(QStringLiteral("Repeat; a clip with sampler loop points repeats those alone"));
 
     m_volume = new QSlider(Qt::Horizontal);
