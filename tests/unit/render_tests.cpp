@@ -2396,6 +2396,57 @@ TEST_CASE("the thumbnail of a model is rendered once and read back after", "[ren
     CHECK(cacheUs * 2 < renderUs);
 }
 
+TEST_CASE("a thumbnail of an older version is drawn anew in its place", "[render][gl]")
+{
+    GlFixture& gl = GlFixture::instance();
+    if (!gl.ready()) {
+        SKIP("OpenGL 4.5 is not available: " << gl.failure());
+    }
+    REQUIRE(gl.context().makeCurrent());
+    Result<container::Pack> pack = container::Pack::fromMemory(test::miniPack());
+    REQUIRE(pack);
+    AssetRef ref;
+    ref.kind = AssetKind::Model;
+    ref.file = "Synthetic/mini.prp";
+    ref.chunk = "[TEST]OBJ\\0";
+    const std::filesystem::path dir = scratchFolder("th_thumbs_version");
+    render::ThumbnailStore store(dir);
+
+    // a file of the store's name as the stores before the version wrote it:
+    // a TGA without an image id, here an opaque red tile
+    const size_t total = static_cast<size_t>(render::kThumbnailSize) * render::kThumbnailSize;
+    Bytes red(total * 4, 0);
+    for (size_t i = 0; i < total; ++i) {
+        red[i * 4] = 0xff;
+        red[i * 4 + 3] = 0xff;
+    }
+    REQUIRE(writeTga(store.fileOf(ref), render::kThumbnailSize, render::kThumbnailSize, red));
+    const Result<Bytes> stale = file::readAll(store.fileOf(ref));
+    REQUIRE(stale);
+    // two files of other names stay whatever the store does
+    REQUIRE(writeTga(dir / "other_0123456789abcdef.tga", render::kThumbnailSize, render::kThumbnailSize, red));
+    REQUIRE(file::writeAll(dir / "notes.txt", asBytes("kept")));
+
+    bool fromDisk = true;
+    const Result<Bytes> drawn = store.load(gl.renderer(), ref, *pack, nullptr, render::kThumbnailSize, &fromDisk);
+    REQUIRE(drawn);
+    CHECK_FALSE(fromDisk);
+    CHECK((*drawn)[3] == 0); // drawn: the corner is clear, not the red tile
+    const Result<Bytes> now = file::readAll(store.fileOf(ref));
+    REQUIRE(now);
+    const bool replaced = *now != *stale; // the old file is gone, the new one at its name
+    CHECK(replaced);
+
+    const Result<Bytes> again = store.load(gl.renderer(), ref, *pack, nullptr, render::kThumbnailSize, &fromDisk);
+    REQUIRE(again);
+    CHECK(fromDisk);
+    const bool same = *again == *drawn;
+    CHECK(same);
+    CHECK(std::filesystem::exists(dir / "other_0123456789abcdef.tga"));
+    CHECK(std::filesystem::exists(dir / "notes.txt"));
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("a thumbnail draws a mesh that lives in another pack", "[render][gl][game]")
 {
     GlFixture& gl = GlFixture::instance();
