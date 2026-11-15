@@ -593,11 +593,15 @@ void MainWindow::connectEditSteps()
         // and a drag of the switches reads where the entity stands
         QTimer::singleShot(0, this, &MainWindow::runPendingEdits);
     });
+    // a step of a file whose tab is not in front brings that tab to the front
+    // once it has landed, and the status line says what moved and where
     connect(&m_context, &AppContext::editUndone, this, [this](const QString& file, const QString& label) {
+        frontTabOfFile(file);
         statusBar()->showMessage(QStringLiteral("Undone: %1 in %2").arg(label, file), 8000);
         QTimer::singleShot(0, this, &MainWindow::runPendingEdits);
     });
     connect(&m_context, &AppContext::editRedone, this, [this](const QString& file, const QString& label) {
+        frontTabOfFile(file);
         statusBar()->showMessage(QStringLiteral("Redone: %1 in %2").arg(label, file), 8000);
     });
     connect(&m_context, &AppContext::editFailed, this, [this](const QString& file, const QString& message) {
@@ -633,19 +637,6 @@ void MainWindow::connectEditSaves()
         m_afterSave = {};
         m_status->setText(message);
         m_toasts->push(ToastKind::Error, QStringLiteral("Save as mod folder"), message);
-    });
-    // another map in place of an edited one: the window asks first
-    m_context.setMapLeaveGuard([this](const AssetRef& next) {
-        const std::optional<AssetRef>& open = m_context.mapRef();
-        const std::string file = open ? m_context.editKey(open->file) : std::string();
-        switch (askAboutUnsavedEdits(
-            {file},
-            QStringLiteral("%1 opens in its place").arg(QString::fromStdString(file::toUtf8(next.file.filename()))))) {
-        case UnsavedChoice::Save: saveEditsAsModFolder([this, next]() { m_context.openAsset(next); }); return false;
-        case UnsavedChoice::Discard: m_context.discardEdits(file); return true;
-        case UnsavedChoice::Cancel: break;
-        }
-        return false;
     });
 }
 

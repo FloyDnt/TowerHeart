@@ -292,8 +292,7 @@ private:
     /// The steps of the edit sessions in the status bar, the toasts, the
     /// title and the Edit menu.
     void connectEditSteps();
-    /// A save as a mod folder, and the question before an edited map gives
-    /// way to another.
+    /// A save as a mod folder.
     void connectEditSaves();
 
     void buildDocuments();
@@ -387,6 +386,10 @@ private:
     /// The tab of the document of the viewport to the front: what a cutscene
     /// camera or the Outliner does when it stands the view somewhere.
     void frontViewportTab();
+    /// The tab of that file (the key of its session) that was in front last,
+    /// to the front, unless the tab in front is of that file already: what
+    /// Undo and Redo of an edit of a file not in front do.
+    void frontTabOfFile(const QString& file);
     /// The menus in the order of the menu bar, then the tool bar.
     void buildMenus();
     void buildFileMenu();
@@ -609,7 +612,7 @@ private:
     QAction* m_moveEntity = nullptr;
     QAction* m_addEntity = nullptr;
     /// What runs once a save started by a dialog has written its files: the
-    /// close, the quit or the map open that was waiting for it.
+    /// close or the quit that was waiting for it.
     std::function<void()> m_afterSave;
     /// The --edit / --undo / --save-mod switches, waiting for their asset.
     struct PendingEdits

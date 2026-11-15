@@ -736,4 +736,17 @@ void MainWindow::frontViewportTab()
     }
 }
 
+void MainWindow::frontTabOfFile(const QString& file)
+{
+    const std::string key = file.toStdString();
+    const std::optional<std::uint64_t> front = m_tabs.front();
+    const DocumentTab* inFront = front ? m_tabs.find(*front) : nullptr;
+    if (inFront != nullptr && inFront->file == key) {
+        return;
+    }
+    if (const DocumentTab* tab = m_tabs.lastUsedOf(key)) {
+        activateTab(tab->id);
+    }
+}
+
 } // namespace th::app

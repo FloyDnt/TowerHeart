@@ -52,7 +52,6 @@ public:
     using TextData = TextPart::TextData;
     using CutsceneSelection = CutscenePart::CutsceneSelection;
     using EntityTurn = MapPart::EntityTurn;
-    using MapLeaveGuard = MapPart::MapLeaveGuard;
     /// Asked before an asset opened anywhere (a panel, a link, a switch) is
     /// read: how the tabs of the window take it, and whether it is to be read
     /// at all - false when its viewer still holds it, or when it is parked in
@@ -195,7 +194,6 @@ public:
     {
         return m_map.referencesTo(entityId);
     }
-    void setMapLeaveGuard(MapLeaveGuard guard) { m_map.setLeaveGuard(std::move(guard)); }
 
     // --- the cutscene of the open map (CutscenePart) ---
     void selectCutscene(const CutsceneSelection& selection) { m_cutscenes.select(selection); }

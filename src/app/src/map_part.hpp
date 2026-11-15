@@ -14,7 +14,6 @@
 #include <QObject>
 #include <QString>
 
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -41,10 +40,6 @@ public:
         std::optional<Vec3> position;
         Quat rotation;
     };
-
-    /// Asked before the open map gives way to another map while its session
-    /// holds edits no mod folder holds; true lets the other map open.
-    using MapLeaveGuard = std::function<bool(const AssetRef& next)>;
 
     MapPart(JobsPart& jobs, ProjectPart& project, EditsPart& edits, QObject* parent = nullptr);
 
@@ -172,9 +167,6 @@ public:
     /// removal leaves dangling (map::referencesTo).
     [[nodiscard]] std::vector<map::EntityReference> referencesTo(u32 entityId) const;
 
-    /// The window answers the guard with a dialog: save, discard or stay.
-    void setLeaveGuard(MapLeaveGuard guard) { m_mapLeaveGuard = std::move(guard); }
-
     /// The steps of the session of the open map (EditsPart): a step refused
     /// puts back what the viewport showed ahead of it, a step taken brings the
     /// scene up to the file, the session gone reads the map from the file.
@@ -276,7 +268,6 @@ private:
     /// The state the next map opened draws its pieces in, asked for once.
     int m_openState = 0;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
-    MapLeaveGuard m_mapLeaveGuard;
 };
 
 } // namespace th::app

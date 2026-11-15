@@ -275,16 +275,9 @@ void MapPart::open(const AssetRef& ref)
                            .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
         return;
     }
-    // the session of the map that is open stays either way; the window asks
-    // before another map takes its place while it holds unsaved edits
-    const std::string key = m_project.editKey(entry->file);
-    if (m_mapRef && m_project.editKey(m_mapRef->file) != key && m_mapLeaveGuard) {
-        const EditSessions::Session open = m_edits.sessions().find(m_project.editKey(m_mapRef->file));
-        if (open && open->dirty() && !m_mapLeaveGuard(catalog->refOf(*entry))) {
-            return;
-        }
-    }
-    const EditSessions::Session session = m_edits.sessions().find(key);
+    // the session of the map that is open stays when another map takes its
+    // place, and an edited map opens again from the bytes of its session
+    const EditSessions::Session session = m_edits.sessions().find(m_project.editKey(entry->file));
     startMapJob(*entry, session ? session->sharedBytes() : nullptr, false);
 }
 
