@@ -32,6 +32,17 @@ std::string pad(std::string text, size_t width)
     return text;
 }
 
+/// The width of a column of names: the longest of them with a blank behind
+/// it, so that no name runs into the column after, and `least` at least.
+size_t nameWidth(const std::vector<std::string>& names, size_t least)
+{
+    size_t width = least;
+    for (const std::string& name : names) {
+        width = std::max(width, name.size() + 1);
+    }
+    return width;
+}
+
 std::string quoted(const std::string& text)
 {
     std::string out = "\"";
@@ -420,21 +431,26 @@ std::string renderStats(const ClassStats& stats, std::optional<u32> field, const
         out << ", walked to along " << stats.walk;
     }
     out << "\n";
+    std::vector<std::string> labels;
     for (const FieldStats& item : stats.fields) {
         if (field && item.id != *field) {
+            labels.emplace_back(); // not shown: no part of the width
             continue;
         }
         const FieldEntry* named = namedField(schema, stats, item.id);
-        std::string label;
-        if (named) {
-            label = std::string(named->name);
-        } else if (schema && item.share >= kUnknownShare) {
-            label = "?";
+        const bool unknown = named == nullptr && schema != nullptr && item.share >= kUnknownShare;
+        labels.push_back(named ? std::string(named->name) : std::string(unknown ? "?" : ""));
+    }
+    const size_t width = nameWidth(labels, 20);
+    for (size_t i = 0; i < stats.fields.size(); ++i) {
+        const FieldStats& item = stats.fields[i];
+        if (field && item.id != *field) {
+            continue;
         }
-        out << "  [" << pad(std::to_string(item.id), 4) << "] " << pad(label, 20)
+        out << "  [" << pad(std::to_string(item.id), 4) << "] " << pad(labels[i], width)
             << pad(std::to_string(item.present), 7) << " " << pad(percent(item.share), 7) << " " << kindList(item.kinds)
             << "\n";
-        appendFieldDetail(out, item, "                             ");
+        appendFieldDetail(out, item, std::string(9 + width, ' '));
     }
     if (field && std::none_of(stats.fields.begin(), stats.fields.end(),
                               [field](const FieldStats& item) { return item.id == *field; })) {
@@ -536,10 +552,16 @@ std::string renderDiff(const RecordDiff& diff, const ClassSchema* schema)
     if (diff.flagsDiffer) {
         out << "class flags differ\n";
     }
+    std::vector<std::string> names;
     for (const FieldDiff& field : diff.fields) {
         const FieldEntry* named = schema ? fieldEntry(*schema, std::to_string(field.id)) : nullptr;
-        out << "  [" << pad(std::to_string(field.id), 4) << "] "
-            << pad(named ? std::string(named->name) : std::string(), 20) << pad(diffStateName(field.state), 8);
+        names.push_back(named ? std::string(named->name) : std::string());
+    }
+    const size_t width = nameWidth(names, 20);
+    for (size_t i = 0; i < diff.fields.size(); ++i) {
+        const FieldDiff& field = diff.fields[i];
+        out << "  [" << pad(std::to_string(field.id), 4) << "] " << pad(names[i], width)
+            << pad(diffStateName(field.state), 8);
         switch (field.state) {
         case DiffState::OnlyA: out << field.sizeA << " bytes"; break;
         case DiffState::OnlyB: out << field.sizeB << " bytes"; break;

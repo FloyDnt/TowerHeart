@@ -11,6 +11,7 @@
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/job_system.hpp>
+#include <th/core/strings.hpp>
 #include <th/lab/address.hpp>
 #include <th/lab/diff.hpp>
 #include <th/lab/find.hpp>
@@ -18,6 +19,7 @@
 #include <th/lab/hex_layout.hpp>
 #include <th/lab/report.hpp>
 #include <th/lab/request.hpp>
+#include <th/lab/schema.hpp>
 #include <th/lab/stats.hpp>
 #include <th/lab/values.hpp>
 #include <th/map/map.hpp>
@@ -429,6 +431,58 @@ TEST_CASE("the bench addresses a record by its asset key", "[lab][game]")
     REQUIRE(byAddress->record);
     CHECK(byAddress->record->flagText() == byKey->record->flagText());
     CHECK(byAddress->record->list.size() == byKey->record->list.size());
+}
+
+TEST_CASE("the columns of a survey and a diff start at one place whatever the length of a name", "[lab]")
+{
+    // a class of three fields, one of them named with 30 characters
+    static constexpr lab::FieldEntry kFields[] = {
+        {"1", "aNameOfThirtyCharactersInTotal"},
+        {"19", "endMarker"},
+    };
+    lab::ClassSchema schema;
+    schema.name = "madeClass";
+    schema.fields = kFields;
+    lab::ClassStats stats;
+    stats.flagText = "(8,6,65,0)";
+    stats.records = 721;
+    stats.files = 117;
+    for (const u32 id : {1u, 19u, 20u}) {
+        lab::FieldStats field;
+        field.id = id;
+        field.present = 721;
+        field.share = 1.0;
+        stats.fields.push_back(field);
+    }
+    // the count of every row of the table stands at one column, a blank behind
+    // the longest name
+    const auto countColumns = [](const std::string& text, const std::string& value) {
+        std::set<size_t> at;
+        for (const std::string& line : str::split(text, '\n')) {
+            if (line.rfind("  [", 0) == 0) {
+                at.insert(line.find(" " + value) + 1);
+            }
+        }
+        return at;
+    };
+    const std::string table = lab::renderStats(stats, std::nullopt, &schema);
+    INFO(table);
+    CHECK(countColumns(table, "721") == std::set<size_t>{9 + 31});
+
+    lab::RecordDiff diff;
+    for (const u32 id : {1u, 19u, 20u}) {
+        lab::FieldDiff field;
+        field.id = id;
+        field.state = lab::DiffState::Same;
+        diff.fields.push_back(field);
+    }
+    const std::string sides = lab::renderDiff(diff, &schema);
+    INFO(sides);
+    CHECK(countColumns(sides, "same") == std::set<size_t>{9 + 31});
+
+    // short names keep the column of 20
+    stats.fields.erase(stats.fields.begin());
+    CHECK(countColumns(lab::renderStats(stats, std::nullopt, &schema), "721") == std::set<size_t>{9 + 20});
 }
 
 TEST_CASE("a class survey cancelled before or during its sweep answers cancelled with no table", "[lab]")
