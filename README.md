@@ -545,6 +545,7 @@ zones      : 16 environment zones (16 of 16 entities with a template of the reso
 thcli script $map                              # a map holds many scripts: lists none, asks for a name
 thcli script $map c_open_gate --source         # Lua 5.0 source decompiled from the byte code
 thcli script $map c_open_gate                  # the byte code listing, with the stored source under it
+thcli script $map c_open_gate --source-file gate.lua --out SlaveCamp.omp   # the script compiled into a copy
 thcli text $game --search troll --lang English # string tables: TAG@SCENE ID@TEXT ID and the text
 thcli quests $game --lang English              # the quest records with their strings resolved
 ```
@@ -647,7 +648,8 @@ step `#<id>` names a record of a list of records by its id and `#'<name>'` one t
 record=<chunk> [chunk=<chunk>] [id=<id>]`, `remove entity=<id>` or `remove record=<chunk>` copies or removes
 a record, `add template=<global id> position=<x,y,z> [group=<name>] [id=<id>] [rotation=<x,y,z,w>] [seed=<n>]`
 adds an entity, `text=<key> <language> <text>` sets a string of the table of a pack or a `Language/*.8ld`
-file, the rest of the line after the language being the text) and writes the result into the mod folder in the layout of the game, beside it
+file, the rest of the line after the language being the text, `script=<name> @<file.lua>` compiles a script
+into its record) and writes the result into the mod folder in the layout of the game, beside it
 `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order.
 With `--batch "<label>"` every `--set` line goes into one batch: one edit of the session, written to the
 recipe as `{"batch": "<label>", "edits": [ ... ]}` and replayed as one; a refused line refuses them all.
@@ -677,6 +679,10 @@ folder instead: `folder`, `report` (its `report.json`), `files` and `bytes` (the
   `id` it took (an entity also `position` and `keepName`, a record its `chunk`), a removal the `references`
   that still point at it, a new entity `subject`, `template`, `id`, `group`, `class` and `fields`; then `size`,
   `lists`, `recomputed`, `warnings` and `readBack`;
+- `script ... --source-file`: `file`, `script`, `place` (`map record`, `template`, `buyable`, `debug command`),
+  `edit` (`{"script", "source"}`), `oldValue` and `newValue` (the sizes of the byte code), `size`, `lists`,
+  `recomputed` (fields 22 and 21 of the block), `warnings` and `readBack` (`bytecodeBytes`, `instructions` and
+  `lines` of the chunk read from the copy);
 - `mod recipe`, `mod apply`: `file`, `size`, `edits` (each with its `label`, its `edit` and what it did, a
   batch with its `parts`), `recipe` (the recipe as written beside the file); `written` holds the file and the
   recipe.
@@ -707,6 +713,15 @@ code instead of the listing (on a map the stored source follows it for compariso
 quest file keep no source, so the decompiled text is the only one). The decompiled source compiles
 back to the same byte code with the compiler of the game, Lua 5.0, apart from a few chunks whose
 byte code was patched by hand.
+
+`script <file> <name> --source-file <file.lua> --out <copy>` changes a script: the text of the file (UTF-8,
+or Windows-1252 when it is not UTF-8) is compiled by Lua 5.0.3 the way the stored chunk was, and the byte
+code, its size and the source lines are written into a copy of the file; the copy is read back. It takes a
+record of item 25 of a map, the chunk of a template of a pack (`#1` behind the name for the second chunk of
+a record that holds two) and a buyable or a debug command of `System.psp`. A text that does not compile
+and a character the code page lacks are refused with their line (`line 2: ...`), and so are the quest
+scripts, which live twice (`System_Quests.spf` and its copy in `System.psp`). In a recipe the edit is
+`script=<name> @<file.lua>`.
 
 ## Exporting
 
@@ -797,8 +812,8 @@ could play.
   archive or the repository; the tool needs an installation you own and reads it in place.
 - It edits values and places, not structures. One field of a record or of a map entity is set at a
   time; an entity of a map is moved, copied or taken out in the viewport, a record of a pack only on
-  the command line (`thcli lab copy`, `thcli lab remove`); new kinds of records are not made, scripts
-  are not compiled, what refers to a removed entity is left as it is, and an edited file is written
+  the command line (`thcli lab copy`, `thcli lab remove`); new kinds of records are not made, a script is
+  compiled only into the record that already holds one, what refers to a removed entity is left as it is, and an edited file is written
   into a mod folder outside the game, never over a file of the installation. The Format Lab shows
   bytes and names fields; it does not change them.
 - It does not export every format it can read back: a record of a kind no exporter handles is written

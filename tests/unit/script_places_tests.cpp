@@ -306,8 +306,8 @@ void rewriteFile(const std::filesystem::path& path, std::map<std::string, Rewrit
         if (one.stored) {
             lines = lab::sourceLines(*one.stored);
         }
-        const Result<Bytes> again = lab::writeChunk(*opened, one, written, lines);
-        if (again && std::equal(again->begin(), again->end(), bytes.begin(), bytes.end())) {
+        const Result<container::EntryReplacement> again = lab::writeChunk(*opened, one, written, lines);
+        if (again && std::equal(again->bytes.begin(), again->bytes.end(), bytes.begin(), bytes.end())) {
             facts.identical += 1;
         } else {
             facts.differ.push_back(file::toUtf8(path.filename()) + " " + one.name + ": " +
@@ -408,9 +408,9 @@ LongerChunk writeLonger(const std::filesystem::path& path, std::string_view name
     REQUIRE(code);
     CHECK(code->size() > at->bytecode.size());
     out.code = std::move(code.bytecode);
-    Result<Bytes> written = lab::writeChunk(*before, *at, out.code, lab::sourceLines(out.source));
+    Result<container::EntryReplacement> written = lab::writeChunk(*before, *at, out.code, lab::sourceLines(out.source));
     REQUIRE(written);
-    Result<lab::EditableFile> after = lab::openEditable(std::move(*written), file::extension(path));
+    Result<lab::EditableFile> after = lab::openEditable(std::move(written->bytes), file::extension(path));
     REQUIRE(after);
     out.after = std::move(*after);
     return out;

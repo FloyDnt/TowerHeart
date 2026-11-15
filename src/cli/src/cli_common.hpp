@@ -158,9 +158,21 @@ std::string fieldValueText(const std::array<u8, 4>& flag, const effect::Field& f
 std::string effectFieldName(const std::array<u8, 4>& flag, u32 id);
 
 // --- the edits of lab and mod ---
+/// --out refused when it lies inside the game folder `gameRoot` (none when it
+/// is empty) or names the file being edited.
+[[nodiscard]] Status checkCopyPath(const std::filesystem::path& out, const std::filesystem::path& gameRoot,
+                                   const std::filesystem::path& path);
+/// A session over the file at `path`: named by its path below `gameRoot` when
+/// it lies there, by its file name when it is a copy elsewhere, which still
+/// tells System.psp and a .8ld file.
+[[nodiscard]] Result<lab::EditSession> copySession(const std::filesystem::path& path,
+                                                   const std::filesystem::path& gameRoot);
 void printFieldEdit(const lab::FieldEdit& edit);
 void printTextEdit(const lab::SessionEdit& edit);
 void printRecordEdit(const lab::SessionEdit& edit);
+/// A script written from its source: the script and its place, then the
+/// sizes, the lists and the derived fields as printFieldEdit() prints them.
+void printScriptEdit(const lab::SessionEdit& edit);
 
 // --- what a form that writes answers with --json ---
 
@@ -176,6 +188,9 @@ void addFieldEdit(json::Value& out, const lab::FieldEdit& edit);
 /// What printTextEdit() prints, as members of `out`: "key", "language",
 /// "cells", "edit" (the request as a recipe keeps it) and those of the field.
 void addTextEdit(json::Value& out, const lab::SessionEdit& edit);
+/// What printScriptEdit() prints, as members of `out`: "script", "place",
+/// "edit" (the request as a recipe keeps it) and those of the field.
+void addScriptEdit(json::Value& out, const lab::SessionEdit& edit);
 /// What printRecordEdit() prints, as members of `out`: "edit", then for a new
 /// entity its template, id, group, class and fields, for a copy the original
 /// and the id (an entity) or the chunk and the global id (a record), for a

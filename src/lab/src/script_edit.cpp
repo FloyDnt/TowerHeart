@@ -279,6 +279,11 @@ std::vector<std::string> sourceLines(std::string_view text)
         }
         lines.push_back(std::move(line));
     }
+    // the line feed that ends a text ends its last line; no source of the
+    // game keeps an empty last line
+    if (text.back() == '\n') {
+        lines.pop_back();
+    }
     return lines;
 }
 
@@ -297,8 +302,8 @@ Result<Bytes> sourceLinesBytes(const std::vector<std::string>& lines)
     return out.take();
 }
 
-Result<Bytes> writeChunk(const EditableFile& file, const FileScript& script, ByteSpan bytecode,
-                         const std::optional<std::vector<std::string>>& source)
+Result<container::EntryReplacement> writeChunk(const EditableFile& file, const FileScript& script, ByteSpan bytecode,
+                                               const std::optional<std::vector<std::string>>& source)
 {
     Result<FieldPlace> place = blockPlace(file, script);
     if (!place) {
@@ -458,12 +463,13 @@ Result<ScriptWrite> writeScript(const EditableFile& file, std::string_view name,
     if (script->stored) {
         out.newLines = sourceLines(text).size();
     }
-    Result<Bytes> written =
+    Result<container::EntryReplacement> written =
         writeChunk(file, *script, compiled.bytecode, script->stored ? std::optional(sourceLines(text)) : std::nullopt);
     if (!written) {
         return written.error();
     }
-    out.file = std::move(*written);
+    out.file = std::move(written->bytes);
+    out.lists = std::move(written->lists);
     out.oldCode = script->bytecode.size();
     out.newCode = compiled.bytecode.size();
     out.oldLines = storedLineCount(*script);

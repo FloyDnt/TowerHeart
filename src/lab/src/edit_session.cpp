@@ -689,6 +689,7 @@ Result<SessionEdit> scriptRequest(const EditableFile& file, const EditRequest& r
         out.result.recomputed.push_back(
             str::format("{}/21 {} -> {} lines", written->script.block, *written->oldLines, *written->newLines));
     }
+    out.result.lists = std::move(written->lists);
     out.result.file = std::move(written->file);
     return out;
 }

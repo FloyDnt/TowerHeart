@@ -58,7 +58,8 @@ struct FileScript
 [[nodiscard]] std::vector<FileScript> scriptsOf(const EditableFile& file);
 
 /// The lines of a source text as field 21 keeps them: split at every line
-/// feed, a carriage return before one dropped; an empty text is no line.
+/// feed, a carriage return before one dropped, the line feed that ends the
+/// text ending its last line; an empty text is no line.
 [[nodiscard]] std::vector<std::string> sourceLines(std::string_view text);
 
 /// The bytes of field 21 for `lines` (UTF-8): an i32 count, then per line an
@@ -73,8 +74,9 @@ struct FileScript
 /// record with replaceAt(), so every list above it is laid out again; a block
 /// whose offsets do not move keeps its stored header. Refused when the block
 /// has no field 22 of four bytes or no field 23.
-[[nodiscard]] Result<Bytes> writeChunk(const EditableFile& file, const FileScript& script, ByteSpan bytecode,
-                                       const std::optional<std::vector<std::string>>& source);
+[[nodiscard]] Result<container::EntryReplacement> writeChunk(const EditableFile& file, const FileScript& script,
+                                                             ByteSpan bytecode,
+                                                             const std::optional<std::vector<std::string>>& source);
 
 /// The chunk `name` names in the file, the way `thcli script` names it: on a
 /// map the name of a record (any case) or its number; in a pack the chunk or
@@ -88,8 +90,9 @@ struct FileScript
 struct ScriptWrite
 {
     Bytes file;
-    FileScript script; // the chunk as it stood before
-    u64 oldCode = 0;   // the size of the byte code before and after
+    std::vector<container::ListChange> lists; // the lists from the top of the file to the block
+    FileScript script;                        // the chunk as it stood before
+    u64 oldCode = 0;                          // the size of the byte code before and after
     u64 newCode = 0;
     /// The lines field 21 held and holds; none when the block keeps no source.
     std::optional<size_t> oldLines;

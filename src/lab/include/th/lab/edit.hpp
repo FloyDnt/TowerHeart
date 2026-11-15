@@ -166,8 +166,9 @@ struct RecordList
 
 /// The file with the entry the route of `place` ends on replaced by `bytes`,
 /// every list above it laid out again (container::editEntry; the payload size
-/// of a pack recomputed).
-[[nodiscard]] Result<Bytes> replaceAt(const EditableFile& file, const FieldPlace& place, ByteSpan bytes);
+/// of a pack recomputed), and what that did to the lists of the way.
+[[nodiscard]] Result<container::EntryReplacement> replaceAt(const EditableFile& file, const FieldPlace& place,
+                                                            ByteSpan bytes);
 
 /// The lists from the top of the file down to the entry that holds the record
 /// of `place`: the last step is the wrapped record list the record sits in

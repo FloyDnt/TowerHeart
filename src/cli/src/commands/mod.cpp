@@ -26,7 +26,8 @@ void printSessionEdit(size_t number, const lab::SessionEdit& edit)
              str::groupDigits(edit.result.newSize));
         for (size_t i = 0; i < edit.parts.size(); ++i) {
             // a string names its key in the label and has no place of its own
-            const bool text = edit.parts[i].request.kind == lab::EditRequest::Kind::Text;
+            const bool text = edit.parts[i].request.kind == lab::EditRequest::Kind::Text ||
+                              edit.parts[i].request.kind == lab::EditRequest::Kind::Script;
             line("{}: {}{}", pad(str::format("part {}.{}", number, i + 1), 11),
                  text ? std::string() : edit.parts[i].request.locator.text() + "  ", edit.parts[i].label());
             if (!edit.parts[i].result.oldValue.empty() || !edit.parts[i].result.newValue.empty()) {
@@ -45,6 +46,11 @@ void printSessionEdit(size_t number, const lab::SessionEdit& edit)
     if (edit.request.kind == lab::EditRequest::Kind::Text) {
         line("{}: {}", pad("edit " + std::to_string(number), 11), edit.label());
         printTextEdit(edit);
+        return;
+    }
+    if (edit.request.kind == lab::EditRequest::Kind::Script) {
+        line("{}: {}", pad("edit " + std::to_string(number), 11), edit.label());
+        printScriptEdit(edit);
         return;
     }
     line("{}: {}  {}", pad("edit " + std::to_string(number), 11), edit.request.locator.text(), edit.subject);
@@ -94,6 +100,10 @@ json::Value editReportJson(const lab::SessionEdit& edit)
     }
     if (edit.request.kind == lab::EditRequest::Kind::Text) {
         addTextEdit(out, edit);
+        return out;
+    }
+    if (edit.request.kind == lab::EditRequest::Kind::Script) {
+        addScriptEdit(out, edit);
         return out;
     }
     out.set("locator", edit.request.locator.text());

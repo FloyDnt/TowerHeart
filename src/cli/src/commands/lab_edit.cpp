@@ -84,25 +84,14 @@ int labSetText(const Args& args)
     const std::filesystem::path path = std::filesystem::absolute(file::fromUtf8(args.positional[1]));
     const std::filesystem::path gameRoot = installationOf(path);
     const std::filesystem::path out = file::fromUtf8(args.get("out"));
-    if (!gameRoot.empty() && file::liesUnder(out, gameRoot)) {
-        return fail("--out lies inside the game folder " + file::toUtf8(gameRoot) +
-                    "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    if (Status checked = checkCopyPath(out, gameRoot, path); !checked) {
+        return fail(checked.error().message);
     }
-    if (file::samePath(out, path)) {
-        return fail("--out names the file being edited; the edit writes a copy");
-    }
-    Result<Bytes> data = file::readAll(path);
-    if (!data) {
-        return fail(data.error().message);
-    }
-    // the path below the root names the file in the session; a copy elsewhere
-    // goes by its file name, which still tells System.psp and a .8ld file
-    const std::filesystem::path relative =
-        !gameRoot.empty() && file::liesUnder(path, gameRoot) ? path.lexically_relative(gameRoot) : path.filename();
-    Result<lab::EditSession> session = lab::EditSession::open(std::move(*data), relative);
+    Result<lab::EditSession> session = copySession(path, gameRoot);
     if (!session) {
         return fail(session.error().message);
     }
+    const std::filesystem::path& relative = session->relativePath();
     lab::EditRequest request;
     request.kind = lab::EditRequest::Kind::Text;
     request.key = args.get("text");
@@ -188,21 +177,6 @@ std::string entityDescription(const EntityMatch& match)
     return str::format("entity {} {} of group {}, template {}", entity.id,
                        entity.scriptName.empty() ? std::string("(no script name)") : entity.scriptName,
                        match.group->name, entity.templateId);
-}
-
-/// --out refused when it lies inside the game folder or names the file being
-/// edited.
-Status checkCopyPath(const std::filesystem::path& out, const std::filesystem::path& gameRoot,
-                     const std::filesystem::path& path)
-{
-    if (file::liesUnder(out, gameRoot)) {
-        return Error("--out lies inside the game folder " + file::toUtf8(gameRoot) +
-                     "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
-    }
-    if (file::samePath(out, path)) {
-        return Error("--out names the file being edited; the edit writes a copy");
-    }
-    return Status::success();
 }
 
 /// The path that names the file of the place in a session.

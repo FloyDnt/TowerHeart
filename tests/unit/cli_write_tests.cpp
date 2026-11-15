@@ -71,6 +71,7 @@ const std::vector<WritingLine> kLines{
     {"lab.add",
      {"lab", "add", "{game}", "Maps/Tower/Tower.omp", "--template", "432013338", "--position", "300,168,230", "--out",
       "{scratch}/add.omp"}},
+    {"script.set", {"script", kTower, "1", "--source-file", "{scratch}/gate.lua", "--out", "{scratch}/script.omp"}},
     {"mod.recipe",
      {"mod", "recipe", "Resources/System.psp", "--game", "{game}", "--set", "walk=70/92/#7/44 1234", "--out",
       "{scratch}/mod"}},
@@ -136,6 +137,10 @@ TEST_CASE("every form that writes names with --json each file it wrote, and writ
     const std::filesystem::path game = th::test::gameRootOrSkip();
     const std::filesystem::path asJson = th::test::scratchFolder("th_cli_write_json");
     const std::filesystem::path asText = th::test::scratchFolder("th_cli_write_text");
+    // the source script.set reads
+    for (const std::filesystem::path& folder : {asJson, asText}) {
+        REQUIRE(file::writeAll(folder / "gate.lua", asBytes("OpenGate(\"GATE_01\")\n")));
+    }
     std::set<std::string_view> covered;
     for (const WritingLine& writing : kLines) {
         INFO(writing.form);
@@ -229,4 +234,31 @@ TEST_CASE("the reading forms of lab take a script key and the writing ones refus
         CHECK(refused.error.find("lab set <file> --walk 70/92/1/0/<field>") != std::string::npos);
     }
     CHECK(std::filesystem::is_empty(out)); // nothing written
+}
+
+TEST_CASE("script.set refuses a source that does not compile, or a quest script, and writes nothing", "[cli][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const std::filesystem::path out = th::test::scratchFolder("th_cli_script_set");
+    const std::filesystem::path source = out / "broken.lua";
+    REQUIRE(file::writeAll(source, asBytes("OpenGate(\"GATE_01\")\r\nx = = 2\r\n")));
+    const std::string map = file::toUtf8(root / "Maps/Tower/Tower.omp");
+    const Ran broken = dispatched({"script", map, "1", "--source-file", file::toUtf8(source), "--out",
+                                   file::toUtf8(out / "broken.omp"), "--json"});
+    CHECK(broken.code == 1);
+    Result<json::Value> document = json::parse(broken.out);
+    REQUIRE(document);
+    CHECK(document->get("error").get("message").asString().starts_with("line 2: "));
+
+    REQUIRE(file::writeAll(source, asBytes("x = 1")));
+    const std::string system = file::toUtf8(root / "Resources/System.psp");
+    const Ran quest = dispatched({"script", system, "70/99/11/1/4", "--source-file", file::toUtf8(source), "--out",
+                                  file::toUtf8(out / "quest.psp")});
+    CHECK(quest.code == 1);
+    CHECK(quest.error.find("which copy the game reads is not known") != std::string::npos);
+    const Ran inside = dispatched({"script", map, "1", "--source-file", file::toUtf8(source), "--out",
+                                   file::toUtf8(root / "Maps/Tower/copy.omp")});
+    CHECK(inside.code == 1);
+    CHECK(inside.error.find("--out lies inside the game folder") != std::string::npos);
+    CHECK(std::filesystem::directory_iterator(out)->path().filename() == "broken.lua"); // nothing but the source
 }
