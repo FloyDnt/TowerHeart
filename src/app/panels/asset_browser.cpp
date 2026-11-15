@@ -230,7 +230,7 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
     });
     connect(m_view, &QWidget::customContextMenuRequested, this, &AssetBrowser::showContextMenu);
     connect(&m_context, &AppContext::catalogReady, this, &AssetBrowser::refresh);
-    connect(&m_context, &AppContext::projectClosed, this, [this]() { m_model->setEntries({}); });
+    connect(&m_context, &AppContext::projectClosed, this, &AssetBrowser::forgetProject);
 }
 
 void AssetBrowser::setFilter(const std::filesystem::path& file, project::AssetKind kind, bool anyKind,
@@ -243,6 +243,13 @@ void AssetBrowser::setFilter(const std::filesystem::path& file, project::AssetKi
     const QSignalBlocker blocker(m_expansionFilter);
     m_expansionFilter->setCurrentIndex(m_expansionFilter->findData(static_cast<int>(expansion)));
     refresh();
+}
+
+void AssetBrowser::forgetProject()
+{
+    m_search->clear(); // the table refreshes with no catalog: empty, no count
+    m_model->setEntries({});
+    m_count->clear();
 }
 
 void AssetBrowser::refresh()

@@ -32,6 +32,7 @@
 #include "toast_stack.hpp"
 #include "video_document.hpp"
 #include "viewport_widget.hpp"
+#include "window_title.hpp"
 #include "xml_document.hpp"
 
 #include <th/audio/audio.hpp>
@@ -204,6 +205,14 @@ void MainWindow::connectProjectStatus()
     });
     connect(&m_context, &AppContext::statusMessage, this,
             [this](const QString& message, int timeout) { statusBar()->showMessage(message, timeout); });
+    connect(&m_context, &AppContext::projectClosed, this, [this]() {
+        // nothing of the project stays: the title is the bare name again
+        m_projectName.clear();
+        syncTitle();
+        m_progress->setVisible(false);
+        m_status->clear();
+        statusBar()->clearMessage();
+    });
 }
 
 void MainWindow::connectViewportStatus()
@@ -2280,10 +2289,7 @@ void MainWindow::addEntityFromTemplate()
 
 void MainWindow::syncTitle()
 {
-    // "[*]" is where Qt puts the mark of setWindowModified()
-    setWindowTitle(m_projectName.isEmpty()
-                       ? QString::fromLatin1(kProductName)
-                       : QStringLiteral("%1[*] - %2").arg(m_projectName, QString::fromLatin1(kProductName)));
+    setWindowTitle(QString::fromStdString(windowTitleText(m_projectName.toStdString())));
     setWindowModified(m_context.edits().dirty());
 }
 
