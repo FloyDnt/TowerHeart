@@ -100,6 +100,10 @@ public:
     /// The same, held back until there is a catalog to resolve the key
     /// against. Entry point of the --open switch and of the deep links to come.
     void openAssetWhenReady(const AssetRef& ref);
+    /// openAsset for a double click: a sound, a voice line or a speech clip
+    /// also plays once it is read (playWanted reaches the sound document
+    /// before the open); every other open stays silent.
+    void openAssetToPlay(const AssetRef& ref);
 
     /// Asset the user selected anywhere in the UI (browser, tree, viewport);
     /// the Material section follows it.
@@ -285,6 +289,8 @@ signals:
     void textureFailed(const QString& message);
 
     void soundOpened(const QString& name);
+    /// The next sound read is to play at once (openAssetToPlay).
+    void playWanted();
     void soundClosed();
     void soundFailed(const QString& message);
 

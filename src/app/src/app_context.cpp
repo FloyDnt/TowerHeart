@@ -278,6 +278,18 @@ void AppContext::openAsset(const AssetRef& ref)
                        8000);
 }
 
+void AppContext::openAssetToPlay(const AssetRef& ref)
+{
+    const project::AssetEntry* entry = m_project.catalog() ? m_project.catalog()->find(ref) : nullptr;
+    const bool clip = entry != nullptr ? entry->kind == AssetKind::Sound || entry->kind == AssetKind::Voice ||
+                                             entry->kind == AssetKind::Speech
+                                       : ref.chunk.empty() && MediaPart::namesSoundFile(ref.file);
+    if (clip) {
+        emit playWanted();
+    }
+    openAsset(ref);
+}
+
 void AppContext::openAssetWhenReady(const AssetRef& ref)
 {
     // a whole pack is no asset of the catalog: --open names it for the edits

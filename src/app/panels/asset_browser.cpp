@@ -224,8 +224,8 @@ AssetBrowser::AssetBrowser(AppContext& context, QWidget* parent) : QWidget(paren
         const project::AssetEntry* entry = m_model->at(index.row());
         const project::Catalog* catalog = m_context.catalog();
         if (entry != nullptr && catalog != nullptr) {
-            // the context picks the document that fits the kind
-            m_context.openAsset(catalog->refOf(*entry));
+            // the context picks the document that fits the kind; a sound plays
+            m_context.openAssetToPlay(catalog->refOf(*entry));
         }
     });
     connect(m_view, &QWidget::customContextMenuRequested, this, &AssetBrowser::showContextMenu);

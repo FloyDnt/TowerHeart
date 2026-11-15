@@ -86,6 +86,9 @@ private:
     void nextStep();
     void showPlanState();
     void clear();
+    /// What the document answers of the context: the sound and the action
+    /// opened, closed or failed, and a clip asked to play by a double click.
+    void connectContext();
     /// Fills the fact table from the open sound.
     void describe();
     void addRow(const QString& key, const QString& value);
