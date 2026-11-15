@@ -36,6 +36,7 @@ add_executable(th_tests
     unit/app_settings_tests.cpp
     unit/toast_queue_tests.cpp
     unit/window_title_tests.cpp
+    unit/document_tabs_tests.cpp
     unit/template_drop_tests.cpp
     unit/camera_marks_tests.cpp
     unit/frame_times_tests.cpp
@@ -123,6 +124,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/console_log.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/catalog_status.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/window_title.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/document_tabs.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/app_settings.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/toast_queue.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/template_drop.cpp

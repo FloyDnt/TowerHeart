@@ -74,6 +74,8 @@ th_add_executable(th_app
         src/catalog_status.cpp
         src/window_title.hpp
         src/window_title.cpp
+        src/document_tabs.hpp
+        src/document_tabs.cpp
         src/toast_queue.hpp
         src/toast_queue.cpp
         src/toast_stack.hpp
