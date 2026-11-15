@@ -25,12 +25,15 @@ enum class TabKind
 /// preview tab and replaces what that tab showed. Kept: a tab of its own,
 /// brought to the front. Parked: a tab of its own left behind the one in front,
 /// its document read once it comes to the front (the --open switches before the
-/// last one).
+/// last one). Step: opened from the document in front (a link of the
+/// Inspector): the tab in front is kept first, then the document opens as a
+/// preview, so it never takes the place of the document it came from.
 enum class TabUse
 {
     Preview,
     Kept,
-    Parked
+    Parked,
+    Step
 };
 
 /// What a document is called in the tabs: its kind, the key of an asset (empty
@@ -89,7 +92,8 @@ public:
     /// Opens a document into the tabs (see TabUse): a document that has a tab
     /// brings it to the front (a kept or a parked open keeps it); otherwise a
     /// preview open takes the preview tab where it stands, and any other adds a
-    /// tab at the end of the strip. A parked tab is kept and does not come to
+    /// tab at the end of the strip. A step keeps the tab in front first, then
+    /// opens as a preview: with the preview kept it adds a new preview tab. A parked tab is kept and does not come to
     /// the front. The name and the file of a tab that was there already follow
     /// the ones given.
     TabOpening open(TabDocument document, TabUse use);
@@ -139,6 +143,9 @@ public:
 
 private:
     DocumentTab* findTab(std::uint64_t id);
+    /// A step from the tab in front keeps that tab, unless the step opens the
+    /// document of that very tab.
+    void keepFrontBefore(const TabDocument& document);
     /// The tab comes to the front and to the end of the order of use.
     void putInFront(std::uint64_t id);
     /// Takes the tab out of the strip and of the order of use; the place it

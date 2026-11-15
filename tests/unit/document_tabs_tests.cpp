@@ -283,3 +283,38 @@ TEST_CASE("a screen reader names a tab by its title, its mark and the preview", 
     CHECK(tabs.spokenTitle(map) == "Tower.omp (Tower.omp) *");
     CHECK(tabs.spokenTitle(99).empty());
 }
+
+TEST_CASE("a link followed from the tab in front keeps that tab", "[app][tabs]")
+{
+    DocumentTabs tabs;
+    // a map opened by browsing stands in the preview
+    const std::uint64_t map = openAsset(tabs, "Maps/Tower/Tower.omp|0", "Tower.omp", TabUse::Preview).id;
+    // a script of it opened from the Inspector: the map is kept, the script is a preview beside it
+    const TabOpening script = openAsset(tabs, "Maps/Tower/Tower.omp|script:PQ_R2", "PQ_R2", TabUse::Step);
+    CHECK(script.added);
+    CHECK_FALSE(script.dropped);
+    CHECK(tabs.find(map)->kept);
+    CHECK_FALSE(tabs.find(script.id)->kept);
+    CHECK(frontName(tabs) == "PQ_R2");
+    // a link of the preview in its turn keeps it
+    const std::uint64_t picture = openAsset(tabs, "Resources/Env Elf.prp|4", "grass", TabUse::Step).id;
+    CHECK(tabs.find(script.id)->kept);
+    CHECK(names(tabs) == std::vector<std::string>{"Tower.omp", "PQ_R2", "grass"});
+    // from a kept tab a link takes the preview tab where it stands
+    tabs.bringToFront(map);
+    const TabOpening other = openAsset(tabs, "Maps/Tower/Tower.omp|script:PQ_R3", "PQ_R3", TabUse::Step);
+    REQUIRE(other.dropped);
+    CHECK(*other.dropped == picture);
+    CHECK(names(tabs) == std::vector<std::string>{"Tower.omp", "PQ_R2", "PQ_R3"});
+    // browsing replaces the preview as before
+    openAsset(tabs, "Sounds/a.psp|1", "wind", TabUse::Preview);
+    CHECK(names(tabs) == std::vector<std::string>{"Tower.omp", "PQ_R2", "wind"});
+    // a link to the document in front leaves its preview a preview
+    openAsset(tabs, "Sounds/a.psp|1", "wind", TabUse::Step);
+    CHECK_FALSE(tabs.find(TabKind::Asset, "Sounds/a.psp|1")->kept);
+    // a link to a document with a tab brings that tab and keeps the one it came from
+    openAsset(tabs, "Maps/Tower/Tower.omp|0", "Tower.omp", TabUse::Step);
+    CHECK(frontName(tabs) == "Tower.omp");
+    CHECK(tabs.find(TabKind::Asset, "Sounds/a.psp|1")->kept);
+    CHECK(tabs.tabs().size() == 3);
+}

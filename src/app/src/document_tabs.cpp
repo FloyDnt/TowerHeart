@@ -25,6 +25,10 @@ TabOpening DocumentTabs::open(TabDocument document, TabUse use)
     if (document.kind != TabKind::Asset) {
         document.key.clear(); // one tab of each of the other kinds
     }
+    if (use == TabUse::Step) {
+        keepFrontBefore(document);
+        use = TabUse::Preview;
+    }
     if (const DocumentTab* existing = find(document.kind, document.key); existing != nullptr) {
         DocumentTab& tab = *findTab(existing->id);
         tab.name = std::move(document.name);
@@ -250,6 +254,14 @@ DocumentTab* DocumentTabs::findTab(std::uint64_t id)
     const auto found =
         std::find_if(m_tabs.begin(), m_tabs.end(), [id](const DocumentTab& tab) { return tab.id == id; });
     return found == m_tabs.end() ? nullptr : &*found;
+}
+
+void DocumentTabs::keepFrontBefore(const TabDocument& document)
+{
+    const DocumentTab* own = find(document.kind, document.key);
+    if (m_front && (own == nullptr || own->id != *m_front)) {
+        keep(*m_front);
+    }
 }
 
 void DocumentTabs::putInFront(std::uint64_t id)
