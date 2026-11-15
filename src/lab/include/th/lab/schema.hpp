@@ -190,6 +190,23 @@ struct NamedField
 /// their class bytes say what they are.
 [[nodiscard]] NamedField namedField(const ClassSchema& root, std::string_view path);
 
+/// A record on the way down to a field: its path inside the list read as the
+/// root and its class bytes.
+struct RecordOnPath
+{
+    std::string path;
+    std::array<u8, 4> flag{};
+};
+
+/// The field at `path` of a list read as `root`, through every class the
+/// schema nests in it at an outer path, with class bytes or without (a field of
+/// a cutsceneTrack at 20/1/* of a cutsceneBody at 120/1/* of a map). Where a
+/// record stands at an outer path, its class bytes among `records` say which
+/// class it is (the kinds of event of a track share one outer path); without
+/// them a class is taken that stands at that outer path alone.
+[[nodiscard]] NamedField nestedField(const ClassSchema& root, std::string_view path,
+                                     std::span<const RecordOnPath> records = {});
+
 /// The name of a field, empty when the schema does not carry one.
 [[nodiscard]] std::string_view fieldName(const std::array<u8, 4>& flag, std::string_view path,
                                          Scope scope = Scope::Pack);

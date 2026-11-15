@@ -392,8 +392,7 @@ TEST_CASE("thcli map's CSV and JSON augmentation agree with the installation", "
             packs.push_back(cf);
         }
     }
-    const std::filesystem::path cacheFile =
-        std::filesystem::temp_directory_path() / "th_map_report_game" / "templates.bin";
+    const std::filesystem::path cacheFile = scratchFolder("th_map_report_game") / "templates.bin";
     Result<map::TemplateIndex> index = map::TemplateIndex::buildCached(packs, cacheFile);
     REQUIRE(index);
 

@@ -1,3 +1,4 @@
+#include "catalog_status.hpp"
 #include "test_env.hpp"
 
 #include <th/container/pack.hpp>
@@ -165,6 +166,41 @@ TEST_CASE("the catalog cache is written once and reused on the next build", "[ca
     REQUIRE(plain);
     checkSameCatalog(*plain, *warm);
 
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("a pack cut in half is left out with a warning that names it, cold and from the cache", "[catalog]")
+{
+    const std::filesystem::path root = scratchInstallation("th_catalog_cut_pack");
+    writePack(root / "Resources" / "Beetle.prp", 1, "Beetle", 3);
+    writePack(root / "Resources" / "Tower.prp", 2, "Tower", 2);
+    const Bytes whole = buildPack(3, "Cut", 4, 4); // the namespace of item 36 lies past the cut
+    REQUIRE(file::writeAll(root / "Resources" / "Cut.prp", ByteSpan(whole.data(), whole.size() / 2)));
+    const std::filesystem::path cacheFile = root / "cache" / "catalog.bin";
+
+    const auto check = [](const project::Catalog& catalog) {
+        CHECK(catalog.files().size() == 3);
+        CHECK(catalog.packs().size() == 2);
+        REQUIRE(catalog.warnings().size() == 1);
+        CHECK(catalog.warnings()[0].rfind("Resources/Cut.prp: ", 0) == 0);
+        CHECK(app::packsLeftOut(catalog) == 1);
+        CHECK(app::catalogStatusText(catalog) == "2 packs, 5 assets; 1 file left out, see the Console");
+    };
+    Result<project::Catalog> cold = project::Catalog::buildCached(ContentRoot(root), cacheFile);
+    REQUIRE(cold);
+    CHECK(cold->cacheStats().scanned == 3);
+    check(*cold);
+    Result<project::Catalog> warm = project::Catalog::buildCached(ContentRoot(root), cacheFile);
+    REQUIRE(warm);
+    CHECK(warm->cacheStats().reused == 3);
+    check(*warm);
+
+    // nothing left out: the line counts packs and assets alone
+    std::filesystem::remove(root / "Resources" / "Cut.prp");
+    Result<project::Catalog> intact = project::Catalog::build(ContentRoot(root));
+    REQUIRE(intact);
+    CHECK(app::packsLeftOut(*intact) == 0);
+    CHECK(app::catalogStatusText(*intact) == "2 packs, 5 assets");
     std::filesystem::remove_all(root);
 }
 
@@ -385,9 +421,7 @@ TEST_CASE("every asset key in the installation resolves and duplicates are count
 TEST_CASE("the cached catalog of the installation matches a full scan", "[game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
-    const std::filesystem::path cacheFile =
-        std::filesystem::temp_directory_path() / "th_catalog_cache_game" / "catalog.bin";
-    std::filesystem::remove_all(cacheFile.parent_path());
+    const std::filesystem::path cacheFile = scratchFolder("th_catalog_cache_game") / "catalog.bin";
 
     Result<project::Catalog> plain = project::Catalog::build(ContentRoot(root));
     REQUIRE(plain);
@@ -422,9 +456,7 @@ TEST_CASE("the cached catalog of the installation matches a full scan", "[game]"
 TEST_CASE("cancelling the catalog build of the installation stops it quickly", "[catalog][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
-    const std::filesystem::path cacheFile =
-        std::filesystem::temp_directory_path() / "th_catalog_cancel_game" / "catalog.bin";
-    std::filesystem::remove_all(cacheFile.parent_path());
+    const std::filesystem::path cacheFile = scratchFolder("th_catalog_cancel_game") / "catalog.bin";
 
     CancelToken cancel;
     Result<project::Catalog> result = Error("the build never ran");

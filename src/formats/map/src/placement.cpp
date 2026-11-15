@@ -46,7 +46,9 @@ std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex
         counts.push_back({static_cast<int>(state), 0});
     }
     // state 0 is the one a map opens in; another one is offered where a piece
-    // links a chunk of its own in it, since elsewhere every state draws field 50
+    // links a chunk in it that draws another model than its state 0 (the
+    // stand-in counts: the piece leaves the view); what a piece without a link
+    // draws past state 0 is not known, so its fall back to field 50 offers none
     std::array<bool, kTemplateStateCount> linked{true};
     for (const EntityGroup& group : map.groups) {
         for (const Entity& entity : group.entities) {
@@ -58,7 +60,8 @@ std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex
             for (StateCount& count : counts) {
                 const size_t n = static_cast<size_t>(count.state);
                 count.pieces += stateModel(*tpl, count.state).empty() ? 0 : 1;
-                linked[n] = linked[n] || !tpl->states[n].chunk.empty();
+                linked[n] = linked[n] ||
+                            (!tpl->states[n].chunk.empty() && stateModel(*tpl, count.state) != stateModel(*tpl, 0));
             }
         }
     }

@@ -258,9 +258,7 @@ TEST_CASE("a damaged animation index cache falls back to a full pass", "[animati
 TEST_CASE("shared animations of the installation match the plan skeletons", "[animations][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
-    const std::filesystem::path cacheFile =
-        std::filesystem::temp_directory_path() / "th_anim_index_game" / "animations.bin";
-    std::filesystem::remove_all(cacheFile.parent_path());
+    const std::filesystem::path cacheFile = scratchFolder("th_anim_index_game") / "animations.bin";
 
     Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
     REQUIRE(catalog);

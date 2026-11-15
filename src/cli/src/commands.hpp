@@ -119,6 +119,10 @@ int dispatch(const Args& args);
 
 // --- the help, from the descriptions (help.cpp) ---
 
+/// The width of a line of the help; only a word longer than it by itself
+/// stands past it.
+inline constexpr size_t kHelpWidth = 118;
+
 /// The whole help: the head, then every form of every command.
 void printHelp();
 /// One command or subcommand alone: its forms, then each argument and option

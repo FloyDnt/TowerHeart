@@ -7,6 +7,7 @@
 #include <th/render/thumbnail.hpp>
 
 #include <cctype>
+#include <cstring>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -41,6 +42,32 @@ constexpr int kThumbnailSamples = 4;
 }
 
 constexpr size_t kTgaHeaderSize = 18;
+
+/// The image id of a stored thumbnail, right after the header: four letters
+/// and the version, little endian.
+constexpr char kThumbnailMagic[4] = {'T', 'H', 'T', 'N'};
+constexpr size_t kTgaIdSize = sizeof(kThumbnailMagic) + 4;
+
+/// Is `bytes` a TGA whose image id names kThumbnailVersion?
+[[nodiscard]] bool ofThisVersion(const Bytes& bytes)
+{
+    if (bytes.size() < kTgaHeaderSize + kTgaIdSize || bytes[0] != kTgaIdSize ||
+        std::memcmp(bytes.data() + kTgaHeaderSize, kThumbnailMagic, sizeof(kThumbnailMagic)) != 0) {
+        return false;
+    }
+    const u8* v = bytes.data() + kTgaHeaderSize + sizeof(kThumbnailMagic);
+    const u32 version = static_cast<u32>(v[0]) | static_cast<u32>(v[1]) << 8 | static_cast<u32>(v[2]) << 16 |
+                        static_cast<u32>(v[3]) << 24;
+    return version == kThumbnailVersion;
+}
+
+/// Removes a file of another version or a broken one at the name of a
+/// thumbnail; a file that is not there is no error.
+void removeStale(const std::filesystem::path& path)
+{
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
 
 } // namespace
 
@@ -101,15 +128,14 @@ std::filesystem::path ThumbnailStore::fileOf(const AssetRef& ref) const
 Result<Bytes> ThumbnailStore::load(Renderer& renderer, const AssetRef& ref, const container::Pack& pack,
                                    const geometry::PackSource* source, u32 size, bool* fromDisk)
 {
-    if (Result<Bytes> stored = read(ref, size); stored) {
-        if (fromDisk != nullptr) {
-            *fromDisk = true;
-        }
+    Result<Bytes> stored = read(ref, size);
+    if (fromDisk != nullptr) {
+        *fromDisk = static_cast<bool>(stored);
+    }
+    if (stored) {
         return stored;
     }
-    if (fromDisk != nullptr) {
-        *fromDisk = false;
-    }
+    removeStale(fileOf(ref)); // even when nothing can be drawn in its place
     Result<Bytes> pixels = renderModelThumbnail(renderer, pack, ref.chunk, source, size);
     if (!pixels) {
         return pixels;
@@ -128,8 +154,12 @@ Result<Bytes> ThumbnailStore::read(const AssetRef& ref, u32 size) const
         return stored.error();
     }
     const Bytes& bytes = *stored;
+    if (!ofThisVersion(bytes)) {
+        return Error("not a thumbnail of this version: " + file::toUtf8(path));
+    }
     const size_t pixels = static_cast<size_t>(size) * size;
-    if (bytes.size() != kTgaHeaderSize + pixels * 4 || bytes[2] != 2 || bytes[16] != 32 || bytes[17] != 0x28) {
+    if (bytes.size() != kTgaHeaderSize + kTgaIdSize + pixels * 4 || bytes[2] != 2 || bytes[16] != 32 ||
+        bytes[17] != 0x28) {
         return Error("not a thumbnail of this size: " + file::toUtf8(path));
     }
     const u32 width = static_cast<u32>(bytes[12]) | static_cast<u32>(bytes[13]) << 8;
@@ -139,7 +169,7 @@ Result<Bytes> ThumbnailStore::read(const AssetRef& ref, u32 size) const
     }
     Bytes rgba(pixels * 4);
     for (size_t i = 0; i < pixels; ++i) {
-        const u8* bgra = bytes.data() + kTgaHeaderSize + i * 4;
+        const u8* bgra = bytes.data() + kTgaHeaderSize + kTgaIdSize + i * 4;
         rgba[i * 4] = bgra[2];
         rgba[i * 4 + 1] = bgra[1];
         rgba[i * 4 + 2] = bgra[0];
@@ -160,9 +190,9 @@ Status ThumbnailStore::write(const AssetRef& ref, u32 size, const Bytes& rgba) c
         return Error("cannot create " + file::toUtf8(m_directory) + ": " + ec.message());
     }
 
-    // uncompressed 32 bit TGA, first row on top
+    // uncompressed 32 bit TGA, first row on top, the version in its image id
     ByteWriter w;
-    w.u8v(0);
+    w.u8v(static_cast<u8>(kTgaIdSize));
     w.u8v(0);
     w.u8v(2); // uncompressed true colour
     for (u32 i = 0; i < 5; ++i) {
@@ -174,6 +204,8 @@ Status ThumbnailStore::write(const AssetRef& ref, u32 size, const Bytes& rgba) c
     w.u16v(static_cast<u16>(size));
     w.u8v(32);
     w.u8v(0x28); // eight alpha bits, first row on top
+    w.bytes(kThumbnailMagic, sizeof(kThumbnailMagic));
+    w.u32v(kThumbnailVersion);
     for (size_t i = 0; i < pixels; ++i) {
         w.u8v(rgba[i * 4 + 2]);
         w.u8v(rgba[i * 4 + 1]);

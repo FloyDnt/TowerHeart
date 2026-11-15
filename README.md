@@ -19,18 +19,21 @@ on the command line.
    with OpenGL 4.5. The game has to be installed too: the tool reads its files and ships none of them.
 2. **Open a project.** Start `TowerHeart.exe`. In the launcher pick *New project...*, name it, point
    *Game folder* at the installation (the folder that holds `Resources` and `Maps`) and *Project
-   folder* at a folder of your own; the project file and the cache are written there. Next time the
-   project is in the *Recent projects* list. The window opens at once and indexes the installation in
-   the background; a project that has been opened before reads the catalog from its cache instead.
-3. **Find an asset.** The *Content* tree on the left filters by kind, resource pack or map; the *Assets*
-   table lists what is left, and the search field matches names and chunk keys (`beetle`,
-   `[FIRE_BEETLE]OBJ`). The *All / Base game / Expansion* box narrows the table to one half of the
-   installation. A single click selects a row and fills the *Inspector*; a double click opens it.
+   folder* at a folder of your own; the project file and its cache are written into a new folder of
+   the project's name inside it. Next time the project is in the *Recent projects* list. The window
+   opens at once and indexes the installation in the background; a project that has been opened
+   before reads the catalog from its cache instead.
+3. **Find an asset.** The *Content* tree on the left filters by kind or resource pack, and a map node
+   leaves that map file alone; the *Assets* table lists what is left, and the search field matches
+   names and chunk keys (`beetle`, `[FIRE_BEETLE]OBJ`). The *All / Base game / Expansion* box narrows
+   the table to one half of the installation. A single click selects a row and fills the *Inspector*;
+   a double click opens it, and a sound plays at once.
 4. **Look at it.**
    - A **model** opens in the viewport: drag with the left button to orbit, with the right or middle
      button to pan, wheel to zoom, `F` to frame, `1` `3` `7` for the front, side and top view, `F5` for
      the fly camera. The *Timeline* lists the animations that fit its skeleton; the *Inspector* lists
-     its parts and materials. *View* switches the skeleton, bounds, wireframe, fog and shading modes.
+     its parts and materials. *View* switches the skeleton, bounds, wireframe and shading modes, and
+     the fog of a map, which a model without one does not show.
    - A **texture** opens in a picture view with its mip levels, faces and colour channels.
      ![A texture with its mips and channels](media/texture-viewer.png)
    - A **map** loads its landscape and every placed object under the sky of its lighting preset. The
@@ -39,8 +42,9 @@ on the command line.
      object groups, and sets the groups the way one of the map states of the file does. Its *Structure
      states* list draws every structure piece whose template lists states (the rooms of the Tower among
      them) in the state picked, 0 when a map opens. It offers state 0 and every state in which a piece
-     links a model of its own, each number with the count of the pieces that have a model in it, and
-     is left out on a map where that leaves state 0 alone; a piece without a model in the state picked
+     links a model other than the one it shows in state 0, each number with the count of the pieces that
+     have a model in it, and is left out on a map where that leaves state 0 alone; a piece without a
+     model in the state picked
      is left out of the view while the *Outliner* still selects it. Click an object
      to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
      it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
@@ -60,8 +64,8 @@ on the command line.
    textures, a picture as PNG, TGA or DDS, a map as a glTF scene with a CSV of its entities. The
    folder gets a `report.json` that says what was written. *File → Export text...* writes every
    string table and the quests. The same runs are available as `thcli export`, see below.
-6. **Read a sound.** A sound opens as a waveform with play, loop and volume controls; the
-   *Inspector* gives its codec, rate, channels and length. An export writes a 16 bit PCM `.wav`.
+6. **Read a sound.** A sound opens as a waveform with play, loop and volume controls; the table beside
+   it gives its codec, rate, channels and length. An export writes a 16 bit PCM `.wav`.
    ![A sound with its waveform and fields](media/sound-viewer.png)
 7. **Edit a field.** In the *Inspector*, the *Structure* rows of a record and the *Fields* of a map
    entity whose type the schema knows (a number, a vector, a rotation, a string, a colour) take a new
@@ -224,7 +228,8 @@ TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.
 `--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
 and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
 lighting preset and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
-above, and `--view scene,top` shows the whole map from above (`scene` frames it as `F` does). `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
+above, and `--view scene,top` shows the whole map from above (`scene` frames it as `F` does).
+`--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
 "x0,y0,x1,y1"` the ones whose position a box of the viewport holds (logical pixels), the way the mouse
 does; a `--drag`, `--nudge`, `--rotate` or `--move-axis` of an object of the selection then takes the whole
 selection. `--outliner` runs steps of the Outliner in order: `search=<text>`, `select=<id>`, `ctrl=<id>`,
@@ -554,8 +559,10 @@ report: out/report.json
 
 ### Format Lab on the command line
 
-The Format Lab reads a record by `<file>|<chunk>` under the game root. These commands print what the
-Format Lab window shows:
+The Format Lab reads a record by `<file>|<chunk>` under the game root; a script record of the system pack
+goes by the key the catalog gives it, `Resources/System.psp|script:70/92/1/0`, which `lab tree`, `lab hex`,
+`lab diff` and `lab find` take and `lab set`, `lab copy` and `lab remove` refuse (a walk reaches its fields).
+These commands print what the Format Lab window shows:
 
 ```powershell
 $key = "Resources/Character Beetle.prp|[FIRE_BEETLE]OBJ\10"

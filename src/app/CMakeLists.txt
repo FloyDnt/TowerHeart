@@ -70,6 +70,10 @@ th_add_executable(th_app
         src/layout_state.cpp
         src/console_log.hpp
         src/console_log.cpp
+        src/catalog_status.hpp
+        src/catalog_status.cpp
+        src/window_title.hpp
+        src/window_title.cpp
         src/toast_queue.hpp
         src/toast_queue.cpp
         src/toast_stack.hpp

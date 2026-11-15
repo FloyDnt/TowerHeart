@@ -209,7 +209,7 @@ TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]"
     CHECK(pivotOf(broken, *hullPick, hull->position) == Approx(95.35f).margin(0.01f));
 }
 
-TEST_CASE("the maps offer state 0 and the states one of their pieces links a chunk in", "[map][game]")
+TEST_CASE("the maps offer state 0 and the states one of their pieces links another model in", "[map][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
     const TemplateFixture& templates = TemplateFixture::instance();
@@ -231,10 +231,11 @@ TEST_CASE("the maps offer state 0 and the states one of their pieces links a chu
     CHECK(offered("domain_05/Main Domain", "WarriorMain.omp").empty());
     // one piece with a chunk in state 0 alone
     CHECK(offered("domain_02/Sub 03 - Troll Temple", "TrollTemple.omp").empty());
-    // 17 of the 41 pieces link a chunk in 0 and 1, none further
-    CHECK(offered("domain_01/Sub 02 - Halfling Homes", "HalflingHomes1of2.omp") == Offered{{0, 41}, {1, 41}});
+    // 17 of the 41 pieces link a chunk in 0 and 1, the one of state 0 in both
+    CHECK(offered("domain_01/Sub 02 - Halfling Homes", "HalflingHomes1of2.omp").empty());
+    // the links of state 7 name the models of state 0
     CHECK(offered("domain_04/Sub 05 - Royal Halls", "RoyalHalls.omp") ==
-          Offered{{0, 62}, {1, 62}, {2, 62}, {3, 62}, {4, 62}, {7, 62}});
+          Offered{{0, 62}, {1, 62}, {2, 62}, {3, 62}, {4, 62}});
 }
 
 TEST_CASE("census of the states the maps offer", "[map][game][.sweep]")
@@ -243,7 +244,8 @@ TEST_CASE("census of the states the maps offer", "[map][game][.sweep]")
     const TemplateFixture& templates = TemplateFixture::instance();
     REQUIRE(templates.index() != nullptr);
     size_t placing = 0; // maps that place a piece whose template lists states
-    std::vector<std::string> listless;
+    size_t states = 0;  // states past 0 offered over all maps
+    std::vector<std::string> listed;
     for (const ContentFile& f : ContentRoot(root).scan()) {
         if (f.kind != ContentKind::Map) {
             continue;
@@ -258,14 +260,19 @@ TEST_CASE("census of the states the maps offer", "[map][game][.sweep]")
             }
         }
         placing += places ? 1 : 0;
-        if (places && map::structureStateCounts(*m, *templates.index()).empty()) {
-            listless.push_back(file::toUtf8(f.relative.filename()));
+        const std::vector<map::StateCount> counts = map::structureStateCounts(*m, *templates.index());
+        if (!counts.empty()) {
+            listed.push_back(file::toUtf8(f.relative.filename()));
+            states += counts.size() - 1;
         }
     }
-    std::sort(listless.begin(), listless.end());
+    std::sort(listed.begin(), listed.end());
     CHECK(placing == 34);
-    // 26 show a list; these 8 link no chunk past state 0
-    CHECK(listless == std::vector<std::string>{"2P_Gates.omp", "2P_PartyCrashers.omp", "BlueCave.omp",
-                                               "HomeyHalls1of2.omp", "HomeyHalls2of2.omp", "Tower_Dungeon.omp",
-                                               "TrollTemple.omp", "WarriorMain.omp"});
+    // 11 show a list with 28 states past 0 (the tower 7, the Royal Halls 4,
+    // 2P_RockyRace, Hell's Kitchen, the Dwarf main domain and the Quarry 3
+    // each, the five others 1); the other 23 link no other model past state 0
+    CHECK(listed == std::vector<std::string>{"2P_Plunder.omp", "2P_RockyRace.omp", "Citadel.omp", "DwarfMain.omp",
+                                             "ElfMain.omp", "GoldMine.omp", "HellsKitchen.omp", "PaladinMain.omp",
+                                             "Quarry.omp", "RoyalHalls.omp", "Tower.omp"});
+    CHECK(states == 28);
 }

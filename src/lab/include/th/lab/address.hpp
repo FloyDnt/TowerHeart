@@ -60,10 +60,17 @@ struct Target
 [[nodiscard]] std::optional<container::AssetRecord> recordByChunk(ByteSpan pack, const container::List& top,
                                                                   std::string_view chunk);
 
+/// The record a chunk key names in `pack`: a key "script:<path>" of the
+/// catalog (project::scriptChunkKey) by the field path it carries, the records
+/// that lie in neither the main list nor a namespace (project::packScriptRecordAt);
+/// every other chunk through recordByChunk. Empty when the key names nothing.
+[[nodiscard]] std::optional<container::AssetRecord> recordOfKey(const container::Pack& pack, std::string_view chunk);
+
 /// The key "<file>|<chunk>" without a catalog: `file` is taken relative to
 /// `root` (an absolute path is used as it is) and the chunk is looked up in
 /// the main list of the pack, then in its namespaces, the records the catalog
-/// indexes. A key without a chunk addresses the whole file.
+/// indexes, a script key by its path (recordOfKey). A key without a chunk
+/// addresses the whole file.
 [[nodiscard]] Result<Target> openKey(const std::filesystem::path& root, std::string_view key);
 
 /// A plain file, narrowed to [offset, end) when the bounds are given; the

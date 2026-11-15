@@ -24,6 +24,7 @@
 #include <QAction>
 #include <QBrush>
 #include <QColor>
+#include <QEvent>
 #include <QFont>
 #include <QHeaderView>
 #include <QIcon>
@@ -44,6 +45,7 @@
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -361,6 +363,48 @@ void addFieldRows(QTreeWidgetItem* parent, ByteSpan bytes, Span record, const th
 /// the line edit of its value cell, opened on `editText`; `angles` says the
 /// text is yaw, pitch and roll for field 21. The row is tinted like a field
 /// row once the session holds an edit of that field.
+/// Keeps the name column of a tree whose first column is sized to its contents
+/// from taking the whole width: the column stops where a share of the view is
+/// left to the values, the header is as wide as the view, so the values end
+/// at the edge of the scroll bar, and a name or a value too long is elided.
+class NameColumnLimit : public QObject
+{
+public:
+    explicit NameColumnLimit(QTreeView* tree) : QObject(tree), m_tree(tree)
+    {
+        // a stretched last section never shrinks below the size it had when
+        // the stretch was set, the default 100 px: set again from the least
+        // size, it ends at the edge of the view however narrow
+        QHeaderView* header = tree->header();
+        header->setStretchLastSection(false);
+        header->resizeSection(header->count() - 1, header->minimumSectionSize());
+        header->setStretchLastSection(true);
+        tree->viewport()->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Resize) {
+            QHeaderView* header = m_tree->header();
+            const int names = m_tree->viewport()->width() * 3 / 5;
+            header->setMaximumSectionSize(std::max(names, header->minimumSectionSize()));
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QTreeView* m_tree;
+};
+
+/// The first column of `tree` sized to its contents, as far as NameColumnLimit
+/// lets it.
+void sizeNamesToContents(QTreeView* tree)
+{
+    tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    new NameColumnLimit(tree); // owned by the tree
+}
+
 void makeEntityRowEditable(QTreeWidgetItem* row, const QString& editText, const std::string& field, bool angles,
                            const FieldTarget& target, const EditSessions& edits, QString tip)
 {
@@ -392,7 +436,7 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
 
     m_tree = new QTreeWidget;
     m_tree->setHeaderLabels({QStringLiteral("Property"), QStringLiteral("Value")});
-    m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    sizeNamesToContents(m_tree);
     m_tree->header()->setStretchLastSection(true);
     m_tree->setRootIsDecorated(true);
     m_tree->setAlternatingRowColors(true);
@@ -405,7 +449,7 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
 
     m_entity = new QTreeWidget;
     m_entity->setHeaderLabels({QStringLiteral("Field"), QStringLiteral("Value")});
-    m_entity->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    sizeNamesToContents(m_entity);
     m_entity->header()->setStretchLastSection(true);
     // the Fields row folds the fields of the record under it
     m_entity->setRootIsDecorated(true);
@@ -442,7 +486,7 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
 
     m_cutscene = new QTreeWidget;
     m_cutscene->setHeaderLabels({QStringLiteral("Field"), QStringLiteral("Value")});
-    m_cutscene->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    sizeNamesToContents(m_cutscene);
     m_cutscene->header()->setStretchLastSection(true);
     m_cutscene->setRootIsDecorated(false);
     m_cutscene->setAlternatingRowColors(true);
@@ -478,7 +522,7 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
 
     m_material = new QTreeWidget;
     m_material->setHeaderLabels({QStringLiteral("Field"), QStringLiteral("Value")});
-    m_material->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    sizeNamesToContents(m_material);
     m_material->header()->setStretchLastSection(true);
     m_material->setRootIsDecorated(false);
     m_material->setAlternatingRowColors(true);

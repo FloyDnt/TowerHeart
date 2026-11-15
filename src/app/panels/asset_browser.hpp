@@ -83,6 +83,8 @@ public slots:
 
 private:
     void refresh();
+    /// Nothing of a closed project stays: the search text, the rows, the count.
+    void forgetProject();
     void showContextMenu(const QPoint& where);
 
     AppContext& m_context;

@@ -3,10 +3,15 @@
 // numbers the format notes were written from; the [.sweep] one takes the
 // census of a field over every class of a kind.
 
+#include "mini_pack.hpp"
 #include "test_env.hpp"
 
+#include <th/container/pack.hpp>
 #include <th/core/byte_writer.hpp>
 #include <th/core/content_root.hpp>
+#include <th/core/file.hpp>
+#include <th/core/job_system.hpp>
+#include <th/core/strings.hpp>
 #include <th/lab/address.hpp>
 #include <th/lab/diff.hpp>
 #include <th/lab/find.hpp>
@@ -14,6 +19,7 @@
 #include <th/lab/hex_layout.hpp>
 #include <th/lab/report.hpp>
 #include <th/lab/request.hpp>
+#include <th/lab/schema.hpp>
 #include <th/lab/stats.hpp>
 #include <th/lab/values.hpp>
 #include <th/map/map.hpp>
@@ -425,6 +431,166 @@ TEST_CASE("the bench addresses a record by its asset key", "[lab][game]")
     REQUIRE(byAddress->record);
     CHECK(byAddress->record->flagText() == byKey->record->flagText());
     CHECK(byAddress->record->list.size() == byKey->record->list.size());
+}
+
+TEST_CASE("the columns of a survey and a diff start at one place whatever the length of a name", "[lab]")
+{
+    // a class of three fields, one of them named with 30 characters
+    static constexpr lab::FieldEntry kFields[] = {
+        {"1", "aNameOfThirtyCharactersInTotal"},
+        {"19", "endMarker"},
+    };
+    lab::ClassSchema schema;
+    schema.name = "madeClass";
+    schema.fields = kFields;
+    lab::ClassStats stats;
+    stats.flagText = "(8,6,65,0)";
+    stats.records = 721;
+    stats.files = 117;
+    for (const u32 id : {1u, 19u, 20u}) {
+        lab::FieldStats field;
+        field.id = id;
+        field.present = 721;
+        field.share = 1.0;
+        stats.fields.push_back(field);
+    }
+    // the count of every row of the table stands at one column, a blank behind
+    // the longest name
+    const auto countColumns = [](const std::string& text, const std::string& value) {
+        std::set<size_t> at;
+        for (const std::string& line : str::split(text, '\n')) {
+            if (line.rfind("  [", 0) == 0) {
+                at.insert(line.find(" " + value) + 1);
+            }
+        }
+        return at;
+    };
+    const std::string table = lab::renderStats(stats, std::nullopt, &schema);
+    INFO(table);
+    CHECK(countColumns(table, "721") == std::set<size_t>{9 + 31});
+
+    lab::RecordDiff diff;
+    for (const u32 id : {1u, 19u, 20u}) {
+        lab::FieldDiff field;
+        field.id = id;
+        field.state = lab::DiffState::Same;
+        diff.fields.push_back(field);
+    }
+    const std::string sides = lab::renderDiff(diff, &schema);
+    INFO(sides);
+    CHECK(countColumns(sides, "same") == std::set<size_t>{9 + 31});
+
+    // short names keep the column of 20
+    stats.fields.erase(stats.fields.begin());
+    CHECK(countColumns(lab::renderStats(stats, std::nullopt, &schema), "721") == std::set<size_t>{9 + 20});
+}
+
+TEST_CASE("a class survey cancelled before or during its sweep answers cancelled with no table", "[lab]")
+{
+    const std::filesystem::path root = scratchInstallation("th_lab_survey_cancel");
+    for (const char* name : {"A.prp", "B.prp", "C.prp"}) {
+        REQUIRE(file::writeAll(root / "Resources" / name, test::miniPack()));
+    }
+    Result<project::Catalog> catalog = project::Catalog::build(ContentRoot(root));
+    REQUIRE(catalog);
+    lab::StatsRequest request;
+    request.flag = {53, 0, 65, 0}; // the mesh of the mini pack
+
+    const Result<lab::ClassStats> whole = lab::fieldStats(*catalog, request);
+    REQUIRE(whole);
+    CHECK(whole->files == 3);
+    CHECK(whole->records == 3);
+
+    CancelToken before;
+    before.cancel();
+    const Result<lab::ClassStats> early = lab::fieldStats(*catalog, request, {}, &before);
+    REQUIRE_FALSE(early);
+    CHECK(early.error().message == "cancelled");
+
+    // taken back once the first pack was read: the two read are not reported
+    CancelToken during;
+    size_t reports = 0;
+    const lab::Progress progress = [&](size_t done, size_t, const std::string&) {
+        ++reports;
+        if (done == 1) {
+            during.cancel();
+        }
+    };
+    const Result<lab::ClassStats> halfway = lab::fieldStats(*catalog, request, progress, &during);
+    REQUIRE_FALSE(halfway);
+    CHECK(halfway.error().message == "cancelled");
+    CHECK(reports == 2);
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("a record of a namespace named by a number is found with and without a catalog", "[lab][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const AssetRef ref = AssetRef::fromString("Resources/Env Dwarf - Gold Mine.prp|[2957]0\\0");
+    Result<container::Pack> pack = container::Pack::open(root / ref.file);
+    REQUIRE(pack);
+    // the main list alone, which the Format Lab asked while no catalog was
+    // built, does not carry it
+    CHECK(pack->findRecord(ref.chunk) == nullptr);
+
+    // without a catalog: the namespaces of the pack, as the command line reads them
+    const std::optional<container::AssetRecord> record = lab::recordByChunk(pack->bytes(), pack->topList(), ref.chunk);
+    REQUIRE(record);
+    CHECK(record->name == "Dwarf_Indoor_Goldmine");
+    CHECK(record->span.offset == 8'511);
+    CHECK(record->span.size() == 513);
+    Result<lab::Target> byKey = lab::openKey(root, ref.toString());
+    REQUIRE(byKey);
+    CHECK(byKey->span.offset == record->span.offset);
+    CHECK(byKey->span.end == record->span.end);
+
+    // with one: the catalog stores the same range
+    const project::Catalog* catalog = gameCatalog();
+    REQUIRE(catalog != nullptr);
+    Result<lab::RecordAddress> address = lab::addressOf(*catalog, ref);
+    REQUIRE(address);
+    CHECK(address->span.offset == record->span.offset);
+    CHECK(address->span.end == record->span.end);
+}
+
+TEST_CASE("a script key of the system pack names its record by its path, with or without a catalog", "[lab][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    Result<container::Pack> pack = container::Pack::open(root / "Resources" / "System.psp");
+    REQUIRE(pack);
+    // a record of the campaign item, in neither the main list nor a namespace
+    const std::string key = "Resources/System.psp|script:70/92/1/0";
+    const AssetRef ref = AssetRef::fromString(key);
+    CHECK_FALSE(lab::recordByChunk(pack->bytes(), pack->topList(), ref.chunk));
+    const std::optional<container::AssetRecord> record = lab::recordOfKey(*pack, ref.chunk);
+    REQUIRE(record);
+    CHECK(record->span.offset == 4'677'476);
+    CHECK(record->span.size() == 775);
+    CHECK(record->record.flagText() == "(191,0,70,0)");
+
+    Result<lab::Target> byKey = lab::openKey(root, key);
+    REQUIRE(byKey);
+    CHECK(byKey->span.offset == record->span.offset);
+    CHECK(byKey->span.end == record->span.end);
+    REQUIRE(byKey->record);
+    CHECK(byKey->record->flagText() == "(191,0,70,0)");
+
+    // the catalog stores the same range for the key
+    const project::Catalog* catalog = gameCatalog();
+    REQUIRE(catalog != nullptr);
+    Result<lab::RecordAddress> address = lab::addressOf(*catalog, ref);
+    REQUIRE(address);
+    CHECK(address->span.offset == record->span.offset);
+    CHECK(address->span.end == record->span.end);
+
+    // every other chunk as before; a path that leads nowhere names nothing
+    CHECK_FALSE(lab::recordOfKey(*pack, "script:70/92/1/99999").has_value());
+    CHECK_FALSE(lab::openKey(root, "Resources/System.psp|script:70/92/1/99999"));
+    Result<container::Pack> goldMine = container::Pack::open(root / "Resources" / "Env Dwarf - Gold Mine.prp");
+    REQUIRE(goldMine);
+    const std::optional<container::AssetRecord> preset = lab::recordOfKey(*goldMine, "[2957]0\\0");
+    REQUIRE(preset);
+    CHECK(preset->span.offset == 8'511);
 }
 
 TEST_CASE("the byte of material field 40 takes its four values in the unlit class", "[lab][game]")

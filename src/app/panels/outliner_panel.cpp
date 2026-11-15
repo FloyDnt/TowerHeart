@@ -1068,6 +1068,9 @@ void OutlinerPanel::activateRow(const OutlinerRow& row, Qt::KeyboardModifiers mo
     const std::vector<u32> ids = outlinerSelectionOf(row);
     if (!ids.empty()) {
         m_context.selectMapEntities(ids, ctrl || shift);
+    } else if (const std::string nothing = outlinerNothingText(row); !nothing.empty()) {
+        // the selection stays as it was, and the status bar says why
+        emit m_context.statusMessage(QString::fromStdString(nothing), 5000);
     }
 }
 

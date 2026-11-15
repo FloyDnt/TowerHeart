@@ -32,6 +32,17 @@ std::string pad(std::string text, size_t width)
     return text;
 }
 
+/// The width of a column of names: the longest of them with a blank behind
+/// it, so that no name runs into the column after, and `least` at least.
+size_t nameWidth(const std::vector<std::string>& names, size_t least)
+{
+    size_t width = least;
+    for (const std::string& name : names) {
+        width = std::max(width, name.size() + 1);
+    }
+    return width;
+}
+
 std::string quoted(const std::string& text)
 {
     std::string out = "\"";
@@ -206,47 +217,71 @@ const FieldEntry* namedField(const ClassSchema* schema, const ClassStats& stats,
     return schema ? fieldEntry(*schema, joinPath(stats.pathText, id)) : nullptr;
 }
 
+/// What the nodes of one tree share on the way down: the schema that names
+/// the fields, the depth the text stops at and the records passed, whose
+/// class bytes name the fields of the classes nested in the schema.
+struct TreeWalk
+{
+    const ClassSchema* schema = nullptr;
+    int maxDepth = 0;
+    std::vector<RecordOnPath> records;
+};
+
+/// The schema entry of the node at `path`, null at the root.
+const FieldEntry* treeName(const TreeWalk& walk, const std::string& path, int depth)
+{
+    return (walk.schema && depth > 0) ? nestedField(*walk.schema, path, walk.records).field : nullptr;
+}
+
+/// Runs `visit` over the children of `node` with the node among the records
+/// passed while it is a record below the root.
+template <class Visit>
+void throughChildren(const container::Node& node, const std::string& path, TreeWalk& walk, Visit&& visit)
+{
+    const bool passed = node.record && !path.empty();
+    if (passed) {
+        walk.records.push_back({path, node.record->flag});
+    }
+    for (const container::Node& child : node.children) {
+        visit(child, joinPath(path, child.id));
+    }
+    if (passed) {
+        walk.records.pop_back();
+    }
+}
+
 /// One line per node of the structure tree, with the name the schema knows.
-void renderNode(const container::Node& node, const std::string& path, const ClassSchema* schema, int depth,
-                int maxDepth, std::string& out)
+void renderNode(const container::Node& node, const std::string& path, int depth, TreeWalk& walk, std::string& out)
 {
     out.append(static_cast<size_t>(depth) * 2, ' ');
     out += "[" + std::to_string(node.id) + "]";
-    if (const FieldEntry* named = (schema && depth > 0) ? fieldEntry(*schema, path) : nullptr) {
+    if (const FieldEntry* named = treeName(walk, path, depth)) {
         out += " " + std::string(named->name);
     }
     out +=
         " @" + std::to_string(node.span.offset) + " +" + std::to_string(node.span.size()) + "  " + node.preview + "\n";
-    if (depth >= maxDepth) {
+    if (depth >= walk.maxDepth) {
         return;
     }
-    for (const container::Node& child : node.children) {
-        renderNode(child, joinPath(path, child.id), schema, depth + 1, maxDepth, out);
-    }
+    throughChildren(node, path, walk, [&](const container::Node& child, const std::string& childPath) {
+        renderNode(child, childPath, depth + 1, walk, out);
+    });
     if (node.truncated) {
         out.append(static_cast<size_t>(depth + 1) * 2, ' ');
         out += "...\n";
     }
 }
 
-/// What the nodes of one tree share on the way down: the schema that names
-/// the fields and the depth the text stops at.
-struct TreeWalk
-{
-    const ClassSchema* schema = nullptr;
-    int maxDepth = 0;
-};
-
 /// One node of the structure tree as JSON, with the nodes below it the text
 /// prints.
-json::Value nodeJson(const container::Node& node, const std::string& path, int depth, const TreeWalk& walk)
+json::Value nodeJson(const container::Node& node, const std::string& path, int depth, TreeWalk& walk)
 {
     json::Value out = json::Value::object();
     out.set("id", node.id);
     out.set("offset", node.span.offset);
     out.set("size", node.span.size());
     out.set("type", container::nodeKindName(node.kind));
-    const FieldEntry* named = (walk.schema && depth > 0) ? fieldEntry(*walk.schema, path) : nullptr;
+    const FieldEntry* named = treeName(walk, path, depth);
     out.set("name", named ? std::string(named->name) : std::string());
     if (node.record) {
         out.set("class", node.record->flagText());
@@ -258,9 +293,9 @@ json::Value nodeJson(const container::Node& node, const std::string& path, int d
     }
     json::Value children = json::Value::array();
     if (depth < walk.maxDepth) {
-        for (const container::Node& child : node.children) {
-            children.push(nodeJson(child, joinPath(path, child.id), depth + 1, walk));
-        }
+        throughChildren(node, path, walk, [&](const container::Node& child, const std::string& childPath) {
+            children.push(nodeJson(child, childPath, depth + 1, walk));
+        });
     }
     out.set("children", std::move(children));
     out.set("cut", node.truncated);
@@ -370,13 +405,15 @@ json::Value hexJson(const HexDump& dump)
 std::string renderTree(const container::Node& root, const ClassSchema* schema, int maxDepth)
 {
     std::string out;
-    renderNode(root, std::string(), schema, 0, maxDepth, out);
+    TreeWalk walk{schema, maxDepth, {}};
+    renderNode(root, std::string(), 0, walk, out);
     return out;
 }
 
 json::Value treeJson(const container::Node& root, const ClassSchema* schema, int maxDepth)
 {
-    return nodeJson(root, std::string(), 0, TreeWalk{schema, maxDepth});
+    TreeWalk walk{schema, maxDepth, {}};
+    return nodeJson(root, std::string(), 0, walk);
 }
 
 std::string renderStats(const ClassStats& stats, std::optional<u32> field, const ClassSchema* schema)
@@ -394,21 +431,26 @@ std::string renderStats(const ClassStats& stats, std::optional<u32> field, const
         out << ", walked to along " << stats.walk;
     }
     out << "\n";
+    std::vector<std::string> labels;
     for (const FieldStats& item : stats.fields) {
         if (field && item.id != *field) {
+            labels.emplace_back(); // not shown: no part of the width
             continue;
         }
         const FieldEntry* named = namedField(schema, stats, item.id);
-        std::string label;
-        if (named) {
-            label = std::string(named->name);
-        } else if (schema && item.share >= kUnknownShare) {
-            label = "?";
+        const bool unknown = named == nullptr && schema != nullptr && item.share >= kUnknownShare;
+        labels.push_back(named ? std::string(named->name) : std::string(unknown ? "?" : ""));
+    }
+    const size_t width = nameWidth(labels, 20);
+    for (size_t i = 0; i < stats.fields.size(); ++i) {
+        const FieldStats& item = stats.fields[i];
+        if (field && item.id != *field) {
+            continue;
         }
-        out << "  [" << pad(std::to_string(item.id), 4) << "] " << pad(label, 20)
+        out << "  [" << pad(std::to_string(item.id), 4) << "] " << pad(labels[i], width)
             << pad(std::to_string(item.present), 7) << " " << pad(percent(item.share), 7) << " " << kindList(item.kinds)
             << "\n";
-        appendFieldDetail(out, item, "                             ");
+        appendFieldDetail(out, item, std::string(9 + width, ' '));
     }
     if (field && std::none_of(stats.fields.begin(), stats.fields.end(),
                               [field](const FieldStats& item) { return item.id == *field; })) {
@@ -510,10 +552,16 @@ std::string renderDiff(const RecordDiff& diff, const ClassSchema* schema)
     if (diff.flagsDiffer) {
         out << "class flags differ\n";
     }
+    std::vector<std::string> names;
     for (const FieldDiff& field : diff.fields) {
         const FieldEntry* named = schema ? fieldEntry(*schema, std::to_string(field.id)) : nullptr;
-        out << "  [" << pad(std::to_string(field.id), 4) << "] "
-            << pad(named ? std::string(named->name) : std::string(), 20) << pad(diffStateName(field.state), 8);
+        names.push_back(named ? std::string(named->name) : std::string());
+    }
+    const size_t width = nameWidth(names, 20);
+    for (size_t i = 0; i < diff.fields.size(); ++i) {
+        const FieldDiff& field = diff.fields[i];
+        out << "  [" << pad(std::to_string(field.id), 4) << "] " << pad(names[i], width)
+            << pad(diffStateName(field.state), 8);
         switch (field.state) {
         case DiffState::OnlyA: out << field.sizeA << " bytes"; break;
         case DiffState::OnlyB: out << field.sizeB << " bytes"; break;

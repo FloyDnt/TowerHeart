@@ -50,7 +50,10 @@ constexpr size_t kUsageColumn = 46;
 /// Where the description of a form starts.
 constexpr size_t kTextColumn = 48;
 /// The width of a line of the help.
-constexpr size_t kWidth = 118;
+constexpr size_t kWidth = kHelpWidth;
+/// The narrowest column the meaning of an argument or option wraps in, however
+/// wide the columns before it are.
+constexpr size_t kLeastMeaning = 24;
 /// The lines a long usage wraps onto start this far in.
 constexpr size_t kUsageIndent = 12;
 
@@ -276,18 +279,30 @@ std::string writtenText(const Form& form)
     return text;
 }
 
+/// One argument or option: its spelling and its terms in their columns, the
+/// meaning wrapped under its own column.
+void printTerm(const std::string& spelling, const std::string& terms, std::string_view meaning,
+               const TermColumns& columns)
+{
+    const size_t start = 4 + columns.name + columns.terms;
+    const std::vector<std::string> lines =
+        wrapped(meaning, start + kLeastMeaning < kWidth ? kWidth - start : kLeastMeaning);
+    line("    {}{}{}", pad(spelling, columns.name), pad(terms, columns.terms), lines.empty() ? "" : lines.front());
+    for (size_t i = 1; i < lines.size(); ++i) {
+        line("{}{}", std::string(start, ' '), lines[i]);
+    }
+}
+
 /// The arguments and options of one form, one per line.
 void printFormTerms(const Form& form, const TermColumns& columns)
 {
     line("");
     line("  {}{}", form.id, form.writes ? "  writes " + writtenText(form) : std::string());
     for (const Argument& argument : form.arguments) {
-        line("    {}{}{}", pad(spellingOf(argument), columns.name), pad(argumentTerms(argument), columns.terms),
-             argument.meaning);
+        printTerm(spellingOf(argument), argumentTerms(argument), argument.meaning, columns);
     }
     for (const Option& option : form.options) {
-        line("    {}{}{}", pad(optionText(option), columns.name), pad(optionTerms(form, option), columns.terms),
-             optionMeaning(option));
+        printTerm(optionText(option), optionTerms(form, option), optionMeaning(option), columns);
     }
 }
 

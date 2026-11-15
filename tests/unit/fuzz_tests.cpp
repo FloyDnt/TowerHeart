@@ -126,6 +126,7 @@ const std::filesystem::path& recipeGame()
     static const std::filesystem::path root = [] {
         const std::filesystem::path dir = std::filesystem::temp_directory_path() / "th_fuzz_recipe";
         std::filesystem::create_directories(dir / "Resources");
+        removeAfterRun(dir); // every recipe target of the run reads it
         if (!file::writeAll(dir / "Resources" / "Fuzz.prp", miniPack())) {
             throw std::runtime_error("the installation of the recipe target cannot be written");
         }

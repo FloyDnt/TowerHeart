@@ -31,14 +31,25 @@ inline std::filesystem::path gameRootOrSkip()
     return root;
 }
 
+/// Notes `folder` to be removed once the test case running now ends without a
+/// failed assertion; after a failure it stays for a look and its path is
+/// printed.
+void removeAfterCase(const std::filesystem::path& folder);
+
+/// The same for a folder the cases of a whole run share: removed when the run
+/// ends without a failed assertion.
+void removeAfterRun(const std::filesystem::path& folder);
+
 /// A folder of that name in the temporary directory, emptied: what was left
-/// there by an earlier run is removed first.
+/// there by an earlier run is removed first. It is removed again when the case
+/// ends well (removeAfterCase).
 inline std::filesystem::path scratchFolder(const std::filesystem::path& name)
 {
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / name;
     std::error_code ignored;
     std::filesystem::remove_all(folder, ignored);
     std::filesystem::create_directories(folder);
+    removeAfterCase(folder);
     return folder;
 }
 

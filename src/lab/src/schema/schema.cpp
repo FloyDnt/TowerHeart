@@ -189,39 +189,101 @@ const FieldEntry* fieldEntry(const std::array<u8, 4>& flag, std::string_view pat
     return schema ? fieldEntry(*schema, path) : nullptr;
 }
 
-NamedField namedField(const ClassSchema& root, std::string_view path)
+namespace {
+
+/// Which nested classes a walk down a path enters: those without class bytes
+/// alone, or those with class bytes too, picked by the records on the way.
+struct NestWalk
 {
-    if (const FieldEntry* entry = fieldEntry(root, path)) {
-        return NamedField{&root, entry, std::string(path)};
+    bool flagged = false;
+    std::span<const RecordOnPath> records;
+};
+
+/// Segments [from, to) of a path joined again.
+std::string joinParts(const std::vector<std::string>& parts, size_t from, size_t to)
+{
+    std::string out;
+    for (size_t i = from; i < to; ++i) {
+        out += (i > from ? "/" : "") + parts[i];
     }
-    for (const ClassSchema& nested : registry()) {
-        if (nested.flagged || nested.outer != root.name) {
+    return out;
+}
+
+/// Do the segments of `parts` from `from` on start with `outer`, "*" standing
+/// for any segment?
+bool startsWith(const std::vector<std::string>& parts, size_t from, const std::vector<std::string>& outer)
+{
+    for (size_t i = 0; i < outer.size(); ++i) {
+        if (from + i >= parts.size() || (outer[i] != "*" && outer[i] != parts[from + i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Does the record at `recordPath` belong to `nested`, a class with class
+/// bytes standing at the outer path `outer`? Its bytes say so when the walk
+/// has them; without them a class is taken that stands there alone.
+bool standsAt(const ClassSchema& nested, const std::string& outer, const std::string& recordPath,
+              std::span<const RecordOnPath> records)
+{
+    for (const RecordOnPath& record : records) {
+        if (record.path == recordPath) {
+            return classSchema(record.flag, nested.scope) == &nested;
+        }
+    }
+    for (const ClassSchema& other : registry()) {
+        if (&other == &nested || !other.flagged || other.outer != nested.outer) {
             continue;
         }
-        const std::vector<std::string> parts = str::split(path, '/');
+        const std::vector<std::string> paths = str::split(other.outerPath, ' ');
+        if (std::find(paths.begin(), paths.end(), outer) != paths.end()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The field at the segments of `parts` from `from` on, read as `root` and
+/// through the classes nested in it that the walk enters.
+NamedField walkNested(const ClassSchema& root, const std::vector<std::string>& parts, size_t from, const NestWalk& walk)
+{
+    const std::string path = joinParts(parts, from, parts.size());
+    if (const FieldEntry* entry = fieldEntry(root, path)) {
+        return NamedField{&root, entry, path};
+    }
+    for (const ClassSchema& nested : registry()) {
+        if (nested.outer != root.name || (nested.flagged && !walk.flagged)) {
+            continue;
+        }
         for (const std::string& outer : str::split(nested.outerPath, ' ')) {
             // the outer path, then at least one segment of the field behind it
             const std::vector<std::string> outerParts = str::split(outer, '/');
-            if (outer.empty() || parts.size() <= outerParts.size()) {
+            const size_t inner = from + outerParts.size();
+            if (outer.empty() || parts.size() <= inner || !startsWith(parts, from, outerParts)) {
                 continue;
             }
-            bool inside = true;
-            for (size_t i = 0; i < outerParts.size() && inside; ++i) {
-                inside = outerParts[i] == "*" || outerParts[i] == parts[i];
-            }
-            if (!inside) {
+            if (nested.flagged && !standsAt(nested, outer, joinParts(parts, 0, inner), walk.records)) {
                 continue;
             }
-            std::string rest = parts[outerParts.size()];
-            for (size_t i = outerParts.size() + 1; i < parts.size(); ++i) {
-                rest += "/" + parts[i];
-            }
-            if (NamedField found = namedField(nested, rest); found.schema != nullptr) {
+            if (NamedField found = walkNested(nested, parts, inner, walk); found.schema != nullptr) {
                 return found;
             }
         }
     }
     return {};
+}
+
+} // namespace
+
+NamedField namedField(const ClassSchema& root, std::string_view path)
+{
+    return walkNested(root, str::split(path, '/'), 0, NestWalk{});
+}
+
+NamedField nestedField(const ClassSchema& root, std::string_view path, std::span<const RecordOnPath> records)
+{
+    return walkNested(root, str::split(path, '/'), 0, NestWalk{true, records});
 }
 
 std::string_view fieldName(const std::array<u8, 4>& flag, std::string_view path, Scope scope)

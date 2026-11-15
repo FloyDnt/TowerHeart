@@ -121,7 +121,7 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
     m_time->setMinimumWidth(120);
 
     m_loop = new QCheckBox(QStringLiteral("Loop"));
-    m_loop->setChecked(true);
+    m_loop->setChecked(false); // as the player starts: a clip plays once
     m_loop->setToolTip(QStringLiteral("Repeat; a clip with sampler loop points repeats those alone"));
 
     m_volume = new QSlider(Qt::Horizontal);
@@ -252,19 +252,7 @@ SoundDocument::SoundDocument(AppContext& context, QWidget* parent) : QWidget(par
     layout->addWidget(m_split, 1);
     layout->addWidget(sideWidget);
 
-    connect(&m_context, &AppContext::soundOpened, this, [this](const QString&) { showSound(); });
-    connect(&m_context, &AppContext::soundClosed, this, &SoundDocument::clear);
-    connect(&m_context, &AppContext::projectClosed, this, &SoundDocument::clear);
-
-    connect(&m_context, &AppContext::actionOpened, this, [this](const QString&) { showAction(); });
-    connect(&m_context, &AppContext::actionClosed, this, &SoundDocument::hideAction);
-    connect(&m_context, &AppContext::projectClosed, this, &SoundDocument::hideAction);
-    connect(&m_context, &AppContext::soundFailed, this, [this](const QString&) {
-        if (m_plan == Plan::Starting) {
-            ++m_step; // a sound that does not decode is passed over
-            nextStep();
-        }
-    });
+    connectContext();
     connect(m_playVariant, &QToolButton::clicked, this, &SoundDocument::playVariant);
     connect(m_playAll, &QToolButton::clicked, this, &SoundDocument::playAll);
     connect(m_events, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
@@ -354,6 +342,27 @@ void SoundDocument::clear()
     const QSignalBlocker positionBlocker(m_position);
     m_position->setValue(0);
     m_time->clear();
+}
+
+void SoundDocument::connectContext()
+{
+    connect(&m_context, &AppContext::soundOpened, this, [this](const QString&) { showSound(); });
+    connect(&m_context, &AppContext::soundClosed, this, &SoundDocument::clear);
+    connect(&m_context, &AppContext::projectClosed, this, &SoundDocument::clear);
+
+    connect(&m_context, &AppContext::actionOpened, this, [this](const QString&) { showAction(); });
+    connect(&m_context, &AppContext::actionClosed, this, &SoundDocument::hideAction);
+    connect(&m_context, &AppContext::projectClosed, this, &SoundDocument::hideAction);
+    // a double click asks for the clip it opens to play; a clip that does not
+    // decode leaves no wish behind for the next one
+    connect(&m_context, &AppContext::playWanted, this, [this]() { m_wantedPlay = true; });
+    connect(&m_context, &AppContext::soundFailed, this, [this](const QString&) {
+        m_wantedPlay.reset();
+        if (m_plan == Plan::Starting) {
+            ++m_step; // a sound that does not decode is passed over
+            nextStep();
+        }
+    });
 }
 
 void SoundDocument::showSound()

@@ -51,9 +51,10 @@ struct StateCount
 
 /// The states the placed structure pieces of `map` whose template lists states
 /// are offered in: state 0 and every other state in which such a piece links a
-/// chunk, in order, each with the count of the pieces that have a model in it.
-/// Empty when that leaves state 0 alone, as on a map whose pieces link no chunk
-/// past state 0 and draw the model of field 50 there.
+/// chunk whose model is not the one it draws in state 0 (stateModel; the
+/// stand-in, which draws nothing, is another), in order, each with the count of
+/// the pieces that have a model in it. Empty when that leaves state 0 alone, as
+/// on a map whose links past state 0 all name the model of state 0.
 [[nodiscard]] std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex& templates);
 
 /// Is `modelChunk` one of the stand-in models the map editor draws for

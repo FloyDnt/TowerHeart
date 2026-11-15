@@ -49,7 +49,7 @@ DialogueBrowser::DialogueBrowser(AppContext& context, QWidget* parent) : QWidget
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
         const QVariant ref = item->data(0, kRoleRef);
         if (ref.isValid()) {
-            m_context.openAsset(AssetRef::fromString(ref.toString().toStdString()));
+            m_context.openAssetToPlay(AssetRef::fromString(ref.toString().toStdString())); // the line plays
         }
     });
     connect(&m_context, &AppContext::catalogReady, this, &DialogueBrowser::rebuild);

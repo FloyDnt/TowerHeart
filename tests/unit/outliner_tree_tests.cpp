@@ -255,6 +255,28 @@ TEST_CASE("a row of the outliner selects the entities it stands for", "[outliner
     CHECK(outlinerSelectionOf(tree.rows[5]) == std::vector<u32>{102});
 }
 
+TEST_CASE("a row of the outliner that selects nothing says why", "[outliner]")
+{
+    map::Map m = syntheticMap();
+    map::SpawnGroup pointless;
+    pointless.id = 9001;
+    pointless.name = "SLAVE_2";
+    pointless.units.push_back(map::SpawnUnit{"Halfling Sword", 50, {}});
+    m.spawnGroups.push_back(pointless);
+    const OutlinerTree tree = buildOutlinerTree(m, templateNames, {});
+
+    REQUIRE(tree.rows[3].children.size() == 2);
+    CHECK(outlinerNothingText(tree.rows[3].children[1]) == "spawn group SLAVE_2 has no spawn point on this map");
+    CHECK(outlinerNothingText(tree.rows[2]) == "EMPTY holds no entity placed on this map");
+    // a row that selects something, an entity that stands nowhere (MapPart
+    // says that one), a unit and a camera have nothing to say here
+    CHECK(outlinerNothingText(tree.rows[3].children[0]).empty());
+    CHECK(outlinerNothingText(tree.rows[0]).empty());
+    CHECK(outlinerNothingText(tree.rows[0].children[3]).empty());
+    CHECK(outlinerNothingText(tree.rows[3].children[0].children[0]).empty());
+    CHECK(outlinerNothingText(tree.rows[4].children[0]).empty());
+}
+
 TEST_CASE("the hidden entities of the outliner are a sorted set of ids", "[outliner]")
 {
     const map::Map m = syntheticMap();

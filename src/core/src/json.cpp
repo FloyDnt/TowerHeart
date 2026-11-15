@@ -24,6 +24,11 @@ public:
 
     Result<Value> run()
     {
+        // one UTF-8 byte order mark at the very start, as a text editor saves
+        // a file; anywhere else it is an error like any other character
+        if (m_text.starts_with("\xEF\xBB\xBF")) {
+            m_pos = 3;
+        }
         try {
             Value v = value();
             skipSpace();
