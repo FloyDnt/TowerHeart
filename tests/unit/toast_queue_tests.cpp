@@ -31,7 +31,7 @@ ToastTime at(int seconds)
 
 } // namespace
 
-TEST_CASE("at most kMaxVisible show, the rest wait in order", "[app][toast]")
+TEST_CASE("the newest kMaxVisible show, the older ones wait in order", "[app][toast]")
 {
     ToastQueue queue;
     const std::uint64_t a = queue.push(toast(ToastKind::Error, "a", "1"), at(0));
@@ -42,13 +42,13 @@ TEST_CASE("at most kMaxVisible show, the rest wait in order", "[app][toast]")
     REQUIRE(queue.all().size() == 4);
     const std::vector<Toast> visible = queue.visible();
     REQUIRE(visible.size() == 3);
-    CHECK(visible[0].id == a);
-    CHECK(visible[1].id == b);
-    CHECK(visible[2].id == c);
-    (void)d;
+    CHECK(visible[0].id == b);
+    CHECK(visible[1].id == c);
+    CHECK(visible[2].id == d);
+    (void)a;
 }
 
-TEST_CASE("dismiss removes one and pulls the next into view", "[app][toast]")
+TEST_CASE("dismiss removes one and the newest waiting one comes back into view", "[app][toast]")
 {
     ToastQueue queue;
     const std::uint64_t a = queue.push(toast(ToastKind::Error, "a", "1"), at(0));
@@ -56,11 +56,50 @@ TEST_CASE("dismiss removes one and pulls the next into view", "[app][toast]")
     queue.push(toast(ToastKind::Error, "c", "1"), at(0));
     const std::uint64_t d = queue.push(toast(ToastKind::Error, "d", "1"), at(0));
 
-    queue.dismiss(a);
+    queue.dismiss(d, at(1));
     REQUIRE(queue.all().size() == 3);
     const std::vector<Toast> visible = queue.visible();
     REQUIRE(visible.size() == 3);
-    CHECK(visible.back().id == d);
+    CHECK(visible.front().id == a);
+}
+
+TEST_CASE("an Info pushed behind three errors is in view at once and lives its 8 s there", "[app][toast]")
+{
+    ToastQueue queue;
+    const std::uint64_t first = queue.push(toast(ToastKind::Error, "refused", "1"), at(0));
+    queue.push(toast(ToastKind::Error, "refused", "2"), at(0));
+    queue.push(toast(ToastKind::Error, "refused", "3"), at(0));
+    const std::uint64_t saved = queue.push(toast(ToastKind::Info, "saved", "mod"), at(1));
+
+    REQUIRE(queue.visible().size() == 3);
+    CHECK(queue.visible().back().id == saved);
+    queue.tick(at(8));
+    CHECK(queue.visible().back().id == saved);
+    // gone 8 s after it came into view; the oldest refusal comes back
+    queue.tick(at(9));
+    REQUIRE(queue.all().size() == 3);
+    CHECK(queue.visible().front().id == first);
+}
+
+TEST_CASE("an Info pushed out of view keeps the life it had left until it is back", "[app][toast]")
+{
+    ToastQueue queue;
+    const std::uint64_t info = queue.push(toast(ToastKind::Info, "saved", "mod"), at(0));
+    queue.push(toast(ToastKind::Error, "refused", "1"), at(3));
+    queue.push(toast(ToastKind::Error, "refused", "2"), at(3));
+    const std::uint64_t third = queue.push(toast(ToastKind::Error, "refused", "3"), at(3));
+
+    // out of view since 3 with 5 s left: waiting, it never runs out
+    queue.tick(at(100));
+    REQUIRE(queue.all().size() == 4);
+    CHECK(queue.visible().front().id != info);
+
+    queue.dismiss(third, at(100));
+    CHECK(queue.visible().front().id == info);
+    queue.tick(at(104));
+    CHECK(queue.all().size() == 3);
+    queue.tick(at(105));
+    CHECK(queue.all().size() == 2);
 }
 
 TEST_CASE("an Info toast expires on tick after its lifetime", "[app][toast]")

@@ -166,7 +166,7 @@ void ToastStack::reposition()
 
 void ToastStack::dismiss(quint64 id)
 {
-    m_queue.dismiss(id);
+    m_queue.dismiss(id, ToastClock::now());
     rebuild();
 }
 

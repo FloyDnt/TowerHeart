@@ -63,61 +63,67 @@ std::uint64_t ToastQueue::push(Toast toast, ToastTime now)
         Toast& last = m_toasts.back();
         if (last.kind == toast.kind && last.title == toast.title && last.text == toast.text) {
             ++last.count;
-            if (last.kind == ToastKind::Info) {
-                last.expiresAt = now + kInfoLifetime;
-            }
+            last.left = last.kind == ToastKind::Info ? kInfoLifetime : ToastClock::duration{};
+            last.runningSince.reset();
+            settle(now);
             return last.id;
         }
     }
     toast.id = m_nextId++;
     toast.count = 1;
-    toast.expiresAt = toast.kind == ToastKind::Info ? now + kInfoLifetime : ToastTime{};
+    toast.left = toast.kind == ToastKind::Info ? kInfoLifetime : ToastClock::duration{};
+    toast.runningSince.reset();
     m_toasts.push_back(std::move(toast));
+    settle(now);
     return m_toasts.back().id;
 }
 
 std::vector<Toast> ToastQueue::visible() const
 {
     const std::size_t count = std::min(kMaxVisible, m_toasts.size());
-    return std::vector<Toast>(m_toasts.begin(), m_toasts.begin() + static_cast<std::ptrdiff_t>(count));
+    return std::vector<Toast>(m_toasts.end() - static_cast<std::ptrdiff_t>(count), m_toasts.end());
+}
+
+void ToastQueue::settle(ToastTime now)
+{
+    const std::size_t firstShown = m_toasts.size() > kMaxVisible ? m_toasts.size() - kMaxVisible : 0;
+    for (std::size_t i = 0; i < m_toasts.size(); ++i) {
+        Toast& toast = m_toasts[i];
+        const bool held = std::find(m_held.begin(), m_held.end(), toast.id) != m_held.end();
+        const bool runs = toast.kind == ToastKind::Info && i >= firstShown && !held;
+        if (toast.runningSince && !runs) {
+            toast.left -= now - *toast.runningSince;
+            toast.runningSince.reset();
+        } else if (!toast.runningSince && runs) {
+            toast.runningSince = now;
+        }
+    }
 }
 
 void ToastQueue::tick(ToastTime now)
 {
-    std::erase_if(m_toasts, [this, now](const Toast& toast) {
-        if (toast.kind != ToastKind::Info) {
-            return false;
-        }
-        const bool held =
-            std::any_of(m_held.begin(), m_held.end(), [&toast](const Held& held) { return held.id == toast.id; });
-        return !held && now >= toast.expiresAt;
+    std::erase_if(m_toasts, [now](const Toast& toast) {
+        return toast.kind == ToastKind::Info && toast.runningSince && now - *toast.runningSince >= toast.left;
     });
+    settle(now);
 }
 
 void ToastQueue::hold(std::uint64_t id, bool on, ToastTime now)
 {
-    const auto held = std::find_if(m_held.begin(), m_held.end(), [id](const Held& held) { return held.id == id; });
-    if (on) {
-        if (held == m_held.end()) {
-            m_held.push_back(Held{id, now});
-        }
-        return;
+    const auto held = std::find(m_held.begin(), m_held.end(), id);
+    if (on && held == m_held.end()) {
+        m_held.push_back(id);
+    } else if (!on && held != m_held.end()) {
+        m_held.erase(held);
     }
-    if (held == m_held.end()) {
-        return;
-    }
-    const ToastTime since = held->since;
-    m_held.erase(held);
-    const auto toast = std::find_if(m_toasts.begin(), m_toasts.end(), [id](const Toast& t) { return t.id == id; });
-    if (toast != m_toasts.end()) {
-        toast->expiresAt += (now - since);
-    }
+    settle(now);
 }
 
-void ToastQueue::dismiss(std::uint64_t id)
+void ToastQueue::dismiss(std::uint64_t id, ToastTime now)
 {
     std::erase_if(m_toasts, [id](const Toast& t) { return t.id == id; });
-    std::erase_if(m_held, [id](const Held& held) { return held.id == id; });
+    std::erase(m_held, id);
+    settle(now);
 }
 
 Result<ExportSwitch> parseExportSwitch(std::string_view text)
