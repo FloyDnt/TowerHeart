@@ -696,10 +696,12 @@ TEST_CASE("the model of a template in a state is the model of its link, else its
 
 namespace {
 
-/// Four structures with a list of states: a gate that links no chunk, a tomb
+/// Seven structures with a list of states: a gate that links no chunk, a tomb
 /// that links one in state 0 alone (both with a model in field 50), a throne
 /// that links one in 0 and in 1, a statue that links one in 1 alone (both on
-/// the stand-in).
+/// the stand-in), a well that links the model of its state 0 in state 1, a
+/// cart that links the model of its field 50 in state 1, a fence whose state 1
+/// links the stand-in.
 std::vector<Bytes> offeredTemplates()
 {
     TemplateSpec gate = throneSpec();
@@ -719,7 +721,20 @@ std::vector<Bytes> offeredTemplates()
     statue.id = 303;
     statue.chunk = "[100]0\\3";
     statue.states = {{}, {"[TEST]OBJ\\12", "Statue Bought"}, {}, {}, {}, {}, {}, {}};
-    return {templateRecord(gate), templateRecord(tomb), templateRecord(throne), templateRecord(statue)};
+    TemplateSpec well = throne;
+    well.id = 304;
+    well.chunk = "[100]0\\4";
+    well.states = {{"[TEST]OBJ\\13", "Well"}, {"[TEST]OBJ\\13", "Well"}, {}, {}, {}, {}, {}, {}};
+    TemplateSpec cart = gate;
+    cart.id = 305;
+    cart.chunk = "[100]0\\5";
+    cart.states[1] = {"[TEST]OBJ\\30", "Cart"};
+    TemplateSpec fence = gate;
+    fence.id = 306;
+    fence.chunk = "[100]0\\6";
+    fence.states[1] = {kStandIn, "Dummy Model [DO NOT REMOVE]"};
+    return {templateRecord(gate), templateRecord(tomb), templateRecord(throne), templateRecord(statue),
+            templateRecord(well), templateRecord(cart), templateRecord(fence)};
 }
 
 /// A map placing one piece of each template id.
@@ -740,7 +755,7 @@ map::Map piecesOf(const std::vector<u32>& templateIds)
 
 } // namespace
 
-TEST_CASE("a map offers state 0 and the states one of its pieces links a chunk in", "[templates]")
+TEST_CASE("a map offers state 0 and the states one of its pieces links another model in", "[templates]")
 {
     const std::filesystem::path root = scratchInstallation("th_template_index_offered");
     REQUIRE(file::writeAll(root / "Resources" / "Offered.prp", templatePack(1, "Offered", offeredTemplates(), {})));
@@ -755,6 +770,11 @@ TEST_CASE("a map offers state 0 and the states one of its pieces links a chunk i
     CHECK(map::structureStateCounts(piecesOf({302, 300}), *index) == Offered{{0, 2}, {1, 2}});
     // a chunk in 1 alone: 0 is offered beside it, here with no piece drawn
     CHECK(map::structureStateCounts(piecesOf({303}), *index) == Offered{{0, 0}, {1, 1}});
+    // a link in state 1 of the model the piece draws in state 0, through a link
+    // of state 0 or through field 50, changes nothing: no state
+    CHECK(map::structureStateCounts(piecesOf({304, 305, 300}), *index).empty());
+    // the stand-in in state 1 takes the piece out of the view: a state
+    CHECK(map::structureStateCounts(piecesOf({306, 304}), *index) == Offered{{0, 2}, {1, 1}});
     // a piece without a position is no piece of the map
     map::Map unplaced = piecesOf({302});
     unplaced.groups[0].entities[0].hasTransform = false;
