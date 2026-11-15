@@ -123,4 +123,9 @@ private:
     u64 m_wrapFade = 0;  // frames of it still to be mixed
 };
 
+/// Whether a clip that plays has come to its end: the reader ran out and the
+/// output has played every frame it was handed, or the output is gone. A
+/// looping reader never runs out, so only a lost output ends it.
+[[nodiscard]] bool clipOver(bool readerFinished, u64 heldFrames, bool outputGone);
+
 } // namespace th::app

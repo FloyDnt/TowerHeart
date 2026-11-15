@@ -32,6 +32,11 @@ u64 SoundOutput::pendingFrames() const
     return 0;
 }
 
+u64 SoundOutput::heldFrames() const
+{
+    return 0;
+}
+
 bool SoundOutput::stopped() const
 {
     return true;

@@ -157,6 +157,11 @@ bool SoundReader::finished() const
     return m_clip == nullptr || m_position >= m_range.end;
 }
 
+bool clipOver(bool readerFinished, u64 heldFrames, bool outputGone)
+{
+    return outputGone || (readerFinished && heldFrames == 0);
+}
+
 void SoundReader::blendWrap(i16* out, u64 done, u64 count) const
 {
     const u64 length = m_crossfade;

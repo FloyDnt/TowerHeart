@@ -20,6 +20,7 @@
 
 using namespace th;
 using namespace th::test;
+using app::clipOver;
 using app::columnOfFrame;
 using app::frameOfColumn;
 using app::frameOfSeconds;
@@ -251,6 +252,46 @@ TEST_CASE("the reader walks the clip and wraps at the loop end", "[waveform]")
         std::vector<i16> out(4, 0);
         CHECK(reader.read(out.data(), 4) == 0);
         CHECK(reader.finished());
+    }
+}
+
+TEST_CASE("a clip is over when the output has played what the reader handed out", "[waveform]")
+{
+    const audio::AudioClip clip = makeClip({1, 2, 3, 4, 5, 6}, 1);
+    std::vector<i16> out(16, 0);
+
+    SECTION("the reader ran out while the output still holds frames: not yet")
+    {
+        SoundReader reader(&clip, false);
+        CHECK(reader.read(out.data(), 16) == 6);
+        REQUIRE(reader.finished());
+        CHECK_FALSE(clipOver(reader.finished(), 6, false));
+        CHECK_FALSE(clipOver(reader.finished(), 1, false)); // a frame still in the device
+    }
+
+    SECTION("the output ran dry after the reader ran out: over")
+    {
+        SoundReader reader(&clip, false);
+        CHECK(reader.read(out.data(), 16) == 6);
+        CHECK(clipOver(reader.finished(), 0, false));
+    }
+
+    SECTION("an output that ran dry while the reader has more is an underrun, not the end")
+    {
+        SoundReader reader(&clip, false);
+        CHECK(reader.read(out.data(), 3) == 3);
+        CHECK_FALSE(clipOver(reader.finished(), 0, false));
+    }
+
+    SECTION("a looping reader never ends; only a lost output does")
+    {
+        SoundReader reader(&clip, true);
+        for (int pass = 0; pass < 8; ++pass) {
+            CHECK(reader.read(out.data(), 16) == 16);
+        }
+        CHECK_FALSE(reader.finished());
+        CHECK_FALSE(clipOver(reader.finished(), 0, false));
+        CHECK(clipOver(reader.finished(), 0, true));
     }
 }
 

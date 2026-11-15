@@ -72,6 +72,7 @@ struct SoundOutput::Impl
     std::unique_ptr<QAudioSink> sink;
     std::unique_ptr<PullDevice> device;
     float volume = 1.0f;
+    u32 sampleRate = 0;
     u16 channels = 0;
 };
 
@@ -108,6 +109,7 @@ Status SoundOutput::start(u32 sampleRate, u16 channels, Pull pull)
         return Error("the audio device does not take 16 bit frames at " + std::to_string(sampleRate) + " Hz");
     }
 
+    m_impl->sampleRate = sampleRate;
     m_impl->channels = channels;
     m_impl->device = std::make_unique<PullDevice>(std::move(pull), channels);
     if (!m_impl->device->open(QIODevice::ReadOnly)) {
@@ -132,6 +134,7 @@ void SoundOutput::stop()
         m_impl->sink.reset();
     }
     m_impl->device.reset();
+    m_impl->sampleRate = 0;
     m_impl->channels = 0;
 }
 
@@ -167,6 +170,18 @@ u64 SoundOutput::pendingFrames() const
         return 0;
     }
     return static_cast<u64>(buffered) / (m_impl->channels * sizeof(i16));
+}
+
+u64 SoundOutput::heldFrames() const
+{
+    if (!m_impl->sink || m_impl->sampleRate == 0) {
+        return 0;
+    }
+    // processed counts what the sink wrote into the device, elapsed the wall
+    // time since the start: the difference is what the device still has to play
+    const qint64 ahead = m_impl->sink->processedUSecs() - m_impl->sink->elapsedUSecs();
+    const u64 device = ahead > 0 ? static_cast<u64>(ahead) * m_impl->sampleRate / 1'000'000 : 0;
+    return pendingFrames() + device;
 }
 
 bool SoundOutput::stopped() const

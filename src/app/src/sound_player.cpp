@@ -15,6 +15,10 @@ namespace {
 /// clip does not repaint the window for nothing.
 constexpr int kClockMs = 33;
 
+/// The clock once the reader ran out: the end of the clip, and the pause of
+/// Play all that counts from it, is seen within this of the last frame heard.
+constexpr int kDrainClockMs = 5;
+
 } // namespace
 
 SoundPlayer::SoundPlayer(QObject* parent) : QObject(parent)
@@ -27,10 +31,11 @@ SoundPlayer::SoundPlayer(QObject* parent) : QObject(parent)
             const std::lock_guard lock(m_mutex);
             drained = m_reader.finished();
         }
-        // the clip is over once the reader ran out and the device played what
-        // it still held; a looping reader never runs out at all
-        if (m_output.stopped() || (drained && m_output.pendingFrames() == 0)) {
-            m_output.stop();
+        m_clock->setInterval(drained ? kDrainClockMs : kClockMs);
+        if (clipOver(drained, m_output.heldFrames(), m_output.stopped())) {
+            // the device is left to run dry rather than stopped: a stop drops
+            // what it still holds, and that is an estimate, not a reading; it
+            // is let go at the next start, stop, seek or clip
             m_clock->stop();
             setPlaying(false);
         }
@@ -218,13 +223,13 @@ u64 SoundPlayer::positionFrame() const
         return handed;
     }
     // the reader is ahead of the ear by whatever the device still holds
-    const u64 pending = m_output.pendingFrames();
+    const u64 held = m_output.heldFrames();
     const u64 length = range.length();
     if (m_looping && length > 0) {
         const u64 walked = handed >= range.begin ? handed - range.begin : 0;
-        return range.begin + (walked + length - pending % length) % length;
+        return range.begin + (walked + length - held % length) % length;
     }
-    return handed > range.begin + pending ? handed - pending : range.begin;
+    return handed > range.begin + held ? handed - held : range.begin;
 }
 
 FrameRange SoundPlayer::range() const
