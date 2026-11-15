@@ -390,6 +390,9 @@ private:
     void closeUntabbedDocuments();
     /// The status line names the files whose tabs closed with unsaved edits.
     void sayEditsStay(const std::vector<std::string>& files);
+    /// Asks once, naming the file, then drops the session of that one file:
+    /// the mark of its tabs goes and an open map of it is read as installed.
+    void discardEditsAsked(const std::string& file);
     void syncTabStrip();
     void showTabMenu(const QPoint& at);
     /// The tab of the document of the viewport to the front: what a cutscene

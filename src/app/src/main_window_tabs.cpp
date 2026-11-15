@@ -24,7 +24,9 @@
 #include <QEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabBar>
@@ -704,6 +706,27 @@ void MainWindow::sayEditsStay(const std::vector<std::string>& files)
                              10000);
 }
 
+void MainWindow::discardEditsAsked(const std::string& file)
+{
+    const QString name = QString::fromStdString(file);
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("Discard edits"));
+    box.setText(QStringLiteral("Discard the unsaved edits of %1?").arg(name));
+    box.setInformativeText(QStringLiteral("The file reads as installed again, and its steps leave the Edit menu; the "
+                                          "edits of other files stay."));
+    QPushButton* discard = box.addButton(QStringLiteral("Discard"), QMessageBox::DestructiveRole);
+    discard->setToolTip(QStringLiteral("Drop the edits of %1").arg(name));
+    QPushButton* cancel = box.addButton(QMessageBox::Cancel);
+    cancel->setToolTip(QStringLiteral("Keep the edits"));
+    box.setDefaultButton(cancel);
+    box.exec();
+    if (box.clickedButton() == discard) {
+        m_context.discardEdits(file);
+        statusBar()->showMessage(QStringLiteral("Discarded the edits of %1; it reads as installed").arg(name), 8000);
+    }
+}
+
 void MainWindow::syncTabStrip()
 {
     const QSignalBlocker blocker(m_tabBar);
@@ -743,6 +766,10 @@ void MainWindow::showTabMenu(const QPoint& at)
             syncTabStrip();
         }
     });
+    QAction* discard = menu.addAction(QStringLiteral("&Discard edits..."));
+    discard->setToolTip(QStringLiteral("Drop the unsaved edits of the file of this tab; it reads as installed again"));
+    discard->setEnabled(tab->dirty);
+    connect(discard, &QAction::triggered, this, [this, file = tab->file]() { discardEditsAsked(file); });
     menu.addSeparator();
     QAction* close = menu.addAction(QStringLiteral("&Close"));
     close->setToolTip(QStringLiteral("Close this tab; the edits of its file stay in their session"));
