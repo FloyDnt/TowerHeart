@@ -119,6 +119,10 @@ private:
     /// a line of 0 marks none.
     void showError(int line, const QString& message);
     void clearError();
+    /// The cursor on the start of a line of the text, in view.
+    void goToLine(int line);
+    /// While the text is edited the status line says where the cursor stands.
+    void showCursor();
     /// The answer of the session to the request Apply sent.
     void stepAnswered(const QString& file, const QString& message, bool applied);
     void syncEditButtons();
@@ -144,6 +148,8 @@ private:
     QString m_startText;
     /// Apply sent a request to the session of this file (its key) and waits for the answer.
     QString m_applyingFile;
+    /// The line of the error under the text, 0 while none is shown.
+    int m_errorLine = 0;
     /// Status line up to the match count, which the search appends to.
     QString m_statusHead;
     /// showScript() rebuilds the combo, which would redraw the text twice.

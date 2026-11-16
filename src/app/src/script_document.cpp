@@ -198,6 +198,12 @@ QWidget* ScriptDocument::mentionsColumn()
 
 void ScriptDocument::connectEditor()
 {
+    // the message of an error is a link: a click puts the cursor on its line
+    m_error->setTextFormat(Qt::RichText);
+    m_error->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    m_error->setToolTip(QStringLiteral("Click to put the cursor on the line of the error"));
+    connect(m_error, &QLabel::linkActivated, this, [this](const QString&) { goToLine(m_errorLine); });
+    connect(m_text, &QPlainTextEdit::cursorPositionChanged, this, &ScriptDocument::showCursor);
     connect(m_edit, &QPushButton::clicked, this, [this]() { startEditing(std::nullopt); });
     connect(m_apply, &QPushButton::clicked, this, &ScriptDocument::applyText);
     connect(m_revert, &QPushButton::clicked, this, &ScriptDocument::revertText);
@@ -529,6 +535,7 @@ void ScriptDocument::startEditing(const std::optional<QString>& text)
     clearError();
     syncEditButtons();
     m_text->setFocus();
+    showCursor();
     emit editingStarted();
 }
 
@@ -556,6 +563,7 @@ void ScriptDocument::stopEditing()
     m_view->setEnabled(true);
     clearError();
     syncEditButtons();
+    showMatches(); // the status line without the place of the cursor
 }
 
 void ScriptDocument::applyText()
@@ -618,10 +626,16 @@ void ScriptDocument::stepAnswered(const QString& file, const QString& message, b
 
 void ScriptDocument::showError(int line, const QString& message)
 {
-    m_error->setText(line > 0 ? QStringLiteral("line %1: %2").arg(line).arg(message) : message);
-    m_error->setVisible(true);
     const QTextBlock block = m_text->document()->findBlockByNumber(line - 1);
-    if (line <= 0 || !block.isValid()) {
+    m_errorLine = line > 0 && block.isValid() ? line : 0;
+    const QString text = (line > 0 ? QStringLiteral("line %1: %2").arg(line).arg(message) : message).toHtmlEscaped();
+    m_error->setText(m_errorLine > 0
+                         ? QStringLiteral("<a href=\"line\" style=\"color: #e05050; text-decoration: none;\">"
+                                          "%1</a>")
+                               .arg(text)
+                         : text);
+    m_error->setVisible(true);
+    if (m_errorLine == 0) {
         return;
     }
     QTextEdit::ExtraSelection mark;
@@ -629,12 +643,35 @@ void ScriptDocument::showError(int line, const QString& message)
     mark.format.setBackground(QColor(0xe0, 0x50, 0x50, 0x70));
     mark.format.setProperty(QTextFormat::FullWidthSelection, true);
     m_text->setExtraSelections({mark});
+    goToLine(m_errorLine);
+}
+
+void ScriptDocument::goToLine(int line)
+{
+    const QTextBlock block = m_text->document()->findBlockByNumber(line - 1);
+    if (line <= 0 || !block.isValid()) {
+        return;
+    }
     m_text->setTextCursor(QTextCursor(block));
     m_text->centerCursor();
+    m_text->setFocus();
+}
+
+void ScriptDocument::showCursor()
+{
+    if (!m_editing) {
+        return;
+    }
+    const QTextCursor cursor = m_text->textCursor();
+    m_status->setText(QStringLiteral("%1; line %2, column %3")
+                          .arg(m_statusHead)
+                          .arg(cursor.blockNumber() + 1)
+                          .arg(cursor.positionInBlock() + 1));
 }
 
 void ScriptDocument::clearError()
 {
+    m_errorLine = 0;
     m_error->clear();
     m_error->setVisible(false);
     m_text->setExtraSelections({});
