@@ -54,9 +54,15 @@ struct TextureState
     /// The top left of the frame in the canvas at that zoom: where it was
     /// scrolled to; absent, the zoom keeps the middle of the canvas.
     std::optional<std::array<double, 2>> origin;
+    /// The picture the document offers to the texture once it shows it, as
+    /// the --texture switch names it: "@<file>" a picture file, "<file>|<chunk>"
+    /// a texture of the game; confirm makes the step without the question.
+    std::optional<std::string> replace;
+    bool confirm = false;
 };
 
-/// "channel=rgb|r|g|b|a", "face=3", "mip=2", "zoom=800" or "zoom=fit", comma
+/// "channel=rgb|r|g|b|a", "face=3", "mip=2", "zoom=800" or "zoom=fit",
+/// "replace=@<file>" or "replace=<file>|<chunk>" and "confirm=1", comma
 /// separated, as the --texture switch spells them.
 [[nodiscard]] ReadState<TextureState> readTextureSwitch(std::string_view settings);
 

@@ -1032,6 +1032,58 @@ PictureFiles pictureFilesOf(const EditSession& session)
 
 } // namespace
 
+namespace {
+
+/// The chunks of the textures the edits of the session gave a picture, each once.
+std::vector<std::string> editedTextures(const EditSession& session)
+{
+    std::vector<std::string> out;
+    for (const SessionEdit& edit : session.edits()) {
+        for (const SessionEdit& part : edit.isBatch() ? edit.parts : std::vector<SessionEdit>{edit}) {
+            const std::string& chunk = part.request.locator.chunk;
+            if (part.request.kind == EditRequest::Kind::Texture &&
+                std::find(out.begin(), out.end(), chunk) == out.end()) {
+                out.push_back(chunk);
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+bool holdsTextureEdits(const EditSession& session)
+{
+    return !editedTextures(session).empty();
+}
+
+Result<Bytes> sessionPictures(const EditSession& session)
+{
+    const ByteSpan original = session.original();
+    Result<EditableFile> file =
+        openEditable(std::make_shared<const Bytes>(original.begin(), original.end()), session.file().extension);
+    if (!file) {
+        return file.error();
+    }
+    Bytes out(original.begin(), original.end());
+    for (const std::string& chunk : editedTextures(session)) {
+        Result<TextureTarget> target = textureTarget(*file, chunk);
+        Result<container::AssetRecord> record =
+            target ? session.record(chunk) : Result<container::AssetRecord>(target.error());
+        Result<image::Image> picture =
+            record ? image::loadTexture(*record, session.bytes()) : Result<image::Image>(record.error());
+        Result<TexturePlan> plan = picture ? planTexture(*target, *picture) : Result<TexturePlan>(picture.error());
+        if (!plan) {
+            return Error(str::format("the picture of {} in the session: {}", chunk, plan.error().message));
+        }
+        if (!plan->copied) {
+            return Error(str::format("the picture of {} in the session is not laid out as the original", chunk));
+        }
+        writeTexturePlan(out, *plan);
+    }
+    return out;
+}
+
 std::vector<RecipePicture> recipePictures(const EditSession& session)
 {
     return pictureFilesOf(session).files;

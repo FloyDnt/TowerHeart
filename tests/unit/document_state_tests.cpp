@@ -40,6 +40,19 @@ TEST_CASE("the --texture switch reads into the state of a picture", "[app][state
     CHECK(readTextureSwitch("").problems.empty());
 }
 
+TEST_CASE("the --texture switch names a picture to replace the texture with", "[app][state]")
+{
+    const auto file = readTextureSwitch("replace=@D:/Pictures/Brick.PNG,confirm=1");
+    CHECK(file.problems.empty());
+    CHECK(file.state.replace == "@D:/Pictures/Brick.PNG"); // a path keeps its case
+    CHECK(file.state.confirm);
+    const auto game = readTextureSwitch("mip=1,replace=Resources/Props Elf.prp|[ELF_PROPS]TX\\0");
+    CHECK(game.problems.empty());
+    CHECK(game.state.replace == "Resources/Props Elf.prp|[ELF_PROPS]TX\\0");
+    CHECK_FALSE(game.state.confirm);
+    CHECK(readTextureSwitch("replace=").problems == std::vector<std::string>{"unknown texture view setting: replace="});
+}
+
 TEST_CASE("the --sound and --video switches read into the state of a transport", "[app][state]")
 {
     const auto sound = readSoundSwitch("play,loop=on,volume=40,seek=1.5,variant");

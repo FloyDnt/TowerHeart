@@ -278,6 +278,17 @@ private:
     static constexpr size_t kNeverSaved = static_cast<size_t>(-1);
 };
 
+/// The session holds an edit of the picture of a texture (the parts of a
+/// batch counted).
+[[nodiscard]] bool holdsTextureEdits(const EditSession& session);
+
+/// The original bytes of the file with the levels of every texture the
+/// session gave a new picture taken from the bytes the session holds, and
+/// nothing else of the session: a reader that wants the pictures of the
+/// session and the records as installed reads these. A texture edit writes
+/// its levels in place, so the result lays out as the original does.
+[[nodiscard]] Result<Bytes> sessionPictures(const EditSession& session);
+
 /// A recipe replays the edits of a session on another installation: the path
 /// of the file under the game root, its size and its first and last 16 bytes
 /// (a check that the recipe meets the file it was made for), then the edits in

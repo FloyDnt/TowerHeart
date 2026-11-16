@@ -253,6 +253,33 @@ TEST_CASE("a DXT1 record that uses the texel that is not there keeps it", "[text
     CHECK_FALSE(image::usesPunchThrough(textureIn(session.bytes(), kChain).levels.front()));
 }
 
+TEST_CASE("the pictures of a session lay out as the original file, the rest of the session left out", "[texture][edit]")
+{
+    const Bytes original = texturePack();
+    lab::EditSession session = sessionOf(original, kPack);
+    CHECK_FALSE(lab::holdsTextureEdits(session));
+    // a longer name moves every record behind the plain one
+    lab::EditRequest name;
+    name.locator = lab::EditLocator::record(kPlain);
+    name.field = "21";
+    name.value.text = "a much longer name of the plain picture.tga";
+    REQUIRE(session.apply(name));
+    REQUIRE(session.apply(textureRequest(kPunch, filePicture(pngOf(gradient(4, 4, 7)), "seven.png"))));
+    CHECK(lab::holdsTextureEdits(session));
+    Result<Bytes> pictures = lab::sessionPictures(session);
+    REQUIRE(pictures);
+    REQUIRE(pictures->size() == original.size());
+    CHECK(textureIn(*pictures, kPunch).levels.front().data == textureIn(session.bytes(), kPunch).levels.front().data);
+    Result<lab::TextureTarget> target = lab::textureTarget(sessionOf(original, kPack).file(), kPunch);
+    REQUIRE(target);
+    Bytes masked = *pictures;
+    const Span pixels = target->levels.front().pixels;
+    std::copy_n(original.begin() + static_cast<std::ptrdiff_t>(pixels.offset), pixels.size(),
+                masked.begin() + static_cast<std::ptrdiff_t>(pixels.offset));
+    CHECK(masked == original);
+    CHECK(*pictures != original);
+}
+
 TEST_CASE("a recipe keeps the picture file of a texture edit in the mod folder", "[texture][edit]")
 {
     const std::filesystem::path game = gameWith(scratchInstallation("th_texture_recipe_game"), kPack, texturePack());

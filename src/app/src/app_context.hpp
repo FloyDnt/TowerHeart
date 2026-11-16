@@ -312,6 +312,8 @@ signals:
     void materialThumbnailsChanged();
 
     void textureOpened(const QString& name);
+    /// The open picture read again after a step of the session of its pack.
+    void textureReread();
     void textureClosed();
     void textureFailed(const QString& message);
 

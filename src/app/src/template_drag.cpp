@@ -17,4 +17,16 @@ std::optional<u32> templateIdOf(const QMimeData* mime)
     return static_cast<u32>(id);
 }
 
+std::optional<AssetRef> textureRefOf(const QMimeData* mime)
+{
+    if (mime == nullptr || !mime->hasFormat(QString::fromLatin1(kTextureMimeType))) {
+        return std::nullopt;
+    }
+    AssetRef ref = AssetRef::fromString(mime->data(QString::fromLatin1(kTextureMimeType)).toStdString());
+    if (ref.file.empty() || ref.chunk.empty()) {
+        return std::nullopt;
+    }
+    return ref;
+}
+
 } // namespace th::app

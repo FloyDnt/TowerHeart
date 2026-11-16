@@ -530,6 +530,18 @@ void ModelPart::adoptMaterial(quint64 id)
     readMaterialThumbnails();
 }
 
+void ModelPart::followFile(const std::string& file)
+{
+    const bool reads =
+        m_material && std::any_of(m_material->slotRefs.begin(), m_material->slotRefs.end(), [&](const AssetRef& ref) {
+            return !ref.file.empty() && m_project.editKey(ref.file) == file;
+        });
+    if (reads) {
+        m_jobs.cancel(m_materialThumbnailJob);
+        readMaterialThumbnails();
+    }
+}
+
 void ModelPart::readMaterialThumbnails()
 {
     const std::shared_ptr<const project::Catalog> catalog = m_project.sharedCatalog();

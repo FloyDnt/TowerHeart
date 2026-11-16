@@ -79,6 +79,9 @@ public:
     /// asset picked in the browser wins, otherwise the material of the
     /// selected model part, otherwise nothing.
     void refreshMaterial();
+    /// Reads the slot thumbnails of the open material again after a step of
+    /// a session: a texture of `file` may have new levels.
+    void followFile(const std::string& file);
     void closeMaterial();
 
     /// Playback of the open model: the clip, the clock and the bone palettes

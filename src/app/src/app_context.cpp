@@ -93,6 +93,11 @@ void AppContext::wireParts()
         return session ? session->sharedBytes() : std::shared_ptr<const Bytes>();
     });
     connect(&m_edits, &EditsPart::bytesChanged, &m_sources, &SourcePart::followFile);
+    // a pack whose session holds new pictures is read with them (EditsPart
+    // shows it in the pack cache): the open picture and the slot thumbnails
+    // of the open material are read again
+    connect(&m_edits, &EditsPart::bytesChanged, &m_media, &MediaPart::followFile);
+    connect(&m_edits, &EditsPart::bytesChanged, &m_model, &ModelPart::followFile);
     connect(&m_project, &ProjectPart::catalogAdopted, this, &AppContext::openWhatWaited);
 }
 
@@ -128,6 +133,7 @@ void AppContext::forwardDocumentSignals()
     connect(&m_model, &ModelPart::playbackTimeChanged, this, &AppContext::playbackTimeChanged);
     connect(&m_model, &ModelPart::statusMessage, this, &AppContext::statusMessage);
     connect(&m_media, &MediaPart::textureOpened, this, &AppContext::textureOpened);
+    connect(&m_media, &MediaPart::textureReread, this, &AppContext::textureReread);
     connect(&m_media, &MediaPart::textureClosed, this, &AppContext::textureClosed);
     connect(&m_media, &MediaPart::textureFailed, this, &AppContext::textureFailed);
     connect(&m_media, &MediaPart::soundOpened, this, &AppContext::soundOpened);

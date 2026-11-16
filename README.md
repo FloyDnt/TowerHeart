@@ -295,6 +295,22 @@ break of a cell shows as `\n`. `--edit "text=<key> <language> <text>"` needs no 
 TowerHeart.exe <project.thproj> --document text --edit "text=SYSTEM_RPK@MAINMENU@NEW_GAME english New Game (TowerHeart)" --save-mod "$env:TEMP\mod"
 ```
 
+The picture of a texture is replaced in its document: *Replace from a file...* takes a PNG, TGA or DDS file,
+and a texture row of the Assets panel dropped on the picture takes that texture of the game. A question says
+what will be written first: the size the picture is scaled to, the levels made by halving and the format it is
+encoded into (or a copy level by level when the picture has the format, size and levels of the record), and
+the materials of the pack that read the texture as a normal map, x in the alpha and y in the green. The step
+goes to the edit session of the pack (*Edit > Undo* "picture of Green_Beetle_Color copy.DDS"); the document, the
+slot thumbnails of the Inspector and every model or map read after it show the new picture, and *File > Save
+as mod folder* writes the pack with its recipe and the picture file. `--texture "replace=@<file>"` or
+`"replace=<file>|<chunk>"` offers a picture once the texture of `--open` shows (`confirm=1` makes the step
+without the question), and `--edit "texture=<chunk> @<file>"` is the line of a recipe:
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\9" --texture "replace=@brick.png"
+TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\9" --edit "texture=[FIRE_BEETLE]TX\9 @brick.png" --save-mod "$env:TEMP\mod"
+```
+
 The data tables of `System.psp` are edited in the *System tables* document (*View → System Tables*, *Open
 System tables* on `System.psp` in the Content panel, the button of the Format Lab on the whole pack, or
 `--document tables[:<item or name>]`): the items 60 to 91 on the left with the lists of records inside them,

@@ -46,6 +46,12 @@ PackCache::PackCache(u64 limitBytes) : m_limitBytes(limitBytes) {}
 Result<std::shared_ptr<const container::Pack>> PackCache::open(const std::filesystem::path& path)
 {
     const std::string key = keyOf(path);
+    {
+        std::lock_guard lock(m_mutex);
+        if (const auto shown = m_shown.find(key); shown != m_shown.end()) {
+            return shown->second;
+        }
+    }
     const Stamp stamp = stampOf(path);
 
     {
@@ -128,10 +134,27 @@ PackCache::Stats PackCache::stats() const
     return stats;
 }
 
+void PackCache::show(const std::filesystem::path& path, std::shared_ptr<const container::Pack> pack)
+{
+    std::lock_guard lock(m_mutex);
+    if (pack) {
+        m_shown[keyOf(path)] = std::move(pack);
+    } else {
+        m_shown.erase(keyOf(path));
+    }
+}
+
+bool PackCache::shows(const std::filesystem::path& path) const
+{
+    std::lock_guard lock(m_mutex);
+    return m_shown.contains(keyOf(path));
+}
+
 void PackCache::clear()
 {
     std::lock_guard lock(m_mutex);
     m_entries.clear();
+    m_shown.clear();
     m_totalBytes = 0;
     m_stats = Stats{};
 }

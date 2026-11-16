@@ -71,7 +71,7 @@ Qt::ItemFlags AssetModel::flags(const QModelIndex& index) const
 {
     Qt::ItemFlags flags = QAbstractTableModel::flags(index);
     const project::AssetEntry* e = at(index.row());
-    if (e != nullptr && e->kind == AssetKind::Template) {
+    if (e != nullptr && (e->kind == AssetKind::Template || (e->kind == AssetKind::Texture && !e->chunk.empty()))) {
         flags |= Qt::ItemIsDragEnabled;
     }
     return flags;
@@ -79,13 +79,14 @@ Qt::ItemFlags AssetModel::flags(const QModelIndex& index) const
 
 QStringList AssetModel::mimeTypes() const
 {
-    return {QString::fromLatin1(kTemplateMimeType)};
+    return {QString::fromLatin1(kTemplateMimeType), QString::fromLatin1(kTextureMimeType)};
 }
 
 QMimeData* AssetModel::mimeData(const QModelIndexList& indexes) const
 {
     // the first template among the rows: its global id as the data, its name
-    // as the text
+    // as the text; else the first texture of a pack, by its key
+    const project::Catalog* catalog = m_context.catalog();
     for (const QModelIndex& index : indexes) {
         const project::AssetEntry* e = at(index.row());
         if (e == nullptr || e->kind != AssetKind::Template || e->globalId == 0) {
@@ -93,6 +94,16 @@ QMimeData* AssetModel::mimeData(const QModelIndexList& indexes) const
         }
         auto* mime = new QMimeData;
         mime->setData(QString::fromLatin1(kTemplateMimeType), QByteArray::number(e->globalId));
+        mime->setText(QString::fromStdString(e->name));
+        return mime;
+    }
+    for (const QModelIndex& index : indexes) {
+        const project::AssetEntry* e = at(index.row());
+        if (e == nullptr || e->kind != AssetKind::Texture || e->chunk.empty() || catalog == nullptr) {
+            continue;
+        }
+        auto* mime = new QMimeData;
+        mime->setData(QString::fromLatin1(kTextureMimeType), QByteArray::fromStdString(catalog->refOf(*e).toString()));
         mime->setText(QString::fromStdString(e->name));
         return mime;
     }

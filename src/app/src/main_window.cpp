@@ -2656,6 +2656,16 @@ void MainWindow::runPendingEdit(PendingEdits& pending)
         m_context.applyEdit(table->path, std::move(*request));
         return;
     }
+    // a texture of the game as a picture is read from the installation
+    if (request->picture && !request->picture->loaded() && m_context.project()) {
+        lab::TexturePicture picture = *request->picture;
+        if (Status read = lab::loadGameTexture(picture, m_context.project()->gameRoot); !read) {
+            log::error("app", "--edit \"{}\": {}", text.toStdString(), read.error().message);
+            m_pendingEdits.reset();
+            return;
+        }
+        request->picture = std::make_shared<const lab::TexturePicture>(std::move(picture));
+    }
     // the file of the asset --open names: the map, or the pack of the record
     pending.waiting = 1;
     m_context.applyEdit(pending.target.file, std::move(*request));

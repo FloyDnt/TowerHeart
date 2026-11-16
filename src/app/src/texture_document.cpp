@@ -1,20 +1,32 @@
 #include "texture_document.hpp"
 
 #include "app_context.hpp"
+#include "template_drag.hpp"
+#include "texture_replace.hpp"
 #include "texture_view.hpp"
 
+#include <th/core/file.hpp>
 #include <th/core/log.hpp>
+#include <th/lab/edit_session.hpp>
 
 #include <QAbstractButton>
 #include <QButtonGroup>
 #include <QComboBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QImage>
 #include <QLabel>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -124,6 +136,7 @@ TextureDocument::TextureDocument(AppContext& context, QWidget* parent) : QWidget
     side->addLayout(levels);
     side->addWidget(channelBox);
     side->addLayout(zoomRow);
+    addReplace(*side);
     auto* sideWidget = new QWidget;
     sideWidget->setLayout(side);
     sideWidget->setFixedWidth(kSideWidth);
@@ -134,9 +147,7 @@ TextureDocument::TextureDocument(AppContext& context, QWidget* parent) : QWidget
     layout->addWidget(m_view, 1);
     layout->addWidget(sideWidget);
 
-    connect(&m_context, &AppContext::textureOpened, this, [this](const QString&) { showTexture(); });
-    connect(&m_context, &AppContext::textureClosed, this, &TextureDocument::clear);
-    connect(&m_context, &AppContext::projectClosed, this, &TextureDocument::clear);
+    connectContext();
     connect(m_mip, &QComboBox::currentIndexChanged, this, [this](int) { compose(true); });
     connect(m_face, &QComboBox::currentIndexChanged, this, [this](int) { compose(true); });
     connect(m_channels, &QButtonGroup::idToggled, this, [this](int, bool on) {
@@ -150,6 +161,25 @@ TextureDocument::TextureDocument(AppContext& context, QWidget* parent) : QWidget
             [this](float zoom) { m_zoom->setText(QStringLiteral("%1%").arg(qRound(zoom * 100.0f))); });
 
     clear();
+}
+
+void TextureDocument::connectContext()
+{
+    connect(&m_context, &AppContext::textureOpened, this, [this](const QString&) { showTexture(); });
+    connect(&m_context, &AppContext::textureReread, this, &TextureDocument::showReread);
+    connect(&m_context, &AppContext::textureClosed, this, &TextureDocument::clear);
+    connect(&m_context, &AppContext::projectClosed, this, &TextureDocument::clear);
+}
+
+void TextureDocument::addReplace(QVBoxLayout& side)
+{
+    m_replace = new QPushButton(QStringLiteral("Replace from a file..."));
+    m_replace->setToolTip(QStringLiteral("A PNG, TGA or DDS file as the picture of this texture, scaled to its size "
+                                         "and encoded into its format; a texture row of the Assets panel dropped on "
+                                         "the picture does the same with that texture"));
+    side.addWidget(m_replace);
+    connect(m_replace, &QPushButton::clicked, this, &TextureDocument::replaceFromFile);
+    setAcceptDrops(true);
 }
 
 TextureChannels TextureDocument::channels() const
@@ -171,6 +201,7 @@ void TextureDocument::clear()
     m_mip->setEnabled(false);
     m_face->setEnabled(false);
     m_faceLabel->setEnabled(false);
+    m_replace->setEnabled(false);
     m_view->clear();
 }
 
@@ -186,6 +217,152 @@ void TextureDocument::showTexture()
     } else if (wanted.zoom) {
         m_view->setZoom(*wanted.zoom);
     }
+    if (wanted.replace) {
+        // after the picture is on screen, as a click on the button would come
+        QTimer::singleShot(0, this, [this, replace = *wanted.replace, confirm = wanted.confirm]() {
+            replaceBySwitch(replace, confirm);
+        });
+    }
+}
+
+void TextureDocument::showReread()
+{
+    TextureState state = viewState();
+    describe();
+    state.zoom.reset();
+    state.origin.reset();
+    m_wanted = state;
+    takeWantedView();
+    m_wanted = TextureState{};
+    compose(true);
+}
+
+bool TextureDocument::takesPicture() const
+{
+    const std::shared_ptr<const AppContext::OpenTexture>& open = m_context.texture();
+    return open && open->recordClass == "(61,0,65,0)" && m_context.project().has_value();
+}
+
+std::vector<std::string> TextureDocument::normalMapsOf(const AssetRef& ref) const
+{
+    const project::Catalog* catalog = m_context.catalog();
+    const project::AssetEntry* entry = catalog ? catalog->find(ref) : nullptr;
+    if (entry == nullptr) {
+        return {};
+    }
+    const Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(entry->file);
+    return pack ? lab::normalMapReaders(**pack, ref.chunk) : std::vector<std::string>{};
+}
+
+void TextureDocument::replaceFromFile()
+{
+    if (!takesPicture()) {
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Replace from a file"), m_pictureFolder,
+                                                      QStringLiteral("Pictures (*.png *.tga *.dds);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    m_pictureFolder = QFileInfo(path).absolutePath();
+    const std::filesystem::path file(path.toStdWString());
+    offerPicture(lab::readPictureFile(file, file::toUtf8(file)));
+}
+
+void TextureDocument::replaceBySwitch(const std::string& replace, bool confirm)
+{
+    const std::optional<project::ProjectFile>& session = m_context.project();
+    if (!takesPicture() || !session) {
+        log::warning("texture", "replace={}: the open picture is no texture record of a pack", replace);
+        return;
+    }
+    m_confirmNext = confirm;
+    if (replace.starts_with('@')) {
+        const std::filesystem::path file = file::fromUtf8(replace.substr(1));
+        offerPicture(lab::readPictureFile(file, file::toUtf8(file)));
+        return;
+    }
+    const size_t bar = replace.rfind('|');
+    if (bar == std::string::npos) {
+        m_confirmNext = false;
+        log::warning("texture", "replace={}: @<file> or <file>|<chunk>", replace);
+        return;
+    }
+    offerPicture(lab::readGameTexture(session->gameRoot, m_context.editKey(file::fromUtf8(replace.substr(0, bar))),
+                                      replace.substr(bar + 1)));
+}
+
+void TextureDocument::offerPicture(Result<lab::TexturePicture> picture)
+{
+    const bool confirm = std::exchange(m_confirmNext, false);
+    const std::shared_ptr<const AppContext::OpenTexture>& open = m_context.texture();
+    const std::optional<AssetRef>& ref = m_context.textureRef();
+    if (!open || !ref) {
+        return;
+    }
+    Result<image::Image> image = picture ? lab::pictureImage(*picture) : Result<image::Image>(picture.error());
+    const ReplaceOffer offer =
+        image ? replaceOffer(ReplaceSubject{&open->image, open->recordClass, ref->name, normalMapsOf(*ref)}, *image,
+                             picture->text())
+              : ReplaceOffer{image.error().message, {}};
+    if (!offer.refusal.empty()) {
+        log::warning("texture", "{}: not replaced: {}", ref->name, offer.refusal);
+        QMessageBox::warning(
+            this, QStringLiteral("Replace the picture"),
+            QStringLiteral("The picture is not replaced: %1").arg(QString::fromStdString(offer.refusal)));
+        return;
+    }
+    if (!confirm) {
+        QMessageBox box(QMessageBox::Question, QStringLiteral("Replace the picture"),
+                        QString::fromStdString(offer.text), QMessageBox::NoButton, this);
+        QPushButton* yes = box.addButton(QStringLiteral("Replace"), QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(yes);
+        box.exec();
+        if (box.clickedButton() != yes) {
+            return;
+        }
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Texture;
+    request.locator = lab::EditLocator::record(ref->chunk);
+    request.picture = std::make_shared<const lab::TexturePicture>(std::move(*picture));
+    m_context.applyEdit(ref->file, std::move(request));
+}
+
+void TextureDocument::dragEnterEvent(QDragEnterEvent* event)
+{
+    if (textureRefOf(event->mimeData()) && takesPicture()) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
+
+void TextureDocument::dragMoveEvent(QDragMoveEvent* event)
+{
+    if (textureRefOf(event->mimeData()) && takesPicture()) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
+
+void TextureDocument::dropEvent(QDropEvent* event)
+{
+    const std::optional<AssetRef> dropped = textureRefOf(event->mimeData());
+    const std::optional<project::ProjectFile>& session = m_context.project();
+    if (!dropped || !takesPicture() || !session) {
+        event->ignore();
+        return;
+    }
+    event->acceptProposedAction();
+    // the question waits for the drag of the system to end
+    const std::filesystem::path root = session->gameRoot;
+    const std::string pack = m_context.editKey(dropped->file);
+    QTimer::singleShot(0, this, [this, root, pack, chunk = dropped->chunk]() {
+        offerPicture(lab::readGameTexture(root, pack, chunk));
+    });
 }
 
 void TextureDocument::applyView(const QString& settings)
@@ -261,6 +438,8 @@ void TextureDocument::describe()
     }
     if (!open->recordClass.empty()) {
         addRow(QStringLiteral("Class"), QString::fromStdString(open->recordClass));
+        addRow(QStringLiteral("Picture"),
+               open->edited ? QStringLiteral("held by the edit session of the pack") : QStringLiteral("as installed"));
     }
     addRow(QStringLiteral("Source"), QString::fromLatin1(image::sourceFormatName(picture.source)));
     addRow(QStringLiteral("Stored as"), QString::fromLatin1(image::pixelFormatName(picture.format)));
@@ -290,6 +469,7 @@ void TextureDocument::describe()
     }
     m_face->setEnabled(picture.cubeMap);
     m_faceLabel->setEnabled(picture.cubeMap);
+    m_replace->setEnabled(takesPicture());
 }
 
 void TextureDocument::compose(bool keepView)

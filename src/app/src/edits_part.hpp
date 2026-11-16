@@ -137,6 +137,10 @@ private:
         /// The open map parsed from the bytes after the step, when the step is
         /// one its scene follows in place (EditSessions::mapStepsOf).
         std::shared_ptr<StepMap> map = std::make_shared<StepMap>();
+        /// The pack the window shows for the file after a step of a session
+        /// that held or holds a texture edit (null: the file as installed);
+        /// nothing when the pictures of the file are not touched.
+        std::optional<std::shared_ptr<const container::Pack>> shown;
     };
 
     /// The steps of one file: the one running, the ones waiting behind it.
@@ -166,6 +170,9 @@ private:
     /// The log lines and the signal of a step taken.
     void announceEdit(const std::string& file, const lab::SessionEdit& edit, EditSessions::StepKind kind);
     void adoptSave(quint64 id);
+    /// The pack cache hands out `pack` for the file from now on (null: the
+    /// file as installed).
+    void showPack(const std::string& file, std::shared_ptr<const container::Pack> pack);
     /// How the sessions find a template by its global id: through the index
     /// the project holds now (none before the first map is open).
     [[nodiscard]] lab::TemplateLookup templateLookup() const;
