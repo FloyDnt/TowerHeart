@@ -225,6 +225,11 @@ ReadState<SourceState> readScriptSwitch(std::string_view settings)
     return read;
 }
 
+ScriptApply scriptApplyOf(std::string_view started, std::string_view text)
+{
+    return text == started ? ScriptApply::Nothing : ScriptApply::Request;
+}
+
 ReadState<SourceState> readXmlSwitch(std::string_view settings)
 {
     ReadState<SourceState> read;

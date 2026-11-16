@@ -113,6 +113,17 @@ struct SourceState
 /// edit=start|@<path>,apply=1", as the --script switch spells them; the
 /// record (an entry without "=") names the script and is no part of the view.
 [[nodiscard]] ReadState<SourceState> readScriptSwitch(std::string_view settings);
+
+/// What *Apply* of the editor of a script does with its text: nothing when the
+/// text is the one the editor started from (a step would mark the file edited
+/// with bytes it already holds), a request of the session when anything differs,
+/// a comment or a space as well.
+enum class ScriptApply
+{
+    Nothing,
+    Request,
+};
+[[nodiscard]] ScriptApply scriptApplyOf(std::string_view started, std::string_view text);
 /// "view=formatted|stored,find=<text>", as the --xml switch spells them.
 [[nodiscard]] ReadState<SourceState> readXmlSwitch(std::string_view settings);
 

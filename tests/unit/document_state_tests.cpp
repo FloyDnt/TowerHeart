@@ -14,6 +14,8 @@ using app::readSoundSwitch;
 using app::readTextureSwitch;
 using app::readVideoSwitch;
 using app::readXmlSwitch;
+using app::ScriptApply;
+using app::scriptApplyOf;
 using app::TextureChannels;
 using app::Viewer;
 using app::viewerOf;
@@ -109,4 +111,15 @@ TEST_CASE("every kind a document reads has its viewer", "[app][state]")
     CHECK(viewerOf(AssetKind::Video) == Viewer::Video);
     CHECK_FALSE(viewerOf(AssetKind::Material));
     CHECK_FALSE(viewerOf(AssetKind::Unknown));
+}
+
+TEST_CASE("Apply of a script does nothing with the text the editor started from", "[app][state]")
+{
+    const std::string started = "-- open the gate\nSetMetaBool(\"D1_SUB1_C_GATE\", true)";
+    CHECK(scriptApplyOf(started, started) == ScriptApply::Nothing);
+    // a changed comment, a space, a line more: each is a change and applies
+    CHECK(scriptApplyOf(started, "-- open the gates\nSetMetaBool(\"D1_SUB1_C_GATE\", true)") == ScriptApply::Request);
+    CHECK(scriptApplyOf(started, started + " ") == ScriptApply::Request);
+    CHECK(scriptApplyOf(started, started + "\nOpenGate(\"GATE_01\")") == ScriptApply::Request);
+    CHECK(scriptApplyOf("", "") == ScriptApply::Nothing);
 }

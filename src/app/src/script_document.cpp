@@ -565,6 +565,13 @@ void ScriptDocument::applyText()
         return;
     }
     const std::string text = m_text->toPlainText().toStdString();
+    if (scriptApplyOf(m_startText.toStdString(), text) == ScriptApply::Nothing) {
+        // the text the editor started from: nothing to apply, the editor leaves as Revert does
+        revertText();
+        m_status->setText(
+            QStringLiteral("%1; nothing to apply: the text is the one the editor started from").arg(m_status->text()));
+        return;
+    }
     // the compiler answers here, at once; the session compiles the text again
     const script::Compiled compiled = script::compile(text, open->numerals);
     if (!compiled) {
