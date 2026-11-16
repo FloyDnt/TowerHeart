@@ -5,12 +5,14 @@
 
 #include <th/core/asset.hpp>
 #include <th/project/pack_scripts.hpp>
+#include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 
 #include <QObject>
 #include <QString>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -59,6 +61,15 @@ public:
         std::string listing;
         std::string source;      // decompiled, empty when the decompiler refused
         std::string sourceError; // what it refused with
+        /// What a script request of the chunk needs: the name that gives it in
+        /// its file (the selector, with "#<n>" behind it for one chunk of a
+        /// record holding several), the numerals it was compiled with, whether
+        /// the stored source compiles to its byte code, and why it cannot be
+        /// written (empty when it can).
+        std::string requestName;
+        script::Numerals numerals = script::Numerals::Game;
+        bool storedCompiles = false;
+        std::string editRefusal;
     };
 
     /// One editor XML block read for the XML document.
@@ -69,6 +80,14 @@ public:
     };
 
     SourcePart(JobsPart& jobs, ProjectPart& project, QObject* parent = nullptr);
+
+    /// The bytes a session holds for a file (its path below the game root),
+    /// null while it reads as installed: a script is read from them.
+    using SessionBytes = std::function<std::shared_ptr<const Bytes>(const std::filesystem::path& file)>;
+    void setSessionBytes(SessionBytes bytes) { m_sessionBytes = std::move(bytes); }
+    /// The bytes of `file` (its key) changed with a step or a discard: the open
+    /// chunk of that file is read again, so its three views show what it holds.
+    void followFile(const std::string& file);
 
     /// Reads the chunk that key names on the worker pool (a row in Jobs) and
     /// publishes it with scriptOpened(): the listing and the decompiled source
@@ -120,6 +139,7 @@ private:
 
     JobsPart& m_jobs;
     ProjectPart& m_project;
+    SessionBytes m_sessionBytes;
     std::shared_ptr<const OpenScript> m_script;
     std::shared_ptr<ScriptSlot> m_scriptSlot;
     u64 m_scriptJob = 0;

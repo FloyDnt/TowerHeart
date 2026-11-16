@@ -3,11 +3,11 @@
 // the tests built pins them on code a compiler laid out, and the [game] case
 // counts the calls of the scripts of a map of the installation.
 
-#include "lua_oracle.hpp"
 #include "test_env.hpp"
 
 #include <th/map/map.hpp>
 #include <th/script/call_sites.hpp>
+#include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -191,12 +191,12 @@ TEST_CASE("a result, a global value, a field and a joined value are dynamic", "[
 
 TEST_CASE("the calls of a chunk the compiler built", "[script][calls]")
 {
-    const Result<Bytes> bytes = oracle::compileLua50("local who = GetTargetAlias()\n"
-                                                     "MoveCharacterToTarget(who, \"C_TROLL_WAY\", 0, 0, 1)\n"
-                                                     "SpawnCharacterSet(\"A_SPAWNER\", false)\n"
-                                                     "SetOpenWayPointIndex(\"TO_1\", -1)\n"
-                                                     "Print(\"done\")\n");
-    REQUIRE(bytes.ok());
+    const script::Compiled bytes = script::compile("local who = GetTargetAlias()\n"
+                                                   "MoveCharacterToTarget(who, \"C_TROLL_WAY\", 0, 0, 1)\n"
+                                                   "SpawnCharacterSet(\"A_SPAWNER\", false)\n"
+                                                   "SetOpenWayPointIndex(\"TO_1\", -1)\n"
+                                                   "Print(\"done\")\n");
+    REQUIRE(bool(bytes));
     const Result<script::LuaChunk> chunk = script::parseChunk(*bytes);
     REQUIRE(chunk.ok());
     const std::vector<script::CallSite> sites = script::callSites(*chunk);

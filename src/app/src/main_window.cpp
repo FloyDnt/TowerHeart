@@ -702,6 +702,7 @@ void MainWindow::buildDocuments()
     m_localization = new LocalizationDocument(m_context);
     m_quests = new QuestDocument(m_context);
     m_script = new ScriptDocument(m_context);
+    connect(m_script, &ScriptDocument::editingStarted, this, &MainWindow::keepScriptTab);
     m_xml = new XmlDocument(m_context);
     m_lab = new LabDocument(m_context);
     m_tables = new TablesDocument(m_context);
@@ -1866,6 +1867,10 @@ void MainWindow::openProjectSettings()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (!draftsMayGo(tabIds(), QStringLiteral("the application closes"))) {
+        event->ignore();
+        return;
+    }
     if (m_context.edits().dirty()) {
         switch (askAboutUnsavedEdits(m_context.edits().dirtyFiles(), QStringLiteral("the application closes"))) {
         case UnsavedChoice::Save:
@@ -1940,6 +1945,9 @@ bool MainWindow::saveEditsAsModFolder(std::function<void()> then)
 
 void MainWindow::closeProjectAsked()
 {
+    if (!draftsMayGo(tabIds(), QStringLiteral("the project closes"))) {
+        return;
+    }
     if (m_context.edits().dirty()) {
         switch (askAboutUnsavedEdits(m_context.edits().dirtyFiles(), QStringLiteral("the project closes"))) {
         case UnsavedChoice::Save: saveEditsAsModFolder([this]() { m_context.closeProject(); }); return;

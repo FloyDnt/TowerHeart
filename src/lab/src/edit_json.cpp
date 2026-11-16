@@ -111,6 +111,15 @@ json::Value textJson(const EditRequest& request)
     return out;
 }
 
+/// The request as it was given: the name and the whole source.
+json::Value scriptJson(const EditRequest& request)
+{
+    json::Value out = json::Value::object();
+    out.set("script", request.script);
+    out.set("source", request.value.text);
+    return out;
+}
+
 json::Value addJson(const EditRequest& request)
 {
     json::Value out = json::Value::object();
@@ -213,6 +222,18 @@ Result<EditLocator> locatorOf(const json::Value& object, const std::string& what
         return path.error();
     }
     return EditLocator::walk(std::move(*path));
+}
+
+/// {"script": "<name>", "source": "<text>"}.
+Result<EditRequest> scriptRequestOf(const json::Value& object, const std::string& what)
+{
+    EditRequest request;
+    request.kind = EditRequest::Kind::Script;
+    if (Status status = textsOf(object, {{"script", &request.script}, {"source", &request.value.text}}, what);
+        !status) {
+        return status.error();
+    }
+    return request;
 }
 
 /// {"text": "<key>", "language": "<language>", "value": "<text>"}.
@@ -412,6 +433,7 @@ json::Value editJson(const SessionEdit& edit)
     const EditRequest& request = edit.request;
     switch (request.kind) {
     case EditRequest::Kind::Text: return textJson(request);
+    case EditRequest::Kind::Script: return scriptJson(request);
     case EditRequest::Kind::Add: return addJson(request);
     case EditRequest::Kind::Copy:
     case EditRequest::Kind::Remove: return copyOrRemoveJson(request);
@@ -427,6 +449,9 @@ Result<EditRequest> requestOf(const json::Value& object, const std::string& what
     }
     if (object.has("text")) {
         return textRequestOf(object, what);
+    }
+    if (object.has("script")) {
+        return scriptRequestOf(object, what);
     }
     if (object.has("add")) {
         return addRequestOf(object, what);

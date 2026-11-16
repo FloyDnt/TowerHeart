@@ -15,7 +15,7 @@ function(th_configure_packaging)
     endif()
 
     install(FILES LICENSE THIRD_PARTY.md README.md DESTINATION .)
-    install(FILES licenses/LGPL-3.0.txt DESTINATION licenses)
+    install(FILES licenses/LGPL-3.0.txt licenses/Lua-5.0.3.txt DESTINATION licenses)
 
     # The Microsoft C++ runtime, next to the executables, so a machine without
     # the redistributable still starts them.

@@ -12,7 +12,6 @@
 #include "geometry_builders.hpp"
 #include "image_builders.hpp"
 #include "layout_builders.hpp"
-#include "lua_oracle.hpp"
 #include "lzx_builders.hpp"
 #include "map_builders.hpp"
 #include "mini_pack.hpp"
@@ -48,6 +47,7 @@
 #include <th/map/script_index.hpp>
 #include <th/map/texture_set.hpp>
 #include <th/script/call_sites.hpp>
+#include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 #include <th/shader/shader.hpp>
 #include <th/text/localisation.hpp>
@@ -723,7 +723,7 @@ Bytes stateMap()
 
 Bytes luaChunk()
 {
-    const Result<Bytes> chunk = oracle::compileLua50(R"(
+    const script::Compiled chunk = script::compile(R"(
 local count = 0
 function OnEnter(who, gate)
   count = count + 1
@@ -747,7 +747,7 @@ end
 /// keeps the code intact.
 Bytes gameShapedChunk()
 {
-    const Result<Bytes> chunk = oracle::compileLua50(R"(
+    const script::Compiled chunk = script::compile(R"(
 local count = 0
 OnEnter = 1
 if count > 2 and Flag == nil then

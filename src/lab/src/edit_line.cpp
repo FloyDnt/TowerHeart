@@ -17,6 +17,7 @@ constexpr std::string_view kEntityPrefix = "entity=";
 constexpr std::string_view kWalkPrefix = "walk=";
 constexpr std::string_view kGroupPrefix = "group=";
 constexpr std::string_view kTextPrefix = "text=";
+constexpr std::string_view kScriptPrefix = "script=";
 
 /// The first space of `text` outside the record name of a walk step, from the
 /// double or single quote behind a # to the next of the same: a walk step
@@ -207,6 +208,24 @@ Result<EditValue> valueOfLine(std::string_view rest)
     return value;
 }
 
+/// "script=<name> <source>": the source as typed, or "@<path>" the text of a
+/// file, which is read as Windows-1252 when it is not UTF-8.
+Result<EditRequest> scriptLine(std::string_view first, EditLineReader& line)
+{
+    EditRequest request;
+    request.kind = EditRequest::Kind::Script;
+    request.script = std::string(first.substr(kScriptPrefix.size()));
+    if (request.script.empty()) {
+        return Error("script names no script: script=<name> <source> or script=<name> @<file>");
+    }
+    Result<EditValue> value = valueOfLine(line.rest());
+    if (!value) {
+        return value.error();
+    }
+    request.value.text = value->fromFile ? str::utf8FromFileBytes(value->text) : std::move(value->text);
+    return request;
+}
+
 /// "<locator> <field> <value>", or "walk=<path> <value>" with the field the
 /// path names.
 Result<EditRequest> fieldLine(std::string_view first, EditLineReader& line)
@@ -319,6 +338,9 @@ Result<EditRequest> parseEditRequest(std::string_view text)
     const std::string_view first = line.word();
     if (str::startsWith(first, kTextPrefix)) {
         return textLine(first, line);
+    }
+    if (str::startsWith(first, kScriptPrefix)) {
+        return scriptLine(first, line);
     }
     if (first == "add") {
         return addLine(line);

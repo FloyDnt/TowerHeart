@@ -280,6 +280,44 @@ std::string valueLine(const std::string& value)
 
 /// What an edit of one field did: the two values, the size of the file, the
 /// lists laid out again, the derived fields set and the ones left as stored.
+Status checkCopyPath(const std::filesystem::path& out, const std::filesystem::path& gameRoot,
+                     const std::filesystem::path& path)
+{
+    if (!gameRoot.empty() && file::liesUnder(out, gameRoot)) {
+        return Error("--out lies inside the game folder " + file::toUtf8(gameRoot) +
+                     "; the tool never writes into the game, so the copy goes elsewhere and is carried in by hand");
+    }
+    if (file::samePath(out, path)) {
+        return Error("--out names the file being edited; the edit writes a copy");
+    }
+    return Status::success();
+}
+
+Result<lab::EditSession> copySession(const std::filesystem::path& path, const std::filesystem::path& gameRoot)
+{
+    Result<Bytes> data = file::readAll(path);
+    if (!data) {
+        return data.error();
+    }
+    const std::filesystem::path relative =
+        !gameRoot.empty() && file::liesUnder(path, gameRoot) ? path.lexically_relative(gameRoot) : path.filename();
+    return lab::EditSession::open(std::move(*data), relative);
+}
+
+void printScriptEdit(const lab::SessionEdit& edit)
+{
+    line("script     : {} ({})", edit.subject, edit.className);
+    printFieldEdit(edit.result);
+}
+
+void addScriptEdit(json::Value& out, const lab::SessionEdit& edit)
+{
+    out.set("script", edit.subject);
+    out.set("place", edit.className);
+    out.set("edit", lab::recipeEditJson(edit));
+    addFieldEdit(out, edit.result);
+}
+
 void printFieldEdit(const lab::FieldEdit& edit)
 {
     if (edit.inserted) {

@@ -214,11 +214,20 @@ ReadState<SourceState> readScriptSwitch(std::string_view settings)
             read.state.find = entry.value;
         } else if (entry.key == "mention") {
             read.state.mention = entry.value;
+        } else if (entry.key == "edit" && (entry.value == "start" || entry.value.starts_with("@"))) {
+            read.state.edit = entry.value;
+        } else if (entry.key == "apply" && entry.value == "1") {
+            read.state.apply = true;
         } else {
             read.problems.push_back("unknown script setting: " + entry.raw);
         }
     }
     return read;
+}
+
+ScriptApply scriptApplyOf(std::string_view started, std::string_view text)
+{
+    return text == started ? ScriptApply::Nothing : ScriptApply::Request;
 }
 
 ReadState<SourceState> readXmlSwitch(std::string_view settings)

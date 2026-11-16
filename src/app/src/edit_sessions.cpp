@@ -78,7 +78,8 @@ std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionE
         }
         return MapStep{MapStep::Kind::Remove, id, 0};
     case lab::EditRequest::Kind::Add: return std::nullopt; // handled above
-    case lab::EditRequest::Kind::Text: return std::nullopt;
+    case lab::EditRequest::Kind::Text:
+    case lab::EditRequest::Kind::Script: return std::nullopt;
     }
     return std::nullopt;
 }
@@ -148,8 +149,7 @@ EditSessions::MapSelection EditSessions::selectionAfter(const lab::SessionEdit& 
                 gone.push_back(request.locator.entity);
             }
             break;
-        case lab::EditRequest::Kind::Set:
-        case lab::EditRequest::Kind::Text: break;
+        default: break; // a field, a string or a script leaves the selection as it was
         }
     }
     // the copies of selected entities take the selection over

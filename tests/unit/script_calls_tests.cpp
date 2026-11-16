@@ -4,13 +4,13 @@
 // synthetic map carries one case of every outcome; the [game] cases pin the
 // numbers of SlaveCamp and, hidden behind [.sweep], of every map.
 
-#include "lua_oracle.hpp"
 #include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
 #include <th/map/map.hpp>
 #include <th/map/script_calls.hpp>
 #include <th/map/script_index.hpp>
+#include <th/script/compile.hpp>
 
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
@@ -47,8 +47,8 @@ map::Entity logicEntity(u32 id, const std::string& displayName)
 
 map::ScriptEntry scriptOf(u32 id, const std::string& name, const std::string& source)
 {
-    const Result<Bytes> bytes = oracle::compileLua50(source);
-    REQUIRE(bytes.ok());
+    const script::Compiled bytes = script::compile(source);
+    REQUIRE(bool(bytes));
     map::ScriptEntry entry;
     entry.id = id;
     entry.name = name;

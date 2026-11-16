@@ -8,6 +8,8 @@
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
+#include <th/lab/edit_session.hpp>
+#include <th/lab/script_edit.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
@@ -273,6 +275,110 @@ int listScripts(const Args& args, const ScriptFile& input)
     return 0;
 }
 
+/// The copy as the request left it read again: the chunk the name gives,
+/// parsed, and the lines its block keeps.
+struct ScriptReadBack
+{
+    u64 bytecodeBytes = 0;
+    u64 instructions = 0;
+    std::optional<size_t> lines;
+};
+
+Result<ScriptReadBack> readBackScript(const std::filesystem::path& out, const std::string& name)
+{
+    Result<Bytes> written = file::readAll(out);
+    if (!written) {
+        return written.error();
+    }
+    Result<lab::EditableFile> copy = lab::openEditable(std::move(*written), file::extension(out));
+    if (!copy) {
+        return Error("the copy does not open again: " + copy.error().message);
+    }
+    Result<lab::FileScript> found = lab::findScript(*copy, name);
+    if (!found) {
+        return Error("the copy does not read back: " + found.error().message);
+    }
+    const ByteSpan code =
+        copy->bytes().subspan(static_cast<size_t>(found->bytecode.offset), static_cast<size_t>(found->bytecode.size()));
+    Result<script::LuaChunk> chunk = script::parseChunk(code);
+    if (!chunk) {
+        return Error("the chunk of the copy does not parse: " + chunk.error().message);
+    }
+    ScriptReadBack back;
+    back.bytecodeBytes = chunk->size;
+    back.instructions = instructionCount(chunk->main);
+    if (found->stored) {
+        back.lines = lab::sourceLines(*found->stored).size();
+    }
+    return back;
+}
+
+json::Value scriptSetJson(const std::filesystem::path& path, const lab::SessionEdit& edit,
+                          const std::filesystem::path& out, const ScriptReadBack& readBack)
+{
+    json::Value doc = json::Value::object();
+    doc.set("file", file::toUtf8(path));
+    addScriptEdit(doc, edit);
+    json::Value written = json::Value::array();
+    written.push(writtenFile(out));
+    doc.set("written", std::move(written));
+    json::Value back = json::Value::object();
+    back.set("bytecodeBytes", readBack.bytecodeBytes);
+    back.set("instructions", readBack.instructions);
+    if (readBack.lines) {
+        back.set("lines", static_cast<u64>(*readBack.lines));
+    }
+    doc.set("readBack", std::move(back));
+    return doc;
+}
+
+/// thcli script <file> <name> --source-file <f> --out <copy>: the source
+/// compiled and written into the block of the script through a session of one
+/// request; the copy is read back.
+int setScript(const Args& args)
+{
+    const std::filesystem::path path = std::filesystem::absolute(file::fromUtf8(args.positional[0]));
+    const std::filesystem::path gameRoot = installationOf(path);
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (Status checked = checkCopyPath(out, gameRoot, path); !checked) {
+        return fail(checked.error().message);
+    }
+    Result<Bytes> source = file::readAll(file::fromUtf8(args.get("source-file")));
+    if (!source) {
+        return fail(source.error().message);
+    }
+    Result<lab::EditSession> session = copySession(path, gameRoot);
+    if (!session) {
+        return fail(session.error().message);
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Script;
+    request.script = args.positional[1];
+    // a source that is not UTF-8 is read as the editor wrote its scripts
+    request.value.text = str::utf8FromFileBytes(asText(*source));
+    Result<lab::SessionEdit> edit = session->apply(request);
+    if (!edit) {
+        return fail(edit.error().message);
+    }
+    if (Status status = file::writeAll(out, session->bytes()); !status) {
+        return fail(status.error().message);
+    }
+    const Result<ScriptReadBack> readBack = readBackScript(out, request.script);
+    if (!readBack) {
+        return fail(readBack.error().message);
+    }
+    if (args.has("json")) {
+        printJson(scriptSetJson(path, *edit, out, *readBack));
+        return 0;
+    }
+    line("file       : {}", file::toUtf8(path));
+    printScriptEdit(*edit);
+    line("written    : {}", file::toUtf8(out));
+    line("read back  : {} bytes of byte code, {} instructions{}", readBack->bytecodeBytes, readBack->instructions,
+         readBack->lines ? str::format(", {} lines of source", *readBack->lines) : std::string());
+    return 0;
+}
+
 constexpr Argument kScriptArguments[] = {
     {.name = "file", .kind = Kind::File, .meaning = "a map, a pack, the quest file or a loose byte code file"},
     {.name = "name",
@@ -284,6 +390,25 @@ constexpr Option kScriptOptions[] = {
     kJsonOption,
     {.name = "source", .meaning = "print the source decompiled from the byte code instead of the listing"},
 };
+constexpr Argument kScriptSetArguments[] = {
+    {.name = "file", .kind = Kind::File, .meaning = "a map or a pack"},
+    {.name = "name",
+     .meaning = "the script as the listing names it; #<n> behind the name picks one chunk of a record that holds "
+                "several"},
+};
+constexpr Option kScriptSetOptions[] = {
+    {.name = "source-file",
+     .kind = Kind::File,
+     .placeholder = "<file.lua>",
+     .required = true,
+     .meaning = "the new source: UTF-8, or Windows-1252 when it is not UTF-8"},
+    {.name = "out",
+     .kind = Kind::OutFile,
+     .placeholder = "<copy>",
+     .required = true,
+     .meaning = "the copy of the file with the script; refused inside the game and on the file itself"},
+    kJsonOption,
+};
 constexpr Form kScriptForms[] = {
     {.id = "script",
      .usage = "thcli script <file> [<name>] [--json] [--source]",
@@ -293,15 +418,29 @@ constexpr Form kScriptForms[] = {
                     "(70/92/1/0), and may be left out for a one chunk file",
      .arguments = kScriptArguments,
      .options = kScriptOptions},
+    {.id = "script.set",
+     .usage = "thcli script <file> <name> --source-file <file.lua> --out <copy> [--json]",
+     .description = "the source compiled by Lua 5.0.3 the way the stored chunk was and written into a copy of the "
+                    "file: the byte code, its size and, where the block keeps it, the source; a record of item 25 "
+                    "of a map, a template of a pack, a buyable or a debug command of System.psp; a compile error, a "
+                    "character Windows-1252 lacks and a quest script are refused with the line; --out inside the "
+                    "game is refused",
+     .arguments = kScriptSetArguments,
+     .options = kScriptSetOptions,
+     .writes = true},
 };
 
 } // namespace
 
-const Description kScriptDescription{.summary = "Lua 5.0 byte code listing of the scripts of a file",
+const Description kScriptDescription{.summary = "Lua 5.0 byte code listing of the scripts of a file, and a script "
+                                                "written from its source",
                                      .forms = kScriptForms};
 
 int runScript(const Args& args)
 {
+    if (args.fits("script.set")) {
+        return setScript(args);
+    }
     ScriptFile input;
     input.path = file::fromUtf8(args.positional[0]);
     Result<Bytes> data = file::readAll(input.path);

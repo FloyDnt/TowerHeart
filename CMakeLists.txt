@@ -62,6 +62,7 @@ endif()
 # ---------------------------------------------------------------------------
 # modules
 # ---------------------------------------------------------------------------
+add_subdirectory(src/vendor/lua50)
 add_subdirectory(src/core)
 add_subdirectory(src/container)
 add_subdirectory(src/formats/geometry)

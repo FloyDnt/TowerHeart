@@ -600,12 +600,75 @@ void MainWindow::selectTabAsset(const AssetRef& ref)
     }
 }
 
+QStringList MainWindow::draftTitles(const std::vector<std::uint64_t>& ids) const
+{
+    QStringList titles;
+    for (const std::uint64_t id : ids) {
+        const auto record = m_tabRecords.find(id);
+        if (record == m_tabRecords.end() || record->second.viewer != Viewer::Script) {
+            continue;
+        }
+        bool typed = false;
+        if (holdsDocument(record->second)) {
+            typed = m_script->draft().has_value();
+        } else if (record->second.parked) {
+            const auto* source = std::get_if<SourceState>(&record->second.parked->state);
+            typed = source != nullptr && source->draft.has_value();
+        }
+        if (typed) {
+            titles << QString::fromStdString(m_tabs.title(id));
+        }
+    }
+    return titles;
+}
+
+bool MainWindow::draftsMayGo(const std::vector<std::uint64_t>& ids, const QString& what)
+{
+    const QStringList titles = draftTitles(ids);
+    if (titles.isEmpty()) {
+        return true;
+    }
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("Script not applied"));
+    box.setText(
+        QStringLiteral("The text typed into %1 is not applied, and %2.").arg(titles.join(QStringLiteral(", ")), what));
+    box.setInformativeText(QStringLiteral("No session holds it: Apply writes it into the session of its file. Let "
+                                          "the text go?"));
+    QPushButton* discard = box.addButton(QStringLiteral("Discard"), QMessageBox::DestructiveRole);
+    discard->setToolTip(QStringLiteral("Drop the text typed"));
+    QPushButton* cancel = box.addButton(QMessageBox::Cancel);
+    cancel->setToolTip(QStringLiteral("Keep the text and stay where you are"));
+    box.setDefaultButton(cancel);
+    box.exec();
+    return box.clickedButton() == discard;
+}
+
+std::vector<std::uint64_t> MainWindow::tabIds() const
+{
+    std::vector<std::uint64_t> ids;
+    for (const DocumentTab& tab : m_tabs.tabs()) {
+        ids.push_back(tab.id);
+    }
+    return ids;
+}
+
+void MainWindow::keepScriptTab()
+{
+    const std::shared_ptr<const AppContext::OpenScript>& open = m_context.script();
+    const DocumentTab* tab = open ? m_tabs.find(TabKind::Asset, open->ref.toString()) : nullptr;
+    if (tab != nullptr && !tab->kept && m_tabs.keep(tab->id)) {
+        syncTabStrip();
+    }
+}
+
 void MainWindow::closeTab(std::uint64_t id)
 {
     const DocumentTab* tab = m_tabs.find(id);
-    if (tab == nullptr) {
+    if (tab == nullptr || !draftsMayGo({id}, QStringLiteral("the tab closes"))) {
         return;
     }
+    tab = m_tabs.find(id);
     const bool front = m_tabs.front() == id;
     if (tab->dirty) {
         sayEditsStay({tab->file});
@@ -621,6 +684,11 @@ void MainWindow::closeTab(std::uint64_t id)
 
 void MainWindow::closeTabsBut(std::optional<std::uint64_t> kept)
 {
+    std::vector<std::uint64_t> closing = tabIds();
+    std::erase(closing, kept.value_or(0));
+    if (!draftsMayGo(closing, QStringLiteral("the tabs close"))) {
+        return;
+    }
     std::vector<std::uint64_t> ids;
     std::vector<std::string> dirty;
     for (const DocumentTab& tab : m_tabs.tabs()) {

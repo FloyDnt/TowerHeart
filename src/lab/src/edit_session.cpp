@@ -5,6 +5,7 @@
 #include <th/lab/address.hpp>
 #include <th/lab/edit_session.hpp>
 #include <th/lab/entity_record.hpp>
+#include <th/lab/script_edit.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
 #include <th/map/references.hpp>
@@ -664,6 +665,35 @@ Result<SessionEdit> textRequest(const EditableFile& file, const std::filesystem:
                              why.empty() ? std::string("; the pack holds no string table") : why));
 }
 
+/// The source of a script compiled and written into its block (writeScript()).
+Result<SessionEdit> scriptRequest(const EditableFile& file, const EditRequest& request)
+{
+    Result<ScriptWrite> written = writeScript(file, request.script, request.value.text);
+    if (!written) {
+        return written.error();
+    }
+    SessionEdit out;
+    out.request = request;
+    out.request.locator = EditLocator{};
+    out.request.field.clear();
+    out.fieldName = "script";
+    out.className = scriptPlaceName(written->script.place);
+    out.subject = request.script;
+    out.result.oldSize = file.size();
+    out.result.newSize = written->file.size();
+    out.result.oldValue = str::format("{} bytes of byte code", written->oldCode);
+    out.result.newValue = str::format("{} bytes of byte code", written->newCode);
+    out.result.recomputed.push_back(
+        str::format("{}/22 {} -> {}", written->script.block, written->oldCode, written->newCode));
+    if (written->oldLines && written->newLines) {
+        out.result.recomputed.push_back(
+            str::format("{}/21 {} -> {} lines", written->script.block, *written->oldLines, *written->newLines));
+    }
+    out.result.lists = std::move(written->lists);
+    out.result.file = std::move(written->file);
+    return out;
+}
+
 /// The request applied to the bytes of `file`, whatever its kind.
 Result<SessionEdit> applyRequest(const EditableFile& file, const std::filesystem::path& relative,
                                  const EditRequest& request, const TemplateLookup& templates)
@@ -677,6 +707,7 @@ Result<SessionEdit> applyRequest(const EditableFile& file, const std::filesystem
     case EditRequest::Kind::Remove: return removeRequest(file, request);
     case EditRequest::Kind::Add: return addRequest(file, request, templates);
     case EditRequest::Kind::Text: return textRequest(file, relative, request);
+    case EditRequest::Kind::Script: return scriptRequest(file, request);
     }
     return Error("the request is of no known kind");
 }
@@ -777,6 +808,9 @@ std::string SessionEdit::label() const
     }
     if (request.kind == EditRequest::Kind::Text) {
         return str::format("text {} {}", subject.empty() ? request.key : subject, request.language);
+    }
+    if (request.kind == EditRequest::Kind::Script) {
+        return str::format("script {}", subject.empty() ? request.script : subject);
     }
     const std::string field = !fieldName.empty()                                ? fieldName
                               : request.locator.kind == EditLocator::Kind::Walk ? request.locator.path
@@ -905,7 +939,7 @@ Result<json::Value> recipeOf(const EditSession& session)
         const EditRequest& request = edit.request;
         return (request.value.fromFile || str::isUtf8(request.value.text)) && str::isUtf8(request.position) &&
                str::isUtf8(request.newChunk) && str::isUtf8(request.locator.group) && str::isUtf8(request.rotation) &&
-               str::isUtf8(request.key);
+               str::isUtf8(request.key) && str::isUtf8(request.script);
     };
     json::Value edits = json::Value::array();
     for (const SessionEdit& edit : session.edits()) {

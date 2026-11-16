@@ -65,7 +65,8 @@ struct EditRequest
         Copy,   // a copy of the entity or the record put at the end of its list
         Remove, // the entity or the record taken out of its list
         Add,    // a new entity from a template put at the end of the list of a group
-        Text    // the string of a key in one language set to the value, in the table of the file that carries it
+        Text,   // the string of a key in one language set to the value, in the table of the file that carries it
+        Script  // the source of a script (the value) compiled and written into the block of its chunk
     };
 
     EditLocator locator;
@@ -99,6 +100,11 @@ struct EditRequest
     /// table of the file that carries the key is found by its tag.
     std::string key;
     std::string language;
+    /// Script: the script as `thcli script` names it in the file (the name of
+    /// a map record or its number, the chunk or name of a pack record, the
+    /// path of a campaign record), `#<n>` behind it for one chunk of a record
+    /// holding several; the source is `value`, UTF-8.
+    std::string script;
 };
 
 /// One edit written on one line, as the command line and the automation of
@@ -115,7 +121,9 @@ struct EditRequest
 /// [seed=<0..255>]", the group BASE unless named. A string: "text=<key>
 /// <language> <text>": the key runs to the first word that names a language
 /// (a tag may hold spaces), the text is the rest of the line after one space
-/// and may be empty.
+/// and may be empty. A script: "script=<name> <source>", the name one word,
+/// the source the rest of the line or "@<path>" for the text of a file (read
+/// as UTF-8, or as Windows-1252 when it is not UTF-8).
 [[nodiscard]] Result<EditRequest> parseEditRequest(std::string_view text);
 
 /// What a session needs of a template to place an entity from it: its class
@@ -277,7 +285,8 @@ private:
 /// <global id>}, "to": {"group": "BASE", "position": "x,y,z", "id": <id>}}`
 /// with `"rotation": "x,y,z,w"` and `"seed": <n>` in "to" when they were asked
 /// for. A string is `{"text": "<key>", "language": "<english|...>", "value":
-/// "<text>"}`, the request as it was given. A batch is `{"batch": "<label>",
+/// "<text>"}`, the request as it was given. A script is `{"script": "<name>",
+/// "source": "<text>"}`. A batch is `{"batch": "<label>",
 /// "edits": [ ... ]}` with the same edit objects inside (no batch within a
 /// batch), replayed as one edit; a recipe without batches reads as before.
 inline constexpr int kRecipeVersion = 1;

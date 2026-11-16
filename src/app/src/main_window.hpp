@@ -353,6 +353,17 @@ private:
     /// else the document read again; the empty viewport with no tab left.
     void showFrontTab();
     [[nodiscard]] bool holdsDocument(const TabRecord& record) const;
+    /// The titles of the tabs among `ids` whose script holds text typed and not
+    /// applied: in the script document, or in the state a tab put aside.
+    [[nodiscard]] QStringList draftTitles(const std::vector<std::uint64_t>& ids) const;
+    /// Asks once before text typed into the scripts of `ids` is lost, since no
+    /// session holds it (`what`: "the tab closes"); true when nothing is typed
+    /// or the user lets it go.
+    [[nodiscard]] bool draftsMayGo(const std::vector<std::uint64_t>& ids, const QString& what);
+    /// Every tab of the strip.
+    [[nodiscard]] std::vector<std::uint64_t> tabIds() const;
+    /// The editor of the script opened: its tab is kept.
+    void keepScriptTab();
     /// Shows the viewer of a tab whose document it still holds; false when it
     /// does not hold it.
     bool showHeldTab(std::uint64_t id);
