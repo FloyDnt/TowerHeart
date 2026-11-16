@@ -53,6 +53,11 @@ void printSessionEdit(size_t number, const lab::SessionEdit& edit)
         printScriptEdit(edit);
         return;
     }
+    if (edit.request.kind == lab::EditRequest::Kind::Texture) {
+        line("{}: {}", pad("edit " + std::to_string(number), 11), edit.label());
+        printTextureEdit(edit);
+        return;
+    }
     line("{}: {}  {}", pad("edit " + std::to_string(number), 11), edit.request.locator.text(), edit.subject);
     if (edit.request.kind != lab::EditRequest::Kind::Set) {
         printRecordEdit(edit);
@@ -106,6 +111,10 @@ json::Value editReportJson(const lab::SessionEdit& edit)
         addScriptEdit(out, edit);
         return out;
     }
+    if (edit.request.kind == lab::EditRequest::Kind::Texture) {
+        addTextureEdit(out, edit);
+        return out;
+    }
     out.set("locator", edit.request.locator.text());
     if (edit.request.kind != lab::EditRequest::Kind::Set) {
         addRecordEdit(out, edit);
@@ -143,6 +152,9 @@ json::Value modJson(const lab::EditSession& session, const lab::SavedMod& saved)
     json::Value written = json::Value::array();
     written.push(writtenFile(saved.file));
     written.push(writtenFile(saved.recipe));
+    for (const std::filesystem::path& picture : saved.pictures) {
+        written.push(writtenFile(picture));
+    }
     doc.set("written", std::move(written));
     return doc;
 }
@@ -160,6 +172,9 @@ int answerSavedMod(const Args& args, const lab::EditSession& session, const lab:
          str::groupDigits(session.bytes().size()));
     line("written    : {}", file::toUtf8(saved.file));
     line("recipe     : {}", file::toUtf8(saved.recipe));
+    for (const std::filesystem::path& picture : saved.pictures) {
+        line("picture    : {}", file::toUtf8(picture));
+    }
     return 0;
 }
 
@@ -169,19 +184,35 @@ using EditReport = void (*)(size_t number, const lab::SessionEdit& edit);
 
 void reportNothing(size_t /*number*/, const lab::SessionEdit& /*edit*/) {}
 
-/// The --set lines of mod recipe applied as one batch named `label`, and the
-/// batch reported as edit 1; a line that does not parse refuses them all.
-Status applySetsAsBatch(lab::EditSession& session, const std::vector<std::string>& sets, const std::string& label,
-                        EditReport report)
+/// The requests of the --set lines; a texture of the game a line names is
+/// read from the installation at `root`. A line that does not parse refuses
+/// them all.
+Result<std::vector<lab::EditRequest>> requestsOf(const std::vector<std::string>& sets,
+                                                 const std::filesystem::path& root)
 {
     std::vector<lab::EditRequest> requests;
     for (size_t i = 0; i < sets.size(); ++i) {
         Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
+        if (request && request->picture && !request->picture->loaded()) {
+            lab::TexturePicture picture = *request->picture;
+            if (Status status = lab::loadGameTexture(picture, root); !status) {
+                return Error(str::format("--set {}: {}", i + 1, status.error().message));
+            }
+            request->picture = std::make_shared<const lab::TexturePicture>(std::move(picture));
+        }
         if (!request) {
             return Error(str::format("--set {}: {}", i + 1, request.error().message));
         }
         requests.push_back(std::move(*request));
     }
+    return requests;
+}
+
+/// The requests of mod recipe applied as one batch named `label`, and the
+/// batch reported as edit 1.
+Status applySetsAsBatch(lab::EditSession& session, const std::vector<lab::EditRequest>& requests,
+                        const std::string& label, EditReport report)
+{
     Result<lab::SessionEdit> edit = session.applyBatch(label, requests);
     if (!edit) {
         return Error(str::format("--batch \"{}\": {}", label, edit.error().message));
@@ -190,18 +221,14 @@ Status applySetsAsBatch(lab::EditSession& session, const std::vector<std::string
     return Status::success();
 }
 
-/// The --set lines of mod recipe applied one by one, each reported as it is
+/// The requests of mod recipe applied one by one, each reported as it is
 /// applied; the first refused line stops the rest.
-Status applySets(lab::EditSession& session, const std::vector<std::string>& sets, EditReport report)
+Status applySets(lab::EditSession& session, const std::vector<lab::EditRequest>& requests, EditReport report)
 {
-    for (size_t i = 0; i < sets.size(); ++i) {
-        Result<lab::EditRequest> request = lab::parseEditRequest(sets[i]);
-        if (!request) {
-            return Error(str::format("--set {}: {}", i + 1, request.error().message));
-        }
-        Result<lab::SessionEdit> edit = session.apply(*request);
+    for (size_t i = 0; i < requests.size(); ++i) {
+        Result<lab::SessionEdit> edit = session.apply(requests[i]);
         if (!edit) {
-            return Error(str::format("--set {} ({}): {}", i + 1, request->locator.text(), edit.error().message));
+            return Error(str::format("--set {} ({}): {}", i + 1, requests[i].locator.text(), edit.error().message));
         }
         report(i + 1, *edit);
     }
@@ -247,8 +274,12 @@ int modRecipe(const Args& args)
     }
     session->setTemplateLookup(templateLookupOf(*root));
     const EditReport report = args.has("json") ? reportNothing : printSessionEdit;
-    const Status applied = args.has("batch") ? applySetsAsBatch(*session, sets, args.get("batch"), report)
-                                             : applySets(*session, sets, report);
+    Result<std::vector<lab::EditRequest>> requests = requestsOf(sets, *root);
+    if (!requests) {
+        return fail(requests.error().message);
+    }
+    const Status applied = args.has("batch") ? applySetsAsBatch(*session, *requests, args.get("batch"), report)
+                                             : applySets(*session, *requests, report);
     if (!applied) {
         return fail(applied.error().message);
     }
@@ -322,7 +353,9 @@ constexpr Form kRecipeForms[] = {
                     "value alone), a value @<path> is the bytes of a file; a field the record lacks is put in at "
                     "its place; \"copy entity=<id> position=<x,y,z>\", \"remove entity=<id>\" and \"add "
                     "template=<global id> position=<x,y,z> [group=<name>]\" are lines as well; \"text=<key> "
-                    "<language> <text>\" sets a string (a pack or Language/<name>.8ld); --batch: every --set line "
+                    "<language> <text>\" sets a string (a pack or Language/<name>.8ld); \"texture=<chunk> @<picture>\" "
+                    "or \"texture=<chunk> <pack>|<chunk>\" replaces the picture of a texture, the picture file "
+                    "kept beside the recipe; --batch: every --set line "
                     "as one batch: one edit of the session, written to the recipe as one; a refused line refuses "
                     "them all; <folder> inside the game is refused",
      .arguments = kRecipeArguments,
