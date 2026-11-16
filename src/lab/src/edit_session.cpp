@@ -16,6 +16,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <optional>
 #include <span>
 
@@ -694,6 +695,42 @@ Result<SessionEdit> scriptRequest(const EditableFile& file, const EditRequest& r
     return out;
 }
 
+/// The levels of a texture made from the picture of the request
+/// (planTexture()) and written over the levels it holds.
+Result<SessionEdit> textureRequest(const EditableFile& file, const EditRequest& request)
+{
+    if (request.locator.kind != EditLocator::Kind::Record) {
+        return Error("a texture edit names its texture by its chunk: texture=<chunk>");
+    }
+    if (!request.picture) {
+        return Error(str::format("the texture edit of {} names no picture", request.locator.chunk));
+    }
+    Result<TextureTarget> target = textureTarget(file, request.locator.chunk);
+    if (!target) {
+        return target.error();
+    }
+    Result<image::Image> picture = pictureImage(*request.picture);
+    Result<TexturePlan> plan = picture ? planTexture(*target, *picture) : Result<TexturePlan>(picture.error());
+    if (!plan) {
+        return Error(
+            str::format("{} does not go into {}: {}", request.picture->text(), target->chunk, plan.error().message));
+    }
+    Bytes bytes(file.bytes().begin(), file.bytes().end());
+    writeTexturePlan(bytes, *plan);
+    SessionEdit out;
+    out.request = request;
+    out.request.field.clear();
+    out.fieldName = "picture";
+    out.className = "texture";
+    out.subject = target->name.empty() ? target->chunk : target->name;
+    out.result.oldSize = file.size();
+    out.result.newSize = bytes.size();
+    out.result.oldValue = targetText(*target);
+    out.result.newValue = planText(*plan, *request.picture);
+    out.result.file = std::move(bytes);
+    return out;
+}
+
 /// The request applied to the bytes of `file`, whatever its kind.
 Result<SessionEdit> applyRequest(const EditableFile& file, const std::filesystem::path& relative,
                                  const EditRequest& request, const TemplateLookup& templates)
@@ -708,6 +745,7 @@ Result<SessionEdit> applyRequest(const EditableFile& file, const std::filesystem
     case EditRequest::Kind::Add: return addRequest(file, request, templates);
     case EditRequest::Kind::Text: return textRequest(file, relative, request);
     case EditRequest::Kind::Script: return scriptRequest(file, request);
+    case EditRequest::Kind::Texture: return textureRequest(file, request);
     }
     return Error("the request is of no known kind");
 }
@@ -811,6 +849,9 @@ std::string SessionEdit::label() const
     }
     if (request.kind == EditRequest::Kind::Script) {
         return str::format("script {}", subject.empty() ? request.script : subject);
+    }
+    if (request.kind == EditRequest::Kind::Texture) {
+        return str::format("picture of {}", subject.empty() ? request.locator.chunk : subject);
     }
     const std::string field = !fieldName.empty()                                ? fieldName
                               : request.locator.kind == EditLocator::Kind::Walk ? request.locator.path
@@ -924,6 +965,78 @@ Result<Span> EditSession::entity(u32 id) const
     return entitySpanIn(m_file, id);
 }
 
+namespace {
+
+/// A file picture of a request, or none.
+const TexturePicture* filePictureOf(const EditRequest& request)
+{
+    const bool file = request.kind == EditRequest::Kind::Texture && request.picture &&
+                      request.picture->origin == TexturePicture::Origin::File && request.picture->bytes;
+    return file ? request.picture.get() : nullptr;
+}
+
+/// "brick (2).png" for the second picture of the name "brick.png".
+std::string numbered(const std::string& name, size_t number)
+{
+    const size_t dot = name.rfind('.');
+    const size_t slash = name.rfind('/');
+    const bool extension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    return extension ? str::format("{} ({}){}", name.substr(0, dot), number, name.substr(dot))
+                     : str::format("{} ({})", name, number);
+}
+
+/// The picture files of the session and the path each one takes.
+struct PictureFiles
+{
+    std::vector<RecipePicture> files;
+    std::map<const TexturePicture*, std::string> names;
+};
+
+void namePicture(const TexturePicture& picture, const std::string& folder, PictureFiles& out)
+{
+    if (out.names.contains(&picture)) {
+        return;
+    }
+    // a picture of a replayed recipe keeps the path it was saved under
+    const std::string first = str::startsWith(picture.path, folder) ? picture.path : folder + picture.text();
+    std::string name = first;
+    for (size_t number = 2;; ++number) {
+        const auto same = std::find_if(out.files.begin(), out.files.end(),
+                                       [&](const RecipePicture& taken) { return taken.path == name; });
+        if (same == out.files.end()) {
+            out.files.push_back(RecipePicture{name, picture.bytes});
+            break;
+        }
+        if (*same->bytes == *picture.bytes) {
+            break;
+        }
+        name = numbered(first, number);
+    }
+    out.names.emplace(&picture, name);
+}
+
+PictureFiles pictureFilesOf(const EditSession& session)
+{
+    PictureFiles out;
+    std::string folder = file::toUtf8(session.relativePath()) + ".pictures/";
+    std::replace(folder.begin(), folder.end(), '\\', '/');
+    for (const SessionEdit& edit : session.edits()) {
+        for (const SessionEdit& part : edit.isBatch() ? edit.parts : std::vector<SessionEdit>{edit}) {
+            if (const TexturePicture* picture = filePictureOf(part.request)) {
+                namePicture(*picture, folder, out);
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<RecipePicture> recipePictures(const EditSession& session)
+{
+    return pictureFilesOf(session).files;
+}
+
 Result<json::Value> recipeOf(const EditSession& session)
 {
     const ByteSpan original = session.original();
@@ -939,7 +1052,14 @@ Result<json::Value> recipeOf(const EditSession& session)
         const EditRequest& request = edit.request;
         return (request.value.fromFile || str::isUtf8(request.value.text)) && str::isUtf8(request.position) &&
                str::isUtf8(request.newChunk) && str::isUtf8(request.locator.group) && str::isUtf8(request.rotation) &&
-               str::isUtf8(request.key) && str::isUtf8(request.script);
+               str::isUtf8(request.key) && str::isUtf8(request.script) &&
+               (!request.picture || (str::isUtf8(request.picture->path) && str::isUtf8(request.picture->pack) &&
+                                     str::isUtf8(request.picture->chunk)));
+    };
+    const PictureFiles pictures = pictureFilesOf(session);
+    const edit_json::PictureNamer names = [&pictures](const TexturePicture& picture) {
+        const auto found = pictures.names.find(&picture);
+        return found != pictures.names.end() ? found->second : picture.path;
     };
     json::Value edits = json::Value::array();
     for (const SessionEdit& edit : session.edits()) {
@@ -951,7 +1071,7 @@ Result<json::Value> recipeOf(const EditSession& session)
                 return Error(str::format("the value of {} is not UTF-8 text", part.label()));
             }
         }
-        edits.push(edit_json::editJson(edit));
+        edits.push(edit_json::editJson(edit, names));
     }
     recipe.set("edits", std::move(edits));
     return recipe;
@@ -1029,24 +1149,71 @@ Result<SavedMod> saveAsMod(const EditSession& session, const std::filesystem::pa
     if (Status status = file::writeText(saved.recipe, json::stringify(*recipe) + "\n"); !status) {
         return status.error();
     }
+    for (const RecipePicture& picture : recipePictures(session)) {
+        const std::filesystem::path path = modRoot / file::fromUtf8(picture.path);
+        if (file::liesUnder(path, gameRoot)) {
+            return Error(
+                str::format("{} would lie inside the game folder {}", file::toUtf8(path), file::toUtf8(gameRoot)));
+        }
+        Status status = file::ensureDirectory(path.parent_path());
+        status = status ? file::writeAll(path, *picture.bytes) : status;
+        if (!status) {
+            return status.error();
+        }
+        saved.pictures.push_back(path);
+    }
     return saved;
 }
 
-Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem::path& gameRoot,
-                                TemplateLookup templates)
+namespace {
+
+/// The picture a texture edit of a recipe names, read: a file from the mod
+/// folder, a texture of the game from the installation.
+Status loadRecipePicture(EditRequest& request, const std::filesystem::path& gameRoot,
+                         const std::filesystem::path& modRoot, const std::string& what)
 {
-    if (!recipe.isObject()) {
-        return Error("the recipe is not a JSON object");
+    if (request.kind != EditRequest::Kind::Texture || !request.picture || request.picture->loaded()) {
+        return Status::success();
     }
+    TexturePicture picture = *request.picture;
+    if (picture.origin == TexturePicture::Origin::Texture) {
+        if (Result<std::filesystem::path> pack = gameRelativePath(picture.pack); !pack) {
+            return Error(str::format("{}: {}", what, pack.error().message));
+        }
+        if (Status status = loadGameTexture(picture, gameRoot); !status) {
+            return Error(str::format("{}: {}", what, status.error().message));
+        }
+    } else {
+        Result<std::filesystem::path> relative = gameRelativePath(picture.path);
+        if (!relative) {
+            return Error(str::format("{}: the picture {}", what, relative.error().message));
+        }
+        std::error_code ignored;
+        if (modRoot.empty() || !std::filesystem::is_regular_file(modRoot / *relative, ignored)) {
+            return Error(str::format("{}: the picture {} is not in the mod folder{}", what, picture.path,
+                                     modRoot.empty() ? std::string() : " " + file::toUtf8(modRoot)));
+        }
+        Result<TexturePicture> read = readPictureFile(modRoot / *relative, picture.path);
+        if (!read) {
+            return Error(str::format("{}: {}", what, read.error().message));
+        }
+        picture = std::move(*read);
+    }
+    request.picture = std::make_shared<const TexturePicture>(std::move(picture));
+    return Status::success();
+}
+
+/// The session of the file the recipe names, the original read from the
+/// installation and checked against the size and the ends the recipe gives.
+Result<EditSession> recipeSession(const json::Value& recipe, const std::filesystem::path& gameRoot)
+{
     Result<u64> version = edit_json::numberMember(recipe, "version", "the recipe", std::numeric_limits<u32>::max());
     if (!version || *version != static_cast<u64>(kRecipeVersion)) {
         return Error(str::format("the recipe is not of version {}", kRecipeVersion));
     }
     Result<std::string> fileText = edit_json::stringMember(recipe, "file", "the recipe");
-    if (!fileText) {
-        return fileText.error();
-    }
-    Result<std::filesystem::path> relative = gameRelativePath(*fileText);
+    Result<std::filesystem::path> relative =
+        fileText ? gameRelativePath(*fileText) : Result<std::filesystem::path>(fileText.error());
     if (!relative) {
         return relative.error();
     }
@@ -1056,13 +1223,10 @@ Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem
     if (!size || !head || !tail) {
         return Error("the recipe carries no size, head or tail of the file it was made for");
     }
-    const json::Value& edits = recipe.get("edits");
-    if (!edits.isArray()) {
+    if (!recipe.get("edits").isArray()) {
         return Error("the recipe has no list of edits");
     }
-
-    const std::filesystem::path path = gameRoot / *relative;
-    Result<Bytes> data = file::readAll(path);
+    Result<Bytes> data = file::readAll(gameRoot / *relative);
     if (!data) {
         return data.error();
     }
@@ -1076,51 +1240,87 @@ Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem
                                  "bytes: it is not the file the recipe was made for",
                                  file::toUtf8(*relative)));
     }
-    Result<EditSession> session = EditSession::open(std::move(*data), *relative);
+    return EditSession::open(std::move(*data), *relative);
+}
+
+/// The request of one object of the recipe, its picture read.
+Result<EditRequest> recipeRequest(const json::Value& object, const RecipeFolders& sources, const std::string& what)
+{
+    Result<EditRequest> request = edit_json::requestOf(object, what);
+    if (!request) {
+        return request.error();
+    }
+    if (Status status = loadRecipePicture(*request, sources.game, sources.mod, what); !status) {
+        return status.error();
+    }
+    return request;
+}
+
+/// A batch of the recipe: its edits replayed as one, as the session logged them.
+Status replayBatch(EditSession& session, const json::Value& object, const RecipeFolders& sources,
+                   const std::string& what)
+{
+    Result<std::string> label = edit_json::stringMember(object, "batch", what);
+    if (!label) {
+        return label.error();
+    }
+    const json::Value& inner = object.get("edits");
+    if (!inner.isArray() || inner.asArray().empty()) {
+        return Error(what + " is a batch with no list of edits");
+    }
+    std::vector<EditRequest> requests;
+    for (const json::Value& part : inner.asArray()) {
+        const std::string partWhat = str::format("part {} of {}", requests.size() + 1, what);
+        if (part.isObject() && part.has("batch")) {
+            return Error(partWhat + " is a batch within a batch");
+        }
+        Result<EditRequest> request = recipeRequest(part, sources, partWhat);
+        if (!request) {
+            return request.error();
+        }
+        requests.push_back(std::move(*request));
+    }
+    Result<SessionEdit> applied = session.applyBatch(*label, requests);
+    if (!applied) {
+        return Error(str::format("{} ({}) does not apply: {}", what, *label, applied.error().message));
+    }
+    return Status::success();
+}
+
+Status replayEdit(EditSession& session, const json::Value& object, const RecipeFolders& sources, size_t number)
+{
+    const std::string what = str::format("edit {} of the recipe", number);
+    if (object.isObject() && object.has("batch")) {
+        return replayBatch(session, object, sources, what);
+    }
+    Result<EditRequest> request = recipeRequest(object, sources, what);
+    if (!request) {
+        return request.error();
+    }
+    Result<SessionEdit> applied = session.apply(*request);
+    if (!applied) {
+        return Error(str::format("edit {} of the recipe ({} {}) does not apply: {}", number, request->locator.text(),
+                                 request->field, applied.error().message));
+    }
+    return Status::success();
+}
+
+} // namespace
+
+Result<EditSession> applyRecipe(const json::Value& recipe, const RecipeFolders& folders, TemplateLookup templates)
+{
+    if (!recipe.isObject()) {
+        return Error("the recipe is not a JSON object");
+    }
+    Result<EditSession> session = recipeSession(recipe, folders.game);
     if (!session) {
         return session.error();
     }
     session->setTemplateLookup(std::move(templates));
     size_t number = 0;
-    for (const json::Value& object : edits.asArray()) {
-        ++number;
-        const std::string what = str::format("edit {} of the recipe", number);
-        if (object.isObject() && object.has("batch")) {
-            // a batch: its edits replayed as one, as the session logged them
-            Result<std::string> label = edit_json::stringMember(object, "batch", what);
-            if (!label) {
-                return label.error();
-            }
-            const json::Value& inner = object.get("edits");
-            if (!inner.isArray() || inner.asArray().empty()) {
-                return Error(what + " is a batch with no list of edits");
-            }
-            std::vector<EditRequest> requests;
-            for (const json::Value& part : inner.asArray()) {
-                const std::string partWhat = str::format("part {} of {}", requests.size() + 1, what);
-                if (part.isObject() && part.has("batch")) {
-                    return Error(partWhat + " is a batch within a batch");
-                }
-                Result<EditRequest> request = edit_json::requestOf(part, partWhat);
-                if (!request) {
-                    return request.error();
-                }
-                requests.push_back(std::move(*request));
-            }
-            Result<SessionEdit> applied = session->applyBatch(*label, requests);
-            if (!applied) {
-                return Error(str::format("{} ({}) does not apply: {}", what, *label, applied.error().message));
-            }
-            continue;
-        }
-        Result<EditRequest> request = edit_json::requestOf(object, what);
-        if (!request) {
-            return request.error();
-        }
-        Result<SessionEdit> applied = session->apply(*request);
-        if (!applied) {
-            return Error(str::format("edit {} of the recipe ({} {}) does not apply: {}", number,
-                                     request->locator.text(), request->field, applied.error().message));
+    for (const json::Value& object : recipe.get("edits").asArray()) {
+        if (Status status = replayEdit(*session, object, folders, ++number); !status) {
+            return status.error();
         }
     }
     return session;
@@ -1137,7 +1337,17 @@ Result<EditSession> applyRecipeFile(const std::filesystem::path& recipe, const s
     if (!parsed) {
         return Error(str::format("{} is not JSON: {}", file::toUtf8(recipe), parsed.error().message));
     }
-    return applyRecipe(*parsed, gameRoot, std::move(templates));
+    // the recipe lies beside its file, "<mod folder>/<file>.recipe.json"
+    std::filesystem::path modRoot = recipe.parent_path();
+    if (parsed->isObject() && parsed->get("file").isString()) {
+        if (Result<std::filesystem::path> relative = gameRelativePath(parsed->get("file").asString())) {
+            for (const std::filesystem::path& part : relative->parent_path()) {
+                static_cast<void>(part);
+                modRoot = modRoot.parent_path();
+            }
+        }
+    }
+    return applyRecipe(*parsed, RecipeFolders{gameRoot, modRoot}, std::move(templates));
 }
 
 } // namespace th::lab

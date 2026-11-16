@@ -79,7 +79,8 @@ std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionE
         return MapStep{MapStep::Kind::Remove, id, 0};
     case lab::EditRequest::Kind::Add: return std::nullopt; // handled above
     case lab::EditRequest::Kind::Text:
-    case lab::EditRequest::Kind::Script: return std::nullopt;
+    case lab::EditRequest::Kind::Script:
+    case lab::EditRequest::Kind::Texture: return std::nullopt;
     }
     return std::nullopt;
 }

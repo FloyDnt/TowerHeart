@@ -88,13 +88,13 @@ void setLocator(json::Value& object, const EditLocator& locator)
     }
 }
 
-json::Value batchJson(const SessionEdit& edit)
+json::Value batchJson(const SessionEdit& edit, const PictureNamer& names)
 {
     json::Value out = json::Value::object();
     out.set("batch", edit.batch);
     json::Value parts = json::Value::array();
     for (const SessionEdit& part : edit.parts) {
-        parts.push(editJson(part));
+        parts.push(editJson(part, names));
     }
     out.set("edits", std::move(parts));
     return out;
@@ -117,6 +117,27 @@ json::Value scriptJson(const EditRequest& request)
     json::Value out = json::Value::object();
     out.set("script", request.script);
     out.set("source", request.value.text);
+    return out;
+}
+
+/// The texture by its chunk and the picture: a file by the path the namer
+/// gives it, a texture of the game by its pack and chunk.
+json::Value textureJson(const EditRequest& request, const PictureNamer& names)
+{
+    json::Value out = json::Value::object();
+    out.set("texture", request.locator.chunk);
+    if (!request.picture) {
+        return out;
+    }
+    const TexturePicture& picture = *request.picture;
+    if (picture.origin == TexturePicture::Origin::File) {
+        out.set("picture", names ? names(picture) : picture.path);
+        return out;
+    }
+    json::Value from = json::Value::object();
+    from.set("pack", picture.pack);
+    from.set("chunk", picture.chunk);
+    out.set("from", std::move(from));
     return out;
 }
 
@@ -233,6 +254,40 @@ Result<EditRequest> scriptRequestOf(const json::Value& object, const std::string
         !status) {
         return status.error();
     }
+    return request;
+}
+
+/// {"texture": "<chunk>", "picture": "<path>"} or {"texture": "<chunk>",
+/// "from": {"pack": "<path>", "chunk": "<chunk>"}}; the picture is read by
+/// the replay.
+Result<EditRequest> textureRequestOf(const json::Value& object, const std::string& what)
+{
+    EditRequest request;
+    request.kind = EditRequest::Kind::Texture;
+    Result<std::string> chunk = stringMember(object, "texture", what);
+    if (!chunk) {
+        return chunk.error();
+    }
+    request.locator = EditLocator::record(std::move(*chunk));
+    if (object.has("picture") == object.has("from")) {
+        return Error(what +
+                     " names its picture by \"picture\" (a file) or \"from\" (a texture of the game), one of them");
+    }
+    auto picture = std::make_shared<TexturePicture>();
+    if (object.has("picture")) {
+        Result<std::string> path = stringMember(object, "picture", what);
+        if (!path) {
+            return path.error();
+        }
+        picture->path = std::move(*path);
+    } else {
+        picture->origin = TexturePicture::Origin::Texture;
+        if (Status status = textsOf(object.get("from"), {{"pack", &picture->pack}, {"chunk", &picture->chunk}}, what);
+            !status) {
+            return status.error();
+        }
+    }
+    request.picture = std::move(picture);
     return request;
 }
 
@@ -427,11 +482,17 @@ Result<u64> numberMember(const json::Value& object, std::string_view key, std::s
 
 json::Value editJson(const SessionEdit& edit)
 {
+    return editJson(edit, PictureNamer());
+}
+
+json::Value editJson(const SessionEdit& edit, const PictureNamer& names)
+{
     if (edit.isBatch()) {
-        return batchJson(edit);
+        return batchJson(edit, names);
     }
     const EditRequest& request = edit.request;
     switch (request.kind) {
+    case EditRequest::Kind::Texture: return textureJson(request, names);
     case EditRequest::Kind::Text: return textJson(request);
     case EditRequest::Kind::Script: return scriptJson(request);
     case EditRequest::Kind::Add: return addJson(request);
@@ -452,6 +513,9 @@ Result<EditRequest> requestOf(const json::Value& object, const std::string& what
     }
     if (object.has("script")) {
         return scriptRequestOf(object, what);
+    }
+    if (object.has("texture")) {
+        return textureRequestOf(object, what);
     }
     if (object.has("add")) {
         return addRequestOf(object, what);

@@ -1032,14 +1032,14 @@ TEST_CASE("a mod folder is never the game, and a recipe meets only its own file"
 
     Result<json::Value> recipe = lab::recipeOf(session);
     REQUIRE(recipe);
-    CHECK(lab::applyRecipe(*recipe, game));
+    CHECK(lab::applyRecipe(*recipe, {game}));
 
     // the file of another installation: one byte more, or other bytes at the ends
     {
         Bytes longer = pack;
         longer.push_back(0);
         const std::filesystem::path other = gameWith(scratch / "longer", "Resources/Edit Pack.prp", longer);
-        Result<lab::EditSession> refused = lab::applyRecipe(*recipe, other);
+        Result<lab::EditSession> refused = lab::applyRecipe(*recipe, {other});
         REQUIRE_FALSE(refused);
         CHECK(refused.error().message.find("bytes") != std::string::npos);
     }
@@ -1047,7 +1047,7 @@ TEST_CASE("a mod folder is never the game, and a recipe meets only its own file"
         Bytes changed = pack;
         changed[13] ^= 1;
         const std::filesystem::path other = gameWith(scratch / "changed", "Resources/Edit Pack.prp", changed);
-        CHECK_FALSE(lab::applyRecipe(*recipe, other));
+        CHECK_FALSE(lab::applyRecipe(*recipe, {other}));
     }
     // a path out of the game, a version this build does not read, an edit
     // that names no place or does not apply
@@ -1058,7 +1058,7 @@ TEST_CASE("a mod folder is never the game, and a recipe meets only its own file"
          }) {
         json::Value bad = *recipe;
         bad.set(key, value);
-        CHECK_FALSE(lab::applyRecipe(bad, game));
+        CHECK_FALSE(lab::applyRecipe(bad, {game}));
     }
     {
         json::Value bad = *recipe;
@@ -1068,13 +1068,13 @@ TEST_CASE("a mod folder is never the game, and a recipe meets only its own file"
         edit.set("field", "36");
         edit.set("value", "1");
         bad.set("edits", json::Value(json::Value::Array{edit}));
-        CHECK_FALSE(lab::applyRecipe(bad, game));
+        CHECK_FALSE(lab::applyRecipe(bad, {game}));
         json::Value missing = json::Value::object();
         missing.set("record", "[15]0\\7");
         missing.set("field", "36");
         missing.set("value", "1");
         bad.set("edits", json::Value(json::Value::Array{missing}));
-        Result<lab::EditSession> refused = lab::applyRecipe(bad, game);
+        Result<lab::EditSession> refused = lab::applyRecipe(bad, {game});
         REQUIRE_FALSE(refused);
         CHECK(refused.error().message.find("edit 1") != std::string::npos);
     }
@@ -2282,7 +2282,7 @@ TEST_CASE("a copy and a removal on one line name their entity or record and the 
     recipe.set("edits", json::Value(json::Value::Array{edit}));
     const std::filesystem::path game =
         gameWith(scratchFolder("th_edit_session_record_recipe") / "game", "Maps/Test/Edit.omp", map);
-    Result<lab::EditSession> replayed = lab::applyRecipe(recipe, game);
+    Result<lab::EditSession> replayed = lab::applyRecipe(recipe, {game});
     INFO((replayed ? std::string() : replayed.error().message));
     REQUIRE(replayed);
     CHECK(replayed->edits()[0].request.kind == lab::EditRequest::Kind::Copy);
@@ -2291,12 +2291,12 @@ TEST_CASE("a copy and a removal on one line name their entity or record and the 
     to.set("keepName", "yes");
     edit.set("to", to);
     recipe.set("edits", json::Value(json::Value::Array{edit}));
-    CHECK_FALSE(lab::applyRecipe(recipe, game));
+    CHECK_FALSE(lab::applyRecipe(recipe, {game}));
     json::Value both = json::Value::object();
     both.set("copy", from);
     both.set("remove", from);
     recipe.set("edits", json::Value(json::Value::Array{both}));
-    CHECK_FALSE(lab::applyRecipe(recipe, game));
+    CHECK_FALSE(lab::applyRecipe(recipe, {game}));
 }
 
 TEST_CASE("the two files of the second gate: a prop of the tower copied beside itself and a prop taken out",
@@ -3256,7 +3256,7 @@ TEST_CASE("an edit session applies a batch of requests as one edit, undone and r
     for (const json::Value& edit : plainRecipe->get("edits").asArray()) {
         CHECK_FALSE(edit.has("batch"));
     }
-    Result<lab::EditSession> plainAgain = lab::applyRecipe(*plainRecipe, game);
+    Result<lab::EditSession> plainAgain = lab::applyRecipe(*plainRecipe, {game});
     REQUIRE(plainAgain);
     CHECK(bytesOf(*plainAgain) == bytesOf(plain));
     CHECK(plainAgain->edits().size() == 2);
@@ -3283,13 +3283,13 @@ TEST_CASE("an edit session applies a batch of requests as one edit, undone and r
     json::Value outerEdits = json::Value::array();
     outerEdits.push(std::move(inner));
     outer.set("edits", std::move(outerEdits));
-    Result<lab::EditSession> nested = lab::applyRecipe(recipeWith(std::move(outer)), game);
+    Result<lab::EditSession> nested = lab::applyRecipe(recipeWith(std::move(outer)), {game});
     REQUIRE_FALSE(nested);
     CHECK(nested.error().message.find("a batch within a batch") != std::string::npos);
     json::Value empty = json::Value::object();
     empty.set("batch", "nothing");
     empty.set("edits", json::Value::array());
-    CHECK_FALSE(lab::applyRecipe(recipeWith(std::move(empty)), game));
+    CHECK_FALSE(lab::applyRecipe(recipeWith(std::move(empty)), {game}));
 }
 
 TEST_CASE("the --set lines of thcli mod recipe --batch are one batch of the session and of the recipe",
