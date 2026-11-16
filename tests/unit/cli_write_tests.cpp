@@ -256,9 +256,27 @@ TEST_CASE("script.set refuses a source that does not compile, or a quest script,
                                   file::toUtf8(out / "quest.psp")});
     CHECK(quest.code == 1);
     CHECK(quest.error.find("which copy the game reads is not known") != std::string::npos);
-    const Ran inside = dispatched({"script", map, "1", "--source-file", file::toUtf8(source), "--out",
-                                   file::toUtf8(root / "Maps/Tower/copy.omp")});
+    CHECK(std::filesystem::directory_iterator(out)->path().filename() == "broken.lua"); // nothing but the source
+}
+
+TEST_CASE("script.set refuses an --out inside the installation its map lies in", "[cli][game]")
+{
+    // a made-up installation holding a copy of the Tower: no test names a path
+    // below the real game root as a place to write
+    const std::filesystem::path game = th::test::gameRootOrSkip();
+    const std::filesystem::path root = th::test::scratchInstallation("th_cli_script_inside");
+    const std::filesystem::path map = root / "Maps" / "Tower" / "Tower.omp";
+    std::filesystem::create_directories(map.parent_path());
+    std::filesystem::copy_file(game / "Maps" / "Tower" / "Tower.omp", map);
+    const std::filesystem::path source = root / "gate.lua";
+    REQUIRE(file::writeAll(source, asBytes("x = 1")));
+    const std::filesystem::path copy = root / "Maps" / "Tower" / "copy.omp";
+    const Ran inside = dispatched(
+        {"script", file::toUtf8(map), "1", "--source-file", file::toUtf8(source), "--out", file::toUtf8(copy)});
     CHECK(inside.code == 1);
     CHECK(inside.error.find("--out lies inside the game folder") != std::string::npos);
-    CHECK(std::filesystem::directory_iterator(out)->path().filename() == "broken.lua"); // nothing but the source
+    CHECK_FALSE(std::filesystem::exists(copy));
+    const Ran itself = dispatched(
+        {"script", file::toUtf8(map), "1", "--source-file", file::toUtf8(source), "--out", file::toUtf8(map)});
+    CHECK(itself.code == 1);
 }

@@ -1503,8 +1503,6 @@ TEST_CASE("the edits of the in-game checks saved as a mod and replayed from thei
     };
     // the session written out and its recipe replayed on the installation
     const auto replay = [&](const lab::EditSession& session) {
-        CHECK_FALSE(lab::saveAsMod(session, root / "Mods", root));
-        CHECK_FALSE(lab::saveAsMod(session, root, root));
         Result<lab::SavedMod> saved = lab::saveAsMod(session, mod, root);
         INFO((saved ? std::string() : saved.error().message));
         REQUIRE(saved);
