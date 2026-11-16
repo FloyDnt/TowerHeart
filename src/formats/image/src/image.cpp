@@ -1,3 +1,5 @@
+#include "colour565.hpp"
+
 #include <th/image/image.hpp>
 
 #include <algorithm>
@@ -17,16 +19,13 @@ struct Texel
 
 constexpr u32 kBlockSide = 4;
 
-/// 5 and 6 bit channels widened by repeating the high bits, so 31 becomes 255.
-Texel expand565(u16 colour)
+Texel texelOf565(u16 colour)
 {
-    const u32 r5 = (colour >> 11) & 0x1fu;
-    const u32 g6 = (colour >> 5) & 0x3fu;
-    const u32 b5 = colour & 0x1fu;
+    const std::array<u8, 3> rgb = expand565(colour);
     Texel t;
-    t.r = static_cast<u8>((r5 << 3) | (r5 >> 2));
-    t.g = static_cast<u8>((g6 << 2) | (g6 >> 4));
-    t.b = static_cast<u8>((b5 << 3) | (b5 >> 2));
+    t.r = rgb[0];
+    t.g = rgb[1];
+    t.b = rgb[2];
     return t;
 }
 
@@ -44,8 +43,8 @@ void decodeColourBlock(const u8* src, bool punchThrough, Texel out[16])
     const u16 c0 = static_cast<u16>(src[0] | (src[1] << 8));
     const u16 c1 = static_cast<u16>(src[2] | (src[3] << 8));
     std::array<Texel, 4> palette{};
-    palette[0] = expand565(c0);
-    palette[1] = expand565(c1);
+    palette[0] = texelOf565(c0);
+    palette[1] = texelOf565(c1);
     if (!punchThrough || c0 > c1) {
         for (u32 i = 0; i < 2; ++i) {
             const u32 num = i + 1;

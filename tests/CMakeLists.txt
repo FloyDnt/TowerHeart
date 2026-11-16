@@ -70,6 +70,8 @@ add_executable(th_tests
     unit/lua50_tests.cpp
     unit/script_places_tests.cpp
     unit/script_edit_tests.cpp
+    unit/texture_encode_tests.cpp
+    unit/texture_measure_tests.cpp
     unit/shader_tests.cpp
     unit/shader_disasm_tests.cpp
     unit/effect_tests.cpp
