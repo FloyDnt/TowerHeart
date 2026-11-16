@@ -1,3 +1,5 @@
+#include "colour565.hpp"
+
 #include <th/image/loader.hpp>
 
 #include <algorithm>
@@ -77,40 +79,38 @@ bool formatOf(i32 code, PixelFormat& pixel, SourceFormat& source)
     }
 }
 
-/// Copies one level, dropping the row padding so that MipLevel::data is packed
-/// the way the GPU and the exporters expect.
-Status copyLevel(ByteSpan file, const Entry& pixels, PixelFormat format, u32 width, u32 height, MipLevel& out)
+/// The bytes a level of that size holds in its record, the row padding
+/// counted.
+u64 storedSize(PixelFormat format, u32 width, u32 height)
 {
-    out.width = width;
-    out.height = height;
-    if (pixels.data.end > file.size()) {
-        return Error("pixel block reaches past the end of the file");
-    }
-    const u64 packed = levelByteSize(format, width, height);
-    if (isCompressed(format)) {
-        if (pixels.size() < packed) {
-            return Error("level holds fewer bytes than its block count needs");
-        }
-        const u8* src = file.data() + pixels.offset();
-        out.data.assign(src, src + packed);
-        return Status::success();
-    }
-
-    const u32 bytesPerPixel = format == PixelFormat::Bgr8 ? 3u : 4u;
-    const u64 pitch = rowPitch(width, bytesPerPixel);
-    if (pixels.size() < pitch * height) {
-        return Error("level holds fewer bytes than its row pitch needs");
-    }
-    out.data.resize(static_cast<size_t>(packed));
-    const u64 row = static_cast<u64>(width) * bytesPerPixel;
-    for (u32 y = 0; y < height; ++y) {
-        const u8* src = file.data() + pixels.offset() + y * pitch;
-        std::copy_n(src, row, out.data.begin() + static_cast<std::ptrdiff_t>(y * row));
-    }
-    return Status::success();
+    return isCompressed(format) ? levelByteSize(format, width, height)
+                                : storedRowPitch(format, width) * std::max(height, 1u);
 }
 
-Status parseLevels(ByteSpan file, const Entry& payload, Image& image)
+/// Copies one level, dropping the row padding so that MipLevel::data is packed
+/// the way the GPU and the exporters expect.
+MipLevel copyLevel(ByteSpan file, const StoredLevel& level)
+{
+    MipLevel out;
+    out.width = level.width;
+    out.height = level.height;
+    const u64 packed = levelByteSize(level.format, level.width, level.height);
+    const u8* src = file.data() + level.pixels.offset;
+    if (isCompressed(level.format)) {
+        out.data.assign(src, src + packed);
+        return out;
+    }
+    const u64 pitch = storedRowPitch(level.format, level.width);
+    const u64 row = packed / level.height;
+    out.data.resize(static_cast<size_t>(packed));
+    for (u32 y = 0; y < level.height; ++y) {
+        std::copy_n(src + y * pitch, row, out.data.begin() + static_cast<std::ptrdiff_t>(y * row));
+    }
+    return out;
+}
+
+/// The list of level records of field 1: { 20 -> [1] -> levels, 21 -> tail }.
+Result<List> levelList(ByteSpan file, const Entry& payload)
 {
     std::optional<List> outer = container::parseList(file, payload);
     if (!outer) {
@@ -128,43 +128,79 @@ Status parseLevels(ByteSpan file, const Entry& payload, Image& image)
     if (!list || list->empty()) {
         return Error("the record holds no levels");
     }
+    return std::move(*list);
+}
 
-    image.levels.reserve(list->size());
-    bool first = true;
+Result<StoredLevel> storedLevel(ByteSpan file, const Entry& entry)
+{
+    std::optional<container::Record> level = container::parseRecord(file, entry);
+    if (!level || level->flag != kLevelFlag) {
+        return Error("level is not a (36,0,65,0) record");
+    }
+    const Entry* width = level->list.find(levelField::kWidth);
+    const Entry* height = level->list.find(levelField::kHeight);
+    const Entry* code = level->list.find(levelField::kFormat);
+    const Entry* pixels = level->list.find(levelField::kPixels);
+    if (!width || !height || !code || !pixels) {
+        return Error("level is missing one of the fields 20, 21, 22, 23");
+    }
+    const i32 w = container::readI32(file, *width);
+    const i32 h = container::readI32(file, *height);
+    if (w <= 0 || h <= 0) {
+        return Error("level with a non positive size");
+    }
+    StoredLevel out;
+    out.width = static_cast<u32>(w);
+    out.height = static_cast<u32>(h);
+    out.code = container::readI32(file, *code);
+    SourceFormat source = SourceFormat::Unknown;
+    if (!formatOf(out.code, out.format, source)) {
+        return Error("unknown pixel format code " + std::to_string(out.code));
+    }
+    out.pixels = pixels->data;
+    if (pixels->data.end > file.size()) {
+        return Error("pixel block reaches past the end of the file");
+    }
+    if (pixels->size() < storedSize(out.format, out.width, out.height)) {
+        return Error(isCompressed(out.format) ? "level holds fewer bytes than its block count needs"
+                                              : "level holds fewer bytes than its row pitch needs");
+    }
+    return out;
+}
+
+Result<std::vector<StoredLevel>> levelsOf(ByteSpan file, const Entry& payload)
+{
+    Result<List> list = levelList(file, payload);
+    if (!list) {
+        return list.error();
+    }
+    std::vector<StoredLevel> out;
+    out.reserve(list->size());
     for (const Entry& entry : list->entries) {
-        std::optional<container::Record> level = container::parseRecord(file, entry);
-        if (!level || level->flag != kLevelFlag) {
-            return Error("level is not a (36,0,65,0) record");
+        Result<StoredLevel> level = storedLevel(file, entry);
+        if (!level) {
+            return level.error();
         }
-        const Entry* width = level->list.find(levelField::kWidth);
-        const Entry* height = level->list.find(levelField::kHeight);
-        const Entry* code = level->list.find(levelField::kFormat);
-        const Entry* pixels = level->list.find(levelField::kPixels);
-        if (!width || !height || !code || !pixels) {
-            return Error("level is missing one of the fields 20, 21, 22, 23");
-        }
-        const i32 w = container::readI32(file, *width);
-        const i32 h = container::readI32(file, *height);
-        if (w <= 0 || h <= 0) {
-            return Error("level with a non positive size");
-        }
-        PixelFormat pixelFormat = PixelFormat::Unknown;
-        SourceFormat source = SourceFormat::Unknown;
-        if (!formatOf(container::readI32(file, *code), pixelFormat, source)) {
-            return Error("unknown pixel format code " + std::to_string(container::readI32(file, *code)));
-        }
-        if (first) {
-            image.format = pixelFormat;
-            image.source = source;
-            first = false;
-        } else if (image.format != pixelFormat) {
+        if (!out.empty() && out.front().format != level->format) {
             return Error("levels of one record disagree on the pixel format");
         }
-        MipLevel mip;
-        if (Status s = copyLevel(file, *pixels, pixelFormat, static_cast<u32>(w), static_cast<u32>(h), mip); !s) {
-            return s;
-        }
-        image.levels.push_back(std::move(mip));
+        out.push_back(*level);
+    }
+    return out;
+}
+
+Status parseLevels(ByteSpan file, const Entry& payload, Image& image)
+{
+    Result<std::vector<StoredLevel>> levels = levelsOf(file, payload);
+    if (!levels) {
+        return levels.error();
+    }
+    SourceFormat source = SourceFormat::Unknown;
+    formatOf(levels->front().code, image.format, source);
+    image.source = source;
+    image.levels.reserve(levels->size());
+    for (const StoredLevel& level : *levels) {
+        image.levels.push_back(copyLevel(file, level));
     }
     return Status::success();
 }
@@ -201,6 +237,19 @@ Status splitFaces(Image& image, bool cubeMap)
     return Status::success();
 }
 
+/// One row of RGB565 widened to BGRA8; the colour key comes out transparent.
+void widenRow(const u8* src, u32 width, i32 colourKey, u8* dst)
+{
+    for (u32 x = 0; x < width; ++x) {
+        const u16 value = static_cast<u16>(src[x * 2] | (src[x * 2 + 1] << 8));
+        const std::array<u8, 3> rgb = expand565(value);
+        dst[x * 4] = rgb[2];
+        dst[x * 4 + 1] = rgb[1];
+        dst[x * 4 + 2] = rgb[0];
+        dst[x * 4 + 3] = static_cast<i32>(value) == colourKey ? u8{0} : u8{255};
+    }
+}
+
 /// Interface pictures: one block of pixels under field 30 of field 1, size in
 /// fields 32 and 33. The 16 bit classes are RGB565 and widen to BGRA8 here,
 /// because no format of the renderer holds 16 bit colour.
@@ -218,31 +267,22 @@ Status parsePicture(ByteSpan file, const container::AssetRecord& record, bool si
         return Error("picture with a non positive size");
     }
     std::optional<List> list = container::parseList(file, *payload);
-    if (!list) {
-        return Error("field 1 is not a list");
-    }
-    const Entry* pixels = list->find(pictureField::kPixels);
+    const Entry* pixels = list ? list->find(pictureField::kPixels) : nullptr;
     if (!pixels) {
-        return Error("field 1 carries no pixel block");
+        return Error(list ? "field 1 carries no pixel block" : "field 1 is not a list");
     }
-
     image.width = static_cast<u32>(w);
     image.height = static_cast<u32>(h);
     image.format = PixelFormat::Bgra8;
     image.source = sixteenBit ? SourceFormat::Rgb565 : SourceFormat::Bgra32;
-
-    MipLevel mip;
-    if (!sixteenBit) {
-        if (Status s = copyLevel(file, *pixels, PixelFormat::Bgra8, image.width, image.height, mip); !s) {
-            return s;
-        }
-        image.levels.push_back(std::move(mip));
-        return Status::success();
-    }
-
-    const u64 pitch = rowPitch(image.width, 2);
+    const u64 pitch = rowPitch(image.width, sixteenBit ? 2 : 4);
     if (pixels->data.end > file.size() || pixels->size() < pitch * image.height) {
         return Error("picture holds fewer bytes than its row pitch needs");
+    }
+    if (!sixteenBit) {
+        image.levels.push_back(
+            copyLevel(file, StoredLevel{image.width, image.height, kCodeBgra32, PixelFormat::Bgra8, pixels->data}));
+        return Status::success();
     }
     // Field 40 names the colour that stands for "nothing here"; every other
     // texel is opaque.
@@ -251,29 +291,49 @@ Status parsePicture(ByteSpan file, const container::AssetRecord& record, bool si
     if (key != nullptr) {
         image.colourKey = static_cast<u32>(colourKey) & 0xffffu;
     }
-
-    mip.width = image.width;
-    mip.height = image.height;
-    mip.data.resize(static_cast<size_t>(image.width) * image.height * 4);
+    MipLevel mip{image.width, image.height, Bytes(static_cast<size_t>(image.width) * image.height * 4)};
     for (u32 y = 0; y < image.height; ++y) {
-        const u8* src = file.data() + pixels->offset() + y * pitch;
-        u8* dst = mip.data.data() + static_cast<size_t>(y) * image.width * 4;
-        for (u32 x = 0; x < image.width; ++x) {
-            const u32 value = static_cast<u32>(src[x * 2]) | (static_cast<u32>(src[x * 2 + 1]) << 8);
-            const u32 r5 = (value >> 11) & 0x1fu;
-            const u32 g6 = (value >> 5) & 0x3fu;
-            const u32 b5 = value & 0x1fu;
-            dst[x * 4] = static_cast<u8>((b5 << 3) | (b5 >> 2));
-            dst[x * 4 + 1] = static_cast<u8>((g6 << 2) | (g6 >> 4));
-            dst[x * 4 + 2] = static_cast<u8>((r5 << 3) | (r5 >> 2));
-            dst[x * 4 + 3] = static_cast<i32>(value) == colourKey ? u8{0} : u8{255};
-        }
+        widenRow(file.data() + pixels->offset() + y * pitch, image.width, colourKey,
+                 mip.data.data() + static_cast<size_t>(y) * image.width * 4);
     }
     image.levels.push_back(std::move(mip));
     return Status::success();
 }
 
 } // namespace
+
+u64 storedRowPitch(PixelFormat format, u32 width)
+{
+    switch (format) {
+    case PixelFormat::Bgr8:
+    case PixelFormat::Rgb8: return rowPitch(width, 3);
+    case PixelFormat::Bgra8:
+    case PixelFormat::Rgba8: return rowPitch(width, 4);
+    default: break;
+    }
+    return levelByteSize(format, width, 4);
+}
+
+Result<std::vector<StoredLevel>> storedLevels(const container::AssetRecord& record, ByteSpan file)
+{
+    const std::array<u8, 4>& flag = record.record.flag;
+    if (flag != recordClass::kTexture && flag != recordClass::kReflectionMap) {
+        return Error("not a texture record: " + record.chunk + " " + record.record.flagText());
+    }
+    const Entry* payload = record.record.list.find(kRecordField);
+    if (!payload || payload->size() <= 1) {
+        return Error("texture record without pixels: " + record.chunk);
+    }
+    try {
+        Result<std::vector<StoredLevel>> levels = levelsOf(file, *payload);
+        if (!levels) {
+            return Error("malformed texture " + record.chunk + ": " + levels.error().message);
+        }
+        return levels;
+    } catch (const ReadError& e) {
+        return Error("malformed texture " + record.chunk + ": " + e.what());
+    }
+}
 
 Result<Image> loadTexture(const container::AssetRecord& record, ByteSpan file)
 {
