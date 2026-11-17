@@ -10,15 +10,16 @@
 // The calls a function makes, read off its byte code: which global it calls
 // and what each argument register holds at the call. A straight pass over the
 // instructions is enough for the scripts of the game, which load their
-// arguments with LOADK right in front of the CALL; anything the pass cannot
-// vouch for is reported as dynamic rather than guessed at.
+// arguments with LOADK right in front of the CALL, or read a global the script
+// set to a literal at its head (c = 1 ... SetState("BLOCK_025", c)); anything
+// the pass cannot vouch for is reported as dynamic rather than guessed at.
 namespace th::script {
 
 /// What a register holds when a call reads it.
 enum class ArgKind : u8
 {
-    String,  // a string constant (LOADK)
-    Number,  // a number constant (LOADK)
+    String,  // a string constant (LOADK, or a folded global)
+    Number,  // a number constant (LOADK, or a folded global)
     Boolean, // LOADBOOL
     Nil,     // LOADNIL, or a nil constant
     Dynamic  // anything else: a result, a field, an arithmetic value, an upvalue
@@ -36,8 +37,17 @@ struct CallArgument
     /// "GETTABLE", "CONCAT"...; "JOIN" when the register was written before a
     /// jump target that lies between the write and the call, so another path
     /// may have left something else in it; "REGISTER" when nothing wrote it.
+    /// A constant: empty when the function loaded it itself, kFoldedGlobal
+    /// when it is the literal a global held (see `global`).
     std::string_view origin;
+    /// A folded global: its name. The function read it after the only write
+    /// of that global in the chunk, a SETGLOBAL of a literal, with no jump
+    /// target between that write and the call.
+    std::string global;
 };
+
+/// The origin of a constant read through a global (CallArgument::global).
+inline constexpr std::string_view kFoldedGlobal = "SETGLOBAL";
 
 /// One CALL or TAILCALL instruction.
 struct CallSite
@@ -60,7 +70,8 @@ struct CallSite
 };
 
 /// Every call of the function in code order, the calls of its nested
-/// functions after it (the scripts of the game nest none).
+/// functions after it (the scripts of the game nest none). A global is
+/// written once when one SETGLOBAL of the function and its nested ones names it.
 [[nodiscard]] std::vector<CallSite> callSites(const LuaFunction& function);
 [[nodiscard]] std::vector<CallSite> callSites(const LuaChunk& chunk);
 

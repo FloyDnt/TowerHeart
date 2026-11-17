@@ -2,6 +2,7 @@
 
 #include <array>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace th::script {
@@ -20,6 +21,32 @@ struct Slot
     bool known = false;
     CallArgument value;
     u32 setPc = 0; // instruction that wrote it
+    /// A folded global: the SETGLOBAL that wrote the literal it holds.
+    bool folded = false;
+    u32 globalPc = 0;
+};
+
+/// SETGLOBAL instructions per global name, over a function and its nested ones.
+using GlobalWrites = std::unordered_map<std::string, u32>;
+
+void countGlobalWrites(const LuaFunction& function, GlobalWrites& writes)
+{
+    for (const u32 word : function.code) {
+        const Instruction in = decodeInstruction(word);
+        if (in.known() && in.op() == OpCode::SetGlobal && in.bx < function.constants.size()) {
+            ++writes[function.constants[in.bx].string];
+        }
+    }
+    for (const LuaFunction& child : function.children) {
+        countGlobalWrites(child, writes);
+    }
+}
+
+/// The literal a global was set to, and where.
+struct GlobalLiteral
+{
+    CallArgument value;
+    u32 pc = 0;
 };
 
 CallArgument dynamic(std::string_view origin, std::string name = {})
@@ -103,7 +130,9 @@ std::vector<u32> targetCounts(const LuaFunction& function)
 class Pass
 {
 public:
-    explicit Pass(const LuaFunction& function) : m_function(function), m_targets(targetCounts(function)) {}
+    Pass(const LuaFunction& function, const GlobalWrites& writes)
+        : m_function(function), m_writes(writes), m_targets(targetCounts(function))
+    {}
 
     void run(std::vector<CallSite>& out)
     {
@@ -130,6 +159,10 @@ private:
         if (slot.setPc < pc && m_targets[pc] - m_targets[slot.setPc] != 0) {
             return dynamic(kJoin);
         }
+        if (slot.folded && m_targets[pc] - m_targets[slot.globalPc] != 0) {
+            // another path may reach the read with the global unset
+            return dynamic("GETGLOBAL", slot.value.global);
+        }
         return slot.value;
     }
 
@@ -141,6 +174,46 @@ private:
         m_slots[reg].known = true;
         m_slots[reg].value = std::move(value);
         m_slots[reg].setPc = pc;
+        m_slots[reg].folded = false;
+    }
+
+    std::string globalName(u32 index) const
+    {
+        return index < m_function.constants.size() ? m_function.constants[index].string : std::string();
+    }
+
+    /// GETGLOBAL: the literal of the only write of the global when that write
+    /// came first, else the read itself.
+    void getGlobal(const Instruction& in, u32 pc)
+    {
+        std::string name = globalName(in.bx);
+        const auto literal = m_literals.find(name);
+        if (literal == m_literals.end()) {
+            write(in.a, dynamic("GETGLOBAL", std::move(name)), pc);
+            return;
+        }
+        CallArgument value = literal->second.value;
+        value.origin = kFoldedGlobal;
+        value.global = std::move(name);
+        write(in.a, std::move(value), pc);
+        if (in.a < kRegisters) {
+            m_slots[in.a].folded = true;
+            m_slots[in.a].globalPc = literal->second.pc;
+        }
+    }
+
+    /// SETGLOBAL: a literal the chunk writes to that global and nothing else.
+    void setGlobal(const Instruction& in, u32 pc)
+    {
+        std::string name = globalName(in.bx);
+        const auto writes = m_writes.find(name);
+        if (writes == m_writes.end() || writes->second != 1) {
+            return;
+        }
+        CallArgument value = read(in.a, pc);
+        if (value.kind != ArgKind::Dynamic && value.origin.empty()) {
+            m_literals[std::move(name)] = GlobalLiteral{std::move(value), pc};
+        }
     }
 
     void forget(u32 from)
@@ -169,12 +242,8 @@ private:
                 write(reg, value, pc);
             }
             break;
-        case OpCode::GetGlobal: {
-            const std::string name =
-                in.bx < m_function.constants.size() ? m_function.constants[in.bx].string : std::string();
-            write(in.a, dynamic("GETGLOBAL", name), pc);
-            break;
-        }
+        case OpCode::GetGlobal: getGlobal(in, pc); break;
+        case OpCode::SetGlobal: setGlobal(in, pc); break;
         case OpCode::Self:
             // R(A+1) := R(B); R(A) := R(B)[RK(C)]
             write(in.a + 1, read(in.b, pc), pc);
@@ -200,7 +269,6 @@ private:
             write(in.a, dynamic("TFORPREP"), pc);
             write(in.a + 1, dynamic("TFORPREP"), pc);
             break;
-        case OpCode::SetGlobal:
         case OpCode::SetUpval:
         case OpCode::SetTable:
         case OpCode::SetList:
@@ -235,7 +303,7 @@ private:
         if (callee.kind == ArgKind::Dynamic && callee.origin == "GETGLOBAL") {
             site.function = callee.text;
         } else {
-            site.origin = callee.kind == ArgKind::Dynamic ? callee.origin : "LOADK";
+            site.origin = callee.kind == ArgKind::Dynamic || !callee.origin.empty() ? callee.origin : "LOADK";
         }
         if (in.b != 0) {
             for (u32 i = 1; i < in.b; ++i) {
@@ -262,6 +330,8 @@ private:
     }
 
     const LuaFunction& m_function;
+    const GlobalWrites& m_writes;
+    std::unordered_map<std::string, GlobalLiteral> m_literals;
     std::vector<u32> m_targets;
     std::array<Slot, kRegisters> m_slots{};
 };
@@ -279,16 +349,22 @@ std::string quoted(const std::string& text)
     return out;
 }
 
+void collectSites(const LuaFunction& function, const GlobalWrites& writes, std::vector<CallSite>& out)
+{
+    Pass(function, writes).run(out);
+    for (const LuaFunction& child : function.children) {
+        collectSites(child, writes, out);
+    }
+}
+
 } // namespace
 
 std::vector<CallSite> callSites(const LuaFunction& function)
 {
+    GlobalWrites writes;
+    countGlobalWrites(function, writes);
     std::vector<CallSite> out;
-    Pass(function).run(out);
-    for (const LuaFunction& child : function.children) {
-        const std::vector<CallSite> nested = callSites(child);
-        out.insert(out.end(), nested.begin(), nested.end());
-    }
+    collectSites(function, writes, out);
     return out;
 }
 
