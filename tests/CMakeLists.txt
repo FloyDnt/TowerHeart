@@ -58,6 +58,7 @@ add_executable(th_tests
     unit/template_index_tests.cpp
     unit/template_states_tests.cpp
     unit/map_stage_edit_tests.cpp
+    unit/map_view_ask_tests.cpp
     unit/map_stage_tests.cpp
     unit/map_states_tests.cpp
     unit/map_layers_tests.cpp

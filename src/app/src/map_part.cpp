@@ -335,20 +335,16 @@ bool MapPart::drewPicturesOf(const std::string& file) const
 
 void MapPart::setViewState(int state)
 {
-    if (!m_mapScene || state == m_mapScene->objects.state) {
-        return;
+    if (m_mapScene && m_view.askState(state)) {
+        reloadMap();
     }
-    m_viewState = state;
-    reloadMap();
 }
 
 void MapPart::setViewStage(const std::vector<std::string>& scripts)
 {
-    if (!m_mapScene || scripts == m_mapScene->objects.stage.scripts) {
-        return;
+    if (m_mapScene && m_view.askStage(scripts)) {
+        reloadMap();
     }
-    m_viewStage = scripts;
-    reloadMap();
 }
 
 void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload,
@@ -366,8 +362,9 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     slot->ref = catalog->refOf(entry);
     slot->reload = reload;
     // a map opens in state 0, or in the one it was left in
-    slot->state = reload ? m_viewState : std::exchange(m_openState, 0);
-    slot->stage = reload ? m_viewStage : std::exchange(m_openStage, {});
+    slot->state = reload ? m_view.asked().state : std::exchange(m_openState, 0);
+    slot->stage = reload ? m_view.asked().stage : std::exchange(m_openStage, {});
+    slot->ticket = m_view.reading();
     if (selection) {
         slot->selection = std::move(*selection);
     } else if (reload) {
@@ -394,6 +391,14 @@ void MapPart::cancelOpen()
     m_pendingScriptRef.reset();
     m_openState = 0;
     m_openStage.clear();
+    resetAsks();
+}
+
+void MapPart::resetAsks()
+{
+    if (m_mapScene) {
+        m_view.shown(MapView{m_mapScene->objects.state, m_mapScene->objects.stage.scripts});
+    }
 }
 
 void MapPart::close()
@@ -422,11 +427,16 @@ void MapPart::adoptMap(quint64 id)
     // held across both outcomes below: a script the caller asked for opens
     // either way, even when the map itself failed to come up
     const std::optional<AssetRef> pendingScript = std::exchange(m_pendingScriptRef, std::nullopt);
+    if (slot && !m_view.latest(slot->ticket)) {
+        return; // a reading an ask came after
+    }
     const std::optional<JobInfo> info = m_jobs.registry().find(id);
     if (!info || info->state == JobState::Cancelled) {
+        resetAsks();
         return;
     }
     if (info->state == JobState::Failed || !slot || !slot->scene) {
+        resetAsks();
         emit mapFailed(info->message.empty() ? QStringLiteral("the map produced nothing")
                                              : QString::fromStdString(info->message));
         if (pendingScript) {
@@ -438,8 +448,7 @@ void MapPart::adoptMap(quint64 id)
         emit mapLeaving();
     }
     m_mapScene = slot->scene;
-    m_viewState = m_mapScene->objects.state;
-    m_viewStage = m_mapScene->objects.stage.scripts;
+    resetAsks(); // what it draws is what was asked last
     m_map = slot->map;
     m_mapBytes = slot->bytes;
     m_mapScripts = slot->scripts;

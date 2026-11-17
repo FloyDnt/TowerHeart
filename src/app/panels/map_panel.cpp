@@ -311,24 +311,47 @@ void MapPanel::addStageList(QVBoxLayout* switches)
 void MapPanel::refreshStage(const render::MapScene* scene)
 {
     const bool loading = std::exchange(m_loading, true);
-    m_stage->clear();
     static const std::vector<map::ScriptStates> noScripts;
     static const std::vector<std::string> noStage;
+    const std::vector<map::ScriptStates>& scripts = scene != nullptr ? scene->objects.stageScripts : noScripts;
     const std::vector<std::string>& drawn = scene != nullptr ? scene->objects.stage.scripts : noStage;
-    for (const map::ScriptStates& script : scene != nullptr ? scene->objects.stageScripts : noScripts) {
-        auto* item =
-            new QListWidgetItem(QStringLiteral("%1 (%2)").arg(
-                                    QString::fromStdString(script.name),
-                                    plural(script.pieces.size(), QStringLiteral("piece"), QStringLiteral("pieces"))),
-                                m_stage);
-        item->setData(Qt::UserRole, QString::fromStdString(script.name));
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        const bool checked = std::find(drawn.begin(), drawn.end(), script.name) != drawn.end();
+    // the rows are filled again only when the scripts change: a reading of
+    // the same map moves the checks alone, so the current row and the place
+    // of the scroll stay where the hand left them
+    if (!stageRowsAre(scripts)) {
+        m_stage->clear();
+        for (const map::ScriptStates& script : scripts) {
+            auto* item =
+                new QListWidgetItem(QStringLiteral("%1 (%2)").arg(QString::fromStdString(script.name),
+                                                                  plural(script.pieces.size(), QStringLiteral("piece"),
+                                                                         QStringLiteral("pieces"))),
+                                    m_stage);
+            item->setData(Qt::UserRole, QString::fromStdString(script.name));
+            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        }
+    }
+    for (int row = 0; row < m_stage->count(); ++row) {
+        QListWidgetItem* item = m_stage->item(row);
+        const std::string name = item->data(Qt::UserRole).toString().toStdString();
+        const bool checked = std::find(drawn.begin(), drawn.end(), name) != drawn.end();
         item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
     }
     m_stageLabel->setVisible(m_stage->count() > 0);
     m_stage->setVisible(m_stage->count() > 0);
     m_loading = loading;
+}
+
+bool MapPanel::stageRowsAre(const std::vector<map::ScriptStates>& scripts) const
+{
+    if (static_cast<size_t>(m_stage->count()) != scripts.size()) {
+        return false;
+    }
+    for (int row = 0; row < m_stage->count(); ++row) {
+        if (m_stage->item(row)->data(Qt::UserRole).toString().toStdString() != scripts[static_cast<size_t>(row)].name) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void MapPanel::publishStage()

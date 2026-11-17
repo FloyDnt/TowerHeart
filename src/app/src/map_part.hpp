@@ -1,6 +1,7 @@
 #pragma once
 
 #include "edits_part.hpp"
+#include "map_view_ask.hpp"
 #include "project_part.hpp"
 
 #include <th/core/asset.hpp>
@@ -111,7 +112,8 @@ public:
     /// Draws the structure pieces of the open map in `state`, a view of the
     /// tool (0 when a map opens, kept while it is read again; the scene says
     /// which in MapObjects::state): the objects of the map built again as a
-    /// reload does, the selection and the camera kept.
+    /// reload does, the selection and the camera kept. An ask while a reading
+    /// runs replaces what that reading was asked (MapViewAsks).
     void setViewState(int state);
     /// The next map opened draws its structure pieces in `state` from its
     /// first reading, as it was left; a map opens in 0 otherwise.
@@ -226,6 +228,8 @@ private:
         /// the stage drawn over it.
         int state = 0;
         std::vector<std::string> stage;
+        /// The reading this is (MapViewAsks::reading).
+        u64 ticket = 0;
     };
 
     /// The work of one map job, stage by stage (map_part.cpp).
@@ -236,6 +240,9 @@ private:
     /// Reads the open map again from the bytes of its session; `selection` is
     /// made once it is in, the selection of now when none is given.
     void reloadMap(std::optional<EditSessions::MapSelection> selection = std::nullopt);
+    /// The asks of the view go back to what the scene shows: a reading
+    /// cancelled or failed brought nothing of what it was asked.
+    void resetAsks();
     /// The map job over `bytes` (the file when null), shared by open() and reloadMap().
     void startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload,
                      std::optional<EditSessions::MapSelection> selection = std::nullopt);
@@ -281,12 +288,12 @@ private:
     std::vector<u32> m_selection;
     /// The switches of the Map panel the selection follows (setFilter()).
     render::MapFilter m_mapFilter;
-    /// The state the next reading of the open map draws its pieces in.
-    int m_viewState = 0;
-    /// The state the next map opened draws its pieces in, asked for once.
+    /// The state and the stage the next reading of the open map draws, the
+    /// last asked, and which reading is the one to show.
+    MapViewAsks m_view;
+    /// The state the next map opened draws its pieces in, asked for once,
+    /// and the scripts of its stage.
     int m_openState = 0;
-    /// The same two for the scripts of a stage.
-    std::vector<std::string> m_viewStage;
     std::vector<std::string> m_openStage;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
 };
