@@ -7,6 +7,7 @@
 
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
+#include <th/core/strings.hpp>
 #include <th/lab/edit_session.hpp>
 
 #include <QAbstractButton>
@@ -295,16 +296,11 @@ void TextureDocument::replaceBySwitch(const std::string& replace, bool confirm)
 void TextureDocument::offerPicture(Result<lab::TexturePicture> picture)
 {
     const bool confirm = std::exchange(m_confirmNext, false);
-    const std::shared_ptr<const AppContext::OpenTexture>& open = m_context.texture();
     const std::optional<AssetRef>& ref = m_context.textureRef();
-    if (!open || !ref) {
+    if (!m_context.texture() || !ref) {
         return;
     }
-    Result<image::Image> image = picture ? lab::pictureImage(*picture) : Result<image::Image>(picture.error());
-    const ReplaceOffer offer =
-        image ? replaceOffer(ReplaceSubject{&open->image, open->recordClass, ref->name, normalMapsOf(*ref)}, *image,
-                             picture->text())
-              : ReplaceOffer{image.error().message, {}};
+    const ReplaceOffer offer = offerFor(picture, *ref);
     if (!offer.refusal.empty()) {
         log::warning("texture", "{}: not replaced: {}", ref->name, offer.refusal);
         QMessageBox::warning(
@@ -328,6 +324,46 @@ void TextureDocument::offerPicture(Result<lab::TexturePicture> picture)
     request.locator = lab::EditLocator::record(ref->chunk);
     request.picture = std::make_shared<const lab::TexturePicture>(std::move(*picture));
     m_context.applyEdit(ref->file, std::move(request));
+}
+
+Result<lab::TextureTarget> TextureDocument::targetOf(const AssetRef& ref) const
+{
+    // the texture as the session of its pack will find it, or as installed
+    if (const EditSessions::Session session = m_context.editSession(ref.file)) {
+        return lab::textureTarget(session->file(), ref.chunk);
+    }
+    const project::Catalog* catalog = m_context.catalog();
+    const project::AssetEntry* entry = catalog ? catalog->find(ref) : nullptr;
+    if (entry == nullptr) {
+        return Error(str::format("{} is not in the catalog", ref.toString()));
+    }
+    const Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(entry->file);
+    if (!pack) {
+        return pack.error();
+    }
+    const ByteSpan bytes = (*pack)->bytes();
+    Result<lab::EditableFile> file = lab::openEditable(Bytes(bytes.begin(), bytes.end()), file::extension(entry->file));
+    if (!file) {
+        return file.error();
+    }
+    return lab::textureTarget(*file, ref.chunk);
+}
+
+ReplaceOffer TextureDocument::offerFor(const Result<lab::TexturePicture>& picture, const AssetRef& ref) const
+{
+    if (!picture) {
+        return ReplaceOffer{picture.error().message, {}};
+    }
+    Result<lab::TextureTarget> target = targetOf(ref);
+    if (!target) {
+        return ReplaceOffer{target.error().message, {}};
+    }
+    Result<image::Image> image = lab::pictureImage(*picture);
+    if (!image) {
+        return ReplaceOffer{image.error().message, {}};
+    }
+    // the rule the session writes by: the question says what the step will do
+    return replaceOffer(*target, lab::fitPicture(*target, *image), picture->text(), normalMapsOf(ref));
 }
 
 void TextureDocument::dragEnterEvent(QDragEnterEvent* event)

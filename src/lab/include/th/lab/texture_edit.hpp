@@ -84,6 +84,26 @@ struct TextureTarget
 /// "512x512 DXT1, 10 levels".
 [[nodiscard]] std::string targetText(const TextureTarget& target);
 
+/// What a picture makes of a target, decided before anything is encoded:
+/// why it does not go, or its levels copied as they are, or its top level
+/// scaled (or kept) and the chain made by halving and encoded. planTexture()
+/// writes what this decides, and the question of the window is made from it.
+struct TextureFit
+{
+    std::string refusal; // empty when the picture goes
+    bool copied = false;
+    bool scaled = false;
+    u32 pictureWidth = 0;
+    u32 pictureHeight = 0;
+    image::PixelFormat pictureFormat = image::PixelFormat::Unknown;
+};
+
+/// The picture is copied when it has the format and the size of the target
+/// and holds every level the target holds, each of the size and the byte
+/// count of the stored one; refused for a picture without pixels and a cube
+/// map.
+[[nodiscard]] TextureFit fitPicture(const TextureTarget& target, const image::Image& picture);
+
 /// The levels a picture gives a target, and how they were made.
 struct TexturePlan
 {
@@ -99,12 +119,11 @@ struct TexturePlan
     bool scaled = false;
 };
 
-/// The levels of `target` made from `picture`: copied when the picture is of
-/// the same format and size and holds every level the target holds; else its
-/// top level scaled to the size of the target, the chain made by halving
-/// (image::mipChain) and every level encoded into the format of the target,
-/// a DXT1 target that uses the texel that is not there in the punch-through
-/// mode. Refused for a picture without pixels and a cube map.
+/// The levels of `target` made from `picture` as fitPicture() decides:
+/// copied, or its top level scaled to the size of the target, the chain made
+/// by halving (image::mipChain) and every level encoded into the format of
+/// the target, a DXT1 target that uses the texel that is not there in the
+/// punch-through mode; refused with the refusal of the fit.
 [[nodiscard]] Result<TexturePlan> planTexture(const TextureTarget& target, const image::Image& picture);
 
 /// What the plan writes: "Resources/Env Elf.prp|[ELF]TX\3 copied level by

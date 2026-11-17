@@ -1,6 +1,6 @@
 #pragma once
 
-#include <th/image/image.hpp>
+#include <th/lab/texture_edit.hpp>
 
 #include <string>
 #include <string_view>
@@ -8,35 +8,24 @@
 
 namespace th::app {
 
-/// The texture a picture is offered to: the picture the document shows and
-/// what it knows of the record around it.
-struct ReplaceSubject
-{
-    const image::Image* stored = nullptr;
-    std::string recordClass; // "(61,0,65,0)"; empty for a loose .dds
-    std::string name;        // the name of the record
-    /// The materials of the pack that read the texture as a normal map.
-    std::vector<std::string> normalMapOf;
-};
-
 /// What the document asks before a picture replaces the texture: the sentence
-/// that says what will be written, or why the texture takes no picture.
+/// that says what will be written, or why the picture does not go.
 struct ReplaceOffer
 {
     std::string refusal;
     std::string text;
 };
 
-/// The offer for `picture`, named `pictureName` (a file name, or the pack and
-/// the chunk of a texture of the game). The record keeps its size, format and
-/// level count: a picture of that format and size with as many levels is
-/// copied level by level, any other is scaled to the size, its levels made by
-/// halving and encoded into the format, the way lab::planTexture() writes
-/// them. A material that reads the texture as a normal map is named, with the
-/// layout the game reads such a picture in. Refused for a picture that is no
-/// texture record (a cube map, an interface picture, a loose file) and for a
-/// picture without pixels or one of six faces.
-[[nodiscard]] ReplaceOffer replaceOffer(const ReplaceSubject& subject, const image::Image& picture,
-                                        std::string_view pictureName);
+/// The offer for a picture named `pictureName` (a file name, or the pack and
+/// the chunk of a texture of the game) made from what the session will write:
+/// `target` the texture as the session finds it (lab::textureTarget()), `fit`
+/// what the picture makes of it (lab::fitPicture(), the rule lab::planTexture()
+/// writes by). The record keeps its size, format and level count; a copy level
+/// by level is said where the fit copies, else the size the picture is scaled
+/// to, the levels and the format. `normalMapOf` names the materials of the
+/// pack that read the texture as a normal map, with the layout the game reads
+/// such a picture in. The refusal is the one of the fit.
+[[nodiscard]] ReplaceOffer replaceOffer(const lab::TextureTarget& target, const lab::TextureFit& fit,
+                                        std::string_view pictureName, const std::vector<std::string>& normalMapOf);
 
 } // namespace th::app

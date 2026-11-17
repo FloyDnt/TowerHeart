@@ -2,6 +2,7 @@
 
 #include "document_state.hpp"
 #include "texture_frame.hpp"
+#include "texture_replace.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/core/result.hpp>
@@ -77,6 +78,10 @@ private:
     /// The question that says what the picture makes of the texture, then the
     /// step; a refusal says why instead.
     void offerPicture(Result<lab::TexturePicture> picture);
+    /// The open texture as the session of its pack finds it, or as installed.
+    [[nodiscard]] Result<lab::TextureTarget> targetOf(const AssetRef& ref) const;
+    /// What the picture makes of the texture of `ref`, or why it does not go.
+    [[nodiscard]] ReplaceOffer offerFor(const Result<lab::TexturePicture>& picture, const AssetRef& ref) const;
     /// The materials of the pack of the open texture that read it as a normal map.
     [[nodiscard]] std::vector<std::string> normalMapsOf(const AssetRef& ref) const;
     void clear();

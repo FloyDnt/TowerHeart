@@ -1,10 +1,12 @@
-// What the texture document asks before a picture replaces a texture: the
-// sentence that says what will be written, the materials that read the
-// texture as a normal map, and the refusals.
+// What the texture document asks before a picture replaces a texture: made
+// from the rule the session writes by (lab::fitPicture, lab::planTexture), so
+// the question promises a copy exactly where the step copies; the materials
+// that read the texture as a normal map; the refusals.
 
 #include "texture_replace.hpp"
 
 #include <th/image/encode.hpp>
+#include <th/lab/texture_edit.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <string>
@@ -14,8 +16,9 @@ using namespace th::app;
 
 namespace {
 
-/// A DXT1 texture of `levels` levels from `width` x `height`, its blocks zero.
-image::Image texture(image::PixelFormat format, u32 width, u32 height, size_t levels)
+/// A picture of `levels` levels from `width` x `height`, its bytes as full
+/// as the format needs.
+image::Image picture(image::PixelFormat format, u32 width, u32 height, size_t levels)
 {
     image::Image out;
     out.format = format;
@@ -24,14 +27,29 @@ image::Image texture(image::PixelFormat format, u32 width, u32 height, size_t le
     for (size_t i = 0; i < levels; ++i) {
         const u32 w = std::max(1u, width >> i);
         const u32 h = std::max(1u, height >> i);
-        out.levels.push_back(image::MipLevel{w, h, Bytes(image::levelByteSize(format, w, h), 0xff)});
+        out.levels.push_back(image::MipLevel{w, h, Bytes(image::levelByteSize(format, w, h), 0x40)});
     }
     return out;
 }
 
-ReplaceSubject subjectOf(const image::Image& stored, std::string recordClass = "(61,0,65,0)")
+/// The target a record of that shape gives (lab::textureTarget, without a file).
+lab::TextureTarget target(image::PixelFormat format, u32 width, u32 height, size_t levels)
 {
-    return ReplaceSubject{&stored, std::move(recordClass), "brick.dds", {}};
+    lab::TextureTarget out;
+    out.chunk = "[TEST]TX\\0";
+    out.name = "brick.dds";
+    out.format = format;
+    out.width = width;
+    out.height = height;
+    for (const image::MipLevel& level : picture(format, width, height, levels).levels) {
+        out.levels.push_back(image::StoredLevel{level.width, level.height, 0, format, {}});
+    }
+    return out;
+}
+
+ReplaceOffer offerOf(const lab::TextureTarget& to, const image::Image& from, std::string_view name = "photo.png")
+{
+    return replaceOffer(to, lab::fitPicture(to, from), name, {});
 }
 
 bool holds(const std::string& text, const char* part)
@@ -43,40 +61,67 @@ bool holds(const std::string& text, const char* part)
 
 TEST_CASE("the question names the size a picture is scaled to and the format it is encoded into", "[state]")
 {
-    const image::Image stored = texture(image::PixelFormat::Bc3, 256, 128, 9);
-    const ReplaceOffer scaled =
-        replaceOffer(subjectOf(stored), texture(image::PixelFormat::Rgba8, 300, 200, 1), "photo.png");
+    const lab::TextureTarget stored = target(image::PixelFormat::Bc3, 256, 128, 9);
+    const ReplaceOffer scaled = offerOf(stored, picture(image::PixelFormat::Rgba8, 300, 200, 1));
     CHECK(scaled.refusal.empty());
     CHECK(holds(scaled.text, "brick.dds (256x128 BC3 (DXT5), 9 levels)"));
     CHECK(holds(scaled.text, "photo.png (300x200 RGBA8)"));
     CHECK(holds(scaled.text, "scaled to 256x128, its 9 levels made by halving and encoded as BC3 (DXT5)"));
     CHECK_FALSE(holds(scaled.text, "normal map"));
-    const ReplaceOffer kept = replaceOffer(subjectOf(stored), texture(image::PixelFormat::Rgba8, 256, 128, 1), "p.png");
-    CHECK(holds(kept.text, "kept at 256x128"));
-    const ReplaceOffer copied =
-        replaceOffer(subjectOf(stored), texture(image::PixelFormat::Bc3, 256, 128, 9), "Resources/X.prp|[X]TX\\1");
-    CHECK(holds(copied.text, "copied level by level, byte for byte"));
+    CHECK(holds(offerOf(stored, picture(image::PixelFormat::Rgba8, 256, 128, 1)).text, "kept at 256x128"));
+    CHECK(holds(offerOf(stored, picture(image::PixelFormat::Bc3, 256, 128, 9), "Resources/X.prp|[X]TX\\1").text,
+                "copied level by level, byte for byte"));
+    lab::TextureTarget punch = target(image::PixelFormat::Bc1, 64, 64, 7);
+    punch.punchThrough = true;
+    CHECK(holds(offerOf(punch, picture(image::PixelFormat::Rgba8, 64, 64, 1)).text, "a texel with an alpha under 128"));
+}
+
+TEST_CASE("the question promises a copy exactly where the session copies", "[state]")
+{
+    const lab::TextureTarget stored = target(image::PixelFormat::Bc1, 16, 8, 5);
+    image::Image truncated = picture(image::PixelFormat::Bc1, 16, 8, 5);
+    truncated.levels[2].data.pop_back(); // the size of a level, not the bytes it needs
+    const image::Image pictures[] = {
+        picture(image::PixelFormat::Bc1, 16, 8, 5),  // the same shape: a copy
+        picture(image::PixelFormat::Bc1, 16, 8, 6),  // more levels than the record: a copy of the first five
+        picture(image::PixelFormat::Bc1, 16, 8, 3),  // fewer levels: encoded
+        picture(image::PixelFormat::Bc3, 16, 8, 5),  // another format: encoded
+        picture(image::PixelFormat::Bc1, 32, 16, 6), // another size: encoded
+        truncated,                                   // a level short of its bytes: encoded
+    };
+    size_t copies = 0;
+    for (const image::Image& from : pictures) {
+        Result<lab::TexturePlan> plan = lab::planTexture(stored, from);
+        REQUIRE(plan);
+        const ReplaceOffer offer = offerOf(stored, from);
+        CHECK(holds(offer.text, "copied level by level") == plan->copied);
+        CHECK(holds(offer.text, "scaled to") == plan->scaled);
+        copies += plan->copied ? 1 : 0;
+    }
+    CHECK(copies == 2);
 }
 
 TEST_CASE("the question names the materials that read the texture as a normal map", "[state]")
 {
-    const image::Image stored = texture(image::PixelFormat::Bc3, 64, 64, 7);
-    ReplaceSubject subject = subjectOf(stored);
-    subject.normalMapOf = {"Stalagmite", "Stalagtite"};
-    const ReplaceOffer offer = replaceOffer(subject, texture(image::PixelFormat::Rgba8, 64, 64, 1), "n.png");
+    const lab::TextureTarget stored = target(image::PixelFormat::Bc3, 64, 64, 7);
+    const image::Image from = picture(image::PixelFormat::Rgba8, 64, 64, 1);
+    const ReplaceOffer offer =
+        replaceOffer(stored, lab::fitPicture(stored, from), "n.png", {"Stalagmite", "Stalagtite"});
     CHECK(holds(offer.text, "The materials Stalagmite, Stalagtite of this pack read it as a normal map"));
     CHECK(holds(offer.text, "x from the alpha and y from the green"));
+    const ReplaceOffer one = replaceOffer(stored, lab::fitPicture(stored, from), "n.png", {"Red"});
+    CHECK(holds(one.text, "The material Red of this pack reads it as a normal map"));
 }
 
-TEST_CASE("a cube map, an interface picture, a loose file and an empty picture take no picture", "[state]")
+TEST_CASE("an empty picture and a cube map are refused by the rule of the session", "[state]")
 {
-    const image::Image stored = texture(image::PixelFormat::Bc1, 8, 8, 4);
-    const image::Image picture = texture(image::PixelFormat::Rgba8, 8, 8, 1);
-    CHECK(holds(replaceOffer(subjectOf(stored, "(153,0,65,0)"), picture, "p.png").refusal, "cube map"));
-    CHECK(holds(replaceOffer(subjectOf(stored, "(152,0,65,0)"), picture, "p.png").refusal, "interface picture"));
-    CHECK(holds(replaceOffer(subjectOf(stored, ""), picture, "p.png").refusal, "loose file"));
-    CHECK(holds(replaceOffer(subjectOf(stored), image::Image{}, "p.png").refusal, "holds no pixels"));
-    image::Image cube = picture;
+    const lab::TextureTarget stored = target(image::PixelFormat::Bc1, 8, 8, 4);
+    CHECK(holds(offerOf(stored, image::Image{}).refusal, "holds no pixels"));
+    image::Image cube = picture(image::PixelFormat::Rgba8, 8, 8, 1);
     cube.cubeMap = true;
-    CHECK(holds(replaceOffer(subjectOf(stored), cube, "p.png").refusal, "cube map"));
+    const ReplaceOffer refused = offerOf(stored, cube);
+    CHECK(holds(refused.refusal, "cube map"));
+    Result<lab::TexturePlan> plan = lab::planTexture(stored, cube);
+    REQUIRE_FALSE(plan);
+    CHECK(plan.error().message == refused.refusal);
 }

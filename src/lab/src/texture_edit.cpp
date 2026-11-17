@@ -191,20 +191,39 @@ std::string targetText(const TextureTarget& target)
                        target.levels.size(), target.levels.size() == 1 ? "" : "s");
 }
 
-Result<TexturePlan> planTexture(const TextureTarget& target, const image::Image& picture)
+TextureFit fitPicture(const TextureTarget& target, const image::Image& picture)
 {
-    if (picture.empty() || picture.width == 0 || picture.height == 0) {
-        return Error("the picture holds no pixels");
+    TextureFit fit;
+    if (picture.empty() || picture.width == 0 || picture.height == 0 || picture.levels.front().width == 0 ||
+        picture.levels.front().height == 0) {
+        fit.refusal = "the picture holds no pixels";
+        return fit;
     }
     if (picture.cubeMap) {
-        return Error("the picture is a cube map: which of its six faces would be the picture is not known");
+        fit.refusal = "the picture is a cube map: which of its six faces would be the picture is not known";
+        return fit;
+    }
+    fit.pictureWidth = picture.width;
+    fit.pictureHeight = picture.height;
+    fit.pictureFormat = picture.format;
+    fit.copied = copiesAsStored(target, picture);
+    fit.scaled =
+        !fit.copied && (picture.levels.front().width != target.width || picture.levels.front().height != target.height);
+    return fit;
+}
+
+Result<TexturePlan> planTexture(const TextureTarget& target, const image::Image& picture)
+{
+    const TextureFit fit = fitPicture(target, picture);
+    if (!fit.refusal.empty()) {
+        return Error(fit.refusal);
     }
     TexturePlan plan;
     plan.target = target;
-    plan.pictureWidth = picture.width;
-    plan.pictureHeight = picture.height;
-    plan.pictureFormat = picture.format;
-    if (copiesAsStored(target, picture)) {
+    plan.pictureWidth = fit.pictureWidth;
+    plan.pictureHeight = fit.pictureHeight;
+    plan.pictureFormat = fit.pictureFormat;
+    if (fit.copied) {
         plan.copied = true;
         for (size_t i = 0; i < target.levels.size(); ++i) {
             plan.levels.push_back(picture.levels[i].data);
