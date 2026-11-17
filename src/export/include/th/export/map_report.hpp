@@ -9,6 +9,7 @@
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
 #include <th/map/script_calls.hpp>
+#include <th/map/stage.hpp>
 #include <th/map/template_index.hpp>
 
 #include <string>
@@ -16,9 +17,23 @@
 namespace th::exporter {
 
 /// The state the structure pieces whose template lists states go out in, and
-/// the one the entity report names their model in: the state a map opens in
-/// in the viewer.
+/// the one the entity report names their model in, where no stage gives a
+/// piece a state of its own: the state a map opens in in the viewer.
 inline constexpr int kExportedState = 0;
+
+/// What the entity report reads: the map, the templates that resolve its
+/// entities and the stage of the story its structure pieces go out at
+/// (map::stageStates; null for none, every piece in kExportedState).
+struct EntityReport
+{
+    const map::Map& map;
+    const map::TemplateIndex& templates;
+    const map::StageStates* stage = nullptr;
+
+    /// The model an entity of `tpl` is drawn and exported with: map::drawnModel
+    /// in the state the stage gives it, else in kExportedState.
+    [[nodiscard]] std::string drawnModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const;
+};
 
 /// Lower case, singular name of an entity family, in the style
 /// asset_kind_name() uses for machine readable output.
@@ -57,26 +72,25 @@ struct MapTemplateCounts
 [[nodiscard]] const map::Entity* findMapEntity(const map::Map& map, u32 id);
 
 /// Adds templateName, modelChunk (the model the template names itself),
-/// drawnModel (the one the entity is drawn and exported with in
-/// kExportedState, map::drawnModel; empty for none), family and scale to one
+/// drawnModel (the one the entity is drawn and exported with,
+/// EntityReport::drawnModel; empty for none), family and scale to one
 /// entity's JSON, plus targetName when the entity is a spawner whose target
 /// resolves to a named entity: most targets are logic entities (sides, squads, script agents)
 /// named through field 60 rather than a template, so that name is tried
 /// first, with the target's template name as a fallback. A pure function
 /// over Map + TemplateIndex so the --json path and its test build the exact
 /// same object.
-void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity, const map::Map& map,
-                             const map::TemplateIndex& templates);
+void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity, const EntityReport& report);
 
 /// One CSV field, quoted only when it holds the separator, a quote or a
 /// newline; embedded quotes are doubled (RFC 4180).
 [[nodiscard]] std::string csvField(const std::string& value);
 
 /// The full CSV text (UTF-8, comma separated, header row) of every entity of
-/// `map`, resolved against `templates`: id, template, templateName, family,
+/// the map of `report`, resolved against its templates: id, template, templateName, family,
 /// group, x, y, z, yaw, scale, script, modelChunk, targetId, drawnModel. The
 /// last column came last so that a reader by position keeps the others.
-[[nodiscard]] std::string buildEntityCsv(const map::Map& map, const map::TemplateIndex& templates);
+[[nodiscard]] std::string buildEntityCsv(const EntityReport& report);
 
 /// The calls of the scripts of `map` the way the map command prints them
 /// with --json: the counts, the census per function (what every argument

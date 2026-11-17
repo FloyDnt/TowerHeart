@@ -538,6 +538,7 @@ thcli map $map                                 # terrain, camera, environment, r
 thcli map $map --entities --root $game --csv entities.csv   # the placed objects, named from their templates
 thcli map $domain --root $game                 # with the root: the environment zones, their presets and radii
 thcli map $map --calls                         # the calls of its scripts and the arrows they draw
+thcli map $tower --entities --root $game --stage "_S03_Fixed,_S03_M01_Lvl1"   # at a stage of the story
 thcli cutscene $map                            # the cutscene bodies of the map
 thcli cutscene $map FATTY --root $game --lang English       # one scene, event by event, lines as text
 ```
@@ -818,7 +819,10 @@ one node per placed entity over the models it draws, each model written once how
 stand on the map. Since glTF carries no per cell texture atlas, the paint of the landscape is baked
 into one picture beside the document (`--map-terrain-texture N`, zero for none) and the raw cell data
 goes out with it, so a material of your own can be built from the data rather than from the bake. An
-entity that draws nothing keeps an empty node with `--map-empty-nodes`. Beside the scene lie the
+entity that draws nothing keeps an empty node with `--map-empty-nodes`. A structure piece goes out
+with the model of state 0, or, with `--map-stage "<script>[,<script>]"`, of the state those scripts of
+the map give it, laid in that order (the same stage `map --stage` lists and the *Stage* list of the Map
+panel draws; a map that lacks one of them fails by its name). Beside the scene lie the
 entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
 map, its water and the counts of the run; the water of a map that stores no level is marked as the
 inference it is. Anything no format exporter reads is written as the bytes of its record, exactly

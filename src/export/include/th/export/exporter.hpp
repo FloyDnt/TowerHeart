@@ -48,6 +48,10 @@ struct ExportOptions
     /// Maps: an entity that stands somewhere but draws no model becomes an
     /// empty node named after it, beside its row in the entity report.
     bool mapEmptyNodes = false;
+    /// Maps: the scripts of a stage of the story (map::stageStates), applied in
+    /// order over kExportedState; empty for none. A map that lacks one, or
+    /// holds one that is no stage, fails.
+    std::vector<std::string> mapStage;
     /// Name of the preset applyPreset() last set these fields from, "Custom"
     /// when none ever ran; report.json carries a run's choice under this name.
     std::string preset = "Custom";

@@ -22,6 +22,53 @@ using namespace th::test;
 using th::test::cli::ran;
 using th::test::cli::Ran;
 
+TEST_CASE("map --stage names the states a stage gives the pieces of the Tower", "[cli][stage][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::string tower = file::toUtf8(root / "Maps" / "Tower" / "Tower.omp");
+    const std::string game = file::toUtf8(root);
+    const Ran listed = ran(th::cli::runMap, {"map", tower, "--root", game, "--entities", "--json", "--stage",
+                                             "_S03_Fixed, _S03_M01_Lvl1"});
+    REQUIRE(listed.code == 0);
+    const Result<json::Value> document = json::parse(listed.out);
+    REQUIRE(document);
+    const json::Value& stage = document->get("stage");
+    CHECK(stage.get("pieces").asInt() == 50);
+    REQUIRE(stage.get("scripts").asArray().size() == 2);
+    CHECK(stage.get("unfolded").asArray().empty());
+    CHECK(stage.get("missing").asArray().empty());
+    const json::Value* throne = nullptr;
+    for (const json::Value& group : document->get("groups").asArray()) {
+        for (const json::Value& entity : group.get("entities").asArray()) {
+            throne = entity.get("id").asInt() == 33'554'446 ? &entity : throne;
+        }
+    }
+    REQUIRE(throne != nullptr);
+    CHECK(throne->get("stage").get("state").asInt() == 2);
+    CHECK(throne->get("stage").get("script").asString() == "_S03_M01_Lvl1");
+    CHECK(throne->get("drawnModel").asString() == throne->get("states").asArray()[2].get("model").asString());
+
+    // the text and the CSV follow the same stage
+    const Ran text = ran(th::cli::runMap, {"map", tower, "--entities", "--stage", "_S03_Fixed"});
+    REQUIRE(text.code == 0);
+    CHECK(text.out.find("stage      : _S03_Fixed: 50 entities set, 0 sites read at run time") != std::string::npos);
+    CHECK(text.out.find("BLOCK_025 state 1 by _S03_Fixed") != std::string::npos);
+    const std::filesystem::path dir = scratchFolder("th_cli_map_stage");
+    const std::string csv = file::toUtf8(dir / "tower.csv");
+    REQUIRE(ran(th::cli::runMap, {"map", tower, "--csv", csv, "--root", game, "--stage", "_S03_Fixed"}).code == 0);
+    const Result<Bytes> written = file::readAll(dir / "tower.csv");
+    REQUIRE(written);
+    CHECK(std::string(asText(*written)).find("[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\141\n") != std::string::npos);
+
+    // refused by its name: a script the map lacks, one that chooses at run time
+    const Ran lacking = ran(th::cli::runMap, {"map", tower, "--stage", "_S03_Fixed,nowhere"});
+    CHECK(lacking.code == 1);
+    CHECK(lacking.error.find("the map holds no script \"nowhere\"") != std::string::npos);
+    const Ran vault = ran(th::cli::runMap, {"map", tower, "--stage", "Vault - In Tower Update"});
+    CHECK(vault.code == 1);
+    CHECK(vault.error.find("sets VAULT to 8 numbers") != std::string::npos);
+}
+
 TEST_CASE("action --slots --priorities --json prints one object of the two documents", "[cli]")
 {
     const std::filesystem::path dir = scratchFolder("th_cli_action");
