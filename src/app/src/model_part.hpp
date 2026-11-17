@@ -46,6 +46,15 @@ public:
     /// uploads it from there. A second call replaces the model that is open.
     void open(const AssetRef& ref);
     void close();
+    /// Reads the open model again where it stands: the clip, its time and the
+    /// part stay, and modelReread() replaces the scene (the viewport keeps its
+    /// camera). The pictures of a pack it drew may have changed.
+    void readAgain();
+    /// The open model drew a picture of `file` (a path below the game root),
+    /// out of its own pack or another one.
+    [[nodiscard]] bool drewPicturesOf(const std::string& file) const;
+    /// A model is being read.
+    [[nodiscard]] bool reading() const { return m_modelJob != 0; }
     /// Drops the model on its way, if one is: the open model stays.
     void cancelOpen();
 
@@ -79,6 +88,9 @@ public:
     /// asset picked in the browser wins, otherwise the material of the
     /// selected model part, otherwise nothing.
     void refreshMaterial();
+    /// Reads the slot thumbnails of the open material again after a step of
+    /// a session: a texture of `file` may have new levels.
+    void followFile(const std::string& file);
     void closeMaterial();
 
     /// Playback of the open model: the clip, the clock and the bone palettes
@@ -107,6 +119,8 @@ public:
 
 signals:
     void modelOpened(const QString& name);
+    /// The open model read again by readAgain(): the same model, a new scene.
+    void modelReread();
     /// The open model is about to be closed or replaced by another one: the
     /// clip, its time and the part are still the ones it had.
     void modelLeaving();
@@ -132,6 +146,8 @@ private:
     {
         std::shared_ptr<render::ModelScene> scene;
         AssetRef ref;
+        bool again = false; // the open model read again (readAgain())
+        std::vector<std::filesystem::path> pictureFiles;
     };
 
     /// Result slot of the material job, and of the second job that decodes the
@@ -161,7 +177,11 @@ private:
 
     void onJobFinished(quint64 id);
     /// The job that reads the model of that entry of the catalog.
-    void startModelJob(const std::shared_ptr<const project::Catalog>& catalog, const project::AssetEntry& entry);
+    void startModelJob(const std::shared_ptr<const project::Catalog>& catalog, const project::AssetEntry& entry,
+                       bool again = false);
+    /// The scene of a model job taken as the open one, with the clip and the
+    /// part the pending view names.
+    void takeScene(const std::shared_ptr<ModelSlot>& slot);
     void adoptModel(quint64 id);
     /// Reads that material record in the background. `packFile` may be empty,
     /// and the chunk index then says which pack holds the chunk.
@@ -189,6 +209,8 @@ private:
     u64 m_matchJob = 0;
     std::vector<float> m_animationMatch;
     std::shared_ptr<const OpenMaterial> m_material;
+    /// The packs the open model drew a picture of (render::PictureCache::files()).
+    std::vector<std::filesystem::path> m_pictureFiles;
     std::string m_materialChunk; // chunk of m_material, or the one being read
     std::shared_ptr<MaterialSlot> m_materialSlot;
     u64 m_materialJob = 0;

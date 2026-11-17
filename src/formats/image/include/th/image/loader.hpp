@@ -25,6 +25,26 @@ inline constexpr std::array<u8, 4> kInterfaceImageKeyed{119, 0, 65, 0}; // IMG: 
 }
 } // namespace recordClass
 
+/// One level record (36,0,65,0) of a texture as the file holds it: its size,
+/// its format code (field 23) and where its pixels lie (field 22).
+struct StoredLevel
+{
+    u32 width = 0;
+    u32 height = 0;
+    i32 code = 0;
+    PixelFormat format = PixelFormat::Unknown;
+    Span pixels;
+};
+
+/// The level records of a texture or a cube map record in file order, every
+/// one with its fields 20 to 23, a known format and as many bytes as its rows
+/// need; refused as loadTexture() refuses a malformed record.
+[[nodiscard]] Result<std::vector<StoredLevel>> storedLevels(const container::AssetRecord& record, ByteSpan file);
+
+/// The bytes one row of a level takes in its record: the rows of the plain
+/// formats start on an eight byte boundary, a row of blocks is dense.
+[[nodiscard]] u64 storedRowPitch(PixelFormat format, u32 width);
+
 /// Reads the picture stored in a texture record. The pixels sit in the record
 /// itself, not in an embedded file: field 1 wraps a list of level records, one
 /// per mip, six chains in a row for a cube map.

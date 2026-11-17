@@ -131,6 +131,22 @@ public:
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& modelScene() const { return m_model.scene(); }
     [[nodiscard]] const std::optional<AssetRef>& modelRef() const { return m_model.ref(); }
     void closeModel() { m_model.close(); }
+    /// The model or the map the viewport holds drew a picture of `file`.
+    [[nodiscard]] bool viewportDrewPicturesOf(const std::string& file) const
+    {
+        return m_model.drewPicturesOf(file) || m_map.drewPicturesOf(file);
+    }
+    /// A model or a map is on its way to the viewport.
+    [[nodiscard]] bool viewportReading() const { return m_model.reading() || m_map.reading(); }
+    /// Reads the model or the map the viewport holds again where it stands.
+    void readViewportAgain()
+    {
+        if (m_map.ref()) {
+            m_map.readAgain();
+        } else {
+            m_model.readAgain();
+        }
+    }
     void setPartVisible(int index, bool visible) { m_model.setPartVisible(index, visible); }
     void selectPart(int index) { m_model.selectPart(index); }
     [[nodiscard]] int selectedPart() const { return m_model.selectedPart(); }
@@ -301,6 +317,11 @@ signals:
     void settingsChanged();
 
     void modelOpened(const QString& name);
+    void modelReread();
+    /// A model came into the viewport: opened, or the open one read again.
+    void modelShown();
+    /// The pictures the window shows for that pack changed (EditsPart).
+    void picturesChanged(const QString& file);
     void modelClosed();
     void modelFailed(const QString& message);
     void modelPartVisibilityChanged(int index, bool visible);
@@ -312,6 +333,8 @@ signals:
     void materialThumbnailsChanged();
 
     void textureOpened(const QString& name);
+    /// The open picture read again after a step of the session of its pack.
+    void textureReread();
     void textureClosed();
     void textureFailed(const QString& message);
 

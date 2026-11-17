@@ -153,6 +153,10 @@ ReadState<TextureState> readTextureSwitch(std::string_view settings)
             read.state.zoom.reset(); // what an opened picture does anyway
         } else if (entry.key == "zoom" && amount) {
             read.state.zoom = static_cast<float>(*amount) / 100.0f;
+        } else if (entry.key == "replace" && !entry.value.empty()) {
+            read.state.replace = entry.value; // a path keeps its case
+        } else if (entry.key == "confirm" && (value == "1" || value == "yes")) {
+            read.state.confirm = true;
         } else {
             read.problems.push_back("unknown texture view setting: " + lower(entry.raw));
         }

@@ -557,7 +557,7 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
 
     connect(&m_context, &AppContext::selectionChanged, this, &Inspector::show);
     connect(&m_context, &AppContext::projectClosed, this, [this]() { show(nullptr); });
-    connect(&m_context, &AppContext::modelOpened, this, [this](const QString&) { showParts(); });
+    connect(&m_context, &AppContext::modelShown, this, &Inspector::showParts);
     connect(&m_context, &AppContext::modelClosed, this, &Inspector::showParts);
     connect(&m_context, &AppContext::modelPartSelected, this, &Inspector::highlightPart);
     connect(m_parts, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {

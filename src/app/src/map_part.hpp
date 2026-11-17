@@ -58,6 +58,15 @@ public:
     /// the entities of it belong to the tasks that place objects.
     [[nodiscard]] const std::shared_ptr<const map::Map>& file() const { return m_map; }
     [[nodiscard]] const std::shared_ptr<render::MapScene>& scene() const { return m_mapScene; }
+    /// Reads the open map again from its session or its file, as after a step
+    /// of its own: the camera, the switches and the selection stay
+    /// (mapReloaded()). The pictures of a pack it drew may have changed.
+    void readAgain() { reloadMap(); }
+    /// The open map drew a picture of `file` (a path below the game root): a
+    /// model it places or its terrain.
+    [[nodiscard]] bool drewPicturesOf(const std::string& file) const;
+    /// A map is being read.
+    [[nodiscard]] bool reading() const { return m_mapJob != 0; }
     [[nodiscard]] const std::optional<AssetRef>& ref() const { return m_mapRef; }
     /// The bytes the open map was parsed from: the file, or the bytes of its
     /// session. The spans of the entities of file() point into them.

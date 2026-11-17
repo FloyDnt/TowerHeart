@@ -264,7 +264,7 @@ TEST_CASE("undo, redo and the replay of a recipe give the bytes of a script requ
     Result<json::Value> recipe = lab::recipeOf(session);
     REQUIRE(recipe);
     CHECK(recipe->get("edits").asArray().front().get("script").asString() == "c_open_gate");
-    Result<lab::EditSession> replayed = lab::applyRecipe(*recipe, root);
+    Result<lab::EditSession> replayed = lab::applyRecipe(*recipe, {root});
     REQUIRE(replayed);
     CHECK(bytesOf(*replayed) == edited);
 

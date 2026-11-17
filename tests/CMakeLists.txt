@@ -70,6 +70,12 @@ add_executable(th_tests
     unit/lua50_tests.cpp
     unit/script_places_tests.cpp
     unit/script_edit_tests.cpp
+    unit/texture_encode_tests.cpp
+    unit/texture_edit_tests.cpp
+    unit/texture_census_tests.cpp
+    unit/texture_measure_tests.cpp
+    unit/texture_replace_tests.cpp
+    unit/picture_follow_tests.cpp
     unit/shader_tests.cpp
     unit/shader_disasm_tests.cpp
     unit/effect_tests.cpp
@@ -131,6 +137,8 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/camera_marks.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/frame_times.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/texture_replace.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/picture_follow.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/waveform.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/video_stream.cpp

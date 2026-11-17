@@ -7,10 +7,15 @@
 #include <th/container/writer.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
+#include <th/core/strings.hpp>
 #include <th/image/dds.hpp>
 #include <th/image/loader.hpp>
+#include <th/lab/edit_session.hpp>
+#include <th/lab/texture_edit.hpp>
 
+#include <algorithm>
 #include <filesystem>
+#include <memory>
 
 namespace th::cli {
 
@@ -33,6 +38,30 @@ constexpr Option kTextureTgaOptions[] = {
     {.name = "mip", .kind = Kind::Number, .placeholder = "N", .meaning = "mip level to write, 0 unless given"},
     kJsonOption,
 };
+constexpr Option kPictureOut{.name = "out",
+                             .kind = Kind::OutFile,
+                             .placeholder = "<copy>",
+                             .required = true,
+                             .meaning = "the copy of the pack with the new picture; refused inside the game and on "
+                                        "the pack itself"};
+constexpr Option kTexturePictureOptions[] = {
+    {.name = "picture",
+     .kind = Kind::File,
+     .placeholder = "<file>",
+     .required = true,
+     .meaning = "the picture: a PNG, a TGA or a DDS file, of any size"},
+    kPictureOut,
+    kJsonOption,
+};
+constexpr Option kTextureFromOptions[] = {
+    {.name = "from",
+     .kind = Kind::Text,
+     .placeholder = "<pack|chunk>",
+     .required = true,
+     .meaning = "another texture of the game: a pack of an installation and the chunk of the texture in it"},
+    kPictureOut,
+    kJsonOption,
+};
 constexpr Form kTextureForms[] = {
     {.id = "texture",
      .usage = "thcli texture <pack> <chunk> [--json]",
@@ -45,11 +74,28 @@ constexpr Form kTextureForms[] = {
      .arguments = kTextureTgaArguments,
      .options = kTextureTgaOptions,
      .writes = true},
+    {.id = "texture.picture",
+     .usage = "thcli texture <pack> <chunk> --picture <file> --out <copy> [--json]",
+     .description = "the picture of the texture replaced in a copy of the pack: the picture scaled to the size the "
+                    "record holds, its levels made anew by halving and encoded into the stored format (BGR, BGRA, "
+                    "DXT1, DXT3, DXT5); a picture of that format and size with as many levels is copied level by "
+                    "level; the channels go as they are given, so a normal map of the game keeps x in alpha and y "
+                    "in green; a cube map, an interface picture and --out inside the game are refused",
+     .arguments = kTextureArguments,
+     .options = kTexturePictureOptions,
+     .writes = true},
+    {.id = "texture.from",
+     .usage = "thcli texture <pack> <chunk> --from <pack|chunk> --out <copy> [--json]",
+     .description = "the same with another texture of the game as the picture, read as installed",
+     .arguments = kTextureArguments,
+     .options = kTextureFromOptions,
+     .writes = true},
 };
 
 } // namespace
 
-const Description kTextureDescription{.summary = "texture: size, mips, faces, colour key", .forms = kTextureForms};
+const Description kTextureDescription{.summary = "texture: size, mips, faces, colour key; its picture replaced",
+                                      .forms = kTextureForms};
 
 namespace {
 
@@ -114,10 +160,130 @@ int writeTextureLevel(const Args& args, const image::Image& texture, json::Value
     return 0;
 }
 
+std::string joined(const std::vector<std::string>& names)
+{
+    std::string out;
+    for (const std::string& name : names) {
+        out += (out.empty() ? "" : ", ") + name;
+    }
+    return out;
+}
+
+/// The picture of --picture, or the texture of --from read from its pack.
+Result<lab::TexturePicture> pictureOf(const Args& args)
+{
+    if (args.fits("texture.picture")) {
+        return lab::readPictureFile(file::fromUtf8(args.get("picture")), args.get("picture"));
+    }
+    const std::string from = args.get("from");
+    const size_t bar = from.rfind('|');
+    if (bar == std::string::npos || bar == 0 || bar + 1 == from.size()) {
+        return Error(str::format("--from {} names no texture: <pack>|<chunk>", from));
+    }
+    const std::filesystem::path pack = std::filesystem::absolute(file::fromUtf8(from.substr(0, bar)));
+    const std::filesystem::path root = installationOf(pack);
+    if (root.empty()) {
+        return Error(str::format("the pack of --from, {}, lies in no installation", file::toUtf8(pack)));
+    }
+    std::string relative = file::toUtf8(pack.lexically_relative(root));
+    std::replace(relative.begin(), relative.end(), '\\', '/');
+    return lab::readGameTexture(root, relative, from.substr(bar + 1));
+}
+
+/// What the copy holds now: the texture read back from it, and the materials
+/// of the pack that read it as a normal map.
+struct TextureReadBack
+{
+    image::Image texture;
+    std::vector<std::string> normalMapOf;
+};
+
+Result<TextureReadBack> readBackTexture(const std::filesystem::path& out, const std::string& chunk)
+{
+    Result<container::Pack> pack = container::Pack::open(out);
+    if (!pack) {
+        return pack.error();
+    }
+    Result<image::Image> texture = image::TextureLoader(*pack).load(chunk);
+    if (!texture) {
+        return texture.error();
+    }
+    return TextureReadBack{std::move(*texture), lab::normalMapReaders(*pack, chunk)};
+}
+
+json::Value replacedJson(const std::filesystem::path& path, const lab::SessionEdit& edit,
+                         const std::filesystem::path& out, const TextureReadBack& readBack)
+{
+    json::Value doc = json::Value::object();
+    doc.set("pack", file::toUtf8(path));
+    addTextureEdit(doc, edit);
+    doc.set("normalMapOf", textsJson(readBack.normalMapOf));
+    json::Value written = json::Value::array();
+    written.push(writtenFile(out));
+    doc.set("written", std::move(written));
+    json::Value back = json::Value::object();
+    back.set("width", readBack.texture.width);
+    back.set("height", readBack.texture.height);
+    back.set("format", image::pixelFormatName(readBack.texture.format));
+    back.set("mips", readBack.texture.mipCount());
+    doc.set("readBack", std::move(back));
+    return doc;
+}
+
+/// thcli texture <pack> <chunk> --picture <file> | --from <pack>|<chunk> --out
+/// <copy>: the levels of the texture made from the picture through a session
+/// of one request; the copy is read back.
+int replaceTexture(const Args& args)
+{
+    const std::filesystem::path path = std::filesystem::absolute(file::fromUtf8(args.positional[0]));
+    const std::filesystem::path gameRoot = installationOf(path);
+    const std::filesystem::path out = file::fromUtf8(args.get("out"));
+    if (Status checked = checkCopyPath(out, gameRoot, path); !checked) {
+        return fail(checked.error().message);
+    }
+    Result<lab::TexturePicture> picture = pictureOf(args);
+    Result<lab::EditSession> session =
+        picture ? copySession(path, gameRoot) : Result<lab::EditSession>(picture.error());
+    if (!session) {
+        return fail(session.error().message);
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Texture;
+    request.locator = lab::EditLocator::record(args.positional[1]);
+    request.picture = std::make_shared<const lab::TexturePicture>(std::move(*picture));
+    Result<lab::SessionEdit> edit = session->apply(request);
+    if (!edit) {
+        return fail(edit.error().message);
+    }
+    if (Status status = file::writeAll(out, session->bytes()); !status) {
+        return fail(status.error().message);
+    }
+    const Result<TextureReadBack> readBack = readBackTexture(out, args.positional[1]);
+    if (!readBack) {
+        return fail(readBack.error().message);
+    }
+    if (args.has("json")) {
+        printJson(replacedJson(path, *edit, out, *readBack));
+        return 0;
+    }
+    line("pack       : {}", file::toUtf8(path));
+    printTextureEdit(*edit);
+    if (!readBack->normalMapOf.empty()) {
+        line("normal map : read so by {} (x in alpha, y in green)", joined(readBack->normalMapOf));
+    }
+    line("written    : {}", file::toUtf8(out));
+    line("read back  : {} x {} {}, {} levels", readBack->texture.width, readBack->texture.height,
+         image::pixelFormatName(readBack->texture.format), readBack->texture.mipCount());
+    return 0;
+}
+
 } // namespace
 
 int runTexture(const Args& args)
 {
+    if (args.fits("texture.picture") || args.fits("texture.from")) {
+        return replaceTexture(args);
+    }
     const std::filesystem::path path = file::fromUtf8(args.positional[0]);
     const std::string& chunk = args.positional[1];
     Result<container::Pack> pack = container::Pack::open(path);

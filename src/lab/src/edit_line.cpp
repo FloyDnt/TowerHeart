@@ -18,6 +18,7 @@ constexpr std::string_view kWalkPrefix = "walk=";
 constexpr std::string_view kGroupPrefix = "group=";
 constexpr std::string_view kTextPrefix = "text=";
 constexpr std::string_view kScriptPrefix = "script=";
+constexpr std::string_view kTexturePrefix = "texture=";
 
 /// The first space of `text` outside the record name of a walk step, from the
 /// double or single quote behind a # to the next of the same: a walk step
@@ -226,6 +227,42 @@ Result<EditRequest> scriptLine(std::string_view first, EditLineReader& line)
     return request;
 }
 
+/// "texture=<chunk> @<file>": the picture file read here; "texture=<chunk>
+/// <pack>|<chunk>": a texture of the game, read by loadGameTexture().
+Result<EditRequest> textureLine(std::string_view first, EditLineReader& line)
+{
+    EditRequest request;
+    request.kind = EditRequest::Kind::Texture;
+    request.locator = EditLocator::record(std::string(first.substr(kTexturePrefix.size())));
+    const std::string_view source = line.rest();
+    if (request.locator.chunk.empty() || source.empty()) {
+        return Error("texture names no texture or no picture: texture=<chunk> @<picture file> or texture=<chunk> "
+                     "<pack>|<chunk>");
+    }
+    if (source.front() == '@') {
+        const std::string_view path = source.substr(1);
+        if (!str::isUtf8(path)) {
+            return Error("the path of the picture file is not UTF-8 text");
+        }
+        Result<TexturePicture> picture = readPictureFile(file::fromUtf8(path), std::string(path));
+        if (!picture) {
+            return picture.error();
+        }
+        request.picture = std::make_shared<const TexturePicture>(std::move(*picture));
+        return request;
+    }
+    const size_t bar = source.rfind('|');
+    if (bar == std::string_view::npos || bar == 0 || bar + 1 == source.size()) {
+        return Error(str::format("{} is no picture: @<picture file> or <pack>|<chunk>", source));
+    }
+    auto picture = std::make_shared<TexturePicture>();
+    picture->origin = TexturePicture::Origin::Texture;
+    picture->pack = std::string(source.substr(0, bar));
+    picture->chunk = std::string(source.substr(bar + 1));
+    request.picture = std::move(picture);
+    return request;
+}
+
 /// "<locator> <field> <value>", or "walk=<path> <value>" with the field the
 /// path names.
 Result<EditRequest> fieldLine(std::string_view first, EditLineReader& line)
@@ -341,6 +378,9 @@ Result<EditRequest> parseEditRequest(std::string_view text)
     }
     if (str::startsWith(first, kScriptPrefix)) {
         return scriptLine(first, line);
+    }
+    if (str::startsWith(first, kTexturePrefix)) {
+        return textureLine(first, line);
     }
     if (first == "add") {
         return addLine(line);

@@ -318,6 +318,7 @@ void ObjectWalk::addInstance(MapModel& model, const MapInstance& instance, const
 
 void ObjectWalk::finish()
 {
+    m_built.pictureFiles = m_pictures.files();
     for (const MapModel& model : m_built.models) {
         if (model.fromEnvironmentPack) {
             m_built.stats.fromEnvironmentPack += model.transforms.size();

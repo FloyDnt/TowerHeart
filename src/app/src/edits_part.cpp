@@ -23,6 +23,26 @@ void parseStepMap(const std::shared_ptr<const Bytes>& bytes, const std::filesyst
     }
 }
 
+/// The pack the window reads for a file whose session holds new pictures: the
+/// file as installed with those pictures (lab::sessionPictures), the rest of
+/// the session left out, so a template edited in the pack still shows as
+/// installed; null when the session holds no texture edit.
+std::shared_ptr<const container::Pack> picturesPack(const lab::EditSession& session, const std::filesystem::path& path)
+{
+    if (!lab::holdsTextureEdits(session)) {
+        return nullptr;
+    }
+    Result<Bytes> bytes = lab::sessionPictures(session);
+    Result<container::Pack> pack =
+        bytes ? container::Pack::fromMemory(std::move(*bytes), path) : Result<container::Pack>(bytes.error());
+    if (!pack) {
+        log::error("edit", "{}: the pictures of the session are not shown: {}", file::toUtf8(path),
+                   pack.error().message);
+        return nullptr;
+    }
+    return std::make_shared<const container::Pack>(std::move(*pack));
+}
+
 } // namespace
 
 EditsPart::EditsPart(JobsPart& jobs, ProjectPart& project, QObject* parent)
@@ -166,6 +186,10 @@ void EditsPart::startNextEdit(const std::string& file)
                 progress(0.6f, "reading the map");
                 parseStepMap(result->session.sharedBytes(), step.path, *slot->map);
             }
+            if ((step.base && lab::holdsTextureEdits(*step.base)) || lab::holdsTextureEdits(result->session)) {
+                progress(0.8f, "reading the pictures");
+                slot->shown = picturesPack(result->session, step.path);
+            }
             slot->result = std::move(*result);
             progress(1.0f, "done");
             return Status::success();
@@ -194,6 +218,9 @@ void EditsPart::adoptEdit(const std::string& file, quint64 id)
     }
     EditSessions::StepResult& result = *slot->result;
     m_edits.adopt(file, std::make_shared<const lab::EditSession>(std::move(result.session)), slot->kind);
+    if (slot->shown) {
+        showPack(file, *slot->shown);
+    }
     announceEdit(file, result.edit, slot->kind);
     emit editsChanged(QString::fromStdString(file));
     // the scene of the open map follows the step, then the string tables of
@@ -356,12 +383,27 @@ void EditsPart::discard(const std::string& file)
         return;
     }
     m_edits.discard(file);
+    showPack(file, nullptr);
     log::info("edit", "{}: the edits were discarded", file);
     emit editHistoryReset();
     emit editsChanged(QString::fromStdString(file));
     // the open map reads the file again, then the string tables of it
     emit sessionDropped(file);
     emit bytesChanged(file);
+}
+
+void EditsPart::showPack(const std::string& file, std::shared_ptr<const container::Pack> pack)
+{
+    if (!m_project.file()) {
+        return;
+    }
+    const std::filesystem::path path = m_project.file()->gameRoot / file::fromUtf8(file);
+    const bool shown = m_project.packs().shows(path);
+    const bool changed = shown || pack;
+    m_project.packs().show(path, std::move(pack));
+    if (changed) {
+        emit picturesChanged(file);
+    }
 }
 
 void EditsPart::discardAll()
@@ -383,6 +425,7 @@ void EditsPart::discardAll()
     }
     m_edits.clear();
     for (const std::string& file : files) {
+        showPack(file, nullptr);
         emit bytesChanged(file);
     }
     emit editHistoryReset();

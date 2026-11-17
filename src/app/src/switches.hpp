@@ -30,7 +30,8 @@ namespace th::app {
 /// as it is open, --part N highlights one part of it (the Material section of
 /// the inspector follows that highlight), --overlays "skeleton,bounds"
 /// switches viewer overlays on beforehand, --texture "channel=a,face=3" says
-/// how the picture is to be shown, --view "scene|front|side|top|selected,..."
+/// how the picture is to be shown ("replace=@<file>" or "replace=<file>|<chunk>"
+/// then offers a new picture to it, "confirm=1" without the question), --view "scene|front|side|top|selected,..."
 /// moves the camera once the document of --open finishes loading, the words in
 /// order: scene frames the scene as F does, front, side and top are the presets
 /// of 1, 3 and 7 (on a map they turn the view about the point it looks at, so

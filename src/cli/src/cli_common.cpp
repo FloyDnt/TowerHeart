@@ -318,6 +318,20 @@ void addScriptEdit(json::Value& out, const lab::SessionEdit& edit)
     addFieldEdit(out, edit.result);
 }
 
+void printTextureEdit(const lab::SessionEdit& edit)
+{
+    line("texture    : {} ({})", edit.subject, edit.request.locator.chunk);
+    printFieldEdit(edit.result);
+}
+
+void addTextureEdit(json::Value& out, const lab::SessionEdit& edit)
+{
+    out.set("texture", edit.request.locator.chunk);
+    out.set("name", edit.subject);
+    out.set("edit", lab::recipeEditJson(edit));
+    addFieldEdit(out, edit.result);
+}
+
 void printFieldEdit(const lab::FieldEdit& edit)
 {
     if (edit.inserted) {

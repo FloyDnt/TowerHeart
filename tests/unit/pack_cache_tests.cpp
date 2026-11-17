@@ -110,6 +110,32 @@ TEST_CASE("PackCache hands the same pack to every caller", "[packs]")
     std::filesystem::remove_all(folder);
 }
 
+TEST_CASE("PackCache hands out a shown pack in place of its file until it is shown no more", "[packs]")
+{
+    const std::filesystem::path folder = scratchFolder("th_pack_cache_shown");
+    const std::filesystem::path beetle = writePack(folder, "Beetle.prp", 1, 3);
+    project::PackCache cache;
+    Result<std::shared_ptr<const container::Pack>> installed = cache.open(beetle);
+    REQUIRE(installed);
+    Result<container::Pack> other = container::Pack::fromMemory(buildPack(7, "Shown", 2), beetle);
+    REQUIRE(other);
+    auto shown = std::make_shared<const container::Pack>(std::move(*other));
+    // another spelling of the same path names the same file
+    cache.show(folder / "." / "Beetle.prp", shown);
+    CHECK(cache.shows(beetle));
+    Result<std::shared_ptr<const container::Pack>> seen = cache.open(beetle);
+    REQUIRE(seen);
+    CHECK(seen->get() == shown.get());
+    cache.show(beetle, nullptr);
+    CHECK_FALSE(cache.shows(beetle));
+    Result<std::shared_ptr<const container::Pack>> again = cache.open(beetle);
+    REQUIRE(again);
+    CHECK((*again)->header().packId == 1);
+    cache.show(beetle, shown);
+    cache.clear();
+    CHECK_FALSE(cache.shows(beetle));
+}
+
 TEST_CASE("PackCache reports a missing pack instead of caching it", "[packs]")
 {
     const std::filesystem::path folder = scratchFolder("th_pack_cache_missing");

@@ -5,6 +5,7 @@
 #include <th/core/types.hpp>
 #include <th/lab/edit_session.hpp>
 
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -27,6 +28,12 @@ namespace th::lab::edit_json {
 /// of a copy, the record of a removal, the place, the field and the value of
 /// a field set; a batch with its parts.
 [[nodiscard]] json::Value editJson(const SessionEdit& edit);
+
+/// The path a recipe gives the picture file of a texture edit.
+using PictureNamer = std::function<std::string(const TexturePicture&)>;
+
+/// The same, the picture files of texture edits named by `names`.
+[[nodiscard]] json::Value editJson(const SessionEdit& edit, const PictureNamer& names);
 
 /// The request of one object of the recipe; `what` names it in a refusal
 /// ("edit 3 of the recipe").

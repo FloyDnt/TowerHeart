@@ -140,7 +140,7 @@ const std::filesystem::path& recipeGame()
 void runRecipe(ByteSpan input)
 {
     if (const Result<json::Value> recipe = json::parse(asText(input))) {
-        (void)lab::applyRecipe(*recipe, recipeGame());
+        (void)lab::applyRecipe(*recipe, {recipeGame()});
     }
 }
 

@@ -170,6 +170,8 @@ struct MapObjects
     /// The states in which a placed piece has a model, with the count of those
     /// pieces (map::structureStateCounts); filled by whoever builds the scene.
     std::vector<map::StateCount> stateCounts;
+    /// The packs the pictures of the models were read from, each once.
+    std::vector<std::filesystem::path> pictureFiles;
 
     [[nodiscard]] size_t instanceCount() const;
     /// One batch per drawable slot of every placed model: the draw calls the

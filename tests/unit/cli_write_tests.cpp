@@ -9,6 +9,7 @@
 
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
+#include <th/image/png.hpp>
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -45,6 +46,11 @@ const std::vector<WritingLine> kLines{
     {"extract.one", {"extract", kBeetle, "[FIRE_BEETLE]OBJ\\10", "{scratch}/obj10.bin"}},
     {"extract.all", {"extract", kBeetle, "--all", "{scratch}/all"}},
     {"texture.tga", {"texture", kBeetle, "[FIRE_BEETLE]TX\\1", "{scratch}/tx1.tga", "--mip", "2"}},
+    {"texture.picture",
+     {"texture", kBeetle, "[FIRE_BEETLE]TX\\0", "--picture", "{scratch}/brick.png", "--out", "{scratch}/picture.prp"}},
+    {"texture.from",
+     {"texture", kBeetle, "[FIRE_BEETLE]TX\\0", "--from", "{game}/Resources/Character Beetle.prp|[FIRE_BEETLE]TX\\2",
+      "--out", "{scratch}/from.prp"}},
     {"video.frame", {"video", "{game}/Video/Ending_C10.bik", "--frame", "5", "{scratch}/frame5.tga"}},
     {"map.csv", {"map", kTower, "--csv", "{scratch}/tower.csv", "--root", "{game}"}},
     {"export",
@@ -123,6 +129,15 @@ std::vector<std::filesystem::path> checkWritten(const json::Value& document, con
     return files;
 }
 
+/// A small PNG of four colours.
+Bytes brickPng()
+{
+    const Bytes rgba{200, 40, 40, 255, 250, 220, 40, 255, 40, 200, 40, 255, 40, 40, 200, 255};
+    Result<Bytes> png = image::encodePng(2, 2, rgba);
+    REQUIRE(png);
+    return std::move(*png);
+}
+
 Bytes bytesOf(const std::filesystem::path& path)
 {
     Result<Bytes> data = file::readAll(path);
@@ -137,9 +152,10 @@ TEST_CASE("every form that writes names with --json each file it wrote, and writ
     const std::filesystem::path game = th::test::gameRootOrSkip();
     const std::filesystem::path asJson = th::test::scratchFolder("th_cli_write_json");
     const std::filesystem::path asText = th::test::scratchFolder("th_cli_write_text");
-    // the source script.set reads
+    // the source script.set reads, the picture texture.picture reads
     for (const std::filesystem::path& folder : {asJson, asText}) {
         REQUIRE(file::writeAll(folder / "gate.lua", asBytes("OpenGate(\"GATE_01\")\n")));
+        REQUIRE(file::writeAll(folder / "brick.png", brickPng()));
     }
     std::set<std::string_view> covered;
     for (const WritingLine& writing : kLines) {
@@ -279,4 +295,39 @@ TEST_CASE("script.set refuses an --out inside the installation its map lies in",
     const Ran itself = dispatched(
         {"script", file::toUtf8(map), "1", "--source-file", file::toUtf8(source), "--out", file::toUtf8(map)});
     CHECK(itself.code == 1);
+}
+
+TEST_CASE("texture.picture refuses a cube map, an interface picture and a file that is no picture", "[cli][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const std::filesystem::path out = th::test::scratchFolder("th_cli_texture_refused");
+    REQUIRE(file::writeAll(out / "brick.png", brickPng()));
+    REQUIRE(file::writeAll(out / "junk.png", asBytes("no picture")));
+    const auto refused = [&](const std::string& pack, const std::string& chunk, const char* picture) {
+        const Ran ran = dispatched({"texture", file::toUtf8(root / "Resources" / pack), chunk, "--picture",
+                                    file::toUtf8(out / picture), "--out", file::toUtf8(out / "copy.prp")});
+        CHECK(ran.code == 1);
+        return ran.error;
+    };
+    CHECK(refused("System Content1.prp", "[REFLECTIONMAPS]TX\\1", "brick.png").find("is a cube map") !=
+          std::string::npos);
+    CHECK(refused("Interface.prp", "[PLACEHOLDER]IMG\\40", "brick.png").find("is an interface picture") !=
+          std::string::npos);
+    CHECK(refused("Character Beetle.prp", "[FIRE_BEETLE]TX\\0", "junk.png").find("junk.png") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(out / "copy.prp"));
+}
+
+TEST_CASE("texture.picture refuses an --out inside the installation its pack lies in", "[cli][game]")
+{
+    const std::filesystem::path game = th::test::gameRootOrSkip();
+    const std::filesystem::path root = th::test::scratchInstallation("th_cli_texture_inside");
+    const std::filesystem::path pack = root / "Resources" / "Character Beetle.prp";
+    std::filesystem::copy_file(game / "Resources" / "Character Beetle.prp", pack);
+    REQUIRE(file::writeAll(root / "brick.png", brickPng()));
+    const std::filesystem::path copy = root / "Resources" / "copy.prp";
+    const Ran inside = dispatched({"texture", file::toUtf8(pack), "[FIRE_BEETLE]TX\\0", "--picture",
+                                   file::toUtf8(root / "brick.png"), "--out", file::toUtf8(copy)});
+    CHECK(inside.code == 1);
+    CHECK(inside.error.find("--out lies inside the game folder") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(copy));
 }

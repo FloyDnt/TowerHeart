@@ -173,6 +173,9 @@ void printRecordEdit(const lab::SessionEdit& edit);
 /// A script written from its source: the script and its place, then the
 /// sizes, the lists and the derived fields as printFieldEdit() prints them.
 void printScriptEdit(const lab::SessionEdit& edit);
+/// The picture of a texture replaced: the texture, then the record as it was
+/// and what the picture became, as printFieldEdit() prints them.
+void printTextureEdit(const lab::SessionEdit& edit);
 
 // --- what a form that writes answers with --json ---
 
@@ -191,6 +194,9 @@ void addTextEdit(json::Value& out, const lab::SessionEdit& edit);
 /// What printScriptEdit() prints, as members of `out`: "script", "place",
 /// "edit" (the request as a recipe keeps it) and those of the field.
 void addScriptEdit(json::Value& out, const lab::SessionEdit& edit);
+/// What printTextureEdit() prints, as members of `out`: "texture" (the chunk),
+/// "name", "edit" (the request as a recipe keeps it) and those of the field.
+void addTextureEdit(json::Value& out, const lab::SessionEdit& edit);
 /// What printRecordEdit() prints, as members of `out`: "edit", then for a new
 /// entity its template, id, group, class and fields, for a copy the original
 /// and the id (an entity) or the chunk and the global id (a record), for a

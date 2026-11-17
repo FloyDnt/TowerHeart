@@ -15,7 +15,7 @@ Triplet `x64-windows`: libraries that vcpkg builds as shared are DLLs, the rest 
 | glm | 1.0.3 | MIT (the port offers it beside the Happy Bunny licence) | header-only | vector and matrix maths |
 | glad | 0.1.36 | MIT; the Khronos API files it is generated from: Apache-2.0 and the Khronos MIT-style licence of the EGL headers | static library | OpenGL 4.5 loader |
 | nlohmann-json | 3.12.0 (port 2) | MIT | header-only | JSON reports, project files |
-| stb | 2024-07-29 (port 1) | MIT or public domain, at your choice (we take MIT) | header-only | `stb_image`, `stb_image_write` |
+| stb | 2024-07-29 (port 1) | MIT or public domain, at your choice (we take MIT) | header-only | `stb_image` (the PNG reader of a texture edit and of the tests), `stb_image_write`, `stb_dxt` (the DXT block encoder), `stb_image_resize2` (a picture scaled to the size of a texture) |
 | cxxopts | 3.3.1 (port 1) | MIT | header-only | command line of `thcli` |
 | minimp3 | 2021-11-30 | CC0 1.0 | header-only | MP3 decoding |
 | drlibs | 2026-03-03 | public domain (Unlicense) or MIT No Attribution, at your choice (we take MIT-0) | header-only | `dr_wav` |

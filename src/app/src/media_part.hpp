@@ -34,6 +34,9 @@ public:
     {
         image::Image image;
         std::string recordClass; // "(61,0,65,0)"; empty for a loose .dds
+        /// The picture is the one the edit session of its pack holds, not the
+        /// one installed.
+        bool edited = false;
     };
 
     /// The decoded clip the sound document holds, plus what the record around
@@ -79,6 +82,10 @@ public:
     /// with textureOpened(). Both a record of a picture class and a loose
     /// .dds file next to the packs land here.
     void openTexture(const AssetRef& ref);
+    /// Reads the open picture again when it lies in `file` (a path below the
+    /// game root), and publishes it with textureReread(): a step of the
+    /// session of its pack may have given it new levels.
+    void followFile(const std::string& file);
     void closeTexture();
     /// Drops the picture on its way, if one is: the open picture stays.
     void cancelTexture();
@@ -131,6 +138,9 @@ signals:
     void actionLeaving();
     void videoLeaving();
     void textureOpened(const QString& name);
+    /// The open picture was read again, the same record: the document keeps
+    /// how it shows it.
+    void textureReread();
     void textureClosed();
     void textureFailed(const QString& message);
     void soundOpened(const QString& name);
@@ -150,6 +160,7 @@ private:
     {
         std::shared_ptr<OpenTexture> texture;
         AssetRef ref;
+        bool reread = false; // the open picture read again
     };
 
     struct SoundSlot
@@ -181,6 +192,8 @@ private:
     };
 
     void onJobFinished(quint64 id);
+    /// The job that reads the picture of `ref` at `path` into `slot`.
+    void startTextureJob(const std::shared_ptr<TextureSlot>& slot, const std::filesystem::path& path);
     /// The work of the jobs on the worker, each into its slot.
     Status readTexture(const std::filesystem::path& path, TextureSlot& slot, const JobsPart::JobProgress& progress,
                        const CancelToken& cancel);

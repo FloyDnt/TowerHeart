@@ -41,13 +41,21 @@ public:
     /// seen when it was read; otherwise the file is read again.
     [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& path);
 
+    /// Hands out pack for path from now on in place of the file, until it
+    /// is shown no more (a null pack) or the cache is cleared: the window shows
+    /// a pack whose edit session holds new pictures this way. The shown packs
+    /// are not counted against the limit.
+    void show(const std::filesystem::path& path, std::shared_ptr<const container::Pack> pack);
+    [[nodiscard]] bool shows(const std::filesystem::path& path) const;
+
     /// Cached bytes above this limit are dropped in least recently used order.
     void setLimitBytes(u64 bytes);
     [[nodiscard]] u64 limitBytes() const;
 
     [[nodiscard]] Stats stats() const;
 
-    /// Drops every entry (and the counters). Holders keep their packs.
+    /// Drops every entry, the shown packs and the counters. Holders keep their
+    /// packs.
     void clear();
 
 private:
@@ -63,6 +71,7 @@ private:
 
     mutable std::mutex m_mutex;
     std::unordered_map<std::string, Entry> m_entries; // key: the path in UTF-8
+    std::unordered_map<std::string, std::shared_ptr<const container::Pack>> m_shown;
     u64 m_limitBytes;
     u64 m_totalBytes = 0;
     u64 m_useCounter = 0;

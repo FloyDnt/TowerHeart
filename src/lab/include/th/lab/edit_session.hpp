@@ -5,6 +5,7 @@
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 #include <th/lab/edit.hpp>
+#include <th/lab/texture_edit.hpp>
 
 #include <array>
 #include <filesystem>
@@ -66,7 +67,8 @@ struct EditRequest
         Remove, // the entity or the record taken out of its list
         Add,    // a new entity from a template put at the end of the list of a group
         Text,   // the string of a key in one language set to the value, in the table of the file that carries it
-        Script  // the source of a script (the value) compiled and written into the block of its chunk
+        Script, // the source of a script (the value) compiled and written into the block of its chunk
+        Texture // the levels of the texture record of the locator made from the picture
     };
 
     EditLocator locator;
@@ -105,6 +107,9 @@ struct EditRequest
     /// path of a campaign record), `#<n>` behind it for one chunk of a record
     /// holding several; the source is `value`, UTF-8.
     std::string script;
+    /// Texture: where the picture comes from, read once when the request is
+    /// made (writeTexturePlan()); the texture is the record of the locator.
+    std::shared_ptr<const TexturePicture> picture;
 };
 
 /// One edit written on one line, as the command line and the automation of
@@ -123,7 +128,10 @@ struct EditRequest
 /// (a tag may hold spaces), the text is the rest of the line after one space
 /// and may be empty. A script: "script=<name> <source>", the name one word,
 /// the source the rest of the line or "@<path>" for the text of a file (read
-/// as UTF-8, or as Windows-1252 when it is not UTF-8).
+/// as UTF-8, or as Windows-1252 when it is not UTF-8). A texture:
+/// "texture=<chunk> @<picture file>" (the file read here) or
+/// "texture=<chunk> <pack>|<chunk>", a texture of the game by the path of its
+/// pack below the game root, which loadGameTexture() reads.
 [[nodiscard]] Result<EditRequest> parseEditRequest(std::string_view text);
 
 /// What a session needs of a template to place an entity from it: its class
@@ -270,6 +278,17 @@ private:
     static constexpr size_t kNeverSaved = static_cast<size_t>(-1);
 };
 
+/// The session holds an edit of the picture of a texture (the parts of a
+/// batch counted).
+[[nodiscard]] bool holdsTextureEdits(const EditSession& session);
+
+/// The original bytes of the file with the levels of every texture the
+/// session gave a new picture taken from the bytes the session holds, and
+/// nothing else of the session: a reader that wants the pictures of the
+/// session and the records as installed reads these. A texture edit writes
+/// its levels in place, so the result lays out as the original does.
+[[nodiscard]] Result<Bytes> sessionPictures(const EditSession& session);
+
 /// A recipe replays the edits of a session on another installation: the path
 /// of the file under the game root, its size and its first and last 16 bytes
 /// (a check that the recipe meets the file it was made for), then the edits in
@@ -286,8 +305,12 @@ private:
 /// with `"rotation": "x,y,z,w"` and `"seed": <n>` in "to" when they were asked
 /// for. A string is `{"text": "<key>", "language": "<english|...>", "value":
 /// "<text>"}`, the request as it was given. A script is `{"script": "<name>",
-/// "source": "<text>"}`. A batch is `{"batch": "<label>",
-/// "edits": [ ... ]}` with the same edit objects inside (no batch within a
+/// "source": "<text>"}`. A texture is `{"texture": "<chunk>", "picture":
+/// "<path>"}`, the picture file by its path relative to the mod folder
+/// (saveAsMod() puts it at "<file>.pictures/<name>"), or `{"texture":
+/// "<chunk>", "from": {"pack": "<path below the game root>", "chunk":
+/// "<chunk>"}}`, a texture of the game read as installed. A batch is
+/// `{"batch": "<label>", "edits": [ ... ]}` with the same edit objects inside (no batch within a
 /// batch), replayed as one edit; a recipe without batches reads as before.
 inline constexpr int kRecipeVersion = 1;
 
@@ -298,26 +321,55 @@ inline constexpr int kRecipeVersion = 1;
 /// "<file name>.recipe.json" beside the file.
 [[nodiscard]] std::filesystem::path recipePathOf(const std::filesystem::path& file);
 
-/// Where saveAsMod() put the two files.
+/// A picture file of a texture edit as the mod folder keeps it.
+struct RecipePicture
+{
+    std::string path; // relative to the mod folder, forward slashes
+    std::shared_ptr<const Bytes> bytes;
+};
+
+/// The picture files the texture edits of the session name, each once, with
+/// the path the recipe gives it: "<file>.pictures/<name>" beside the file
+/// ("Resources/Env Elf.prp.pictures/brick.png"), a name taken already by other
+/// bytes followed by " (2)", " (3)" ... A picture of a replayed recipe keeps
+/// its path.
+[[nodiscard]] std::vector<RecipePicture> recipePictures(const EditSession& session);
+
+/// Where saveAsMod() put the files.
 struct SavedMod
 {
     std::filesystem::path file;
     std::filesystem::path recipe;
+    std::vector<std::filesystem::path> pictures;
 };
 
 /// The bytes of the session at `modRoot` / the path of the file under the game
-/// root, the recipe beside them. Refused when the mod folder or the file would
+/// root, the recipe beside them and the picture files of its texture edits
+/// (recipePictures()). Refused when the mod folder or the file would
 /// lie inside `gameRoot`, or be the game root itself: the tool never writes
 /// into the game.
 [[nodiscard]] Result<SavedMod> saveAsMod(const EditSession& session, const std::filesystem::path& modRoot,
                                          const std::filesystem::path& gameRoot);
 
-/// The session a recipe describes, rebuilt on the installation at `gameRoot`:
-/// the original read from there, refused when its size or its first or last
-/// bytes are not the ones the recipe was made for, then every edit replayed;
-/// an add edit needs the template lookup.
-[[nodiscard]] Result<EditSession> applyRecipe(const json::Value& recipe, const std::filesystem::path& gameRoot,
+/// The folders a recipe is replayed with: the installation its file and the
+/// textures of the game it names are read from, and the mod folder the paths
+/// of its picture files are relative to (none: such a texture edit is refused).
+struct RecipeFolders
+{
+    std::filesystem::path game;
+    std::filesystem::path mod;
+};
+
+/// The session a recipe describes, rebuilt on the installation: the original
+/// read from there, refused when its size or its first or last bytes are not
+/// the ones the recipe was made for, then every edit replayed; an add edit
+/// needs the template lookup, a texture edit its picture, a file read from the
+/// mod folder (one the folder does not hold is refused by its name) or a
+/// texture read from the installation.
+[[nodiscard]] Result<EditSession> applyRecipe(const json::Value& recipe, const RecipeFolders& folders,
                                               TemplateLookup templates = {});
+/// The same for a recipe file; the mod folder is the one the recipe lies in
+/// as saveAsMod() put it, "<mod folder>/<file>.recipe.json".
 [[nodiscard]] Result<EditSession> applyRecipeFile(const std::filesystem::path& recipe,
                                                   const std::filesystem::path& gameRoot, TemplateLookup templates = {});
 

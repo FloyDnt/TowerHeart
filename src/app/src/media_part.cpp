@@ -75,16 +75,41 @@ void MediaPart::openTexture(const AssetRef& ref)
         return;
     }
 
-    m_jobs.cancel(m_textureJob);
     auto slot = std::make_shared<TextureSlot>();
     slot->ref = catalog->refOf(*entry);
+    startTextureJob(slot, entry->file);
+}
+
+void MediaPart::followFile(const std::string& file)
+{
+    const std::shared_ptr<const project::Catalog> catalog = m_project.sharedCatalog();
+    if (!m_texture || !m_textureRef || m_textureRef->chunk.empty() || !catalog ||
+        m_project.editKey(m_textureRef->file) != file) {
+        return;
+    }
+    if (m_textureJob != 0 && m_textureSlot && !m_textureSlot->reread) {
+        return; // another picture is on its way and replaces this one
+    }
+    const project::AssetEntry* entry = catalog->find(*m_textureRef);
+    if (entry == nullptr) {
+        return;
+    }
+    auto slot = std::make_shared<TextureSlot>();
+    slot->ref = *m_textureRef;
+    slot->reread = true;
+    startTextureJob(slot, entry->file);
+}
+
+void MediaPart::startTextureJob(const std::shared_ptr<TextureSlot>& slot, const std::filesystem::path& path)
+{
+    m_jobs.cancel(m_textureJob);
     m_textureSlot = slot;
-    const std::filesystem::path path = entry->file;
-    m_textureJob =
-        m_jobs.runTracked(QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
-                          [this, path, slot](const JobsPart::JobProgress& progress, const CancelToken& cancel) {
-                              return readTexture(path, *slot, progress, cancel);
-                          });
+    m_textureJob = m_jobs.runTracked(
+        QStringLiteral("%1 %2").arg(slot->reread ? QStringLiteral("Reading again") : QStringLiteral("Opening"),
+                                    QString::fromStdString(slot->ref.name)),
+        [this, path, slot](const JobsPart::JobProgress& progress, const CancelToken& cancel) {
+            return readTexture(path, *slot, progress, cancel);
+        });
 }
 
 Status MediaPart::readTexture(const std::filesystem::path& path, TextureSlot& slot,
@@ -128,6 +153,7 @@ Status MediaPart::readTexture(const std::filesystem::path& path, TextureSlot& sl
         }
         texture->image = std::move(*decoded);
         texture->recordClass = record->record.flagText();
+        texture->edited = m_project.packs().shows(path);
     }
     slot.texture = std::move(texture);
     progress(1.0f, "done");
@@ -164,6 +190,14 @@ void MediaPart::adoptTexture(quint64 id)
     if (info->state == JobState::Failed || !slot || !slot->texture) {
         emit textureFailed(info->message.empty() ? QStringLiteral("the picture produced nothing")
                                                  : QString::fromStdString(info->message));
+        return;
+    }
+    if (slot->reread) {
+        // the record read again: published only while it is still the open one
+        if (m_texture && m_textureRef == slot->ref) {
+            m_texture = slot->texture;
+            emit textureReread();
+        }
         return;
     }
     if (m_texture) {

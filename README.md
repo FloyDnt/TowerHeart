@@ -295,6 +295,22 @@ break of a cell shows as `\n`. `--edit "text=<key> <language> <text>"` needs no 
 TowerHeart.exe <project.thproj> --document text --edit "text=SYSTEM_RPK@MAINMENU@NEW_GAME english New Game (TowerHeart)" --save-mod "$env:TEMP\mod"
 ```
 
+The picture of a texture is replaced in its document: *Replace from a file...* takes a PNG, TGA or DDS file,
+and a texture row of the Assets panel dropped on the picture takes that texture of the game. A question says
+what will be written first: the size the picture is scaled to, the levels made by halving and the format it is
+encoded into (or a copy level by level when the picture has the format, size and levels of the record), and
+the materials of the pack that read the texture as a normal map, x in the alpha and y in the green. The step
+goes to the edit session of the pack (*Edit > Undo* "picture of Green_Beetle_Color copy.DDS"); the document, the
+slot thumbnails of the Inspector and every model or map read after it show the new picture, and *File > Save
+as mod folder* writes the pack with its recipe and the picture file. `--texture "replace=@<file>"` or
+`"replace=<file>|<chunk>"` offers a picture once the texture of `--open` shows (`confirm=1` makes the step
+without the question), and `--edit "texture=<chunk> @<file>"` is the line of a recipe:
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\9" --texture "replace=@brick.png"
+TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\9" --edit "texture=[FIRE_BEETLE]TX\9 @brick.png" --save-mod "$env:TEMP\mod"
+```
+
 The data tables of `System.psp` are edited in the *System tables* document (*View → System Tables*, *Open
 System tables* on `System.psp` in the Content panel, the button of the Format Lab on the whole pack, or
 `--document tables[:<item or name>]`): the items 60 to 91 on the left with the lists of records inside them,
@@ -479,6 +495,8 @@ Format Lab, reads them as the pack inside.
 ```powershell
 thcli model $pack "[FIRE_BEETLE]OBJ\10"        # skeleton, mesh slots, animations
 thcli texture $pack "[FIRE_BEETLE]TX\9" out.tga # size, mips, faces; with a file name, the picture
+thcli texture $pack "[FIRE_BEETLE]TX\0" --picture brick.png --out Beetle.prp   # the picture replaced in a copy
+thcli texture $pack "[FIRE_BEETLE]TX\0" --from "$game\Resources\Props Elf.prp|[ELF_PROPS]TX\0" --out Beetle.prp
 thcli sound $pack "[FIRE_BEETLE]SFX\10"        # codec, rate, channels, frames, loop
 thcli video "$game\Video\Attract.bik"          # size, frame rate, frames, audio track
 thcli video "$game\Video\Attract.bik" --frame 100 frame.tga   # one decoded frame
@@ -649,8 +667,10 @@ record=<chunk> [chunk=<chunk>] [id=<id>]`, `remove entity=<id>` or `remove recor
 a record, `add template=<global id> position=<x,y,z> [group=<name>] [id=<id>] [rotation=<x,y,z,w>] [seed=<n>]`
 adds an entity, `text=<key> <language> <text>` sets a string of the table of a pack or a `Language/*.8ld`
 file, the rest of the line after the language being the text, `script=<name> @<file.lua>` compiles a script
-into its record) and writes the result into the mod folder in the layout of the game, beside it
-`<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order.
+into its record, `texture=<chunk> @<picture>` or `texture=<chunk> <pack below the game root>|<chunk>` replaces
+the picture of a texture) and writes the result into the mod folder in the layout of the game, beside it
+`<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order; the
+picture file of a texture edit goes beside it as `<file>.pictures/<name>`, and the recipe names it by that path.
 With `--batch "<label>"` every `--set` line goes into one batch: one edit of the session, written to the
 recipe as `{"batch": "<label>", "edits": [ ... ]}` and replayed as one; a refused line refuses them all.
 `thcli mod apply <recipe.json> --game $game --out mod` replays a recipe on the file of another
@@ -683,9 +703,14 @@ folder instead: `folder`, `report` (its `report.json`), `files` and `bytes` (the
   `edit` (`{"script", "source"}`), `oldValue` and `newValue` (the sizes of the byte code), `size`, `lists`,
   `recomputed` (fields 22 and 21 of the block), `warnings` and `readBack` (`bytecodeBytes`, `instructions` and
   `lines` of the chunk read from the copy);
+- `texture ... --picture` and `--from`: `pack`, `texture` (the chunk), `name`, `edit` (`{"texture",
+  "picture"}` or `{"texture", "from": {"pack", "chunk"}}`), `oldValue` (the size, format and levels of the
+  record), `newValue` (what the picture became), `size`, `lists` (none: every level keeps its byte count),
+  `normalMapOf` (the materials of the pack that read the texture as a normal map) and `readBack` (`width`,
+  `height`, `format`, `mips` of the texture read from the copy);
 - `mod recipe`, `mod apply`: `file`, `size`, `edits` (each with its `label`, its `edit` and what it did, a
-  batch with its `parts`), `recipe` (the recipe as written beside the file); `written` holds the file and the
-  recipe.
+  batch with its `parts`), `recipe` (the recipe as written beside the file); `written` holds the file, the
+  recipe and the picture files of the texture edits.
 
 ```
 Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record (75,0,65,0), 11 fields
@@ -722,6 +747,19 @@ a record that holds two) and a buyable or a debug command of `System.psp`. A tex
 and a character the code page lacks are refused with their line (`line 2: ...`), and so are the quest
 scripts, which live twice (`System_Quests.spf` and its copy in `System.psp`). In a recipe the edit is
 `script=<name> @<file.lua>`.
+
+`texture <pack> <chunk> --picture <file> --out <copy>` replaces the picture of a texture record in a copy of
+the pack: a PNG, TGA or DDS file of any size, or with `--from "<pack>|<chunk>"` another texture of the game.
+The record keeps its size, its format (BGR, BGRA, DXT1, DXT3 or DXT5) and its number of levels: the picture
+is scaled to the stored size, the levels are made again by halving (the mean of the bytes, cut down, as the
+stored chains were made) and every level is encoded into the stored format; a DXT1 texture whose blocks hold
+transparent texels keeps that mode. A picture of the same format and size with as many levels, a texture of
+the game or a DDS file, is copied level by level, byte for byte. Cube maps and interface pictures are
+refused. The channels are written as they are given, nothing moves between them: a normal map of the game
+keeps x in the alpha and y in the green (z is rebuilt by the shader), so a normal map exported as a texture
+goes back as it was, while the blue normal map a model export writes, or one made elsewhere, does not fit a
+normal map slot; the command names the materials of the pack that read the texture as a normal map. In a
+recipe the edit is `texture=<chunk> @<picture>`.
 
 ## Exporting
 
