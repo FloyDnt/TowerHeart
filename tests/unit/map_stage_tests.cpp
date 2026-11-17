@@ -1,15 +1,23 @@
 // A stage of the story read off the scripts of a map: the states SetState
-// gives the pieces, on built maps and on the Tower.
+// gives the pieces, on built maps and on the Tower, and the census of the
+// scripts that set states over the maps of the installation.
 
+#include "map_fixture.hpp"
 #include "test_env.hpp"
 
+#include <th/core/content_root.hpp>
+#include <th/core/file.hpp>
 #include <th/map/map.hpp>
 #include <th/map/stage.hpp>
+#include <th/map/template_index.hpp>
+#include <th/script/call_sites.hpp>
 #include <th/script/compile.hpp>
+#include <th/script/lua50.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -223,4 +231,256 @@ TEST_CASE("a mistress level laid over the fixed Tower wins its pieces", "[map][s
     REQUIRE_FALSE(vault.ok());
     CHECK(vault.error().message ==
           "script \"Vault - In Tower Update\" sets VAULT to 8 numbers: it chooses at run time and is no stage");
+}
+
+namespace {
+
+/// What the census counts over the scripts of the installation.
+struct StateCensus
+{
+    size_t maps = 0;         // maps with a script of item 25 that calls SetState
+    size_t scripts = 0;      // such scripts
+    size_t sites = 0;        // their SetState calls
+    size_t literal = 0;      // the number a literal of the call
+    size_t folded = 0;       // the number a global the chunk set to a literal
+    size_t unfolded = 0;     // the piece or the number read at run time
+    size_t pieces = 0;       // pieces the constant sites set, per script
+    size_t named = 0;        // of them, carried by an entity of the map
+    size_t structures = 0;   // carried by a structure piece
+    size_t withStates = 0;   // carried by an entity whose template lists states
+    size_t stages = 0;       // scripts a stage can be made of
+    size_t leftOut = 0;      // scripts that set a piece to several numbers
+    size_t stageMaps = 0;    // maps with a stage script
+    size_t multiPiece = 0;   // stage scripts that set more than one piece
+    size_t overlaps = 0;     // pairs of stage scripts of one map that set a piece to different numbers
+    size_t eventScripts = 0; // cutscene script events that call SetState
+    size_t eventSites = 0;
+    std::set<std::string> namedAfterStates; // map: script, for a script named _<map state>
+    std::set<std::string> leftOutNames;     // map: script
+    /// Pieces a stage script sets past state 0 to an entry that links no
+    /// chunk, so the view draws field 50: map: piece.
+    std::set<std::string> pastZeroNoLink;
+    std::string text;
+};
+
+using Carriers = std::map<std::string, std::vector<const map::Entity*>>;
+
+Carriers carriersOf(const map::Map& m)
+{
+    Carriers out;
+    for (const map::EntityGroup& group : m.groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (!entity.scriptName.empty()) {
+                out[entity.scriptName].push_back(&entity);
+            }
+        }
+    }
+    return out;
+}
+
+/// The literals and the folded globals among the numbers of a script.
+void countNumbers(const map::ScriptEntry& entry, StateCensus& census)
+{
+    const Result<script::LuaChunk> chunk = script::parseChunk(entry.bytecode);
+    REQUIRE(chunk.ok());
+    for (const script::CallSite& site : script::callSites(*chunk)) {
+        if (site.function == map::kSetState && site.arguments.size() >= 2 &&
+            site.arguments[1].kind == script::ArgKind::Number) {
+            (site.arguments[1].origin.empty() ? census.literal : census.folded) += 1;
+        }
+    }
+}
+
+/// One map of the census: its name, the entities by script name, the templates.
+struct CensusMap
+{
+    std::string name;
+    Carriers carriers;
+    const map::TemplateIndex& index;
+};
+
+/// A piece a stage script sets past state 0 to an entry that links no chunk.
+bool pastZeroWithoutLink(const map::ObjectTemplate& tpl, const std::set<int>& numbers)
+{
+    for (const int n : numbers) {
+        if (n > 0 && n < 8 && tpl.states[static_cast<size_t>(n)].chunk.empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void countPieces(const CensusMap& at, const map::ScriptStates& states, StateCensus& census)
+{
+    for (const auto& [piece, numbers] : states.pieces) {
+        ++census.pieces;
+        const auto found = at.carriers.find(piece);
+        if (found == at.carriers.end()) {
+            continue;
+        }
+        ++census.named;
+        bool structure = false;
+        bool listed = false;
+        for (const map::Entity* entity : found->second) {
+            structure = structure || entity->family() == map::EntityFamily::Structure;
+            const map::ObjectTemplate* tpl = at.index.find(entity->templateId);
+            if (tpl == nullptr || !tpl->hasStates()) {
+                continue;
+            }
+            listed = true;
+            if (states.stage() && at.name != "Tower.omp" && pastZeroWithoutLink(*tpl, numbers)) {
+                census.pastZeroNoLink.insert(at.name + ": " + piece);
+            }
+        }
+        census.structures += structure ? 1 : 0;
+        census.withStates += listed ? 1 : 0;
+    }
+}
+
+/// Pairs of stage scripts that set one piece to different numbers.
+size_t overlapsOf(const std::vector<map::ScriptStates>& stages)
+{
+    size_t out = 0;
+    for (size_t a = 0; a < stages.size(); ++a) {
+        for (size_t b = a + 1; b < stages.size(); ++b) {
+            bool differ = false;
+            for (const auto& [piece, numbers] : stages[a].pieces) {
+                const auto other = stages[b].pieces.find(piece);
+                differ = differ || (other != stages[b].pieces.end() && other->second != numbers);
+            }
+            out += differ ? 1 : 0;
+        }
+    }
+    return out;
+}
+
+void countEventScripts(const map::Map& m, StateCensus& census)
+{
+    for (const map::CutsceneBody& body : m.cutsceneBodies) {
+        for (const map::CutsceneTrack& track : body.tracks) {
+            for (const map::CutsceneEvent& event : track.events) {
+                if (event.recordClass != map::cutsceneEvent::kScript || event.script.bytecode.empty()) {
+                    continue;
+                }
+                const Result<script::LuaChunk> chunk = script::parseChunk(event.script.bytecode);
+                size_t sites = 0;
+                for (const script::CallSite& site :
+                     chunk ? script::callSites(*chunk) : std::vector<script::CallSite>{}) {
+                    sites += site.function == map::kSetState ? 1 : 0;
+                }
+                census.eventScripts += sites != 0 ? 1 : 0;
+                census.eventSites += sites;
+            }
+        }
+    }
+}
+
+void countMap(const std::string& mapName, const map::Map& m, const map::TemplateIndex& index, StateCensus& census)
+{
+    const CensusMap at{mapName, carriersOf(m), index};
+    countEventScripts(m, census);
+    const std::vector<map::ScriptStates> all = map::scriptStates(m);
+    if (all.empty()) {
+        return;
+    }
+    ++census.maps;
+    std::set<std::string> stateNames;
+    for (const map::MapState& state : m.states) {
+        stateNames.insert("_" + state.name);
+    }
+    for (const map::ScriptStates& states : all) {
+        ++census.scripts;
+        census.sites += states.sites;
+        census.unfolded += states.unfolded;
+        countNumbers(m.scripts[states.script], census);
+        countPieces(at, states, census);
+        if (!states.stage()) {
+            census.leftOut += states.pieces.empty() ? 0 : 1;
+            if (!states.pieces.empty()) {
+                census.leftOutNames.insert(mapName + ": " + states.name);
+            }
+            continue;
+        }
+        ++census.stages;
+        census.multiPiece += states.pieces.size() > 1 ? 1 : 0;
+        if (stateNames.count(states.name) != 0) {
+            census.namedAfterStates.insert(mapName + ": " + states.name);
+        }
+    }
+    const std::vector<map::ScriptStates> stages = map::stageScripts(m);
+    census.stageMaps += stages.empty() ? 0 : 1;
+    census.overlaps += overlapsOf(stages);
+}
+
+/// The 16 scripts that set a piece to several numbers: switches of fire and
+/// beer, a bridge toggled, the vault and the bought things of the Tower.
+void checkLeftOut(const std::set<std::string>& names)
+{
+    CHECK(names == std::set<std::string>{"2P_Deathtrap.omp: ToggleFire", "2P_RockyRace.omp: BridgeToggle",
+                                         "ArcaniumMine.omp: b_switch_fire", "ArcaniumMine.omp: d_switch_fire1_2",
+                                         "ArcaniumMine.omp: d_switch_fire3_4", "ArcaniumMine.omp: f_fire_wheel",
+                                         "HomeyHalls1of2.omp: BEERFOUNTAIN", "HomeyHalls1of2.omp: BEERSWITCH_01_MINION",
+                                         "HomeyHalls1of2.omp: BEERSWITCH_02_MINION",
+                                         "HomeyHalls1of2.omp: BEERSWITCH_03_MINION",
+                                         "HomeyHalls1of2.omp: BEERSWITCH_E_MINION", "HomeyHalls2of2.omp: BEERFOUNTAIN",
+                                         "HomeyHalls2of2.omp: L2_ITSAMINION_2", "HomeyHalls2of2.omp: L2_ITSAMINION_4",
+                                         "Tower.omp: CS Buyable - OnEnd CS", "Tower.omp: Vault - In Tower Update"});
+}
+
+} // namespace
+
+TEST_CASE("census of the scripts that set states", "[map][stage][game][.sweep]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const TemplateFixture& templates = TemplateFixture::instance();
+    INFO(templates.failure());
+    REQUIRE(templates.index() != nullptr);
+    StateCensus census;
+    size_t mapFiles = 0;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::Map) {
+            continue;
+        }
+        ++mapFiles;
+        const Result<map::Map> m = map::loadMap(f.path);
+        REQUIRE(m);
+        countMap(file::toUtf8(f.relative.filename()), *m, *templates.index(), census);
+    }
+    CHECK(mapFiles == 37);
+    // 350 scripts of item 25 on 31 maps call SetState 1 135 times: the number
+    // a literal at 840, a folded global at 248 (all on the Tower), read at run
+    // time or with a piece read at run time at 143
+    CHECK(census.maps == 31);
+    CHECK(census.scripts == 350);
+    CHECK(census.sites == 1135);
+    CHECK(census.literal == 840);
+    CHECK(census.folded == 248);
+    CHECK(census.unfolded == 143);
+    // 928 pieces set by the constant sites, script by script: 829 carried by
+    // an entity of the map, 760 by a structure piece, 754 by an entity whose
+    // template lists states
+    CHECK(census.pieces == 928);
+    CHECK(census.named == 829);
+    CHECK(census.structures == 760);
+    CHECK(census.withStates == 754);
+    // 329 scripts on 29 maps a stage can be made of, 83 of them setting more
+    // than one piece; 16 set a piece to several numbers and are left out
+    CHECK(census.stages == 329);
+    CHECK(census.stageMaps == 29);
+    CHECK(census.multiPiece == 83);
+    CHECK(census.leftOut == 16);
+    checkLeftOut(census.leftOutNames);
+    // two stage scripts of one map that set a piece to different numbers:
+    // the order of a stage matters
+    CHECK(census.overlaps == 228);
+    // only the Tower names stage scripts after its map states
+    CHECK(census.namedAfterStates == std::set<std::string>{"Tower.omp: _S00_Broken", "Tower.omp: _S01_Heart",
+                                                           "Tower.omp: _S02_Scaff", "Tower.omp: _S03_Fixed"});
+    // outside the Tower 54 pieces go past state 0 to an entry that links no
+    // chunk (one way bridges, doors, gates, the tree of the elf main domain)
+    CHECK(census.pastZeroNoLink.size() == 54);
+    CHECK(census.pastZeroNoLink.count("Tower_Spawnpit.omp: ONEWAY_LAVA_A") == 1);
+    // the script events of the cutscenes call SetState too, outside item 25
+    CHECK(census.eventScripts == 151);
+    CHECK(census.eventSites == 287);
 }
