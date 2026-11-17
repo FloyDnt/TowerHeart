@@ -47,9 +47,10 @@ on the command line.
      model in the state picked
      is left out of the view while the *Outliner* still selects it. Its *Stage* list draws the map at a
      stage of the story: the scripts of the map that set the states of its pieces by numbers their byte
-     code holds (no script is run), each with a check and the count of the pieces it sets, a base stage
-     (`_S03_Fixed` on the Tower) before what is laid over it (a mistress level, the upgrades); the
-     checked ones give their pieces their states in that order over the *Structure states* number, and
+     code holds (no script is run), listed by name, each with a check and the count of the pieces it
+     sets. The checked ones give their pieces their states over the *Structure states* number, laid the
+     one that sets more pieces first (by name between two that set as many), so a base stage
+     (`_S03_Fixed` on the Tower) comes before what is laid over it (a mistress level, the upgrades), and
      picking a map state checks the script of its name with a leading `_` where the map has one. Click an object
      to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
      it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
@@ -534,7 +535,8 @@ thcli extract $pack --all raw\                 # every main list record
 ### Maps and cutscenes
 
 ```powershell
-thcli map $map                                 # terrain, camera, environment, resources, scripts, map states
+thcli map $map                                 # terrain, camera, environment, resources, scripts, map states,
+                                               # the scripts a stage can be made of, in the order laid
 thcli map $map --entities --root $game --csv entities.csv   # the placed objects, named from their templates
 thcli map $domain --root $game                 # with the root: the environment zones, their presets and radii
 thcli map $map --calls                         # the calls of its scripts and the arrows they draw

@@ -69,6 +69,50 @@ TEST_CASE("map --stage names the states a stage gives the pieces of the Tower", 
     CHECK(vault.error.find("sets VAULT to 8 numbers") != std::string::npos);
 }
 
+TEST_CASE("map lists the scripts a stage can be made of, in the order a stage is laid in", "[cli][stage][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::string tower = file::toUtf8(root / "Maps" / "Tower" / "Tower.omp");
+    const Ran listed = ran(th::cli::runMap, {"map", tower, "--json"});
+    REQUIRE(listed.code == 0);
+    const Result<json::Value> document = json::parse(listed.out);
+    REQUIRE(document);
+    const json::Value::Array& scripts = document->get("stageScripts").asArray();
+    REQUIRE(scripts.size() == 15);
+    std::string names;
+    for (const json::Value& script : scripts) {
+        names += (names.empty() ? "" : ",") + script.get("name").asString();
+    }
+    CHECK(names == "_S02_Scaff,_S04_Jewel,_S00_Broken,_S01_Heart,_S03_Fixed,_PQ_M01_Static,_S03_M02_Lvl2,"
+                   "_PQ_M02_Static,_PQ_M02_Bought,_S03_M01_Lvl1,_S03_M01_Lvl2,_S03_M02_Lvl1,_S03_All_Upgrades,"
+                   "_PQ_M01_Bought,CS Jewel - OnEnd - D5_CAPTUREJEWEL2");
+    CHECK(scripts[0].get("pieces").asInt() == 53);
+    CHECK(scripts[0].get("sites").asInt() == 53);
+    CHECK(scripts[0].get("unfolded").asInt() == 0);
+    CHECK(scripts[5].get("sites").asInt() == 29); // _PQ_M01_Static sets 28 pieces at 29 sites
+
+    // the text: one line per script, in the same order; a name of it goes
+    // back to --stage as it is
+    const Ran text = ran(th::cli::runMap, {"map", tower});
+    REQUIRE(text.code == 0);
+    const size_t block = text.out.find("stage scripts: 15, in the order a stage is laid in");
+    REQUIRE(block != std::string::npos);
+    const size_t fixed = text.out.find("  _S03_Fixed: pieces 50, sites 50, read at run time 0\n");
+    REQUIRE(fixed != std::string::npos);
+    CHECK(fixed > block);
+    CHECK(text.out.find("  _S00_Broken: pieces 50") < fixed);
+    CHECK(ran(th::cli::runMap, {"map", tower, "--stage", "CS Jewel - OnEnd - D5_CAPTUREJEWEL2"}).code == 0);
+
+    // a map whose scripts set no state lists none
+    const std::string plunder = file::toUtf8(root / "Maps" / "mpmaps" / "2P_Plunder.omp");
+    const Ran none = ran(th::cli::runMap, {"map", plunder, "--json"});
+    REQUIRE(none.code == 0);
+    const Result<json::Value> empty = json::parse(none.out);
+    REQUIRE(empty);
+    CHECK(empty->get("stageScripts").asArray().empty());
+    CHECK(ran(th::cli::runMap, {"map", plunder}).out.find("stage scripts: none\n") != std::string::npos);
+}
+
 TEST_CASE("action --slots --priorities --json prints one object of the two documents", "[cli]")
 {
     const std::filesystem::path dir = scratchFolder("th_cli_action");

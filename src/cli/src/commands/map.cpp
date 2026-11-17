@@ -84,6 +84,8 @@ struct MapRun
     std::map<u32, std::string> zoneTails;  // entity id -> the tail of its line
     std::optional<json::Value> written;    // the CSV of --csv, as the document lists it
     std::optional<map::StageStates> stage; // --stage: the states its scripts give the pieces
+    /// The scripts a stage can be made of, in the order a stage is laid in.
+    std::vector<map::ScriptStates> stageScripts;
 
     /// What the entity report reads; needs the templates of --root.
     [[nodiscard]] exporter::EntityReport report() const
@@ -417,6 +419,39 @@ json::Value stageJson(const map::StageStates& stage)
     return out;
 }
 
+/// The scripts of item 25 a stage can be made of, in the order a stage is
+/// laid in (map::stageScripts), which is the order --stage takes them in:
+/// the pieces each sets, its SetState sites and how many of those read their
+/// piece or number at run time.
+json::Value stageScriptsJson(const std::vector<map::ScriptStates>& scripts)
+{
+    json::Value out = json::Value::array();
+    for (const map::ScriptStates& script : scripts) {
+        json::Value item = json::Value::object();
+        item.set("name", script.name);
+        item.set("pieces", script.pieces.size());
+        item.set("sites", script.sites);
+        item.set("unfolded", script.unfolded);
+        out.push(std::move(item));
+    }
+    return out;
+}
+
+/// Prints the block of the scripts a stage can be made of.
+void printStageScripts(const MapRun& run)
+{
+    if (run.stageScripts.empty()) {
+        line("stage scripts: none");
+        return;
+    }
+    line("stage scripts: {}, in the order a stage is laid in (more pieces first, then by name)",
+         run.stageScripts.size());
+    for (const map::ScriptStates& script : run.stageScripts) {
+        line("  {}: pieces {}, sites {}, read at run time {}", script.name, script.pieces.size(), script.sites,
+             script.unfolded);
+    }
+}
+
 /// Prints the line of --stage.
 void printStage(const MapRun& run)
 {
@@ -527,6 +562,7 @@ json::Value mapJson(const MapRun& run)
     // the map states of item 35 and the start state of item 31
     out.set("states", statesJson(m));
     out.set("startState", startStateJson(m));
+    out.set("stageScripts", stageScriptsJson(run.stageScripts));
     out.set("warnings", warningsJson(m));
     if (run.templates) {
         out.set("counts", templateCountsJson(m, *run.templates));
@@ -812,6 +848,7 @@ void printMapText(const MapRun& run)
     printLights(run.m);
     printZones(run);
     printStates(run.m);
+    printStageScripts(run);
     printStage(run);
     if (run.calls) {
         printCalls(run.m, *run.calls);
@@ -856,9 +893,9 @@ constexpr Form kMapForms[] = {
     {.id = "map",
      .usage = "thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>] "
               "[--stage <script>[,<script>]]",
-     .description = "map summary (terrain, groups, camera, references); --calls the calls of its scripts and the "
-                    "arrows they draw; --root resolves template names; --stage the states the scripts named give "
-                    "the pieces",
+     .description = "map summary (terrain, groups, camera, references, the scripts a stage can be made of); "
+                    "--calls the calls of its scripts and the arrows they draw; --root resolves template names; "
+                    "--stage the states the scripts named give the pieces",
      .arguments = kMapArguments,
      .options = kMapOptions},
     {.id = "map.csv",
@@ -890,6 +927,7 @@ int runMap(const Args& args)
         run.calls = map::buildScriptCalls(run.m, map::MapScriptIndex::build(run.m));
     }
     run.families = familyCounts(run.m);
+    run.stageScripts = map::stageScripts(run.m);
     if (args.has("stage")) {
         Result<map::StageStates> stage = map::stageStates(run.m, map::splitStageNames(args.get("stage")));
         if (!stage) {
