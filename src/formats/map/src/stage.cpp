@@ -1,0 +1,199 @@
+#include <th/map/stage.hpp>
+#include <th/script/call_sites.hpp>
+#include <th/script/lua50.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+namespace th::map {
+
+namespace {
+
+/// The number of a site as a state: a constant that is a whole number.
+std::optional<int> stateNumber(const script::CallArgument& argument)
+{
+    if (argument.kind != script::ArgKind::Number || std::floor(argument.number) != argument.number ||
+        std::fabs(argument.number) > 1.0e6) {
+        return std::nullopt;
+    }
+    return static_cast<int>(argument.number);
+}
+
+/// The SetState sites of one chunk, in code order.
+std::vector<script::CallSite> setStateSites(const ScriptEntry& entry)
+{
+    std::vector<script::CallSite> out;
+    if (entry.bytecode.empty()) {
+        return out;
+    }
+    const Result<script::LuaChunk> chunk = script::parseChunk(entry.bytecode);
+    if (!chunk) {
+        return out;
+    }
+    for (script::CallSite& site : script::callSites(*chunk)) {
+        if (site.function == kSetState) {
+            out.push_back(std::move(site));
+        }
+    }
+    return out;
+}
+
+/// The piece and the number of a site, when both are constants.
+bool constantSite(const script::CallSite& site, std::string& piece, int& number)
+{
+    if (site.openEnded || site.arguments.size() < 2 || site.arguments[0].kind != script::ArgKind::String) {
+        return false;
+    }
+    const std::optional<int> n = stateNumber(site.arguments[1]);
+    if (!n) {
+        return false;
+    }
+    piece = site.arguments[0].text;
+    number = *n;
+    return true;
+}
+
+ScriptStates statesOf(const Map& map, size_t index)
+{
+    ScriptStates out;
+    out.script = index;
+    out.name = map.scripts[index].name;
+    for (const script::CallSite& site : setStateSites(map.scripts[index])) {
+        ++out.sites;
+        std::string piece;
+        int number = 0;
+        if (constantSite(site, piece, number)) {
+            out.pieces[piece].insert(number);
+        } else {
+            ++out.unfolded;
+        }
+    }
+    return out;
+}
+
+const ScriptEntry* scriptNamed(const Map& map, const std::string& name, size_t& index)
+{
+    for (size_t i = 0; i < map.scripts.size(); ++i) {
+        if (map.scripts[i].name == name) {
+            index = i;
+            return &map.scripts[i];
+        }
+    }
+    return nullptr;
+}
+
+/// Why a script is no stage, for the refusal.
+std::string notAStage(const ScriptStates& states)
+{
+    for (const auto& [piece, numbers] : states.pieces) {
+        if (numbers.size() > 1) {
+            return "script \"" + states.name + "\" sets " + piece + " to " + std::to_string(numbers.size()) +
+                   " numbers: it chooses at run time and is no stage";
+        }
+    }
+    return "script \"" + states.name + "\" sets no piece to a constant state";
+}
+
+using Names = std::unordered_map<std::string, std::vector<u32>>;
+
+Names entityNames(const Map& map)
+{
+    Names names;
+    for (const EntityGroup& group : map.groups) {
+        for (const Entity& entity : group.entities) {
+            if (!entity.scriptName.empty()) {
+                names[entity.scriptName].push_back(entity.id);
+            }
+        }
+    }
+    return names;
+}
+
+/// A stage as its scripts are laid one over the other.
+struct StageBuilder
+{
+    Names names;
+    StageStates stage;
+    std::set<std::string> missing;
+
+    /// One script over what the stage holds so far, the latest of its scripts.
+    void apply(const ScriptEntry& entry)
+    {
+        const size_t place = stage.scripts.size() - 1;
+        for (const script::CallSite& site : setStateSites(entry)) {
+            std::string piece;
+            int number = 0;
+            if (!constantSite(site, piece, number)) {
+                stage.unfolded.push_back(UnfoldedSite{entry.name, site.line, script::callText(site)});
+                continue;
+            }
+            const auto carriers = names.find(piece);
+            if (carriers == names.end()) {
+                missing.insert(piece);
+                continue;
+            }
+            for (const u32 id : carriers->second) {
+                stage.pieces[id] = PieceState{number, place};
+            }
+        }
+    }
+};
+
+} // namespace
+
+bool ScriptStates::stage() const
+{
+    return !pieces.empty() &&
+           std::all_of(pieces.begin(), pieces.end(), [](const auto& piece) { return piece.second.size() == 1; });
+}
+
+std::vector<ScriptStates> scriptStates(const Map& map)
+{
+    std::vector<ScriptStates> out;
+    for (size_t i = 0; i < map.scripts.size(); ++i) {
+        ScriptStates states = statesOf(map, i);
+        if (states.sites != 0) {
+            out.push_back(std::move(states));
+        }
+    }
+    return out;
+}
+
+std::vector<ScriptStates> stageScripts(const Map& map)
+{
+    std::vector<ScriptStates> out = scriptStates(map);
+    std::erase_if(out, [](const ScriptStates& states) { return !states.stage(); });
+    std::stable_sort(out.begin(), out.end(),
+                     [](const ScriptStates& a, const ScriptStates& b) { return a.pieces.size() > b.pieces.size(); });
+    return out;
+}
+
+const PieceState* StageStates::find(u32 entityId) const
+{
+    const auto found = pieces.find(entityId);
+    return found == pieces.end() ? nullptr : &found->second;
+}
+
+Result<StageStates> stageStates(const Map& map, const std::vector<std::string>& scripts)
+{
+    StageBuilder builder;
+    builder.names = entityNames(map);
+    for (const std::string& name : scripts) {
+        size_t index = 0;
+        const ScriptEntry* entry = scriptNamed(map, name, index);
+        if (entry == nullptr) {
+            return Error("the map holds no script \"" + name + "\"");
+        }
+        const ScriptStates states = statesOf(map, index);
+        if (!states.stage()) {
+            return Error(notAStage(states));
+        }
+        builder.stage.scripts.push_back(name);
+        builder.apply(*entry);
+    }
+    builder.stage.missing.assign(builder.missing.begin(), builder.missing.end());
+    return std::move(builder.stage);
+}
+
+} // namespace th::map

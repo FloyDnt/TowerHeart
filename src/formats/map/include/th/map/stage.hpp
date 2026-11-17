@@ -1,0 +1,89 @@
+#pragma once
+
+#include <th/core/result.hpp>
+#include <th/core/types.hpp>
+#include <th/map/map.hpp>
+
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+// A stage of the story: the states the scripts of a map give its pieces,
+// read off their byte code. SetState(piece, n) shows entry 40 + n of the
+// states of the piece; the scripts of the Tower named after its map states
+// (_S00_Broken to _S04_Jewel) set every piece of the building so, and others
+// lay the mistress levels, the upgrades and the private quarters over them.
+// No script is run: a site counts when its piece and its number are
+// constants, a number through a global the chunk set to a literal included,
+// and one that reads its number at run time (GetMetaInt("Buy_...")) sets
+// nothing.
+namespace th::map {
+
+/// The script API function that sets the state of a piece.
+inline constexpr std::string_view kSetState = "SetState";
+
+/// The SetState calls of one script of item 25.
+struct ScriptStates
+{
+    size_t script = 0; // index into Map::scripts
+    std::string name;
+    size_t sites = 0;    // SetState calls
+    size_t unfolded = 0; // of them, the ones whose piece or number is no constant
+    /// The numbers the constant sites set, by the script name of the piece.
+    std::map<std::string, std::set<int>> pieces;
+
+    /// A script a stage is made of: it sets a piece, and no piece to two
+    /// numbers. One that chooses by what the player owns (the vault by the
+    /// gold, eight numbers) is none.
+    [[nodiscard]] bool stage() const;
+};
+
+/// Every script of item 25 that calls SetState, in the order of the item; a
+/// script whose byte code does not parse calls nothing.
+[[nodiscard]] std::vector<ScriptStates> scriptStates(const Map& map);
+
+/// The scripts of scriptStates that a stage is made of, a base before what is
+/// laid over it: the more pieces a script sets the earlier it stands, the
+/// order of item 25 between two that set as many.
+[[nodiscard]] std::vector<ScriptStates> stageScripts(const Map& map);
+
+/// The state a stage gives one entity, and which of its scripts gave it.
+struct PieceState
+{
+    int state = 0;
+    size_t script = 0; // index into StageStates::scripts
+
+    friend bool operator==(const PieceState&, const PieceState&) = default;
+};
+
+/// A SetState site of a stage that sets nothing: its piece or its number is
+/// read at run time.
+struct UnfoldedSite
+{
+    std::string script;
+    i32 line = 0;     // source line, 0 when the chunk keeps none
+    std::string call; // the call as one line of source
+};
+
+/// The states a list of scripts gives the entities of a map.
+struct StageStates
+{
+    std::vector<std::string> scripts; // in the order they were applied
+    /// By entity id: every entity carrying a piece name a script set, the
+    /// later script winning a piece both set.
+    std::unordered_map<u32, PieceState> pieces;
+    std::vector<UnfoldedSite> unfolded;
+    /// Piece names the scripts set that no entity of the map carries, sorted.
+    std::vector<std::string> missing;
+
+    [[nodiscard]] const PieceState* find(u32 entityId) const;
+};
+
+/// Applies the scripts named, in order. Refused by name: a script the map
+/// does not hold, and one that is no stage (ScriptStates::stage).
+[[nodiscard]] Result<StageStates> stageStates(const Map& map, const std::vector<std::string>& scripts);
+
+} // namespace th::map
