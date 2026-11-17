@@ -83,6 +83,41 @@ std::string statesOf(const map::StageStates& stage)
 
 } // namespace
 
+TEST_CASE("a stage is listed by name and laid by the pieces its scripts set", "[map][stage]")
+{
+    map::Map m;
+    map::EntityGroup group;
+    group.name = "BASE";
+    group.entities = {pieceNamed(1, "A"), pieceNamed(2, "B"), pieceNamed(3, "C")};
+    m.groups.push_back(group);
+    m.scripts.push_back(scriptOf("zeta", "SetState(\"A\", 2)\nSetState(\"B\", 2)\n"));
+    m.scripts.push_back(scriptOf("Upper", "SetState(\"C\", 3)\n"));
+    m.scripts.push_back(scriptOf("alpha", "SetState(\"A\", 1)\nSetState(\"C\", 1)\n"));
+    m.scripts.push_back(scriptOf("big", "SetState(\"A\", 0)\nSetState(\"B\", 0)\nSetState(\"C\", 0)\n"));
+
+    // laid: more pieces first, by name between two that set as many
+    std::vector<std::string> laidOrder;
+    for (const map::ScriptStates& script : map::stageScripts(m)) {
+        laidOrder.push_back(script.name);
+    }
+    CHECK(laidOrder == std::vector<std::string>{"big", "alpha", "zeta", "Upper"});
+    // shown: the order of the bytes of the name, capitals first
+    CHECK(map::stageNamesByName(map::stageScripts(m)) == std::vector<std::string>{"Upper", "alpha", "big", "zeta"});
+    // the checks of the list in the order laid, a name the map lacks last
+    const std::vector<std::string> laid = map::layStage(map::stageScripts(m), {"zeta", "nope", "Upper", "alpha"});
+    CHECK(laid == std::vector<std::string>{"alpha", "zeta", "Upper", "nope"});
+    // applied in that order: zeta wins A over alpha, Upper wins C
+    const Result<map::StageStates> stage = map::stageStates(m, {"alpha", "zeta", "Upper"});
+    REQUIRE(stage.ok());
+    CHECK(stage->stateOf(1, -1) == 2);
+    CHECK(stage->stateOf(2, -1) == 2);
+    CHECK(stage->stateOf(3, -1) == 3);
+    // --map-stage and the command line keep the order they are given
+    const Result<map::StageStates> given = map::stageStates(m, {"zeta", "alpha"});
+    REQUIRE(given.ok());
+    CHECK(given->stateOf(1, -1) == 1);
+}
+
 TEST_CASE("a stage gives its pieces the states its scripts set, the later script winning", "[map][stage]")
 {
     const map::Map m = builtMap();
@@ -157,10 +192,19 @@ TEST_CASE("the stage scripts of the Tower, a base before what is laid over it", 
     }
     // the base stages first, then what is laid over them; the vault and the
     // bought things choose at run time and are none
-    CHECK(names == std::vector<std::string>{"_S02_Scaff", "_S04_Jewel", "_S01_Heart", "_S00_Broken", "_S03_Fixed",
+    CHECK(names == std::vector<std::string>{"_S02_Scaff", "_S04_Jewel", "_S00_Broken", "_S01_Heart", "_S03_Fixed",
                                             "_PQ_M01_Static", "_S03_M02_Lvl2", "_PQ_M02_Static", "_PQ_M02_Bought",
                                             "_S03_M01_Lvl1", "_S03_M01_Lvl2", "_S03_M02_Lvl1", "_S03_All_Upgrades",
                                             "_PQ_M01_Bought", "CS Jewel - OnEnd - D5_CAPTUREJEWEL2"});
+    // the Stage list shows them by name: the story reads top to bottom
+    CHECK(map::stageNamesByName(map::stageScripts(*tower)) ==
+          std::vector<std::string>{"CS Jewel - OnEnd - D5_CAPTUREJEWEL2", "_PQ_M01_Bought", "_PQ_M01_Static",
+                                   "_PQ_M02_Bought", "_PQ_M02_Static", "_S00_Broken", "_S01_Heart", "_S02_Scaff",
+                                   "_S03_All_Upgrades", "_S03_Fixed", "_S03_M01_Lvl1", "_S03_M01_Lvl2", "_S03_M02_Lvl1",
+                                   "_S03_M02_Lvl2", "_S04_Jewel"});
+    // a level checked above the fixed tower in the list is laid over it
+    const std::vector<std::string> laid = map::layStage(map::stageScripts(*tower), {"_S03_M01_Lvl1", "_S03_Fixed"});
+    CHECK(laid == std::vector<std::string>{"_S03_Fixed", "_S03_M01_Lvl1"});
     CHECK(pieces == std::map<std::string, size_t>{{"_S00_Broken", 50},
                                                   {"_S01_Heart", 50},
                                                   {"_S02_Scaff", 53},

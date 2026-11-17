@@ -894,13 +894,14 @@ void addStateRows(const EntityView& view)
     }
     const render::MapObjects& objects = view.scene.objects;
     const int shown = objects.stateOf(view.entity.id);
+    // the stage first: the states below it fill the height of the dock
+    addStageRow(view, objects);
     auto* states = entityRow(view.tree, QStringLiteral("States"), QStringLiteral("state %1 shown").arg(shown));
     states->setToolTip(1, QStringLiteral("The states field 70 of the template lists, each with the model its link "
                                          "names; the one shown is marked: the one the Stage of the Map panel gives "
                                          "the piece, else the Structure state. A link without a chunk leaves the "
                                          "model of the template (field 50), and the stand-in of the tower draws "
                                          "nothing"));
-    addStageRow(view, objects);
     for (size_t n = 0; n < tpl->states.size(); ++n) {
         const map::TemplateState& link = tpl->states[n];
         const QString name = QString::fromStdString(link.name);

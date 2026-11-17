@@ -45,10 +45,21 @@ struct ScriptStates
 /// script whose byte code does not parse calls nothing.
 [[nodiscard]] std::vector<ScriptStates> scriptStates(const Map& map);
 
-/// The scripts of scriptStates that a stage is made of, a base before what is
-/// laid over it: the more pieces a script sets the earlier it stands, the
-/// order of item 25 between two that set as many.
+/// The scripts of scriptStates that a stage is made of, in the order a stage
+/// is laid in, a base before what is laid over it: the more pieces a script
+/// sets the earlier it stands, by name (the order of its bytes) between two
+/// that set as many.
 [[nodiscard]] std::vector<ScriptStates> stageScripts(const Map& map);
+
+/// The names of `scripts` in the order a reader looks for them: the order of
+/// the bytes of the name, so the stages of the Tower read top to bottom from
+/// _S00_Broken to _S04_Jewel.
+[[nodiscard]] std::vector<std::string> stageNamesByName(const std::vector<ScriptStates>& scripts);
+
+/// The scripts `checked` in the order they are laid: the order of `laid`
+/// (stageScripts), a name it lacks after the others in the order given.
+[[nodiscard]] std::vector<std::string> layStage(const std::vector<ScriptStates>& laid,
+                                                const std::vector<std::string>& checked);
 
 /// The state a stage gives one entity, and which of its scripts gave it.
 struct PieceState

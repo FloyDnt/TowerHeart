@@ -164,8 +164,43 @@ std::vector<ScriptStates> stageScripts(const Map& map)
 {
     std::vector<ScriptStates> out = scriptStates(map);
     std::erase_if(out, [](const ScriptStates& states) { return !states.stage(); });
-    std::stable_sort(out.begin(), out.end(),
-                     [](const ScriptStates& a, const ScriptStates& b) { return a.pieces.size() > b.pieces.size(); });
+    std::stable_sort(out.begin(), out.end(), [](const ScriptStates& a, const ScriptStates& b) {
+        if (a.pieces.size() != b.pieces.size()) {
+            return a.pieces.size() > b.pieces.size();
+        }
+        return a.name < b.name;
+    });
+    return out;
+}
+
+std::vector<std::string> stageNamesByName(const std::vector<ScriptStates>& scripts)
+{
+    std::vector<std::string> names;
+    names.reserve(scripts.size());
+    for (const ScriptStates& script : scripts) {
+        names.push_back(script.name);
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+std::vector<std::string> layStage(const std::vector<ScriptStates>& laid, const std::vector<std::string>& checked)
+{
+    std::vector<std::string> out;
+    out.reserve(checked.size());
+    const auto add = [&out](const std::string& name) {
+        if (std::find(out.begin(), out.end(), name) == out.end()) {
+            out.push_back(name);
+        }
+    };
+    for (const ScriptStates& script : laid) {
+        if (std::find(checked.begin(), checked.end(), script.name) != checked.end()) {
+            add(script.name);
+        }
+    }
+    for (const std::string& name : checked) {
+        add(name);
+    }
     return out;
 }
 

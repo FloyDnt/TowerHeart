@@ -18,7 +18,6 @@ class QVBoxLayout;
 
 namespace th::map {
 struct Map;
-struct ScriptStates;
 } // namespace th::map
 namespace th::render {
 struct MapScene;
@@ -116,9 +115,10 @@ private:
     void refreshStructureStates(const render::MapScene* scene);
     /// The scripts of a stage, checked as the scene was drawn.
     void refreshStage(const render::MapScene* scene);
-    /// The rows of the Stage list name `scripts`, in their order.
-    [[nodiscard]] bool stageRowsAre(const std::vector<map::ScriptStates>& scripts) const;
-    /// Draws the open map at the stage the checks name, in the order of the list.
+    /// The rows of the Stage list are `names`, in their order.
+    [[nodiscard]] bool stageRowsAre(const std::vector<std::string>& names) const;
+    /// Draws the open map at the stage the checks name, laid in the order of
+    /// the map (map::layStage), not in the order of the rows.
     void publishStage();
     /// A map state picked: the script of its name with a leading _ checked,
     /// the others unchecked, where the list holds one. True when it did.

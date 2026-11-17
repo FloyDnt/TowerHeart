@@ -295,12 +295,13 @@ void MapPanel::addStageList(QVBoxLayout* switches)
     switches->addWidget(m_stage);
     m_stage->setToolTip(
         QStringLiteral("A stage of the story: the scripts of the map that set the states of its pieces "
-                       "(SetState with a piece and a number the byte code holds; no script is run). The checked "
-                       "ones are laid one over the other in the order of the list, a base before what is laid over "
-                       "it, a later one winning a piece both set; the pieces none of them sets keep the Structure "
-                       "state. Beside each script the count of the pieces it sets. A script that sets a piece to "
-                       "several numbers, choosing by what the player owns, is not offered. Picking a map state "
-                       "checks the script of its name with a leading _ where the map has one"));
+                       "(SetState with a piece and a number the byte code holds; no script is run), listed by "
+                       "name. The checked ones are laid one over the other, the one that sets more pieces first and "
+                       "by name between two that set as many, so a base comes before what is laid over it and a "
+                       "later one wins a piece both set; the pieces none of them sets keep the Structure state. "
+                       "Beside each script the count of the pieces it sets. A script that sets a piece to several "
+                       "numbers, choosing by what the player owns, is not offered. Picking a map state checks the "
+                       "script of its name with a leading _ where the map has one"));
     connect(m_stage, &QListWidget::itemChanged, this, [this](QListWidgetItem*) {
         if (!m_loading) {
             publishStage();
@@ -315,18 +316,21 @@ void MapPanel::refreshStage(const render::MapScene* scene)
     static const std::vector<std::string> noStage;
     const std::vector<map::ScriptStates>& scripts = scene != nullptr ? scene->objects.stageScripts : noScripts;
     const std::vector<std::string>& drawn = scene != nullptr ? scene->objects.stage.scripts : noStage;
-    // the rows are filled again only when the scripts change: a reading of
-    // the same map moves the checks alone, so the current row and the place
-    // of the scroll stay where the hand left them
-    if (!stageRowsAre(scripts)) {
+    // the rows stand by name; they are filled again only when the scripts
+    // change: a reading of the same map moves the checks alone, so the
+    // current row and the place of the scroll stay where the hand left them
+    const std::vector<std::string> names = map::stageNamesByName(scripts);
+    if (!stageRowsAre(names)) {
         m_stage->clear();
-        for (const map::ScriptStates& script : scripts) {
+        for (const std::string& name : names) {
+            const auto script = std::find_if(scripts.begin(), scripts.end(),
+                                             [&name](const map::ScriptStates& s) { return s.name == name; });
             auto* item =
-                new QListWidgetItem(QStringLiteral("%1 (%2)").arg(QString::fromStdString(script.name),
-                                                                  plural(script.pieces.size(), QStringLiteral("piece"),
+                new QListWidgetItem(QStringLiteral("%1 (%2)").arg(QString::fromStdString(name),
+                                                                  plural(script->pieces.size(), QStringLiteral("piece"),
                                                                          QStringLiteral("pieces"))),
                                     m_stage);
-            item->setData(Qt::UserRole, QString::fromStdString(script.name));
+            item->setData(Qt::UserRole, QString::fromStdString(name));
             item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         }
     }
@@ -341,13 +345,13 @@ void MapPanel::refreshStage(const render::MapScene* scene)
     m_loading = loading;
 }
 
-bool MapPanel::stageRowsAre(const std::vector<map::ScriptStates>& scripts) const
+bool MapPanel::stageRowsAre(const std::vector<std::string>& names) const
 {
-    if (static_cast<size_t>(m_stage->count()) != scripts.size()) {
+    if (static_cast<size_t>(m_stage->count()) != names.size()) {
         return false;
     }
     for (int row = 0; row < m_stage->count(); ++row) {
-        if (m_stage->item(row)->data(Qt::UserRole).toString().toStdString() != scripts[static_cast<size_t>(row)].name) {
+        if (m_stage->item(row)->data(Qt::UserRole).toString().toStdString() != names[static_cast<size_t>(row)]) {
             return false;
         }
     }
@@ -356,14 +360,16 @@ bool MapPanel::stageRowsAre(const std::vector<map::ScriptStates>& scripts) const
 
 void MapPanel::publishStage()
 {
-    std::vector<std::string> scripts;
+    std::vector<std::string> checked;
     for (int row = 0; row < m_stage->count(); ++row) {
         const QListWidgetItem* item = m_stage->item(row);
         if (item->checkState() == Qt::Checked) {
-            scripts.push_back(item->data(Qt::UserRole).toString().toStdString());
+            checked.push_back(item->data(Qt::UserRole).toString().toStdString());
         }
     }
-    m_context.setMapViewStage(scripts);
+    // the rows stand by name, the scripts are laid in the order of the map
+    const std::shared_ptr<render::MapScene>& scene = m_context.mapScene();
+    m_context.setMapViewStage(scene ? map::layStage(scene->objects.stageScripts, checked) : checked);
 }
 
 bool MapPanel::checkStageOf(const std::string& stateName)
