@@ -1,9 +1,11 @@
+#include <th/map/stage.hpp>
 #include <th/render/map_edit.hpp>
 #include <th/render/map_markers.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -139,6 +141,50 @@ void removeEntity(MapObjects& objects, std::vector<MapZone>& zones, u32 entityId
     objects.stats.placed -= std::min(objects.stats.placed, removed);
 }
 
+/// The stage the scene shows read again off the file after the edit, when
+/// every piece the scene keeps is drawn in the state that stage gives it: a
+/// copy is drawn in the state of its original, so a copy that left the script
+/// name behind, or a new entity whose instances came from another of its
+/// template, may need the model of another state, which only a build reads.
+/// Nothing when one does, or when the stage is refused.
+std::optional<map::StageStates> stageAfter(const MapObjects& before, const MapObjects& after, const map::Map& map,
+                                           std::span<const MapEntityUpdate> updates)
+{
+    if (before.stage.scripts.empty()) {
+        return before.stage;
+    }
+    Result<map::StageStates> stage = map::stageStates(map, before.stage.scripts);
+    if (!stage) {
+        return std::nullopt;
+    }
+    std::unordered_map<u32, u32> copiedFrom;
+    for (const MapEntityUpdate& update : updates) {
+        if (update.change == MapEntityChange::Added) {
+            copiedFrom[update.entityId] = update.sourceId;
+        }
+    }
+    const auto drawn = [&](u32 entityId) {
+        for (auto source = copiedFrom.find(entityId); source != copiedFrom.end(); source = copiedFrom.find(entityId)) {
+            entityId = source->second;
+        }
+        return before.stateOf(entityId);
+    };
+    const auto same = [&](u32 entityId) { return drawn(entityId) == stage->stateOf(entityId, after.state); };
+    for (const MapModel& model : after.models) {
+        for (const MapInstance& instance : model.instances) {
+            if (!same(instance.entityId)) {
+                return std::nullopt;
+            }
+        }
+    }
+    for (const MapUndrawnPiece& piece : after.undrawn) {
+        if (!same(piece.entityId)) {
+            return std::nullopt;
+        }
+    }
+    return std::move(*stage);
+}
+
 /// The group and entity indices of every instance, undrawn place and zone read
 /// off the file after the edit; false when one names an entity it lacks.
 bool readPlaces(MapObjects& objects, std::vector<MapZone>& zones, const std::unordered_map<u32, EntityPlace>& places)
@@ -167,6 +213,38 @@ bool readPlaces(MapObjects& objects, std::vector<MapZone>& zones, const std::uno
     for (MapZone& zone : zones) {
         if (!take(zone.zone.entityId, zone.zone.group, zone.zone.entity)) {
             return false;
+        }
+    }
+    return true;
+}
+
+/// The markers after the edit, which follow from the file and the instances,
+/// given the items the batches of `before` were uploaded into; false when one
+/// of them is a batch the scene never had, which would need an upload. A
+/// batch left with nothing stays, empty, so the filter clears its buffer.
+bool keepMarkerItems(MapMarkers& markers, MapMarkers& before)
+{
+    std::vector<bool> kept(before.batches.size(), false);
+    for (MapMarkerBatch& batch : markers.batches) {
+        bool matched = false;
+        for (size_t i = 0; i < before.batches.size(); ++i) {
+            if (!kept[i] && sameBatch(batch, before.batches[i])) {
+                batch.item = before.batches[i].item;
+                kept[i] = true;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched && !batch.markers.empty()) {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < before.batches.size(); ++i) {
+        if (!kept[i]) {
+            MapMarkerBatch empty = std::move(before.batches[i]);
+            empty.transforms.clear();
+            empty.markers.clear();
+            markers.batches.push_back(std::move(empty));
         }
     }
     return true;
@@ -270,34 +348,15 @@ bool updateMapScene(MapScene& built, const map::Map& map, std::span<const MapEnt
     if (!readPlaces(objects, zones, places)) {
         return false;
     }
-
-    // the markers follow from the file and the instances; each batch draws
-    // through the item it was uploaded into, so a batch the scene never had
-    // would need an upload
-    MapMarkers markers = buildMapMarkers(map, objects);
-    std::vector<bool> kept(built.markers.batches.size(), false);
-    for (MapMarkerBatch& batch : markers.batches) {
-        bool matched = false;
-        for (size_t i = 0; i < built.markers.batches.size(); ++i) {
-            if (!kept[i] && sameBatch(batch, built.markers.batches[i])) {
-                batch.item = built.markers.batches[i].item;
-                kept[i] = true;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched && !batch.markers.empty()) {
-            return false;
-        }
+    std::optional<map::StageStates> stage = stageAfter(built.objects, objects, map, updates);
+    if (!stage) {
+        return false;
     }
-    // a batch left with nothing stays, empty, so the filter clears its buffer
-    for (size_t i = 0; i < built.markers.batches.size(); ++i) {
-        if (!kept[i]) {
-            MapMarkerBatch empty = std::move(built.markers.batches[i]);
-            empty.transforms.clear();
-            empty.markers.clear();
-            markers.batches.push_back(std::move(empty));
-        }
+    objects.stage = std::move(*stage);
+
+    MapMarkers markers = buildMapMarkers(map, objects);
+    if (!keepMarkerItems(markers, built.markers)) {
+        return false;
     }
 
     built.objects = std::move(objects);

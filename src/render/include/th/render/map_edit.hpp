@@ -55,14 +55,17 @@ enum class MapEntityChange : u8
 /// group down by one, a copy stands at the end of its group), the markers sorted
 /// again from the file and the instances (buildMapMarkers(), every batch
 /// keeping the item it was uploaded into), the links and the lights read
-/// again, and the pick ids numbered again. The calls of the scripts are the
-/// caller's (map::buildScriptCalls() over the same map).
+/// again, the stage shown (MapObjects::stage) applied to `map` again, and the
+/// pick ids numbered again. The calls of the scripts are the caller's
+/// (map::buildScriptCalls() over the same map).
 ///
 /// False, with `built` left as it was, when the scene cannot follow without
 /// the packs or an upload: an entity `map` does not hold (or still holds,
 /// for a removal), an instance of an entity the file no longer carries, a
-/// marker batch the scene never uploaded. The caller then builds the scene
-/// of the map again.
+/// marker batch the scene never uploaded, a stage `map` refuses, or a copy
+/// the stage gives another state than the one its original is drawn in (a
+/// copy without the script name of a piece the stage sets). The caller then
+/// builds the scene of the map again.
 [[nodiscard]] bool updateMapScene(MapScene& built, const map::Map& map, MapEntityChange change, u32 entityId,
                                   u32 sourceId = 0);
 
