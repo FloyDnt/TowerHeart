@@ -16,6 +16,7 @@
 #include <th/lab/schema.hpp>
 #include <th/map/map.hpp>
 #include <th/map/script_calls.hpp>
+#include <th/map/stage.hpp>
 #include <th/render/map_gizmo.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_scene.hpp>
@@ -816,9 +817,9 @@ void addIdentityRows(const EntityView& view, const AppContext& context)
         }
     } else {
         // a structure piece whose state shown has no model draws nothing at all
-        row(QStringLiteral("Model"), pick.undrawn >= 0
-                                         ? QStringLiteral("none in the state shown (%1)").arg(scene.objects.state)
-                                         : QStringLiteral("marker"));
+        row(QStringLiteral("Model"),
+            pick.undrawn >= 0 ? QStringLiteral("none in the state shown (%1)").arg(scene.objects.stateOf(entity.id))
+                              : QStringLiteral("marker"));
     }
 
     row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity.family())));
@@ -857,6 +858,31 @@ void addPivotRow(const EntityView& view)
                .arg(vectorText(Vec3{box.center.x, box.center.y, box.center.z})));
 }
 
+/// Which script of the stage drawn set the state of a piece, while a stage is.
+void addStageRow(const EntityView& view, const render::MapObjects& objects)
+{
+    if (objects.stage.scripts.empty()) {
+        return;
+    }
+    const map::PieceState* piece = objects.stage.find(view.entity.id);
+    QTreeWidgetItem* stage = nullptr;
+    if (piece != nullptr && piece->script < objects.stage.scripts.size()) {
+        stage = entityRow(view.tree, QStringLiteral("Stage"),
+                          QStringLiteral("state %1 set by %2")
+                              .arg(piece->state)
+                              .arg(QString::fromStdString(objects.stage.scripts[piece->script])));
+    } else {
+        stage = entityRow(view.tree, QStringLiteral("Stage"),
+                          QStringLiteral("set by no script of the stage: the Structure state %1").arg(objects.state));
+    }
+    QStringList scripts;
+    for (const std::string& script : objects.stage.scripts) {
+        scripts << QString::fromStdString(script);
+    }
+    stage->setToolTip(1, QStringLiteral("The scripts of the stage checked in the Map panel, laid in this order: %1")
+                             .arg(scripts.join(QStringLiteral(", "))));
+}
+
 /// The states the template of a structure piece lists, state n being entry
 /// 40 + n of its field 70: the model link of each, the one the view shows
 /// marked.
@@ -866,12 +892,15 @@ void addStateRows(const EntityView& view)
     if (tpl == nullptr || !tpl->hasStates()) {
         return;
     }
-    const int shown = view.scene.objects.state;
+    const render::MapObjects& objects = view.scene.objects;
+    const int shown = objects.stateOf(view.entity.id);
     auto* states = entityRow(view.tree, QStringLiteral("States"), QStringLiteral("state %1 shown").arg(shown));
     states->setToolTip(1, QStringLiteral("The states field 70 of the template lists, each with the model its link "
-                                         "names; the one the Structure states of the Map panel shows is marked. A "
-                                         "link without a chunk leaves the model of the template (field 50), and the "
-                                         "stand-in of the tower draws nothing"));
+                                         "names; the one shown is marked: the one the Stage of the Map panel gives "
+                                         "the piece, else the Structure state. A link without a chunk leaves the "
+                                         "model of the template (field 50), and the stand-in of the tower draws "
+                                         "nothing"));
+    addStageRow(view, objects);
     for (size_t n = 0; n < tpl->states.size(); ++n) {
         const map::TemplateState& link = tpl->states[n];
         const QString name = QString::fromStdString(link.name);

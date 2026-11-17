@@ -116,6 +116,13 @@ public:
     /// The next map opened draws its structure pieces in `state` from its
     /// first reading, as it was left; a map opens in 0 otherwise.
     void setStateWhenOpened(int state) { m_openState = state; }
+    /// Draws the open map at a stage of the story: the scripts named, in
+    /// order, give single pieces their states over the one number of
+    /// setViewState (map::stageStates; the scene says which in
+    /// MapObjects::stage), read again as setViewState does. Empty: none.
+    void setViewStage(const std::vector<std::string>& scripts);
+    /// The next map opened draws that stage from its first reading.
+    void setStageWhenOpened(std::vector<std::string> scripts) { m_openStage = std::move(scripts); }
     /// Where the selected entity stands among the batches, or null when
     /// nothing is selected.
     [[nodiscard]] const render::MapPick* pick() const;
@@ -215,8 +222,10 @@ private:
         /// again by ids.
         bool reload = false;
         EditSessions::MapSelection selection;
-        /// The state the structure pieces are drawn in.
+        /// The state the structure pieces are drawn in, and the scripts of
+        /// the stage drawn over it.
         int state = 0;
+        std::vector<std::string> stage;
     };
 
     /// The work of one map job, stage by stage (map_part.cpp).
@@ -276,6 +285,9 @@ private:
     int m_viewState = 0;
     /// The state the next map opened draws its pieces in, asked for once.
     int m_openState = 0;
+    /// The same two for the scripts of a stage.
+    std::vector<std::string> m_viewStage;
+    std::vector<std::string> m_openStage;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
 };
 

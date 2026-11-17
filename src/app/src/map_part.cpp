@@ -4,6 +4,7 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/map/map.hpp>
+#include <th/map/stage.hpp>
 #include <th/project/installation_packs.hpp>
 #include <th/render/map_edit.hpp>
 #include <th/render/map_gizmo.hpp>
@@ -117,7 +118,8 @@ public:
         if (scene->tiles.empty()) {
             return Status(Error("no terrain in " + file::toUtf8(path)));
         }
-        scene->objects.state = slot.state; // the state the objects are built in
+        scene->objects.state = slot.state;         // the state the objects are built in
+        scene->objects.stage.scripts = slot.stage; // and the stage, read in placeObjects
         m_stages.mark("terrain");
         if (Status placed = placeObjects(catalog, *parsed, *scene); !placed) {
             return placed;
@@ -191,14 +193,33 @@ private:
         };
         options.cancel = &m_cancel;
         options.state = scene.objects.state;
+        options.stage = stageOf(parsed, scene.objects.stage.scripts);
         scene.objects = render::buildMapObjects(parsed, **templates, opener, options);
         scene.objects.stateCounts = map::structureStateCounts(parsed, **templates);
+        scene.objects.stageScripts = map::stageScripts(parsed);
         if (m_cancel.cancelled()) {
             return Status(Error(kCancelledMessage));
         }
         m_stages.mark("objects");
         dress(parsed, **templates, opener, scene);
         return Status::success();
+    }
+
+    /// The states the scripts of a stage give the pieces; a stage refused (a
+    /// script the map lacks, or one that is no stage) is logged and draws none.
+    static map::StageStates stageOf(const map::Map& parsed, const std::vector<std::string>& scripts)
+    {
+        if (scripts.empty()) {
+            return {};
+        }
+        Result<map::StageStates> stage = map::stageStates(parsed, scripts);
+        if (!stage) {
+            log::warning("app", "stage of {}: {}", parsed.mapId, stage.error().message);
+            return {};
+        }
+        log::info("app", "stage of {}: {} pieces set, {} sites read at run time, {} pieces the map lacks", parsed.mapId,
+                  stage->pieces.size(), stage->unfolded.size(), stage->missing.size());
+        return std::move(*stage);
     }
 
     /// The terrain textures, the lighting and the markers: what does not read
@@ -265,6 +286,7 @@ void MapPart::open(const AssetRef& ref)
     const project::AssetEntry* entry = catalog->find(ref);
     if (entry == nullptr || entry->kind != AssetKind::Map) {
         m_openState = 0; // asked for the map that does not open
+        m_openStage.clear();
     }
     if (entry == nullptr) {
         emit mapFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
@@ -320,6 +342,15 @@ void MapPart::setViewState(int state)
     reloadMap();
 }
 
+void MapPart::setViewStage(const std::vector<std::string>& scripts)
+{
+    if (!m_mapScene || scripts == m_mapScene->objects.stage.scripts) {
+        return;
+    }
+    m_viewStage = scripts;
+    reloadMap();
+}
+
 void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload,
                           std::optional<EditSessions::MapSelection> selection)
 {
@@ -336,6 +367,7 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     slot->reload = reload;
     // a map opens in state 0, or in the one it was left in
     slot->state = reload ? m_viewState : std::exchange(m_openState, 0);
+    slot->stage = reload ? m_viewStage : std::exchange(m_openStage, {});
     if (selection) {
         slot->selection = std::move(*selection);
     } else if (reload) {
@@ -361,6 +393,7 @@ void MapPart::cancelOpen()
     m_mapSlot.reset();
     m_pendingScriptRef.reset();
     m_openState = 0;
+    m_openStage.clear();
 }
 
 void MapPart::close()
@@ -406,6 +439,7 @@ void MapPart::adoptMap(quint64 id)
     }
     m_mapScene = slot->scene;
     m_viewState = m_mapScene->objects.state;
+    m_viewStage = m_mapScene->objects.stage.scripts;
     m_map = slot->map;
     m_mapBytes = slot->bytes;
     m_mapScripts = slot->scripts;

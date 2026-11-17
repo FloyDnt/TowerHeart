@@ -175,6 +175,12 @@ const PieceState* StageStates::find(u32 entityId) const
     return found == pieces.end() ? nullptr : &found->second;
 }
 
+int StageStates::stateOf(u32 entityId, int otherwise) const
+{
+    const PieceState* piece = find(entityId);
+    return piece != nullptr ? piece->state : otherwise;
+}
+
 Result<StageStates> stageStates(const Map& map, const std::vector<std::string>& scripts)
 {
     StageBuilder builder;
@@ -194,6 +200,27 @@ Result<StageStates> stageStates(const Map& map, const std::vector<std::string>& 
     }
     builder.stage.missing.assign(builder.missing.begin(), builder.missing.end());
     return std::move(builder.stage);
+}
+
+std::vector<std::string> splitStageNames(std::string_view text)
+{
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t comma = std::min(text.find(',', start), text.size());
+        std::string_view name = text.substr(start, comma - start);
+        while (!name.empty() && name.front() == ' ') {
+            name.remove_prefix(1);
+        }
+        while (!name.empty() && name.back() == ' ') {
+            name.remove_suffix(1);
+        }
+        if (!name.empty()) {
+            out.emplace_back(name);
+        }
+        start = comma + 1;
+    }
+    return out;
 }
 
 } // namespace th::map

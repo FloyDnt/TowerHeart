@@ -484,3 +484,15 @@ TEST_CASE("census of the scripts that set states", "[map][stage][game][.sweep]")
     CHECK(census.eventScripts == 151);
     CHECK(census.eventSites == 287);
 }
+
+TEST_CASE("the scripts of a stage are one argument of a command line", "[map][stage]")
+{
+    CHECK(map::splitStageNames("_S03_Fixed") == std::vector<std::string>{"_S03_Fixed"});
+    CHECK(map::splitStageNames(" _S03_Fixed , _S03_M01_Lvl1 ") ==
+          std::vector<std::string>{"_S03_Fixed", "_S03_M01_Lvl1"});
+    // a name keeps its inner spaces; an empty one is left out
+    CHECK(map::splitStageNames("CS Jewel - OnEnd - D5_CAPTUREJEWEL2,,") ==
+          std::vector<std::string>{"CS Jewel - OnEnd - D5_CAPTUREJEWEL2"});
+    CHECK(map::splitStageNames("").empty());
+    CHECK(map::splitStageNames(" , ").empty());
+}

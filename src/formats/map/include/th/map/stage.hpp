@@ -80,10 +80,17 @@ struct StageStates
     std::vector<std::string> missing;
 
     [[nodiscard]] const PieceState* find(u32 entityId) const;
+    /// The state the stage gives an entity, `otherwise` for one it sets none of.
+    [[nodiscard]] int stateOf(u32 entityId, int otherwise) const;
 };
 
 /// Applies the scripts named, in order. Refused by name: a script the map
 /// does not hold, and one that is no stage (ScriptStates::stage).
 [[nodiscard]] Result<StageStates> stageStates(const Map& map, const std::vector<std::string>& scripts);
+
+/// "_S03_Fixed, _S03_M01_Lvl1" -> the two names: the scripts of a stage as one
+/// argument of a command line, split at the commas, the spaces around each name
+/// dropped and an empty name left out.
+[[nodiscard]] std::vector<std::string> splitStageNames(std::string_view text);
 
 } // namespace th::map
