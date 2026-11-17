@@ -114,6 +114,9 @@ signals:
     /// The bytes of `file` changed with a step or a discard: what reads its
     /// string tables reads them again.
     void bytesChanged(const std::string& file);
+    /// The pack the window shows for `file` changed its pictures: the pack
+    /// cache hands out the pictures of its session, or the file again.
+    void picturesChanged(const std::string& file);
 
 private:
     /// One step of the edits of a file, waiting for the one before it: one

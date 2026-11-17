@@ -170,12 +170,14 @@ void ModelPart::open(const AssetRef& ref)
     startModelJob(catalog, *entry);
 }
 
-void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& catalog, const project::AssetEntry& entry)
+void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& catalog, const project::AssetEntry& entry,
+                              bool again)
 {
     m_jobs.cancel(m_modelJob);
     m_jobs.cancel(m_matchJob); // the shared clips of the previous model are stale
     auto slot = std::make_shared<ModelSlot>();
     slot->ref = catalog->refOf(entry);
+    slot->again = again;
     m_modelSlot = slot;
     const std::filesystem::path packFile = entry.file;
     m_modelJob = m_jobs.runTracked(
@@ -198,11 +200,16 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
             // built per job, so the packs it opens fall back to the cache and
             // its eviction as soon as the model is read
             const project::InstallationPacks source(*index, m_project.packs());
-            Result<render::ModelScene> built = render::loadModelScene(**pack, slot->ref.chunk, &source);
+            // through a cache of its own, which keeps the packs the model drew a picture of
+            render::PictureCache pictures;
+            render::ModelSceneOptions options;
+            options.pictures = &pictures;
+            Result<render::ModelScene> built = render::loadModelScene(**pack, slot->ref.chunk, &source, options);
             if (!built) {
                 return Status(built.error());
             }
             slot->scene = std::make_shared<render::ModelScene>(std::move(*built));
+            slot->pictureFiles = pictures.files();
             progress(1.0f, "done");
             return Status::success();
         });
@@ -251,16 +258,33 @@ void ModelPart::adoptModel(quint64 id)
                                                : QString::fromStdString(info->message));
         return;
     }
+    if (slot->again) {
+        // published only while it is still the open model
+        if (m_modelScene && m_modelRef == slot->ref) {
+            takeScene(slot);
+        }
+        return;
+    }
     if (m_modelScene) {
         emit modelLeaving();
     }
+    takeScene(slot);
+}
+
+void ModelPart::takeScene(const std::shared_ptr<ModelSlot>& slot)
+{
     m_modelScene = slot->scene;
     m_modelRef = slot->ref;
+    m_pictureFiles = slot->pictureFiles;
     m_selectedPart = -1;
     // the record's own clips; the shared ones the match job appends carry a share
     m_animationMatch.assign(m_modelScene->animations.size(), -1.0f);
     m_player.setModel(m_modelScene);
-    emit modelOpened(QString::fromStdString(m_modelRef->name));
+    if (slot->again) {
+        emit modelReread();
+    } else {
+        emit modelOpened(QString::fromStdString(m_modelRef->name));
+    }
     emit playbackChanged();
     matchSharedAnimations();
     if (m_pending.part) {
@@ -528,6 +552,24 @@ void ModelPart::adoptMaterial(quint64 id)
     m_materialThumbnails.assign(m_material->material.textures.size(), TextureFrame{});
     emit materialChanged();
     readMaterialThumbnails();
+}
+
+void ModelPart::readAgain()
+{
+    const std::shared_ptr<const project::Catalog> catalog = m_project.sharedCatalog();
+    const project::AssetEntry* entry = catalog && m_modelRef ? catalog->find(*m_modelRef) : nullptr;
+    if (!m_modelScene || entry == nullptr) {
+        return;
+    }
+    m_pending = view();
+    startModelJob(catalog, *entry, true);
+}
+
+bool ModelPart::drewPicturesOf(const std::string& file) const
+{
+    return m_modelScene &&
+           std::any_of(m_pictureFiles.begin(), m_pictureFiles.end(),
+                       [&](const std::filesystem::path& drawn) { return m_project.editKey(drawn) == file; });
 }
 
 void ModelPart::followFile(const std::string& file)

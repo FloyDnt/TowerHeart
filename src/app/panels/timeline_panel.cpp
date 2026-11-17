@@ -104,7 +104,7 @@ TimelinePanel::TimelinePanel(AppContext& context, QWidget* parent) : QWidget(par
     layout->addLayout(transport);
     layout->addWidget(m_slider);
 
-    connect(&m_context, &AppContext::modelOpened, this, [this](const QString&) { rebuild(); });
+    connect(&m_context, &AppContext::modelShown, this, &TimelinePanel::rebuild);
     connect(&m_context, &AppContext::sharedAnimationsAdded, this, &TimelinePanel::rebuild);
     connect(&m_context, &AppContext::modelClosed, this, &TimelinePanel::rebuild);
     connect(&m_context, &AppContext::projectClosed, this, &TimelinePanel::rebuild);

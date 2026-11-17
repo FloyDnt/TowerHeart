@@ -90,6 +90,8 @@ public:
     /// The same map read again (after an edit of it): the new scene goes up in
     /// place of the old one, the camera and the group switches stay.
     void replaceMap(std::shared_ptr<render::MapScene> map);
+    /// The open model read again: the new scene drawn where the camera stands.
+    void replaceModel(std::shared_ptr<render::ModelScene> model);
     [[nodiscard]] const std::shared_ptr<render::MapScene>& map() const { return m_map; }
 
     /// Switches families, editor stand-ins and object groups of the open map

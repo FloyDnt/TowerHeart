@@ -11,6 +11,7 @@
 
 #include <glm/glm.hpp>
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -72,9 +73,13 @@ public:
     void put(const container::Pack& pack, const std::string& chunk, std::shared_ptr<const image::Image> picture);
 
     [[nodiscard]] size_t size() const { return m_pictures.size(); }
+    /// The packs a picture was read from (Pack::path()), each once in the order
+    /// first met: what a document drew of which files.
+    [[nodiscard]] const std::vector<std::filesystem::path>& files() const { return m_files; }
 
 private:
     std::unordered_map<std::string, std::shared_ptr<const image::Image>> m_pictures;
+    std::vector<std::filesystem::path> m_files;
 };
 
 /// What loadModelScene() reads beside the meshes and the materials. The

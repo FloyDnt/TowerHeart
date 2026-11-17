@@ -121,6 +121,11 @@ void AppContext::forwardProjectSignals()
 void AppContext::forwardDocumentSignals()
 {
     connect(&m_model, &ModelPart::modelOpened, this, &AppContext::modelOpened);
+    connect(&m_model, &ModelPart::modelReread, this, &AppContext::modelReread);
+    connect(&m_model, &ModelPart::modelOpened, this, &AppContext::modelShown);
+    connect(&m_model, &ModelPart::modelReread, this, &AppContext::modelShown);
+    connect(&m_edits, &EditsPart::picturesChanged, this,
+            [this](const std::string& file) { emit picturesChanged(QString::fromStdString(file)); });
     connect(&m_model, &ModelPart::modelClosed, this, &AppContext::modelClosed);
     connect(&m_model, &ModelPart::modelFailed, this, &AppContext::modelFailed);
     connect(&m_model, &ModelPart::modelPartVisibilityChanged, this, &AppContext::modelPartVisibilityChanged);

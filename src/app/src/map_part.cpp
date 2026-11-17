@@ -300,6 +300,17 @@ void MapPart::reloadMap(std::optional<EditSessions::MapSelection> selection)
     startMapJob(*entry, session ? session->sharedBytes() : nullptr, true, std::move(selection));
 }
 
+bool MapPart::drewPicturesOf(const std::string& file) const
+{
+    if (!m_mapScene) {
+        return false;
+    }
+    const std::vector<std::filesystem::path>& drawn = m_mapScene->objects.pictureFiles;
+    const bool models = std::any_of(drawn.begin(), drawn.end(),
+                                    [&](const std::filesystem::path& path) { return m_project.editKey(path) == file; });
+    return models || (!m_mapScene->terrain.pack.empty() && m_project.editKey(m_mapScene->terrain.pack) == file);
+}
+
 void MapPart::setViewState(int state)
 {
     if (!m_mapScene || state == m_mapScene->objects.state) {

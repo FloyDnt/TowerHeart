@@ -3,6 +3,7 @@
 #include "document_state.hpp"
 #include "document_tabs.hpp"
 #include "layout_state.hpp"
+#include "picture_follow.hpp"
 #include "switches.hpp"
 #include "template_drop.hpp"
 
@@ -274,6 +275,10 @@ private:
     void connectViewportStatus();
     /// The model to the viewport and its line in the status bar.
     void connectModelDocument();
+    /// The model or the map of the viewport follows the pictures the window
+    /// shows for a pack it drew (PictureFollow).
+    void connectPictureFollow();
+    void followPictures(const QString& file);
     /// The map to the viewport: the switches of the Map panel are read from
     /// the file before the viewport has the map, so its first frame goes
     /// through the right filter; and the window takes the drops of templates.
@@ -547,6 +552,7 @@ private:
     QStackedWidget* m_centre = nullptr;
     QTabBar* m_tabBar = nullptr;
     DocumentTabs m_tabs;
+    PictureFollow m_pictureFollow;
     std::map<std::uint64_t, TabRecord> m_tabRecords;
     /// The tab whose document each viewer is reading, until it lands or fails.
     std::map<Viewer, std::uint64_t> m_reading;

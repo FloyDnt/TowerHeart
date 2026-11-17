@@ -389,6 +389,11 @@ bool MainWindow::showHeldTab(std::uint64_t id)
     m_centre->setCurrentWidget(pageOf(record.viewer));
     selectTabAsset(record.ref);
     showTabStatus(*m_tabs.find(id));
+    // the pictures of a pack it drew changed while its tab stood behind
+    if (record.viewer == Viewer::Viewport && m_pictureFollow.fronted(record.ref.toString())) {
+        log::info("app", "{}: read again, the pictures of a pack it drew changed behind its tab", record.ref.name);
+        m_context.readViewportAgain();
+    }
     return true;
 }
 

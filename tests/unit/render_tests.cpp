@@ -2908,6 +2908,27 @@ TEST_CASE("the colour element darkens a pedestal with baked shading", "[render][
     CHECK(with > without * 0.5);
 }
 
+TEST_CASE("the picture cache of a model scene names the packs it drew a picture of", "[render]")
+{
+    const std::filesystem::path path = std::filesystem::path("Resources") / "Mini.prp";
+    Result<container::Pack> pack = container::Pack::fromMemory(test::miniPack(), path);
+    REQUIRE(pack);
+    render::PictureCache pictures;
+    render::ModelSceneOptions options;
+    options.pictures = &pictures;
+    const Result<render::ModelScene> scene = render::loadModelScene(*pack, "[TEST]OBJ\\0", nullptr, options);
+    REQUIRE(scene);
+    REQUIRE(scene->parts.front().diffuse);
+    CHECK(pictures.files() == std::vector<std::filesystem::path>{path});
+    // read again through the same cache: the pack is named once
+    REQUIRE(render::loadModelScene(*pack, "[TEST]OBJ\\0", nullptr, options));
+    CHECK(pictures.files().size() == 1);
+    // a slot that gave nothing drew nothing of its pack
+    render::PictureCache empty;
+    empty.put(*pack, "[TEST]TX\\9", nullptr);
+    CHECK(empty.files().empty());
+}
+
 TEST_CASE("a model scene reads without its clips and shares its pictures through a cache", "[render]")
 {
     Result<container::Pack> pack = container::Pack::fromMemory(test::miniPack());

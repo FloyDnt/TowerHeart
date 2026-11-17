@@ -182,6 +182,9 @@ std::optional<std::shared_ptr<const image::Image>> PictureCache::find(const cont
 void PictureCache::put(const container::Pack& pack, const std::string& chunk,
                        std::shared_ptr<const image::Image> picture)
 {
+    if (picture && std::find(m_files.begin(), m_files.end(), pack.path()) == m_files.end()) {
+        m_files.push_back(pack.path());
+    }
     m_pictures[pictureKey(pack, chunk)] = std::move(picture);
 }
 

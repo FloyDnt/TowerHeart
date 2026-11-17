@@ -128,6 +128,8 @@ struct TerrainTextures
     /// set does not resolve stays empty and draws neutral grey.
     std::array<image::Image, 4> sides;
     std::string setName; // display name of the record
+    /// The pack the set and its pictures were read from.
+    std::filesystem::path pack;
     /// The atlas was found and decoded; false keeps the height ramp fallback.
     bool ready = false;
 };

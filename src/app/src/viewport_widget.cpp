@@ -187,6 +187,19 @@ void ViewportWidget::replaceMap(std::shared_ptr<render::MapScene> map)
     showContent();
 }
 
+void ViewportWidget::replaceModel(std::shared_ptr<render::ModelScene> model)
+{
+    if (!model) {
+        setModel(nullptr);
+        return;
+    }
+    m_model = std::move(model);
+    m_map.reset();
+    // the same model read again: the camera stays where the user put it
+    m_keepView = true;
+    showContent();
+}
+
 void ViewportWidget::setMapFilter(const render::MapFilter& filter)
 {
     const int hidden = m_mapFilter.hiddenCamera;

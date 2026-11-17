@@ -153,6 +153,7 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     connectProjectStatus();
     connectViewportStatus();
     connectModelDocument();
+    connectPictureFollow();
     connectMapDocument();
     connectMapEntities();
     connectPictureAndSourceDocuments();
@@ -264,6 +265,51 @@ void MainWindow::connectModelDocument()
         applyPendingCameraView();
     });
     connect(&m_context, &AppContext::modelClosed, this, [this]() { m_viewport->setModel(nullptr); });
+}
+
+void MainWindow::connectPictureFollow()
+{
+    connect(&m_context, &AppContext::picturesChanged, this, &MainWindow::followPictures);
+    connect(&m_context, &AppContext::modelReread, this, [this]() { m_viewport->replaceModel(m_context.modelScene()); });
+    // a document read anew sees the pictures of now, unless they changed
+    // while it was read
+    const auto landed = [this](const std::optional<AssetRef>& ref) {
+        if (!ref) {
+            return;
+        }
+        m_pictureFollow.forget(ref->toString());
+        for (const std::string& file : m_pictureFollow.takeChangedWhileReading()) {
+            if (m_context.viewportDrewPicturesOf(file)) {
+                log::info("app", "{}: read again, the pictures of {} changed while it was read", ref->name, file);
+                // once the document has taken the part and the clip it opened with
+                QTimer::singleShot(0, this, [this]() { m_context.readViewportAgain(); });
+                return;
+            }
+        }
+    };
+    connect(&m_context, &AppContext::modelOpened, this, [this, landed]() { landed(m_context.modelRef()); });
+    connect(&m_context, &AppContext::mapOpened, this, [this, landed]() { landed(m_context.mapRef()); });
+}
+
+void MainWindow::followPictures(const QString& file)
+{
+    if (m_context.viewportReading()) {
+        m_pictureFollow.changedWhileReading(file.toStdString());
+    }
+    const std::optional<AssetRef> held = m_context.mapRef() ? m_context.mapRef() : m_context.modelRef();
+    if (!held) {
+        return;
+    }
+    const std::optional<std::uint64_t> front = m_tabs.front();
+    const auto record = front ? m_tabRecords.find(*front) : m_tabRecords.end();
+    const bool inFront =
+        record != m_tabRecords.end() && record->second.viewer == Viewer::Viewport && record->second.ref == *held;
+    const PictureFollow::Step step =
+        m_pictureFollow.changed(held->toString(), m_context.viewportDrewPicturesOf(file.toStdString()), inFront);
+    if (step == PictureFollow::Step::ReadNow) {
+        log::info("app", "{}: read again, the pictures of {} changed", held->name, file.toStdString());
+        m_context.readViewportAgain();
+    }
 }
 
 void MainWindow::connectMapDocument()

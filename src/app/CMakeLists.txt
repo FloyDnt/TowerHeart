@@ -90,6 +90,8 @@ th_add_executable(th_app
         src/add_entity_dialog.cpp
         src/template_drag.hpp
         src/template_drag.cpp
+        src/picture_follow.hpp
+        src/picture_follow.cpp
         src/texture_replace.hpp
         src/texture_replace.cpp
         src/template_drop.hpp

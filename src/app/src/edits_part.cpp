@@ -394,8 +394,15 @@ void EditsPart::discard(const std::string& file)
 
 void EditsPart::showPack(const std::string& file, std::shared_ptr<const container::Pack> pack)
 {
-    if (m_project.file()) {
-        m_project.packs().show(m_project.file()->gameRoot / file::fromUtf8(file), std::move(pack));
+    if (!m_project.file()) {
+        return;
+    }
+    const std::filesystem::path path = m_project.file()->gameRoot / file::fromUtf8(file);
+    const bool shown = m_project.packs().shows(path);
+    const bool changed = shown || pack;
+    m_project.packs().show(path, std::move(pack));
+    if (changed) {
+        emit picturesChanged(file);
     }
 }
 

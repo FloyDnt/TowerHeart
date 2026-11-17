@@ -541,6 +541,7 @@ Status buildTerrainTextures(const map::Map& map, const map::TemplateIndex& templ
     if (!pack) {
         return pack.error();
     }
+    built.terrain.pack = file->second;
     Result<map::TerrainTextureSet> set = map::parseTerrainTextureSet(**pack);
     if (!set) {
         return set.error();
