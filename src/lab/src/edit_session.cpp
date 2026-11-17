@@ -1141,7 +1141,11 @@ std::filesystem::path recipePathOf(const std::filesystem::path& file)
     return out;
 }
 
-Result<std::filesystem::path> gameRelativePath(std::string_view text)
+namespace {
+
+/// A path relative to `folder` ("the game root", "the mod folder") that stays
+/// below it: no root, no "..", a file at its end.
+Result<std::filesystem::path> pathBelow(std::string_view text, std::string_view folder)
 {
     // the path type refuses bytes that are no UTF-8 by throwing
     if (!str::isUtf8(text)) {
@@ -1149,17 +1153,24 @@ Result<std::filesystem::path> gameRelativePath(std::string_view text)
     }
     const std::filesystem::path path = file::fromUtf8(text);
     if (text.empty() || path.has_root_name() || path.has_root_directory()) {
-        return Error(str::format("{} is not a path relative to the game root", text));
+        return Error(str::format("{} is not a path relative to {}", text, folder));
     }
     for (const std::filesystem::path& part : path) {
         if (part == "..") {
-            return Error(str::format("{} climbs out of the game root", text));
+            return Error(str::format("{} climbs out of {}", text, folder));
         }
     }
     if (!path.has_filename()) {
         return Error(str::format("{} names no file", text));
     }
     return path.lexically_normal();
+}
+
+} // namespace
+
+Result<std::filesystem::path> gameRelativePath(std::string_view text)
+{
+    return pathBelow(text, "the game root");
 }
 
 Result<SavedMod> saveAsMod(const EditSession& session, const std::filesystem::path& modRoot,
@@ -1236,7 +1247,9 @@ Status loadRecipePicture(EditRequest& request, const std::filesystem::path& game
             return Error(str::format("{}: {}", what, status.error().message));
         }
     } else {
-        Result<std::filesystem::path> relative = gameRelativePath(picture.path);
+        // a picture file of the recipe lies in the mod folder, a pack of the game
+        // below the game root
+        Result<std::filesystem::path> relative = pathBelow(picture.path, "the mod folder");
         if (!relative) {
             return Error(str::format("{}: the picture {}", what, relative.error().message));
         }

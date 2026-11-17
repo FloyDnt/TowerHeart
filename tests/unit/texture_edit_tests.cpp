@@ -318,6 +318,36 @@ TEST_CASE("a recipe keeps the picture file of a texture edit in the mod folder",
     CHECK(missing.error().message.find("Resources/Texture Pack.prp.pictures/brick (2).png") != std::string::npos);
 }
 
+TEST_CASE("a recipe refuses a picture path out of the mod folder and a pack out of the game root", "[texture][edit]")
+{
+    const std::filesystem::path game = gameWith(scratchInstallation("th_texture_recipe_paths"), kPack, texturePack());
+    const lab::EditSession session = sessionOf(texturePack(), kPack);
+    Result<json::Value> recipe = lab::recipeOf(session);
+    REQUIRE(recipe);
+    const auto refusal = [&](json::Value edit) {
+        json::Value edits = json::Value::array();
+        edits.push(std::move(edit));
+        json::Value climbing = *recipe;
+        climbing.set("edits", std::move(edits));
+        Result<lab::EditSession> replayed = lab::applyRecipe(climbing, {game, game / "mod"});
+        REQUIRE_FALSE(replayed);
+        return replayed.error().message;
+    };
+    json::Value file = json::Value::object();
+    file.set("texture", std::string(kChain));
+    file.set("picture", std::string("../../../photo.png"));
+    CHECK(refusal(std::move(file)) ==
+          "edit 1 of the recipe: the picture ../../../photo.png climbs out of the mod folder");
+    json::Value from = json::Value::object();
+    from.set("pack", std::string("../Resources/Texture Pack.prp"));
+    from.set("chunk", std::string(kPlain));
+    json::Value texture = json::Value::object();
+    texture.set("texture", std::string(kChain));
+    texture.set("from", std::move(from));
+    CHECK(refusal(std::move(texture)) ==
+          "edit 1 of the recipe: ../Resources/Texture Pack.prp climbs out of the game root");
+}
+
 TEST_CASE("a texture edit line names its picture file or a texture of the game", "[texture][edit]")
 {
     const std::filesystem::path folder = scratchFolder("th_texture_line");
