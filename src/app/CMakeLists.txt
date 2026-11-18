@@ -154,6 +154,8 @@ th_add_executable(th_app
         src/quest_document.cpp
         src/quest_tree.hpp
         src/quest_tree.cpp
+        src/quest_edit.hpp
+        src/quest_edit.cpp
         src/lua_highlighter.hpp
         src/lua_highlighter.cpp
         src/script_document.hpp

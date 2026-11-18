@@ -57,7 +57,8 @@ public:
     [[nodiscard]] bool loading() const { return m_textJob != 0; }
 
     /// The bytes of `file` (its key) changed with a step or a discard of its
-    /// session: its tables, when the text data holds any, are read again.
+    /// session: its tables, when the text data holds any, are read again, and
+    /// so are the quests when it is the quest file.
     void followFile(const std::string& file);
 
 signals:
@@ -94,6 +95,10 @@ private:
     /// startTextRefresh() runs the job when none runs.
     void refreshText(const std::string& file);
     void startTextRefresh();
+    /// The quests read again from the session of the quest file (the
+    /// installed file after a discard) into a new copy of the text data,
+    /// published with textEdited().
+    void refreshQuests();
 
     JobsPart& m_jobs;
     ProjectPart& m_project;

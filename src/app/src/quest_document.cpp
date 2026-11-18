@@ -15,9 +15,13 @@
 #include <QLineEdit>
 #include <QScrollBar>
 #include <QSet>
+#include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <functional>
 
 namespace th::app {
 namespace {
@@ -28,7 +32,10 @@ constexpr int kQuestRole = Qt::UserRole + 2;    // the quest a double click goes
 constexpr int kFileRole = Qt::UserRole + 3;     // the file of the chunk a double click opens
 constexpr int kSelectorRole = Qt::UserRole + 4; // what opens the chunk in that file
 constexpr int kLineRole = Qt::UserRole + 5;
-constexpr int kPathRole = Qt::UserRole + 6; // the labels from the top down, the key of a row across two builds
+constexpr int kPathRole = Qt::UserRole + 6;     // the labels from the top down, the key of a row across two builds
+constexpr int kPropertyRole = Qt::UserRole + 7; // the property the value cell edits
+constexpr int kStoredRole = Qt::UserRole + 8;   // the value its editor starts from
+constexpr int kChoicesRole = Qt::UserRole + 9;  // what its editor offers: a value and a label, in turn
 
 /// The columns: what the row is, its value, and the text or the place behind it.
 constexpr int kValueColumn = 1;
@@ -38,6 +45,8 @@ constexpr int kValueWidth = 360;
 
 /// A row that only says something of the tree is written more quietly.
 const QColor kQuiet(0x9a, 0x9e, 0xa5);
+/// The tint of a value the session holds an edit of, the one of the inspector.
+const QColor kEditedTint(230, 170, 40, 60);
 
 QString asQt(std::string_view value)
 {
@@ -52,6 +61,14 @@ QuestRow::Kind kindOf(const QTreeWidgetItem* item)
 /// What a double click on a row of this kind does, as its tool tip says it.
 QString tipOf(const QuestRow& row)
 {
+    if (row.property == "Name") {
+        return QStringLiteral("The scripts call a quest by its name: a rename is refused");
+    }
+    if (!row.property.empty()) {
+        return QStringLiteral("Double click or F2 on the value edits it through the session of the quest file: "
+                              "walk=%1")
+            .arg(asQt(row.walk));
+    }
     switch (row.kind) {
     case QuestRow::Kind::Site:
         return row.scriptSelector.empty()
@@ -69,6 +86,63 @@ QString tipOf(const QuestRow& row)
     default: return QString();
     }
 }
+
+/// Opens an editor on the value of a property row, a list where the row
+/// offers choices and a line where the value is typed, and hands what Enter
+/// leaves to `commit` instead of the model: the cell keeps the stored value
+/// until the session has applied the new one.
+class ValueDelegate : public QStyledItemDelegate
+{
+public:
+    using Commit = std::function<void(const QModelIndex& index, const QString& value)>;
+
+    ValueDelegate(Commit commit, QObject* parent) : QStyledItemDelegate(parent), m_commit(std::move(commit)) {}
+
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem&, const QModelIndex& index) const override
+    {
+        const QModelIndex row = index.siblingAtColumn(0);
+        if (index.column() != kValueColumn || row.data(kPropertyRole).toString().isEmpty()) {
+            return nullptr;
+        }
+        const QStringList choices = row.data(kChoicesRole).toStringList();
+        if (choices.isEmpty()) {
+            auto* edit = new QLineEdit(parent);
+            edit->setFrame(false);
+            edit->setToolTip(QStringLiteral("Enter sends the value to the edit session of the quest file, Esc "
+                                            "leaves it"));
+            return edit;
+        }
+        auto* box = new QComboBox(parent);
+        for (qsizetype i = 0; i + 1 < choices.size(); i += 2) {
+            box->addItem(choices[i + 1], choices[i]);
+        }
+        box->setToolTip(QStringLiteral("Enter sends the choice to the edit session of the quest file, Esc leaves it"));
+        return box;
+    }
+
+    void setEditorData(QWidget* editor, const QModelIndex& index) const override
+    {
+        const QString stored = index.siblingAtColumn(0).data(kStoredRole).toString();
+        if (auto* edit = qobject_cast<QLineEdit*>(editor)) {
+            edit->setText(stored);
+            edit->selectAll();
+        } else if (auto* box = qobject_cast<QComboBox*>(editor)) {
+            box->setCurrentIndex(std::max(0, box->findData(stored)));
+        }
+    }
+
+    void setModelData(QWidget* editor, QAbstractItemModel*, const QModelIndex& index) const override
+    {
+        if (auto* edit = qobject_cast<QLineEdit*>(editor)) {
+            m_commit(index, edit->text());
+        } else if (auto* box = qobject_cast<QComboBox*>(editor)) {
+            m_commit(index, box->currentData().toString());
+        }
+    }
+
+private:
+    Commit m_commit;
+};
 
 } // namespace
 
@@ -103,7 +177,10 @@ QWidget* QuestDocument::buildBody()
     m_tree = new QTreeWidget;
     m_tree->setColumnCount(3);
     m_tree->setHeaderLabels({QStringLiteral("Quest"), QStringLiteral("Value"), QStringLiteral("Text / where")});
-    m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tree->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_tree->setItemDelegate(new ValueDelegate(
+        [this](const QModelIndex& index, const QString& value) { commitValue(m_tree->itemFromIndex(index), value); },
+        m_tree));
     m_tree->setAlternatingRowColors(true);
     m_tree->setUniformRowHeights(true);
     m_tree->setColumnWidth(0, kLabelWidth);
@@ -136,12 +213,24 @@ void QuestDocument::connectSignals()
         showQuests();
         startLinks();
     });
+    // the quests follow the session of their file: a step reads them again
+    connect(&m_context, &AppContext::textEdited, this, [this](const QStringList&) {
+        m_stepLanding = false;
+        showQuests();
+    });
     connect(&m_context, &AppContext::textClosed, this, &QuestDocument::clear);
     connect(&m_context, &AppContext::projectClosed, this, &QuestDocument::clear);
     connect(&m_context, &AppContext::textFailed, this, [this](const QString& message) {
         m_placeholder->setText(message);
         m_placeholder->setVisible(true);
         m_body->setVisible(false);
+    });
+    connect(&m_context, &AppContext::editFailed, this, [this](const QString& file, const QString& message) {
+        if (file.compare(asQt(AppContext::kQuestFile), Qt::CaseInsensitive) == 0) {
+            m_editNote = message;
+            m_stepLanding = false;
+            showQuests();
+        }
     });
     connect(&m_context, &AppContext::jobFinished, this, [this](quint64 id) { onJobFinished(id); });
     connect(m_language, &QComboBox::currentIndexChanged, this, [this](int) { showQuests(); });
@@ -176,6 +265,8 @@ void QuestDocument::clear()
     m_slot.reset();
     m_job = 0;
     m_linkError.clear();
+    m_editNote.clear();
+    m_stepLanding = false;
     m_shown = false;
     m_placeholder->setText(QStringLiteral("No quests read yet"));
     m_placeholder->setVisible(true);
@@ -244,37 +335,59 @@ void QuestDocument::onJobFinished(quint64 id)
     showQuests();
 }
 
+void QuestDocument::fillRow(QTreeWidgetItem* item, const QuestRow& row)
+{
+    item->setText(0, asQt(row.label));
+    item->setText(kValueColumn, asQt(row.value));
+    item->setText(kDetailColumn, asQt(row.detail));
+    item->setData(0, kKindRole, static_cast<int>(row.kind));
+    item->setData(0, kQuestRole, asQt(row.quest));
+    item->setData(0, kFileRole, asQt(row.scriptFile));
+    item->setData(0, kSelectorRole, asQt(row.scriptSelector));
+    item->setData(0, kLineRole, row.line);
+    item->setData(0, kPropertyRole, asQt(row.property));
+    item->setData(0, kStoredRole, asQt(row.stored));
+    QStringList choices;
+    for (const auto& [value, label] : row.choices) {
+        choices << asQt(value) << asQt(label);
+    }
+    item->setData(0, kChoicesRole, choices);
+    if (!row.property.empty()) {
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+    }
+    const QString tip = tipOf(row);
+    for (int column = 0; column < 3 && !tip.isEmpty(); ++column) {
+        item->setToolTip(column, tip);
+    }
+    if (row.kind == QuestRow::Kind::Note || (row.kind == QuestRow::Kind::Site && row.scriptSelector.empty())) {
+        item->setForeground(kValueColumn, kQuiet);
+        item->setForeground(kDetailColumn, kQuiet);
+    }
+    const bool edited = !row.walk.empty() && m_context.edits().edited(m_context.editKey(AppContext::kQuestFile),
+                                                                      lab::EditLocator::walk(row.walk), {});
+    if (row.kind == QuestRow::Kind::Quest || row.kind == QuestRow::Kind::Domain || edited) {
+        QFont font = item->font(0);
+        font.setBold(true);
+        item->setFont(edited ? kValueColumn : 0, font);
+    }
+    if (edited) {
+        item->setBackground(kValueColumn, kEditedTint);
+    }
+}
+
 void QuestDocument::addRows(QTreeWidgetItem* parent, const std::vector<QuestRow>& rows, const QString& path)
 {
     for (const QuestRow& row : rows) {
         auto* item = parent != nullptr ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_tree);
-        item->setText(0, asQt(row.label));
-        item->setText(kValueColumn, asQt(row.value));
-        item->setText(kDetailColumn, asQt(row.detail));
-        item->setData(0, kKindRole, static_cast<int>(row.kind));
-        item->setData(0, kQuestRole, asQt(row.quest));
-        item->setData(0, kFileRole, asQt(row.scriptFile));
-        item->setData(0, kSelectorRole, asQt(row.scriptSelector));
-        item->setData(0, kLineRole, row.line);
+        fillRow(item, row);
         // a quest by its name, a domain or a sub map by its number (its name
-        // comes with the links), any other row by its cells below its parent
+        // comes with the links), a property by its label (its value changes
+        // with an edit), any other row by its two cells below its parent
         const bool place = row.kind == QuestRow::Kind::Domain || row.kind == QuestRow::Kind::SubMap;
-        const QString own =
-            path + QLatin1Char('/') + (place ? asQt(row.value) : asQt(row.label) + QLatin1Char('|') + asQt(row.value));
+        const QString cells =
+            row.property.empty() ? asQt(row.label) + QLatin1Char('|') + asQt(row.value) : asQt(row.label);
+        const QString own = path + QLatin1Char('/') + (place ? asQt(row.value) : cells);
         item->setData(0, kPathRole, row.kind == QuestRow::Kind::Quest ? asQt(row.quest) : own);
-        const QString tip = tipOf(row);
-        for (int column = 0; column < 3 && !tip.isEmpty(); ++column) {
-            item->setToolTip(column, tip);
-        }
-        if (row.kind == QuestRow::Kind::Note || (row.kind == QuestRow::Kind::Site && row.scriptSelector.empty())) {
-            item->setForeground(kValueColumn, kQuiet);
-            item->setForeground(kDetailColumn, kQuiet);
-        }
-        if (row.kind == QuestRow::Kind::Quest || row.kind == QuestRow::Kind::Domain) {
-            QFont font = item->font(0);
-            font.setBold(true);
-            item->setFont(0, font);
-        }
         addRows(item, row.children, item->data(0, kPathRole).toString());
     }
 }
@@ -325,7 +438,8 @@ void QuestDocument::showQuests()
     m_shown = true;
     m_tree->setUpdatesEnabled(true);
     m_tree->verticalScrollBar()->setValue(scroll);
-    showStatus(questRowCount(rows));
+    m_shownQuests = questRowCount(rows);
+    showStatus(m_shownQuests);
     runSteps();
 }
 
@@ -342,10 +456,14 @@ void QuestDocument::showStatus(size_t shown)
     } else if (!m_linkError.isEmpty()) {
         links = QStringLiteral("the links do not read: %1").arg(m_linkError);
     }
-    m_status->setText(QStringLiteral("%1 of %2 quests, strings in %3; %4")
-                          .arg(shown)
-                          .arg(loaded ? loaded->quests.size() : 0)
-                          .arg(m_language->currentText(), links));
+    QString text = QStringLiteral("%1 of %2 quests, strings in %3; %4")
+                       .arg(shown)
+                       .arg(loaded ? loaded->quests.size() : 0)
+                       .arg(m_language->currentText(), links);
+    if (!m_editNote.isEmpty()) {
+        text += QStringLiteral(" | ") + m_editNote;
+    }
+    m_status->setText(text);
 }
 
 void QuestDocument::activate(QTreeWidgetItem* item)
@@ -371,6 +489,49 @@ void QuestDocument::activate(QTreeWidgetItem* item)
         m_status->setText(QStringLiteral("%1 of %2: no script name reaches this chunk yet")
                               .arg(item->text(kValueColumn), item->text(kDetailColumn)));
     }
+}
+
+bool QuestDocument::commitValue(QTreeWidgetItem* item, const QString& value)
+{
+    const std::shared_ptr<const AppContext::TextData>& loaded = m_context.textData();
+    QTreeWidgetItem* above = item != nullptr ? item->parent() : nullptr;
+    if (!loaded || above == nullptr || !m_context.project()) {
+        return false;
+    }
+    const std::string name = above->data(0, kQuestRole).toString().toStdString();
+    const auto quest = std::find_if(loaded->quests.begin(), loaded->quests.end(),
+                                    [&name](const quest::Quest& each) { return each.name == name; });
+    const QString label = item->data(0, kPropertyRole).toString();
+    if (quest == loaded->quests.end() || label.isEmpty() || value == item->data(0, kStoredRole).toString()) {
+        return false; // left as it was
+    }
+    Result<lab::EditRequest> request = Error("no request");
+    if (label == QLatin1String("Name")) {
+        request = Error(renameRefusal(*quest, sitesNaming(name)));
+    } else if (const std::optional<QuestProperty> property = questPropertyLabelled(label.toStdString())) {
+        request = questRequest(*quest, *property, value.toStdString());
+    }
+    if (!request) {
+        // the tree stays as it is: the editor that asked is still closing
+        m_editNote = asQt(request.error().message);
+        log::warning("quests", "{}", request.error().message);
+        showStatus(m_shownQuests);
+        return false;
+    }
+    m_editNote = QStringLiteral("%1 of %2 set through the edit session of the quest file").arg(label, asQt(name));
+    m_context.applyEdit(m_context.project()->gameRoot / file::fromUtf8(AppContext::kQuestFile), std::move(*request));
+    return true;
+}
+
+std::optional<size_t> QuestDocument::sitesNaming(const std::string& name) const
+{
+    const auto linked = m_links ? std::find(m_links->names.begin(), m_links->names.end(), name)
+                                : std::vector<std::string>::const_iterator();
+    if (!m_links || linked == m_links->names.end()) {
+        return std::nullopt;
+    }
+    const lab::QuestTies& ties = m_links->links.quests[static_cast<size_t>(linked - m_links->names.begin())];
+    return ties.enabledBy.size() + ties.completedBy.size() + ties.countedBy.size() + ties.readBy.size();
 }
 
 QTreeWidgetItem* QuestDocument::revealQuest(const QString& name)
@@ -402,6 +563,20 @@ QTreeWidgetItem* QuestDocument::groupOf(QTreeWidgetItem* quest, const QString& g
     return nullptr;
 }
 
+QTreeWidgetItem* QuestDocument::propertyOf(QTreeWidgetItem* quest, const QString& label) const
+{
+    const std::optional<QuestProperty> wanted = questPropertyLabelled(label.toStdString());
+    for (int i = 0; i < quest->childCount(); ++i) {
+        QTreeWidgetItem* child = quest->child(i);
+        const QString own = child->data(0, kPropertyRole).toString();
+        if (!own.isEmpty() && (own.compare(label, Qt::CaseInsensitive) == 0 ||
+                               (wanted && questPropertyLabelled(own.toStdString()) == wanted))) {
+            return child;
+        }
+    }
+    return nullptr;
+}
+
 void QuestDocument::applySwitch(const QString& steps)
 {
     QStringList parts = steps.split(QLatin1Char(','), Qt::SkipEmptyParts);
@@ -415,7 +590,7 @@ void QuestDocument::applySwitch(const QString& steps)
 
 void QuestDocument::runSteps()
 {
-    if (m_wantedQuest.isEmpty() || !m_context.textData()) {
+    if (m_wantedQuest.isEmpty() || !m_context.textData() || m_stepLanding) {
         return;
     }
     QTreeWidgetItem* quest = revealQuest(m_wantedQuest);
@@ -425,28 +600,59 @@ void QuestDocument::runSteps()
         m_steps.clear();
         return;
     }
-    // the steps name the groups of the links
+    // the steps name the groups of the links and the sites a rename counts
     if (!m_steps.isEmpty() && !m_links && m_linkError.isEmpty()) {
         return;
     }
-    const QStringList steps = std::exchange(m_steps, QStringList());
-    m_wantedQuest.clear();
-    for (const QString& step : steps) {
-        const QString name = step.section(QLatin1Char('='), 0, 0).trimmed();
-        const QString value = step.section(QLatin1Char('='), 1).trimmed();
-        QTreeWidgetItem* group = groupOf(quest, value.section(QLatin1Char(':'), 0, 0));
-        const int row = value.section(QLatin1Char(':'), 1).toInt();
-        if (group == nullptr || (name != QLatin1String("expand") && name != QLatin1String("open"))) {
-            log::warning("quests", "--quest: unknown step {}", step.toStdString());
-            continue;
-        }
-        group->setExpanded(true);
-        m_tree->scrollToItem(group, QAbstractItemView::PositionAtCenter);
-        if (name == QLatin1String("open") && row >= 0 && row < group->childCount()) {
-            m_tree->setCurrentItem(group->child(row));
-            activate(group->child(row));
+    while (!m_steps.isEmpty()) {
+        if (runStep(quest, m_steps.takeFirst())) {
+            m_stepLanding = true; // the steps behind it follow the tree it leaves
+            return;
         }
     }
+    m_wantedQuest.clear();
+}
+
+bool QuestDocument::runStep(QTreeWidgetItem* quest, const QString& step)
+{
+    const QString name = step.section(QLatin1Char('='), 0, 0).trimmed();
+    const QString value = step.section(QLatin1Char('='), 1);
+    if (name == QLatin1String("undo")) {
+        emit undoRequested();
+        return true;
+    }
+    if (name == QLatin1String("redo")) {
+        emit redoRequested();
+        return true;
+    }
+    if (name == QLatin1String("save")) {
+        emit saveRequested(value.trimmed());
+        return false;
+    }
+    if (name == QLatin1String("set") || name == QLatin1String("rename")) {
+        const bool rename = name == QLatin1String("rename");
+        QTreeWidgetItem* row =
+            propertyOf(quest, rename ? QStringLiteral("Name") : value.section(QLatin1Char(':'), 0, 0));
+        if (row == nullptr) {
+            log::warning("quests", "--quest: no property for {}", step.toStdString());
+            return false;
+        }
+        m_tree->setCurrentItem(row);
+        return commitValue(row, rename ? value.trimmed() : value.section(QLatin1Char(':'), 1));
+    }
+    QTreeWidgetItem* group = groupOf(quest, value.section(QLatin1Char(':'), 0, 0).trimmed());
+    if (group == nullptr || (name != QLatin1String("expand") && name != QLatin1String("open"))) {
+        log::warning("quests", "--quest: unknown step {}", step.toStdString());
+        return false;
+    }
+    const int row = value.section(QLatin1Char(':'), 1).toInt();
+    group->setExpanded(true);
+    m_tree->scrollToItem(group, QAbstractItemView::PositionAtCenter);
+    if (name == QLatin1String("open") && row >= 0 && row < group->childCount()) {
+        m_tree->setCurrentItem(group->child(row));
+        activate(group->child(row));
+    }
+    return false;
 }
 
 } // namespace th::app

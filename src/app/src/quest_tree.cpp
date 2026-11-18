@@ -86,37 +86,105 @@ bool matches(const QuestTreeSource& source, const quest::Quest& item)
     return holds(item.name, needle);
 }
 
-QuestRow textRow(const QuestTreeSource& source, std::string label, const std::string& key)
+/// What an edit of the property needs on its row: the label that names the
+/// property, the value the editor starts from and the walk the request goes by.
+void makeEditable(QuestRow& row, const quest::Quest& item, QuestProperty property)
 {
-    QuestRow row{Kind::Text, std::move(label), key};
+    row.property = std::string(questPropertyLabel(property));
+    row.stored = questValue(item, property);
+    row.walk = questWalk(item.id, property);
+}
+
+QuestRow textRow(const QuestTreeSource& source, const quest::Quest& item, QuestProperty property)
+{
+    const std::string key = questValue(item, property);
+    QuestRow row{Kind::Text, std::string(questPropertyLabel(property)), key};
     row.detail = key.empty() ? std::string("no key") : textOf(source, key);
+    makeEditable(row, item, property);
     return row;
 }
 
 /// A number of the record, 0 for a field it does not carry.
-QuestRow numberRow(const quest::Quest& item, u32 fieldId, std::string label)
+QuestRow numberRow(const quest::Quest& item, QuestProperty property, u32 fieldId)
 {
-    const quest::Field* field = item.field(fieldId);
-    QuestRow row{Kind::Property, std::move(label), std::to_string(field != nullptr ? field->number : 0)};
-    row.detail = field != nullptr ? std::string() : std::string("not in the record: the default");
+    QuestRow row{Kind::Property, std::string(questPropertyLabel(property)), questValue(item, property)};
+    row.detail = item.field(fieldId) != nullptr ? std::string() : std::string("not in the record: the default");
+    makeEditable(row, item, property);
     return row;
 }
 
-void addProperties(const QuestTreeSource& source, const quest::Quest& item, QuestRow& out)
+QuestRow flagRow(const quest::Quest& item, QuestProperty property, u32 fieldId)
 {
-    out.children.push_back(textRow(source, "Description", item.descriptionKey));
-    out.children.push_back(textRow(source, "Done", item.doneKey));
-    out.children.push_back(textRow(source, "Done evil", item.doneEvilKey));
+    QuestRow row = numberRow(item, property, fieldId);
+    row.choices = {{"0", "0"}, {"1", "1"}};
+    return row;
+}
+
+/// The domain of the quest, picked among the five of the campaign or none.
+QuestRow domainRow(const QuestTreeSource& source, const quest::Quest& item)
+{
+    const std::optional<i32> domain = linkOf(item, 45);
+    QuestRow row{Kind::Property, "Domain", domain ? std::to_string(*domain) : std::string("none"),
+                 domain ? domainLabel(source, *domain) : std::string()};
+    makeEditable(row, item, QuestProperty::Domain);
+    row.choices.emplace_back("", "none");
+    for (i32 id = 1; id <= 5; ++id) {
+        row.choices.emplace_back(std::to_string(id), std::to_string(id) + " " + domainLabel(source, id));
+    }
+    return row;
+}
+
+/// The sub map of the quest, picked among those of its domain or none; a
+/// quest without a domain, or of a domain the table does not list, takes a
+/// number as typed.
+QuestRow subMapRow(const QuestTreeSource& source, const quest::Quest& item)
+{
     const std::optional<i32> domain = linkOf(item, 45);
     const std::optional<i32> subMap = linkOf(item, 46);
-    out.children.push_back(QuestRow{Kind::Property, "Domain", domain ? std::to_string(*domain) : std::string("none"),
-                                    domain ? domainLabel(source, *domain) : std::string()});
-    out.children.push_back(QuestRow{Kind::Property, "Subdomain", subMap ? std::to_string(*subMap) : std::string("none"),
-                                    subMap && domain ? subMapLabel(source, *domain, *subMap) : std::string()});
-    out.children.push_back(numberRow(item, 50, "CounterMax"));
-    out.children.push_back(numberRow(item, 54, "ShowCorruption"));
-    out.children.push_back(numberRow(item, 55, "Redemption"));
-    out.children.push_back(numberRow(item, 51, "Field 51"));
+    QuestRow row{Kind::Property, "Subdomain", subMap ? std::to_string(*subMap) : std::string("none"),
+                 subMap && domain ? subMapLabel(source, *domain, *subMap) : std::string()};
+    makeEditable(row, item, QuestProperty::Subdomain);
+    const lab::CampaignDomain* table = domain ? domainOf(source, *domain) : nullptr;
+    if (table != nullptr) {
+        row.choices.emplace_back("", "none");
+        for (size_t place = 0; place < table->subMaps.size(); ++place) {
+            row.choices.emplace_back(std::to_string(place), std::to_string(place) + " " + table->subMaps[place].name);
+        }
+    }
+    return row;
+}
+
+/// The name of the quest, which is not edited: the row says how many sites
+/// call the quest by it.
+QuestRow nameRow(const Context& context, const quest::Quest& item)
+{
+    QuestRow row{Kind::Property, "Name", item.name};
+    const auto found = context.linked.find(item.name);
+    if (context.source.links != nullptr && found != context.linked.end()) {
+        const lab::QuestTies& ties = context.source.links->quests[found->second];
+        row.detail =
+            counted(ties.enabledBy.size() + ties.completedBy.size() + ties.countedBy.size() + ties.readBy.size(),
+                    "call site") +
+            " name it: a rename is refused";
+    }
+    row.property = "Name";
+    row.stored = item.name;
+    return row;
+}
+
+void addProperties(const Context& context, const quest::Quest& item, QuestRow& out)
+{
+    const QuestTreeSource& source = context.source;
+    out.children.push_back(nameRow(context, item));
+    out.children.push_back(textRow(source, item, QuestProperty::Description));
+    out.children.push_back(textRow(source, item, QuestProperty::Done));
+    out.children.push_back(textRow(source, item, QuestProperty::DoneEvil));
+    out.children.push_back(domainRow(source, item));
+    out.children.push_back(subMapRow(source, item));
+    out.children.push_back(numberRow(item, QuestProperty::CounterMax, 50));
+    out.children.push_back(flagRow(item, QuestProperty::ShowCorruption, 54));
+    out.children.push_back(flagRow(item, QuestProperty::Redemption, 55));
+    out.children.push_back(numberRow(item, QuestProperty::Field51, 51));
 }
 
 /// "Maps/Tower/Tower.omp, map script, line 24".
@@ -232,7 +300,7 @@ QuestRow questRow(const Context& context, const quest::Quest& item, size_t chunk
     if (row.detail.empty()) {
         row.detail = textOf(context.source, item.doneEvilKey);
     }
-    addProperties(context.source, item, row);
+    addProperties(context, item, row);
     row.children.push_back(scriptRow(item, chunkNumber));
     addLinks(context, item, row);
     return row;
@@ -246,7 +314,7 @@ struct DomainQuests
     size_t count = 0;
 };
 
-QuestRow domainRow(const QuestTreeSource& source, i32 id, DomainQuests quests)
+QuestRow domainNode(const QuestTreeSource& source, i32 id, DomainQuests quests)
 {
     QuestRow row{Kind::Domain, id == 0 ? std::string("No domain") : domainLabel(source, id),
                  id == 0 ? std::string() : "domain " + std::to_string(id), counted(quests.count, "quest")};
@@ -293,11 +361,11 @@ std::vector<QuestRow> questTree(const QuestTreeSource& source)
         if (id == 0) {
             without = std::move(quests);
         } else {
-            out.push_back(domainRow(source, id, std::move(quests)));
+            out.push_back(domainNode(source, id, std::move(quests)));
         }
     }
     if (without) {
-        out.push_back(domainRow(source, 0, std::move(*without)));
+        out.push_back(domainNode(source, 0, std::move(*without)));
     }
     return out;
 }

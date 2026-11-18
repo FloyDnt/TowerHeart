@@ -9,12 +9,14 @@
 #include <QWidget>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QModelIndex;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -32,6 +34,15 @@ class AppContext;
 /// installation in a job of this document, and the tree says so while it
 /// runs. A double click on a site opens its script at the line of the call,
 /// on a row that names another quest that quest.
+///
+/// The plain properties of a quest are edited in place (double click or F2 on
+/// the value, Esc leaves it): the three keys, the domain and the sub map
+/// picked from the domains of the campaign, CounterMax, ShowCorruption,
+/// Redemption and field 51. An edit is one walk request of the session of
+/// System_Quests.spf, taken back and saved as any step; the quests are read
+/// again from the session after it and the value is tinted while the session
+/// holds the edit. The name is not edited: a rename is refused with the count
+/// of the call sites that name the quest.
 class QuestDocument : public QWidget
 {
     Q_OBJECT
@@ -46,16 +57,24 @@ public:
     /// of the text behind the --document switch.
     void setSearch(const QString& needle);
 
-    /// The --quest switch, "<quest>[,expand=<group>][,open=<group>:<n>]":
-    /// goes to the quest and opens it, then runs the steps in order once the
-    /// links are read. A group is enabled, completed, counted, read or
-    /// completion; `expand` opens it, `open` activates its nth row, from 0,
-    /// as a double click does.
+    /// The --quest switch, "<quest>[,<step>]...": goes to the quest and opens
+    /// it, then runs the steps in order once the links are read, a step of the
+    /// session waiting for the one before it. `expand=<group>` opens a group
+    /// (enabled, completed, counted, read, completion), `open=<group>:<n>`
+    /// activates its nth row, from 0, as a double click does,
+    /// `set=<property>:<value>` edits a property as its cell does,
+    /// `rename=<name>` asks for the rename the document refuses, `undo` and
+    /// `redo` press the items of the Edit menu, `save=<folder>` writes the mod
+    /// folder.
     void applySwitch(const QString& steps);
 
 signals:
     /// A row asks for a chunk at a line of its text.
     void scriptRequested(const th::AssetRef& ref, int line);
+    /// Steps of the --quest switch that belong to the window.
+    void undoRequested();
+    void redoRequested();
+    void saveRequested(const QString& folder);
 
 private:
     /// What the job of the links hands back.
@@ -75,15 +94,27 @@ private:
     void onJobFinished(quint64 id);
     void showStatus(size_t shown);
     void addRows(QTreeWidgetItem* parent, const std::vector<QuestRow>& rows, const QString& path);
+    /// The cells of a row and what it carries beside them.
+    void fillRow(QTreeWidgetItem* item, const QuestRow& row);
     /// What a double click on the row does: the script, the quest, or a line
     /// of the status that says why nothing opens.
     void activate(QTreeWidgetItem* item);
+    /// The value an editor left on a property row: a request of the session
+    /// of the quest file, or a line of the status that says why none goes.
+    /// True when a request went.
+    bool commitValue(QTreeWidgetItem* item, const QString& value);
     /// The row of the quest, made current, opened and scrolled to; null when
     /// the tree shows no such quest.
     QTreeWidgetItem* revealQuest(const QString& name);
     /// Runs the steps of applySwitch() that wait, as far as the tree allows.
     void runSteps();
+    /// One step on the quest; true when it sent a step to the session, which
+    /// the steps behind it wait for.
+    bool runStep(QTreeWidgetItem* quest, const QString& step);
     [[nodiscard]] QTreeWidgetItem* groupOf(QTreeWidgetItem* quest, const QString& group) const;
+    /// The call sites that name the quest; none while the links are not read.
+    [[nodiscard]] std::optional<size_t> sitesNaming(const std::string& name) const;
+    [[nodiscard]] QTreeWidgetItem* propertyOf(QTreeWidgetItem* quest, const QString& label) const;
 
     AppContext& m_context;
     QLabel* m_placeholder = nullptr;
@@ -97,9 +128,15 @@ private:
     std::shared_ptr<LinkSlot> m_slot;
     quint64 m_job = 0;
     QString m_linkError;
-    /// The quest and the steps of applySwitch() still to run.
+    /// The quest and the steps of applySwitch() still to run, and whether a
+    /// step of the session is on its way.
     QString m_wantedQuest;
     QStringList m_steps;
+    bool m_stepLanding = false;
+    /// What the last edit of this document said, behind the status line.
+    QString m_editNote;
+    /// The quests the tree shows, for the status line.
+    size_t m_shownQuests = 0;
     /// The tree was shown once: its top rows start open.
     bool m_shown = false;
 };

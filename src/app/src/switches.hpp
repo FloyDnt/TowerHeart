@@ -49,8 +49,9 @@ namespace th::app {
 /// "search=<text>,select=<id>,ctrl=<id>,hide=<group>,..." runs steps of the
 /// Outliner panel on the open map in order (see OutlinerPanel::applySwitch),
 /// --script "<record>[,view=source|listing|stored][,find=<text>]
-/// [,mention=<name>]" opens one script of the open map and says how to show
-/// it, --lab "<file>|<chunk>[,view=hex|tree|stats|find][,select=<field
+/// [,mention=<name>][,line=<n>]" opens one script of the open map and says
+/// how to show it (`line` tints a line of the text and scrolls to it), --lab
+/// "<file>|<chunk>[,view=hex|tree|stats|find][,select=<field
 /// path>][,find=f32:lo:hi|i32:N|bytes:<hex>|text:<string>][,offset=N]" opens
 /// the Format Lab on those bytes (a switch of its own: it reads the pack
 /// itself and needs no catalog, so a run naming --lab and --open both ends on
@@ -60,11 +61,15 @@ namespace th::app {
 /// raises the Cutscenes panel of the open map and picks that scene (and,
 /// behind a second bar, one event of it by label or as "#N"; --play
 /// "<seconds>" beside it sets the clock of that scene and shows the frame,
-/// paused), --quest "<quest>[,expand=<group>][,open=<group>:<n>]" opens the
-/// Quests document on one quest and runs the steps once the links of the
-/// quests are read: a group is enabled, completed, counted, read or
-/// completion, `expand` opens it and `open` activates its nth row as a double
-/// click does (a site opens its script at the line of the call),
+/// paused), --quest "<quest>[,<step>]..." opens the Quests document on one
+/// quest and runs the steps in order once the links of the quests are read:
+/// `expand=<group>` opens a group (enabled, completed, counted, read or
+/// completion), `open=<group>:<n>` activates its nth row as a double click
+/// does (a site opens its script at the line of the call),
+/// `set=<property>:<value>` edits a property through the session of the quest
+/// file as its cell does, `rename=<name>` asks for the rename the document
+/// refuses, `undo` and `redo` press the items of the Edit menu and
+/// `save=<folder>` writes the mod folder,
 /// --sound "play,loop=off,volume=40,seek=1.5" moves the transport of
 /// the sound document ("variant" or "all" presses that button of a sound
 /// action --open names, once its events are listed) and --video

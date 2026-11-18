@@ -351,4 +351,26 @@ struct FieldEdit
 [[nodiscard]] Result<FieldEdit> insertField(const EditableFile& file, const RecordPlace& record,
                                             const FieldLookup& lookup, const EditValue& value);
 
+/// A field set through a walk, and where the walk led.
+struct WalkEdit
+{
+    WalkField walked;
+    FieldEdit edit;
+};
+
+/// Sets the field a walk names (placeOnWalk(), setField()), and beyond a
+/// field that is there:
+/// - a field of the record the walk entered that the record lacks is put in
+///   at the place the other records of its list keep it, a number by the size
+///   of its type (CounterMax of a quest that carries none);
+/// - field 20 of a block the record leaves at a zero byte is put in with its
+///   block, {20 value}: the key of a text a quest has none of, the domain of a
+///   quest without one;
+/// - an empty value for field 20 of a block that holds nothing else takes it
+///   out: the block goes back to the zero byte the game writes for a property
+///   that is not set.
+/// An edit below the copy of the quest file in the system pack (70/99/11)
+/// sets the size beside it, 70/99/10.
+[[nodiscard]] Result<WalkEdit> setOnWalk(const EditableFile& file, std::string_view path, const EditValue& value);
+
 } // namespace th::lab

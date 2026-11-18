@@ -1465,7 +1465,18 @@ WalkField walkFieldOf(const EditableFile& file, const WalkState& state, const La
 
 } // namespace
 
-Result<WalkField> placeOnWalk(const EditableFile& file, std::string_view path)
+namespace {
+
+/// A walk up to its last field: where it stands in front of the field, the
+/// field the last steps name and the type the walk gives it.
+struct WalkEnd
+{
+    WalkState state;
+    LastField field;
+    std::string typeText;
+};
+
+Result<WalkEnd> walkEnd(const EditableFile& file, std::string_view path)
 {
     const ClassSchema* schema = fileSchema(file.kind, file.extension);
     const size_t top = file.kind == container::FileKind::MapFile ? 1 : 0;
@@ -1480,14 +1491,14 @@ Result<WalkField> placeOnWalk(const EditableFile& file, std::string_view path)
     if (steps.back().front() == '#') {
         return Error(str::format("{} names a record, not a field of it: {}/<field>", path, path));
     }
-    WalkState state;
-    state.list = file.tops[top];
-    state.classes = {schema};
+    WalkEnd out;
+    out.state.list = file.tops[top];
+    out.state.classes = {schema};
     // the data tables of System.psp, its string tables among them, are items
     // of the top list of the pack
     if (const ClassSchema* tables = classSchema("systemTables");
         tables != nullptr && file.kind == container::FileKind::ResourcePack) {
-        state.classes.push_back(tables);
+        out.state.classes.push_back(tables);
     }
     // the plain steps behind the last record step name the field together,
     // from the list of that record
@@ -1495,7 +1506,7 @@ Result<WalkField> placeOnWalk(const EditableFile& file, std::string_view path)
     while (fieldStart > 0 && steps[fieldStart - 1].front() != '#') {
         --fieldStart;
     }
-    if (Status status = walkToRecord(file, state, std::span(steps).first(fieldStart)); !status) {
+    if (Status status = walkToRecord(file, out.state, std::span(steps).first(fieldStart)); !status) {
         return status.error();
     }
     std::string fieldSteps;
@@ -1504,19 +1515,29 @@ Result<WalkField> placeOnWalk(const EditableFile& file, std::string_view path)
     }
     const auto [last, typeText] = stepAndType(steps.back());
     fieldSteps += last;
-    Result<LastField> field = lastField(state, fieldSteps, typeText);
+    Result<LastField> field = lastField(out.state, fieldSteps, typeText);
     if (!field) {
         return field.error();
     }
-    if (Status status = walkPath(file.bytes(), state.list, field->concrete,
-                                 state.inRecord ? "the record"
-                                                : "the "
-                                                  "top list",
-                                 state.route);
+    out.field = std::move(*field);
+    out.typeText = typeText;
+    return out;
+}
+
+} // namespace
+
+Result<WalkField> placeOnWalk(const EditableFile& file, std::string_view path)
+{
+    Result<WalkEnd> end = walkEnd(file, path);
+    if (!end) {
+        return end.error();
+    }
+    if (Status status = walkPath(file.bytes(), end->state.list, end->field.concrete,
+                                 end->state.inRecord ? "the record" : "the top list", end->state.route);
         !status) {
         return status.error();
     }
-    return walkFieldOf(file, state, *field, typeText);
+    return walkFieldOf(file, end->state, end->field, end->typeText);
 }
 
 Result<FieldPlace> placeInFile(const EditableFile& file, std::string_view path)
@@ -2409,6 +2430,32 @@ std::vector<List> siblingRecords(const EditableFile& file, const RecordPlace& re
     return out;
 }
 
+/// Where field `id` goes among `present`, the ids a record holds in their
+/// order: in front of the first of them a sibling stores behind the field,
+/// since the records of one class keep one order; none when no sibling
+/// carries the field.
+std::optional<size_t> indexAmongSiblings(const std::vector<u32>& present, const std::vector<List>& siblings, u32 id)
+{
+    size_t at = present.size();
+    bool witnessed = false;
+    for (const List& sibling : siblings) {
+        const Entry* own = sibling.find(id);
+        if (own == nullptr) {
+            continue;
+        }
+        witnessed = true;
+        const size_t ownIndex = static_cast<size_t>(own - sibling.entries.data());
+        for (size_t i = 0; i < present.size() && i < at; ++i) {
+            const Entry* other = sibling.find(present[i]);
+            if (other != nullptr && static_cast<size_t>(other - sibling.entries.data()) > ownIndex) {
+                at = i;
+                break;
+            }
+        }
+    }
+    return witnessed ? std::optional<size_t>(at) : std::nullopt;
+}
+
 } // namespace
 
 Result<FieldEdit> setField(const EditableFile& file, const FieldPlace& place, const EditValue& value)
@@ -2496,42 +2543,18 @@ Result<FieldEdit> insertField(const EditableFile& file, const RecordPlace& recor
     }
     const std::vector<List> siblings = siblingRecords(file, record);
     if (!entity) {
-        // the field goes in front of the first present field a sibling
-        // stores behind it; the records of one class keep one order
-        size_t at = present.size();
-        bool witnessed = false;
-        for (const List& sibling : siblings) {
-            const Entry* own = sibling.find(*id);
-            if (own == nullptr) {
-                continue;
-            }
-            witnessed = true;
-            const size_t ownIndex = static_cast<size_t>(own - sibling.entries.data());
-            for (size_t i = 0; i < present.size() && i < at; ++i) {
-                const Entry* other = sibling.find(present[i]);
-                if (other != nullptr && static_cast<size_t>(other - sibling.entries.data()) > ownIndex) {
-                    at = i;
-                    break;
-                }
-            }
-            if (layoutWitness == nullptr) {
-                witnessList = sibling;
-                layoutWitness = witnessList.find(*id);
-            }
-        }
-        if (!witnessed) {
+        index = indexAmongSiblings(present, siblings, *id);
+        if (!index) {
             return Error(str::format("no record of the class {} in the file carries field {}, so nothing says "
                                      "where it goes",
                                      container::Record{record.flag, {}}.flagText(), *id));
         }
-        index = at;
-    } else {
-        for (const List& sibling : siblings) {
-            if (const Entry* own = sibling.find(*id); own != nullptr) {
-                witnessList = sibling;
-                layoutWitness = witnessList.find(*id);
-                break;
-            }
+    }
+    for (const List& sibling : siblings) {
+        if (const Entry* own = sibling.find(*id); own != nullptr) {
+            witnessList = sibling;
+            layoutWitness = witnessList.find(*id);
+            break;
         }
     }
     // the bytes: a number by its size, a string laid out as the siblings
@@ -2584,6 +2607,304 @@ Result<FieldEdit> insertField(const EditableFile& file, const RecordPlace& recor
     place.inRecord = true;
     place.flag = record.flag;
     return finishFieldEdit(file, place, codec, *bytes, ByteSpan(), std::move(edited->bytes), std::move(edit));
+}
+
+namespace {
+
+/// The id of the one field of a block the game leaves at a zero byte while
+/// the property is not set: the key of a reference, the number of a link.
+constexpr std::string_view kBlockField = "20";
+
+/// The place of the field of `end` once `step` leads to it from the list the
+/// walk stands in.
+WalkField walkedThrough(const EditableFile& file, WalkEnd end, std::initializer_list<RouteStep> steps)
+{
+    end.state.route.insert(end.state.route.end(), steps);
+    return walkFieldOf(file, end.state, end.field, end.typeText);
+}
+
+/// The lists of the other records of the list the walk chose its record
+/// from: what says where a field goes and how a string is laid out.
+Result<std::vector<List>> siblingsOnWalk(const EditableFile& file, const WalkEnd& end)
+{
+    FieldPlace record;
+    record.top = file.kind == container::FileKind::MapFile ? 1 : 0;
+    record.route = end.state.route;
+    Result<std::vector<container::ChainStep>> chain = chainOf(file, record);
+    if (!chain) {
+        return chain.error();
+    }
+    std::vector<List> out;
+    for (size_t i = 0; i < chain->back().list.entries.size(); ++i) {
+        const std::optional<container::Record> other =
+            i == chain->back().entry ? std::nullopt
+                                     : container::parseRecord(file.bytes(), chain->back().list.entries[i]);
+        if (other) {
+            out.push_back(other->list);
+        }
+    }
+    return out;
+}
+
+/// The bytes a new field takes for `value`: a number by the size of its
+/// type, a string laid out as `witness` stores one (the NUL counted when it
+/// counts one; without a witness a pack counts it and a bare list does not).
+Result<Bytes> newFieldBytes(const EditableFile& file, const FieldCodec& codec, const Entry* witness,
+                            const EditValue& value)
+{
+    Bytes shape;
+    if (const size_t size = fixedSize(codec.type); size != 0) {
+        shape.assign(size, 0);
+    } else if (codec.type == FieldType::String) {
+        bool nul = file.kind == container::FileKind::ResourcePack;
+        if (witness != nullptr && witness->size() >= 5) {
+            nul = file.bytes()[static_cast<size_t>(witness->data.end) - 1] == 0;
+        }
+        store<i32>(shape, nul ? 1 : 0);
+        if (nul) {
+            shape.push_back(0);
+        }
+    } else {
+        return Error(str::format("a {} is not put in whole", typeName(codec.type)));
+    }
+    return encodeValue(codec, shape, value);
+}
+
+/// A field of the record the walk entered that the record lacks, put in at
+/// the place the other records of its list keep it.
+Result<WalkEdit> insertOnWalk(const EditableFile& file, const WalkEnd& end, u32 id, const EditValue& value)
+{
+    Result<std::vector<List>> siblings = siblingsOnWalk(file, end);
+    if (!siblings) {
+        return siblings.error();
+    }
+    std::vector<u32> present;
+    for (const Entry& entry : end.state.list.entries) {
+        present.push_back(entry.id);
+    }
+    const std::optional<size_t> index = indexAmongSiblings(present, *siblings, id);
+    if (!index) {
+        return Error(str::format("no other record of {} carries field {}, so nothing says where it goes",
+                                 end.state.where(), id));
+    }
+    const Entry* witness = nullptr;
+    for (const List& sibling : *siblings) {
+        witness = witness != nullptr ? witness : sibling.find(id);
+    }
+    const FieldCodec codec = codecOf(*end.field.schema, *end.field.field);
+    Result<Bytes> bytes = newFieldBytes(file, codec, witness, value);
+    if (!bytes) {
+        return bytes.error();
+    }
+    WalkField walked = walkedThrough(file, end, {RouteStep{*index, 0}});
+    FieldPlace record = walked.place;
+    record.route.pop_back();
+    Result<std::vector<container::ChainStep>> chain = chainOf(file, record);
+    if (!chain) {
+        return chain.error();
+    }
+    chain->push_back(container::ChainStep{end.state.list, *index});
+    Result<container::EntryReplacement> edited =
+        editIn(file, *chain, container::EntryEdit{container::EntryEditKind::Insert, id, ByteSpan(*bytes)});
+    if (!edited) {
+        return edited.error();
+    }
+    FieldEdit edit;
+    edit.oldValue = "none";
+    edit.oldSize = file.size();
+    edit.lists = std::move(edited->lists);
+    edit.inserted = true;
+    edit.insertIndex = *index;
+    edit.insertAfter = *index == 0 ? 0 : present[*index - 1];
+    Result<FieldEdit> done =
+        finishFieldEdit(file, walked.place, codec, *bytes, ByteSpan(), std::move(edited->bytes), std::move(edit));
+    if (!done) {
+        return done.error();
+    }
+    return WalkEdit{std::move(walked), std::move(*done)};
+}
+
+/// The one field of a block the record leaves at a zero byte, put in with its
+/// block: the entry of the block takes {20 value}.
+Result<WalkEdit> buildBlockOnWalk(const EditableFile& file, const WalkEnd& end, size_t blockIndex,
+                                  const EditValue& value)
+{
+    const u32 blockId = end.state.list.entries[blockIndex].id;
+    Result<std::vector<List>> siblings = siblingsOnWalk(file, end);
+    if (!siblings) {
+        return siblings.error();
+    }
+    // a sibling that carries the block says how its string is laid out
+    const Entry* witness = nullptr;
+    List witnessBlock;
+    for (const List& sibling : *siblings) {
+        const Entry* block = sibling.find(blockId);
+        std::optional<List> held =
+            block != nullptr && block->size() > 1 ? container::parseList(file.bytes(), *block) : std::nullopt;
+        if (witness == nullptr && held && held->find(20) != nullptr) {
+            witnessBlock = std::move(*held);
+            witness = witnessBlock.find(20);
+        }
+    }
+    const FieldCodec codec = codecOf(*end.field.schema, *end.field.field);
+    Result<Bytes> bytes = newFieldBytes(file, codec, witness, value);
+    if (!bytes) {
+        return bytes.error();
+    }
+    // a list of one entry, its id and its offset 0 as a byte pair
+    Bytes block = {1, 20, 0};
+    block.insert(block.end(), bytes->begin(), bytes->end());
+    WalkField walked = walkedThrough(file, end, {RouteStep{blockIndex, 0}, RouteStep{0, 0}});
+    FieldPlace blockPlace = walked.place;
+    blockPlace.route.pop_back();
+    Result<container::EntryReplacement> replaced = replaceAt(file, blockPlace, block);
+    if (!replaced) {
+        return replaced.error();
+    }
+    FieldEdit edit;
+    edit.oldValue = "none";
+    edit.oldSize = file.size();
+    edit.lists = std::move(replaced->lists);
+    Result<FieldEdit> done =
+        finishFieldEdit(file, walked.place, codec, *bytes, ByteSpan(), std::move(replaced->bytes), std::move(edit));
+    if (!done) {
+        return done.error();
+    }
+    return WalkEdit{std::move(walked), std::move(*done)};
+}
+
+/// The field a walk names is not in the file: a field of the record the walk
+/// entered that the record lacks, or field 20 of a block it leaves at a zero
+/// byte, is put in; `refusal` (what placeOnWalk() said) for anything else.
+Result<WalkEdit> fillOnWalk(const EditableFile& file, std::string_view path, const EditValue& value,
+                            const Error& refusal)
+{
+    Result<WalkEnd> end = walkEnd(file, path);
+    if (!end || !end->state.inRecord || end->field.raw) {
+        return refusal;
+    }
+    const std::vector<std::string> steps = str::split(end->field.concrete, '/');
+    const std::optional<u32> first = fieldId(steps.front());
+    if (!first) {
+        return refusal;
+    }
+    const Entry* entry = end->state.list.find(*first);
+    if (steps.size() == 1 && entry == nullptr) {
+        return insertOnWalk(file, *end, *first, value);
+    }
+    const bool emptyBlock =
+        entry != nullptr && entry->size() == 1 && file.bytes()[static_cast<size_t>(entry->offset())] == 0;
+    if (steps.size() != 2 || steps[1] != kBlockField || !emptyBlock) {
+        return refusal;
+    }
+    if (value.text.empty() && !value.fromFile) {
+        return Error(str::format("{} holds no value and none is given: the block stays at its zero byte", path));
+    }
+    return buildBlockOnWalk(file, *end, static_cast<size_t>(entry - end->state.list.entries.data()), value);
+}
+
+/// The field is field 20 of a block of a record that holds nothing else: an
+/// empty value takes it out.
+bool clearsBlock(const EditableFile& file, const WalkField& walked, const EditValue& value)
+{
+    const std::vector<std::string> steps = str::split(walked.place.path, '/');
+    if (!value.text.empty() || value.fromFile || !walked.place.inRecord || steps.size() != 2 ||
+        steps[1] != kBlockField) {
+        return false;
+    }
+    const Result<std::vector<container::ChainStep>> chain = chainOf(file, walked.place);
+    return chain && chain->back().list.entries.size() == 1;
+}
+
+/// The block of the field left at a zero byte, as the game writes a property
+/// that is not set.
+Result<WalkEdit> clearBlockOnWalk(const EditableFile& file, WalkField walked)
+{
+    Result<Bytes> stored = fieldBytes(file, walked.place);
+    Result<std::string> oldValue = stored ? valueText(codecOf(*walked.place.schema, *walked.place.field), *stored)
+                                          : Result<std::string>(stored.error());
+    if (!oldValue) {
+        return oldValue.error();
+    }
+    FieldPlace block = walked.place;
+    block.route.pop_back();
+    const Bytes zero = {0};
+    Result<container::EntryReplacement> replaced = replaceAt(file, block, zero);
+    if (!replaced) {
+        return replaced.error();
+    }
+    FieldEdit edit;
+    edit.oldValue = std::move(*oldValue);
+    edit.newValue = "none";
+    edit.oldSize = file.size();
+    edit.newSize = replaced->bytes.size();
+    edit.lists = std::move(replaced->lists);
+    edit.file = std::move(replaced->bytes);
+    return WalkEdit{std::move(walked), std::move(edit)};
+}
+
+/// An edit below the copy of the quest file in the system pack, 70/99/11:
+/// field 10 beside it holds the size of the copy and follows it.
+Status sizeQuestCopy(const EditableFile& file, const WalkField& walked, FieldEdit& edit)
+{
+    if (file.kind != container::FileKind::ResourcePack || !str::startsWith(walked.path, "70/99/11/")) {
+        return Status::success();
+    }
+    Result<EditableFile> edited = openEditable(std::move(edit.file), file.extension);
+    if (!edited) {
+        return Error("the edited file does not open again: " + edited.error().message);
+    }
+    edit.file = Bytes(edited->bytes().begin(), edited->bytes().end());
+    Result<FieldPlace> size = placeInFile(*edited, "70/99/10");
+    if (!size) {
+        return size.error();
+    }
+    Result<std::vector<container::ChainStep>> chain = chainOf(*edited, *size);
+    if (!chain) {
+        return chain.error();
+    }
+    const Entry* copy = chain->back().list.find(11);
+    const Entry& stored = chain->back().list.entries[chain->back().entry];
+    if (copy == nullptr || stored.size() != 4 ||
+        load<i32>(edited->bytes(), static_cast<size_t>(stored.offset())) == static_cast<i32>(copy->size())) {
+        return Status::success();
+    }
+    Bytes bytes;
+    store<i32>(bytes, static_cast<i32>(copy->size()));
+    Result<container::EntryReplacement> replaced = replaceAt(*edited, *size, bytes);
+    if (!replaced) {
+        return replaced.error();
+    }
+    edit.recomputed.push_back(str::format(
+        "70/99/10 {} -> {}", load<i32>(edited->bytes(), static_cast<size_t>(stored.offset())), copy->size()));
+    edit.file = std::move(replaced->bytes);
+    edit.newSize = edit.file.size();
+    return Status::success();
+}
+
+} // namespace
+
+Result<WalkEdit> setOnWalk(const EditableFile& file, std::string_view path, const EditValue& value)
+{
+    Result<WalkEdit> done = Error("no edit");
+    if (Result<WalkField> walked = placeOnWalk(file, path)) {
+        if (clearsBlock(file, *walked, value)) {
+            done = clearBlockOnWalk(file, std::move(*walked));
+        } else if (Result<FieldEdit> edit = setField(file, walked->place, value)) {
+            done = WalkEdit{std::move(*walked), std::move(*edit)};
+        } else {
+            return edit.error();
+        }
+    } else {
+        done = fillOnWalk(file, path, value, walked.error());
+    }
+    if (!done) {
+        return done.error();
+    }
+    if (Status sized = sizeQuestCopy(file, done->walked, done->edit); !sized) {
+        return sized.error();
+    }
+    return done;
 }
 
 } // namespace th::lab

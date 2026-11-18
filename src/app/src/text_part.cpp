@@ -103,6 +103,9 @@ void TextPart::adoptText(quint64 id)
     for (const EditSessions::Session& session : m_edits.sessions().sessions()) {
         if (session) {
             const std::string file = file::toUtf8(session->relativePath());
+            if (str::iequals(file, kQuestFile)) {
+                refreshQuests();
+            }
             if (holdsTables(file)) {
                 refreshText(file);
             }
@@ -127,9 +130,33 @@ bool TextPart::holdsTables(const std::string& file) const
 
 void TextPart::followFile(const std::string& file)
 {
+    if (str::iequals(file, kQuestFile)) {
+        refreshQuests();
+    }
     if (holdsTables(file)) {
         refreshText(file);
     }
+}
+
+void TextPart::refreshQuests()
+{
+    if (!m_text || !m_project.file()) {
+        return;
+    }
+    // 82 records of 24 KB: read here, on the interface thread
+    const EditSessions::Session session = m_edits.sessions().find(kQuestFile);
+    Result<std::vector<quest::Quest>> quests =
+        session ? quest::parseQuests(session->bytes())
+                : quest::loadQuests(m_project.file()->gameRoot / file::fromUtf8(kQuestFile));
+    if (!quests) {
+        log::error("text", "the edited quest file does not read: {}", quests.error().message);
+        return;
+    }
+    auto data = std::make_shared<TextData>(*m_text);
+    data->quests = std::move(*quests);
+    m_text = std::move(data);
+    log::info("text", "the quests read again from the edits");
+    emit textEdited({QString::fromUtf8(kQuestFile)});
 }
 
 void TextPart::refreshText(const std::string& file)

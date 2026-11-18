@@ -333,6 +333,31 @@ request finds it wherever an edit in front of it moved it ("cost of Banner 07 V 
 TowerHeart.exe <project.thproj> --document tables:buyables --open "Resources/System.psp" --edit "walk=70/92/#7/44 1234" --save-mod "$env:TEMP\mod"
 ```
 
+The quests of the campaign are shown in the *Quests* document (*View → Quests*, `--document quests[:<search>]`
+or `--quest "<quest>"`) as a tree: the five domains, the sub maps of a domain, the quests, and the quests
+without a domain under a node of their own. Under a quest stand its three text keys with their strings in the
+language picked, its properties, and what ties it: the call sites of the nine quest functions that enable,
+complete, count and read it, and every call of its own OnCompleted chunk. The sites are read off the byte code
+of every chunk of the installation in a job when the document opens, and the status line says how long that
+took. A double click on a site opens its script with the line of the call tinted (a chunk of a map no script
+name reaches yet says so and does not open); a double click on a row that names another quest goes to that
+quest. A site says that a chunk makes the call, never under which condition.
+
+The plain properties of a quest are edited in place: a double click or F2 on the value of *Description*,
+*Done*, *Done evil* (the keys), *Domain* and *Subdomain* (picked from the domains of `System.psp`, or none),
+*CounterMax*, *ShowCorruption*, *Redemption* and *Field 51*. Enter sends one walk request through the edit
+session of `Resources/System_Quests.spf` (`walk=1/#27/50`, CounterMax of the quest with id 27), so *Edit →
+Undo*, *Redo* and *File → Save as mod folder* take it as any step; a property the record does not carry is put
+in where the file keeps it and an empty key, domain or sub map leaves the zero byte the file writes for a
+property that is not set. The name of a quest is not edited: the scripts call a quest by its name, so a rename
+is refused with the count of the call sites that name it. The copy of the quest file inside `System.psp` (item
+70/99) is not written by these edits.
+
+```powershell
+TowerHeart.exe <project.thproj> --quest "D1_FOOD,expand=completed,open=completed:1"     # a site, then its script at the line
+TowerHeart.exe <project.thproj> --quest "D1_SERVANTS,set=CounterMax:12,undo,redo,save=$env:TEMP\mod"
+```
+
 ## Command line
 
 `thcli <command> ...` reads files and prints what it finds; nothing it does writes to the game folder.
@@ -651,6 +676,7 @@ thcli lab rewrite $pack --out copy.prp         # the file written back from the 
 thcli lab set $game $key --field 21 --value Bug --out copy.prp   # one field changed in a copy of the file
 thcli lab set $game Maps/Tower/Tower.omp --entity 33554756 --field position --value "308.5,168.08,255.35" --out copy.omp
 thcli lab set $pack --walk 28/12 --value-file sheet.xml --out copy.prp   # a field of the top list, from a file
+thcli lab set "$game\Resources\System_Quests.spf" --walk "1/#27/50" --value 12 --out copy.spf   # a field of a record by its id, put in when the record lacks it
 thcli lab copy $game Maps/Tower/Tower.omp --entity 33554756 --position "306.54,168.08,255.35" --out copy.omp   # a copy of an entity
 thcli lab copy $game "Resources/Env Halfling.prp|[2196]0\0" --out copy.prp   # a copy of a record of a pack
 thcli lab remove $game Maps/Tower/Tower.omp --entity PILLAR_BASE --out copy.omp   # an entity taken out

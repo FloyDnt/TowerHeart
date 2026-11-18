@@ -1,11 +1,14 @@
 #pragma once
 
+#include "quest_edit.hpp"
+
 #include <th/lab/quest_links.hpp>
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace th::app {
@@ -47,6 +50,15 @@ struct QuestRow
     std::string scriptFile;
     std::string scriptSelector;
     int line = 0;
+    /// The property the value cell of the row edits, by its label ("Done
+    /// evil", "CounterMax"; "Name" for the name, whose edit is refused); empty
+    /// on a row that is not edited. `stored` is what the editor starts from,
+    /// `choices` what it offers, each a value and the label it shows (none:
+    /// the value is typed), `walk` the walk the request of the edit goes by.
+    std::string property;
+    std::string stored;
+    std::vector<std::pair<std::string, std::string>> choices;
+    std::string walk;
     std::vector<QuestRow> children;
 };
 

@@ -767,6 +767,11 @@ void MainWindow::buildDocuments()
     connect(m_lab, &LabDocument::tablesRequested, this, [this]() { showDocument(QStringLiteral("tables")); });
     connect(m_tables, &TablesDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
     connect(m_quests, &QuestDocument::scriptRequested, this, &MainWindow::openScriptAtLine);
+    // the steps of --quest that are items of the menus
+    connect(m_quests, &QuestDocument::undoRequested, this, [this]() { m_history->undo(); });
+    connect(m_quests, &QuestDocument::redoRequested, this, [this]() { m_history->redo(); });
+    connect(m_quests, &QuestDocument::saveRequested, this,
+            [this](const QString& folder) { m_context.saveEditsAsMod(file::fromUtf8(folder.toStdString())); });
 }
 
 void MainWindow::connectDocumentRequests()
@@ -806,7 +811,8 @@ void MainWindow::showDocument(const QString& name)
         m_localization->open();
         m_localization->setSearch(search);
     } else if (wanted == QLatin1String("quests")) {
-        showSingleTab(TabKind::Quests, {});
+        // its edits go to the session of the quest file
+        showSingleTab(TabKind::Quests, m_context.editKey(std::filesystem::path(AppContext::kQuestFile)));
         m_quests->open();
         m_quests->setSearch(search);
     } else if (wanted == QLatin1String("tables")) {
