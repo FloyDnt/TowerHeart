@@ -73,6 +73,7 @@ add_executable(th_tests
     unit/lua50_tests.cpp
     unit/script_places_tests.cpp
     unit/quest_research_tests.cpp
+    unit/quest_links_tests.cpp
     unit/script_edit_tests.cpp
     unit/texture_encode_tests.cpp
     unit/texture_edit_tests.cpp

@@ -13,6 +13,7 @@ th_add_library(th_lab
         include/th/lab/edit_session.hpp
         include/th/lab/edit_line.hpp
         include/th/lab/script_edit.hpp
+        include/th/lab/quest_links.hpp
         include/th/lab/texture_edit.hpp
         include/th/lab/entity_record.hpp
         include/th/lab/find.hpp
@@ -29,6 +30,7 @@ th_add_library(th_lab
         src/edit_session.cpp
         src/edit_line.cpp
         src/script_edit.cpp
+        src/quest_links.cpp
         src/texture_edit.cpp
         src/edit_json.hpp
         src/edit_json.cpp
