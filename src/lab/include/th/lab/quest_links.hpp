@@ -69,7 +69,7 @@ enum class ChunkKind : u8
 
 inline constexpr size_t kChunkKindCount = 8;
 
-/// "quest", "map script", "map chunk", "cutscene event", "map item",
+/// "quest", "map script", "map chunk", "cutscene event", "map other",
 /// "template", "buyable", "debug command".
 [[nodiscard]] std::string_view chunkKindName(ChunkKind kind);
 

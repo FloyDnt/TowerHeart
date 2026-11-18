@@ -575,6 +575,24 @@ thcli script $map c_open_gate                  # the byte code listing, with the
 thcli script $map c_open_gate --source-file gate.lua --out SlaveCamp.omp   # the script compiled into a copy
 thcli text $game --search troll --lang English # string tables: TAG@SCENE ID@TEXT ID and the text
 thcli quests $game --lang English              # the quest records with their strings resolved
+thcli quests $game --links                     # what ties the quests: who enables, completes, counts and reads each
+```
+
+Nothing in a quest record says what follows what: a quest is enabled, completed, counted and read by the calls
+of nine functions of the script API (`SetQuestEnabled`, `SetQuestCompleted`, `SetQuestCompletedEvil`,
+`SetQuestCompletedSilent`, `IncreaseQuestCounter` and the four that read). `--links` reads those calls off the
+byte code of every chunk of the installation and lists them per quest: the function, the file, where the chunk
+lies (a script of a map, a template of a pack, the OnCompleted chunk of a quest, a chunk no script name reaches)
+and the line, then every call of the quest's own OnCompleted chunk. The totals follow: the sites by function and
+by place, the names no record carries, the quests no site enables or completes. No script is run and no flow of
+control is followed, so a site says that a chunk makes the call, never under which condition. With `--json` the
+document holds `quests` (each with `enabledBy`, `completedBy`, `countedBy`, `readBy` as indices into `sites`,
+`chunk` and `completion`), `chunks`, `sites`, `edges` and `totals`.
+
+```
+9    D1_WORLDSTONE            Mellow Hills
+     enabled by    SetQuestEnabled          Maps/Tower/Tower.omp  map script CS Intro - OnEnd - D1_WORLDSTONE  line 2
+     completed by  SetQuestCompleted        Maps/domain_01/Main Domain/HalflingMain.omp  map script TUT_Worldstone_Oncommit  line 2
 ```
 
 ```

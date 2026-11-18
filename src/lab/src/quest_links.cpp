@@ -23,7 +23,7 @@ constexpr std::array<std::string_view, kQuestFunctionCount> kFunctionNames = {
 };
 
 constexpr std::array<std::string_view, kChunkKindCount> kKindNames = {
-    "quest", "map script", "map chunk", "cutscene event", "map item", "template", "buyable", "debug command",
+    "quest", "map script", "map chunk", "cutscene event", "map other", "template", "buyable", "debug command",
 };
 
 /// The field of a quest record that holds its OnCompleted chunk.
