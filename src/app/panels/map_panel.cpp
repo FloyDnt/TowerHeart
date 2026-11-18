@@ -6,6 +6,7 @@
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/map/map.hpp>
+#include <th/map/stage.hpp>
 #include <th/render/map_calls.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/map_zones.hpp>
@@ -264,6 +265,7 @@ void MapPanel::addChoiceBoxes(QVBoxLayout* switches)
                        "the count of the pieces that have a model in it. A view of the tool, not a moment of the "
                        "game: the scripts set the pieces one by one, and the states of a map are of several kinds "
                        "(the look of the tower, a fill level, an upgrade, a style)"));
+    addStageList(switches);
     connect(m_states, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_loading) {
             applyState(index - 1); // the first entry leaves the groups alone
@@ -281,6 +283,112 @@ void MapPanel::addChoiceBoxes(QVBoxLayout* switches)
     });
     connect(&m_context, &AppContext::mapReloaded, this,
             [this]() { refreshStructureStates(m_context.mapScene().get()); });
+}
+
+void MapPanel::addStageList(QVBoxLayout* switches)
+{
+    m_stage = new QListWidget;
+    m_stage->setMaximumHeight(160);
+    m_stageLabel = new QLabel(QStringLiteral("Stage"));
+    m_stageLabel->setObjectName(QStringLiteral("hint"));
+    switches->addWidget(m_stageLabel);
+    switches->addWidget(m_stage);
+    m_stage->setToolTip(
+        QStringLiteral("A stage of the story: the scripts of the map that set the states of its pieces "
+                       "(SetState with a piece and a number the byte code holds; no script is run), listed by "
+                       "name. The checked ones are laid one over the other, the one that sets more pieces first and "
+                       "by name between two that set as many, so a base comes before what is laid over it and a "
+                       "later one wins a piece both set; the pieces none of them sets keep the Structure state. "
+                       "Beside each script the count of the pieces it sets. A script that sets a piece to several "
+                       "numbers, choosing by what the player owns, is not offered. Picking a map state checks the "
+                       "script of its name with a leading _ where the map has one"));
+    connect(m_stage, &QListWidget::itemChanged, this, [this](QListWidgetItem*) {
+        if (!m_loading) {
+            publishStage();
+        }
+    });
+}
+
+void MapPanel::refreshStage(const render::MapScene* scene)
+{
+    const bool loading = std::exchange(m_loading, true);
+    static const std::vector<map::ScriptStates> noScripts;
+    static const std::vector<std::string> noStage;
+    const std::vector<map::ScriptStates>& scripts = scene != nullptr ? scene->objects.stageScripts : noScripts;
+    const std::vector<std::string>& drawn = scene != nullptr ? scene->objects.stage.scripts : noStage;
+    // the rows stand by name; they are filled again only when the scripts
+    // change: a reading of the same map moves the checks alone, so the
+    // current row and the place of the scroll stay where the hand left them
+    const std::vector<std::string> names = map::stageNamesByName(scripts);
+    if (!stageRowsAre(names)) {
+        m_stage->clear();
+        for (const std::string& name : names) {
+            const auto script = std::find_if(scripts.begin(), scripts.end(),
+                                             [&name](const map::ScriptStates& s) { return s.name == name; });
+            auto* item =
+                new QListWidgetItem(QStringLiteral("%1 (%2)").arg(QString::fromStdString(name),
+                                                                  plural(script->pieces.size(), QStringLiteral("piece"),
+                                                                         QStringLiteral("pieces"))),
+                                    m_stage);
+            item->setData(Qt::UserRole, QString::fromStdString(name));
+            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        }
+    }
+    for (int row = 0; row < m_stage->count(); ++row) {
+        QListWidgetItem* item = m_stage->item(row);
+        const std::string name = item->data(Qt::UserRole).toString().toStdString();
+        const bool checked = std::find(drawn.begin(), drawn.end(), name) != drawn.end();
+        item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+    }
+    m_stageLabel->setVisible(m_stage->count() > 0);
+    m_stage->setVisible(m_stage->count() > 0);
+    m_loading = loading;
+}
+
+bool MapPanel::stageRowsAre(const std::vector<std::string>& names) const
+{
+    if (static_cast<size_t>(m_stage->count()) != names.size()) {
+        return false;
+    }
+    for (int row = 0; row < m_stage->count(); ++row) {
+        if (m_stage->item(row)->data(Qt::UserRole).toString().toStdString() != names[static_cast<size_t>(row)]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void MapPanel::publishStage()
+{
+    std::vector<std::string> checked;
+    for (int row = 0; row < m_stage->count(); ++row) {
+        const QListWidgetItem* item = m_stage->item(row);
+        if (item->checkState() == Qt::Checked) {
+            checked.push_back(item->data(Qt::UserRole).toString().toStdString());
+        }
+    }
+    // the rows stand by name, the scripts are laid in the order of the map
+    const std::shared_ptr<render::MapScene>& scene = m_context.mapScene();
+    m_context.setMapViewStage(scene ? map::layStage(scene->objects.stageScripts, checked) : checked);
+}
+
+bool MapPanel::checkStageOf(const std::string& stateName)
+{
+    const QString wanted = QString::fromStdString("_" + stateName);
+    bool found = false;
+    for (int row = 0; row < m_stage->count(); ++row) {
+        found = found || m_stage->item(row)->data(Qt::UserRole).toString() == wanted;
+    }
+    if (!found) {
+        return false;
+    }
+    const bool loading = std::exchange(m_loading, true);
+    for (int row = 0; row < m_stage->count(); ++row) {
+        QListWidgetItem* item = m_stage->item(row);
+        item->setCheckState(item->data(Qt::UserRole).toString() == wanted ? Qt::Checked : Qt::Unchecked);
+    }
+    m_loading = loading;
+    return true;
 }
 
 void MapPanel::refreshChoices(const map::Map* file, const render::MapScene* scene)
@@ -336,6 +444,7 @@ void MapPanel::refreshStructureStates(const render::MapScene* scene)
     m_structureLabel->setVisible(m_structureStates->count() > 0);
     m_structureStates->setVisible(m_structureStates->count() > 0);
     m_loading = loading;
+    refreshStage(scene);
 }
 
 void MapPanel::refresh()
@@ -538,6 +647,9 @@ void MapPanel::applyState(int index)
     }
     m_loading = false;
     publish();
+    if (checkStageOf(state.name)) {
+        publishStage();
+    }
 }
 
 void MapPanel::setCounts(const render::MapFilterCounts& counts)

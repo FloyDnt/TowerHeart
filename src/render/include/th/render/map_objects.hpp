@@ -9,6 +9,7 @@
 #include <th/image/image.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
+#include <th/map/stage.hpp>
 #include <th/map/template_index.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/scene.hpp>
@@ -167,9 +168,18 @@ struct MapObjects
     /// in, and the pieces it has no model for, in the order of the entities.
     int state = 0;
     std::vector<MapUndrawnPiece> undrawn;
+    /// The states a stage of the story gives single pieces over `state`, and
+    /// which of its scripts gave each (MapObjectOptions::stage).
+    map::StageStates stage;
     /// The states in which a placed piece has a model, with the count of those
     /// pieces (map::structureStateCounts); filled by whoever builds the scene.
     std::vector<map::StateCount> stateCounts;
+    /// The scripts of the map a stage can be made of, a base before what is
+    /// laid over it (map::stageScripts); filled by whoever builds the scene.
+    std::vector<map::ScriptStates> stageScripts;
+
+    /// The state a piece is drawn in: the one the stage gives it, else `state`.
+    [[nodiscard]] int stateOf(u32 entityId) const { return stage.stateOf(entityId, state); }
     /// The packs the pictures of the models were read from, each once.
     std::vector<std::filesystem::path> pictureFiles;
 
@@ -195,6 +205,9 @@ struct MapObjectOptions
     /// The state the structure pieces whose template lists states are drawn
     /// in (map::drawnModel); 0 when a map opens.
     int state = 0;
+    /// A stage of the story: the states its scripts give single pieces, drawn
+    /// over `state` (map::stageStates); empty when a map opens.
+    map::StageStates stage;
 };
 
 /// Resolves every entity of `map` to a model and collects the instance

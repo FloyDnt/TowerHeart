@@ -10,6 +10,7 @@
 #include <th/export/layout_exporter.hpp>
 #include <th/export/map_report.hpp>
 #include <th/export/text_exporter.hpp>
+#include <th/map/stage.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
@@ -102,6 +103,12 @@ constexpr Option kExportOptions[] = {
      .placeholder = "N",
      .meaning = "side of the baked landscape picture of a map, 0 for none"},
     {.name = "map-empty-nodes", .meaning = "a map keeps an empty node for an entity that draws nothing"},
+    {.name = "map-stage",
+     .kind = Kind::Text,
+     .placeholder = "<script>[,<script>]",
+     .meaning = "a map goes out at the stage of the story the scripts named set, in order, over state 0; a map "
+                "that does not hold one of them, or holds one that sets a piece to several numbers, fails by its "
+                "name"},
     {.name = "text", .meaning = "add the text of the installation - tables, quests, XML blocks"},
     {.name = "text-only", .meaning = "the text of the installation and nothing else"},
 };
@@ -112,7 +119,8 @@ constexpr Form kExportForms[] = {
               "[--preset Blender|Unity|Godot|Archive|Custom] [--texture-format png|tga|dds] [--mip N] [--flip] "
               "[--model-format gltf|glb|obj] [--embed-textures] [--animations own|all|none] "
               "[--audio-format wav|stored] [--video-format png-sequence|mp4] [--script-listing] "
-              "[--map-terrain-texture N] [--map-empty-nodes] [--text] [--text-only]",
+              "[--map-terrain-texture N] [--map-empty-nodes] [--map-stage <script>[,<script>]] [--text] "
+              "[--text-only]",
      .description = "export assets of the catalog and write report.json; same filters as catalog; --layout flat "
                     "drops the folders of the mirrored one, --cache reuses the index; dry-run prints the plan and "
                     "its collisions, writes nothing; --preset applied before the flags below, which override its "
@@ -121,7 +129,8 @@ constexpr Form kExportForms[] = {
                     "goes out in its rest pose; sounds: decoded 16 bit PCM, or the payload as stored; video: "
                     "numbered pictures and a wave file, or one MP4; scripts: a byte code listing beside every "
                     "source; maps: side of the baked landscape picture, 0 for none; maps: a node for every entity "
-                    "that draws nothing; --text: the text of the installation (string tables as CSV and JSON, "
+                    "that draws nothing; maps: the states of a stage of the story; --text: the text of the "
+                    "installation (string tables as CSV and JSON, "
                     "quests.json, the XML blocks) beside the assets the filters name, or on its own",
      .arguments = kExportArguments,
      .options = kExportOptions,
@@ -175,6 +184,9 @@ void applyFormatFlags(const Args& args, exporter::ExportOptions& options)
         static_cast<u32>(args.getInt("map-terrain-texture", static_cast<long long>(options.mapTerrainTexture)));
     if (args.has("map-empty-nodes")) {
         options.mapEmptyNodes = true;
+    }
+    if (args.has("map-stage")) {
+        options.mapStage = map::splitStageNames(args.get("map-stage"));
     }
 }
 

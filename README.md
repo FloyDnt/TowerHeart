@@ -45,7 +45,13 @@ on the command line.
      links a model other than the one it shows in state 0, each number with the count of the pieces that
      have a model in it, and is left out on a map where that leaves state 0 alone; a piece without a
      model in the state picked
-     is left out of the view while the *Outliner* still selects it. Click an object
+     is left out of the view while the *Outliner* still selects it. Its *Stage* list draws the map at a
+     stage of the story: the scripts of the map that set the states of its pieces by numbers their byte
+     code holds (no script is run), listed by name, each with a check and the count of the pieces it
+     sets. The checked ones give their pieces their states over the *Structure states* number, laid the
+     one that sets more pieces first (by name between two that set as many), so a base stage
+     (`_S03_Fixed` on the Tower) comes before what is laid over it (a mistress level, the upgrades), and
+     picking a map state checks the script of its name with a leading `_` where the map has one. Click an object
      to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
      it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
      while `1` `3` `7` turn the view to the front, side and top of the point it looks at (the
@@ -146,8 +152,8 @@ on the command line.
     menu, when its file holds unsaved edits, and when it was opened as one: *Open in new tab* in the menu
     of a row, `Ctrl` with the double click, the *View* menu, *Open in Format Lab*, `--open`. Localization,
     Quests, System Tables and the Format Lab have one tab each. A tab that comes back to the front shows
-    its document as it was left: a map its camera, selection, group switches, lighting, structure state
-    and cutscene, a model its camera, part, clip and time, a picture its level, face, channel, zoom and
+    its document as it was left: a map its camera, selection, group switches, lighting, structure state,
+    stage and cutscene, a model its camera, part, clip and time, a picture its level, face, channel, zoom and
     scroll, a sound or a video its place, paused, a script or an XML block its view, search and scroll.
     One viewer of each kind stands behind the tabs, so a tab whose document another one of its kind took
     in between reads it again (an edited map from its session); one whose document is still in its
@@ -254,7 +260,8 @@ TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.
 
 `--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
 and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
-lighting preset and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
+lighting preset, `--map-structure-state <n>` draws the structure pieces in state n and `--map-stage
+"<script>[,<script>]"` at the stage those scripts set, and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
 above, and `--view scene,top` shows the whole map from above (`scene` frames it as `F` does).
 `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
 "x0,y0,x1,y1"` the ones whose position a box of the viewport holds (logical pixels), the way the mouse
@@ -528,10 +535,12 @@ thcli extract $pack --all raw\                 # every main list record
 ### Maps and cutscenes
 
 ```powershell
-thcli map $map                                 # terrain, camera, environment, resources, scripts, map states
+thcli map $map                                 # terrain, camera, environment, resources, scripts, map states,
+                                               # the scripts a stage can be made of, in the order laid
 thcli map $map --entities --root $game --csv entities.csv   # the placed objects, named from their templates
 thcli map $domain --root $game                 # with the root: the environment zones, their presets and radii
 thcli map $map --calls                         # the calls of its scripts and the arrows they draw
+thcli map $tower --entities --root $game --stage "_S03_Fixed,_S03_M01_Lvl1"   # at a stage of the story
 thcli cutscene $map                            # the cutscene bodies of the map
 thcli cutscene $map FATTY --root $game --lang English       # one scene, event by event, lines as text
 ```
@@ -812,7 +821,10 @@ one node per placed entity over the models it draws, each model written once how
 stand on the map. Since glTF carries no per cell texture atlas, the paint of the landscape is baked
 into one picture beside the document (`--map-terrain-texture N`, zero for none) and the raw cell data
 goes out with it, so a material of your own can be built from the data rather than from the bake. An
-entity that draws nothing keeps an empty node with `--map-empty-nodes`. Beside the scene lie the
+entity that draws nothing keeps an empty node with `--map-empty-nodes`. A structure piece goes out
+with the model of state 0, or, with `--map-stage "<script>[,<script>]"`, of the state those scripts of
+the map give it, laid in that order (the same stage `map --stage` lists and the *Stage* list of the Map
+panel draws; a map that lacks one of them fails by its name). Beside the scene lie the
 entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
 map, its water and the counts of the run; the water of a map that stores no level is marked as the
 inference it is. Anything no format exporter reads is written as the bytes of its record, exactly

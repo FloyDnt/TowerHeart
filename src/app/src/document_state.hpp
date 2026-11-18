@@ -170,6 +170,8 @@ struct MapState
     std::vector<bool> groups;
     int environment = 0;
     int structureState = 0;
+    /// The scripts of the stage drawn over it, in their order.
+    std::vector<std::string> stage;
     CutscenePick cutscene;
 };
 

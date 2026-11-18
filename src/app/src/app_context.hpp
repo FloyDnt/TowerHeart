@@ -186,6 +186,8 @@ public:
     void setMapFilter(const render::MapFilter& filter) { m_map.setFilter(filter); }
     void setMapViewState(int state) { m_map.setViewState(state); }
     void setMapStateWhenOpened(int state) { m_map.setStateWhenOpened(state); }
+    void setMapViewStage(const std::vector<std::string>& scripts) { m_map.setViewStage(scripts); }
+    void setMapStageWhenOpened(std::vector<std::string> scripts) { m_map.setStageWhenOpened(std::move(scripts)); }
     [[nodiscard]] const render::MapPick* mapPick() const { return m_map.pick(); }
     [[nodiscard]] const map::Entity* mapEntity() const { return m_map.entity(); }
     [[nodiscard]] const map::ObjectTemplate* mapTemplate() const { return m_map.entityTemplate(); }

@@ -39,6 +39,8 @@ const std::vector<NamedSwitch>& namedSwitches()
         {"--layout-preset", [](const Switches& s) { return s.layoutPreset; }},
         {"--map-show", [](const Switches& s) { return s.mapShow; }},
         {"--map-env", [](const Switches& s) { return s.mapEnvironment; }},
+        {"--map-structure-state", [](const Switches& s) { return s.mapStructureState; }},
+        {"--map-stage", [](const Switches& s) { return s.mapStage; }},
         {"--map-select", [](const Switches& s) { return s.mapSelect; }},
         {"--view", [](const Switches& s) { return s.view; }},
         {"--outliner", [](const Switches& s) { return s.outliner; }},

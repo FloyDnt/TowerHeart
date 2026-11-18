@@ -16,6 +16,7 @@
 #include <th/map/map_file.hpp>
 #include <th/map/script_calls.hpp>
 #include <th/map/script_index.hpp>
+#include <th/map/stage.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
@@ -80,8 +81,17 @@ struct MapRun
     std::map<u8, size_t> families;
     std::unique_ptr<map::TemplateIndex> templates;
     std::vector<map::ResolvedZone> zones;
-    std::map<u32, std::string> zoneTails; // entity id -> the tail of its line
-    std::optional<json::Value> written;   // the CSV of --csv, as the document lists it
+    std::map<u32, std::string> zoneTails;  // entity id -> the tail of its line
+    std::optional<json::Value> written;    // the CSV of --csv, as the document lists it
+    std::optional<map::StageStates> stage; // --stage: the states its scripts give the pieces
+    /// The scripts a stage can be made of, in the order a stage is laid in.
+    std::vector<map::ScriptStates> stageScripts;
+
+    /// What the entity report reads; needs the templates of --root.
+    [[nodiscard]] exporter::EntityReport report() const
+    {
+        return exporter::EntityReport{m, *templates, stage ? &*stage : nullptr};
+    }
 };
 
 /// The number of entities of every family (the second class byte) over all groups.
@@ -139,7 +149,7 @@ void resolveZones(MapRun& run)
 std::optional<int> writeEntityCsv(MapRun& run)
 {
     const std::filesystem::path out = file::fromUtf8(run.args.get("csv"));
-    if (const Status status = file::writeText(out, exporter::buildEntityCsv(run.m, *run.templates)); !status) {
+    if (const Status status = file::writeText(out, exporter::buildEntityCsv(run.report())); !status) {
         return fail(status.error().message);
     }
     json::Value item = writtenFile(out);
@@ -284,8 +294,14 @@ json::Value entityJson(const MapRun& run, const map::Entity& e)
         entity.set("zoneRange",
                    json::Value(json::Value::Array{static_cast<double>(e.zoneStart), static_cast<double>(e.zoneEnd)}));
     }
+    if (const map::PieceState* piece = run.stage ? run.stage->find(e.id) : nullptr) {
+        json::Value stage = json::Value::object();
+        stage.set("state", piece->state);
+        stage.set("script", run.stage->scripts[piece->script]);
+        entity.set("stage", std::move(stage));
+    }
     if (run.templates) {
-        exporter::addResolvedEntityFields(entity, e, run.m, *run.templates);
+        exporter::addResolvedEntityFields(entity, e, run.report());
         const map::ObjectTemplate* tpl =
             e.templateId != map::kNoTemplateId ? run.templates->find(e.templateId) : nullptr;
         if (tpl != nullptr && tpl->hasStates()) {
@@ -372,6 +388,83 @@ json::Value zonesJson(const MapRun& run)
         out.push(std::move(item));
     }
     return out;
+}
+
+/// The stage of --stage: its scripts, how many entities it sets, the sites
+/// that read their piece or number at run time and the piece names the map
+/// lacks.
+json::Value stageJson(const map::StageStates& stage)
+{
+    json::Value out = json::Value::object();
+    json::Value scripts = json::Value::array();
+    for (const std::string& script : stage.scripts) {
+        scripts.push(script);
+    }
+    out.set("scripts", std::move(scripts));
+    out.set("pieces", stage.pieces.size());
+    json::Value unfolded = json::Value::array();
+    for (const map::UnfoldedSite& site : stage.unfolded) {
+        json::Value item = json::Value::object();
+        item.set("script", site.script);
+        item.set("line", site.line);
+        item.set("call", site.call);
+        unfolded.push(std::move(item));
+    }
+    out.set("unfolded", std::move(unfolded));
+    json::Value missing = json::Value::array();
+    for (const std::string& name : stage.missing) {
+        missing.push(name);
+    }
+    out.set("missing", std::move(missing));
+    return out;
+}
+
+/// The scripts of item 25 a stage can be made of, in the order a stage is
+/// laid in (map::stageScripts), which is the order --stage takes them in:
+/// the pieces each sets, its SetState sites and how many of those read their
+/// piece or number at run time.
+json::Value stageScriptsJson(const std::vector<map::ScriptStates>& scripts)
+{
+    json::Value out = json::Value::array();
+    for (const map::ScriptStates& script : scripts) {
+        json::Value item = json::Value::object();
+        item.set("name", script.name);
+        item.set("pieces", script.pieces.size());
+        item.set("sites", script.sites);
+        item.set("unfolded", script.unfolded);
+        out.push(std::move(item));
+    }
+    return out;
+}
+
+/// Prints the block of the scripts a stage can be made of.
+void printStageScripts(const MapRun& run)
+{
+    if (run.stageScripts.empty()) {
+        line("stage scripts: none");
+        return;
+    }
+    line("stage scripts: {}, in the order a stage is laid in (more pieces first, then by name)",
+         run.stageScripts.size());
+    for (const map::ScriptStates& script : run.stageScripts) {
+        line("  {}: pieces {}, sites {}, read at run time {}", script.name, script.pieces.size(), script.sites,
+             script.unfolded);
+    }
+}
+
+/// Prints the line of --stage.
+void printStage(const MapRun& run)
+{
+    if (!run.stage) {
+        return;
+    }
+    const map::StageStates& stage = *run.stage;
+    std::string names;
+    for (const std::string& script : stage.scripts) {
+        names += (names.empty() ? "" : ", ") + script;
+    }
+    line("stage      : {}: {} entities set, {} sites read at run time, {} piece names the map lacks", names,
+         stage.pieces.size(), stage.unfolded.size(), stage.missing.size());
 }
 
 /// The map states of item 35 with their layers as a JSON array.
@@ -469,6 +562,7 @@ json::Value mapJson(const MapRun& run)
     // the map states of item 35 and the start state of item 31
     out.set("states", statesJson(m));
     out.set("startState", startStateJson(m));
+    out.set("stageScripts", stageScriptsJson(run.stageScripts));
     out.set("warnings", warningsJson(m));
     if (run.templates) {
         out.set("counts", templateCountsJson(m, *run.templates));
@@ -480,6 +574,9 @@ json::Value mapJson(const MapRun& run)
     }
     if (run.written) {
         out.set("written", *run.written);
+    }
+    if (run.stage) {
+        out.set("stage", stageJson(*run.stage));
     }
     return out;
 }
@@ -532,10 +629,13 @@ void printCutscenes(const map::Map& m)
 void printEntityLine(const MapRun& run, const map::Entity& e)
 {
     const auto zone = run.zoneTails.find(e.id);
-    line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}{}{}", e.id, e.templateId,
+    const map::PieceState* piece = run.stage ? run.stage->find(e.id) : nullptr;
+    line("    id {} tpl {} class ({},{}) {} pos ({}, {}, {}) {}{}{}{}", e.id, e.templateId,
          static_cast<unsigned>(e.flag[0]), static_cast<unsigned>(e.flag[1]), e.displayName, e.position.x, e.position.y,
          e.position.z, e.scriptName, e.hasLight ? " " + pointLightText(e.light) : std::string(),
-         zone != run.zoneTails.end() ? " " + zone->second : std::string());
+         zone != run.zoneTails.end() ? " " + zone->second : std::string(),
+         piece != nullptr ? str::format(" state {} by {}", piece->state, run.stage->scripts[piece->script])
+                          : std::string());
 }
 
 /// Prints the groups with their sizes and, under --entities, their entities.
@@ -748,6 +848,8 @@ void printMapText(const MapRun& run)
     printLights(run.m);
     printZones(run);
     printStates(run.m);
+    printStageScripts(run);
+    printStage(run);
     if (run.calls) {
         printCalls(run.m, *run.calls);
     }
@@ -763,11 +865,17 @@ constexpr Option kCalls{.name = "calls",
                         .meaning = "the calls of the scripts of item 25 and the arrows of the spatial ones"};
 constexpr std::string_view kRootMeaning =
     "game root: resolves the template ids of the entities to names and models, the zones to presets";
+constexpr Option kStage{.name = "stage",
+                        .kind = Kind::Text,
+                        .placeholder = "<script>[,<script>]",
+                        .meaning = "a stage of the story: the scripts of item 25 named, in order, give the pieces "
+                                   "they set the states the entities, the JSON and the CSV draw them in "
+                                   "(drawnModel); a script the map does not hold, or one that sets a piece to "
+                                   "several numbers, is refused by its name"};
 constexpr Option kMapOptions[] = {
-    kEntities,
-    kCalls,
-    kJsonOption,
-    {.name = "root", .kind = Kind::GameRoot, .placeholder = "<gameRoot>", .meaning = kRootMeaning},
+    kEntities,   kCalls,
+    kJsonOption, {.name = "root", .kind = Kind::GameRoot, .placeholder = "<gameRoot>", .meaning = kRootMeaning},
+    kStage,
 };
 constexpr Option kMapCsvOptions[] = {
     {.name = "csv",
@@ -779,16 +887,20 @@ constexpr Option kMapCsvOptions[] = {
     kEntities,
     kCalls,
     kJsonOption,
+    kStage,
 };
 constexpr Form kMapForms[] = {
     {.id = "map",
-     .usage = "thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>]",
-     .description = "map summary (terrain, groups, camera, references); --calls the calls of its scripts and the "
-                    "arrows they draw; --root resolves template names",
+     .usage = "thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>] "
+              "[--stage <script>[,<script>]]",
+     .description = "map summary (terrain, groups, camera, references, the scripts a stage can be made of); "
+                    "--calls the calls of its scripts and the arrows they draw; --root resolves template names; "
+                    "--stage the states the scripts named give the pieces",
      .arguments = kMapArguments,
      .options = kMapOptions},
     {.id = "map.csv",
-     .usage = "thcli map <file.omp> --csv <out> --root <gameRoot> [--entities] [--calls] [--json]",
+     .usage = "thcli map <file.omp> --csv <out> --root <gameRoot> [--entities] [--calls] [--json] "
+              "[--stage <script>[,<script>]]",
      .description = "the same, and the entities written as CSV, their templates and models named from the "
                     "installation --root names",
      .arguments = kMapArguments,
@@ -815,6 +927,14 @@ int runMap(const Args& args)
         run.calls = map::buildScriptCalls(run.m, map::MapScriptIndex::build(run.m));
     }
     run.families = familyCounts(run.m);
+    run.stageScripts = map::stageScripts(run.m);
+    if (args.has("stage")) {
+        Result<map::StageStates> stage = map::stageStates(run.m, map::splitStageNames(args.get("stage")));
+        if (!stage) {
+            return fail(stage.error().message);
+        }
+        run.stage = std::move(*stage);
+    }
 
     // --root resolves the template ids of the entities against the whole
     // installation; --csv needs that resolution to name templates and models,

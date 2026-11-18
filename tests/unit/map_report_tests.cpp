@@ -297,7 +297,7 @@ TEST_CASE("addResolvedEntityFields fills in the template name, model, family and
     const map::Map map = smallMap();
 
     json::Value pineJson = json::Value::object();
-    exporter::addResolvedEntityFields(pineJson, map.groups[0].entities[0], map, index);
+    exporter::addResolvedEntityFields(pineJson, map.groups[0].entities[0], exporter::EntityReport{map, index});
     CHECK(pineJson.get("templateName").asString() == "Pine");
     CHECK(pineJson.get("modelChunk").asString() == "[TEST]OBJ\\0");
     CHECK(pineJson.get("drawnModel").asString() == "[TEST]OBJ\\0"); // no states: the model of the template
@@ -307,7 +307,7 @@ TEST_CASE("addResolvedEntityFields fills in the template name, model, family and
 
     // the spawner names no template of its own, but its target resolves
     json::Value spawnerJson = json::Value::object();
-    exporter::addResolvedEntityFields(spawnerJson, map.groups[0].entities[2], map, index);
+    exporter::addResolvedEntityFields(spawnerJson, map.groups[0].entities[2], exporter::EntityReport{map, index});
     CHECK(spawnerJson.get("templateName").asString().empty());
     CHECK(spawnerJson.get("drawnModel").asString().empty());
     CHECK(spawnerJson.get("family").asString() == "spawner");
@@ -315,13 +315,13 @@ TEST_CASE("addResolvedEntityFields fills in the template name, model, family and
 
     // a spawner whose target names no entity of the map gets no targetName
     json::Value strayJson = json::Value::object();
-    exporter::addResolvedEntityFields(strayJson, map.groups[0].entities[3], map, index);
+    exporter::addResolvedEntityFields(strayJson, map.groups[0].entities[3], exporter::EntityReport{map, index});
     CHECK_FALSE(strayJson.has("targetName"));
 
     // most spawner targets are script agents named through field 60 rather
     // than a template, and that name wins over an (absent) template one
     json::Value agentJson = json::Value::object();
-    exporter::addResolvedEntityFields(agentJson, map.groups[0].entities[5], map, index);
+    exporter::addResolvedEntityFields(agentJson, map.groups[0].entities[5], exporter::EntityReport{map, index});
     CHECK(agentJson.get("targetName").asString() == "b_thrower1");
 }
 
@@ -339,7 +339,7 @@ TEST_CASE("buildEntityCsv lists every entity with its resolved fields", "[map][c
     const map::TemplateIndex index = smallIndex();
     const map::Map map = smallMap();
 
-    const std::string csv = exporter::buildEntityCsv(map, index);
+    const std::string csv = exporter::buildEntityCsv(exporter::EntityReport{map, index});
     std::istringstream stream(csv);
     std::string header;
     std::getline(stream, header);
@@ -405,7 +405,7 @@ TEST_CASE("thcli map's CSV and JSON augmentation agree with the installation", "
     CHECK(counts.spawnGroups == map->spawnGroups.size());
     CHECK(counts.cameras == map->cameras.size());
 
-    const std::string csv = exporter::buildEntityCsv(*map, *index);
+    const std::string csv = exporter::buildEntityCsv(exporter::EntityReport{*map, *index});
     const size_t lines = static_cast<size_t>(std::count(csv.begin(), csv.end(), '\n'));
     CHECK(lines == map->entityCount() + 1); // header plus one row per entity
 
@@ -421,7 +421,7 @@ TEST_CASE("thcli map's CSV and JSON augmentation agree with the installation", "
             REQUIRE(entity.templateId == 0x0f400033u);
             found = true;
             json::Value entityJson = json::Value::object();
-            exporter::addResolvedEntityFields(entityJson, entity, *map, *index);
+            exporter::addResolvedEntityFields(entityJson, entity, exporter::EntityReport{*map, *index});
             CHECK(entityJson.get("family").asString() == "structure");
             CHECK(entityJson.get("modelChunk").asString() == "[STRUCTURE_PALISADE]OBJ\\24");
             CHECK(entity.position.x == Approx(250.0f));

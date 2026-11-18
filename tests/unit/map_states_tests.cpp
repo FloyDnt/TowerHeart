@@ -9,6 +9,7 @@
 #include <th/core/file.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
+#include <th/map/stage.hpp>
 #include <th/map/template_index.hpp>
 #include <th/render/map_markers.hpp>
 #include <th/render/map_objects.hpp>
@@ -34,18 +35,36 @@ constexpr u32 kThroneEntity = 33'554'446; // BLOCK_025, template 163578639
 constexpr u32 kHullEntity = 33'554'468;   // Tower_Exterior_HullArea1Broken_004, model OBJ\23
 const std::string kStandIn{map::kStateStandIn};
 
-/// The objects of the tower drawn in `state`, with their markers and picks.
-render::MapScene towerIn(const map::Map& tower, const map::TemplateIndex& index, Installation& installation, int state)
+/// The objects of the tower drawn as `options` say, with their markers and picks.
+render::MapScene towerWith(const map::Map& tower, const map::TemplateIndex& index, Installation& installation,
+                           render::MapObjectOptions options)
 {
     render::MapScene built = render::buildMapScene(tower);
     CachePacks opener(installation.packs);
-    render::MapObjectOptions options;
     options.source = installation.source.get();
-    options.state = state;
     built.objects = render::buildMapObjects(tower, index, opener, options);
     built.markers = render::buildMapMarkers(tower, built.objects);
     render::numberMapPicks(built);
     return built;
+}
+
+/// The objects of the tower drawn in `state`, with their markers and picks.
+render::MapScene towerIn(const map::Map& tower, const map::TemplateIndex& index, Installation& installation, int state)
+{
+    render::MapObjectOptions options;
+    options.state = state;
+    return towerWith(tower, index, installation, std::move(options));
+}
+
+/// The same at the stage the scripts named set, over state 0.
+render::MapScene towerAt(const map::Map& tower, const map::TemplateIndex& index, Installation& installation,
+                         const std::vector<std::string>& scripts)
+{
+    render::MapObjectOptions options;
+    Result<map::StageStates> stage = map::stageStates(tower, scripts);
+    REQUIRE(stage.ok());
+    options.stage = std::move(*stage);
+    return towerWith(tower, index, installation, std::move(options));
 }
 
 const map::Entity* entityOf(const map::Map& m, u32 id)
@@ -207,6 +226,46 @@ TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]"
     REQUIRE(hull != nullptr);
     REQUIRE(hullPick != nullptr);
     CHECK(pivotOf(broken, *hullPick, hull->position) == Approx(95.35f).margin(0.01f));
+}
+
+TEST_CASE("the tower draws each piece in the state a stage gives it", "[render][map][stage][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const TemplateFixture& templates = TemplateFixture::instance();
+    INFO(templates.failure());
+    REQUIRE(templates.index() != nullptr);
+    const map::TemplateIndex& index = *templates.index();
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    const Result<map::Map> tower = map::loadMap(mapFile(root, "Tower", "Tower.omp"));
+    REQUIRE(tower);
+    const map::Entity* throne = entityOf(*tower, kThroneEntity);
+    REQUIRE(throne != nullptr);
+    const map::ObjectTemplate* throneTemplate = index.find(throne->templateId);
+    REQUIRE(throneTemplate != nullptr);
+
+    // the fixed tower over state 0: the throne draws its Fixed model, which
+    // state 1 of the one number showed for every piece
+    const render::MapScene fixed = towerAt(*tower, index, *installation, {"_S03_Fixed"});
+    CHECK(fixed.objects.state == 0);
+    CHECK(fixed.objects.stage.scripts == std::vector<std::string>{"_S03_Fixed"});
+    CHECK(fixed.objects.stateOf(kThroneEntity) == 1);
+    checkThrone(fixed, throne->position, "[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\141");
+    // 121 pieces draw, where state 1 for all drew 56: the pieces the stage
+    // leaves alone stay in state 0 and draw their models there
+    CHECK(drawnPieces(fixed, index) == 121);
+    checkUndrawn(fixed);
+
+    // a mistress level laid over it: the throne goes to state 2
+    const render::MapScene level = towerAt(*tower, index, *installation, {"_S03_Fixed", "_S03_M01_Lvl1"});
+    CHECK(level.objects.stateOf(kThroneEntity) == 2);
+    checkThrone(level, throne->position, map::stateModel(*throneTemplate, 2));
+    CHECK(drawnPieces(level, index) == 123);
+
+    // the broken tower draws what state 0 draws: every piece it sets goes to 0
+    const render::MapScene broken = towerAt(*tower, index, *installation, {"_S00_Broken"});
+    CHECK(drawnPieces(broken, index) == 122);
+    checkThrone(broken, throne->position, "[OVERLORDTOWER_BROKEN_OPTIMIZED]OBJ\\140");
 }
 
 TEST_CASE("the maps offer state 0 and the states one of their pieces links another model in", "[map][game]")

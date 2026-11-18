@@ -7,6 +7,7 @@
 #include <QWidget>
 #include <glm/glm.hpp>
 
+#include <string>
 #include <vector>
 
 class QCheckBox;
@@ -17,7 +18,7 @@ class QVBoxLayout;
 
 namespace th::map {
 struct Map;
-}
+} // namespace th::map
 namespace th::render {
 struct MapScene;
 }
@@ -106,10 +107,22 @@ private:
     /// that moves the group switches, the state the structure pieces are
     /// drawn in.
     void addChoiceBoxes(QVBoxLayout* switches);
+    /// The list of the scripts of a stage, under them.
+    void addStageList(QVBoxLayout* switches);
     /// Their lists for the open map; `file` and `scene` null while none is.
     void refreshChoices(const map::Map* file, const render::MapScene* scene);
     /// The list of the structure states alone, after a map was read again.
     void refreshStructureStates(const render::MapScene* scene);
+    /// The scripts of a stage, checked as the scene was drawn.
+    void refreshStage(const render::MapScene* scene);
+    /// The rows of the Stage list are `names`, in their order.
+    [[nodiscard]] bool stageRowsAre(const std::vector<std::string>& names) const;
+    /// Draws the open map at the stage the checks name, laid in the order of
+    /// the map (map::layStage), not in the order of the rows.
+    void publishStage();
+    /// A map state picked: the script of its name with a leading _ checked,
+    /// the others unchecked, where the list holds one. True when it did.
+    bool checkStageOf(const std::string& stateName);
 
     AppContext& m_context;
     render::MapFilter m_filter;
@@ -131,6 +144,11 @@ private:
     /// hidden with its label on a map without such pieces.
     QComboBox* m_structureStates = nullptr;
     QLabel* m_structureLabel = nullptr;
+    /// The scripts of the map a stage of the story is made of
+    /// (MapObjects::stageScripts), each with a check, a base before what is
+    /// laid over it; hidden with its label on a map without one.
+    QListWidget* m_stage = nullptr;
+    QLabel* m_stageLabel = nullptr;
     QListWidget* m_groups = nullptr;
     QLabel* m_counts = nullptr;
     /// "3 entities selected" while the map has a selection.

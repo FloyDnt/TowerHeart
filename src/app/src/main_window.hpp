@@ -142,6 +142,8 @@ public:
     /// Picks the environment variant of the --map-env switch by name; see
     /// MapPanel::applyEnvironment(). Held back the same way.
     void applyMapEnvironment(const QString& name);
+    /// --map-structure-state: the state the map of --open draws its pieces in.
+    void applyMapStructureState(const QString& text);
 
     /// Selects one entity of the open map by the name scripts address it with,
     /// by the label the editor shows, or by its record id, the way the --map-

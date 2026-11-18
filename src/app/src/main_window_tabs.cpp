@@ -526,6 +526,9 @@ MapState MainWindow::captureMapState() const
     state.groups = m_map->filter().groups;
     state.environment = std::max(0, m_map->environmentIndex());
     state.structureState = m_context.mapScene() ? m_context.mapScene()->objects.state : 0;
+    if (m_context.mapScene()) {
+        state.stage = m_context.mapScene()->objects.stage.scripts;
+    }
     const AppContext::CutsceneSelection& pick = m_context.cutsceneSelection();
     state.cutscene = CutscenePick{pick.body, pick.track, pick.event};
     return state;
@@ -539,6 +542,7 @@ void MainWindow::wishState(Viewer viewer, const ParkedState& parked)
         if (const auto* map = std::get_if<MapState>(&parked.state)) {
             m_pendingMapState = *map;
             m_context.setMapStateWhenOpened(map->structureState);
+            m_context.setMapStageWhenOpened(map->stage);
         } else if (const auto* model = std::get_if<ModelState>(&parked.state)) {
             m_context.viewModelWhenOpened(*model);
         }
@@ -570,6 +574,7 @@ void MainWindow::dropWishes(Viewer viewer)
         m_pendingCamera.reset();
         m_pendingMapState.reset();
         m_context.setMapStateWhenOpened(0);
+        m_context.setMapStageWhenOpened({});
         m_context.viewModelWhenOpened({});
         break;
     case Viewer::Texture: m_texture->wantView({}); break;

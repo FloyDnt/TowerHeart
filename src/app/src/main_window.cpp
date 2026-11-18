@@ -46,6 +46,8 @@
 #include <th/lab/request.hpp>
 #include <th/map/map.hpp>
 #include <th/map/references.hpp>
+#include <th/map/stage.hpp>
+#include <th/map/template_index.hpp>
 #include <th/render/map_drag.hpp>
 #include <th/render/map_gizmo.hpp>
 #include <th/render/map_select.hpp>
@@ -854,6 +856,17 @@ void MainWindow::applyScript(const QString& settings)
 void MainWindow::applyMapEnvironment(const QString& name)
 {
     m_pendingMapEnvironment = name;
+}
+
+void MainWindow::applyMapStructureState(const QString& text)
+{
+    bool ok = false;
+    const int state = text.trimmed().toInt(&ok);
+    if (!ok || state < 0 || state >= static_cast<int>(map::kTemplateStateCount)) {
+        log::error("app", "--map-structure-state takes a state from 0 to 7, not \"{}\"", text.toStdString());
+        return;
+    }
+    m_context.setMapStateWhenOpened(state);
 }
 
 void MainWindow::applyXml(const QString& settings)
@@ -2400,6 +2413,12 @@ void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<Lay
     }
     if (!switches.mapEnvironment.empty()) {
         applyMapEnvironment(textOf(switches.mapEnvironment));
+    }
+    if (!switches.mapStructureState.empty()) {
+        applyMapStructureState(textOf(switches.mapStructureState));
+    }
+    if (!switches.mapStage.empty()) {
+        m_context.setMapStageWhenOpened(map::splitStageNames(switches.mapStage));
     }
     if (!switches.mapSelect.empty()) {
         applyMapSelect(textOf(switches.mapSelect));

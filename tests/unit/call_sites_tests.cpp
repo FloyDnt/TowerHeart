@@ -212,6 +212,117 @@ TEST_CASE("the calls of a chunk the compiler built", "[script][calls]")
     CHECK(sites[4].line == 5);
 }
 
+namespace {
+
+/// The sites of a source the compiler of the tests built.
+std::vector<script::CallSite> sitesOf(const char* source)
+{
+    const script::Compiled bytes = script::compile(source);
+    REQUIRE(bool(bytes));
+    const Result<script::LuaChunk> chunk = script::parseChunk(*bytes);
+    REQUIRE(chunk.ok());
+    return script::callSites(*chunk);
+}
+
+/// The second argument of the last call of a source.
+script::CallArgument numberOf(const char* source)
+{
+    const std::vector<script::CallSite> sites = sitesOf(source);
+    REQUIRE_FALSE(sites.empty());
+    REQUIRE(sites.back().arguments.size() == 2);
+    return sites.back().arguments[1];
+}
+
+} // namespace
+
+TEST_CASE("a global the chunk set to a literal once is read as that literal", "[script][calls]")
+{
+    const std::vector<script::CallSite> sites = sitesOf("c = 1\n"
+                                                        "piece = \"BLOCK_025\"\n"
+                                                        "SetState(\"WALK\", 2)\n"
+                                                        "local e = c\n"
+                                                        "SetState(piece, e)\n");
+    REQUIRE(sites.size() == 2);
+    const script::CallSite& set = sites[1];
+    REQUIRE(set.arguments.size() == 2);
+    CHECK(set.arguments[0].kind == script::ArgKind::String);
+    CHECK(set.arguments[0].text == "BLOCK_025");
+    CHECK(set.arguments[0].origin == script::kFoldedGlobal);
+    CHECK(set.arguments[0].global == "piece");
+    // through a local the literal stays one
+    CHECK(set.arguments[1].kind == script::ArgKind::Number);
+    CHECK(set.arguments[1].number == Approx(1.0));
+    CHECK(set.arguments[1].global == "c");
+    CHECK(script::callText(set) == "SetState(\"BLOCK_025\", 1)");
+    // a literal of the call itself has no origin
+    CHECK(sites[0].arguments[1].origin.empty());
+    CHECK(sites[0].arguments[1].global.empty());
+}
+
+TEST_CASE("a global is not folded where another value may reach the call", "[script][calls]")
+{
+    const auto unfolded = [](const char* source) {
+        INFO(source);
+        const script::CallArgument number = numberOf(source);
+        CHECK(number.kind == script::ArgKind::Dynamic);
+        CHECK(number.origin == "GETGLOBAL");
+        CHECK(number.text == "c");
+    };
+    // written twice
+    unfolded("c = 0\nc = 1\nSetState(\"X\", c)\n");
+    // a jump target between the write and the call
+    unfolded("c = 1\nif Ready() then Go() end\nSetState(\"X\", c)\n");
+    // read before it is written
+    unfolded("SetState(\"X\", c)\nc = 1\n");
+    // a value the script reads at run time
+    unfolded("c = GetMetaInt(\"Buy_Statue\")\nSetState(\"X\", c)\n");
+    // written by a nested function too
+    unfolded("c = 1\nfunction Reset() c = 0 end\nSetState(\"X\", c)\n");
+    // a call of the reading kind stays a call
+    const script::CallArgument meta = numberOf("SetState(\"X\", GetMetaInt(\"Buy_Statue\"))\n");
+    CHECK(meta.origin == "CALL");
+}
+
+TEST_CASE("the SetState sites of the Tower fold their numbers", "[script][calls][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const Result<map::Map> tower = map::loadMap(root / "Maps" / "Tower" / "Tower.omp");
+    REQUIRE(tower.ok());
+    size_t sites = 0;
+    size_t literal = 0;
+    size_t folded = 0;
+    size_t metaInt = 0;
+    std::map<std::string, size_t> globals;
+    for (const map::ScriptEntry& entry : tower->scripts) {
+        const Result<script::LuaChunk> chunk = script::parseChunk(entry.bytecode);
+        REQUIRE(chunk.ok());
+        const std::vector<script::CallSite> calls = script::callSites(*chunk);
+        for (size_t i = 0; i < calls.size(); ++i) {
+            if (calls[i].function != "SetState" || calls[i].arguments.size() < 2) {
+                continue;
+            }
+            ++sites;
+            const script::CallArgument& number = calls[i].arguments[1];
+            if (number.kind == script::ArgKind::Number && number.origin.empty()) {
+                ++literal;
+            } else if (number.kind == script::ArgKind::Number && number.origin == script::kFoldedGlobal) {
+                ++folded;
+                ++globals[number.global];
+            } else if (number.origin == "CALL" && i > 0 && calls[i - 1].function == "GetMetaInt") {
+                ++metaInt;
+            }
+        }
+    }
+    // the table of the scripts that set states: 583 sites, the number a
+    // literal at 289, a global set to a literal at 248 (c and d of the stage
+    // scripts), a call of GetMetaInt at 46
+    CHECK(sites == 583);
+    CHECK(literal == 289);
+    CHECK(folded == 248);
+    CHECK(metaInt == 46);
+    CHECK(globals == std::map<std::string, size_t>{{"c", globals["c"]}, {"d", globals["d"]}});
+}
+
 TEST_CASE("the calls of the scripts of a map of the game", "[script][calls][game]")
 {
     const std::filesystem::path root = gameRoot();

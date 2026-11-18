@@ -40,7 +40,11 @@ namespace th::app {
 /// "no-helpers,no-spawners,no-cameras" moves the switches of the Map panel
 /// once a map is open, families by their labels plus helpers, spawns,
 /// cameras, links, calls, lights and zones, --map-env "<name part>" picks the
-/// environment variant of the map by preset name, --map-select "<name|id>"
+/// environment variant of the map by preset name, --map-structure-state <n>
+/// draws its structure pieces in state n and --map-stage
+/// "<script>[,<script>]" at the stage those scripts set, laid in that order
+/// over the state (both from the first reading of the map --open names; a
+/// script the map lacks is logged and the stage dropped), --map-select "<name|id>"
 /// selects one entity of it, --outliner
 /// "search=<text>,select=<id>,ctrl=<id>,hide=<group>,..." runs steps of the
 /// Outliner panel on the open map in order (see OutlinerPanel::applySwitch),
@@ -124,6 +128,8 @@ struct Switches
     std::string view;
     std::string mapShow;
     std::string mapEnvironment;
+    std::string mapStructureState;
+    std::string mapStage;
     std::string sound;
     std::string video;
     std::string document;

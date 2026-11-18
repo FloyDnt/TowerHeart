@@ -617,6 +617,50 @@ Result<image::Image> bakeTerrainAlbedo(const map::Terrain& terrain, const Terrai
     return baked;
 }
 
+namespace {
+
+/// The entity CSV beside a scene, its pieces at the stage the scene went out at.
+std::string csvOf(const map::Map& map, const map::TemplateIndex& templates, const MapGltfScene& built)
+{
+    return buildEntityCsv(EntityReport{map, templates, &built.stage});
+}
+
+/// The node of the layer the entities of a group hang under, made with the
+/// first of them that goes out.
+int layerNode(GltfScene& scene, int& groupNode, const std::string& name)
+{
+    if (groupNode < 0) {
+        GltfInstance layer;
+        layer.name = name;
+        groupNode = static_cast<int>(scene.instances.size());
+        scene.instances.push_back(std::move(layer));
+    }
+    return groupNode;
+}
+
+/// The states ExportOptions::mapStage gives the pieces, its scripts named in
+/// the extras of the scene; a script the map lacks, or one that is no stage,
+/// fails the map.
+Status applyStage(const map::Map& map, const ExportOptions& options, MapGltfScene& built)
+{
+    if (options.mapStage.empty()) {
+        return Status::success();
+    }
+    Result<map::StageStates> stage = map::stageStates(map, options.mapStage);
+    if (!stage) {
+        return Status(stage.error());
+    }
+    built.stage = std::move(*stage);
+    json::Value scripts = json::Value::array();
+    for (const std::string& script : built.stage.scripts) {
+        scripts.push(script);
+    }
+    built.scene.extras.set("stage", std::move(scripts));
+    return Status::success();
+}
+
+} // namespace
+
 Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateIndex& templates,
                                        const ExportContext& context, const ExportOptions& options,
                                        std::vector<std::string>& warnings, const ProgressCallback& progress,
@@ -626,6 +670,9 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
     built.scene.name = map.displayName.empty() ? map.mapId : map.displayName;
     built.scene.extras = json::Value::object();
     built.scene.extras.set("structureState", kExportedState);
+    if (Status staged = applyStage(map, options, built); !staged) {
+        return staged.error();
+    }
 
     // the landscape first: one mesh, its own material, and the albedo baked
     // with the arithmetic of the terrain shader
@@ -715,8 +762,10 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
 
             const map::ObjectTemplate* tpl =
                 entity.templateId != map::kNoTemplateId ? templates.find(entity.templateId) : nullptr;
-            // a structure piece goes out with the model of the exported state
-            const std::string chunk = tpl != nullptr ? map::drawnModel(*tpl, kExportedState) : std::string();
+            // a structure piece goes out with the model of the state the stage
+            // gives it, else of the exported state
+            const std::string chunk =
+                tpl != nullptr ? EntityReport{map, templates, &built.stage}.drawnModel(entity, *tpl) : std::string();
             if (entity.templateId == map::kNoTemplateId) {
                 ++built.counts.noTemplateId;
             } else if (tpl == nullptr) {
@@ -740,17 +789,11 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
             const int modelGroup = model != nullptr ? model->group : -1;
             placement.kind = map::placementOf(entity, tpl, modelGroup >= 0);
             if (placement.kind == map::EntityPlacement::Model) {
-                if (groupNode < 0) {
-                    GltfInstance layer;
-                    layer.name = group.name;
-                    groupNode = static_cast<int>(built.scene.instances.size());
-                    built.scene.instances.push_back(std::move(layer));
-                }
                 GltfInstance instance;
                 instance.name = entityNodeName(entity, tpl);
                 instance.transform = map::instanceMatrix(entity, placement.scale);
                 instance.group = modelGroup;
-                instance.parent = groupNode;
+                instance.parent = layerNode(built.scene, groupNode, group.name);
                 placement.node = instance.name;
                 built.scene.instances.push_back(std::move(instance));
                 ++built.counts.placed;
@@ -760,16 +803,10 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
             } else {
                 ++built.counts.markers;
                 if (options.mapEmptyNodes) {
-                    if (groupNode < 0) {
-                        GltfInstance layer;
-                        layer.name = group.name;
-                        groupNode = static_cast<int>(built.scene.instances.size());
-                        built.scene.instances.push_back(std::move(layer));
-                    }
                     GltfInstance marker;
                     marker.name = entityNodeName(entity, tpl);
                     marker.transform = map::instanceMatrix(entity, placement.scale);
-                    marker.parent = groupNode;
+                    marker.parent = layerNode(built.scene, groupNode, group.name);
                     placement.node = marker.name;
                     built.scene.instances.push_back(std::move(marker));
                     ++built.counts.emptyNodes;
@@ -1058,7 +1095,7 @@ json::Value mapSceneToJson(const map::Map& map, const map::TemplateIndex& templa
             value.set("target", entity.targetId);
             value.set("link", entity.linkId);
             value.set("script", entity.scriptName);
-            addResolvedEntityFields(value, entity, map, templates);
+            addResolvedEntityFields(value, entity, EntityReport{map, templates, &built.stage});
             if (flat < built.placements.size()) {
                 const MapEntityPlacement& placement = built.placements[flat];
                 value.set("placement", placementName(placement.kind));
@@ -1202,7 +1239,7 @@ Result<ExportOutput> MapExporter::run(const AssetRef& asset, const ExportTarget&
     if (const Status status = writeText(target.file("terrain.json"), json::stringify(terrain, true)); !status) {
         return status.error();
     }
-    if (const Status status = writeText(target.file("entities.csv"), buildEntityCsv(*loaded, **templates)); !status) {
+    if (const Status status = writeText(target.file("entities.csv"), csvOf(*loaded, **templates, *built)); !status) {
         return status.error();
     }
     const json::Value report = mapSceneToJson(*loaded, **templates, *built, context);

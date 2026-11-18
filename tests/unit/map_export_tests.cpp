@@ -850,7 +850,7 @@ TEST_CASE("a synthetic map goes out as its landscape and its objects", "[map][ex
         const Result<Bytes> csv = file::readAll(directory / "Test.entities.csv");
         REQUIRE(csv);
         const std::string text(asText(*csv));
-        CHECK(text == buildEntityCsv(*parsed, *mini.templates));
+        CHECK(text == buildEntityCsv(EntityReport{*parsed, *mini.templates}));
 
         const Result<Bytes> json = file::readAll(directory / "Test.map.json");
         REQUIRE(json);
@@ -993,7 +993,7 @@ TEST_CASE("SlaveCamp goes out as a scene a reader takes", "[map][export][game]")
     const Result<Bytes> csv = file::readAll(directory / "SlaveCamp.entities.csv");
     REQUIRE(csv);
     const std::string text(asText(*csv));
-    CHECK(text == buildEntityCsv(*parsed, *index));
+    CHECK(text == buildEntityCsv(EntityReport{*parsed, *index}));
 
     const Result<Bytes> json = file::readAll(directory / "SlaveCamp.map.json");
     REQUIRE(json);
@@ -1059,7 +1059,7 @@ void checkDrawnModels(const std::filesystem::path& folder, const map::Map& tower
     CHECK(entities.at(33'554'467)->get("drawnModel").asString().empty());
     const Result<Bytes> csv = file::readAll(folder / "Tower.entities.csv");
     REQUIRE(csv);
-    CHECK(std::string(asText(*csv)) == buildEntityCsv(tower, index));
+    CHECK(std::string(asText(*csv)) == buildEntityCsv(EntityReport{tower, index}));
 }
 
 } // namespace
@@ -1114,6 +1114,58 @@ TEST_CASE("the tower goes out with the models of its pieces in state 0", "[map][
     CHECK(doc.valid());
     CHECK(doc.findNode("BLOCK_025") >= 0);
     checkDrawnModels(out / "Maps" / "Tower" / "map", *parsed, *index);
+}
+
+TEST_CASE("the tower goes out at a stage of the story", "[map][export][stage][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const map::TemplateIndex* index = th::test::TemplateFixture::instance().index();
+    REQUIRE(index != nullptr);
+    const Result<map::Map> parsed = map::loadMap(th::test::mapFile(root, "Tower", "Tower.omp"));
+    REQUIRE(parsed);
+    std::unique_ptr<th::test::Installation> installation = th::test::openInstallation(root);
+    REQUIRE(installation);
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &installation->packs;
+    context.catalog = installation->catalog.get();
+    context.templates = sharedIndex(index);
+    ExportOptions options;
+    options.mapTerrainTexture = 0;
+    options.mapStage = {"_S03_Fixed", "_S03_M01_Lvl1"};
+    std::vector<std::string> warnings;
+    const Result<MapGltfScene> built = buildMapGltfScene(*parsed, *index, context, options, warnings);
+    REQUIRE(built);
+    CHECK(built->scene.extras.get("structureState").asInt(-1) == 0);
+    const json::Value& stage = built->scene.extras.get("stage");
+    REQUIRE(stage.asArray().size() == 2);
+    CHECK(stage.asArray()[1].asString() == "_S03_M01_Lvl1");
+    CHECK(built->stage.pieces.size() == 50);
+    // the throne goes out in state 2, the level laid over the fixed tower,
+    // and the report beside the scene names that model
+    const map::Entity* throne = findMapEntity(*parsed, 33'554'446);
+    REQUIRE(throne != nullptr);
+    const map::ObjectTemplate* throneTemplate = index->find(throne->templateId);
+    REQUIRE(throneTemplate != nullptr);
+    const std::string level = map::stateModel(*throneTemplate, 2);
+    bool found = false;
+    for (const MapEntityPlacement& placement : built->placements) {
+        if (parsed->groups[placement.group].entities[placement.entity].id == throne->id) {
+            CHECK(placement.modelChunk == level);
+            found = true;
+        }
+    }
+    CHECK(found);
+    const std::string csv = buildEntityCsv(EntityReport{*parsed, *index, &built->stage});
+    CHECK(csv.find("33554446,") != std::string::npos);
+    CHECK(csv.find(level + "\n") != std::string::npos);
+    CHECK(csv != buildEntityCsv(EntityReport{*parsed, *index}));
+
+    // a script the map does not hold fails the map by its name
+    options.mapStage = {"_S03_Fixed", "nowhere"};
+    const Result<MapGltfScene> refused = buildMapGltfScene(*parsed, *index, context, options, warnings);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message == "the map holds no script \"nowhere\"");
 }
 
 namespace {

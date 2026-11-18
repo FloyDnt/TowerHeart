@@ -40,6 +40,7 @@ th_add_executable(th_app
         src/text_part.cpp
         src/map_part.hpp
         src/map_part.cpp
+        src/map_view_ask.hpp
         src/map_interaction.hpp
         src/map_interaction.cpp
         src/cutscene_part.hpp
