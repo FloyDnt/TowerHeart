@@ -3,49 +3,71 @@
 #include "app_context.hpp"
 
 #include <th/core/file.hpp>
+#include <th/core/log.hpp>
+#include <th/core/strings.hpp>
 
+#include <QColor>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QTableWidget>
+#include <QScrollBar>
+#include <QSet>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
 namespace th::app {
 namespace {
 
-/// UTF-8 of the module as a QString.
+/// What a row of the tree carries beside its three cells.
+constexpr int kKindRole = Qt::UserRole + 1;
+constexpr int kQuestRole = Qt::UserRole + 2;    // the quest a double click goes to
+constexpr int kFileRole = Qt::UserRole + 3;     // the file of the chunk a double click opens
+constexpr int kSelectorRole = Qt::UserRole + 4; // what opens the chunk in that file
+constexpr int kLineRole = Qt::UserRole + 5;
+constexpr int kPathRole = Qt::UserRole + 6; // the labels from the top down, the key of a row across two builds
+
+/// The columns: what the row is, its value, and the text or the place behind it.
+constexpr int kValueColumn = 1;
+constexpr int kDetailColumn = 2;
+constexpr int kLabelWidth = 340;
+constexpr int kValueWidth = 360;
+
+/// A row that only says something of the tree is written more quietly.
+const QColor kQuiet(0x9a, 0x9e, 0xa5);
+
 QString asQt(std::string_view value)
 {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
 }
 
-/// The properties a record sets, as one line: a field left at a single zero
-/// byte is a property the record does not carry.
-QString properties(const th::quest::Quest& quest)
+QuestRow::Kind kindOf(const QTreeWidgetItem* item)
 {
-    QStringList parts;
-    for (const th::quest::Field& field : quest.fields) {
-        const bool shown = field.id != 1 && field.id != 2 && field.id != 43 && field.id != 44 && field.id != 52;
-        if (!shown || (field.kind == th::quest::ValueKind::Byte && field.number == 0)) {
-            continue;
-        }
-        const QString name = field.name.empty() ? QStringLiteral("field %1").arg(field.id) : asQt(field.name);
-        const QString value = field.kind == th::quest::ValueKind::Script
-                                  ? QStringLiteral("%1 bytes of byte code").arg(field.number)
-                                  : QString::number(field.number);
-        parts << QStringLiteral("%1 %2").arg(name, value);
-    }
-    return parts.join(QStringLiteral(", "));
+    return static_cast<QuestRow::Kind>(item->data(0, kKindRole).toInt());
 }
 
-/// Field 48 of a quest, the byte code run when it completes; null when the
-/// record leaves it at a single zero byte.
-const th::quest::Field* completedScript(const th::quest::Quest& quest)
+/// What a double click on a row of this kind does, as its tool tip says it.
+QString tipOf(const QuestRow& row)
 {
-    const th::quest::Field* field = quest.field(48);
-    return field != nullptr && field->kind == th::quest::ValueKind::Script && field->number > 0 ? field : nullptr;
+    switch (row.kind) {
+    case QuestRow::Kind::Site:
+        return row.scriptSelector.empty()
+                   ? QStringLiteral("A chunk of the map no script name reaches yet: it cannot be opened from here")
+                   : QStringLiteral("Double click: the script at line %1").arg(row.line);
+    case QuestRow::Kind::Other:
+    case QuestRow::Kind::Call:
+        if (!row.quest.empty()) {
+            return QStringLiteral("Double click: the quest %1").arg(asQt(row.quest));
+        }
+        return row.scriptSelector.empty() ? QString()
+                                          : QStringLiteral("Double click: the script at line %1").arg(row.line);
+    case QuestRow::Kind::Script:
+        return row.scriptSelector.empty() ? QString() : QStringLiteral("Double click: the OnCompleted script");
+    default: return QString();
+    }
 }
 
 } // namespace
@@ -56,7 +78,17 @@ QuestDocument::QuestDocument(AppContext& context, QWidget* parent) : QWidget(par
     m_placeholder->setObjectName(QStringLiteral("hint"));
     m_placeholder->setAlignment(Qt::AlignCenter);
     m_placeholder->setWordWrap(true);
+    m_body = buildBody();
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+    layout->addWidget(m_placeholder);
+    layout->addWidget(m_body, 1);
+    m_body->setVisible(false);
+    connectSignals();
+}
 
+QWidget* QuestDocument::buildBody()
+{
     m_language = new QComboBox;
     for (size_t i = 0; i < th::text::kLanguageCount; ++i) {
         m_language->addItem(asQt(th::text::languageName(static_cast<th::text::Language>(i))));
@@ -66,19 +98,18 @@ QuestDocument::QuestDocument(AppContext& context, QWidget* parent) : QWidget(par
     m_search = new QLineEdit;
     m_search->setPlaceholderText(QStringLiteral("Search the names and the strings"));
     m_search->setClearButtonEnabled(true);
-    m_search->setToolTip(QStringLiteral("Filter the quests below by key, name or string"));
+    m_search->setToolTip(QStringLiteral("Show only the quests whose name, key or string holds this"));
 
-    m_quests = new QTableWidget;
-    m_quests->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_quests->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_quests->setAlternatingRowColors(true);
-    m_quests->setWordWrap(false);
-    m_quests->verticalHeader()->setVisible(false);
-    m_quests->setColumnCount(6);
-    m_quests->setHorizontalHeaderLabels({QStringLiteral("ID"), QStringLiteral("NAME"), QStringLiteral("OBJECTIVE"),
-                                         QStringLiteral("DONE"), QStringLiteral("DONE EVIL"),
-                                         QStringLiteral("PROPERTIES")});
-    m_quests->horizontalHeader()->setStretchLastSection(true);
+    m_tree = new QTreeWidget;
+    m_tree->setColumnCount(3);
+    m_tree->setHeaderLabels({QStringLiteral("Quest"), QStringLiteral("Value"), QStringLiteral("Text / where")});
+    m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tree->setAlternatingRowColors(true);
+    m_tree->setUniformRowHeights(true);
+    m_tree->setColumnWidth(0, kLabelWidth);
+    m_tree->setColumnWidth(kValueColumn, kValueWidth);
+    m_tree->setToolTip(QStringLiteral("The quests by domain and sub map; under a quest its texts, its properties and "
+                                      "the calls of the quest functions that tie it"));
 
     m_status = new QLabel;
     m_status->setObjectName(QStringLiteral("hint"));
@@ -94,17 +125,17 @@ QuestDocument::QuestDocument(AppContext& context, QWidget* parent) : QWidget(par
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(4);
     column->addLayout(top);
-    column->addWidget(m_quests, 1);
+    column->addWidget(m_tree, 1);
     column->addWidget(m_status);
-    m_body = body;
+    return body;
+}
 
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(4, 4, 4, 4);
-    layout->addWidget(m_placeholder);
-    layout->addWidget(m_body, 1);
-    m_body->setVisible(false);
-
-    connect(&m_context, &AppContext::textOpened, this, &QuestDocument::showQuests);
+void QuestDocument::connectSignals()
+{
+    connect(&m_context, &AppContext::textOpened, this, [this]() {
+        showQuests();
+        startLinks();
+    });
     connect(&m_context, &AppContext::textClosed, this, &QuestDocument::clear);
     connect(&m_context, &AppContext::projectClosed, this, &QuestDocument::clear);
     connect(&m_context, &AppContext::textFailed, this, [this](const QString& message) {
@@ -112,23 +143,17 @@ QuestDocument::QuestDocument(AppContext& context, QWidget* parent) : QWidget(par
         m_placeholder->setVisible(true);
         m_body->setVisible(false);
     });
+    connect(&m_context, &AppContext::jobFinished, this, [this](quint64 id) { onJobFinished(id); });
     connect(m_language, &QComboBox::currentIndexChanged, this, [this](int) { showQuests(); });
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString&) { showQuests(); });
-    connect(m_quests, &QTableWidget::itemDoubleClicked, this, [this](QTableWidgetItem* item) {
-        // the chunks of the file stand in record order, so the script of a
-        // quest is the one numbered by the quests with a script before it
-        const QVariant chunk = item != nullptr ? m_quests->item(item->row(), 0)->data(Qt::UserRole) : QVariant();
-        if (chunk.isValid()) {
-            m_context.openScript(
-                AppContext::scriptRef(file::fromUtf8(AppContext::kQuestFile), std::to_string(chunk.toInt())));
-        }
-    });
+    connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) { activate(item); });
 }
 
 void QuestDocument::open()
 {
     if (m_context.textData()) {
         showQuests();
+        startLinks();
         return;
     }
     m_placeholder->setText(m_context.project() ? QStringLiteral("Reading the quests of the campaign...")
@@ -145,11 +170,113 @@ void QuestDocument::setSearch(const QString& needle)
 
 void QuestDocument::clear()
 {
-    m_quests->setRowCount(0);
+    m_tree->clear();
     m_status->clear();
+    m_links.reset();
+    m_slot.reset();
+    m_job = 0;
+    m_linkError.clear();
+    m_shown = false;
     m_placeholder->setText(QStringLiteral("No quests read yet"));
     m_placeholder->setVisible(true);
     m_body->setVisible(false);
+}
+
+void QuestDocument::startLinks()
+{
+    if (m_links || m_job != 0 || !m_context.project()) {
+        return;
+    }
+    const std::filesystem::path root = m_context.project()->gameRoot;
+    auto slot = std::make_shared<LinkSlot>();
+    m_slot = slot;
+    m_linkError.clear();
+    // every map and the templates of every pack are read: work for a worker
+    m_job = m_context.runTracked(
+        QStringLiteral("Reading the links of the quests"),
+        [root, slot](const AppContext::JobProgress& progress, const CancelToken& cancel) {
+            QElapsedTimer clock;
+            clock.start();
+            Result<std::vector<quest::Quest>> quests = quest::loadQuests(root / file::fromUtf8(AppContext::kQuestFile));
+            if (!quests) {
+                return Status(quests.error());
+            }
+            Result<std::vector<lab::ScriptChunk>> chunks = lab::installationChunks(
+                root, [&progress](float fraction, const std::string& file) { progress(fraction * 0.95f, file); },
+                &cancel);
+            if (!chunks) {
+                return Status(chunks.error());
+            }
+            slot->links = lab::questLinks(*quests, *chunks);
+            for (const quest::Quest& each : *quests) {
+                slot->names.push_back(each.name);
+            }
+            // the names of the domains: an installation without them shows the ids
+            if (Result<Bytes> pack = file::readAll(root / "Resources" / "System.psp")) {
+                if (Result<std::vector<lab::CampaignDomain>> domains = lab::campaignDomains(*pack)) {
+                    slot->domains = std::move(*domains);
+                }
+            }
+            slot->seconds = static_cast<double>(clock.elapsed()) / 1000.0;
+            progress(1.0f, "done");
+            return Status::success();
+        });
+    showQuests();
+}
+
+void QuestDocument::onJobFinished(quint64 id)
+{
+    if (id != m_job) {
+        return;
+    }
+    m_job = 0;
+    const std::shared_ptr<LinkSlot> slot = std::move(m_slot);
+    const std::optional<JobInfo> info = m_context.jobRegistry().find(id);
+    if (info && info->state == JobState::Finished && slot) {
+        m_links = slot;
+        log::info("quests", "the links of the quests: {} call sites in {} chunks of {}, read in {} s",
+                  slot->links.sites.size(), slot->links.chunks.size(), slot->links.chunksRead,
+                  QString::number(slot->seconds, 'f', 2).toStdString());
+    } else if (info && info->state == JobState::Failed) {
+        m_linkError = asQt(info->message);
+        log::error("quests", "the links of the quests do not read: {}", info->message);
+    }
+    showQuests();
+}
+
+void QuestDocument::addRows(QTreeWidgetItem* parent, const std::vector<QuestRow>& rows, const QString& path)
+{
+    for (const QuestRow& row : rows) {
+        auto* item = parent != nullptr ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_tree);
+        item->setText(0, asQt(row.label));
+        item->setText(kValueColumn, asQt(row.value));
+        item->setText(kDetailColumn, asQt(row.detail));
+        item->setData(0, kKindRole, static_cast<int>(row.kind));
+        item->setData(0, kQuestRole, asQt(row.quest));
+        item->setData(0, kFileRole, asQt(row.scriptFile));
+        item->setData(0, kSelectorRole, asQt(row.scriptSelector));
+        item->setData(0, kLineRole, row.line);
+        // a quest by its name, a domain or a sub map by its number (its name
+        // comes with the links), any other row by its cells below its parent
+        const bool place = row.kind == QuestRow::Kind::Domain || row.kind == QuestRow::Kind::SubMap;
+        const QString own =
+            path + QLatin1Char('/') + (place ? asQt(row.value) : asQt(row.label) + QLatin1Char('|') + asQt(row.value));
+        item->setData(0, kPathRole, row.kind == QuestRow::Kind::Quest ? asQt(row.quest) : own);
+        const QString tip = tipOf(row);
+        for (int column = 0; column < 3 && !tip.isEmpty(); ++column) {
+            item->setToolTip(column, tip);
+        }
+        if (row.kind == QuestRow::Kind::Note || (row.kind == QuestRow::Kind::Site && row.scriptSelector.empty())) {
+            item->setForeground(kValueColumn, kQuiet);
+            item->setForeground(kDetailColumn, kQuiet);
+        }
+        if (row.kind == QuestRow::Kind::Quest || row.kind == QuestRow::Kind::Domain) {
+            QFont font = item->font(0);
+            font.setBold(true);
+            item->setFont(0, font);
+        }
+        addRows(item, row.children, item->data(0, kPathRole).toString());
+    }
 }
 
 void QuestDocument::showQuests()
@@ -161,53 +288,165 @@ void QuestDocument::showQuests()
     m_placeholder->setVisible(false);
     m_body->setVisible(true);
 
+    // what was open and where the view stood, by the keys of the rows
+    QSet<QString> open;
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if ((*it)->isExpanded()) {
+            open.insert((*it)->data(0, kPathRole).toString());
+        }
+    }
+    const QString current = m_tree->currentItem() ? m_tree->currentItem()->data(0, kPathRole).toString() : QString();
+    const int scroll = m_tree->verticalScrollBar()->value();
+
     // the index is shared and const, so the language of this document lives
     // here and not in it
-    const auto language = static_cast<th::text::Language>(m_language->currentIndex());
-    const auto textOf = [&loaded, language](const std::string& key) {
-        const th::text::StringRow* row = loaded->strings.find(key);
-        return row ? asQt(row->in(language)) : QString();
-    };
-    const QString needle = m_search->text().trimmed();
+    const std::string needle = m_search->text().trimmed().toStdString();
+    QuestTreeSource source;
+    source.quests = &loaded->quests;
+    source.strings = &loaded->strings;
+    source.language = static_cast<th::text::Language>(m_language->currentIndex());
+    source.domains = m_links ? &m_links->domains : nullptr;
+    source.links = m_links ? &m_links->links : nullptr;
+    source.linkedNames = m_links ? &m_links->names : nullptr;
+    source.needle = needle;
+    const std::vector<QuestRow> rows = questTree(source);
 
-    m_quests->setRowCount(0);
-    int row = 0;
-    int chunk = 0;
-    for (const th::quest::Quest& quest : loaded->quests) {
-        const th::quest::Field* script = completedScript(quest);
-        const int scriptChunk = script != nullptr ? chunk++ : -1;
-        const QString name = asQt(quest.name);
-        const QString objective = textOf(quest.descriptionKey);
-        const QString done = textOf(quest.doneKey);
-        const QString evil = textOf(quest.doneEvilKey);
-        if (!needle.isEmpty() && !name.contains(needle, Qt::CaseInsensitive) &&
-            !objective.contains(needle, Qt::CaseInsensitive) && !done.contains(needle, Qt::CaseInsensitive) &&
-            !evil.contains(needle, Qt::CaseInsensitive)) {
+    m_tree->setUpdatesEnabled(false);
+    m_tree->clear();
+    addRows(nullptr, rows, QString());
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        const QuestRow::Kind kind = kindOf(*it);
+        const bool top = kind == QuestRow::Kind::Domain || kind == QuestRow::Kind::SubMap;
+        (*it)->setExpanded(m_shown ? open.contains((*it)->data(0, kPathRole).toString()) : top);
+        if (!current.isEmpty() && (*it)->data(0, kPathRole).toString() == current) {
+            m_tree->setCurrentItem(*it);
+        }
+    }
+    m_shown = true;
+    m_tree->setUpdatesEnabled(true);
+    m_tree->verticalScrollBar()->setValue(scroll);
+    showStatus(questRowCount(rows));
+    runSteps();
+}
+
+void QuestDocument::showStatus(size_t shown)
+{
+    const std::shared_ptr<const AppContext::TextData>& loaded = m_context.textData();
+    QString links = QStringLiteral("the links are being read off the chunks of the installation...");
+    if (m_links) {
+        links = QStringLiteral("%1 call sites in %2 chunks of %3, read in %4 s")
+                    .arg(m_links->links.sites.size())
+                    .arg(m_links->links.chunks.size())
+                    .arg(asQt(str::groupDigits(m_links->links.chunksRead)))
+                    .arg(m_links->seconds, 0, 'f', 2);
+    } else if (!m_linkError.isEmpty()) {
+        links = QStringLiteral("the links do not read: %1").arg(m_linkError);
+    }
+    m_status->setText(QStringLiteral("%1 of %2 quests, strings in %3; %4")
+                          .arg(shown)
+                          .arg(loaded ? loaded->quests.size() : 0)
+                          .arg(m_language->currentText(), links));
+}
+
+void QuestDocument::activate(QTreeWidgetItem* item)
+{
+    if (item == nullptr) {
+        return;
+    }
+    const QuestRow::Kind kind = kindOf(item);
+    const QString quest = item->data(0, kQuestRole).toString();
+    if (!quest.isEmpty() && kind != QuestRow::Kind::Quest) {
+        if (revealQuest(quest) == nullptr) {
+            m_status->setText(QStringLiteral("The quest %1 is not in the tree: the search hides it").arg(quest));
+        }
+        return;
+    }
+    const QString selector = item->data(0, kSelectorRole).toString();
+    if (!selector.isEmpty()) {
+        const std::filesystem::path file = file::fromUtf8(item->data(0, kFileRole).toString().toStdString());
+        emit scriptRequested(AppContext::scriptRef(file, selector.toStdString()), item->data(0, kLineRole).toInt());
+        return;
+    }
+    if (kind == QuestRow::Kind::Site) {
+        m_status->setText(QStringLiteral("%1 of %2: no script name reaches this chunk yet")
+                              .arg(item->text(kValueColumn), item->text(kDetailColumn)));
+    }
+}
+
+QTreeWidgetItem* QuestDocument::revealQuest(const QString& name)
+{
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if (kindOf(*it) != QuestRow::Kind::Quest || (*it)->data(0, kQuestRole).toString() != name) {
             continue;
         }
-        m_quests->insertRow(row);
-        auto* id = new QTableWidgetItem;
-        id->setData(Qt::DisplayRole, quest.id);
-        if (scriptChunk >= 0) {
-            id->setData(Qt::UserRole, scriptChunk);
-            id->setToolTip(
-                QStringLiteral("Double click: the OnCompleted script, %1 bytes of byte code").arg(script->number));
+        for (QTreeWidgetItem* above = (*it)->parent(); above != nullptr; above = above->parent()) {
+            above->setExpanded(true);
         }
-        m_quests->setItem(row, 0, id);
-        auto* nameItem = new QTableWidgetItem(name);
-        nameItem->setToolTip(asQt(quest.descriptionKey));
-        m_quests->setItem(row, 1, nameItem);
-        m_quests->setItem(row, 2, new QTableWidgetItem(objective));
-        m_quests->setItem(row, 3, new QTableWidgetItem(done));
-        m_quests->setItem(row, 4, new QTableWidgetItem(evil));
-        m_quests->setItem(row, 5, new QTableWidgetItem(properties(quest)));
-        ++row;
+        (*it)->setExpanded(true);
+        m_tree->setCurrentItem(*it);
+        m_tree->scrollToItem(*it, QAbstractItemView::PositionAtTop);
+        return *it;
     }
-    m_quests->resizeColumnsToContents();
-    m_status->setText(QStringLiteral("%1 of %2 quests, strings in %3")
-                          .arg(row)
-                          .arg(loaded->quests.size())
-                          .arg(asQt(th::text::languageName(language))));
+    return nullptr;
+}
+
+QTreeWidgetItem* QuestDocument::groupOf(QTreeWidgetItem* quest, const QString& group) const
+{
+    // "enabled" names "Enabled by", "completion" names "Its completion sets"
+    for (int i = 0; i < quest->childCount(); ++i) {
+        QTreeWidgetItem* child = quest->child(i);
+        if (kindOf(child) == QuestRow::Kind::Group && child->text(0).contains(group, Qt::CaseInsensitive)) {
+            return child;
+        }
+    }
+    return nullptr;
+}
+
+void QuestDocument::applySwitch(const QString& steps)
+{
+    QStringList parts = steps.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) {
+        return;
+    }
+    m_wantedQuest = parts.takeFirst().trimmed();
+    m_steps = parts;
+    runSteps();
+}
+
+void QuestDocument::runSteps()
+{
+    if (m_wantedQuest.isEmpty() || !m_context.textData()) {
+        return;
+    }
+    QTreeWidgetItem* quest = revealQuest(m_wantedQuest);
+    if (quest == nullptr) {
+        log::warning("quests", "--quest: no quest {} in the tree", m_wantedQuest.toStdString());
+        m_wantedQuest.clear();
+        m_steps.clear();
+        return;
+    }
+    // the steps name the groups of the links
+    if (!m_steps.isEmpty() && !m_links && m_linkError.isEmpty()) {
+        return;
+    }
+    const QStringList steps = std::exchange(m_steps, QStringList());
+    m_wantedQuest.clear();
+    for (const QString& step : steps) {
+        const QString name = step.section(QLatin1Char('='), 0, 0).trimmed();
+        const QString value = step.section(QLatin1Char('='), 1).trimmed();
+        QTreeWidgetItem* group = groupOf(quest, value.section(QLatin1Char(':'), 0, 0));
+        const int row = value.section(QLatin1Char(':'), 1).toInt();
+        if (group == nullptr || (name != QLatin1String("expand") && name != QLatin1String("open"))) {
+            log::warning("quests", "--quest: unknown step {}", step.toStdString());
+            continue;
+        }
+        group->setExpanded(true);
+        m_tree->scrollToItem(group, QAbstractItemView::PositionAtCenter);
+        if (name == QLatin1String("open") && row >= 0 && row < group->childCount()) {
+            m_tree->setCurrentItem(group->child(row));
+            activate(group->child(row));
+        }
+    }
 }
 
 } // namespace th::app

@@ -476,6 +476,9 @@ private:
     void applyPendingMapShow();
     /// The same for m_pendingScriptState, once the script it names is open.
     void applyPendingScript();
+    /// Opens the chunk in the script document with the cursor on that line
+    /// of its text: a call site of the Quests document.
+    void openScriptAtLine(const AssetRef& ref, int line);
     /// The same for m_pendingXmlState, once the block it names is open.
     void applyPendingXml();
     /// The same for m_pendingCutscene, once a map is open.

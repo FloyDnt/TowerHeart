@@ -60,7 +60,12 @@ namespace th::app {
 /// raises the Cutscenes panel of the open map and picks that scene (and,
 /// behind a second bar, one event of it by label or as "#N"; --play
 /// "<seconds>" beside it sets the clock of that scene and shows the frame,
-/// paused), --sound "play,loop=off,volume=40,seek=1.5" moves the transport of
+/// paused), --quest "<quest>[,expand=<group>][,open=<group>:<n>]" opens the
+/// Quests document on one quest and runs the steps once the links of the
+/// quests are read: a group is enabled, completed, counted, read or
+/// completion, `expand` opens it and `open` activates its nth row as a double
+/// click does (a site opens its script at the line of the call),
+/// --sound "play,loop=off,volume=40,seek=1.5" moves the transport of
 /// the sound document ("variant" or "all" presses that button of a sound
 /// action --open names, once its events are listed) and --video
 /// "play,seek=20,volume=40,step=2" that of the video document,
@@ -133,6 +138,7 @@ struct Switches
     std::string sound;
     std::string video;
     std::string document;
+    std::string quest;
     std::string mapSelect;
     std::string outliner;
     std::string script;

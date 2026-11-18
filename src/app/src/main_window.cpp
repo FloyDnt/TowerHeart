@@ -766,6 +766,7 @@ void MainWindow::buildDocuments()
     });
     connect(m_lab, &LabDocument::tablesRequested, this, [this]() { showDocument(QStringLiteral("tables")); });
     connect(m_tables, &TablesDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
+    connect(m_quests, &QuestDocument::scriptRequested, this, &MainWindow::openScriptAtLine);
 }
 
 void MainWindow::connectDocumentRequests()
@@ -947,6 +948,18 @@ void MainWindow::applyPendingScript()
 {
     if (m_pendingScriptState) {
         m_script->applyState(*std::exchange(m_pendingScriptState, std::nullopt));
+    }
+}
+
+void MainWindow::openScriptAtLine(const AssetRef& ref, int line)
+{
+    SourceState state;
+    state.line = line;
+    m_pendingScriptState = state;
+    m_context.openScript(ref);
+    // a tab that held the chunk shows it without a read: the line is set now
+    if (m_reading.find(Viewer::Script) == m_reading.end() && m_context.script() && m_context.script()->ref == ref) {
+        applyPendingScript();
     }
 }
 
@@ -2444,6 +2457,11 @@ void MainWindow::applyDocumentSwitches(Switches& switches)
             applyCutscenePlay(textOf(std::exchange(switches.play, {})));
         }
         showDocument(document);
+    }
+    if (!switches.quest.empty()) {
+        // the Quests document on one quest, the steps run once its links are read
+        showDocument(QStringLiteral("quests"));
+        m_quests->applySwitch(textOf(switches.quest));
     }
     if (!switches.sound.empty()) {
         applySound(textOf(switches.sound));

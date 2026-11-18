@@ -1,0 +1,78 @@
+#pragma once
+
+#include <th/lab/quest_links.hpp>
+#include <th/text/localisation.hpp>
+#include <th/text/quests.hpp>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace th::app {
+
+/// The quests of the campaign the way the Quests document shows them: a tree
+/// of domain, sub map and quest, and under a quest its texts, its properties,
+/// the call sites that tie it and the calls of its OnCompleted chunk. Free of
+/// Qt: the document builds its widgets from the rows this hands out.
+
+/// One row of the tree: three cells and what a double click on it opens.
+struct QuestRow
+{
+    enum class Kind
+    {
+        Domain,   // a domain of the campaign, or the node of the quests without one
+        SubMap,   // a sub map of a domain
+        Quest,    // a quest record
+        Text,     // one of the three keys of a quest with its string
+        Property, // a plain property of a quest
+        Script,   // the OnCompleted chunk of a quest
+        Group,    // "Enabled by", "Completed by", "Counted by", "Read by", "Its completion sets"
+        Site,     // a call site that names the quest
+        Other,    // another site of the chunk of a site: a quest the same chunk names
+        Call,     // a call of the OnCompleted chunk of the quest
+        Note      // a line that says something of the tree itself
+    };
+
+    Kind kind = Kind::Note;
+    std::string label;
+    std::string value;
+    std::string detail;
+    /// The name of the quest the row is (Quest) or names besides the one it
+    /// stands under (Other, a Call of a quest function): a double click goes
+    /// to that quest. Empty on every other row.
+    std::string quest;
+    /// The chunk a double click opens, by its file below the game root and
+    /// what opens it there, and the line of the call; an empty selector on a
+    /// Site means no script name reaches the chunk.
+    std::string scriptFile;
+    std::string scriptSelector;
+    int line = 0;
+    std::vector<QuestRow> children;
+};
+
+/// What the tree is made from. The domains and the links may be missing: the
+/// domains while the system pack is not read (a domain is then "Domain 1"),
+/// the links while their job runs (a quest then says they are being read).
+struct QuestTreeSource
+{
+    const std::vector<quest::Quest>* quests = nullptr;
+    const text::LocalizationIndex* strings = nullptr;
+    text::Language language = text::Language::English;
+    const std::vector<lab::CampaignDomain>* domains = nullptr;
+    /// The links and the names of the quests they were made over, in the
+    /// order of their QuestLinks::quests.
+    const lab::QuestLinks* links = nullptr;
+    const std::vector<std::string>* linkedNames = nullptr;
+    /// Only the quests whose name, keys or strings hold this, case aside;
+    /// empty shows them all.
+    std::string_view needle;
+};
+
+/// The rows of the tree: the domains in id order, each with its quests in
+/// file order and its sub maps behind them, then the quests without a domain.
+[[nodiscard]] std::vector<QuestRow> questTree(const QuestTreeSource& source);
+
+/// The quest rows of the tree, counted.
+[[nodiscard]] size_t questRowCount(const std::vector<QuestRow>& rows);
+
+} // namespace th::app

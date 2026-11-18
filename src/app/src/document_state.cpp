@@ -218,6 +218,8 @@ ReadState<SourceState> readScriptSwitch(std::string_view settings)
             read.state.find = entry.value;
         } else if (entry.key == "mention") {
             read.state.mention = entry.value;
+        } else if (entry.key == "line" && intOf(entry.value).value_or(0) > 0) {
+            read.state.line = intOf(entry.value);
         } else if (entry.key == "edit" && (entry.value == "start" || entry.value.starts_with("@"))) {
             read.state.edit = entry.value;
         } else if (entry.key == "apply" && entry.value == "1") {

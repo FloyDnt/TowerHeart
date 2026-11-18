@@ -46,6 +46,7 @@ const std::vector<NamedSwitch>& namedSwitches()
         {"--outliner", [](const Switches& s) { return s.outliner; }},
         {"--lab", [](const Switches& s) { return s.lab; }},
         {"--document", [](const Switches& s) { return s.document; }},
+        {"--quest", [](const Switches& s) { return s.quest; }},
         {"--hover", [](const Switches& s) { return s.hover; }},
         {"--save-mod", [](const Switches& s) { return s.saveMod; }},
         {"--play", [](const Switches& s) { return s.play; }},

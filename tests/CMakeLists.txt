@@ -11,6 +11,7 @@ add_executable(th_tests
     unit/edit_sessions_tests.cpp
     unit/outliner_tree_tests.cpp
     unit/system_tables_tests.cpp
+    unit/quest_tree_tests.cpp
     unit/map_ids_tests.cpp
     unit/entity_record_tests.cpp
     unit/job_system_tests.cpp
@@ -154,6 +155,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/edit_sessions.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/outliner_tree.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/system_tables.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/quest_tree.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/cell_text.cpp
 )
 target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_cli_commands Catch2::Catch2WithMain)
