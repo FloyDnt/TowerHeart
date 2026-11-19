@@ -220,6 +220,22 @@ struct ScriptHook
     u32 field = 0;
 };
 
+/// One line a spawner can say, an entry of field 49 of its record: `49 -> {1
+/// -> records (8,17,70,0)}`, each `{20 -> {33 -> {20 key}, 25 the condition,
+/// 24 three hook slots, ...}, 21 -> i32}`. The condition is a script block
+/// that keeps its Lua as source alone, {21 lines} with neither a size nor
+/// byte code beside it (nothing else of a map but four blocks of two cutscene
+/// bodies does): a text that returns true or false. 994 lines on 17 maps of
+/// the game, 987 with a key, 390 with a condition.
+struct EntityLine
+{
+    i32 number = 0;  // field 21 of the entry, 0 to 459
+    std::string key; // 20/33/20: the key of the line in the string tables
+    /// 20/25/21: the Lua the line waits for, its lines joined by line feeds;
+    /// empty when the entry leaves field 25 at a zero byte.
+    std::string condition;
+};
+
 struct Entity
 {
     u32 id = 0;
@@ -279,6 +295,9 @@ struct Entity
     /// entity gathers. 3 360 on the 37 maps of the game, 101 of them naming
     /// an id no record of the map carries. Empty on every other class.
     std::vector<u32> members;
+    /// Field 49: the lines a spawner can say, in file order. 3 478 spawners of
+    /// the game carry the field, 298 of them with a line.
+    std::vector<EntityLine> lines;
     Span span; // record bytes inside the file
 
     /// Where the light of the entity shines from: its position plus the

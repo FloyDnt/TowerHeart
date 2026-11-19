@@ -260,6 +260,82 @@ void collectEntityHooks(ByteSpan d, const Entry& entry, u32 field, std::vector<S
     }
 }
 
+/// Field 61 of a logic entity: {1 -> [n] -> records (119,0,70,0) {10 id}},
+/// the entities it gathers; the class bytes keep a hook slot list or a number
+/// stored in 61 by other classes from passing for members.
+std::vector<u32> parseMembers(ByteSpan d, const List& fields)
+{
+    std::vector<u32> out;
+    const Entry* e = fields.find(61);
+    const std::optional<List> block = e && e->size() > 4 ? container::parseList(d, *e) : std::nullopt;
+    if (!block) {
+        return out;
+    }
+    for (const Entry* members : block->findAll(1)) {
+        const std::optional<List> records = container::parseList(d, *members);
+        if (!records) {
+            continue;
+        }
+        for (const Entry& m : records->entries) {
+            constexpr std::array<u8, 4> kMemberFlag = {119, 0, 70, 0};
+            const std::optional<Record> member = container::parseRecord(d, m);
+            if (!member || member->flag != kMemberFlag) {
+                continue;
+            }
+            if (const Entry* id = member->list.find(10); id != nullptr && id->size() >= 4) {
+                out.push_back(container::readU32(d, *id));
+            }
+        }
+    }
+    return out;
+}
+
+/// One line of field 49: {20 -> {33 -> {20 key}, 25 -> {21 source lines}},
+/// 21 -> i32}. A field 25 left at a zero byte is a line with no condition.
+EntityLine parseEntityLine(ByteSpan d, const Record& record)
+{
+    EntityLine line;
+    if (const Entry* number = record.list.find(21); number != nullptr && number->size() == 4) {
+        line.number = container::readI32(d, *number);
+    }
+    const Entry* held = record.list.find(20);
+    const std::optional<List> block = held ? container::parseList(d, *held) : std::nullopt;
+    if (!block) {
+        return line;
+    }
+    if (const Entry* key = block->find(33); key != nullptr && key->size() > 1) {
+        if (const std::optional<List> ref = container::parseList(d, *key)) {
+            line.key = stringField(d, *ref, 20);
+        }
+    }
+    if (const Entry* condition = block->find(25); condition != nullptr && condition->size() > 1) {
+        if (const std::optional<List> script = container::parseList(d, *condition)) {
+            line.condition = scriptSource(d, *script, 21);
+        }
+    }
+    return line;
+}
+
+/// Field 49 of a spawner: {1 -> records (8,17,70,0)}, the lines it can say.
+/// The class bytes keep whatever another class stores in 49 from passing for
+/// lines.
+std::vector<EntityLine> parseEntityLines(ByteSpan d, const List& fields)
+{
+    constexpr std::array<u8, 4> kLineFlag = {8, 17, 70, 0};
+    std::vector<EntityLine> out;
+    const Entry* e = fields.find(49);
+    const std::optional<List> block = e && e->size() > 4 ? container::parseList(d, *e) : std::nullopt;
+    const Entry* records = block ? block->find(1) : nullptr;
+    const std::optional<List> lines = records ? container::parseList(d, *records) : std::nullopt;
+    for (size_t i = 0; lines && i < lines->entries.size(); ++i) {
+        const std::optional<Record> record = container::parseRecord(d, lines->entries[i]);
+        if (record && record->flag == kLineFlag) {
+            out.push_back(parseEntityLine(d, *record));
+        }
+    }
+    return out;
+}
+
 Entity parseEntity(ByteSpan d, const Record& record, Span span)
 {
     Entity en;
@@ -340,29 +416,8 @@ Entity parseEntity(ByteSpan d, const Record& record, Span span)
                 collectEntityHooks(d, e, e.id, en.hooks, 0);
             }
         }
-        // field 61 of a logic entity: {1 -> [n] -> records (119,0,70,0) {10 id}},
-        // the entities it gathers; the class bytes keep a hook slot list or a
-        // number stored in 61 by other classes from passing for members
-        if (const Entry* e = f.find(61); e && e->size() > 4) {
-            if (std::optional<List> block = container::parseList(d, *e)) {
-                for (const Entry* members : block->findAll(1)) {
-                    const std::optional<List> records = container::parseList(d, *members);
-                    if (!records) {
-                        continue;
-                    }
-                    for (const Entry& m : records->entries) {
-                        constexpr std::array<u8, 4> kMemberFlag = {119, 0, 70, 0};
-                        const std::optional<Record> member = container::parseRecord(d, m);
-                        if (!member || member->flag != kMemberFlag) {
-                            continue;
-                        }
-                        if (const Entry* id = member->list.find(10); id != nullptr && id->size() >= 4) {
-                            en.members.push_back(container::readU32(d, *id));
-                        }
-                    }
-                }
-            }
-        }
+        en.members = parseMembers(d, f);
+        en.lines = parseEntityLines(d, f);
     } catch (const ReadError&) {
         // keep the partially read entity
     }
