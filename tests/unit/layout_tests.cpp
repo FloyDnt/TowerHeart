@@ -190,6 +190,33 @@ TEST_CASE("the control classes and the roles of their references are named", "[l
     CHECK(std::string_view(assetKindName(AssetKind::Layout)) == "layout");
 }
 
+TEST_CASE("a width of 257 is a number, though its bytes are those of an empty list of controls", "[layout]")
+{
+    // 01 01 00 00: the empty list of controls in field 20, the width 257 in 25
+    // and the serial 257 in 33, as 20 controls of the game store them
+    ListBuilder fields;
+    fields.add(20, emptyChildren());
+    fields.add(22, "ScoreLbl");
+    fields.add(25, i32Bytes(257));
+    fields.add(26, i32Bytes(40));
+    fields.add(33, i32Bytes(257));
+    const Bytes bytes =
+        interfacePack({layoutRecord("[16281]0\\0", "Wide", {recordBytes(ui::recordClass::kLabel, fields)})});
+    const Result<container::Pack> pack = container::Pack::fromMemory(bytes, "Interface.prp");
+    REQUIRE(pack);
+    const ui::LayoutLoader loader(*pack);
+    const Result<ui::Layout> layout = loader.load(loader.layouts().front());
+    REQUIRE(layout);
+    REQUIRE(layout->roots.size() == 1);
+    const ui::Control& label = layout->roots.front();
+    CHECK(label.width == 257);
+    CHECK(label.serial == 257);
+    CHECK(label.number(25) == 257);
+    REQUIRE(label.field(20) != nullptr);
+    CHECK(label.field(20)->kind == ui::Field::Kind::Children);
+    CHECK(label.children.empty());
+}
+
 TEST_CASE("a broken layout record is refused with a reason", "[layout]")
 {
     const Bytes bytes =

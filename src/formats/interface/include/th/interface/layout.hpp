@@ -199,6 +199,8 @@ struct Control
     /// 61 for the pages of a tab control, 68 for the scroll bar of a memo or
     /// a list box. Zero for a root control.
     u32 parentField = 0;
+    /// The place of the record in the list it sits in, 0 the first.
+    size_t place = 0;
     std::vector<Field> fields; // every field of the record, in file order
     std::vector<Control> children;
 
@@ -231,6 +233,22 @@ struct Layout
 
 /// Reads one layout record of item 39.
 [[nodiscard]] Result<Layout> parseLayout(ByteSpan file, const container::AssetRecord& record);
+
+/// How two copies of one window differ (the window of the base pack and the
+/// one the patch pack carries again): the controls are matched by the names
+/// of the way down to them, a name two siblings carry by its turn among them.
+struct LayoutDifference
+{
+    size_t added = 0;     // controls only the second copy holds
+    size_t removed = 0;   // controls only the first copy holds
+    size_t changed = 0;   // controls both hold whose own fields differ (children aside)
+    size_t moved = 0;     // of the changed ones, those whose place or size differs
+    size_t reordered = 0; // controls both hold at another place in their list
+
+    [[nodiscard]] size_t differing() const { return added + removed + changed; }
+};
+
+[[nodiscard]] LayoutDifference compareLayouts(const Layout& first, const Layout& second);
 
 /// Calls `visit` on every control of the layout, parents before children.
 void forEachControl(const Layout& layout, const std::function<void(const Control&, size_t depth)>& visit);

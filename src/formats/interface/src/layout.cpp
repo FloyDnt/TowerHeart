@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 
 namespace th::ui {
 
@@ -121,31 +122,30 @@ Field readSimple(ByteSpan file, const Entry& entry)
     return field;
 }
 
+/// Whether a field of a control holds controls: its contents, the pages of a
+/// tab control, the scroll bar of a memo or a list box.
+bool holdsControls(u32 fieldId)
+{
+    return fieldId == controlField::kChildren || fieldId == controlField::kTabPages ||
+           fieldId == controlField::kScrollBar;
+}
+
 Result<Field> readField(ByteSpan file, const Entry& entry, std::vector<Control>& children, size_t depth)
 {
-    Field field;
-    field.id = entry.id;
-    field.size = entry.size();
+    // the empty list of controls has the bytes of the number 257, a width of
+    // 18 controls of the game: only the fields that hold controls take it
+    if (holdsControls(entry.id) && emptyWrappedList(file, entry)) {
+        Field empty;
+        empty.id = entry.id;
+        empty.size = entry.size();
+        empty.kind = Field::Kind::Children;
+        return empty;
+    }
+    Field field = readSimple(file, entry);
+    if (field.kind != Field::Kind::Raw) {
+        return field;
+    }
     const size_t at = static_cast<size_t>(entry.offset());
-    if (emptyWrappedList(file, entry)) {
-        field.kind = Field::Kind::Children;
-        return field;
-    }
-    if (field.size == 4) {
-        field.kind = Field::Kind::Number;
-        std::memcpy(&field.asInt, file.data() + at, 4);
-        std::memcpy(&field.asFloat, file.data() + at, 4);
-        return field;
-    }
-    if (field.size == 1) {
-        field.kind = Field::Kind::Byte;
-        field.byte = file[at];
-        return field;
-    }
-    if (readText(file, entry, field.text)) {
-        field.kind = Field::Kind::Text;
-        return field;
-    }
     // twelve bytes are the angles of a 3D model, unless they read as a text
     // block: {20 "10000"} is twelve bytes long as well
     const std::optional<List> list = container::parseList(file, entry);
@@ -168,11 +168,13 @@ Result<Field> readField(ByteSpan file, const Entry& entry, std::vector<Control>&
             return Error("the controls nest deeper than " + std::to_string(kMaxDepth) + " levels");
         }
         field.kind = Field::Kind::Children;
+        size_t place = 0;
         for (const Record& child : *records) {
             Result<Control> control = parseControl(file, child, entry.id, depth + 1);
             if (!control) {
                 return control.error();
             }
+            control->place = place++;
             children.push_back(std::move(*control));
         }
         return field;
@@ -550,6 +552,7 @@ Result<Layout> parseLayout(ByteSpan file, const AssetRecord& record)
         if (!control) {
             return Error("layout " + record.chunk + ": " + control.error().message);
         }
+        control->place = layout.roots.size();
         layout.roots.push_back(std::move(*control));
     }
     return layout;
@@ -634,6 +637,101 @@ std::optional<PictureIndex::Hit> PictureIndex::resolve(const Reference& referenc
         }
     }
     return std::nullopt;
+}
+
+namespace {
+
+/// Every control of a window by the names of the way down to it: the field
+/// of the parent and the name per level, a name two siblings carry with its
+/// turn among them.
+void keyControls(const std::vector<Control>& controls, const std::string& prefix,
+                 std::map<std::string, const Control*>& out)
+{
+    std::map<std::string, size_t> seen;
+    for (const Control& control : controls) {
+        const std::string step = std::to_string(control.parentField) + ":" + control.name;
+        const size_t turn = seen[step]++;
+        const std::string key = prefix + "/" + step + (turn == 0 ? std::string() : "#" + std::to_string(turn));
+        out.emplace(key, &control);
+        keyControls(control.children, key, out);
+    }
+}
+
+bool sameValue(const Field& a, const Field& b)
+{
+    if (a.id != b.id || a.kind != b.kind || a.size != b.size) {
+        return false;
+    }
+    switch (a.kind) {
+    case Field::Kind::Number: return a.asInt == b.asInt;
+    case Field::Kind::Byte: return a.byte == b.byte;
+    case Field::Kind::Vec3: return a.vec3.x == b.vec3.x && a.vec3.y == b.vec3.y && a.vec3.z == b.vec3.z;
+    case Field::Kind::Text: return a.text == b.text;
+    case Field::Kind::Reference:
+        return a.reference.chunk == b.reference.chunk && a.reference.name == b.reference.name &&
+               a.reference.hasChunk == b.reference.hasChunk && a.reference.hasName == b.reference.hasName;
+    case Field::Kind::List:
+        return std::equal(a.entries.begin(), a.entries.end(), b.entries.begin(), b.entries.end(), sameValue);
+    case Field::Kind::Children:
+    case Field::Kind::Raw: break;
+    }
+    return true;
+}
+
+/// The fields of the control but its children, in file order.
+std::vector<const Field*> ownFields(const Control& control)
+{
+    std::vector<const Field*> out;
+    for (const Field& field : control.fields) {
+        if (field.kind != Field::Kind::Children) {
+            out.push_back(&field);
+        }
+    }
+    return out;
+}
+
+bool sameFields(const Control& a, const Control& b)
+{
+    const std::vector<const Field*> first = ownFields(a);
+    const std::vector<const Field*> second = ownFields(b);
+    return a.flag == b.flag && std::equal(first.begin(), first.end(), second.begin(), second.end(),
+                                          [](const Field* x, const Field* y) { return sameValue(*x, *y); });
+}
+
+} // namespace
+
+LayoutDifference compareLayouts(const Layout& first, const Layout& second)
+{
+    std::map<std::string, const Control*> a;
+    std::map<std::string, const Control*> b;
+    keyControls(first.roots, {}, a);
+    keyControls(second.roots, {}, b);
+    LayoutDifference out;
+    for (const auto& [key, control] : a) {
+        const auto other = b.find(key);
+        if (other == b.end()) {
+            ++out.removed;
+            continue;
+        }
+        const Control& c = *other->second;
+        if (control->place != c.place) {
+            ++out.reordered;
+        }
+        if (sameFields(*control, c)) {
+            continue;
+        }
+        ++out.changed;
+        if (control->left != c.left || control->top != c.top || control->width != c.width ||
+            control->height != c.height) {
+            ++out.moved;
+        }
+    }
+    for (const auto& [key, control] : b) {
+        if (!a.contains(key)) {
+            ++out.added;
+        }
+    }
+    return out;
 }
 
 } // namespace th::ui

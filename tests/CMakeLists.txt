@@ -91,6 +91,7 @@ add_executable(th_tests
     unit/action_tests.cpp
     unit/system_pack_tests.cpp
     unit/layout_tests.cpp
+    unit/interface_research_tests.cpp
     unit/sprite_sheet_tests.cpp
     unit/material_class_tests.cpp
     unit/lua_decompile_tests.cpp
