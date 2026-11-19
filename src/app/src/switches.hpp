@@ -31,7 +31,10 @@ namespace th::app {
 /// the inspector follows that highlight), --overlays "skeleton,bounds"
 /// switches viewer overlays on beforehand, --texture "channel=a,face=3" says
 /// how the picture is to be shown ("replace=@<file>" or "replace=<file>|<chunk>"
-/// then offers a new picture to it, "confirm=1" without the question), --view "scene|front|side|top|selected,..."
+/// then offers a new picture to it, "confirm=1" without the question), --window
+/// "select=<walk or name>,language=french,hidden=on,zoom=fit" says how a window
+/// of the interface is shown (the control selected, the language of its texts,
+/// the controls its record does not mark visible drawn), --view "scene|front|side|top|selected,..."
 /// moves the camera once the document of --open finishes loading, the words in
 /// order: scene frames the scene as F does, front, side and top are the presets
 /// of 1, 3 and 7 (on a map they turn the view about the point it looks at, so
@@ -144,6 +147,7 @@ struct Switches
     std::string video;
     std::string document;
     std::string quest;
+    std::string window;
     std::string mapSelect;
     std::string outliner;
     std::string script;

@@ -16,6 +16,7 @@
 #include "texture_document.hpp"
 #include "video_document.hpp"
 #include "viewport_widget.hpp"
+#include "window_document.hpp"
 #include "xml_document.hpp"
 
 #include <th/core/file.hpp>
@@ -175,6 +176,7 @@ void MainWindow::connectTabs()
     connect(&m_context, &AppContext::soundFailed, this, [this]() { documentFailed(Viewer::Sound); });
     connect(&m_context, &AppContext::actionFailed, this, [this]() { documentFailed(Viewer::Sound); });
     connect(&m_context, &AppContext::videoFailed, this, [this]() { documentFailed(Viewer::Video); });
+    connect(&m_context, &AppContext::windowFailed, this, [this]() { documentFailed(Viewer::Window); });
     connect(&m_context, &AppContext::scriptFailed, this, [this]() { documentFailed(Viewer::Script); });
     connect(&m_context, &AppContext::xmlFailed, this, [this]() { documentFailed(Viewer::Xml); });
     connect(&m_context, &AppContext::editsChanged, this, [this]() {
@@ -299,6 +301,7 @@ QWidget* MainWindow::pageOf(Viewer viewer) const
     case Viewer::Texture: return m_texture;
     case Viewer::Sound: return m_sound;
     case Viewer::Video: return m_video;
+    case Viewer::Window: return m_window;
     case Viewer::Script: return m_script;
     case Viewer::Xml: return m_xml;
     }
@@ -361,6 +364,7 @@ bool MainWindow::holdsDocument(const TabRecord& record) const
         // action is listed above it
         return m_sound->showsAction() ? m_context.actionRef() == ref : m_context.soundRef() == ref;
     case Viewer::Video: return m_context.videoRef() == ref;
+    case Viewer::Window: return m_context.windowRef() == ref;
     case Viewer::Script: return m_context.script() && m_context.script()->ref == ref;
     case Viewer::Xml: return m_context.xml() && m_context.xml()->ref == ref;
     }
@@ -511,6 +515,7 @@ MainWindow::ParkedState MainWindow::captureState(Viewer viewer, const AssetRef& 
         break;
     }
     case Viewer::Video: parked.state = m_video->playbackState(); break;
+    case Viewer::Window: parked.state = m_window->viewState(); break;
     case Viewer::Script: parked.state = m_script->state(); break;
     case Viewer::Xml: parked.state = m_xml->state(); break;
     }
@@ -558,6 +563,11 @@ void MainWindow::wishState(Viewer viewer, const ParkedState& parked)
             viewer == Viewer::Sound ? m_sound->wantPlayback(*playback) : m_video->wantPlayback(*playback);
         }
         break;
+    case Viewer::Window:
+        if (const auto* window = std::get_if<WindowState>(&parked.state)) {
+            m_window->wantView(*window);
+        }
+        break;
     case Viewer::Script:
     case Viewer::Xml:
         if (const auto* source = std::get_if<SourceState>(&parked.state)) {
@@ -580,6 +590,7 @@ void MainWindow::dropWishes(Viewer viewer)
     case Viewer::Texture: m_texture->wantView({}); break;
     case Viewer::Sound: m_sound->wantPlayback({}); break;
     case Viewer::Video: m_video->wantPlayback({}); break;
+    case Viewer::Window: m_window->wantView({}); break;
     case Viewer::Script: m_pendingScriptState.reset(); break;
     case Viewer::Xml: m_pendingXmlState.reset(); break;
     }
@@ -754,6 +765,7 @@ void MainWindow::closeTabDocument(std::uint64_t id)
         m_context.closeSound();
         break;
     case Viewer::Video: m_context.closeVideo(); break;
+    case Viewer::Window: m_context.closeWindow(); break;
     case Viewer::Script: m_context.closeScript(); break;
     case Viewer::Xml: m_context.closeXml(); break;
     }
@@ -767,6 +779,7 @@ void MainWindow::closeUntabbedDocuments()
     m_context.closeAction();
     m_context.closeSound();
     m_context.closeVideo();
+    m_context.closeWindow();
     m_context.closeScript();
     m_context.closeXml();
 }

@@ -43,8 +43,9 @@ private:
 
 AppContext::AppContext(QObject* parent)
     : QObject(parent), m_project(m_jobs), m_edits(m_jobs, m_project), m_model(m_jobs, m_project),
-      m_media(m_jobs, m_project), m_sources(m_jobs, m_project), m_text(m_jobs, m_project, m_edits),
-      m_map(m_jobs, m_project, m_edits), m_cutscenes(m_project, m_map, m_text), m_exports(m_jobs, m_project)
+      m_media(m_jobs, m_project), m_window(m_jobs, m_project), m_sources(m_jobs, m_project),
+      m_text(m_jobs, m_project, m_edits), m_map(m_jobs, m_project, m_edits), m_cutscenes(m_project, m_map, m_text),
+      m_exports(m_jobs, m_project)
 {
     // the parts heard every job before the panels do: each connected to the
     // job signals when it was built, ahead of the forwards below
@@ -150,6 +151,9 @@ void AppContext::forwardDocumentSignals()
     connect(&m_media, &MediaPart::videoOpened, this, &AppContext::videoOpened);
     connect(&m_media, &MediaPart::videoClosed, this, &AppContext::videoClosed);
     connect(&m_media, &MediaPart::videoFailed, this, &AppContext::videoFailed);
+    connect(&m_window, &WindowPart::windowOpened, this, &AppContext::windowOpened);
+    connect(&m_window, &WindowPart::windowClosed, this, &AppContext::windowClosed);
+    connect(&m_window, &WindowPart::windowFailed, this, &AppContext::windowFailed);
     connect(&m_sources, &SourcePart::scriptOpened, this, &AppContext::scriptOpened);
     connect(&m_sources, &SourcePart::scriptClosed, this, &AppContext::scriptClosed);
     connect(&m_sources, &SourcePart::scriptFailed, this, &AppContext::scriptFailed);
@@ -181,6 +185,8 @@ void AppContext::forwardLeavingSignals()
             [this, leaving]() { leaving(Viewer::Sound, m_media.actionRef()); });
     connect(&m_media, &MediaPart::videoLeaving, this,
             [this, leaving]() { leaving(Viewer::Video, m_media.videoRef()); });
+    connect(&m_window, &WindowPart::windowLeaving, this,
+            [this, leaving]() { leaving(Viewer::Window, m_window.windowRef()); });
     connect(&m_sources, &SourcePart::scriptLeaving, this, [this, leaving]() {
         leaving(Viewer::Script, m_sources.script() ? std::optional<AssetRef>(m_sources.script()->ref) : std::nullopt);
     });
@@ -247,6 +253,7 @@ void AppContext::closeProject()
     m_media.closeSound();
     m_media.closeAction();
     m_media.closeVideo();
+    m_window.closeWindow();
     m_text.close();
     m_sources.closeScript();
     m_sources.closeXml();
@@ -292,6 +299,7 @@ void AppContext::cancelOpen(Viewer viewer)
         m_media.cancelAction();
         break;
     case Viewer::Video: m_media.cancelVideo(); break;
+    case Viewer::Window: m_window.cancelWindow(); break;
     case Viewer::Script: m_sources.cancelScript(); break;
     case Viewer::Xml: m_sources.cancelXml(); break;
     }
@@ -364,6 +372,7 @@ void AppContext::readEntry(const project::AssetEntry& entry, const AssetRef& ref
     case AssetKind::Voice:
     case AssetKind::Speech: m_media.openSound(ref); return;
     case AssetKind::Video: m_media.openVideo(ref); return;
+    case AssetKind::Layout: m_window.openWindow(ref); return;
     case AssetKind::Action:
         // the inspector still describes the record while the document lists it
         select(&entry);

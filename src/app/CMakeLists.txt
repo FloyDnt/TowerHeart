@@ -154,6 +154,14 @@ th_add_executable(th_app
         src/quest_document.cpp
         src/quest_tree.hpp
         src/quest_tree.cpp
+        src/window_view.hpp
+        src/window_view.cpp
+        src/window_read.cpp
+        src/window_part.hpp
+        src/window_part.cpp
+        src/window_document.hpp
+        src/window_document.cpp
+        src/window_canvas.cpp
         src/quest_edit.hpp
         src/quest_edit.cpp
         src/lua_highlighter.hpp
@@ -201,7 +209,7 @@ th_add_executable(th_app
         panels/dock_scroll_area.hpp
         panels/dock_scroll_area.cpp
         resources/app.qrc
-    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text th::effect Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text th::effect th::interface Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 if(Qt6Multimedia_FOUND)

@@ -32,6 +32,7 @@
 #include "toast_stack.hpp"
 #include "video_document.hpp"
 #include "viewport_widget.hpp"
+#include "window_document.hpp"
 #include "window_title.hpp"
 #include "xml_document.hpp"
 
@@ -161,6 +162,7 @@ MainWindow::MainWindow(AppContext& context, std::optional<LayoutPreset> startPre
     connectPictureAndSourceDocuments();
     connectSoundDocument();
     connectVideoDocument();
+    connectWindowDocument();
     connectViewportPicks();
     connectMapPanel();
     connectToasts();
@@ -452,6 +454,27 @@ void MainWindow::connectPictureAndSourceDocuments()
     connect(&m_context, &AppContext::textureFailed, this, [this](const QString& message) {
         m_status->setText(message);
         log::error("texture", "{}", message.toStdString());
+    });
+}
+
+void MainWindow::connectWindowDocument()
+{
+    connect(&m_context, &AppContext::windowOpened, this, [this](const QString& name) {
+        documentArrived(Viewer::Window, *m_context.windowRef());
+        const std::shared_ptr<const OpenWindow>& window = m_context.window();
+        if (!window) {
+            return;
+        }
+        m_status->setText(QStringLiteral("Window %1 of %2 - %3 controls in %4 levels, %5 pictures")
+                              .arg(name, QString::fromStdString(window->packName))
+                              .arg(window->layout.controlCount())
+                              .arg(window->layout.depth())
+                              .arg(window->images.size()));
+    });
+    connect(&m_context, &AppContext::windowFailed, this, [this](const QString& message) {
+        m_status->setText(message);
+        log::error("window", "{}", message.toStdString());
+        m_toasts->push(ToastKind::Error, QStringLiteral("Window"), message);
     });
 }
 
@@ -754,8 +777,9 @@ void MainWindow::buildDocuments()
     m_xml = new XmlDocument(m_context);
     m_lab = new LabDocument(m_context);
     m_tables = new TablesDocument(m_context);
-    for (QWidget* page : std::initializer_list<QWidget*>{m_viewport, m_texture, m_sound, m_video, m_localization,
-                                                         m_quests, m_script, m_xml, m_lab, m_tables}) {
+    m_window = new WindowDocument(m_context);
+    for (QWidget* page : std::initializer_list<QWidget*>{m_viewport, m_texture, m_sound, m_video, m_window,
+                                                         m_localization, m_quests, m_script, m_xml, m_lab, m_tables}) {
         m_centre->addWidget(page);
     }
     connect(m_lab, &LabDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
@@ -2442,6 +2466,9 @@ void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<Lay
     }
     if (!switches.texture.empty()) {
         applyTextureView(textOf(switches.texture));
+    }
+    if (!switches.window.empty()) {
+        m_window->applySwitch(textOf(switches.window));
     }
     if (!switches.view.empty()) {
         applyCameraView(textOf(switches.view));

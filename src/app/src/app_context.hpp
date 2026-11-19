@@ -13,6 +13,7 @@
 #include "project_part.hpp"
 #include "source_part.hpp"
 #include "text_part.hpp"
+#include "window_part.hpp"
 
 #include <QObject>
 #include <QStringList>
@@ -255,6 +256,11 @@ public:
     [[nodiscard]] const std::shared_ptr<const OpenVideo>& video() const { return m_media.video(); }
     [[nodiscard]] const std::optional<AssetRef>& videoRef() const { return m_media.videoRef(); }
 
+    // --- the window document (WindowPart) ---
+    void closeWindow() { m_window.closeWindow(); }
+    [[nodiscard]] const std::shared_ptr<const OpenWindow>& window() const { return m_window.window(); }
+    [[nodiscard]] const std::optional<AssetRef>& windowRef() const { return m_window.windowRef(); }
+
     // --- the string tables and the quests (TextPart) ---
     void openText() { m_text.open(); }
     [[nodiscard]] const std::shared_ptr<const TextData>& textData() const { return m_text.data(); }
@@ -339,6 +345,9 @@ signals:
     void textureReread();
     void textureClosed();
     void textureFailed(const QString& message);
+    void windowOpened(const QString& name);
+    void windowClosed();
+    void windowFailed(const QString& message);
 
     void soundOpened(const QString& name);
     /// The next sound read is to play at once (openAssetToPlay).
@@ -467,6 +476,7 @@ private:
     EditsPart m_edits;
     ModelPart m_model;
     MediaPart m_media;
+    WindowPart m_window;
     SourcePart m_sources;
     TextPart m_text;
     MapPart m_map;

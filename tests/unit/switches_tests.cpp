@@ -53,6 +53,7 @@ const std::vector<NamedSwitch>& namedSwitches()
         {"--part", [](const Switches& s) { return s.part.value_or(std::string()); }},
         {"--overlays", [](const Switches& s) { return s.overlays; }},
         {"--texture", [](const Switches& s) { return s.texture; }},
+        {"--window", [](const Switches& s) { return s.window; }},
         {"--sound", [](const Switches& s) { return s.sound; }},
         {"--video", [](const Switches& s) { return s.video; }},
         {"--script", [](const Switches& s) { return s.script; }},

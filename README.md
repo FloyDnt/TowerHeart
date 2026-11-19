@@ -362,6 +362,21 @@ TowerHeart.exe <project.thproj> --quest "D1_FOOD,expand=completed,open=completed
 TowerHeart.exe <project.thproj> --quest "D1_SERVANTS,set=CounterMax:12,undo,redo,save=$env:TEMP\mod"
 ```
 
+A window of the game's interface (an asset of the kind *layout*, from `Interface.prp` or `Interface Patch.prp`)
+opens in a document of its own: the 1920 x 1080 design space scaled to fit (the wheel zooms, a drag pans), its
+controls drawn in file order with their pictures (a frame from its eight pieces, the corners at their size and the
+edges stretched; any other picture stretched over its control), their texts in the language picked and in the fonts
+of the game, a 3D model or an effect as a labelled box. *Hidden controls* draws, faded, the controls whose record does
+not mark them visible. A click selects the topmost control under the pointer; the tree of the controls beside the
+canvas follows and leads, and the fields of the control selected are listed by their schema names, fact or
+hypothesis, with what each reference resolves to and its walk. The document says which copy the other pack carries
+and in how many controls the two differ, and what it cannot know: the order of overlapping controls, the place at
+another resolution, the states of a button, the colours. Nothing is edited from it.
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Resources/Interface Patch.prp|[29081]0\19" --window "select=AudioBtn,language=french,hidden=on"
+```
+
 ## Command line
 
 `thcli <command> ...` reads files and prints what it finds; nothing it does writes to the game folder.
