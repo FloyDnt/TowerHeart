@@ -608,11 +608,16 @@ of nine functions of the script API (`SetQuestEnabled`, `SetQuestCompleted`, `Se
 `SetQuestCompletedSilent`, `IncreaseQuestCounter` and the four that read). `--links` reads those calls off the
 byte code of every chunk of the installation and lists them per quest: the function, the file, where the chunk
 lies (a script of a map, a template of a pack, the OnCompleted chunk of a quest, a chunk no script name reaches)
-and the line, then every call of the quest's own OnCompleted chunk. The totals follow: the sites by function and
-by place, the names no record carries, the quests no site enables or completes. No script is run and no flow of
-control is followed, so a site says that a chunk makes the call, never under which condition. With `--json` the
-document holds `quests` (each with `enabledBy`, `completedBy`, `countedBy`, `readBy` as indices into `sites`,
-`chunk` and `completion`), `chunks`, `sites`, `edges` and `totals`.
+and the line, then every call of the quest's own OnCompleted chunk. A map also keeps Lua as source alone, with
+no byte code beside it: the condition of a line a spawner can say (`return GetQuestCompleted("TOWER_WIZARD2")`).
+Those are compiled first and read the same way, as the place `entity condition` named by the spawner and the
+line (`JESTER_MINION / line 12`); a text that does not compile is named in the totals and not read. The totals
+follow: the sites by function and by place, the names no record carries, the sources that are no Lua, the quests
+no site enables, completes or reads. No script is run and no flow of control is followed, so a site says that a
+chunk makes the call, never under which condition. With `--json` the document holds `quests` (each with
+`enabledBy`, `completedBy`, `countedBy`, `readBy` as indices into `sites`, `chunk` and `completion`), `chunks`
+(each with `entity`, the id of the spawner of a condition, null elsewhere), `sites`, `edges` and `totals` (with
+`notCompiled`).
 
 ```
 9    D1_WORLDSTONE            Mellow Hills

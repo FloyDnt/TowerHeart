@@ -40,10 +40,11 @@ constexpr Form kQuestsForms[] = {
      .options = kQuestsOptions},
     {.id = "quests.links",
      .usage = "thcli quests <game root> --links [--json]",
-     .description = "what ties the quests, read off the byte code: per quest the call sites that enable, complete, "
-                    "count and read it (the chunk, the function, the line) and the calls of its OnCompleted chunk; "
-                    "then the sites by function and by place, the names of no record and the quests no site enables "
-                    "or completes; no script is run and no condition is claimed",
+     .description = "what ties the quests, read off the byte code (the conditions a map keeps as source are "
+                    "compiled first): per quest the call sites that enable, complete, count and read it (the chunk, "
+                    "the function, the line) and the calls of its OnCompleted chunk; then the sites by function and "
+                    "by place, the names of no record, the sources that are no Lua and the quests no site enables, "
+                    "completes or reads; no script is run and no condition is claimed",
      .arguments = kQuestsArguments,
      .options = kQuestLinksOptions},
 };
@@ -257,6 +258,18 @@ std::string questsWithout(const LinkedQuests& all, std::vector<size_t> lab::Ques
     return out;
 }
 
+/// "Maps/a.omp entity condition SLAVE1 / line 0: line 1: ...": the chunks kept
+/// as source that did not compile, with what the compiler said.
+std::string sourcesNotCompiled(const lab::QuestLinks& links)
+{
+    std::string out;
+    for (const lab::NotCompiled& each : links.notCompiled) {
+        out += (out.empty() ? "" : "; ") + each.place.file + " " + std::string(lab::chunkKindName(each.place.kind)) +
+               " " + each.place.name + ": " + each.message;
+    }
+    return out;
+}
+
 void printLinkTotals(const LinkedQuests& all)
 {
     const lab::QuestLinks& links = all.links;
@@ -284,8 +297,11 @@ void printLinkTotals(const LinkedQuests& all)
     line("no record     : {} sites name no quest record{}", links.noRecord,
          links.noRecord == 0 ? std::string() : " (" + namesOfNoRecord(links) + ")");
     line("edges         : {} sites of an OnCompleted chunk set another quest", links.edges.size());
+    line("not compiled  : {} chunks kept as source are no Lua{}", links.notCompiled.size(),
+         links.notCompiled.empty() ? std::string() : " (" + sourcesNotCompiled(links) + ")");
     line("not enabled   : {}", questsWithout(all, &lab::QuestTies::enabledBy));
     line("not completed : {}", questsWithout(all, &lab::QuestTies::completedBy));
+    line("not read      : {}", questsWithout(all, &lab::QuestTies::readBy));
 }
 
 json::Value indicesJson(const std::vector<size_t>& indices)
@@ -346,6 +362,20 @@ json::Value linkSitesJson(const LinkedQuests& all)
     return sites;
 }
 
+/// Where a chunk lies: its kind, file and name, what opens it, whether a
+/// script name reaches it, and the entity of a condition (null on any other).
+json::Value chunkPlaceJson(const lab::ChunkPlace& chunk)
+{
+    json::Value one = json::Value::object();
+    one.set("kind", lab::chunkKindName(chunk.kind));
+    one.set("file", chunk.file);
+    one.set("name", chunk.name);
+    one.set("selector", chunk.selector);
+    one.set("named", lab::chunkKindNamed(chunk.kind));
+    one.set("entity", chunk.kind == lab::ChunkKind::EntityCondition ? json::Value(chunk.entity) : json::Value());
+    return one;
+}
+
 json::Value linkTotalsJson(const lab::QuestLinks& links)
 {
     json::Value byFunction = json::Value::object();
@@ -365,6 +395,13 @@ json::Value linkTotalsJson(const lab::QuestLinks& links)
     totals.set("notConstant", links.notConstant);
     totals.set("noRecord", links.noRecord);
     totals.set("edges", links.edges.size());
+    json::Value notCompiled = json::Value::array();
+    for (const lab::NotCompiled& each : links.notCompiled) {
+        json::Value one = chunkPlaceJson(each.place);
+        one.set("message", each.message);
+        notCompiled.push(std::move(one));
+    }
+    totals.set("notCompiled", std::move(notCompiled));
     totals.set("byFunction", std::move(byFunction));
     totals.set("byKind", std::move(byKind));
     return totals;
@@ -378,13 +415,7 @@ json::Value linksJson(const LinkedQuests& all, const std::filesystem::path& root
     }
     json::Value chunks = json::Value::array();
     for (const lab::ChunkPlace& chunk : all.links.chunks) {
-        json::Value one = json::Value::object();
-        one.set("kind", lab::chunkKindName(chunk.kind));
-        one.set("file", chunk.file);
-        one.set("name", chunk.name);
-        one.set("selector", chunk.selector);
-        one.set("named", lab::chunkKindNamed(chunk.kind));
-        chunks.push(std::move(one));
+        chunks.push(chunkPlaceJson(chunk));
     }
     json::Value edges = json::Value::array();
     for (const lab::QuestEdge& edge : all.links.edges) {

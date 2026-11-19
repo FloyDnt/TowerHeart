@@ -4,11 +4,13 @@
 
 #include "cli_builders.hpp"
 #include "commands.hpp"
+#include "map_builders.hpp"
 #include "test_env.hpp"
 #include "text_builders.hpp"
 
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
+#include <th/map/map.hpp>
 #include <th/script/compile.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -137,4 +139,84 @@ TEST_CASE("quests --links of the installation: 840 sites, 19 of no record, no ed
           std::string::npos);
     CHECK(text.out.find("not completed : D1S2_WHEELSPOKES, D2S3_KEYS, D4_FREE_ELVES, D4S1_MINECARTS, D4S3_SPOKES, "
                         "TOWER_MINIONS\n") != std::string::npos);
+}
+
+namespace {
+
+/// A map of one spawner, GUARD, with four lines: one with no condition, one
+/// whose condition reads quest B, one that reads a quest of no record, and
+/// one whose text is no Lua.
+Bytes mapWithConditions()
+{
+    ListBuilder main;
+    main.add(20, maps::terrainBlock());
+    main.add(21, maps::groupsBlock(
+                     {{"BASE",
+                       {maps::spawnerRecord(0x02000010u, "GUARD",
+                                            {{"T@1@10", ""},
+                                             {"T@1@20", "local X=GetQuestCompleted(\"B\")\nif X==false then\nreturn "
+                                                        "true\nelse\nreturn false\nend"},
+                                             {"T@1@30", "return GetQuestCompletedEvil(\"GONE\")"},
+                                             {"T@1@40", "localX==GetGlobalInt(\"Cage\")"}})}}}));
+    maps::addStartCamera(main);
+    return maps::mapFileOf(main);
+}
+
+} // namespace
+
+TEST_CASE("the map reader reads the lines of a spawner: the key, the number, the condition as its source", "[map]")
+{
+    const Bytes file = mapWithConditions();
+    Result<map::Map> parsed = map::parseMap(file);
+    REQUIRE(parsed);
+    REQUIRE(parsed->groups.size() == 1);
+    REQUIRE(parsed->groups[0].entities.size() == 1);
+    const map::Entity& guard = parsed->groups[0].entities[0];
+    CHECK(guard.scriptName == "GUARD");
+    REQUIRE(guard.lines.size() == 4);
+    CHECK(guard.lines[0].key == "T@1@10");
+    CHECK(guard.lines[0].number == 100);
+    CHECK(guard.lines[0].condition.empty());
+    CHECK(guard.lines[1].condition ==
+          "local X=GetQuestCompleted(\"B\")\nif X==false then\nreturn true\nelse\nreturn false\nend");
+    CHECK(guard.lines[3].number == 103);
+}
+
+TEST_CASE("quests --links reads the conditions of a map: the site, its entity, and a text that is no Lua",
+          "[cli][quest]")
+{
+    const std::filesystem::path root = linkedRoot("th_cli_quest_conditions");
+    std::filesystem::create_directories(root / "Maps" / "Test");
+    REQUIRE(file::writeAll(root / "Maps" / "Test" / "Built.omp", mapWithConditions()));
+    const Ran text = ran(th::cli::runQuests, {"quests", file::toUtf8(root), "--links"});
+    REQUIRE(text.code == 0);
+    INFO(text.out);
+    CHECK(text.out.find(
+              "     read by       GetQuestCompleted        Maps/Test/Built.omp  entity condition GUARD / line 1  "
+              "line 1\n") != std::string::npos);
+    CHECK(text.out.find("2 quests, 3 call sites of the quest functions in 3 chunks, 4 chunks read\n") !=
+          std::string::npos);
+    CHECK(text.out.find("no record     : 1 sites name no quest record (GONE 1)\n") != std::string::npos);
+    CHECK(
+        text.out.find("not compiled  : 1 chunks kept as source are no Lua (Maps/Test/Built.omp entity condition GUARD "
+                      "/ line 3: line 1: `=' expected near `==')\n") != std::string::npos);
+    CHECK(text.out.find("not read      : A\n") != std::string::npos);
+
+    const Ran asJson = ran(th::cli::runQuests, {"quests", file::toUtf8(root), "--links", "--json"});
+    REQUIRE(asJson.code == 0);
+    const Result<json::Value> document = json::parse(asJson.out);
+    REQUIRE(document);
+    // the chunks stand in the order of the files: the map, then the quest file
+    const json::Value& chunk = document->get("chunks").asArray().at(0);
+    CHECK(chunk.get("kind").asString() == "entity condition");
+    CHECK(chunk.get("name").asString() == "GUARD / line 1");
+    CHECK(chunk.get("selector").asString().empty());
+    CHECK_FALSE(chunk.get("named").asBool());
+    CHECK(chunk.get("entity").asInt() == 0x02000010);
+    CHECK(document->get("chunks").asArray().at(2).get("entity").isNull());
+    const json::Value& totals = document->get("totals");
+    CHECK(totals.get("byKind").get("entity condition").asInt() == 2);
+    REQUIRE(totals.get("notCompiled").asArray().size() == 1);
+    CHECK(totals.get("notCompiled").asArray()[0].get("name").asString() == "GUARD / line 3");
+    CHECK(totals.get("notCompiled").asArray()[0].get("message").asString() == "line 1: `=' expected near `=='");
 }

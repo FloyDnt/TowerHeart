@@ -4,6 +4,7 @@
 // list, entities, point lights, groups and the file around a main list.
 
 #include <th/core/byte_writer.hpp>
+#include <th/core/strings.hpp>
 #include <th/core/types.hpp>
 
 #include <string>
@@ -219,6 +220,44 @@ inline Bytes zoneRecord(u32 id, u32 templateId, std::string_view scriptName, con
         fields.add(64, f32Bytes(rangeEnd));
     }
     return record(0, 33, fields);
+}
+
+/// One line of a spawner: its key and the Lua it waits for (empty: none).
+struct SpawnerLine
+{
+    std::string key;
+    std::string condition;
+};
+
+/// A spawner of class (22,64,70,0) with a script name and its lines in field
+/// 49: `{1 -> records (8,17,70,0) {20 -> {25 the condition, 33 -> {20 key}},
+/// 21 -> the number of the line}}`. A condition is a script block of its
+/// source lines alone; a line without one leaves field 25 at a zero byte.
+inline Bytes spawnerRecord(u32 id, std::string_view scriptName, const std::vector<SpawnerLine>& lines)
+{
+    std::vector<Bytes> entries;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        ByteWriter source;
+        const std::vector<std::string> rows = str::split(lines[i].condition, '\n');
+        source.i32v(static_cast<i32>(rows.size()));
+        for (const std::string& row : rows) {
+            source.lengthString(row);
+        }
+        ListBuilder block;
+        block.add(25, lines[i].condition.empty() ? Bytes{0} : ListBuilder().add(21, source.buffer()).build());
+        block.add(33, ListBuilder().add(20, std::string_view(lines[i].key)).build());
+        ListBuilder entry;
+        entry.add(20, block.build());
+        entry.add(21, u32Bytes(static_cast<u32>(100 + i)));
+        entries.push_back(record(8, 17, entry));
+    }
+    ListBuilder fields;
+    fields.add(10, u32Bytes(id));
+    fields.add(11, u32Bytes(0xFFFFFFFFu));
+    fields.add(12, scriptName);
+    fields.add(20, vec3Bytes(1.0f, 2.0f, 3.0f));
+    fields.add(49, wrapped(entries));
+    return record(22, 64, fields);
 }
 
 inline Bytes groupsBlock(const std::vector<std::pair<std::string, std::vector<Bytes>>>& groups)
