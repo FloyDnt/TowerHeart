@@ -378,3 +378,52 @@ TEST_CASE("an edit below the copy of the quest file in the system pack sets the 
     REQUIRE(same);
     CHECK(same->edit.recomputed.empty());
 }
+
+TEST_CASE("where the domains are known a sub map past the last of its domain and a domain without it are refused",
+          "[app][quest][edit]")
+{
+    const std::vector<quest::Quest> quests = questsOf(texts::questFileOf(specs()));
+    // domain 1 with two sub maps, domain 2 with three, domain 3 with none
+    const std::vector<lab::CampaignDomain> domains = {{1, "Hills", "", {{"Mill", ""}, {"Cellar", ""}}},
+                                                      {2, "Forest", "", {{"Cave", ""}, {"Grove", ""}, {"Temple", ""}}},
+                                                      {3, "Peak", "", {}}};
+    const auto refusal = [&](size_t quest, QuestProperty property, const std::string& value) {
+        const Result<lab::EditRequest> request = app::questRequest(quests[quest], property, value, &domains);
+        return request ? std::string("accepted") : request.error().message;
+    };
+    // A, of domain 1 and no sub map: a sub map of its two, not a third
+    CHECK(refusal(0, QuestProperty::Subdomain, "1") == "accepted");
+    CHECK(refusal(0, QuestProperty::Subdomain, "2") == "Hills has 2 sub maps, 0 to 1");
+    CHECK(refusal(0, QuestProperty::Domain, "3") == "accepted");
+    // C, of domain 2 and its sub map 1: domain 1 has a sub map 1, domain 3 has none
+    CHECK(refusal(2, QuestProperty::Domain, "1") == "accepted");
+    CHECK(refusal(2, QuestProperty::Domain, "3") ==
+          "C names sub map 1, and Peak has no sub map: take the sub map out first");
+    CHECK(refusal(2, QuestProperty::Subdomain, "3") == "Forest has 3 sub maps, 0 to 2");
+    CHECK(refusal(2, QuestProperty::Subdomain, "2") == "accepted");
+    // a domain the table does not list, and no table at all, refuse nothing more
+    CHECK(refusal(2, QuestProperty::Domain, "5") == "accepted");
+    CHECK(app::questRequest(quests[2], QuestProperty::Subdomain, "9"));
+}
+
+TEST_CASE("the note of an edit stays through its own step and leaves with the next one or a search",
+          "[app][quest][edit]")
+{
+    app::QuestNote note;
+    note.sent("CounterMax of D1_SERVANTS set");
+    note.stepLanded();
+    CHECK(note.text() == "CounterMax of D1_SERVANTS set");
+    // an undo, a redo or another edit is the next step
+    note.stepLanded();
+    CHECK(note.text().empty());
+    // a refusal sends no step: the next one takes its note
+    note.refused("D1_SERVANTS is not renamed");
+    CHECK(note.text() == "D1_SERVANTS is not renamed");
+    note.stepLanded();
+    CHECK(note.text().empty());
+    note.sent("Domain of D1_SERVANTS set");
+    note.clear();
+    CHECK(note.text().empty());
+    note.stepLanded();
+    CHECK(note.text().empty());
+}

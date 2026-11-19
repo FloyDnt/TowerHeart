@@ -284,3 +284,45 @@ TEST_CASE("the tree of the installed quests: five domains, 82 quests, 821 sites 
     CHECK(sites["Read by"] == 464);
     CHECK(sites["Its completion sets"] == 60);
 }
+
+TEST_CASE("the open rows are the user's: a place open until shut, a quest shut until opened, a search opens places",
+          "[app][quest]")
+{
+    app::QuestOpenRows rows;
+    // as the tree starts: the domains and sub maps open, the quests shut
+    CHECK(rows.open("/domain 1", true, false));
+    CHECK_FALSE(rows.open("D1_SERVANTS", false, false));
+    rows.note("D1_SERVANTS", false, true);
+    rows.note("/domain 2", true, false);
+    CHECK(rows.open("D1_SERVANTS", false, false));
+    CHECK_FALSE(rows.open("/domain 2", true, false));
+    // a search never hides its hits: a shut domain above one stands open while it is on
+    CHECK(rows.open("/domain 2", true, true));
+    // and the tree after the search is the tree before it: the domain shut
+    // again, the quest the search dropped still open
+    CHECK_FALSE(rows.open("/domain 2", true, false));
+    CHECK(rows.open("D1_SERVANTS", false, false));
+    CHECK_FALSE(rows.open("D2_OBERON", false, true));
+    rows.note("/domain 2", true, true);
+    rows.note("D1_SERVANTS", false, false);
+    CHECK(rows.open("/domain 2", true, false));
+    CHECK_FALSE(rows.open("D1_SERVANTS", false, false));
+    rows.note("D2_OBERON", false, true);
+    rows.clear();
+    CHECK_FALSE(rows.open("D2_OBERON", false, false));
+}
+
+TEST_CASE("a key that names no string of the tables says so, an empty one stays no key", "[app][quest]")
+{
+    const Built data = built();
+    const text::LocalizationIndex strings = text::LocalizationIndex::fromTables({}, text::Language::English);
+    app::QuestTreeSource source = sourceOf(data);
+    source.strings = &strings;
+    const std::vector<QuestRow> rows = app::questTree(source);
+    const QuestRow& a = rows[0].children[0];
+    CHECK(childOf(a, "Description").value == "T@A@DESCRIPTION");
+    CHECK(childOf(a, "Description").detail == "no string of this key in the tables");
+    CHECK(childOf(a, "Done").detail == "no key");
+    // without the tables nothing is said of a key
+    CHECK(childOf(app::questTree(sourceOf(data))[0].children[0], "Description").detail.empty());
+}

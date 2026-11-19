@@ -6,6 +6,7 @@
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
 
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -90,5 +91,25 @@ struct QuestTreeSource
 
 /// The quest rows of the tree, counted.
 [[nodiscard]] size_t questRowCount(const std::vector<QuestRow>& rows);
+
+/// Which rows of the tree stand open, kept apart from the widget that shows
+/// them: a row a search drops from the tree comes back as the user left it,
+/// not shut. A domain or a sub map (a place) is open until the user shuts it,
+/// every other row shut until the user opens it. While a search is on, the
+/// places above the quests it shows are open whatever the user did to them
+/// before, so a search never hides its hits, and nothing of that is kept.
+class QuestOpenRows
+{
+public:
+    /// The user opened or shut the row with that key.
+    void note(const std::string& key, bool place, bool open);
+    /// Whether the row stands open; `searching` says a search is on.
+    [[nodiscard]] bool open(const std::string& key, bool place, bool searching) const;
+    void clear();
+
+private:
+    std::set<std::string> m_opened; // rows that start shut and were opened
+    std::set<std::string> m_shut;   // places that were shut
+};
 
 } // namespace th::app

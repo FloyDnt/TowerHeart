@@ -340,8 +340,11 @@ language picked, its properties, and what ties it: the call sites of the nine qu
 complete, count and read it, and every call of its own OnCompleted chunk. The sites are read off the byte code
 of every chunk of the installation in a job when the document opens, and the status line says how long that
 took. A double click on a site opens its script with the line of the call tinted (a chunk of a map no script
-name reaches yet says so and does not open); a double click on a row that names another quest goes to that
-quest. A site says that a chunk makes the call, never under which condition.
+name reaches yet says so and does not open); a site in the condition of a line of a spawner, Lua the map keeps
+as source alone, opens the map with that spawner selected and framed; a double click on a row that names
+another quest goes to that quest. A site says that a chunk makes the call, never under which condition. The
+search shows the quests whose name, key or string holds the text with the domains above them open, and the
+rows opened and shut by hand are kept across searches: a cleared search gives the tree as it was.
 
 The plain properties of a quest are edited in place: a double click or F2 on the value of *Description*,
 *Done*, *Done evil* (the keys), *Domain* and *Subdomain* (picked from the domains of `System.psp`, or none),
@@ -349,8 +352,9 @@ The plain properties of a quest are edited in place: a double click or F2 on the
 session of `Resources/System_Quests.spf` (`walk=1/#27/50`, CounterMax of the quest with id 27), so *Edit →
 Undo*, *Redo* and *File → Save as mod folder* take it as any step; a property the record does not carry is put
 in where the file keeps it and an empty key, domain or sub map leaves the zero byte the file writes for a
-property that is not set. The name of a quest is not edited: the scripts call a quest by its name, so a rename
-is refused with the count of the call sites that name it. The copy of the quest file inside `System.psp` (item
+property that is not set. A sub map past the last of its domain is refused, and so is a domain that has no sub
+map at the place the quest names. The name of a quest is not edited: the scripts call a quest by its name, so a
+rename is refused with the count of the call sites that name it. The copy of the quest file inside `System.psp` (item
 70/99) is not written by these edits.
 
 ```powershell

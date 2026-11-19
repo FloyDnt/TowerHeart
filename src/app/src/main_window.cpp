@@ -769,6 +769,7 @@ void MainWindow::buildDocuments()
     connect(m_quests, &QuestDocument::scriptRequested, this, &MainWindow::openScriptAtLine);
     connect(m_quests, &QuestDocument::entityRequested, this, &MainWindow::showMapEntity);
     // the steps of --quest that are items of the menus
+    m_quests->setHistoryChecks([this]() { return m_history->canUndo(); }, [this]() { return m_history->canRedo(); });
     connect(m_quests, &QuestDocument::undoRequested, this, [this]() { m_history->undo(); });
     connect(m_quests, &QuestDocument::redoRequested, this, [this]() { m_history->redo(); });
     connect(m_quests, &QuestDocument::saveRequested, this,

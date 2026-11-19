@@ -4,6 +4,7 @@
 
 #include <array>
 #include <charconv>
+#include <utility>
 
 namespace th::app {
 namespace {
@@ -65,33 +66,69 @@ std::optional<i32> numberOf(std::string_view text)
     return read.ec == std::errc() && read.ptr == end && !text.empty() ? std::optional<i32>(value) : std::nullopt;
 }
 
-/// Why the quest does not take that domain (none: taken out), or nothing.
-std::optional<std::string> domainRefusal(const quest::Quest& quest, std::optional<i32> domain)
+/// The domains of the campaign an edit is checked against, null when they
+/// are not known.
+using Domains = const std::vector<lab::CampaignDomain>*;
+
+/// The domain with that id among the known ones; null when it is not there.
+const lab::CampaignDomain* domainOf(Domains domains, std::optional<i32> id)
 {
+    for (size_t i = 0; domains != nullptr && id && i < domains->size(); ++i) {
+        if ((*domains)[i].id == *id) {
+            return &(*domains)[i];
+        }
+    }
+    return nullptr;
+}
+
+/// "Mellow Hills has 6 sub maps, 0 to 5", "Nuberia has no sub map".
+std::string subMapsText(const lab::CampaignDomain& domain)
+{
+    const size_t count = domain.subMaps.size();
+    return count == 0 ? domain.name + " has no sub map"
+                      : str::format("{} has {} sub maps, 0 to {}", domain.name, count, count - 1);
+}
+
+/// Why the quest does not take that domain (none: taken out), or nothing.
+std::optional<std::string> domainRefusal(const quest::Quest& quest, std::optional<i32> domain, Domains domains)
+{
+    const std::optional<i32> subMap = numberOf(questValue(quest, QuestProperty::Subdomain));
     if (domain && (*domain < 1 || *domain > 5)) {
         return std::string("a domain is 1 to 5, or none");
     }
-    if (!domain && !questValue(quest, QuestProperty::Subdomain).empty()) {
+    if (!domain && subMap) {
         return str::format("{} names a sub map of its domain: take the sub map out first", quest.name);
+    }
+    // the sub map the quest names has to be one of the new domain
+    const lab::CampaignDomain* known = domainOf(domains, domain);
+    if (known != nullptr && subMap && static_cast<size_t>(*subMap) >= known->subMaps.size()) {
+        return str::format("{} names sub map {}, and {}: take the sub map out first", quest.name, *subMap,
+                           subMapsText(*known));
     }
     return std::nullopt;
 }
 
 /// Why the quest does not take that sub map (none: taken out), or nothing.
-std::optional<std::string> subMapRefusal(const quest::Quest& quest, std::optional<i32> subMap)
+std::optional<std::string> subMapRefusal(const quest::Quest& quest, std::optional<i32> subMap, Domains domains)
 {
+    const std::optional<i32> domain = numberOf(questValue(quest, QuestProperty::Domain));
     if (subMap && *subMap < 0) {
         return std::string("a sub map is its place among the sub maps of the domain, from 0");
     }
-    if (subMap && questValue(quest, QuestProperty::Domain).empty()) {
+    if (subMap && !domain) {
         return str::format("{} has no domain, so no sub map of one", quest.name);
+    }
+    const lab::CampaignDomain* known = domainOf(domains, domain);
+    if (known != nullptr && subMap && static_cast<size_t>(*subMap) >= known->subMaps.size()) {
+        return subMapsText(*known);
     }
     return std::nullopt;
 }
 
 /// Why the value is no value of the property, or nothing when it is one.
 /// `value` is empty for a key, a domain or a sub map taken out.
-std::optional<std::string> valueRefusal(const quest::Quest& quest, QuestProperty property, std::string_view value)
+std::optional<std::string> valueRefusal(const quest::Quest& quest, QuestProperty property, std::string_view value,
+                                        Domains domains)
 {
     if (isKey(property)) {
         return std::nullopt;
@@ -102,10 +139,10 @@ std::optional<std::string> valueRefusal(const quest::Quest& quest, QuestProperty
         return str::format("{} takes a whole number, not {}", questPropertyLabel(property), value);
     }
     if (property == QuestProperty::Domain) {
-        return domainRefusal(quest, number);
+        return domainRefusal(quest, number, domains);
     }
     if (property == QuestProperty::Subdomain) {
-        return subMapRefusal(quest, number);
+        return subMapRefusal(quest, number, domains);
     }
     if (isFlag(property) && *number != 0 && *number != 1) {
         return str::format("{} is 0 or 1", questPropertyLabel(property));
@@ -150,11 +187,12 @@ std::string questValue(const quest::Quest& quest, QuestProperty property)
     return std::to_string(field != nullptr ? field->number : 0);
 }
 
-Result<lab::EditRequest> questRequest(const quest::Quest& quest, QuestProperty property, std::string_view value)
+Result<lab::EditRequest> questRequest(const quest::Quest& quest, QuestProperty property, std::string_view value,
+                                      const std::vector<lab::CampaignDomain>* domains)
 {
     // "none" is how the tree spells a block the record leaves empty
     const std::string wanted = rowOf(property).block && value == "none" ? std::string() : std::string(value);
-    if (const std::optional<std::string> refusal = valueRefusal(quest, property, wanted)) {
+    if (const std::optional<std::string> refusal = valueRefusal(quest, property, wanted, domains)) {
         return Error(*refusal);
     }
     if (wanted == questValue(quest, property)) {
@@ -176,6 +214,32 @@ std::string renameRefusal(const quest::Quest& quest, std::optional<size_t> sites
     }
     return str::format("{} is not renamed: {} call sites of the scripts name it and would name no quest", quest.name,
                        *sites);
+}
+
+void QuestNote::sent(std::string text)
+{
+    m_text = std::move(text);
+    m_awaitsStep = true;
+}
+
+void QuestNote::refused(std::string text)
+{
+    m_text = std::move(text);
+    m_awaitsStep = false;
+}
+
+void QuestNote::stepLanded()
+{
+    // the step of the edit the note announces keeps it; any later one takes it
+    if (!std::exchange(m_awaitsStep, false)) {
+        m_text.clear();
+    }
+}
+
+void QuestNote::clear()
+{
+    m_text.clear();
+    m_awaitsStep = false;
 }
 
 } // namespace th::app

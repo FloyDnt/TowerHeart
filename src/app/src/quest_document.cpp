@@ -14,7 +14,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollBar>
-#include <QSet>
 #include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -220,7 +219,16 @@ void QuestDocument::connectSignals()
     // the quests follow the session of their file: a step reads them again
     connect(&m_context, &AppContext::textEdited, this, [this](const QStringList&) {
         m_stepLanding = false;
+        m_note.stepLanded();
+        m_followCurrent = true;
         showQuests();
+    });
+    // a step of another file reads no quest again: the steps of --quest go on
+    connect(&m_context, &AppContext::editsChanged, this, [this](const QString& file) {
+        if (m_stepLanding && file.compare(asQt(AppContext::kQuestFile), Qt::CaseInsensitive) != 0) {
+            m_stepLanding = false;
+            QMetaObject::invokeMethod(this, [this]() { runSteps(); }, Qt::QueuedConnection);
+        }
     });
     connect(&m_context, &AppContext::textClosed, this, &QuestDocument::clear);
     connect(&m_context, &AppContext::projectClosed, this, &QuestDocument::clear);
@@ -231,14 +239,19 @@ void QuestDocument::connectSignals()
     });
     connect(&m_context, &AppContext::editFailed, this, [this](const QString& file, const QString& message) {
         if (file.compare(asQt(AppContext::kQuestFile), Qt::CaseInsensitive) == 0) {
-            m_editNote = message;
+            m_note.refused(message.toStdString());
             m_stepLanding = false;
             showQuests();
         }
     });
     connect(&m_context, &AppContext::jobFinished, this, [this](quint64 id) { onJobFinished(id); });
     connect(m_language, &QComboBox::currentIndexChanged, this, [this](int) { showQuests(); });
-    connect(m_search, &QLineEdit::textChanged, this, [this](const QString&) { showQuests(); });
+    connect(m_search, &QLineEdit::textChanged, this, [this](const QString&) {
+        m_note.clear();
+        showQuests();
+    });
+    connect(m_tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) { noteRow(item, true); });
+    connect(m_tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) { noteRow(item, false); });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) { activate(item); });
 }
 
@@ -269,9 +282,10 @@ void QuestDocument::clear()
     m_slot.reset();
     m_job = 0;
     m_linkError.clear();
-    m_editNote.clear();
+    m_note.clear();
+    m_open.clear();
     m_stepLanding = false;
-    m_shown = false;
+    m_followCurrent = false;
     m_placeholder->setText(QStringLiteral("No quests read yet"));
     m_placeholder->setVisible(true);
     m_body->setVisible(false);
@@ -407,13 +421,8 @@ void QuestDocument::showQuests()
     m_placeholder->setVisible(false);
     m_body->setVisible(true);
 
-    // what was open and where the view stood, by the keys of the rows
-    QSet<QString> open;
-    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
-        if ((*it)->isExpanded()) {
-            open.insert((*it)->data(0, kPathRole).toString());
-        }
-    }
+    // the current row and where the view stood; what is open is kept by the
+    // document, since a row a search drops is not in the tree to be asked
     const QString current = m_tree->currentItem() ? m_tree->currentItem()->data(0, kPathRole).toString() : QString();
     const int scroll = m_tree->verticalScrollBar()->value();
 
@@ -430,23 +439,66 @@ void QuestDocument::showQuests()
     source.needle = needle;
     const std::vector<QuestRow> rows = questTree(source);
 
+    m_building = true;
     m_tree->setUpdatesEnabled(false);
     m_tree->clear();
     addRows(nullptr, rows, QString());
-    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
-        const QuestRow::Kind kind = kindOf(*it);
-        const bool top = kind == QuestRow::Kind::Domain || kind == QuestRow::Kind::SubMap;
-        (*it)->setExpanded(m_shown ? open.contains((*it)->data(0, kPathRole).toString()) : top);
-        if (!current.isEmpty() && (*it)->data(0, kPathRole).toString() == current) {
-            m_tree->setCurrentItem(*it);
-        }
-    }
-    m_shown = true;
+    QTreeWidgetItem* kept = restoreRows(current, !needle.empty());
+    m_building = false;
     m_tree->setUpdatesEnabled(true);
     m_tree->verticalScrollBar()->setValue(scroll);
+    if (std::exchange(m_followCurrent, false) && kept != nullptr) {
+        keepInView(kept);
+    }
     m_shownQuests = questRowCount(rows);
     showStatus(m_shownQuests);
     runSteps();
+}
+
+QTreeWidgetItem* QuestDocument::restoreRows(const QString& current, bool searching)
+{
+    QTreeWidgetItem* kept = nullptr;
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        const QuestRow::Kind kind = kindOf(*it);
+        const bool place = kind == QuestRow::Kind::Domain || kind == QuestRow::Kind::SubMap;
+        const QString key = (*it)->data(0, kPathRole).toString();
+        (*it)->setExpanded(m_open.open(key.toStdString(), place, searching));
+        kept = !current.isEmpty() && key == current ? *it : kept;
+    }
+    if (kept != nullptr) {
+        m_tree->setCurrentItem(kept);
+    }
+    return kept;
+}
+
+void QuestDocument::keepInView(QTreeWidgetItem* item)
+{
+    // an edit may have moved the quest under another domain: the rows above
+    // its current row are opened, as a user would, and the row is shown
+    for (QTreeWidgetItem* above = item->parent(); above != nullptr; above = above->parent()) {
+        above->setExpanded(true);
+    }
+    // a row the build left in view stays where it is; one that went out of
+    // view comes to the middle, its quest above it
+    if (!m_tree->viewport()->rect().contains(m_tree->visualItemRect(item))) {
+        m_tree->scrollToItem(item, QAbstractItemView::PositionAtCenter);
+    }
+}
+
+void QuestDocument::noteRow(QTreeWidgetItem* item, bool open)
+{
+    if (m_building || item == nullptr) {
+        return;
+    }
+    const QuestRow::Kind kind = kindOf(item);
+    m_open.note(item->data(0, kPathRole).toString().toStdString(),
+                kind == QuestRow::Kind::Domain || kind == QuestRow::Kind::SubMap, open);
+}
+
+void QuestDocument::setHistoryChecks(HistoryCheck canUndo, HistoryCheck canRedo)
+{
+    m_canUndo = std::move(canUndo);
+    m_canRedo = std::move(canRedo);
 }
 
 void QuestDocument::showStatus(size_t shown)
@@ -466,8 +518,8 @@ void QuestDocument::showStatus(size_t shown)
                        .arg(shown)
                        .arg(loaded ? loaded->quests.size() : 0)
                        .arg(m_language->currentText(), links);
-    if (!m_editNote.isEmpty()) {
-        text += QStringLiteral(" | ") + m_editNote;
+    if (!m_note.text().empty()) {
+        text += QStringLiteral(" | ") + asQt(m_note.text());
     }
     m_status->setText(text);
 }
@@ -519,16 +571,17 @@ bool QuestDocument::commitValue(QTreeWidgetItem* item, const QString& value)
     if (label == QLatin1String("Name")) {
         request = Error(renameRefusal(*quest, sitesNaming(name)));
     } else if (const std::optional<QuestProperty> property = questPropertyLabelled(label.toStdString())) {
-        request = questRequest(*quest, *property, value.toStdString());
+        request = questRequest(*quest, *property, value.toStdString(), m_links ? &m_links->domains : nullptr);
     }
     if (!request) {
         // the tree stays as it is: the editor that asked is still closing
-        m_editNote = asQt(request.error().message);
+        m_note.refused(request.error().message);
         log::warning("quests", "{}", request.error().message);
         showStatus(m_shownQuests);
         return false;
     }
-    m_editNote = QStringLiteral("%1 of %2 set through the edit session of the quest file").arg(label, asQt(name));
+    m_note.sent(
+        QStringLiteral("%1 of %2 set through the edit session of the quest file").arg(label, asQt(name)).toStdString());
     m_context.applyEdit(m_context.project()->gameRoot / file::fromUtf8(AppContext::kQuestFile), std::move(*request));
     return true;
 }
@@ -627,12 +680,18 @@ bool QuestDocument::runStep(QTreeWidgetItem* quest, const QString& step)
 {
     const QString name = step.section(QLatin1Char('='), 0, 0).trimmed();
     const QString value = step.section(QLatin1Char('='), 1);
-    if (name == QLatin1String("undo")) {
-        emit undoRequested();
-        return true;
-    }
-    if (name == QLatin1String("redo")) {
-        emit redoRequested();
+    if (name == QLatin1String("undo") || name == QLatin1String("redo")) {
+        // a step with nothing behind it would never land: it is passed over
+        const HistoryCheck& possible = name == QLatin1String("undo") ? m_canUndo : m_canRedo;
+        if (!possible || !possible()) {
+            log::warning("quests", "--quest: {}: the Edit menu has nothing for it", name.toStdString());
+            return false;
+        }
+        if (name == QLatin1String("undo")) {
+            emit undoRequested();
+        } else {
+            emit redoRequested();
+        }
         return true;
     }
     if (name == QLatin1String("save")) {

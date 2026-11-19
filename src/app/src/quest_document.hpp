@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QWidget>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -70,6 +71,12 @@ public:
     /// folder.
     void applySwitch(const QString& steps);
 
+    /// How the document asks whether the Edit menu has a step to take back
+    /// or to apply again: an `undo` or `redo` step of the --quest switch with
+    /// nothing behind it is passed over, not waited for.
+    using HistoryCheck = std::function<bool()>;
+    void setHistoryChecks(HistoryCheck canUndo, HistoryCheck canRedo);
+
 signals:
     /// A row asks for a chunk at a line of its text.
     void scriptRequested(const th::AssetRef& ref, int line);
@@ -120,6 +127,15 @@ private:
     /// The call sites that name the quest; none while the links are not read.
     [[nodiscard]] std::optional<size_t> sitesNaming(const std::string& name) const;
     [[nodiscard]] QTreeWidgetItem* propertyOf(QTreeWidgetItem* quest, const QString& label) const;
+    /// The user opened or shut a row: what the next build keeps.
+    void noteRow(QTreeWidgetItem* item, bool open);
+    /// The rows of a fresh build opened as the user left them (the places
+    /// above the hits of a search open) and the current row found again by
+    /// its key, which is handed back; null when the tree no longer holds it.
+    QTreeWidgetItem* restoreRows(const QString& current, bool searching);
+    /// The rows above `item` opened and the row scrolled into view: the
+    /// current row after an edit that may have moved its quest.
+    void keepInView(QTreeWidgetItem* item);
 
     AppContext& m_context;
     QLabel* m_placeholder = nullptr;
@@ -138,12 +154,21 @@ private:
     QString m_wantedQuest;
     QStringList m_steps;
     bool m_stepLanding = false;
-    /// What the last edit of this document said, behind the status line.
-    QString m_editNote;
+    /// What the last edit of this document said, behind the status line
+    /// until the next step or search.
+    QuestNote m_note;
+    /// The rows the user opened and the places the user shut, by their keys.
+    QuestOpenRows m_open;
+    /// The tree is being built: its rows open and shut by the document, not
+    /// by the user.
+    bool m_building = false;
+    /// The next build follows a step of the session: the current row is
+    /// scrolled into view.
+    bool m_followCurrent = false;
+    HistoryCheck m_canUndo;
+    HistoryCheck m_canRedo;
     /// The quests the tree shows, for the status line.
     size_t m_shownQuests = 0;
-    /// The tree was shown once: its top rows start open.
-    bool m_shown = false;
 };
 
 } // namespace th::app

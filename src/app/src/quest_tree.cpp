@@ -99,7 +99,10 @@ QuestRow textRow(const QuestTreeSource& source, const quest::Quest& item, QuestP
 {
     const std::string key = questValue(item, property);
     QuestRow row{Kind::Text, std::string(questPropertyLabel(property)), key};
-    row.detail = key.empty() ? std::string("no key") : textOf(source, key);
+    // a key that names no row of the tables says so where its text would stand
+    const bool missing = !key.empty() && source.strings != nullptr && source.strings->find(key) == nullptr;
+    row.detail = key.empty() ? std::string("no key")
+                             : (missing ? std::string("no string of this key in the tables") : textOf(source, key));
     makeEditable(row, item, property);
     return row;
 }
@@ -373,6 +376,31 @@ std::vector<QuestRow> questTree(const QuestTreeSource& source)
         out.push_back(domainNode(source, 0, std::move(*without)));
     }
     return out;
+}
+
+void QuestOpenRows::note(const std::string& key, bool place, bool open)
+{
+    std::set<std::string>& kept = place ? m_shut : m_opened;
+    // a place is kept while shut, any other row while open
+    if (place != open) {
+        kept.insert(key);
+    } else {
+        kept.erase(key);
+    }
+}
+
+bool QuestOpenRows::open(const std::string& key, bool place, bool searching) const
+{
+    if (place) {
+        return searching || m_shut.count(key) == 0;
+    }
+    return m_opened.count(key) != 0;
+}
+
+void QuestOpenRows::clear()
+{
+    m_opened.clear();
+    m_shut.clear();
 }
 
 size_t questRowCount(const std::vector<QuestRow>& rows)
