@@ -103,6 +103,9 @@ struct SourceState
     std::optional<std::string> find;
     /// A row of the Mentions list of a script, clicked.
     std::string mention;
+    /// A line of the text of a script, from 1: the cursor goes to it and the
+    /// view shows it (a call site of the Quests document, "line=24").
+    std::optional<int> line;
     /// The values of the vertical and the horizontal scroll bar of the text.
     std::optional<int> scroll;
     std::optional<int> sideScroll;
@@ -115,7 +118,7 @@ struct SourceState
     bool apply = false;
 };
 
-/// "<record>,view=source|listing|stored,find=<text>,mention=<name>,
+/// "<record>,view=source|listing|stored,find=<text>,mention=<name>,line=<n>,
 /// edit=start|@<path>,apply=1", as the --script switch spells them; the
 /// record (an entry without "=") names the script and is no part of the view.
 [[nodiscard]] ReadState<SourceState> readScriptSwitch(std::string_view settings);

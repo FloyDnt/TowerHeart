@@ -766,6 +766,14 @@ void MainWindow::buildDocuments()
     });
     connect(m_lab, &LabDocument::tablesRequested, this, [this]() { showDocument(QStringLiteral("tables")); });
     connect(m_tables, &TablesDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
+    connect(m_quests, &QuestDocument::scriptRequested, this, &MainWindow::openScriptAtLine);
+    connect(m_quests, &QuestDocument::entityRequested, this, &MainWindow::showMapEntity);
+    // the steps of --quest that are items of the menus
+    m_quests->setHistoryChecks([this]() { return m_history->canUndo(); }, [this]() { return m_history->canRedo(); });
+    connect(m_quests, &QuestDocument::undoRequested, this, [this]() { m_history->undo(); });
+    connect(m_quests, &QuestDocument::redoRequested, this, [this]() { m_history->redo(); });
+    connect(m_quests, &QuestDocument::saveRequested, this,
+            [this](const QString& folder) { m_context.saveEditsAsMod(file::fromUtf8(folder.toStdString())); });
 }
 
 void MainWindow::connectDocumentRequests()
@@ -805,7 +813,8 @@ void MainWindow::showDocument(const QString& name)
         m_localization->open();
         m_localization->setSearch(search);
     } else if (wanted == QLatin1String("quests")) {
-        showSingleTab(TabKind::Quests, {});
+        // its edits go to the session of the quest file
+        showSingleTab(TabKind::Quests, m_context.editKey(std::filesystem::path(AppContext::kQuestFile)));
         m_quests->open();
         m_quests->setSearch(search);
     } else if (wanted == QLatin1String("tables")) {
@@ -947,6 +956,35 @@ void MainWindow::applyPendingScript()
 {
     if (m_pendingScriptState) {
         m_script->applyState(*std::exchange(m_pendingScriptState, std::nullopt));
+    }
+}
+
+void MainWindow::showMapEntity(const QString& map, quint32 entity)
+{
+    // the switches --map-select and --view selected, held until the map is there
+    AssetRef ref;
+    ref.kind = AssetKind::Map;
+    ref.file = file::fromUtf8(map.toStdString());
+    ref.name = file::toUtf8(ref.file.filename());
+    m_pendingMapSelect = QString::number(entity);
+    m_frameSelectedPending = true;
+    m_context.openAsset(ref);
+    // a tab that held the map shows it without a read: the entity is selected now
+    const std::optional<AssetRef>& open = m_context.mapRef();
+    if (m_reading.find(Viewer::Viewport) == m_reading.end() && open && open->file == ref.file) {
+        applyPendingMapShow();
+    }
+}
+
+void MainWindow::openScriptAtLine(const AssetRef& ref, int line)
+{
+    SourceState state;
+    state.line = line;
+    m_pendingScriptState = state;
+    m_context.openScript(ref);
+    // a tab that held the chunk shows it without a read: the line is set now
+    if (m_reading.find(Viewer::Script) == m_reading.end() && m_context.script() && m_context.script()->ref == ref) {
+        applyPendingScript();
     }
 }
 
@@ -2444,6 +2482,11 @@ void MainWindow::applyDocumentSwitches(Switches& switches)
             applyCutscenePlay(textOf(std::exchange(switches.play, {})));
         }
         showDocument(document);
+    }
+    if (!switches.quest.empty()) {
+        // the Quests document on one quest, the steps run once its links are read
+        showDocument(QStringLiteral("quests"));
+        m_quests->applySwitch(textOf(switches.quest));
     }
     if (!switches.sound.empty()) {
         applySound(textOf(switches.sound));

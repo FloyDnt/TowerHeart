@@ -287,6 +287,9 @@ void ScriptDocument::applyState(const SourceState& state)
     if (state.apply) {
         applyText();
     }
+    if (state.line) {
+        markLine(*state.line);
+    }
     if (state.scroll) {
         m_text->verticalScrollBar()->setValue(*state.scroll);
     }
@@ -644,6 +647,21 @@ void ScriptDocument::showError(int line, const QString& message)
     mark.format.setProperty(QTextFormat::FullWidthSelection, true);
     m_text->setExtraSelections({mark});
     goToLine(m_errorLine);
+}
+
+void ScriptDocument::markLine(int line)
+{
+    const QTextBlock block = m_text->document()->findBlockByNumber(line - 1);
+    if (line <= 0 || !block.isValid()) {
+        return;
+    }
+    // the line a call site names, tinted across the text until a search or an error takes the marks
+    QTextEdit::ExtraSelection mark;
+    mark.cursor = QTextCursor(block);
+    mark.format.setBackground(QColor(230, 170, 40, 70));
+    mark.format.setProperty(QTextFormat::FullWidthSelection, true);
+    m_text->setExtraSelections({mark});
+    goToLine(line);
 }
 
 void ScriptDocument::goToLine(int line)

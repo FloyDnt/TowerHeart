@@ -633,11 +633,11 @@ TEST_CASE("census of the strings of the installation that are not ASCII", "[enco
             report << "misshapen " << key << ": " << count << "\n";
         }
     }
-    // a structure piece's cell (field 60, three int32) is no string, though 20 of
-    // 29 814 read as one; 13.9a named five source paths of System.psp (82-85, 90
-    // field 10), 13.9b its domains (27), their sub maps (30), the story variables
-    // (12), the sets of 60/51 (34) and the multiplayer maps (1): all ASCII
-    CHECK(total.strings == 514022);
+    // a structure piece's cell (field 60, three int32) is no string, though 20 of 29 814 read as one; 13.9a named five
+    // source paths of System.psp (82-85, 90 field 10), 13.9b its domains (27), their sub maps (30), the story variables
+    // (12), the sets of 60/51 (34) and the multiplayer maps (1), quests-1 the 88 source lines of the 28 OnCompleted
+    // scripts of the quest file (48/21): all ASCII
+    CHECK(total.strings == 514110);
     CHECK(total.high == 74);
     CHECK(total.utf8 == 50);
     CHECK(total.cp1252 == 24);

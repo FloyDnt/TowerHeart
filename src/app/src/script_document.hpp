@@ -121,6 +121,9 @@ private:
     void clearError();
     /// The cursor on the start of a line of the text, in view.
     void goToLine(int line);
+    /// The same with the line tinted: the line of a call a row of the Quests
+    /// document opened the chunk at (SourceState::line).
+    void markLine(int line);
     /// While the text is edited the status line says where the cursor stands.
     void showCursor();
     /// The answer of the session to the request Apply sent.

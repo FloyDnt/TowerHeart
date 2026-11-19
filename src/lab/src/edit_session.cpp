@@ -105,28 +105,25 @@ Result<container::AssetRecord> recordIn(const EditableFile& file, std::string_vi
 
 /// The request resolved on the bytes of `file` and the field set: the result
 /// holds the new bytes of the file in result.file. A field a record or an
-/// entity lacks is put in at its place (insertField).
+/// entity lacks is put in at its place (insertField, setOnWalk for a walk).
 Result<SessionEdit> setRequest(const EditableFile& file, const std::filesystem::path& relative,
                                const EditRequest& request)
 {
     SessionEdit out;
     out.request = request;
     if (request.locator.kind == EditLocator::Kind::Walk) {
-        Result<WalkField> walked = placeOnWalk(file, request.locator.path);
-        if (!walked) {
-            return walked.error();
+        Result<WalkEdit> done = setOnWalk(file, request.locator.path, request.value);
+        if (!done) {
+            return done.error();
         }
-        Result<FieldEdit> edit = setField(file, walked->place, request.value);
-        if (!edit) {
-            return edit.error();
-        }
+        const WalkField& walked = done->walked;
         // the record a walk entered, or the table that holds the field
-        out.subject = walked->subject.empty() ? fileNameOf(relative) : walked->subject;
+        out.subject = walked.subject.empty() ? fileNameOf(relative) : walked.subject;
         out.request.field.clear();
-        out.request.locator.path = walked->path;
-        out.fieldName = walked->fieldName;
-        out.className = std::string(walked->place.schema->name);
-        out.result = std::move(*edit);
+        out.request.locator.path = walked.path;
+        out.fieldName = walked.fieldName;
+        out.className = std::string(walked.place.schema->name);
+        out.result = std::move(done->edit);
         return out;
     }
     Result<RecordPlace> found = Error("no record");

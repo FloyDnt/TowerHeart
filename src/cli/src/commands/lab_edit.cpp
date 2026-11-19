@@ -562,19 +562,15 @@ struct SetFieldEdit
 /// The field --walk names set to the value.
 Result<SetFieldEdit> setOnWalk(const lab::EditableFile& editable, const Args& args, const lab::EditValue& value)
 {
-    Result<lab::WalkField> walked = lab::placeOnWalk(editable, args.get("walk"));
-    if (!walked) {
-        return walked.error();
-    }
-    Result<lab::FieldEdit> edit = lab::setField(editable, walked->place, value);
-    if (!edit) {
-        return edit.error();
+    Result<lab::WalkEdit> done = lab::setOnWalk(editable, args.get("walk"), value);
+    if (!done) {
+        return done.error();
     }
     SetFieldEdit result;
-    result.schema = walked->place.schema;
-    result.field = walked->place.field;
-    result.fieldPath = walked->path;
-    result.edit = std::move(*edit);
+    result.schema = done->walked.place.schema;
+    result.field = done->walked.place.field;
+    result.fieldPath = done->walked.path;
+    result.edit = std::move(done->edit);
     return result;
 }
 
@@ -893,8 +889,10 @@ constexpr Form kSetForms[] = {
      .description = "the field --walk names from the top list changed in a copy of the file (28/12, its value from "
                     "a file); #<id> a record of a list of records by its field 1 (70/92/#7/44, the cost of the "
                     "buyable with id 7; #'<name>' by its name), :<type> types a field the schema does not name "
-                    "(66/41:float32); --out inside the game is refused; a value starting with two dashes goes as "
-                    "--value=--x",
+                    "(66/41:float32); a field such a record lacks is put in where its list keeps it, field 20 of a "
+                    "block it leaves at a zero byte with its block (1/#9/52/20, a key of a quest), and an empty "
+                    "value (--value=) takes that field out; --out inside the game is refused; a value starting "
+                    "with two dashes goes as --value=--x",
      .arguments = kSetWalkArguments,
      .options = kSetWalkOptions,
      .writes = true},

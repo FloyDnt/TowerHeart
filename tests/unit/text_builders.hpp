@@ -111,4 +111,90 @@ inline Bytes questFile()
     return ListBuilder().add(10, i32Bytes(99)).addList(1, array).build();
 }
 
+/// One quest of a built quest file: what its record carries. A key left
+/// empty, a domain of 0 and a sub map of -1 leave their block at a zero byte,
+/// as the file does; a number of 0 and a flag not given leave the field out.
+struct QuestSpec
+{
+    i32 id = 0;
+    std::string name;
+    std::string descriptionKey;
+    std::string doneKey;
+    std::string doneEvilKey;
+    i32 domain = 0;
+    i32 subdomain = -1;
+    Bytes chunk; // the byte code of the OnCompleted script; empty for none
+    i32 counterMax = 0;
+    i32 value51 = 0;
+    bool showCorruption = false;
+    bool redemption = false;
+};
+
+/// A block {20 value}, or the zero byte of a property that is not set.
+inline Bytes blockOrZero(bool set, ByteSpan value)
+{
+    return set ? ListBuilder().add(20, value).build() : Bytes{0};
+}
+
+inline Bytes keyBlock(const std::string& key)
+{
+    ByteWriter text;
+    text.lengthString(key);
+    return blockOrZero(!key.empty(), text.buffer());
+}
+
+/// The fields of one quest record in the order the file keeps them: 1, 2,
+/// 43 to 49, then 50, 51, 52, 54 and 55 where the record carries them.
+inline Bytes questRecord(const QuestSpec& quest)
+{
+    ListBuilder fields;
+    fields.add(1, i32Bytes(quest.id));
+    fields.add(2, std::string_view(quest.name));
+    fields.add(43, keyBlock(quest.descriptionKey));
+    fields.add(44, keyBlock(quest.doneKey));
+    fields.add(45, blockOrZero(quest.domain != 0, i32Bytes(quest.domain)));
+    fields.add(46, blockOrZero(quest.subdomain >= 0, i32Bytes(quest.subdomain)));
+    fields.add(47, Bytes{0});
+    // the script block: one source line, the size of the byte code, the byte code
+    ByteWriter lines;
+    lines.i32v(1);
+    lines.lengthString("-- built");
+    fields.add(48, quest.chunk.empty() ? Bytes{0}
+                                       : ListBuilder()
+                                             .add(21, lines.buffer())
+                                             .add(22, i32Bytes(static_cast<i32>(quest.chunk.size())))
+                                             .add(23, quest.chunk)
+                                             .build());
+    fields.add(49, Bytes{0});
+    if (quest.counterMax != 0) {
+        fields.add(50, i32Bytes(quest.counterMax));
+    }
+    if (quest.value51 != 0) {
+        fields.add(51, i32Bytes(quest.value51));
+    }
+    fields.add(52, keyBlock(quest.doneEvilKey));
+    if (quest.showCorruption) {
+        fields.add(54, Bytes{1});
+    }
+    if (quest.redemption) {
+        fields.add(55, Bytes{1});
+    }
+    ByteWriter record;
+    for (const u8 byte : th::quest::kQuestRecordFlag) {
+        record.u8v(byte);
+    }
+    record.bytes(fields.build());
+    return record.buffer();
+}
+
+/// A quest file of these quests, {10 i32 99, 1 -> the records}.
+inline Bytes questFileOf(const std::vector<QuestSpec>& quests)
+{
+    ListBuilder array;
+    for (size_t i = 0; i < quests.size(); ++i) {
+        array.add(static_cast<u32>(i), questRecord(quests[i]));
+    }
+    return ListBuilder().add(10, i32Bytes(99)).addList(1, array).build();
+}
+
 } // namespace th::test::texts

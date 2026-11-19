@@ -47,6 +47,7 @@ constexpr SwitchRow kSwitchRows[] = {
     {"--xml", SwitchKind::Text, &Switches::xml},
     {"--lab", SwitchKind::Text, &Switches::lab},
     {"--document", SwitchKind::Text, &Switches::document},
+    {"--quest", SwitchKind::Text, &Switches::quest},
     {"--layout-preset", SwitchKind::Text, &Switches::layoutPreset},
     {"--console", SwitchKind::Text, &Switches::console},
     {"--settings", SwitchKind::Text, &Switches::settings},
