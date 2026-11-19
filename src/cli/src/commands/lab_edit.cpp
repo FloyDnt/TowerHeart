@@ -888,7 +888,8 @@ constexpr Form kSetForms[] = {
      .usage = "thcli lab set <file> --walk <path> --value <text> | --value-file <f> --out <copy> [--json]",
      .description = "the field --walk names from the top list changed in a copy of the file (28/12, its value from "
                     "a file); #<id> a record of a list of records by its field 1 (70/92/#7/44, the cost of the "
-                    "buyable with id 7; #'<name>' by its name), :<type> types a field the schema does not name "
+                    "buyable with id 7; #'<name>' by its name, #@<place> by its place, 0 the first), :<type> types "
+                    "a field the schema does not name "
                     "(66/41:float32); a field such a record lacks is put in where its list keeps it, field 20 of a "
                     "block it leaves at a zero byte with its block (1/#9/52/20, a key of a quest), and an empty "
                     "value (--value=) takes that field out; --out inside the game is refused; a value starting "

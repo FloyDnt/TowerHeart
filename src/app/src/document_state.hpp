@@ -23,7 +23,8 @@ enum class Viewer
     Sound,
     Video,
     Script,
-    Xml
+    Xml,
+    Window
 };
 
 /// The viewer of an asset of that kind of the catalog; none for a kind no
@@ -65,6 +66,28 @@ struct TextureState
 /// "replace=@<file>" or "replace=<file>|<chunk>" and "confirm=1", comma
 /// separated, as the --texture switch spells them.
 [[nodiscard]] ReadState<TextureState> readTextureSwitch(std::string_view settings);
+
+/// How the window document shows a window. The --window switch fills what it
+/// names; a tab put aside fills all of it. It lands on the next window the
+/// document shows.
+struct WindowState
+{
+    /// The control selected: its walk from the window record or from the top
+    /// of the pack, or its name (the first control of that name in file order).
+    std::optional<std::string> select;
+    /// The language of the texts, by its place among the five of the game
+    /// (0 English ... 4 Italian).
+    std::optional<int> language;
+    /// The controls whose record does not mark them visible are drawn.
+    std::optional<bool> hidden;
+    /// The scale of the design space on the canvas; absent, the window fits.
+    std::optional<float> zoom;
+    std::optional<std::array<double, 2>> origin;
+};
+
+/// "select=<walk or name>", "language=french", "hidden=on|off" and
+/// "zoom=fit|<percent>", comma separated, as the --window switch spells them.
+[[nodiscard]] ReadState<WindowState> readWindowSwitch(std::string_view settings);
 
 /// What the transport of the sound or the video document does once its clip is
 /// read. The --sound and --video switches fill what they name; a tab put aside
@@ -180,6 +203,7 @@ struct MapState
 
 /// The state of a document while its tab is not in front and another document
 /// took its viewer: one of the above, by the viewer of the document.
-using DocumentState = std::variant<std::monostate, MapState, ModelState, TextureState, PlaybackState, SourceState>;
+using DocumentState =
+    std::variant<std::monostate, MapState, ModelState, TextureState, PlaybackState, SourceState, WindowState>;
 
 } // namespace th::app

@@ -362,6 +362,21 @@ TowerHeart.exe <project.thproj> --quest "D1_FOOD,expand=completed,open=completed
 TowerHeart.exe <project.thproj> --quest "D1_SERVANTS,set=CounterMax:12,undo,redo,save=$env:TEMP\mod"
 ```
 
+A window of the game's interface (an asset of the kind *layout*, from `Interface.prp` or `Interface Patch.prp`)
+opens in a document of its own: the 1920 x 1080 design space scaled to fit (the wheel zooms, a drag pans), its
+controls drawn in file order with their pictures (a frame from its eight pieces, the corners at their size and the
+edges stretched; any other picture stretched over its control), their texts in the language picked and in the fonts
+of the game, a 3D model or an effect as a labelled box. *Hidden controls* draws, faded, the controls whose record does
+not mark them visible. A click selects the topmost control under the pointer; the tree of the controls beside the
+canvas follows and leads, and the fields of the control selected are listed by their schema names, fact or
+hypothesis, with what each reference resolves to and its walk. The document says which copy the other pack carries
+and in how many controls the two differ, and what it cannot know: the order of overlapping controls, the place at
+another resolution, the states of a button, the colours. Nothing is edited from it.
+
+```powershell
+TowerHeart.exe <project.thproj> --open "Resources/Interface Patch.prp|[29081]0\19" --window "select=AudioBtn,language=french,hidden=on"
+```
+
 ## Command line
 
 `thcli <command> ...` reads files and prints what it finds; nothing it does writes to the game folder.
@@ -641,11 +656,19 @@ thcli shader $game Metal --disasm              # one program, instruction by ins
 thcli effect $game Char_Water_Splash           # particle effect: types, events, sprite cells
 thcli action $game Overlord_Hit                # sound action: its events and the sound each plays
 thcli layout $game AnnounceWin                 # interface window: tree of controls in a 1920 x 1080 space
+thcli layout "$game\Resources\Interface Patch.prp" Options --json   # the same as JSON, each control with its walk
 ```
 
 ```
 [SHADERS]VS\0   Metal   vs_2_0  1736 bytes   82 instructions   6 constants   0 samplers  VS\Metal.fva
 ```
+
+Every control of a window carries its `walk` in that JSON, the path `lab get` and `lab set` follow from the
+top list of the pack: `39/21/#"Options"/1/30/#"OptionsPnl"/20/#"BackBtn"` names the window by its name, then
+each control on the way down (`20` the contents of a control, `61` the pages of a tab control, `68` the scroll
+bar of a memo or a list box). A name another record of the same list carries goes by its place instead,
+`#@1` the second record (`Line_Top` twice in a column, `P2MultiPlayerScore` twice in the patch pack). A name
+takes either quote, `#'Options'` as well, which a PowerShell line keeps inside double quotes.
 
 ### Export
 
@@ -686,6 +709,7 @@ thcli lab set $game $key --field 21 --value Bug --out copy.prp   # one field cha
 thcli lab set $game Maps/Tower/Tower.omp --entity 33554756 --field position --value "308.5,168.08,255.35" --out copy.omp
 thcli lab set $pack --walk 28/12 --value-file sheet.xml --out copy.prp   # a field of the top list, from a file
 thcli lab set "$game\Resources\System_Quests.spf" --walk "1/#27/50" --value 12 --out copy.spf   # a field of a record by its id, put in when the record lacks it
+thcli lab set "$game\Resources\Interface.prp" --walk "39/21/#'Options'/1/30/#'OptionsPnl'/left" --value 300 --out copy.prp   # a control of a window by its walk
 thcli lab copy $game Maps/Tower/Tower.omp --entity 33554756 --position "306.54,168.08,255.35" --out copy.omp   # a copy of an entity
 thcli lab copy $game "Resources/Env Halfling.prp|[2196]0\0" --out copy.prp   # a copy of a record of a pack
 thcli lab remove $game Maps/Tower/Tower.omp --entity PILLAR_BASE --out copy.omp   # an entity taken out

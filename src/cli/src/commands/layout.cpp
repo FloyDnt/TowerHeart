@@ -305,8 +305,8 @@ constexpr Form kLayoutForms[] = {
      .usage = "thcli layout <pack|game root> [<window>] [--root <game root>] [--json]",
      .description = "the window layouts of an interface pack (a game root names Interface.prp): one line per "
                     "window, or for one window its tree of controls with their place in the 1920 x 1080 design "
-                    "space, their pictures, fonts and text; a key of the string tables is read when the "
-                    "installation is found above the pack or by --root",
+                    "space, their pictures, fonts and text, and with --json the walk lab set follows to each; a "
+                    "key of the string tables is read when the installation is found above the pack or by --root",
      .arguments = kLayoutArguments,
      .options = kLayoutOptions},
 };

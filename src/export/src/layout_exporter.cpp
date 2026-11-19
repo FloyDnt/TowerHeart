@@ -97,9 +97,10 @@ json::Value fieldJson(const ui::Control& control, const ui::Field& field, const 
     return out;
 }
 
-json::Value controlJson(const ui::Control& control, const LayoutResolver& resolver)
+json::Value controlJson(const ui::Layout& layout, const ui::Control& control, const LayoutResolver& resolver)
 {
     json::Value out = json::Value::object();
+    out.set("walk", ui::layoutWalk(layout, control));
     out.set("class", ui::controlKindName(control.kind));
     out.set("flag",
             str::format("({},{},{},{})", static_cast<unsigned>(control.flag[0]), static_cast<unsigned>(control.flag[1]),
@@ -144,7 +145,7 @@ json::Value controlJson(const ui::Control& control, const LayoutResolver& resolv
     out.set("fields", std::move(fields));
     json::Value children = json::Value::array();
     for (const ui::Control& child : control.children) {
-        children.push(controlJson(child, resolver));
+        children.push(controlJson(layout, child, resolver));
     }
     out.set("children", std::move(children));
     return out;
@@ -216,13 +217,16 @@ json::Value layoutJson(const ui::Layout& layout, const LayoutResolver& resolver)
     out.set("chunk", layout.chunk);
     out.set("name", layout.name);
     out.set("globalId", static_cast<unsigned>(layout.globalId));
+    if (!layout.walk.empty()) {
+        out.set("walk", layout.walk);
+    }
     out.set("designWidth", ui::kDesignWidth);
     out.set("designHeight", ui::kDesignHeight);
     out.set("controls", static_cast<unsigned long long>(layout.controlCount()));
     out.set("depth", static_cast<unsigned long long>(layout.depth()));
     json::Value roots = json::Value::array();
     for (const ui::Control& root : layout.roots) {
-        roots.push(controlJson(root, resolver));
+        roots.push(controlJson(layout, root, resolver));
     }
     out.set("roots", std::move(roots));
     return out;

@@ -91,6 +91,9 @@ add_executable(th_tests
     unit/action_tests.cpp
     unit/system_pack_tests.cpp
     unit/layout_tests.cpp
+    unit/interface_research_tests.cpp
+    unit/interface_walk_tests.cpp
+    unit/window_view_tests.cpp
     unit/sprite_sheet_tests.cpp
     unit/material_class_tests.cpp
     unit/lua_decompile_tests.cpp
@@ -158,6 +161,8 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/outliner_tree.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/system_tables.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/quest_tree.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/window_view.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/window_read.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/quest_edit.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/cell_text.cpp
 )

@@ -37,10 +37,11 @@ struct ResolvedReference
 [[nodiscard]] ResolvedReference resolveReference(const ui::Control& control, u32 fieldId,
                                                  const ui::Reference& reference, const LayoutResolver& resolver);
 
-/// The JSON of a layout: the window, then every control with its place, its
-/// fields named after the schema where the schema names them, its references
-/// with what they resolve to and its children. The CLI and the exporter write
-/// the same document.
+/// The JSON of a layout: the window, then every control with its walk from
+/// the top list of the pack (ui::layoutWalk()), its place, its fields named
+/// after the schema where the schema names them, its references with what
+/// they resolve to and its children. The CLI and the exporter write the same
+/// document.
 [[nodiscard]] json::Value layoutJson(const ui::Layout& layout, const LayoutResolver& resolver);
 
 /// Writes a window layout as a JSON tree of its controls.

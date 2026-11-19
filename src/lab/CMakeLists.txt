@@ -50,5 +50,5 @@ th_add_library(th_lab
         src/schema/schema_interface.cpp
         src/schema/schema_templates.cpp
         src/schema/schema_packs.cpp
-    PUBLIC_DEPS th::container th::project th::map th::text th::image
+    PUBLIC_DEPS th::container th::project th::map th::text th::image th::interface
 )

@@ -52,6 +52,7 @@ class TimelinePanel;
 class CutscenePanel;
 struct CutsceneFrame;
 class TextureDocument;
+class WindowDocument;
 class SoundDocument;
 class VideoDocument;
 class LocalizationDocument;
@@ -294,6 +295,8 @@ private:
     /// The sound document, which lists a sound action as well.
     void connectSoundDocument();
     void connectVideoDocument();
+    /// The status line and the failure of the window document.
+    void connectWindowDocument();
     /// The parts of a model, a click in the viewport, the counts of a map.
     void connectViewportPicks();
     /// The switches and the environment of the Map panel.
@@ -578,6 +581,7 @@ private:
     ToastStack* m_toasts = nullptr;
     ViewportWidget* m_viewport = nullptr;
     TextureDocument* m_texture = nullptr;
+    WindowDocument* m_window = nullptr;
     SoundDocument* m_sound = nullptr;
     VideoDocument* m_video = nullptr;
     LocalizationDocument* m_localization = nullptr;

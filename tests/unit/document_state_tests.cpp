@@ -13,12 +13,14 @@ using app::readScriptSwitch;
 using app::readSoundSwitch;
 using app::readTextureSwitch;
 using app::readVideoSwitch;
+using app::readWindowSwitch;
 using app::readXmlSwitch;
 using app::ScriptApply;
 using app::scriptApplyOf;
 using app::TextureChannels;
 using app::Viewer;
 using app::viewerOf;
+using app::WindowState;
 
 TEST_CASE("the --texture switch reads into the state of a picture", "[app][state]")
 {
@@ -117,6 +119,23 @@ TEST_CASE("the --script and --xml switches read into the state of a text", "[app
     CHECK(readXmlSwitch("listing").problems == std::vector<std::string>{"unknown xml setting: listing"});
 }
 
+TEST_CASE("the window switch selects a control and sets the language, the hidden controls and the zoom", "[app][state]")
+{
+    const app::ReadState<WindowState> read =
+        readWindowSwitch("select=OptionsPnl, language=French, hidden=on, zoom=150");
+    CHECK(read.problems.empty());
+    CHECK(read.state.select == std::string("OptionsPnl"));
+    CHECK(read.state.language == 1);
+    CHECK(read.state.hidden == true);
+    REQUIRE(read.state.zoom);
+    CHECK(*read.state.zoom == 1.5f);
+    CHECK(readWindowSwitch("hidden=off,zoom=fit").state.hidden == false);
+    CHECK_FALSE(readWindowSwitch("zoom=fit").state.zoom);
+    CHECK(readWindowSwitch("language=klingon,frame").problems ==
+          std::vector<std::string>{"unknown window view setting: language=klingon",
+                                   "unknown window view setting: frame"});
+}
+
 TEST_CASE("every kind a document reads has its viewer", "[app][state]")
 {
     CHECK(viewerOf(AssetKind::Model) == Viewer::Viewport);
@@ -127,6 +146,7 @@ TEST_CASE("every kind a document reads has its viewer", "[app][state]")
     CHECK(viewerOf(AssetKind::Speech) == Viewer::Sound);
     CHECK(viewerOf(AssetKind::Action) == Viewer::Sound);
     CHECK(viewerOf(AssetKind::Video) == Viewer::Video);
+    CHECK(viewerOf(AssetKind::Layout) == Viewer::Window);
     CHECK_FALSE(viewerOf(AssetKind::Material));
     CHECK_FALSE(viewerOf(AssetKind::Unknown));
 }

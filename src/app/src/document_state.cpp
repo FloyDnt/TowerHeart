@@ -1,5 +1,7 @@
 #include "document_state.hpp"
 
+#include <th/text/localisation.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -130,6 +132,7 @@ std::optional<Viewer> viewerOf(AssetKind kind)
     case AssetKind::Speech:
     case AssetKind::Action: return Viewer::Sound;
     case AssetKind::Video: return Viewer::Video;
+    case AssetKind::Layout: return Viewer::Window;
     default: return std::nullopt;
     }
 }
@@ -159,6 +162,28 @@ ReadState<TextureState> readTextureSwitch(std::string_view settings)
             read.state.confirm = true;
         } else {
             read.problems.push_back("unknown texture view setting: " + lower(entry.raw));
+        }
+    }
+    return read;
+}
+
+ReadState<WindowState> readWindowSwitch(std::string_view settings)
+{
+    ReadState<WindowState> read;
+    for (const Entry& entry : entriesOf(settings)) {
+        const std::string value = lower(entry.value);
+        if (entry.key == "select" && !entry.value.empty()) {
+            read.state.select = entry.value; // a name keeps its case
+        } else if (entry.key == "language" && text::languageFromName(value)) {
+            read.state.language = static_cast<int>(*text::languageFromName(value));
+        } else if (entry.key == "hidden" && (value == "on" || value == "off")) {
+            read.state.hidden = value == "on";
+        } else if (entry.key == "zoom" && value == "fit") {
+            read.state.zoom.reset();
+        } else if (entry.key == "zoom" && intOf(value) && *intOf(value) > 0) {
+            read.state.zoom = static_cast<float>(*intOf(value)) / 100.0f;
+        } else {
+            read.problems.push_back("unknown window view setting: " + lower(entry.raw));
         }
     }
     return read;
