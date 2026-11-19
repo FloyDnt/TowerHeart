@@ -18,7 +18,10 @@
 // of nine functions of the script API, and the name of the quest is a string
 // constant of the call in every chunk of the game. The links are those call
 // sites, read off the byte code; no flow of control is followed, so a site
-// says that a chunk makes the call, never under which condition.
+// says that a chunk makes the call, never under which condition. The byte
+// code is the one the files keep, and for the Lua a map keeps as source alone
+// (the conditions of the lines of its spawners) the one that source compiles
+// to.
 namespace th::lab {
 
 /// The nine quest functions of the script API, the five that set first.
@@ -65,16 +68,20 @@ enum class ChunkKind : u8
     Template,       // a record of a pack
     Buyable,        // System.psp 70/92
     DebugCommand,   // System.psp 70/98
+    /// The condition of a line of a spawner of a map (field 49 of its record):
+    /// Lua kept as source lines alone, compiled here.
+    EntityCondition,
 };
 
-inline constexpr size_t kChunkKindCount = 8;
+inline constexpr size_t kChunkKindCount = 9;
 
 /// "quest", "map script", "map chunk", "cutscene event", "map other",
-/// "template", "buyable", "debug command".
+/// "template", "buyable", "debug command", "entity condition".
 [[nodiscard]] std::string_view chunkKindName(ChunkKind kind);
 
 /// A name of the script document and of `thcli script` reaches a chunk of
-/// this kind; the chunks of a map outside its item 25 carry none yet.
+/// this kind; the chunks of a map outside its item 25, the conditions of its
+/// spawners among them, carry none yet.
 [[nodiscard]] bool chunkKindNamed(ChunkKind kind);
 
 /// One chunk and where it lies.
@@ -84,7 +91,9 @@ struct ChunkPlace
     std::string file; // below the game root, forward slashes
     /// What the chunk is called: the quest, the script record, the template
     /// or campaign record, "item 123" for an item of a map, "<body> / <event>"
-    /// for a script event of a cutscene.
+    /// for a script event of a cutscene, "<entity> / line <n>" for a condition
+    /// (the script name of the spawner, its id when it has none, and the place
+    /// of the line among its lines, from 0).
     std::string name;
     /// What opens the chunk in its file: the name of a script record of a map
     /// (its number among the scripts when another record carries the name),
@@ -92,6 +101,8 @@ struct ChunkPlace
     /// behind it when the record holds several), the number of the chunk in
     /// the quest file. Empty for a kind no name reaches.
     std::string selector;
+    /// An entity condition: the id of the spawner in its map; 0 on any other kind.
+    u32 entity = 0;
 };
 
 /// A chunk the links are read from.
@@ -99,6 +110,16 @@ struct ScriptChunk
 {
     ChunkPlace place;
     script::LuaChunk code;
+    /// Why the source of the chunk did not compile ("line 1: ..."); empty for
+    /// a chunk that holds code. Only a chunk kept as source can carry one.
+    std::string error;
+};
+
+/// A chunk kept as source that is no Lua: no calls are read from it.
+struct NotCompiled
+{
+    ChunkPlace place;
+    std::string message;
 };
 
 /// One call of a quest function.
@@ -156,9 +177,11 @@ struct QuestLinks
     std::vector<QuestSite> sites;
     std::vector<QuestEdge> edges;
     std::vector<QuestTies> quests; // one per quest, aligned with the quests given
-    size_t chunksRead = 0;         // the chunks the links were read from
-    size_t notConstant = 0;        // sites whose quest is no string constant
-    size_t noRecord = 0;           // sites whose constant names no record
+    size_t chunksRead = 0;         // the chunks the links were read from, those that did not compile among them
+    /// The chunks whose source did not compile, in the order given.
+    std::vector<NotCompiled> notCompiled;
+    size_t notConstant = 0; // sites whose quest is no string constant
+    size_t noRecord = 0;    // sites whose constant names no record
 
     /// The sites of the chunk, ascending.
     [[nodiscard]] std::vector<size_t> sitesOf(size_t chunk) const;
@@ -179,10 +202,13 @@ using ChunkProgress = std::function<void(float fraction, const std::string& file
 
 /// Every chunk of the installation a quest function can be called from: the
 /// quest file, the maps (item 25, the scripts of the map itself, the script
-/// events of the cutscenes, the other items) and the packs (the templates,
-/// the buyables and debug commands of the system pack). The copy of the quest
-/// file inside the system pack is left out, being the file once more, and so
-/// are the loose byte code files, which are no game files.
+/// events of the cutscenes, the other items, and the conditions of the lines
+/// of the spawners, compiled from the source the map keeps) and the packs
+/// (the templates, the buyables and debug commands of the system pack). A
+/// condition that does not compile is handed out with its error and no code.
+/// The copy of the quest file inside the system pack is left out, being the
+/// file once more, and so are the loose byte code files, which are no game
+/// files.
 [[nodiscard]] Result<std::vector<ScriptChunk>> installationChunks(const std::filesystem::path& root,
                                                                   const ChunkProgress& progress = {},
                                                                   const CancelToken* cancel = nullptr);

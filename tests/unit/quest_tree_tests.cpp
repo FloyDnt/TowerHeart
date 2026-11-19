@@ -200,7 +200,7 @@ TEST_CASE("the calls of an OnCompleted chunk, and a quest while the links are no
     CHECK(note.value == "being read off the chunks of the installation");
 }
 
-TEST_CASE("the tree of the installed quests: five domains, 82 quests, 667 sites under them", "[app][quest][game]")
+TEST_CASE("the tree of the installed quests: five domains, 82 quests, 821 sites under them", "[app][quest][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
     Built data;
@@ -256,6 +256,6 @@ TEST_CASE("the tree of the installed quests: five domains, 82 quests, 667 sites 
     CHECK(sites["Enabled by"] == 94);
     CHECK(sites["Completed by"] == 238);
     CHECK(sites["Counted by"] == 25);
-    CHECK(sites["Read by"] == 310);
+    CHECK(sites["Read by"] == 464);
     CHECK(sites["Its completion sets"] == 60);
 }

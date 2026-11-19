@@ -109,7 +109,7 @@ TEST_CASE("quests takes --links alone or --lang alone, and prints the records as
     CHECK(plain.out.find("2 quests, strings in ENGLISH\n") != std::string::npos);
 }
 
-TEST_CASE("quests --links of the installation: 686 sites, 19 of no record, no edge", "[cli][quest][game]")
+TEST_CASE("quests --links of the installation: 840 sites, 19 of no record, no edge", "[cli][quest][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
     const Ran asJson = ran(th::cli::runQuests, {"quests", file::toUtf8(root), "--links", "--json"});
@@ -117,14 +117,14 @@ TEST_CASE("quests --links of the installation: 686 sites, 19 of no record, no ed
     const Result<json::Value> document = json::parse(asJson.out);
     REQUIRE(document);
     const json::Value& totals = document->get("totals");
-    CHECK(totals.get("chunksRead").asInt() == 7477);
-    CHECK(totals.get("sites").asInt() == 686);
+    CHECK(totals.get("chunksRead").asInt() == 7867);
+    CHECK(totals.get("sites").asInt() == 840);
     CHECK(totals.get("noRecord").asInt() == 19);
     CHECK(totals.get("notConstant").asInt() == 0);
     CHECK(totals.get("edges").asInt() == 0);
     CHECK(totals.get("byKind").get("map script").asInt() == 436);
     CHECK(document->get("quests").asArray().size() == 82);
-    CHECK(document->get("sites").asArray().size() == 686);
+    CHECK(document->get("sites").asArray().size() == 840);
     // the first quest of the file lies in the first domain; a sub map is named by its place
     const json::Value::Array& quests = document->get("quests").asArray();
     CHECK(quests[0].get("name").asString() == "D1_WORLDSTONE");
@@ -133,7 +133,7 @@ TEST_CASE("quests --links of the installation: 686 sites, 19 of no record, no ed
 
     const Ran text = ran(th::cli::runQuests, {"quests", file::toUtf8(root), "--links"});
     REQUIRE(text.code == 0);
-    CHECK(text.out.find("82 quests, 686 call sites of the quest functions in 309 chunks, 7477 chunks read\n") !=
+    CHECK(text.out.find("82 quests, 840 call sites of the quest functions in 435 chunks, 7867 chunks read\n") !=
           std::string::npos);
     CHECK(text.out.find("not completed : D1S2_WHEELSPOKES, D2S3_KEYS, D4_FREE_ELVES, D4S1_MINECARTS, D4S3_SPOKES, "
                         "TOWER_MINIONS\n") != std::string::npos);

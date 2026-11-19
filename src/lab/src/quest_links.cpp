@@ -9,6 +9,7 @@
 #include <th/map/map.hpp>
 #include <th/project/pack_scripts.hpp>
 #include <th/script/call_sites.hpp>
+#include <th/script/compile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +24,8 @@ constexpr std::array<std::string_view, kQuestFunctionCount> kFunctionNames = {
 };
 
 constexpr std::array<std::string_view, kChunkKindCount> kKindNames = {
-    "quest", "map script", "map chunk", "cutscene event", "map other", "template", "buyable", "debug command",
+    "quest",    "map script", "map chunk",     "cutscene event",   "map other",
+    "template", "buyable",    "debug command", "entity condition",
 };
 
 /// The field of a quest record that holds its OnCompleted chunk.
@@ -177,6 +179,42 @@ void addMapOtherChunks(const EditableFile& opened, const std::string& file, std:
     }
 }
 
+/// A condition compiled from its source: the chunk, or the error of the
+/// compiler and no code.
+ScriptChunk compiledCondition(ChunkPlace place, const std::string& source)
+{
+    ScriptChunk out{std::move(place), {}, {}};
+    const script::Compiled code = script::compile(source + "\n");
+    if (!code) {
+        out.error = code.error->text();
+    } else if (Result<script::LuaChunk> chunk = script::parseChunk(*code)) {
+        out.code = std::move(*chunk);
+    } else {
+        out.error = chunk.error().message;
+    }
+    return out;
+}
+
+/// The conditions of the lines of the spawners: Lua the map keeps as source
+/// lines alone, compiled the way the scripts of the game are. A text that is
+/// no Lua goes out with the error of the compiler and no code.
+void addEntityConditions(const map::Map& parsed, const std::string& file, std::vector<ScriptChunk>& out)
+{
+    for (const map::EntityGroup& group : parsed.groups) {
+        for (const map::Entity& entity : group.entities) {
+            for (size_t i = 0; i < entity.lines.size(); ++i) {
+                if (entity.lines[i].condition.empty()) {
+                    continue;
+                }
+                const std::string owner = entity.scriptName.empty() ? std::to_string(entity.id) : entity.scriptName;
+                ChunkPlace place{
+                    ChunkKind::EntityCondition, file, owner + " / line " + std::to_string(i), {}, entity.id};
+                out.push_back(compiledCondition(std::move(place), entity.lines[i].condition));
+            }
+        }
+    }
+}
+
 Status addMapChunks(const std::filesystem::path& path, const std::string& file, std::vector<ScriptChunk>& out)
 {
     Result<Bytes> data = file::readAll(path);
@@ -194,6 +232,7 @@ Status addMapChunks(const std::filesystem::path& path, const std::string& file, 
     addMapScripts(*parsed, file, out);
     addMapOwnChunks(*parsed, file, out);
     addMapOtherChunks(*opened, file, out);
+    addEntityConditions(*parsed, file, out);
     return Status::success();
 }
 
@@ -346,7 +385,8 @@ std::string_view chunkKindName(ChunkKind kind)
 
 bool chunkKindNamed(ChunkKind kind)
 {
-    return kind != ChunkKind::MapChunk && kind != ChunkKind::CutsceneEvent && kind != ChunkKind::MapOther;
+    return kind != ChunkKind::MapChunk && kind != ChunkKind::CutsceneEvent && kind != ChunkKind::MapOther &&
+           kind != ChunkKind::EntityCondition;
 }
 
 std::vector<size_t> QuestLinks::sitesOf(size_t chunk) const
@@ -382,6 +422,10 @@ QuestLinks questLinks(const std::vector<quest::Quest>& quests, const std::vector
         names.emplace(quests[i].name, i);
     }
     for (const ScriptChunk& chunk : chunks) {
+        if (!chunk.error.empty()) {
+            out.notCompiled.push_back(NotCompiled{chunk.place, chunk.error});
+            continue;
+        }
         // the OnCompleted chunk of a quest is named after it
         std::optional<size_t> owner;
         if (chunk.place.kind == ChunkKind::QuestCompleted) {

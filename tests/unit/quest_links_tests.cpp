@@ -16,6 +16,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -154,6 +155,33 @@ TEST_CASE("the links of built chunks: one edge out of an OnCompleted chunk, a na
     CHECK(links.sites[7].quest.empty());
 }
 
+TEST_CASE("a condition of an entity is a chunk no name reaches, and one that is no Lua is named, not read",
+          "[quest][links]")
+{
+    Bytes file;
+    const std::vector<quest::Quest> quests = builtQuests(file);
+    lab::ScriptChunk condition = chunkOf(lab::ChunkKind::EntityCondition, "GUARD / line 2",
+                                         "if GetQuestCompleted(\"B\") then\n  return true\nend\nreturn false\n");
+    condition.place.selector.clear();
+    condition.place.entity = 33554502;
+    lab::ScriptChunk broken{lab::ChunkPlace{lab::ChunkKind::EntityCondition, "Maps/Built.omp", "GUARD / line 3", {}, 7},
+                            {},
+                            "line 1: `=' expected near `=='"};
+    const lab::QuestLinks links = lab::questLinks(quests, {condition, broken});
+    CHECK(links.chunksRead == 2);
+    REQUIRE(links.sites.size() == 1);
+    CHECK(links.chunks[links.sites[0].chunk].entity == 33554502);
+    CHECK(links.chunks[links.sites[0].chunk].selector.empty());
+    CHECK(links.sitesIn(lab::ChunkKind::EntityCondition) == 1);
+    CHECK(links.quests[1].readBy == std::vector<size_t>{0});
+    CHECK(links.edges.empty());
+    REQUIRE(links.notCompiled.size() == 1);
+    CHECK(links.notCompiled[0].place.name == "GUARD / line 3");
+    CHECK(links.notCompiled[0].message == "line 1: `=' expected near `=='");
+    CHECK(lab::chunkKindName(lab::ChunkKind::EntityCondition) == "entity condition");
+    CHECK_FALSE(lab::chunkKindNamed(lab::ChunkKind::EntityCondition));
+}
+
 namespace {
 
 /// The links of the installation, read once for the cases below, and how
@@ -199,8 +227,10 @@ TEST_CASE("the chunks of the installation by their kind, the copy of the quest f
         CHECK(chunk.place.selector.empty() != lab::chunkKindNamed(chunk.place.kind));
         unnamed += chunk.place.selector.empty() ? 1 : 0;
     }
-    // the 7 505 chunks of the list based files but the 28 of the copy at 70/99
-    CHECK(all.chunks.size() == 7477);
+    // the 7 505 chunks of the list based files but the 28 of the copy at 70/99,
+    // and the 390 conditions the maps keep as source
+    CHECK(all.chunks.size() == 7867);
+    CHECK(kinds[lab::ChunkKind::EntityCondition] == 390);
     CHECK(kinds[lab::ChunkKind::QuestCompleted] == 28);
     CHECK(kinds[lab::ChunkKind::MapScript] == 4890);
     CHECK(kinds[lab::ChunkKind::MapChunk] == 85);
@@ -209,7 +239,7 @@ TEST_CASE("the chunks of the installation by their kind, the copy of the quest f
     CHECK(kinds[lab::ChunkKind::Template] == 1101);
     CHECK(kinds[lab::ChunkKind::Buyable] == 90);
     CHECK(kinds[lab::ChunkKind::DebugCommand] == 62);
-    CHECK(unnamed == 1306);
+    CHECK(unnamed == 1696);
     WARN("quest links: " << all.chunks.size() << " chunks read in " << all.readSeconds << " s, linked in "
                          << all.linkSeconds << " s");
 }
@@ -218,20 +248,28 @@ TEST_CASE("the links of the installation: the sites by function and by kind, no 
 {
     const Installed& all = installed(gameRootOrSkip());
     const lab::QuestLinks& links = all.links;
-    CHECK(links.chunksRead == 7477);
-    CHECK(links.sites.size() == 686);
+    CHECK(links.chunksRead == 7867);
+    // the 686 sites of the byte code the files keep and the 154 of the conditions
+    CHECK(links.sites.size() == 840);
     CHECK(links.notConstant == 0);
     CHECK(links.noRecord == 19);
     CHECK(links.edges.empty());
-    // the chunks that hold a site, and the 22 OnCompleted chunks that hold none
-    CHECK(links.chunks.size() == 287 + 22);
+    // the chunks that hold a site (287 of byte code, 126 conditions), and the
+    // 22 OnCompleted chunks that hold none
+    CHECK(links.chunks.size() == 287 + 126 + 22);
+    // one condition is no Lua
+    REQUIRE(links.notCompiled.size() == 1);
+    CHECK(links.notCompiled[0].place.file == "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp");
+    CHECK(links.notCompiled[0].place.name == "SLAVE1 / line 0");
+    CHECK(links.notCompiled[0].place.entity == 33555323);
+    CHECK(links.notCompiled[0].message == "line 1: `=' expected near `=='");
 
-    const std::array<size_t, lab::kQuestFunctionCount> perFunction = {96, 77, 155, 9, 26, 131, 160, 12, 20};
+    const std::array<size_t, lab::kQuestFunctionCount> perFunction = {96, 77, 155, 9, 26, 137, 269, 51, 20};
     for (size_t i = 0; i < perFunction.size(); ++i) {
         INFO(lab::questFunctionName(static_cast<lab::QuestFunction>(i)));
         CHECK(links.sitesOf(static_cast<lab::QuestFunction>(i)) == perFunction[i]);
     }
-    const std::array<size_t, lab::kChunkKindCount> perKind = {6, 436, 62, 14, 22, 128, 0, 18};
+    const std::array<size_t, lab::kChunkKindCount> perKind = {6, 436, 62, 14, 22, 128, 0, 18, 154};
     size_t named = 0;
     for (size_t i = 0; i < perKind.size(); ++i) {
         const auto kind = static_cast<lab::ChunkKind>(i);
@@ -239,7 +277,7 @@ TEST_CASE("the links of the installation: the sites by function and by kind, no 
         CHECK(links.sitesIn(kind) == perKind[i]);
         named += lab::chunkKindNamed(kind) ? links.sitesIn(kind) : 0;
     }
-    // 588 sites lie in a chunk a name reaches, 98 in one no name reaches yet
+    // 588 sites lie in a chunk a name reaches, 252 in one no name reaches yet
     CHECK(named == 588);
 }
 
@@ -262,9 +300,9 @@ TEST_CASE("the links of the installation per quest: who enables, completes, coun
         withChunk += ties.chunk ? 1 : 0;
         completionCalls += ties.completion.size();
     }
-    CHECK(quests == std::array<size_t, 4>{67, 76, 8, 62});
-    // the 667 sites that name a record: 94 enable, 238 complete, 25 count, 310 read
-    CHECK(sites == std::array<size_t, 4>{94, 238, 25, 310});
+    CHECK(quests == std::array<size_t, 4>{67, 76, 8, 73});
+    // the 821 sites that name a record: 94 enable, 238 complete, 25 count, 464 read
+    CHECK(sites == std::array<size_t, 4>{94, 238, 25, 464});
     CHECK(withChunk == 28);
     WARN("quest links: the 28 OnCompleted chunks make " << completionCalls << " calls");
 
@@ -276,6 +314,45 @@ TEST_CASE("the links of the installation per quest: who enables, completes, coun
     CHECK(ties.enabledBy.size() == 3);
     CHECK(ties.completedBy.size() == 2);
     CHECK(links.chunks[links.sites[ties.enabledBy[0]].chunk].file == "Maps/Tower/Tower.omp");
+}
+
+TEST_CASE("the quests no site enables, completes and reads, the conditions of the maps counted", "[quest][links][game]")
+{
+    const Installed& all = installed(gameRootOrSkip());
+    std::array<std::string, 3> without;
+    for (size_t i = 0; i < all.quests.size(); ++i) {
+        const lab::QuestTies& ties = all.links.quests[i];
+        const std::array<bool, 3> none = {ties.enabledBy.empty(), ties.completedBy.empty(), ties.readBy.empty()};
+        for (size_t k = 0; k < none.size(); ++k) {
+            without[k] += none[k] ? all.quests[i].name + " " : std::string();
+        }
+    }
+    // a condition sets no quest: the first two lists are those of the byte code
+    CHECK(without[0] == "D1_WORKSHOP D2_GROVE_BETRAYER D4_FREE_ELVES PEASANT_KILLS_1 PEASANT_KILLS_20 "
+                        "PEASANT_KILLS_100 PEASANT_KILLS_500 FEMALE_KILLS_10 ELF_KILLS_10 HARRASS_PEASANTS "
+                        "SUPRESS_SPREE TRASH_HOMES TRASH_TOWNS SLUG_FEEDER BAR_FIGHT ");
+    CHECK(without[1] == "D1S2_WHEELSPOKES D2S3_KEYS D4_FREE_ELVES D4S1_MINECARTS D4S3_SPOKES TOWER_MINIONS ");
+    // 20 quests are read by no byte code; a condition reads eleven of them
+    CHECK(without[2] == "D1_SLAVECAMP D1_CHECKVILLAGE D1_LADY D2_ROOTSOURCE D2_ROOTNODES D3_VELVET D5_FINDJEWEL "
+                        "D5_CAPTUREJEWEL1 TOWER_WIZARD1 ");
+
+    // the sites of the conditions: the entity, no selector, 154 reads of 35 quests
+    std::map<std::string, size_t> perMap;
+    std::set<std::string> read;
+    for (const lab::QuestSite& site : all.links.sites) {
+        const lab::ChunkPlace& chunk = all.links.chunks[site.chunk];
+        if (chunk.kind != lab::ChunkKind::EntityCondition) {
+            continue;
+        }
+        CHECK(lab::questTie(site.function) == lab::QuestTie::Reads);
+        CHECK(chunk.entity != 0);
+        perMap[chunk.file.substr(chunk.file.rfind('/') + 1)] += 1;
+        read.insert(site.quest);
+    }
+    const std::map<std::string, size_t> expected = {
+        {"Tower.omp", 55}, {"HalflingMain.omp", 21}, {"ElfMain.omp", 27}, {"PaladinMain.omp", 51}};
+    CHECK(perMap == expected);
+    CHECK(read.size() == 35);
 }
 
 TEST_CASE("the domains of the campaign are read from the system pack and from no other bytes", "[quest][links][game]")
