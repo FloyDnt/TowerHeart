@@ -242,6 +242,24 @@ TEST_CASE("a broken layout record is refused with a reason", "[layout]")
     CHECK(wrong.error().message.find("not a window layout") != std::string::npos);
 }
 
+TEST_CASE("the json of a layout gives the window and each control the walk lab set follows", "[layout]")
+{
+    const Bytes bytes = interfacePack({testWindow()});
+    const Result<container::Pack> pack = container::Pack::fromMemory(bytes, "Interface.prp");
+    REQUIRE(pack);
+    const ui::LayoutLoader loader(*pack);
+    const Result<ui::Layout> layout = loader.load(loader.layouts().front());
+    REQUIRE(layout);
+    const json::Value doc = exporter::layoutJson(*layout, exporter::LayoutResolver{});
+    CHECK(doc.get("walk").asString() == "39/21/#\"TestWin\"");
+    const json::Value& panel = doc.get("roots").asArray().at(0);
+    CHECK(panel.get("walk").asString() == "39/21/#\"TestWin\"/1/30/#\"Pnl\"");
+    const json::Value& memo = panel.get("children").asArray().at(2);
+    CHECK(memo.get("walk").asString() == "39/21/#\"TestWin\"/1/30/#\"Pnl\"/20/#\"Memo\"");
+    CHECK(memo.get("children").asArray().at(0).get("walk").asString() ==
+          "39/21/#\"TestWin\"/1/30/#\"Pnl\"/20/#\"Memo\"/68/#\"VScrollBar\"");
+}
+
 TEST_CASE("the json of a layout names the fields after the schema and resolves the references", "[layout]")
 {
     const Bytes bytes = interfacePack({testWindow()});

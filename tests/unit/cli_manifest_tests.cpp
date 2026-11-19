@@ -104,7 +104,7 @@ TEST_CASE("the manifest names the tool, its contract and every command of the ta
     CHECK(manifest.get("tool").asString() == "thcli");
     CHECK(manifest.get("version").asString() == kVersionString);
     CHECK(manifest.get("contract").asInt() == cli::kContract);
-    CHECK(manifest.get("contract").asInt() == 7);
+    CHECK(manifest.get("contract").asInt() == 8);
     std::vector<long long> codes;
     for (const json::Value& code : manifest.get("exitCodes").asArray()) {
         codes.push_back(code.get("code").asInt());

@@ -641,11 +641,19 @@ thcli shader $game Metal --disasm              # one program, instruction by ins
 thcli effect $game Char_Water_Splash           # particle effect: types, events, sprite cells
 thcli action $game Overlord_Hit                # sound action: its events and the sound each plays
 thcli layout $game AnnounceWin                 # interface window: tree of controls in a 1920 x 1080 space
+thcli layout "$game\Resources\Interface Patch.prp" Options --json   # the same as JSON, each control with its walk
 ```
 
 ```
 [SHADERS]VS\0   Metal   vs_2_0  1736 bytes   82 instructions   6 constants   0 samplers  VS\Metal.fva
 ```
+
+Every control of a window carries its `walk` in that JSON, the path `lab get` and `lab set` follow from the
+top list of the pack: `39/21/#"Options"/1/30/#"OptionsPnl"/20/#"BackBtn"` names the window by its name, then
+each control on the way down (`20` the contents of a control, `61` the pages of a tab control, `68` the scroll
+bar of a memo or a list box). A name another record of the same list carries goes by its place instead,
+`#@1` the second record (`Line_Top` twice in a column, `P2MultiPlayerScore` twice in the patch pack). A name
+takes either quote, `#'Options'` as well, which a PowerShell line keeps inside double quotes.
 
 ### Export
 
@@ -686,6 +694,7 @@ thcli lab set $game $key --field 21 --value Bug --out copy.prp   # one field cha
 thcli lab set $game Maps/Tower/Tower.omp --entity 33554756 --field position --value "308.5,168.08,255.35" --out copy.omp
 thcli lab set $pack --walk 28/12 --value-file sheet.xml --out copy.prp   # a field of the top list, from a file
 thcli lab set "$game\Resources\System_Quests.spf" --walk "1/#27/50" --value 12 --out copy.spf   # a field of a record by its id, put in when the record lacks it
+thcli lab set "$game\Resources\Interface.prp" --walk "39/21/#'Options'/1/30/#'OptionsPnl'/left" --value 300 --out copy.prp   # a control of a window by its walk
 thcli lab copy $game Maps/Tower/Tower.omp --entity 33554756 --position "306.54,168.08,255.35" --out copy.omp   # a copy of an entity
 thcli lab copy $game "Resources/Env Halfling.prp|[2196]0\0" --out copy.prp   # a copy of a record of a pack
 thcli lab remove $game Maps/Tower/Tower.omp --entity PILLAR_BASE --out copy.omp   # an entity taken out
