@@ -1,6 +1,7 @@
 #include <th/container/pack.hpp>
 #include <th/container/packed_pack.hpp>
 #include <th/core/strings.hpp>
+#include <th/interface/layout.hpp>
 #include <th/lab/edit.hpp>
 #include <th/lab/entity_record.hpp>
 #include <th/map/map.hpp>
@@ -1052,12 +1053,15 @@ Result<std::vector<std::string>> walkSegments(std::string_view path)
     return out;
 }
 
-/// A step `#7`, `#"Banner 02 R 01"` or `#'Banner 02 R 01'`: the id a record
-/// carries in field 1, or the name it carries in the field its class names
-/// "name", in either quote (a name may hold the other one).
+/// A step `#7`, `#"Banner 02 R 01"`, `#'Banner 02 R 01'` or `#@2`: the id a
+/// record carries in field 1, the name it carries in the field its class
+/// names "name", in either quote (a name may hold the other one), or its
+/// place in the list, 0 the first (a control of a window whose name another
+/// control of its list carries).
 struct RecordKey
 {
     std::optional<i32> id;
+    std::optional<size_t> place;
     std::string name;
     std::string text; // the step as given
 };
@@ -1072,12 +1076,17 @@ Result<RecordKey> recordKeyOf(std::string_view step)
         if (!key.name.empty() && key.name.find(body.front()) == std::string::npos) {
             return key;
         }
+    } else if (!body.empty() && body.front() == '@') {
+        if (Result<i64> place = parseInteger(body.substr(1), 0, std::numeric_limits<i32>::max())) {
+            key.place = static_cast<size_t>(*place);
+            return key;
+        }
     } else if (Result<i64> id = parseInteger(body, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max())) {
         key.id = static_cast<i32>(*id);
         return key;
     }
     return Error(str::format("{} names no record: #<id> takes the number in field 1 of the record, #\"<name>\" or "
-                             "#'<name>' its name",
+                             "#'<name>' its name, #@<place> its place in the list (0 the first)",
                              step));
 }
 
@@ -1171,6 +1180,13 @@ Result<ChosenRecord> chooseRecord(const EditableFile& file, const List& records,
                                   std::string_view where)
 {
     const ByteSpan bytes = file.bytes();
+    if (key.place) {
+        if (*key.place >= records.entries.size()) {
+            return Error(str::format("{} holds {} records, 0 to {}; {} names none of them", where,
+                                     records.entries.size(), records.entries.size() - 1, key.text));
+        }
+        return ChosenRecord{*key.place, *container::parseRecord(bytes, records.entries[*key.place])};
+    }
     std::vector<size_t> found;
     std::vector<i32> ids;
     for (size_t i = 0; i < records.entries.size(); ++i) {
@@ -1184,8 +1200,9 @@ Result<ChosenRecord> chooseRecord(const EditableFile& file, const List& records,
         }
     }
     if (found.size() > 1) {
-        return Error(
-            str::format("{} records of {} carry {}, so the step names none of them", found.size(), where, key.text));
+        return Error(str::format("{} records of {} carry {}, so the step names none of them; #@<place> names one by "
+                                 "its place",
+                                 found.size(), where, key.text));
     }
     if (found.empty() && key.id && ids.empty()) {
         return Error(str::format("the records of {} carry no id in field 1; name one by its name, #'<name>'", where));
@@ -2393,9 +2410,71 @@ Result<FieldEdit> finishFieldEdit(const EditableFile& file, const FieldPlace& pl
     return edit;
 }
 
+/// The controls of one class a search through the windows collects.
+struct ControlHunt
+{
+    std::array<u8, 4> flag{};
+    std::vector<List> found;
+};
+
+/// The lists of the records of the class the hunt names among the controls in
+/// `wrapper`, a wrapped record list {1 -> records}, and below them in the
+/// lists of their children, tab pages and scroll bars.
+void collectControls(ByteSpan bytes, const Entry& wrapper, ControlHunt& hunt, size_t depth)
+{
+    const std::optional<List> outer = container::parseList(bytes, wrapper);
+    const Entry* inner = outer ? outer->find(1) : nullptr;
+    const std::optional<List> records =
+        inner != nullptr && inner->size() > 1 ? container::parseList(bytes, *inner) : std::nullopt;
+    // a window of the game nests five levels deep; the bound stops a corrupt file
+    if (!records || depth > 32) {
+        return;
+    }
+    for (const Entry& entry : records->entries) {
+        const std::optional<container::Record> control = container::parseRecord(bytes, entry);
+        if (!control || !ui::recordClass::isControl(control->flag)) {
+            continue;
+        }
+        if (control->flag == hunt.flag) {
+            hunt.found.push_back(control->list);
+        }
+        for (const u32 id : {ui::controlField::kChildren, ui::controlField::kTabPages, ui::controlField::kScrollBar}) {
+            if (const Entry* below = control->list.find(id)) {
+                collectControls(bytes, *below, hunt, depth + 1);
+            }
+        }
+    }
+}
+
+/// The controls of class `flag` in every window of the pack: they are no
+/// records of a namespace, they lie inside the window records of item 39.
+std::vector<List> windowControls(ByteSpan bytes, const List& top, const std::array<u8, 4>& flag)
+{
+    ControlHunt hunt{flag, {}};
+    const Entry* item = top.find(ui::kLayoutItem);
+    if (item == nullptr) {
+        return {};
+    }
+    for (const container::AssetRecord& window : container::recordsInItem(bytes, *item)) {
+        const Entry* payload = window.record.list.find(ui::layoutField::kPayload);
+        const std::optional<List> roots = payload != nullptr ? container::parseList(bytes, *payload) : std::nullopt;
+        if (const Entry* wrapper = roots ? roots->find(ui::layoutField::kRoots) : nullptr) {
+            collectControls(bytes, *wrapper, hunt, 0);
+        }
+    }
+    return std::move(hunt.found);
+}
+
+/// Whether the record of class `flag` is a control of a window of a pack.
+bool isWindowControl(const EditableFile& file, const std::array<u8, 4>& flag)
+{
+    return file.kind == container::FileKind::ResourcePack && !file.tops.empty() && ui::recordClass::isControl(flag);
+}
+
 /// The records of the class of `record` in `file` besides it, each as its
 /// list: the records of the maps by their family, the records of a pack by
-/// their four class bytes.
+/// their four class bytes, the controls of the windows of an interface pack
+/// in every window.
 std::vector<List> siblingRecords(const EditableFile& file, const RecordPlace& record)
 {
     std::vector<List> out;
@@ -2415,6 +2494,9 @@ std::vector<List> siblingRecords(const EditableFile& file, const RecordPlace& re
     }
     if (file.kind != container::FileKind::ResourcePack || file.tops.empty()) {
         return out;
+    }
+    if (isWindowControl(file, record.flag)) {
+        return windowControls(bytes, file.tops.front(), record.flag);
     }
     for (const Entry& item : file.tops.front().entries) {
         if (item.id == container::packItem::kTag || item.id == container::packItem::kPackId ||
@@ -2627,6 +2709,11 @@ WalkField walkedThrough(const EditableFile& file, WalkEnd end, std::initializer_
 /// from: what says where a field goes and how a string is laid out.
 Result<std::vector<List>> siblingsOnWalk(const EditableFile& file, const WalkEnd& end)
 {
+    // a control of a window: every control of its class in the windows of
+    // the pack, since the siblings of a list often all lack a left or a top
+    if (isWindowControl(file, end.state.flag)) {
+        return windowControls(file.bytes(), file.tops.front(), end.state.flag);
+    }
     FieldPlace record;
     record.top = file.kind == container::FileKind::MapFile ? 1 : 0;
     record.route = end.state.route;
@@ -2683,6 +2770,11 @@ Result<WalkEdit> insertOnWalk(const EditableFile& file, const WalkEnd& end, u32 
         present.push_back(entry.id);
     }
     const std::optional<size_t> index = indexAmongSiblings(present, *siblings, id);
+    if (!index && isWindowControl(file, end.state.flag)) {
+        return Error(str::format("no control of the class {} in the windows of the pack carries field {}, so nothing "
+                                 "says where it goes",
+                                 container::Record{end.state.flag, {}}.flagText(), id));
+    }
     if (!index) {
         return Error(str::format("no other record of {} carries field {}, so nothing says where it goes",
                                  end.state.where(), id));

@@ -110,8 +110,10 @@ inline constexpr u32 kScrollBar = 68; // memo and list box: the scroll bar recor
 inline constexpr i32 kDesignWidth = 1920;
 inline constexpr i32 kDesignHeight = 1080;
 
-/// Top level item of the packs the layouts sit in.
+/// Top level item of the packs the layouts sit in, and its field that holds
+/// the window records, {1 -> records}.
 inline constexpr u32 kLayoutItem = 39;
+inline constexpr u32 kWindowList = 21;
 
 /// A reference block of a control: {20 chunk, 21 name} for a record of a pack
 /// (a picture, a model, an animation), {21 name} for a picture named without
@@ -201,6 +203,11 @@ struct Control
     u32 parentField = 0;
     /// The place of the record in the list it sits in, 0 the first.
     size_t place = 0;
+    /// The walk from the window record to this control: 1/30 for a root, then
+    /// 20, 61 or 68 for every level, and per level the record by its name,
+    /// #"OptionsPnl", or by its place, #@2, when another record of the same
+    /// list carries the name. layoutWalk() puts the window in front of it.
+    std::string walk;
     std::vector<Field> fields; // every field of the record, in file order
     std::vector<Control> children;
 
@@ -224,6 +231,11 @@ struct Layout
     u32 globalId = 0;
     u8 flag = 0; // field 23
     std::vector<Control> roots;
+    /// The walk from the top list of the pack to the window record: item 39,
+    /// field 21, then the record by its name, #"Options", or by its place,
+    /// #@4, when another window of the pack carries the name. Set by
+    /// LayoutLoader::load(); empty for a layout parsed on its own.
+    std::string walk;
 
     [[nodiscard]] size_t controlCount() const;
     [[nodiscard]] size_t depth() const;
@@ -233,6 +245,17 @@ struct Layout
 
 /// Reads one layout record of item 39.
 [[nodiscard]] Result<Layout> parseLayout(ByteSpan file, const container::AssetRecord& record);
+
+/// The step of a walk that names one record of a list of records: by its
+/// name in the quote the name does not hold, #"Pnl" or #'Pnl', or by its
+/// place, #@2, when another record of the list carries the name or the name
+/// holds both quotes.
+[[nodiscard]] std::string recordStep(std::string_view name, size_t place, bool nameShared);
+
+/// The walk from the top list of the pack to a field of `control`, a control
+/// of `layout`: the walk of the window, the walk of the control, the field
+/// ("left", "23", "54/21:string"). Without a field it ends on the record.
+[[nodiscard]] std::string layoutWalk(const Layout& layout, const Control& control, std::string_view field = {});
 
 /// How two copies of one window differ (the window of the base pack and the
 /// one the patch pack carries again): the controls are matched by the names

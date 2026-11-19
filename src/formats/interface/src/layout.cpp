@@ -249,7 +249,48 @@ std::string lower(std::string_view text)
     return str::toLower(text);
 }
 
+/// Gives every control of `controls` and below its walk from the window
+/// record; `prefix` is the walk of the list they share, "1/30" for the roots.
+void assignWalks(std::vector<Control>& controls, const std::string& prefix, u32 parentField)
+{
+    std::unordered_map<std::string, size_t> names;
+    for (const Control& control : controls) {
+        if (control.parentField == parentField) {
+            names[control.name] += 1;
+        }
+    }
+    for (Control& control : controls) {
+        if (control.parentField != parentField) {
+            continue;
+        }
+        control.walk = prefix + "/" + recordStep(control.name, control.place, names[control.name] > 1);
+        for (const u32 field : {controlField::kChildren, controlField::kTabPages, controlField::kScrollBar}) {
+            assignWalks(control.children, control.walk + "/" + std::to_string(field), field);
+        }
+    }
+}
+
 } // namespace
+
+std::string recordStep(std::string_view name, size_t place, bool nameShared)
+{
+    const bool doubleQuote = name.find('"') != std::string_view::npos;
+    const bool singleQuote = name.find('\'') != std::string_view::npos;
+    if (nameShared || name.empty() || (doubleQuote && singleQuote)) {
+        return "#@" + std::to_string(place);
+    }
+    const char quote = doubleQuote ? '\'' : '"';
+    return std::string("#") + quote + std::string(name) + quote;
+}
+
+std::string layoutWalk(const Layout& layout, const Control& control, std::string_view field)
+{
+    std::string out = layout.walk.empty() ? control.walk : layout.walk + "/" + control.walk;
+    if (!field.empty()) {
+        out += "/" + std::string(field);
+    }
+    return out;
+}
 
 ControlKind controlKind(const std::array<u8, 4>& flag)
 {
@@ -555,6 +596,7 @@ Result<Layout> parseLayout(ByteSpan file, const AssetRecord& record)
         control->place = layout.roots.size();
         layout.roots.push_back(std::move(*control));
     }
+    assignWalks(layout.roots, std::to_string(layoutField::kPayload) + "/" + std::to_string(layoutField::kRoots), 0);
     return layout;
 }
 
@@ -569,7 +611,24 @@ LayoutLoader::LayoutLoader(const container::Pack& pack) : m_pack(&pack)
 
 Result<Layout> LayoutLoader::load(const AssetRecord& record) const
 {
-    return parseLayout(m_pack->bytes(), record);
+    Result<Layout> layout = parseLayout(m_pack->bytes(), record);
+    if (!layout) {
+        return layout;
+    }
+    // the windows are the records of {1 -> records} in field 21 of item 39,
+    // numbered in the order the loader lists them
+    size_t place = 0;
+    size_t sameName = 0;
+    for (size_t i = 0; i < m_records.size(); ++i) {
+        if (m_records[i].span.offset == record.span.offset) {
+            place = i;
+        }
+        if (m_records[i].name == record.name) {
+            ++sameName;
+        }
+    }
+    layout->walk = str::format("{}/{}/{}", kLayoutItem, kWindowList, recordStep(record.name, place, sameName > 1));
+    return layout;
 }
 
 std::vector<const AssetRecord*> LayoutLoader::find(std::string_view wanted) const
