@@ -64,6 +64,12 @@ Built built()
         lab::questFileChunks(out.file, out.quests, "Resources/System_Quests.spf");
     REQUIRE(chunks);
     chunks->push_back(mapScript("start", "SetQuestEnabled(\"B\")\nif GetQuestCompleted(\"A\") then\nend\n"));
+    // the condition of a line of a spawner reads B
+    lab::ScriptChunk condition = mapScript("GUARD / line 2", "return GetQuestCompleted(\"B\")\n");
+    condition.place.kind = lab::ChunkKind::EntityCondition;
+    condition.place.selector.clear();
+    condition.place.entity = 33554502;
+    chunks->push_back(std::move(condition));
     out.links = lab::questLinks(out.quests, *chunks);
     for (const quest::Quest& each : out.quests) {
         out.names.push_back(each.name);
@@ -170,6 +176,25 @@ TEST_CASE("under a quest: its keys, its properties, its chunk and the sites that
     CHECK(read.children[0].children[0].label == "the same chunk: SetQuestEnabled");
     CHECK(read.children[0].children[0].quest == "B");
     CHECK(childOf(a, "Its completion sets").value == "no OnCompleted chunk");
+}
+
+TEST_CASE("a site in a condition leads to its spawner: the map, the entity, no script to open", "[app][quest]")
+{
+    const Built data = built();
+    const std::vector<QuestRow> rows = app::questTree(sourceOf(data));
+    const QuestRow& b = rows[0].children[1].children[0];
+    REQUIRE(b.label == "B");
+    const QuestRow& read = childOf(b, "Read by");
+    REQUIRE(read.children.size() == 1);
+    const QuestRow& site = read.children[0];
+    CHECK(site.label == "GetQuestCompleted");
+    CHECK(site.value == "GUARD / line 2");
+    CHECK(site.detail == "Maps/Built.omp, entity condition, line 1; the condition of a line of this spawner");
+    CHECK(site.entity == 33554502);
+    CHECK(site.scriptFile == "Maps/Built.omp");
+    CHECK(site.scriptSelector.empty());
+    // a site of byte code names no entity
+    CHECK(childOf(b, "Enabled by").children[0].entity == 0);
 }
 
 TEST_CASE("the calls of an OnCompleted chunk, and a quest while the links are not read", "[app][quest]")

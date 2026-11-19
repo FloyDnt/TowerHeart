@@ -50,6 +50,10 @@ struct QuestRow
     std::string scriptFile;
     std::string scriptSelector;
     int line = 0;
+    /// A site in the condition of a line of a spawner: the id of the spawner
+    /// in the map `scriptFile` names, which a double click selects there; 0 on
+    /// every other row.
+    u32 entity = 0;
     /// The property the value cell of the row edits, by its label ("Done
     /// evil", "CounterMax"; "Name" for the name, whose edit is refused); empty
     /// on a row that is not edited. `stored` is what the editor starts from,

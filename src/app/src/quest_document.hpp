@@ -32,8 +32,10 @@ class AppContext;
 /// which reads them once for this document and for the string tables; the
 /// call sites and the names of the domains are read off the chunks of the
 /// installation in a job of this document, and the tree says so while it
-/// runs. A double click on a site opens its script at the line of the call,
-/// on a row that names another quest that quest.
+/// runs. A double click on a site opens its script at the line of the call
+/// (a site in the condition of a line of a spawner selects that spawner in
+/// its map, since no script name reaches a condition), on a row that names
+/// another quest that quest.
 ///
 /// The plain properties of a quest are edited in place (double click or F2 on
 /// the value, Esc leaves it): the three keys, the domain and the sub map
@@ -71,6 +73,9 @@ public:
 signals:
     /// A row asks for a chunk at a line of its text.
     void scriptRequested(const th::AssetRef& ref, int line);
+    /// A site in a condition asks for its spawner: the map by its file below
+    /// the game root and the id of the entity in it.
+    void entityRequested(const QString& map, quint32 entity);
     /// Steps of the --quest switch that belong to the window.
     void undoRequested();
     void redoRequested();

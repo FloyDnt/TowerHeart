@@ -479,6 +479,9 @@ private:
     /// Opens the chunk in the script document with the cursor on that line
     /// of its text: a call site of the Quests document.
     void openScriptAtLine(const AssetRef& ref, int line);
+    /// Opens the map (its file below the game root), selects that entity of
+    /// it and frames it: the spawner of a condition the Quests document names.
+    void showMapEntity(const QString& map, quint32 entity);
     /// The same for m_pendingXmlState, once the block it names is open.
     void applyPendingXml();
     /// The same for m_pendingCutscene, once a map is open.

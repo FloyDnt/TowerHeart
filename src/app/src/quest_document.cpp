@@ -36,6 +36,7 @@ constexpr int kPathRole = Qt::UserRole + 6;     // the labels from the top down,
 constexpr int kPropertyRole = Qt::UserRole + 7; // the property the value cell edits
 constexpr int kStoredRole = Qt::UserRole + 8;   // the value its editor starts from
 constexpr int kChoicesRole = Qt::UserRole + 9;  // what its editor offers: a value and a label, in turn
+constexpr int kEntityRole = Qt::UserRole + 10;  // the spawner of a condition, by its id in its map
 
 /// The columns: what the row is, its value, and the text or the place behind it.
 constexpr int kValueColumn = 1;
@@ -71,6 +72,9 @@ QString tipOf(const QuestRow& row)
     }
     switch (row.kind) {
     case QuestRow::Kind::Site:
+        if (row.entity != 0) {
+            return QStringLiteral("Double click: the spawner %1 selected in its map").arg(row.entity);
+        }
         return row.scriptSelector.empty()
                    ? QStringLiteral("A chunk of the map no script name reaches yet: it cannot be opened from here")
                    : QStringLiteral("Double click: the script at line %1").arg(row.line);
@@ -345,6 +349,7 @@ void QuestDocument::fillRow(QTreeWidgetItem* item, const QuestRow& row)
     item->setData(0, kFileRole, asQt(row.scriptFile));
     item->setData(0, kSelectorRole, asQt(row.scriptSelector));
     item->setData(0, kLineRole, row.line);
+    item->setData(0, kEntityRole, row.entity);
     item->setData(0, kPropertyRole, asQt(row.property));
     item->setData(0, kStoredRole, asQt(row.stored));
     QStringList choices;
@@ -359,7 +364,8 @@ void QuestDocument::fillRow(QTreeWidgetItem* item, const QuestRow& row)
     for (int column = 0; column < 3 && !tip.isEmpty(); ++column) {
         item->setToolTip(column, tip);
     }
-    if (row.kind == QuestRow::Kind::Note || (row.kind == QuestRow::Kind::Site && row.scriptSelector.empty())) {
+    const bool unreached = row.kind == QuestRow::Kind::Site && row.scriptSelector.empty() && row.entity == 0;
+    if (row.kind == QuestRow::Kind::Note || unreached) {
         item->setForeground(kValueColumn, kQuiet);
         item->setForeground(kDetailColumn, kQuiet);
     }
@@ -483,6 +489,10 @@ void QuestDocument::activate(QTreeWidgetItem* item)
     if (!selector.isEmpty()) {
         const std::filesystem::path file = file::fromUtf8(item->data(0, kFileRole).toString().toStdString());
         emit scriptRequested(AppContext::scriptRef(file, selector.toStdString()), item->data(0, kLineRole).toInt());
+        return;
+    }
+    if (const uint entity = item->data(0, kEntityRole).toUInt(); entity != 0) {
+        emit entityRequested(item->data(0, kFileRole).toString(), entity);
         return;
     }
     if (kind == QuestRow::Kind::Site) {

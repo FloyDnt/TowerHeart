@@ -206,7 +206,12 @@ QuestRow siteRow(const lab::QuestLinks& links, size_t index, const std::string& 
         lab::questTie(site.function) != lab::QuestTie::Reads) {
         row.detail += "; follows the completion of " + chunk.name;
     }
-    if (!lab::chunkKindNamed(chunk.kind)) {
+    // a condition is kept by a spawner of its map, which the row leads to;
+    // any other chunk no script name reaches says so
+    if (chunk.kind == lab::ChunkKind::EntityCondition) {
+        row.detail += "; the condition of a line of this spawner";
+        row.entity = chunk.entity;
+    } else if (!lab::chunkKindNamed(chunk.kind)) {
         row.detail += "; no script name reaches this chunk yet";
     }
     row.scriptFile = chunk.file;

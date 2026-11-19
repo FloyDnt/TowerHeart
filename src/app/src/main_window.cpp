@@ -767,6 +767,7 @@ void MainWindow::buildDocuments()
     connect(m_lab, &LabDocument::tablesRequested, this, [this]() { showDocument(QStringLiteral("tables")); });
     connect(m_tables, &TablesDocument::statusChanged, this, [this](const QString& text) { m_status->setText(text); });
     connect(m_quests, &QuestDocument::scriptRequested, this, &MainWindow::openScriptAtLine);
+    connect(m_quests, &QuestDocument::entityRequested, this, &MainWindow::showMapEntity);
     // the steps of --quest that are items of the menus
     connect(m_quests, &QuestDocument::undoRequested, this, [this]() { m_history->undo(); });
     connect(m_quests, &QuestDocument::redoRequested, this, [this]() { m_history->redo(); });
@@ -954,6 +955,23 @@ void MainWindow::applyPendingScript()
 {
     if (m_pendingScriptState) {
         m_script->applyState(*std::exchange(m_pendingScriptState, std::nullopt));
+    }
+}
+
+void MainWindow::showMapEntity(const QString& map, quint32 entity)
+{
+    // the switches --map-select and --view selected, held until the map is there
+    AssetRef ref;
+    ref.kind = AssetKind::Map;
+    ref.file = file::fromUtf8(map.toStdString());
+    ref.name = file::toUtf8(ref.file.filename());
+    m_pendingMapSelect = QString::number(entity);
+    m_frameSelectedPending = true;
+    m_context.openAsset(ref);
+    // a tab that held the map shows it without a read: the entity is selected now
+    const std::optional<AssetRef>& open = m_context.mapRef();
+    if (m_reading.find(Viewer::Viewport) == m_reading.end() && open && open->file == ref.file) {
+        applyPendingMapShow();
     }
 }
 
