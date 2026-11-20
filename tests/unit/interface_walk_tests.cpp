@@ -10,6 +10,7 @@
 
 #include <th/container/pack.hpp>
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
 #include <th/interface/layout.hpp>
 #include <th/lab/edit.hpp>
 
@@ -301,4 +302,28 @@ TEST_CASE("a left, a top, a text key and a picture set by their walks in copies 
         REQUIRE(edited);
         CHECK(*given == *edited);
     }
+}
+
+TEST_CASE("thcli layout says which copy of a window the game reads", "[layout][walk][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    // every window of the base pack is carried again by the patch, which the game reads
+    const Ran base = dispatched({"layout", file::toUtf8(root / "Resources" / "Interface.prp"), "--json"});
+    REQUIRE(base.code == 0);
+    const Result<json::Value> listed = json::parse(base.out);
+    REQUIRE(listed);
+    size_t fromPatch = 0;
+    for (const json::Value& window : listed->get("layouts").asArray()) {
+        fromPatch += window.get("gameReads").asString() == "Interface Patch.prp" ? 1 : 0;
+    }
+    CHECK(listed->get("layouts").size() == 69);
+    CHECK(fromPatch == 69);
+    // a window of the patch pack is read where it lies; the text says it in a head line
+    const Ran patch = dispatched({"layout", file::toUtf8(root / "Resources" / "Interface Patch.prp"), "Options"});
+    REQUIRE(patch.code == 0);
+    CHECK(patch.out.find("game reads : this copy\n") != std::string::npos);
+    const Ran baseOne = dispatched({"layout", file::toUtf8(root / "Resources" / "Interface.prp"), "Options"});
+    REQUIRE(baseOne.code == 0);
+    CHECK(baseOne.out.find("game reads : the copy of Interface Patch.prp, which carries this window again\n") !=
+          std::string::npos);
 }
