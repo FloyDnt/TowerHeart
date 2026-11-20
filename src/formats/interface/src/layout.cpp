@@ -490,6 +490,16 @@ std::string pictureDrawnText(const Control& control, u32 fieldId)
     return "no picture field";
 }
 
+const char* pictureDrawnWord(const Control& control, u32 fieldId)
+{
+    if (drawsPicture(control, fieldId)) {
+        return "yes";
+    }
+    return pictureStanding(control.kind, fieldId) == PictureStanding::NotKnown && control.reference(fieldId) != nullptr
+               ? "not known"
+               : "no";
+}
+
 bool isTextKey(std::string_view text)
 {
     return std::count(text.begin(), text.end(), '@') >= 2;
@@ -678,6 +688,16 @@ Span placeAlong(const Control& control, Axis axis, i32 parent)
     case AlignMode::Pixels: break;
     }
     return Span{control.number(f.start).value_or(0), pixelSize};
+}
+
+ControlPlace placeControl(const Control& control, const ControlPlace* parent)
+{
+    ControlPlace out;
+    out.across = placeAlong(control, Axis::Across, parent != nullptr ? parent->across.size : kDesignWidth);
+    out.down = placeAlong(control, Axis::Down, parent != nullptr ? parent->down.size : kDesignHeight);
+    out.screenLeft = (parent != nullptr ? parent->screenLeft : 0) + out.across.start;
+    out.screenTop = (parent != nullptr ? parent->screenTop : 0) + out.down.start;
+    return out;
 }
 
 void forEachControl(const Layout& layout, const std::function<void(const Control&, size_t depth)>& visit)

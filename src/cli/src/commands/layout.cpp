@@ -65,9 +65,17 @@ std::string referenceColumn(const ui::Control& control, const exporter::LayoutRe
             continue;
         }
         const std::string& shown = ref.hasName ? ref.name : ref.chunk;
+        if (resolved.kind == ui::ReferenceKind::Picture) {
+            // every picture field by its id, with what the game draws of it
+            const std::string drawn = ui::pictureDrawnWord(control, field.id);
+            parts.push_back(
+                str::format("{} {}{}{}", field.id, shown, resolved.resolved ? "" : " (unresolved)",
+                            drawn == "yes" ? " (drawn)" : " (" + (drawn == "no" ? "not drawn" : drawn) + ")"));
+            continue;
+        }
         const std::string label = std::string(ui::referenceKindName(resolved.kind)) + " " + shown;
         if (std::find(seen.begin(), seen.end(), label) != seen.end()) {
-            continue; // the same picture named once by name and once by chunk
+            continue; // the same model or font named twice
         }
         seen.push_back(label);
         parts.push_back(resolved.resolved ? label : label + " (unresolved)");
@@ -82,20 +90,26 @@ std::string referenceColumn(const ui::Control& control, const exporter::LayoutRe
     return out;
 }
 
-void printControl(const ui::Control& control, size_t depth, const exporter::LayoutResolver& resolver)
+void printControl(const ui::Control& control, const ui::ControlPlace* parent, size_t depth,
+                  const exporter::LayoutResolver& resolver)
 {
-    std::string place = str::format("{},{} {}x{}", control.left, control.top, control.width, control.height);
+    // the place by the rule inside the parent; the pixel fields beside it where they differ
+    const ui::ControlPlace placed = ui::placeControl(control, parent);
+    const std::string place =
+        str::format("{},{} {}x{}", placed.across.start, placed.down.start, placed.across.size, placed.down.size);
+    const std::string pixels = str::format("{},{} {}x{}", control.left, control.top, control.width, control.height);
     std::string name = control.name;
     if (control.parentField == ui::controlField::kTabPages) {
         name += " (page)";
     } else if (control.parentField == ui::controlField::kScrollBar) {
         name += " (scroll bar)";
     }
-    line("{}{} {} {}{}{}", std::string(depth * 2, ' '), pad(ui::controlKindName(control.kind), 11),
+    line("{}{} {} {}{}{}{}", std::string(depth * 2, ' '), pad(ui::controlKindName(control.kind), 11),
          pad(name, std::max<size_t>(1, 30 - std::min<size_t>(28, depth * 2))), pad(place, 20),
-         control.visible ? "" : "hidden  ", referenceColumn(control, resolver));
+         pixels == place ? "" : "pixels " + pixels + "  ", control.visible ? "" : "hidden  ",
+         referenceColumn(control, resolver));
     for (const ui::Control& child : control.children) {
-        printControl(child, depth + 1, resolver);
+        printControl(child, &placed, depth + 1, resolver);
     }
 }
 
@@ -247,12 +261,15 @@ void printLayoutTree(const LayoutCommand& command, const ui::Layout& layout, con
                                 : "the copy of " + reads + ", which carries this window again");
     line("controls   : {} in {} levels, {} at the root; design space {} x {}", layout.controlCount(), layout.depth(),
          layout.roots.size(), ui::kDesignWidth, ui::kDesignHeight);
+    line("places     : by the alignment fields, as the game places a control at 1920 x 1080; the pixel fields "
+         "beside where they differ");
+    line("pictures   : by field; drawn where the game draws them, the frame 50 and the ground 51 with their chunk");
     if (!textNote.empty()) {
         line("text       : {}", textNote);
     }
     line("");
     for (const ui::Control& root : layout.roots) {
-        printControl(root, 0, resolver);
+        printControl(root, nullptr, 0, resolver);
     }
 }
 

@@ -51,8 +51,9 @@ struct ViewControl
     const ui::Control* control = nullptr;
     size_t parent = kNoParent;
     size_t depth = 0;
-    /// Its place inside its parent by the alignment fields (ui::placeAlong),
-    /// in a parent of the size the rule gave it.
+    /// Its place inside its parent by the alignment fields (ui::placeControl),
+    /// in a parent of the size the rule gave it, and on the screen.
+    ui::ControlPlace place;
     ui::Span across;
     ui::Span down;
     /// That place added to the place of every control above it.

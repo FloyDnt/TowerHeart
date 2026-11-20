@@ -366,6 +366,28 @@ struct Span
 /// across, 1 and 2 down). A 3D model without a size is a point: its middle.
 [[nodiscard]] Span placeAlong(const Control& control, Axis axis, i32 parent);
 
+/// Where the game puts a control at 1920 x 1080: its span along each axis
+/// inside its parent by the rule (placeAlong), and the screen point of its
+/// top left corner, that start added to the screen place of its parent; a
+/// 3D model without a size is a point, its middle.
+struct ControlPlace
+{
+    Span across;
+    Span down;
+    i32 screenLeft = 0;
+    i32 screenTop = 0;
+};
+
+/// The place of `control` inside `parent`, the place of its parent, or the
+/// design space for a root (null): the parent's size is its span, 0 for a
+/// parent of no size.
+[[nodiscard]] ControlPlace placeControl(const Control& control, const ControlPlace* parent);
+
+/// What the game is known to draw of a picture field of the control, as one
+/// word: "yes", "no" (a name alone, the zero byte, 54 or 55), "not known"
+/// (the states of a button, the pieces of tabs, gauges and scroll bars).
+[[nodiscard]] const char* pictureDrawnWord(const Control& control, u32 fieldId);
+
 /// Calls `visit` on every control of the layout, parents before children.
 void forEachControl(const Layout& layout, const std::function<void(const Control&, size_t depth)>& visit);
 

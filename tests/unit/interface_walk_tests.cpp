@@ -372,3 +372,56 @@ TEST_CASE("thcli layout says which copy of a window the game reads", "[layout][w
     CHECK(baseOne.out.find("game reads : the copy of Interface Patch.prp, which carries this window again\n") !=
           std::string::npos);
 }
+
+namespace {
+
+/// The control of a window document of thcli layout --json by its name, depth first.
+const json::Value* controlNamed(const json::Value& controls, std::string_view name)
+{
+    for (const json::Value& control : controls.asArray()) {
+        if (control.get("name").asString() == name) {
+            return &control;
+        }
+        if (const json::Value* below = controlNamed(control.get("children"), name)) {
+            return below;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("thcli layout gives the place by the rule and what the game draws of every picture", "[layout][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::string patch = file::toUtf8(root / "Resources" / "Interface Patch.prp");
+    const Ran ran = dispatched({"layout", patch, "Options", "--json"});
+    REQUIRE(ran.code == 0);
+    const Result<json::Value> document = json::parse(ran.out);
+    REQUIRE(document);
+    const json::Value& roots = document->get("layouts").asArray().front().get("roots");
+    // OptionsPnl: 706 in its pixel field, 1 185 by its far percent; Column centred in it
+    const json::Value* panel = controlNamed(roots, "OptionsPnl");
+    REQUIRE(panel != nullptr);
+    CHECK(panel->get("left").asInt() == 706);
+    CHECK(panel->get("place").get("left").asInt() == 1185);
+    CHECK(panel->get("screen").get("width").asInt() == 600);
+    const json::Value* column = controlNamed(roots, "Column");
+    REQUIRE(column != nullptr);
+    CHECK(column->get("place").get("left").asInt() == 25);
+    CHECK(column->get("screen").get("left").asInt() == 1210);
+    CHECK(column->get("screen").get("top").asInt() == -20);
+    CHECK(controlNamed(roots, "BackBtn")->get("screen").get("left").asInt() == 1395);
+    // the picture fields: drawn where 50 and 51 carry their chunk
+    CHECK(column->get("fields").get("frameName").get("drawn").asString() == "yes");
+    CHECK(column->get("fields").get("background").get("drawn").asString() == "no");
+    CHECK(panel->get("fields").get("frameName").get("drawn").asString() == "no");
+    CHECK(controlNamed(roots, "AudioBtn")->get("fields").get("highlightName").get("drawn").asString() == "not known");
+    // the text listing: the place by the rule, the pixel fields beside it
+    const Ran text = dispatched({"layout", patch, "Options"});
+    REQUIRE(text.code == 0);
+    CHECK(text.out.find("OptionsPnl                     1185,0 600x1080     pixels 706,0 600x1080") !=
+          std::string::npos);
+    CHECK(text.out.find("50 Main_Window_Frame.TIF[0] (drawn)") != std::string::npos);
+    CHECK(text.out.find("50 Main_Window_Frame.TIF[0] (not drawn)") != std::string::npos);
+}

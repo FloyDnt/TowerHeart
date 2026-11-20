@@ -19,19 +19,17 @@ void spread(const ui::Span& span, i32 origin, i32& start, i32& size)
 void layOut(const std::vector<ui::Control>& controls, const ViewControl* parent, size_t parentIndex,
             std::vector<ViewControl>& out)
 {
-    const bool inside = parent != nullptr && parent->sized;
-    const i32 parentWidth = parent == nullptr ? ui::kDesignWidth : (inside ? parent->rect.width : 0);
-    const i32 parentHeight = parent == nullptr ? ui::kDesignHeight : (inside ? parent->rect.height : 0);
     for (const ui::Control& control : controls) {
         ViewControl view;
         view.control = &control;
         view.parent = parentIndex;
         view.depth = parent != nullptr ? parent->depth + 1 : 0;
-        view.across = ui::placeAlong(control, ui::Axis::Across, parentWidth);
-        view.down = ui::placeAlong(control, ui::Axis::Down, parentHeight);
+        view.place = ui::placeControl(control, parent != nullptr ? &parent->place : nullptr);
+        view.across = view.place.across;
+        view.down = view.place.down;
         view.sized = view.across.size > 0 && view.down.size > 0;
-        spread(view.across, parent != nullptr ? parent->rect.left : 0, view.rect.left, view.rect.width);
-        spread(view.down, parent != nullptr ? parent->rect.top : 0, view.rect.top, view.rect.height);
+        spread(view.across, view.place.screenLeft - view.across.start, view.rect.left, view.rect.width);
+        spread(view.down, view.place.screenTop - view.down.start, view.rect.top, view.rect.height);
         view.ownVisible = control.visible;
         view.consoleOnly = control.number(ui::controlField::kPlatforms) == 1;
         view.shown = control.visible && !view.consoleOnly && (parent == nullptr || parent->shown);
