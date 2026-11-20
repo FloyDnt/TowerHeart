@@ -6,6 +6,7 @@
 #include <th/core/strings.hpp>
 #include <th/lab/script_edit.hpp>
 #include <th/map/map.hpp>
+#include <th/script/compile.hpp>
 
 #include <exception>
 #include <optional>
@@ -16,32 +17,25 @@ namespace {
 
 constexpr const char* kCancelledMessage = JobsPart::kCancelledMessage;
 
-/// One Lua chunk of a file, addressed the way a script key spells it: the
-/// selector is a record name on a map, a record chunk or name in a pack, or
-/// the number of the chunk among the ones the file carries; `which` picks one
-/// chunk of a record holding several.
+/// One Lua chunk of a file, addressed the way a script key spells it: on a
+/// map or a pack a selector as `thcli script` takes it (a record name or
+/// number on a map, the walk to the block of any other chunk of a map, a
+/// record chunk or name in a pack, the path of a campaign record), in any
+/// other file the number of the chunk among the ones its bytes carry; `which`
+/// picks one chunk of a record holding several.
 struct FoundScript
 {
     std::string name;
     std::string title;
     std::string storedSource;
-    Bytes bytecode;
+    Bytes bytecode; // empty for a condition, which keeps its source alone
+    /// What a script request names the chunk by, and why its place is not
+    /// written; empty for a chunk of a file that is no map and no pack.
+    std::string requestName;
+    std::optional<std::string> refusal;
+    std::string kind; // a chunk of a map named by a walk: its kind
+    bool sourceOnly = false;
 };
-
-/// The chunks a record keeps: a pack holds byte code as a field of an entity
-/// template, and the field id depends on the class of the record, so the
-/// chunks are found in the bytes rather than looked up by field.
-void addRecordChunks(ByteSpan bytes, const std::string& name, const std::string& title, std::vector<FoundScript>& out)
-{
-    for (const Span& span : script::findChunks(bytes)) {
-        FoundScript found;
-        found.name = name;
-        found.title = title;
-        const auto begin = bytes.begin() + static_cast<ptrdiff_t>(span.offset);
-        found.bytecode.assign(begin, begin + static_cast<ptrdiff_t>(span.size()));
-        out.push_back(std::move(found));
-    }
-}
 
 /// The number a purely numeric selector stands for.
 std::optional<u64> asIndex(const std::string& text)
@@ -56,85 +50,60 @@ std::optional<u64> asIndex(const std::string& text)
     }
 }
 
-/// The chunks of a record of a pack with the source its block keeps: the field
-/// that holds the block depends on the class of the record.
-void addPackRecordChunks(ByteSpan record, const std::string& name, const std::string& title,
-                         std::vector<FoundScript>& out)
+FoundScript foundOf(ByteSpan file, const lab::FileScript& script)
 {
-    for (const project::RecordChunk& held : project::recordChunks(record)) {
-        FoundScript one;
-        one.name = name;
-        one.title = title;
-        one.storedSource = held.stored;
-        const auto begin = record.begin() + static_cast<ptrdiff_t>(held.span.offset);
-        one.bytecode.assign(begin, begin + static_cast<ptrdiff_t>(held.span.size()));
-        out.push_back(std::move(one));
+    FoundScript one;
+    one.name = script.name;
+    one.title = script.title;
+    one.storedSource = script.stored.value_or(std::string());
+    const ByteSpan code =
+        file.subspan(static_cast<size_t>(script.bytecode.offset), static_cast<size_t>(script.bytecode.size()));
+    one.bytecode.assign(code.begin(), code.end());
+    one.requestName = script.selector;
+    one.refusal = lab::scriptPlaceRefusal(script.place);
+    if (lab::namedByWalk(script.place)) {
+        one.kind = lab::scriptPlaceName(script.place);
     }
+    one.sourceOnly = script.place == lab::ScriptPlace::EntityCondition;
+    return one;
 }
 
-/// The scripts of a map file the selector names: by record name, or by the
-/// number of the script among the ones the map carries.
-Status addMapScripts(const Bytes& data, const std::filesystem::path& path, const std::string& selector,
-                     std::vector<FoundScript>& found)
+/// The chunks of a map or a pack the selector names (lab::scriptsNamed()).
+Result<std::vector<FoundScript>> namedScripts(const std::shared_ptr<const Bytes>& data,
+                                              const std::filesystem::path& path, const std::string& selector)
 {
+    Result<lab::EditableFile> file = lab::openEditable(data, file::extension(path));
+    if (!file) {
+        return file.error();
+    }
+    Result<std::vector<lab::FileScript>> named = lab::scriptsNamed(*file, selector);
+    if (!named) {
+        return named.error();
+    }
+    std::vector<FoundScript> out;
+    for (const lab::FileScript& script : *named) {
+        out.push_back(foundOf(file->bytes(), script));
+    }
+    return out;
+}
+
+/// A loose byte code file or the quest file: the chunk of the raw bytes the
+/// number names, or the one chunk a file of one holds.
+std::vector<FoundScript> looseScript(const Bytes& data, const std::filesystem::path& path, const std::string& selector)
+{
+    const std::vector<Span> spans = script::findChunks(data);
     const std::optional<u64> index = asIndex(selector);
-    Result<map::Map> parsed = map::parseMap(data, path);
-    if (!parsed) {
-        return Status(parsed.error());
+    const std::optional<size_t> picked = selector.empty() && spans.size() == 1 ? std::optional<size_t>(0)
+                                         : index && *index < spans.size()      ? std::optional<size_t>(*index)
+                                                                               : std::nullopt;
+    if (!picked) {
+        return {};
     }
-    for (size_t i = 0; i < parsed->scripts.size(); ++i) {
-        map::ScriptEntry& entry = parsed->scripts[i];
-        const bool wanted = (!selector.empty() && str::iequals(entry.name, selector)) || (index && *index == i);
-        if (entry.bytecode.empty() || !wanted) {
-            continue;
-        }
-        FoundScript one;
-        one.name = entry.name;
-        one.storedSource = std::move(entry.source);
-        one.bytecode = std::move(entry.bytecode);
-        found.push_back(std::move(one));
-    }
-    return Status::success();
-}
-
-/// The chunks of a pack the selector names: a campaign record of the system
-/// pack, or the records of that chunk or name.
-Status addPackScripts(const Bytes& data, const std::string& selector, std::vector<FoundScript>& found)
-{
-    Result<container::Pack> opened = container::Pack::fromMemory(data);
-    if (!opened) {
-        return Status(opened.error());
-    }
-    // a campaign record of the system pack is addressed by the field path
-    // that reaches it, since it carries no chunk of its own
-    if (const std::optional<project::PackScriptRecord> at = project::findPackScriptRecord(*opened, selector)) {
-        const ByteSpan record =
-            opened->bytes().subspan(static_cast<size_t>(at->span.offset), static_cast<size_t>(at->span.size()));
-        addPackRecordChunks(record, selector, at->name, found);
-    }
-    for (const container::Entry& item : opened->topList().entries) {
-        for (const container::AssetRecord& record : opened->recordsOf(item.id)) {
-            if (str::iequals(record.chunk, selector) || (!record.name.empty() && str::iequals(record.name, selector))) {
-                addPackRecordChunks(opened->recordBytes(record), record.chunk, record.name, found);
-            }
-        }
-    }
-    return Status::success();
-}
-
-/// A loose byte code file, the quest file, or a name nothing carried: the
-/// chunks of the raw bytes, addressed by number.
-void addLooseScript(const Bytes& data, const std::filesystem::path& path, const std::string& selector,
-                    std::vector<FoundScript>& found)
-{
-    const std::optional<u64> index = asIndex(selector);
-    std::vector<FoundScript> all;
-    addRecordChunks(data, file::toUtf8(path.filename()), {}, all);
-    if (selector.empty() && all.size() == 1) {
-        found.push_back(std::move(all.front()));
-    } else if (index && *index < all.size()) {
-        found.push_back(std::move(all[static_cast<size_t>(*index)]));
-    }
+    FoundScript one;
+    one.name = file::toUtf8(path.filename());
+    const auto begin = data.begin() + static_cast<ptrdiff_t>(spans[*picked].offset);
+    one.bytecode.assign(begin, begin + static_cast<ptrdiff_t>(spans[*picked].size()));
+    return {std::move(one)};
 }
 
 /// The chunk the selector names in the bytes of the file at `path`, those a
@@ -144,17 +113,14 @@ Result<FoundScript> findScript(const std::shared_ptr<const Bytes>& data, const s
 {
     const container::FileKind kind = container::detectFileKind(*data, data->size());
     std::vector<FoundScript> found;
-    if (kind == container::FileKind::MapFile) {
-        if (Status read = addMapScripts(*data, path, selector, found); !read) {
-            return read.error();
+    if (kind == container::FileKind::MapFile || kind == container::FileKind::ResourcePack) {
+        Result<std::vector<FoundScript>> named = namedScripts(data, path, selector);
+        if (!named) {
+            return named.error();
         }
-    } else if (kind == container::FileKind::ResourcePack) {
-        if (Status read = addPackScripts(*data, selector, found); !read) {
-            return read.error();
-        }
-    }
-    if (found.empty()) {
-        addLooseScript(*data, path, selector, found);
+        found = std::move(*named);
+    } else {
+        found = looseScript(*data, path, selector);
     }
     if (found.empty()) {
         return Error("no script " + (selector.empty() ? std::string("in ") + file::toUtf8(path) : selector) + " in " +
@@ -181,38 +147,60 @@ struct ScriptAt
 /// What a script request of the open chunk needs (OpenScript): the name that
 /// gives it in its file, its numerals, whether its stored source compiles to
 /// it, and why it cannot be written.
-void noteEditFacts(SourcePart::OpenScript& open, const ScriptAt& at, const Bytes& bytecode)
+void noteEditFacts(SourcePart::OpenScript& open, const FoundScript& found)
 {
     open.numerals = script::numeralsOf(open.chunk);
     if (!open.storedSource.empty()) {
         const script::Compiled stored = script::compile(open.storedSource, open.numerals);
-        open.storedCompiles = stored && *stored == bytecode;
+        open.storedCompiles = stored && *stored == found.bytecode;
     }
-    Result<lab::EditableFile> file = lab::openEditable(at.data, file::extension(at.path));
-    if (!file || (file->kind != container::FileKind::MapFile && file->kind != container::FileKind::ResourcePack)) {
-        open.editRefusal = "a script of this file is not written: only the records of a map and of a pack are";
+    if (found.requestName.empty()) {
+        open.editRefusal = "a script of this file is not written: only the chunks of a map and of a pack are";
         return;
     }
-    std::string name = at.selector;
-    Result<lab::FileScript> found = lab::findScript(*file, name);
-    if (!found) {
-        name = at.selector + "#" + std::to_string(at.which);
-        found = lab::findScript(*file, name);
+    open.requestName = found.requestName;
+    if (found.refusal) {
+        open.editRefusal = *found.refusal;
     }
-    if (!found) {
-        open.editRefusal = found.error().message;
+}
+
+/// A condition: no byte code to list or decompile; the chunk its source
+/// compiles to stands in for the mentions, none when it is no Lua.
+void readCondition(SourcePart::OpenScript& open, const FoundScript& found)
+{
+    open.sourceOnly = true;
+    open.requestName = found.requestName;
+    open.sourceError = "the file keeps no byte code for a condition, only its source";
+    const script::Compiled compiled = script::compile(open.storedSource);
+    open.storedCompiles = static_cast<bool>(compiled);
+    if (!compiled) {
         return;
     }
-    const ByteSpan held =
-        file->bytes().subspan(static_cast<size_t>(found->bytecode.offset), static_cast<size_t>(found->bytecode.size()));
-    if (!std::equal(held.begin(), held.end(), bytecode.begin(), bytecode.end())) {
-        open.editRefusal = at.selector + " names another chunk of the file for a write";
-        return;
+    if (Result<script::LuaChunk> chunk = script::parseChunk(*compiled)) {
+        open.chunk = std::move(*chunk);
     }
-    open.requestName = std::move(name);
-    if (std::optional<std::string> refusal = lab::scriptPlaceRefusal(found->place)) {
-        open.editRefusal = *refusal;
+}
+
+/// The byte code listed and decompiled.
+Status readByteCode(SourcePart::OpenScript& open, const FoundScript& found, const JobsPart::JobProgress& progress)
+{
+    Result<script::LuaChunk> chunk = script::parseChunk(found.bytecode);
+    if (!chunk) {
+        return chunk.error();
     }
+    progress(0.5f, "listing the byte code");
+    open.listing = script::disassemble(*chunk);
+    progress(0.7f, "rebuilding the source");
+    // the two records the decompiler refuses are named in the note of the
+    // format; the document shows the listing and says why
+    if (Result<std::string> source = script::decompile(*chunk)) {
+        open.source = std::move(*source);
+    } else {
+        open.sourceError = source.error().message;
+    }
+    open.chunk = std::move(*chunk);
+    noteEditFacts(open, found);
+    return Status::success();
 }
 
 /// The chunk read, listed and decompiled on the worker, with what an edit of it needs.
@@ -234,27 +222,19 @@ readScript(ScriptAt at, const AssetRef& ref, const JobsPart::JobProgress& progre
     if (cancel.cancelled()) {
         return Error(kCancelledMessage);
     }
-    Result<script::LuaChunk> chunk = script::parseChunk(found->bytecode);
-    if (!chunk) {
-        return chunk.error();
-    }
     auto open = std::make_shared<SourcePart::OpenScript>();
     open->ref = ref;
-    open->name = std::move(found->name);
-    open->title = std::move(found->title);
-    open->storedSource = std::move(found->storedSource);
-    progress(0.5f, "listing the byte code");
-    open->listing = script::disassemble(*chunk);
-    progress(0.7f, "rebuilding the source");
-    // the two records the decompiler refuses are named in the note of the
-    // format; the document shows the listing and says why
-    if (Result<std::string> source = script::decompile(*chunk)) {
-        open->source = std::move(*source);
-    } else {
-        open->sourceError = source.error().message;
+    open->name = found->name;
+    open->title = found->title;
+    open->storedSource = found->storedSource;
+    open->kind = found->kind;
+    if (found->sourceOnly) {
+        readCondition(*open, *found);
+        return open;
     }
-    open->chunk = std::move(*chunk);
-    noteEditFacts(*open, at, found->bytecode);
+    if (Status read = readByteCode(*open, *found, progress); !read) {
+        return read.error();
+    }
     return open;
 }
 

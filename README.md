@@ -59,10 +59,12 @@ on the command line.
      ![A map with the Map panel, its environment zones and map states, and a zone in the Inspector](media/map-panel.png)
    - The **Cutscenes** panel, next to *Map*, lists every cutscene of the open map with its events; a
      click on a row shows, in the *Inspector*, the camera, the line of dialogue as text, the voice
-     file and the Lua the event runs.
+     file and the Lua the event runs; a double click on a script event opens its script.
      ![The cutscenes of a map](media/cutscenes-panel.png)
    - A **script** opens as source decompiled from the byte code, as a listing or as stored; the
-     panel on the right lists the objects that mention it.
+     panel on the right lists the objects that mention it. Every chunk of a map opens so: a record of
+     item 25, a script of the map itself, a script event of a cutscene, and the condition of a line of
+     a spawner, which shows its source and says that the file keeps no byte code for it.
      ![A script of a map](media/script-viewer.png)
 5. **Export.** Select assets in the table and pick *Export selected...* from the context menu (or
    *File → Export...* for the open one). Choose a folder and a preset; the run shows up in the
@@ -339,10 +341,10 @@ without a domain under a node of their own. Under a quest stand its three text k
 language picked, its properties, and what ties it: the call sites of the nine quest functions that enable,
 complete, count and read it, and every call of its own OnCompleted chunk. The sites are read off the byte code
 of every chunk of the installation in a job when the document opens, and the status line says how long that
-took. A double click on a site opens its script with the line of the call tinted (a chunk of a map no script
-name reaches yet says so and does not open); a site in the condition of a line of a spawner, Lua the map keeps
-as source alone, opens the map with that spawner selected and framed; a double click on a row that names
-another quest goes to that quest. A site says that a chunk makes the call, never under which condition. The
+took. A double click on a site opens its script with the line of the call tinted, every chunk of a map by the
+walk to its block as `thcli script` lists it; a site in the condition of a line of a spawner, Lua the map keeps
+as source alone, opens that condition the same way, and the row *the spawner* under it opens the map with that
+spawner selected and framed; a double click on a row that names another quest goes to that quest. A site says that a chunk makes the call, never under which condition. The
 search shows the quests whose name, key or string holds the text with the domains above them open, and the
 rows opened and shut by hand are kept across searches: a cleared search gives the tree as it was.
 

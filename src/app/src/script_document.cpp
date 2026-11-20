@@ -59,6 +59,35 @@ u64 constantCount(const script::LuaFunction& function)
     return total;
 }
 
+/// The head of the status line: the name of the chunk, its file and the
+/// counts of its byte code, or for a condition that the file keeps none.
+QString statusHead(const AppContext::OpenScript& open)
+{
+    // a record by its title, a chunk of a map outside its records by its kind
+    const std::string& beside = open.kind.empty() ? open.title : open.kind;
+    const QString name = asQt(open.name) + (beside.empty() ? QString() : QStringLiteral(" (%1)").arg(asQt(beside)));
+    const QString where = asQt(file::toUtf8(open.ref.file));
+    if (open.sourceOnly) {
+        return QStringLiteral("%1 - %2: the file keeps the source of a condition alone and no byte code; the game "
+                              "compiles it%3")
+            .arg(name, where,
+                 open.storedCompiles ? QStringLiteral(", and it compiles here")
+                                     : QStringLiteral(", and here it is no Lua"));
+    }
+    const script::LuaFunction& main = open.chunk.main;
+    QString head = QStringLiteral("%1 - %2, %3 bytes, %4 function%5, %6 instructions, %7 constants")
+                       .arg(name, where)
+                       .arg(open.chunk.size)
+                       .arg(main.functionCount())
+                       .arg(main.functionCount() == 1 ? QString() : QStringLiteral("s"))
+                       .arg(instructionCount(main))
+                       .arg(constantCount(main));
+    if (!open.sourceError.empty()) {
+        head += QStringLiteral("; no source: %1").arg(asQt(open.sourceError));
+    }
+    return head;
+}
+
 } // namespace
 
 ScriptDocument::ScriptDocument(AppContext& context, QWidget* parent) : QWidget(parent), m_context(context)
@@ -350,13 +379,18 @@ void ScriptDocument::showScript()
     stopEditing();
 
     // a chunk the decompiler refuses has no rebuilt source, and only a record
-    // of a map keeps one beside the byte code
+    // of a map keeps one beside the byte code; a condition keeps its source
+    // alone, with no byte code to list
     const bool hasSource = open->sourceError.empty();
     const bool hasStored = !open->storedSource.empty();
     m_loading = true;
     setViewEnabled(Source, hasSource);
+    setViewEnabled(Listing, !open->sourceOnly);
     setViewEnabled(Stored, hasStored);
-    if ((m_view->currentIndex() == Source && !hasSource) || (m_view->currentIndex() == Stored && !hasStored)) {
+    if (open->sourceOnly) {
+        m_view->setCurrentIndex(Stored);
+    } else if ((m_view->currentIndex() == Source && !hasSource) || (m_view->currentIndex() == Stored && !hasStored) ||
+               m_view->currentIndex() < 0) {
         m_view->setCurrentIndex(hasSource ? Source : Listing);
     }
     m_loading = false;
@@ -392,19 +426,7 @@ void ScriptDocument::showText()
     default: m_text->setPlainText(asQt(open->source)); break;
     }
 
-    const script::LuaFunction& main = open->chunk.main;
-    m_statusHead =
-        QStringLiteral("%1%2 - %3, %4 bytes, %5 function%6, %7 instructions, %8 constants")
-            .arg(asQt(open->name), open->title.empty() ? QString() : QStringLiteral(" (%1)").arg(asQt(open->title)),
-                 asQt(file::toUtf8(open->ref.file)))
-            .arg(open->chunk.size)
-            .arg(main.functionCount())
-            .arg(main.functionCount() == 1 ? QString() : QStringLiteral("s"))
-            .arg(instructionCount(main))
-            .arg(constantCount(main));
-    if (!open->sourceError.empty()) {
-        m_statusHead += QStringLiteral("; no source: %1").arg(asQt(open->sourceError));
-    }
+    m_statusHead = statusHead(*open);
     showMatches();
 }
 
@@ -498,6 +520,12 @@ ScriptDocument::StartText ScriptDocument::startText() const
         return {};
     }
     const bool stored = !open->storedSource.empty();
+    if (open->sourceOnly) {
+        return {asQt(open->storedSource),
+                QStringLiteral("Editing the condition: the file keeps its source alone, no byte code; Apply compiles "
+                               "the text to check it and writes its lines"),
+                true};
+    }
     if (stored && open->storedCompiles) {
         return {asQt(open->storedSource),
                 QStringLiteral("Editing the stored source, which compiles to the byte code "

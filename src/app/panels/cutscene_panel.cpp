@@ -170,7 +170,7 @@ CutscenePanel::CutscenePanel(AppContext& context, QWidget* parent) : QWidget(par
     m_tree->setToolTip(QStringLiteral("Cutscene bodies of the map file: every scene, its tracks and the events on "
                                       "them in the order the editor listed them. Picking a camera event stands the "
                                       "viewport in that camera; picking an event with an actor selects the entity of "
-                                      "that script name."));
+                                      "that script name; a double click on a script event opens its script."));
 
     m_counts = new QLabel;
     m_counts->setObjectName(QStringLiteral("hint"));
@@ -237,7 +237,7 @@ CutscenePanel::CutscenePanel(AppContext& context, QWidget* parent) : QWidget(par
     layout->addWidget(m_placeholder);
     layout->addWidget(m_body, 1);
 
-    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &CutscenePanel::onRowSelected);
+    connectTree();
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString& needle) {
         for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
             matches(*m_tree->topLevelItem(i), needle.trimmed());
@@ -272,6 +272,12 @@ CutscenePanel::CutscenePanel(AppContext& context, QWidget* parent) : QWidget(par
     });
 
     refresh();
+}
+
+void CutscenePanel::connectTree()
+{
+    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &CutscenePanel::onRowSelected);
+    connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* row, int) { openEventScript(row); });
 }
 
 CutscenePanel::~CutscenePanel()
@@ -420,6 +426,30 @@ void CutscenePanel::onRowSelected()
     selection.track = roleOf(*row, kTrackRole);
     selection.event = roleOf(*row, kEventRole);
     m_context.selectCutscene(selection);
+}
+
+void CutscenePanel::openEventScript(const QTreeWidgetItem* row)
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    const std::optional<AssetRef>& map = m_context.mapRef();
+    const int body = row != nullptr ? roleOf(*row, kBodyRole) : -1;
+    const int track = row != nullptr ? roleOf(*row, kTrackRole) : -1;
+    const int event = row != nullptr ? roleOf(*row, kEventRole) : -1;
+    if (!file || !map || body < 0 || track < 0 || event < 0) {
+        return;
+    }
+    const map::CutsceneEvent& picked = file->cutsceneBodies[static_cast<size_t>(body)]
+                                           .tracks[static_cast<size_t>(track)]
+                                           .events[static_cast<size_t>(event)];
+    if (picked.recordClass != map::cutsceneEvent::kScript || picked.script.bytecode.empty()) {
+        return;
+    }
+    // the walk to the block of the event by the places of the body, the track
+    // and the event, which are their places in the file; the document names
+    // the chunk by its own selector
+    const std::string walk = "120/#@" + std::to_string(body) + "/20/#@" + std::to_string(track) + "/34/30/#@" +
+                             std::to_string(event) + "/30";
+    m_context.openScript(AppContext::scriptRef(map->file, walk), TabUse::Step);
 }
 
 QTreeWidgetItem* CutscenePanel::rowOf(int body, int track, int event) const

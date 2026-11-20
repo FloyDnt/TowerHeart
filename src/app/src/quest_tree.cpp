@@ -209,17 +209,21 @@ QuestRow siteRow(const lab::QuestLinks& links, size_t index, const std::string& 
         lab::questTie(site.function) != lab::QuestTie::Reads) {
         row.detail += "; follows the completion of " + chunk.name;
     }
-    // a condition is kept by a spawner of its map, which the row leads to;
-    // any other chunk no script name reaches says so
-    if (chunk.kind == lab::ChunkKind::EntityCondition) {
-        row.detail += "; the condition of a line of this spawner";
-        row.entity = chunk.entity;
-    } else if (!lab::chunkKindNamed(chunk.kind)) {
-        row.detail += "; no script name reaches this chunk yet";
-    }
     row.scriptFile = chunk.file;
     row.scriptSelector = chunk.selector;
     row.line = site.line;
+    // a condition opens at the line like any chunk; the spawner that keeps it
+    // is a row of its own under the site, which leads to the map
+    if (chunk.kind == lab::ChunkKind::EntityCondition) {
+        row.detail += "; the condition of a line of a spawner";
+        QuestRow spawner{Kind::Other, "the spawner", chunk.name.substr(0, chunk.name.find(" / ")),
+                         "entity " + std::to_string(chunk.entity) + ", selected in its map"};
+        spawner.scriptFile = chunk.file;
+        spawner.entity = chunk.entity;
+        row.children.push_back(std::move(spawner));
+    } else if (!lab::chunkKindNamed(chunk.kind) || chunk.selector.empty()) {
+        row.detail += "; no script name reaches this chunk";
+    }
     for (const size_t other : links.sitesOf(site.chunk)) {
         const lab::QuestSite& beside = links.sites[other];
         if (beside.quest == own) {

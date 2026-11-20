@@ -92,7 +92,12 @@ signals:
 
 private:
     void rebuild();
+    /// A pick of a row follows the scene, a double click on a script event opens its script.
+    void connectTree();
     void onRowSelected();
+    /// A script event of the row opened in the script document, by the walk
+    /// to its block.
+    void openEventScript(const QTreeWidgetItem* row);
     void onTextOpened();
     void onCutsceneSelected();
     /// The row of `selection`, or null when the tree has none.
