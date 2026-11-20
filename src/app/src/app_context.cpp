@@ -43,7 +43,7 @@ private:
 
 AppContext::AppContext(QObject* parent)
     : QObject(parent), m_project(m_jobs), m_edits(m_jobs, m_project), m_model(m_jobs, m_project),
-      m_media(m_jobs, m_project), m_window(m_jobs, m_project), m_sources(m_jobs, m_project),
+      m_media(m_jobs, m_project), m_window(m_jobs, m_project, m_edits), m_sources(m_jobs, m_project),
       m_text(m_jobs, m_project, m_edits), m_map(m_jobs, m_project, m_edits), m_cutscenes(m_project, m_map, m_text),
       m_exports(m_jobs, m_project)
 {
@@ -152,6 +152,7 @@ void AppContext::forwardDocumentSignals()
     connect(&m_media, &MediaPart::videoClosed, this, &AppContext::videoClosed);
     connect(&m_media, &MediaPart::videoFailed, this, &AppContext::videoFailed);
     connect(&m_window, &WindowPart::windowOpened, this, &AppContext::windowOpened);
+    connect(&m_window, &WindowPart::windowReread, this, &AppContext::windowReread);
     connect(&m_window, &WindowPart::windowClosed, this, &AppContext::windowClosed);
     connect(&m_window, &WindowPart::windowFailed, this, &AppContext::windowFailed);
     connect(&m_sources, &SourcePart::scriptOpened, this, &AppContext::scriptOpened);

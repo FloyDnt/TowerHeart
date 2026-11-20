@@ -1,27 +1,40 @@
 #include "window_view.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string_view>
 
 namespace th::app {
 
 namespace {
 
+/// Where a span lies in the design space: a span of no size is a point, the
+/// middle of a box of the size the view gives it.
+void spread(const ui::Span& span, i32 origin, i32& start, i32& size)
+{
+    start = origin + span.start - (span.size > 0 ? 0 : kUnsizedBox / 2);
+    size = span.size > 0 ? span.size : kUnsizedBox;
+}
+
 void layOut(const std::vector<ui::Control>& controls, const ViewControl* parent, size_t parentIndex,
             std::vector<ViewControl>& out)
 {
+    const bool inside = parent != nullptr && parent->sized;
+    const i32 parentWidth = parent == nullptr ? ui::kDesignWidth : (inside ? parent->rect.width : 0);
+    const i32 parentHeight = parent == nullptr ? ui::kDesignHeight : (inside ? parent->rect.height : 0);
     for (const ui::Control& control : controls) {
         ViewControl view;
         view.control = &control;
         view.parent = parentIndex;
         view.depth = parent != nullptr ? parent->depth + 1 : 0;
-        view.rect.left = control.left + (parent != nullptr ? parent->rect.left : 0);
-        view.rect.top = control.top + (parent != nullptr ? parent->rect.top : 0);
-        view.sized = control.width > 0 && control.height > 0;
-        view.rect.width = view.sized ? control.width : kUnsizedBox;
-        view.rect.height = view.sized ? control.height : kUnsizedBox;
+        view.across = ui::placeAlong(control, ui::Axis::Across, parentWidth);
+        view.down = ui::placeAlong(control, ui::Axis::Down, parentHeight);
+        view.sized = view.across.size > 0 && view.down.size > 0;
+        spread(view.across, parent != nullptr ? parent->rect.left : 0, view.rect.left, view.rect.width);
+        spread(view.down, parent != nullptr ? parent->rect.top : 0, view.rect.top, view.rect.height);
         view.ownVisible = control.visible;
-        view.shown = control.visible && (parent == nullptr || parent->shown);
+        view.consoleOnly = control.number(ui::controlField::kPlatforms) == 1;
+        view.shown = control.visible && !view.consoleOnly && (parent == nullptr || parent->shown);
         const size_t index = out.size();
         out.push_back(view);
         // the vector grows below: the parent is handed on as a copy
@@ -68,6 +81,15 @@ std::vector<ViewControl> viewControls(const ui::Layout& layout)
     return out;
 }
 
+size_t placedElsewhere(const std::vector<ViewControl>& controls)
+{
+    return static_cast<size_t>(std::count_if(controls.begin(), controls.end(), [](const ViewControl& view) {
+        const ui::Control& c = *view.control;
+        return std::abs(view.across.start - c.left) > 1 || std::abs(view.across.size - c.width) > 1 ||
+               std::abs(view.down.start - c.top) > 1 || std::abs(view.down.size - c.height) > 1;
+    }));
+}
+
 std::optional<size_t> controlAt(const std::vector<ViewControl>& controls, i32 x, i32 y, bool hiddenToo)
 {
     for (size_t i = controls.size(); i > 0; --i) {
@@ -82,14 +104,18 @@ std::optional<size_t> controlAt(const std::vector<ViewControl>& controls, i32 x,
 std::vector<PictureUse> drawnPictures(const ui::Control& control)
 {
     std::vector<PictureUse> out;
+    // a panel that carries 63 is a root of a menu: OptionsPnl, of which the game drew nothing
+    constexpr u32 kBareRoot = 63;
     switch (control.kind) {
     case ui::ControlKind::Panel:
-    case ui::ControlKind::Button:
     case ui::ControlKind::ListBox:
     case ui::ControlKind::Memo:
     case ui::ControlKind::Edit:
+        if (control.kind == ui::ControlKind::Panel && control.field(kBareRoot) != nullptr) {
+            break;
+        }
         for (std::optional<PictureUse> use :
-             {pictureIn(control, 55, 51, PictureFill::Stretch), pictureIn(control, 54, 50, PictureFill::Frame)}) {
+             {pictureIn(control, 51, 55, PictureFill::Inside), pictureIn(control, 54, 50, PictureFill::Frame)}) {
             if (use) {
                 out.push_back(std::move(*use));
             }
@@ -149,6 +175,45 @@ std::array<DesignRect, 8> frameRects(const DesignRect& r, const std::array<Pictu
             DesignRect{r.left, bottom, leftWidth, bottomHeight},
             DesignRect{r.left + leftWidth, bottom, across, bottomHeight},
             DesignRect{right, bottom, rightWidth, bottomHeight}};
+}
+
+DesignRect insideFrame(const DesignRect& r, const std::array<PictureSize, 8>& p)
+{
+    const i32 across = std::max(0, r.width - p[0].width - p[2].width);
+    const i32 down = std::max(0, r.height - p[0].height - p[5].height);
+    return DesignRect{r.left + p[0].width, r.top + p[0].height, across, down};
+}
+
+std::vector<TextRun> textRuns(std::string_view text)
+{
+    std::vector<TextRun> out;
+    std::string words;
+    size_t at = 0;
+    while (at < text.size()) {
+        const size_t mark = text.find("<I=", at);
+        const size_t close = mark == std::string_view::npos ? mark : text.find('>', mark);
+        const std::string_view digits =
+            close == std::string_view::npos ? std::string_view() : text.substr(mark + 3, close - mark - 3);
+        const bool number = !digits.empty() && digits.size() <= 4 &&
+                            std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; });
+        if (!number) {
+            const size_t next = mark == std::string_view::npos ? text.size() : mark + 3;
+            words += text.substr(at, next - at);
+            at = next;
+            continue;
+        }
+        words += text.substr(at, mark - at);
+        if (!words.empty()) {
+            out.push_back(TextRun{std::move(words), -1});
+            words.clear();
+        }
+        out.push_back(TextRun{{}, std::stoi(std::string(digits))});
+        at = close + 1;
+    }
+    if (!words.empty()) {
+        out.push_back(TextRun{std::move(words), -1});
+    }
+    return out;
 }
 
 TextLook textLook(const ui::Control& control)

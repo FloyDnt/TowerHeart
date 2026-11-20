@@ -101,8 +101,19 @@ inline constexpr u32 kVisible = 27;     // one byte, 1 on nine controls in ten
 inline constexpr u32 kSerial = 33;      // a running number of the editor
 inline constexpr u32 kAlignWidth = 140; // 1 to 4, how the control follows the width of its parent
 inline constexpr u32 kAlignHeight = 141;
-inline constexpr u32 kTabPages = 61;  // tab control: the controls of its pages
-inline constexpr u32 kScrollBar = 68; // memo and list box: the scroll bar record
+inline constexpr u32 kTopOffset = 142; // pixels added to the edge a percent places
+inline constexpr u32 kBottomOffset = 143;
+inline constexpr u32 kLeftOffset = 144;
+inline constexpr u32 kRightOffset = 145;
+inline constexpr u32 kTopPercent = 146; // f32, a percentage of the size of the parent
+inline constexpr u32 kBottomPercent = 147;
+inline constexpr u32 kLeftPercent = 148;
+inline constexpr u32 kRightPercent = 149;
+inline constexpr u32 kWidthPercent = 150;
+inline constexpr u32 kHeightPercent = 151;
+inline constexpr u32 kPlatforms = 154; // 1 the console alone, 2 the PC alone; absent on both
+inline constexpr u32 kTabPages = 61;   // tab control: the controls of its pages
+inline constexpr u32 kScrollBar = 68;  // memo and list box: the scroll bar record
 } // namespace controlField
 
 /// The design space the coordinates live in: the farthest right edge and
@@ -213,6 +224,8 @@ struct Control
 
     [[nodiscard]] const Field* field(u32 fieldId) const;
     [[nodiscard]] std::optional<i32> number(u32 fieldId) const;
+    /// The four bytes of a number field read as a float (the percents).
+    [[nodiscard]] std::optional<f32> real(u32 fieldId) const;
     [[nodiscard]] const Reference* reference(u32 fieldId) const;
     /// The reference the type of the control reads as its text, when it has one.
     [[nodiscard]] const Reference* text() const;
@@ -272,6 +285,57 @@ struct LayoutDifference
 };
 
 [[nodiscard]] LayoutDifference compareLayouts(const Layout& first, const Layout& second);
+
+/// The two axes a control is placed along: across by field 140, down by 141.
+enum class Axis : u8
+{
+    Across,
+    Down
+};
+
+/// How a control follows its parent along one axis, the value of 140 or 141.
+enum class AlignMode : u8
+{
+    Pixels, // any other value: the pixel fields (6 controls across, 14 down)
+    Near,   // 1: the near edge a percent and an offset from the near edge of the parent
+    Far,    // 2: the far edge a percent and an offset from the far edge
+    Both,   // 3: both edges so, the size between them
+    Centre  // 4: the size of the pixel field, centred; percents and offsets aside
+};
+
+[[nodiscard]] AlignMode alignMode(const Control& control, Axis axis);
+
+/// The fields of one axis: the mode, the edge and size in pixels, the offsets
+/// and percents of the near and the far edge.
+struct AxisFields
+{
+    u32 mode = 0;
+    u32 start = 0; // 23 or 24
+    u32 size = 0;  // 25 or 26
+    u32 nearOffset = 0;
+    u32 farOffset = 0;
+    u32 nearPercent = 0;
+    u32 farPercent = 0;
+};
+
+[[nodiscard]] const AxisFields& axisFields(Axis axis);
+
+/// Where a control lies along one axis of its parent.
+struct Span
+{
+    i32 start = 0;
+    i32 size = 0;
+};
+
+/// The span the game gives the control along `axis` inside a parent `parent`
+/// pixels long (the design space for a root). Near: start = parent * near
+/// percent / 100 + near offset; Far: start = parent - (parent * far percent /
+/// 100 + far offset) - size; Both: the start as Near and the end where Far
+/// puts the far edge; Centre: (parent - size) / 2. The size is the pixel field
+/// but for Both; an absent field reads 0; a pixel is the whole part. Proven at
+/// 1920 x 1080 on the window Options by a frame of the game (modes 2, 3 and 4
+/// across, 1 and 2 down). A 3D model without a size is a point: its middle.
+[[nodiscard]] Span placeAlong(const Control& control, Axis axis, i32 parent);
 
 /// Calls `visit` on every control of the layout, parents before children.
 void forEachControl(const Layout& layout, const std::function<void(const Control&, size_t depth)>& visit);

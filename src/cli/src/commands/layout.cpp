@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 
 namespace th::cli {
@@ -105,10 +106,40 @@ struct LayoutCommand
     std::filesystem::path gameRoot;
     std::string wanted;
     bool asJson = false;
+    /// The windows the patch pack beside a base pack carries again: the game
+    /// reads those from the patch pack (the eighth gate). Empty for any other pack.
+    std::set<std::string> patched;
 };
 
+constexpr std::string_view kPatchPack = "Interface Patch.prp";
+
+std::set<std::string> patchedWindows(const std::filesystem::path& path)
+{
+    std::set<std::string> out;
+    if (!str::iequals(file::toUtf8(path.filename()), "Interface.prp")) {
+        return out;
+    }
+    Result<container::Pack> patch = container::Pack::open(path.parent_path() / std::filesystem::path(kPatchPack));
+    if (!patch) {
+        return out;
+    }
+    const ui::LayoutLoader loader(*patch);
+    for (const container::AssetRecord& record : loader.layouts()) {
+        if (Result<ui::Layout> layout = loader.load(record)) {
+            out.insert(layout->name);
+        }
+    }
+    return out;
+}
+
+/// The pack whose copy of the window the game reads.
+std::string gameReads(const LayoutCommand& command, const std::string& window)
+{
+    return command.patched.contains(window) ? std::string(kPatchPack) : file::toUtf8(command.path.filename());
+}
+
 /// The entry of one window in the JSON list of every window.
-json::Value layoutSummaryJson(const ui::Layout& layout)
+json::Value layoutSummaryJson(const ui::Layout& layout, const std::string& reads)
 {
     json::Value entry = json::Value::object();
     entry.set("chunk", layout.chunk);
@@ -117,6 +148,7 @@ json::Value layoutSummaryJson(const ui::Layout& layout)
     entry.set("controls", static_cast<unsigned long long>(layout.controlCount()));
     entry.set("depth", static_cast<unsigned long long>(layout.depth()));
     entry.set("roots", static_cast<unsigned long long>(layout.roots.size()));
+    entry.set("gameReads", reads);
     return entry;
 }
 
@@ -126,8 +158,8 @@ int listLayouts(const LayoutCommand& command, const ui::LayoutLoader& loader)
     json::Value all = json::Value::array();
     size_t controls = 0;
     if (!command.asJson) {
-        line("{} {} {} {} {} {}", pad("chunk", 14), pad("window", 28), pad("global id", 10), pad("controls", 8),
-             pad("depth", 5), "roots");
+        line("{} {} {} {} {} {} {}", pad("chunk", 14), pad("window", 28), pad("global id", 10), pad("controls", 8),
+             pad("depth", 5), pad("roots", 5), "the game reads");
     }
     for (const container::AssetRecord& record : loader.layouts()) {
         Result<ui::Layout> parsed = loader.load(record);
@@ -135,13 +167,14 @@ int listLayouts(const LayoutCommand& command, const ui::LayoutLoader& loader)
             return fail(parsed.error().message);
         }
         controls += parsed->controlCount();
+        const std::string reads = gameReads(command, parsed->name);
         if (command.asJson) {
-            all.push(layoutSummaryJson(*parsed));
+            all.push(layoutSummaryJson(*parsed, reads));
             continue;
         }
-        line("{} {} {} {} {} {}", pad(parsed->chunk, 14), pad(parsed->name, 28),
+        line("{} {} {} {} {} {} {}", pad(parsed->chunk, 14), pad(parsed->name, 28),
              pad(std::to_string(parsed->globalId), 10), pad(std::to_string(parsed->controlCount()), 8),
-             pad(std::to_string(parsed->depth()), 5), parsed->roots.size());
+             pad(std::to_string(parsed->depth()), 5), pad(std::to_string(parsed->roots.size()), 5), reads);
     }
     if (command.asJson) {
         json::Value out = json::Value::object();
@@ -203,11 +236,15 @@ std::string attachStrings(const std::filesystem::path& gameRoot, std::unique_ptr
 }
 
 /// Prints one window: the file, its head lines and its tree of controls.
-void printLayoutTree(const std::filesystem::path& path, const ui::Layout& layout,
-                     const exporter::LayoutResolver& resolver, const std::string& textNote)
+void printLayoutTree(const LayoutCommand& command, const ui::Layout& layout, const exporter::LayoutResolver& resolver,
+                     const std::string& textNote)
 {
-    line("file       : {}", file::toUtf8(path));
+    line("file       : {}", file::toUtf8(command.path));
     line("window     : {}  ({}, global id {})", layout.name, layout.chunk, layout.globalId);
+    const std::string reads = gameReads(command, layout.name);
+    line("game reads : {}", reads == file::toUtf8(command.path.filename())
+                                ? std::string("this copy")
+                                : "the copy of " + reads + ", which carries this window again");
     line("controls   : {} in {} levels, {} at the root; design space {} x {}", layout.controlCount(), layout.depth(),
          layout.roots.size(), ui::kDesignWidth, ui::kDesignHeight);
     if (!textNote.empty()) {
@@ -227,14 +264,16 @@ void printLayouts(const LayoutCommand& command, const std::vector<ui::Layout>& l
     bool first = true;
     for (const ui::Layout& layout : layouts) {
         if (command.asJson) {
-            all.push(exporter::layoutJson(layout, resolver));
+            json::Value one = exporter::layoutJson(layout, resolver);
+            one.set("gameReads", gameReads(command, layout.name));
+            all.push(std::move(one));
             continue;
         }
         if (!first) {
             line("");
         }
         first = false;
-        printLayoutTree(command.path, layout, resolver, textNote);
+        printLayoutTree(command, layout, resolver, textNote);
     }
     if (command.asJson) {
         json::Value out = json::Value::object();
@@ -304,9 +343,11 @@ constexpr Form kLayoutForms[] = {
     {.id = "layout",
      .usage = "thcli layout <pack|game root> [<window>] [--root <game root>] [--json]",
      .description = "the window layouts of an interface pack (a game root names Interface.prp): one line per "
-                    "window, or for one window its tree of controls with their place in the 1920 x 1080 design "
-                    "space, their pictures, fonts and text, and with --json the walk lab set follows to each; a "
-                    "key of the string tables is read when the installation is found above the pack or by --root",
+                    "window, or for one window its tree of controls with their pixel fields in the 1920 x 1080 "
+                    "design space, their pictures, fonts and text, and with --json the walk lab set follows to "
+                    "each; every window says which copy the game reads (that of Interface Patch.prp where the "
+                    "patch carries the window again); a key of the string tables is read when the installation "
+                    "is found above the pack or by --root",
      .arguments = kLayoutArguments,
      .options = kLayoutOptions},
 };
@@ -328,6 +369,7 @@ int runLayout(const Args& args)
     command.path = path;
     command.wanted = args.positional.size() >= 2 ? args.positional[1] : std::string();
     command.asJson = args.has("json");
+    command.patched = patchedWindows(path);
     command.gameRoot = args.has("root") ? file::fromUtf8(args.get("root")) : installationOf(path);
     if (args.has("root") && !ContentRoot(command.gameRoot).valid()) {
         return fail("not a game installation (Resources/ and Maps/ expected): " + args.get("root"));

@@ -17,12 +17,13 @@
 #include <vector>
 
 // What the window document draws of a window of the interface, free of Qt:
-// every control with its rectangle in the design space, whether it shows,
-// the pictures it is drawn with and the look of its text, the control under a
-// point, and the eight rectangles of a frame. The rules are those the survey
-// of the two interface packs gives; where the files say nothing (the order of
-// overlapping controls, the states of a button, the place at another
-// resolution) the view takes the file and says so.
+// every control with its rectangle in the design space, placed by its
+// alignment fields as the game places it, whether it shows, the pictures it
+// is drawn with and the look of its text, the control under a point, and the
+// eight rectangles of a frame. The rules are those the survey of the two
+// interface packs and a frame of the game at 1920 x 1080 give; where neither
+// says (the order of overlapping controls, the states of a button, the place
+// at another resolution) the view takes the file and says so.
 namespace th::app {
 
 /// A rectangle of the 1920 x 1080 design space.
@@ -50,13 +51,21 @@ struct ViewControl
     const ui::Control* control = nullptr;
     size_t parent = kNoParent;
     size_t depth = 0;
-    /// Its place and size added to the place of every control above it.
+    /// Its place inside its parent by the alignment fields (ui::placeAlong),
+    /// in a parent of the size the rule gave it.
+    ui::Span across;
+    ui::Span down;
+    /// That place added to the place of every control above it.
     DesignRect rect;
-    /// The record carries no size (a 3D model): the view draws a box of its
-    /// own size at the place and says so.
+    /// The record carries no size (a 3D model): the place is its middle, and
+    /// the view draws a box of its own size about it and says so.
     bool sized = true;
     /// Field 27 of the record, and the same of every control above it.
     bool ownVisible = false;
+    /// Field 154 keeps it to the console: the PC does not show it.
+    bool consoleOnly = false;
+    /// It shows on the PC: its own field 27, not kept to the console, and the
+    /// same of every control above it.
     bool shown = false;
 };
 
@@ -64,6 +73,10 @@ struct ViewControl
 inline constexpr i32 kUnsizedBox = 120;
 
 [[nodiscard]] std::vector<ViewControl> viewControls(const ui::Layout& layout);
+
+/// The controls whose place by the alignment fields is not the one their
+/// pixel fields 23 to 26 give, in a parent the rule placed.
+[[nodiscard]] size_t placedElsewhere(const std::vector<ViewControl>& controls);
 
 /// The control a click at (x, y) of the design space selects: the last one
 /// drawn there, among the controls that show, or among all of them while
@@ -74,6 +87,7 @@ inline constexpr i32 kUnsizedBox = 120;
 enum class PictureFill : u8
 {
     Stretch, // over the whole rectangle of the control
+    Inside,  // a background: inside the frame the control is drawn with, else over the whole rectangle
     Frame    // the first of eight pieces of a frame, when the pack holds them; else stretched
 };
 
@@ -86,10 +100,14 @@ struct PictureUse
 };
 
 /// The pictures of the normal state of a control, in the order they are
-/// drawn: the background (55, or 51 when 55 names none), then the frame (54,
-/// or 50) of a panel, a button, a list, a memo and an edit; the picture (50)
-/// of an image. The highlighted and selected pictures of a button are not
-/// drawn, and neither are those of a tab control, a gauge or a scroll bar.
+/// drawn: the background (51, or 55 when 51 names none) inside the frame,
+/// then the frame (54, or 50) of a panel, a list, a memo and an edit; the
+/// picture (50) of an image. The game drew Column of Options so: its frame,
+/// and the background 51 names (55 names a clear one) between the pieces.
+/// None of a button (the game drew the buttons of Options as their texts,
+/// whatever their frame fields name) nor of a panel that carries field 63
+/// (OptionsPnl, a root of a menu, of which it drew nothing); none of a tab
+/// control, a gauge or a scroll bar.
 [[nodiscard]] std::vector<PictureUse> drawnPictures(const ui::Control& control);
 
 /// The names of the eight pieces of a frame that opens with `first`,
@@ -112,6 +130,10 @@ struct PictureSize
 /// size, the top and bottom edges stretched between them across, the sides
 /// stretched between them down.
 [[nodiscard]] std::array<DesignRect, 8> frameRects(const DesignRect& rect, const std::array<PictureSize, 8>& pieces);
+
+/// What a frame of these pieces leaves inside `rect`: the rectangle between
+/// the corners.
+[[nodiscard]] DesignRect insideFrame(const DesignRect& rect, const std::array<PictureSize, 8>& pieces);
 
 /// How the text of a label, a button, a list, an edit or a memo is set:
 /// the font by its stem, the height of its glyphs, its colour and its
@@ -141,6 +163,19 @@ struct ShownText
 };
 
 [[nodiscard]] ShownText shownText(const ui::Control& control, const StringLookup& lookup);
+
+/// A piece of a text as it is set: words, or the icon a mark <I=n> stands
+/// for (the picture [PCMOUSE_ICONS]IMG\n of PC Pack.prp; 11 is the red arrow
+/// in front of Back).
+struct TextRun
+{
+    std::string text;
+    int icon = -1; // the n of the mark; -1 for words
+};
+
+/// The text cut at its marks <I=n>, in order; a "<I=" without a number and a
+/// ">" stays words.
+[[nodiscard]] std::vector<TextRun> textRuns(std::string_view text);
 
 /// A picture decoded for the view: RGBA8 rows of `width` pixels.
 struct WindowPicture
@@ -188,6 +223,9 @@ struct OpenWindow
     /// The other interface pack and its copy of the window, when it carries one.
     std::string otherPack;
     size_t otherCopies = 0;
+    /// The game reads this copy: no other, or this is the copy of the patch
+    /// pack (the game read the patch copy of Options at the eighth gate).
+    bool readByGame = true;
     ui::LayoutDifference difference; // from the copy of the base pack to the copy of the patch
     /// The TrueType files of Language/ENGLISH by their stem in lower case.
     std::map<std::string, std::filesystem::path> fonts;
@@ -217,6 +255,9 @@ struct FieldRow
     std::string name;
     std::string standing; // "fact", "hypothesis", or "not named" for a field the schema leaves out
     std::string value;
+    /// What the game makes of it where the field does not say: a pixel field
+    /// the alignment fields override ("the game: 1185 by alignWidth 2").
+    std::string note;
     std::vector<FieldRow> entries;
 };
 

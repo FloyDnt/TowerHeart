@@ -69,42 +69,55 @@ constexpr FieldEntry fOwner{"40",
                             Confidence::Hypothesis,
                             true};
 constexpr FieldEntry fAlignWidth{"140", "alignWidth", FieldType::Int32,
-                                 "1 to 4, how the control follows the width of its parent; 3 leaves the left edge out "
-                                 "on half of the controls, 1 keeps it on four in five.",
-                                 Confidence::Hypothesis};
+                                 "How the control follows the width of its parent: 1 the left edge by 148 and 144, 2 "
+                                 "the right edge by 149 and 145, 3 both, 4 centred at the width 25; shown by a frame "
+                                 "of the game at 1920 x 1080 (modes 2, 3 and 4 of Options).",
+                                 Confidence::Fact};
 constexpr FieldEntry fAlignHeight{"141", "alignHeight", FieldType::Int32,
-                                  "1 to 4, the same for the height; 3 leaves the top out on half.",
-                                  Confidence::Hypothesis};
+                                  "The same for the height: 1 the top by 146 and 142, 2 the bottom by 147 and 143, 3 "
+                                  "both, 4 centred; modes 1 and 2 shown by a frame of the game.",
+                                  Confidence::Fact};
 constexpr FieldEntry fTopOffset{"142", "topOffset", FieldType::Int32,
-                                "Alignment offset; equal to the top of the control on 628 of 961.",
-                                Confidence::Hypothesis};
+                                "Pixels added to the top topPercent gives (modes 1 and 3): the buttons of Options "
+                                "stand 10 below 40, 46 and 52 %.",
+                                Confidence::Fact};
 constexpr FieldEntry fBottomOffset{"143", "bottomOffset", FieldType::Int32,
-                                   "Alignment offset from the bottom of the parent.", Confidence::Hypothesis};
+                                   "Pixels added to the bottom gap bottomPercent gives (modes 2 and 3).",
+                                   Confidence::Hypothesis};
 constexpr FieldEntry fLeftOffset{"144", "leftOffset", FieldType::Int32,
-                                 "Alignment offset; equal to the left of the control on 107 of 438.",
-                                 Confidence::Hypothesis};
+                                 "Pixels added to the left leftPercent gives (modes 1 and 3).", Confidence::Hypothesis};
 constexpr FieldEntry fRightOffset{"145", "rightOffset", FieldType::Int32,
-                                  "Alignment offset from the right of the parent.", Confidence::Hypothesis};
-constexpr FieldEntry fTopPercent{"146", "topPercent", FieldType::Float32,
-                                 "Top as a percentage of the parent height: equal on 1 249 controls of 1 733.",
-                                 Confidence::Hypothesis};
-constexpr FieldEntry fBottomPercent{"147", "bottomPercent", FieldType::Float32,
-                                    "Bottom gap as a percentage of the parent height.", Confidence::Hypothesis};
-constexpr FieldEntry fLeftPercent{"148", "leftPercent", FieldType::Float32,
-                                  "Left as a percentage of the parent width: equal on 1 314 controls of 1 749.",
+                                  "Pixels added to the right gap rightPercent gives (modes 2 and 3).",
                                   Confidence::Hypothesis};
+constexpr FieldEntry fTopPercent{"146", "topPercent", FieldType::Float32,
+                                 "Top as a percentage of the parent height, where the game puts it under modes 1 and 3 "
+                                 "whatever the pixel field says.",
+                                 Confidence::Fact};
+constexpr FieldEntry fBottomPercent{"147", "bottomPercent", FieldType::Float32,
+                                    "Bottom gap as a percentage of the parent height, under modes 2 and 3.",
+                                    Confidence::Fact};
+constexpr FieldEntry fLeftPercent{"148", "leftPercent", FieldType::Float32,
+                                  "Left as a percentage of the parent width, under modes 1 and 3.", Confidence::Fact};
 constexpr FieldEntry fRightPercent{"149", "rightPercent", FieldType::Float32,
-                                   "Right gap as a percentage of the parent width.", Confidence::Hypothesis};
+                                   "Right gap as a percentage of the parent width, under modes 2 and 3: the game put "
+                                   "the column of Options 7 % from the right, not at its pixel field.",
+                                   Confidence::Fact};
 constexpr FieldEntry fWidthPercent{"150", "widthPercent", FieldType::Float32,
-                                   "Width as a percentage of the parent width: equal on 1 200 controls of 1 352.",
+                                   "Width as a percentage of the parent width: equal on 1 200 controls of 1 352; the "
+                                   "game sizes a control by the width 25 where this field is absent.",
                                    Confidence::Fact};
 constexpr FieldEntry fHeightPercent{"151", "heightPercent", FieldType::Float32,
                                     "Height as a percentage of the parent height: equal on 1 069 controls of 1 114.",
                                     Confidence::Fact};
 constexpr FieldEntry fHint{"152", "hint", FieldType::String,
                            "Scanner on two panels, 0 on a label; Hint of the property table.", Confidence::Hypothesis};
-constexpr FieldEntry fPlatforms{"153", "platforms", FieldType::Int32,
-                                "1 to 6 and -1 on buttons, 1 to 12 on tabs; PlatformsShow of the property table.",
+constexpr FieldEntry fTabOrder{"153", "tabOrder", FieldType::Int32,
+                               "1 to 24 through the buttons and tabs of a window (CheatBtn1 to 15 carry 10 to 24), -1 "
+                               "out of the order; the game showed buttons of 2, 3 and 4 and hid two of 7 and 8.",
+                               Confidence::Hypothesis};
+constexpr FieldEntry fPlatforms{"154", "platforms", FieldType::Int32,
+                                "1 the console alone (the gamepad hints, the save device), 2 the PC alone (display "
+                                "mode, refresh rate); absent on both. PlatformsShow of the property table.",
                                 Confidence::Hypothesis};
 
 // The text style block of the controls that draw text: four colours, red in
@@ -198,6 +211,7 @@ constexpr FieldEntry kLabel[] = {
     fWidthPercent,
     fHeightPercent,
     fHint,
+    fPlatforms,
 };
 
 constexpr FieldEntry kButton[] = {
@@ -245,6 +259,7 @@ constexpr FieldEntry kButton[] = {
     fRightPercent,
     fWidthPercent,
     fHeightPercent,
+    fTabOrder,
     fPlatforms,
     {"167", "text", FieldType::Ref,
      "{20 text}: the caption, a key of the string tables (SYSTEM_RPK@GENERIC_MENU@BACK) on 527 buttons, a literal "
@@ -284,7 +299,7 @@ constexpr FieldEntry kListBox[] = {
     fRightPercent,
     fWidthPercent,
     fHeightPercent,
-    fPlatforms,
+    fTabOrder,
 };
 
 constexpr FieldEntry kVScrollBar[] = {
@@ -313,7 +328,7 @@ constexpr FieldEntry kVScrollBar[] = {
     fBottomPercent,
     fRightPercent,
     fHeightPercent,
-    fPlatforms,
+    fTabOrder,
 };
 
 constexpr FieldEntry kHScrollBar[] = {
@@ -343,7 +358,7 @@ constexpr FieldEntry kHScrollBar[] = {
     fTopPercent,
     fLeftPercent,
     fRightPercent,
-    fPlatforms,
+    fTabOrder,
 };
 
 constexpr FieldEntry kEdit[] = {
@@ -373,7 +388,7 @@ constexpr FieldEntry kEdit[] = {
     fLeftPercent,
     fWidthPercent,
     fHeightPercent,
-    fPlatforms,
+    fTabOrder,
 };
 
 constexpr FieldEntry kGauge[] = {
@@ -437,7 +452,7 @@ constexpr FieldEntry kMemo[] = {
     fRightPercent,
     fWidthPercent,
     fHeightPercent,
-    fPlatforms,
+    fTabOrder,
 };
 
 constexpr FieldEntry kImage[] = {
@@ -536,6 +551,7 @@ constexpr FieldEntry kTabControl[] = {
     fLeftPercent,
     fRightPercent,
     fWidthPercent,
+    fTabOrder,
     fPlatforms,
 };
 

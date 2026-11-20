@@ -296,6 +296,11 @@ public:
     {
         m_edits.apply(file, std::move(request));
     }
+    /// The requests applied to the file as one step named `label`.
+    void applyEditBatch(const std::filesystem::path& file, std::string label, std::vector<lab::EditRequest> requests)
+    {
+        m_edits.applyBatch(file, std::move(label), std::move(requests));
+    }
     void undoEdit(const std::string& file) { m_edits.undo(file); }
     void redoEdit(const std::string& file) { m_edits.redo(file); }
     void saveEditsAsMod(const std::filesystem::path& folder) { m_edits.saveAsMod(folder); }
@@ -346,6 +351,8 @@ signals:
     void textureClosed();
     void textureFailed(const QString& message);
     void windowOpened(const QString& name);
+    /// The open window read again after a step of an interface pack it is read from.
+    void windowReread(const QString& name);
     void windowClosed();
     void windowFailed(const QString& message);
 

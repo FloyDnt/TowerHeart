@@ -2,6 +2,7 @@
 #include <th/interface/layout.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <map>
 
@@ -132,8 +133,9 @@ bool holdsControls(u32 fieldId)
 
 Result<Field> readField(ByteSpan file, const Entry& entry, std::vector<Control>& children, size_t depth)
 {
-    // the empty list of controls has the bytes of the number 257, a width of
-    // 18 controls of the game: only the fields that hold controls take it
+    // the empty list of controls has the bytes of the number 257, the width of
+    // 16 controls of the game and the serial of four: only the fields that
+    // hold controls take it
     if (holdsControls(entry.id) && emptyWrappedList(file, entry)) {
         Field empty;
         empty.id = entry.id;
@@ -444,6 +446,15 @@ std::optional<i32> Control::number(u32 fieldId) const
     return one->asInt;
 }
 
+std::optional<f32> Control::real(u32 fieldId) const
+{
+    const Field* one = field(fieldId);
+    if (one == nullptr || one->kind != Field::Kind::Number) {
+        return std::nullopt;
+    }
+    return one->asFloat;
+}
+
 const Reference* Control::reference(u32 fieldId) const
 {
     const Field* one = field(fieldId);
@@ -538,6 +549,52 @@ void visitAll(const std::vector<Control>& controls, size_t depth,
 const Control* Layout::find(std::string_view controlName) const
 {
     return findIn(roots, controlName);
+}
+
+AlignMode alignMode(const Control& control, Axis axis)
+{
+    switch (control.number(axisFields(axis).mode).value_or(0)) {
+    case 1: return AlignMode::Near;
+    case 2: return AlignMode::Far;
+    case 3: return AlignMode::Both;
+    case 4: return AlignMode::Centre;
+    default: return AlignMode::Pixels;
+    }
+}
+
+const AxisFields& axisFields(Axis axis)
+{
+    using namespace controlField;
+    static const AxisFields across{kAlignWidth, kLeft, kWidth, kLeftOffset, kRightOffset, kLeftPercent, kRightPercent};
+    static const AxisFields down{kAlignHeight, kTop, kHeight, kTopOffset, kBottomOffset, kTopPercent, kBottomPercent};
+    return axis == Axis::Across ? across : down;
+}
+
+Span placeAlong(const Control& control, Axis axis, i32 parent)
+{
+    const AxisFields& f = axisFields(axis);
+    // a pixel is the whole part of the edge; the margin keeps 431.99997 of a
+    // float percent on 432
+    constexpr double kMargin = 1e-3;
+    const auto pixel = [](double value) { return static_cast<i32>(std::floor(value + kMargin)); };
+    const double size = control.number(f.size).value_or(0);
+    const double whole = parent;
+    const double nearEdge =
+        whole * control.real(f.nearPercent).value_or(0.0f) / 100.0 + control.number(f.nearOffset).value_or(0);
+    const double farGap =
+        whole * control.real(f.farPercent).value_or(0.0f) / 100.0 + control.number(f.farOffset).value_or(0);
+    const i32 pixelSize = static_cast<i32>(size);
+    switch (alignMode(control, axis)) {
+    case AlignMode::Near: return Span{pixel(nearEdge), pixelSize};
+    case AlignMode::Far: return Span{pixel(whole - farGap - size), pixelSize};
+    case AlignMode::Both: {
+        const i32 start = pixel(nearEdge);
+        return Span{start, pixel(whole - farGap) - start};
+    }
+    case AlignMode::Centre: return Span{pixel((whole - size) / 2.0), pixelSize};
+    case AlignMode::Pixels: break;
+    }
+    return Span{control.number(f.start).value_or(0), pixelSize};
 }
 
 void forEachControl(const Layout& layout, const std::function<void(const Control&, size_t depth)>& visit)
