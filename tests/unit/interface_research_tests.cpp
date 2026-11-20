@@ -9,6 +9,7 @@
 #include <th/container/pack.hpp>
 #include <th/image/loader.hpp>
 #include <th/interface/layout.hpp>
+#include <th/text/localisation.hpp>
 
 #include <algorithm>
 #include <array>
@@ -557,4 +558,281 @@ TEST_CASE("the records of one control class keep one order of fields", "[interfa
     CHECK(tally.lacksTop == 813);
     // where 23 is there it follows the name, 22
     CHECK(tally.leftAfterName == tally.withLeft);
+}
+
+namespace {
+
+// The place the alignment fields give a control against its pixel fields,
+// per axis and mode, in a parent of the size its pixel fields give.
+
+struct PlaceTally
+{
+    /// (axis, mode) -> controls whose place meets the pixel fields, those it does not
+    std::map<std::pair<ui::Axis, ui::AlignMode>, std::pair<size_t, size_t>> byMode;
+    size_t differ = 0; // controls whose place differs along either axis
+    size_t windows = 0;
+    bool windowDiffers = false; // the window walked holds such a control
+};
+
+bool meetsPixels(const ui::Control& control, ui::Axis axis, i32 parent)
+{
+    const ui::Span span = ui::placeAlong(control, axis, parent);
+    const bool across = axis == ui::Axis::Across;
+    const i32 start = across ? control.left : control.top;
+    const i32 size = across ? control.width : control.height;
+    return std::abs(span.start - start) <= 1 && std::abs(span.size - size) <= 1;
+}
+
+void tallyPlaces(const std::vector<ui::Control>& controls, i32 width, i32 height, PlaceTally& tally)
+{
+    for (const ui::Control& control : controls) {
+        bool own = false;
+        for (const auto& [axis, parent] : {std::pair{ui::Axis::Across, width}, std::pair{ui::Axis::Down, height}}) {
+            const bool meets = meetsPixels(control, axis, parent);
+            auto& count = tally.byMode[{axis, ui::alignMode(control, axis)}];
+            (meets ? count.first : count.second) += 1;
+            own = own || !meets;
+        }
+        tally.differ += own ? 1 : 0;
+        tally.windowDiffers = tally.windowDiffers || own;
+        tallyPlaces(control.children, control.width, control.height, tally);
+    }
+}
+
+using Place = std::pair<ui::Axis, ui::AlignMode>;
+using Counts = std::pair<size_t, size_t>;
+
+} // namespace
+
+TEST_CASE("the alignment fields place a control where its pixel fields often do not", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows base = windowsOf(root / "Resources" / "Interface.prp");
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    PlaceTally tally;
+    for (const PackWindows* windows : {&base, &patch}) {
+        for (const ui::Layout& layout : windows->layouts) {
+            tally.windowDiffers = false;
+            tallyPlaces(layout.roots, ui::kDesignWidth, ui::kDesignHeight, tally);
+            tally.windows += tally.windowDiffers ? 1 : 0;
+        }
+    }
+    using enum ui::AlignMode;
+    constexpr ui::Axis across = ui::Axis::Across;
+    constexpr ui::Axis down = ui::Axis::Down;
+    // the place and the size by the rule of the mode, in a parent as long as
+    // its pixel fields say, meet the pixel fields within one pixel or not
+    CHECK(tally.byMode[Place{across, Pixels}] == Counts{6, 0});
+    CHECK(tally.byMode[Place{across, Near}] == Counts{1067, 116});
+    CHECK(tally.byMode[Place{across, Far}] == Counts{323, 195});
+    CHECK(tally.byMode[Place{across, Both}] == Counts{1192, 191});
+    CHECK(tally.byMode[Place{across, Centre}] == Counts{326, 158});
+    CHECK(tally.byMode[Place{down, Pixels}] == Counts{14, 0});
+    CHECK(tally.byMode[Place{down, Near}] == Counts{2132, 120});
+    CHECK(tally.byMode[Place{down, Far}] == Counts{442, 115});
+    CHECK(tally.byMode[Place{down, Both}] == Counts{421, 11});
+    CHECK(tally.byMode[Place{down, Centre}] == Counts{263, 56});
+    // the controls placed elsewhere than their pixel fields say, and every
+    // window holds one: the pixel fields of a root were saved at a width of
+    // its own (1 391 on 15 roots of mode 3, 1 388 on 11, 1 558 on 6)
+    CHECK(tally.differ == 704);
+    CHECK(tally.windows == 160);
+}
+
+namespace {
+
+ui::Span along(const ui::Layout& layout, std::string_view name, ui::Axis axis, i32 parent)
+{
+    const ui::Control* control = layout.find(name);
+    REQUIRE(control != nullptr);
+    return ui::placeAlong(*control, axis, parent);
+}
+
+bool operator==(const ui::Span& a, const ui::Span& b)
+{
+    return a.start == b.start && a.size == b.size;
+}
+
+} // namespace
+
+TEST_CASE("the window Options placed by its alignment fields as the game showed it", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    const auto options = std::find_if(patch.layouts.begin(), patch.layouts.end(),
+                                      [](const ui::Layout& layout) { return layout.name == "Options"; });
+    REQUIRE(options != patch.layouts.end());
+    using ui::Axis;
+    // the column: 1 920 less 7 % and its 600, from 1 185.6 (the pixel field 706)
+    CHECK(along(*options, "OptionsPnl", Axis::Across, 1920) == ui::Span{1185, 600});
+    CHECK(along(*options, "OptionsPnl", Axis::Down, 1080) == ui::Span{0, 1080});
+    // inside the 600 x 1 080 of the column: the dark band of Column, centred,
+    // its top and bottom offsets past the screen
+    CHECK(along(*options, "Column", Axis::Across, 600) == ui::Span{25, 550});
+    CHECK(along(*options, "Column", Axis::Down, 1080) == ui::Span{-20, 1130});
+    // the title at 28 % (its middle at about 340 in the frame of the game)
+    CHECK(along(*options, "Options", Axis::Across, 600) == ui::Span{75, 450});
+    CHECK(along(*options, "Options", Axis::Down, 1080) == ui::Span{302, 90});
+    // the buttons at 40, 46 and 52 % with an offset of 10, the whole width
+    CHECK(along(*options, "AudioBtn", Axis::Down, 1080) == ui::Span{442, 45});
+    CHECK(along(*options, "DisplayBtn", Axis::Down, 1080) == ui::Span{506, 45});
+    CHECK(along(*options, "ControlsBtn", Axis::Down, 1080) == ui::Span{571, 45});
+    CHECK(along(*options, "AudioBtn", Axis::Across, 600) == ui::Span{0, 600});
+    // Back at 15 % from the right of the column and 10 % from its bottom
+    CHECK(along(*options, "BackBtn", Axis::Across, 600) == ui::Span{210, 300});
+    CHECK(along(*options, "BackBtn", Axis::Down, 1080) == ui::Span{927, 45});
+    // the logo, a model without a size: a point, the middle of the column at 20 %
+    CHECK(along(*options, "OverlordLogo", Axis::Across, 600) == ui::Span{300, 0});
+    CHECK(along(*options, "OverlordLogo", Axis::Down, 1080) == ui::Span{216, 0});
+}
+
+namespace {
+
+struct OrderAndPlatforms
+{
+    std::map<i32, size_t> tabOrder;  // 153
+    std::map<i32, size_t> platforms; // 154
+    std::map<std::string, i32> cheats;
+    std::map<std::string, i32> options; // 154 of the controls of Options
+};
+
+void tallyOrder(const ui::Layout& layout, OrderAndPlatforms& tally)
+{
+    ui::forEachControl(layout, [&](const ui::Control& control, size_t) {
+        if (const std::optional<i32> order = control.number(153)) {
+            ++tally.tabOrder[*order];
+            if (control.name.starts_with("CheatBtn")) {
+                tally.cheats[control.name] = *order;
+            }
+        }
+        if (const std::optional<i32> platform = control.number(ui::controlField::kPlatforms)) {
+            ++tally.platforms[*platform];
+            if (layout.name == "Options") {
+                tally.options[control.name] = *platform;
+            }
+        }
+    });
+}
+
+} // namespace
+
+TEST_CASE("field 154 keeps a control to one platform and 153 numbers the tab order", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    const PackWindows base = windowsOf(root / "Resources" / "Interface.prp");
+    OrderAndPlatforms tally;
+    for (const PackWindows* windows : {&base, &patch}) {
+        for (const ui::Layout& layout : windows->layouts) {
+            tallyOrder(layout, tally);
+        }
+    }
+    // 153 runs 1 to 24 through the buttons and tabs of a window, -1 out of
+    // the order: CheatBtn1 to CheatBtn15 carry 10 to 24
+    size_t ordered = 0;
+    for (const auto& [value, count] : tally.tabOrder) {
+        ordered += count;
+    }
+    CHECK(ordered == 740);
+    CHECK(tally.tabOrder.begin()->first == -1);
+    CHECK(tally.tabOrder.rbegin()->first == 24);
+    CHECK(tally.tabOrder[1] == 151);
+    REQUIRE(tally.cheats.size() == 15);
+    for (const auto& [name, order] : tally.cheats) {
+        CHECK(order == 9 + std::stoi(name.substr(8)));
+    }
+    // 154: 1 the console alone (the gamepad hints AcceptLbl, SelectLbl,
+    // ChangeLbl, vibration, the save device), 2 the PC alone (display mode,
+    // refresh rate, detail): the game showed ControlsBtn and not SaveDeviceBtn
+    CHECK(tally.platforms == std::map<i32, size_t>{{1, 47}, {2, 17}});
+    CHECK(tally.options == std::map<std::string, i32>{{"AcceptLbl", 1}, {"ControlsBtn", 2}, {"SaveDeviceBtn", 1}});
+}
+
+namespace {
+
+/// The numbers of the marks <I=n> in a text, in order.
+std::vector<int> iconMarks(std::string_view text)
+{
+    std::vector<int> out;
+    for (size_t at = text.find("<I="); at != std::string_view::npos; at = text.find("<I=", at + 3)) {
+        const size_t close = text.find('>', at);
+        const std::string_view digits = text.substr(at + 3, close == std::string_view::npos ? 0 : close - at - 3);
+        if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+            out.push_back(std::stoi(std::string(digits)));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("a mark <I=n> of a text names the picture n of the icons of the PC pack", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    Result<text::LocalizationIndex> index = text::LocalizationIndex::build(root);
+    REQUIRE(index);
+    std::map<int, size_t> marks;
+    size_t strings = 0;
+    for (const text::StringTable& table : index->tables()) {
+        for (const text::StringRow& row : table.lines) {
+            for (const std::string& line : row.text) {
+                const std::vector<int> found = iconMarks(line);
+                strings += found.empty() ? 0 : 1;
+                for (const int number : found) {
+                    ++marks[number];
+                }
+            }
+        }
+    }
+    // 449 strings of the five languages hold a mark: 0 and 2 to 14
+    CHECK(strings == 449);
+    CHECK(marks.size() == 14);
+    CHECK(marks.count(1) == 0);
+    CHECK(marks[11] == 80);
+    // the pictures [PCMOUSE_ICONS]IMG\0 to \20 of PC Pack.prp: 11 is the red
+    // arrow the game drew in front of Back (ICON_B_PC.TIF)
+    Result<container::Pack> pc = container::Pack::open(root / "Resources" / "PC Pack.prp");
+    REQUIRE(pc);
+    const ui::PictureIndex pictures(*pc);
+    for (const auto& [number, count] : marks) {
+        ui::Reference icon;
+        icon.chunk = "[PCMOUSE_ICONS]IMG\\" + std::to_string(number);
+        icon.hasChunk = true;
+        INFO(icon.chunk);
+        CHECK(pictures.resolve(icon).has_value());
+    }
+    ui::Reference arrow;
+    arrow.chunk = "[PCMOUSE_ICONS]IMG\\11";
+    arrow.hasChunk = true;
+    REQUIRE(pictures.resolve(arrow).has_value());
+    CHECK(pictures.resolve(arrow)->record->name == "ICON_B_PC.TIF");
+}
+
+TEST_CASE("the panels the game drew nothing of carry field 63, the roots of the menus", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows base = windowsOf(root / "Resources" / "Interface.prp");
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    size_t carrying = 0;
+    size_t roots = 0;
+    size_t rootPanels = 0;
+    for (const PackWindows* windows : {&base, &patch}) {
+        for (const ui::Layout& layout : windows->layouts) {
+            for (const ui::Control& top : layout.roots) {
+                rootPanels += top.kind == ui::ControlKind::Panel ? 1 : 0;
+            }
+            ui::forEachControl(layout, [&](const ui::Control& control, size_t depth) {
+                if (control.kind == ui::ControlKind::Panel && control.field(63) != nullptr) {
+                    ++carrying;
+                    const ui::Field* style = control.field(29);
+                    roots += depth == 0 && style != nullptr && style->byte == 2 ? 1 : 0;
+                }
+            });
+        }
+    }
+    // OptionsPnl carries 63 and the game drew neither its frame nor its
+    // background; Column below it, without 63, drew both
+    CHECK(carrying == 93);
+    CHECK(roots == 93);
+    CHECK(rootPanels == 189);
 }
