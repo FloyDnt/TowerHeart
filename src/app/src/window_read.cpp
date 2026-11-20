@@ -294,11 +294,32 @@ std::string placeNote(const ViewControl& view, u32 fieldId)
                        static_cast<int>(mode));
 }
 
+/// What the game makes of a field that is no place: the picture it draws
+/// or not, where the text stands.
+std::string gameNote(const ui::Control& control, u32 fieldId)
+{
+    if (ui::pictureStanding(control.kind, fieldId) != ui::PictureStanding::None) {
+        return ui::pictureDrawnText(control, fieldId);
+    }
+    const bool alignment = (control.kind == ui::ControlKind::Label && fieldId == 53) ||
+                           (control.kind == ui::ControlKind::Button && fieldId == 63);
+    if (!alignment) {
+        return {};
+    }
+    switch (textLook(control).align) {
+    case TextAlign::Left: return "the text stands left";
+    case TextAlign::Centre: return "the text stands centred";
+    case TextAlign::Right: return "the text stands right";
+    }
+    return {};
+}
+
 FieldRow fieldRow(const OpenWindow& window, const ui::Control& control, const ui::Field& field,
                   const StringLookup& lookup)
 {
     FieldRow row;
     nameRow(control, std::to_string(field.id), row);
+    row.note = gameNote(control, field.id);
     if (field.id >= ui::controlField::kLeft && field.id <= ui::controlField::kHeight) {
         for (const ViewControl& view : window.controls) {
             if (view.control == &control) {
@@ -366,13 +387,15 @@ std::vector<std::string> windowNotes(const OpenWindow& window)
                               "{} of the {} controls stand elsewhere than their pixel fields 23 to 26 say, which the "
                               "game does not use where the two differ.",
                               placedElsewhere(window.controls), window.controls.size()));
-    out.push_back("A button is drawn as its text, as the game drew those of Options, and a panel that carries field 63 "
-                  "not at all; what makes the game draw the frame of a button is not known, so its frame fields are "
-                  "listed and not drawn. A background lies inside the frame of its control. Field 154 = 1 keeps a "
-                  "control to the console: hidden here as on the PC. A mark <I=n> is the icon n of PC Pack.prp.");
+    out.push_back("Of a panel, a button, a list, a memo and an edit the frame of 50 and the ground of 51 are drawn, "
+                  "the ground inside the frame, each where its reference carries a chunk, as the game drew them; a "
+                  "reference naming a picture alone, 54 and 55 are not drawn, nor the highlighted and selected states "
+                  "of a button. Field 154 = 1 keeps a control to the console: hidden here as on the PC. A mark <I=n> "
+                  "is the icon n of PC Pack.prp.");
     out.push_back("Overlapping controls are drawn in file order, the later on top; the order the game draws them in "
-                  "is not known (field 28 never says otherwise). The colours, the height and the alignment of a text "
-                  "are read from its style, unproven.");
+                  "is not known (field 28 never says otherwise). A text stands where field 53 of a label and 63 of a "
+                  "button say (absent left, 1 centred, 2 right); its colour and height are read from its style, "
+                  "unproven.");
     return out;
 }
 

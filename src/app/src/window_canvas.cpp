@@ -39,13 +39,14 @@ QColor colourOf(u32 stored)
                   static_cast<int>((stored >> 16) & 0xFFu));
 }
 
-Qt::Alignment alignmentOf(i32 alignment)
+Qt::Alignment alignmentOf(TextAlign align)
 {
-    switch (alignment) {
-    case 2: return Qt::AlignLeft | Qt::AlignVCenter;
-    case 3: return Qt::AlignRight | Qt::AlignVCenter;
-    default: return Qt::AlignCenter;
+    switch (align) {
+    case TextAlign::Left: return Qt::AlignLeft | Qt::AlignVCenter;
+    case TextAlign::Right: return Qt::AlignRight | Qt::AlignVCenter;
+    case TextAlign::Centre: break;
     }
+    return Qt::AlignCenter;
 }
 
 bool drawsText(ui::ControlKind kind)
@@ -112,6 +113,12 @@ void WindowCanvas::setHiddenShown(bool shown)
     update();
 }
 
+void WindowCanvas::setBackdrop(QImage backdrop)
+{
+    m_backdrop = std::move(backdrop);
+    update();
+}
+
 void WindowCanvas::setSelected(std::optional<size_t> index)
 {
     m_selected = index;
@@ -146,8 +153,12 @@ void WindowCanvas::paintEvent(QPaintEvent*)
     painter.translate(m_origin);
     painter.scale(m_zoom, m_zoom);
     const QRectF design(0, 0, ui::kDesignWidth, ui::kDesignHeight);
-    painter.fillRect(design, Qt::black);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    // a neutral ground: the grounds of the menus are black at half or less
+    painter.fillRect(design, QColor(128, 128, 128));
+    if (!m_backdrop.isNull()) {
+        painter.drawImage(design, m_backdrop);
+    }
     painter.setRenderHint(QPainter::TextAntialiasing, true);
     if (m_window) {
         for (size_t i = 0; i < m_window->controls.size(); ++i) {
@@ -312,15 +323,15 @@ void WindowCanvas::drawText(QPainter& painter, size_t index) const
     if (view.control->kind == ui::ControlKind::Memo || !marks) {
         const bool multiline = view.control->kind == ui::ControlKind::Memo;
         painter.drawText(rectOf(view.rect),
-                         static_cast<int>(alignmentOf(look.alignment)) | (multiline ? Qt::TextWordWrap : 0),
+                         static_cast<int>(alignmentOf(look.align)) | (multiline ? Qt::TextWordWrap : 0),
                          m_texts[index]);
         return;
     }
-    drawRuns(painter, view, runs, look.alignment);
+    drawRuns(painter, view, runs, look.align);
 }
 
 void WindowCanvas::drawRuns(QPainter& painter, const ViewControl& view, const std::vector<TextRun>& runs,
-                            i32 alignment) const
+                            TextAlign align) const
 {
     // one line: the words in the font set, each mark <I=n> a small square with its number
     const QFontMetricsF metrics(painter.font());
@@ -330,7 +341,9 @@ void WindowCanvas::drawRuns(QPainter& painter, const ViewControl& view, const st
         width += run.icon >= 0 ? mark + 4.0 : metrics.horizontalAdvance(QString::fromStdString(run.text));
     }
     const QRectF area = rectOf(view.rect);
-    double x = alignment == 2 ? area.left() : (alignment == 3 ? area.right() - width : area.center().x() - width / 2);
+    double x = align == TextAlign::Left    ? area.left()
+               : align == TextAlign::Right ? area.right() - width
+                                           : area.center().x() - width / 2;
     const double baseline = area.center().y() + (metrics.ascent() - metrics.descent()) / 2.0;
     const QPen textPen = painter.pen();
     for (const TextRun& run : runs) {

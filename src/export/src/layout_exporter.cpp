@@ -67,6 +67,19 @@ json::Value referenceJson(const ui::Control& control, u32 fieldId, const ui::Ref
     if (resolved.resolved && !resolved.target.empty()) {
         out.set("target", resolved.target);
     }
+    if (resolved.kind == ui::ReferenceKind::Picture) {
+        out.set("drawn", ui::pictureDrawnWord(control, fieldId));
+    }
+    return out;
+}
+
+json::Value rectJson(i32 left, i32 top, const ui::ControlPlace& place)
+{
+    json::Value out = json::Value::object();
+    out.set("left", left);
+    out.set("top", top);
+    out.set("width", place.across.size);
+    out.set("height", place.down.size);
     return out;
 }
 
@@ -97,8 +110,10 @@ json::Value fieldJson(const ui::Control& control, const ui::Field& field, const 
     return out;
 }
 
-json::Value controlJson(const ui::Layout& layout, const ui::Control& control, const LayoutResolver& resolver)
+json::Value controlJson(const ui::Layout& layout, const ui::Control& control, const LayoutResolver& resolver,
+                        const ui::ControlPlace* parent)
 {
+    const ui::ControlPlace place = ui::placeControl(control, parent);
     json::Value out = json::Value::object();
     out.set("walk", ui::layoutWalk(layout, control));
     out.set("class", ui::controlKindName(control.kind));
@@ -110,6 +125,10 @@ json::Value controlJson(const ui::Layout& layout, const ui::Control& control, co
     out.set("top", control.top);
     out.set("width", control.width);
     out.set("height", control.height);
+    // where the game puts it at 1920 x 1080 by its alignment fields, inside its
+    // parent and on the screen; the pixel fields above are what an editor saved
+    out.set("place", rectJson(place.across.start, place.down.start, place));
+    out.set("screen", rectJson(place.screenLeft, place.screenTop, place));
     out.set("visible", control.visible);
     out.set("serial", control.serial);
     if (control.parentField != 0) {
@@ -145,7 +164,7 @@ json::Value controlJson(const ui::Layout& layout, const ui::Control& control, co
     out.set("fields", std::move(fields));
     json::Value children = json::Value::array();
     for (const ui::Control& child : control.children) {
-        children.push(controlJson(layout, child, resolver));
+        children.push(controlJson(layout, child, resolver, &place));
     }
     out.set("children", std::move(children));
     return out;
@@ -226,7 +245,7 @@ json::Value layoutJson(const ui::Layout& layout, const LayoutResolver& resolver)
     out.set("depth", static_cast<unsigned long long>(layout.depth()));
     json::Value roots = json::Value::array();
     for (const ui::Control& root : layout.roots) {
-        roots.push(controlJson(layout, root, resolver));
+        roots.push(controlJson(layout, root, resolver, nullptr));
     }
     out.set("roots", std::move(roots));
     return out;

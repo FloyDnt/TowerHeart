@@ -130,6 +130,10 @@ TEST_CASE("the window switch selects a control and sets the language, the hidden
     REQUIRE(read.state.zoom);
     CHECK(*read.state.zoom == 1.5f);
     CHECK(readWindowSwitch("hidden=off,zoom=fit").state.hidden == false);
+    // a picture behind the window, its path as written
+    CHECK(readWindowSwitch("backdrop=D:/Shots/Options Gate10.jpg").state.backdrop ==
+          std::string("D:/Shots/Options Gate10.jpg"));
+    CHECK_FALSE(readWindowSwitch("zoom=fit").state.backdrop);
     CHECK_FALSE(readWindowSwitch("zoom=fit").state.zoom);
     CHECK(readWindowSwitch("language=klingon,frame").problems ==
           std::vector<std::string>{"unknown window view setting: language=klingon",

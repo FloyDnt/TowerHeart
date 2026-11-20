@@ -2865,14 +2865,113 @@ Result<WalkEdit> buildBlockOnWalk(const EditableFile& file, const WalkEnd& end, 
     return WalkEdit{std::move(walked), std::move(*done)};
 }
 
+Result<WalkEdit> clearBlockOnWalk(const EditableFile& file, WalkField walked);
+
+/// A key a block of the record lacks while it holds others: the block, its
+/// place in the record and the key.
+struct BlockKey
+{
+    size_t blockIndex = 0;
+    List held;
+    u32 key = 0;
+};
+
+/// The block `blockId` of each of the records, where it is a list.
+std::vector<List> blocksOf(const EditableFile& file, const std::vector<List>& records, u32 blockId)
+{
+    std::vector<List> out;
+    for (const List& record : records) {
+        const Entry* block = record.find(blockId);
+        std::optional<List> list =
+            block != nullptr && block->size() > 1 ? container::parseList(file.bytes(), *block) : std::nullopt;
+        if (list) {
+            out.push_back(std::move(*list));
+        }
+    }
+    return out;
+}
+
+/// The key put into its block at the place the same block of the other
+/// records keeps it (the chunk 20 of a reference in front of its name 21),
+/// its string laid out as theirs.
+Result<WalkEdit> insertKeyOnWalk(const EditableFile& file, const WalkEnd& end, const BlockKey& block,
+                                 const EditValue& value)
+{
+    const u32 blockId = end.state.list.entries[block.blockIndex].id;
+    Result<std::vector<List>> siblings = siblingsOnWalk(file, end);
+    if (!siblings) {
+        return siblings.error();
+    }
+    const std::vector<List> blocks = blocksOf(file, *siblings, blockId);
+    std::vector<u32> present;
+    for (const Entry& entry : block.held.entries) {
+        present.push_back(entry.id);
+    }
+    const std::optional<size_t> index = indexAmongSiblings(present, blocks, block.key);
+    if (!index) {
+        return Error(str::format("no other record of {} carries key {} in field {}, so nothing says where it goes",
+                                 end.state.where(), block.key, blockId));
+    }
+    const Entry* witness = nullptr;
+    for (const List& other : blocks) {
+        witness = witness != nullptr ? witness : other.find(block.key);
+    }
+    const FieldCodec codec = codecOf(*end.field.schema, *end.field.field);
+    Result<Bytes> bytes = newFieldBytes(file, codec, witness, value);
+    if (!bytes) {
+        return bytes.error();
+    }
+    WalkField walked = walkedThrough(file, end, {RouteStep{block.blockIndex, 0}, RouteStep{*index, 0}});
+    FieldPlace blockPlace = walked.place;
+    blockPlace.route.pop_back();
+    Result<std::vector<container::ChainStep>> chain = chainOf(file, blockPlace);
+    if (!chain) {
+        return chain.error();
+    }
+    chain->push_back(container::ChainStep{block.held, *index});
+    Result<container::EntryReplacement> edited =
+        editIn(file, *chain, container::EntryEdit{container::EntryEditKind::Insert, block.key, ByteSpan(*bytes)});
+    if (!edited) {
+        return edited.error();
+    }
+    FieldEdit edit;
+    edit.oldValue = "none";
+    edit.oldSize = file.size();
+    edit.lists = std::move(edited->lists);
+    edit.inserted = true;
+    edit.insertIndex = *index;
+    edit.insertAfter = *index == 0 ? 0 : present[*index - 1];
+    Result<FieldEdit> done =
+        finishFieldEdit(file, walked.place, codec, *bytes, ByteSpan(), std::move(edited->bytes), std::move(edit));
+    if (!done) {
+        return done.error();
+    }
+    return WalkEdit{std::move(walked), std::move(*done)};
+}
+
+/// A key the block lacks: put in, or for an empty value of the key 20 of a
+/// reference that names a picture alone (21) the block back to its zero byte.
+Result<WalkEdit> keyOnWalk(const EditableFile& file, const WalkEnd& end, const BlockKey& block, const EditValue& value)
+{
+    if (!value.text.empty() || value.fromFile) {
+        return insertKeyOnWalk(file, end, block, value);
+    }
+    if (block.key == 20 && block.held.size() == 1 && block.held.entries.front().id == 21) {
+        return clearBlockOnWalk(file, walkedThrough(file, end, {RouteStep{block.blockIndex, 0}, RouteStep{0, 0}}));
+    }
+    return Error(str::format("field {} of {} holds no key {} and no value is given",
+                             end.state.list.entries[block.blockIndex].id, end.state.where(), block.key));
+}
+
 /// The field a walk names is not in the file: a field of the record the walk
-/// entered that the record lacks, or field 20 of a block it leaves at a zero
-/// byte, is put in; `refusal` (what placeOnWalk() said) for anything else.
+/// entered that the record lacks, field 20 of a block it leaves at a zero
+/// byte, or a key a block holding others lacks, is put in; `refusal` (what
+/// placeOnWalk() said) for anything else.
 Result<WalkEdit> fillOnWalk(const EditableFile& file, std::string_view path, const EditValue& value,
                             const Error& refusal)
 {
     Result<WalkEnd> end = walkEnd(file, path);
-    if (!end || !end->state.inRecord || end->field.raw) {
+    if (!end || !end->state.inRecord) {
         return refusal;
     }
     const std::vector<std::string> steps = str::split(end->field.concrete, '/');
@@ -2881,12 +2980,24 @@ Result<WalkEdit> fillOnWalk(const EditableFile& file, std::string_view path, con
         return refusal;
     }
     const Entry* entry = end->state.list.find(*first);
-    if (steps.size() == 1 && entry == nullptr) {
+    if (steps.size() == 1 && entry == nullptr && !end->field.raw) {
         return insertOnWalk(file, *end, *first, value);
     }
-    const bool emptyBlock =
-        entry != nullptr && entry->size() == 1 && file.bytes()[static_cast<size_t>(entry->offset())] == 0;
-    if (steps.size() != 2 || steps[1] != kBlockField || !emptyBlock) {
+    if (steps.size() != 2 || entry == nullptr) {
+        return refusal;
+    }
+    const bool emptyBlock = entry->size() == 1 && file.bytes()[static_cast<size_t>(entry->offset())] == 0;
+    if (!emptyBlock) {
+        const std::optional<u32> key = fieldId(steps[1]);
+        std::optional<List> held = container::parseList(file.bytes(), *entry);
+        if (!key || !held || held->empty() || held->find(*key) != nullptr) {
+            return refusal;
+        }
+        return keyOnWalk(file, *end,
+                         BlockKey{static_cast<size_t>(entry - end->state.list.entries.data()), std::move(*held), *key},
+                         value);
+    }
+    if (steps[1] != kBlockField || end->field.raw) {
         return refusal;
     }
     if (value.text.empty() && !value.fromFile) {
@@ -2895,8 +3006,8 @@ Result<WalkEdit> fillOnWalk(const EditableFile& file, std::string_view path, con
     return buildBlockOnWalk(file, *end, static_cast<size_t>(entry - end->state.list.entries.data()), value);
 }
 
-/// The field is field 20 of a block of a record that holds nothing else: an
-/// empty value takes it out.
+/// The field is field 20 of a block of a record that holds nothing else, or
+/// nothing but the name 21 of a reference: an empty value takes the block out.
 bool clearsBlock(const EditableFile& file, const WalkField& walked, const EditValue& value)
 {
     const std::vector<std::string> steps = str::split(walked.place.path, '/');
@@ -2905,7 +3016,11 @@ bool clearsBlock(const EditableFile& file, const WalkField& walked, const EditVa
         return false;
     }
     const Result<std::vector<container::ChainStep>> chain = chainOf(file, walked.place);
-    return chain && chain->back().list.entries.size() == 1;
+    if (!chain) {
+        return false;
+    }
+    const std::vector<Entry>& keys = chain->back().list.entries;
+    return keys.size() == 1 || (keys.size() == 2 && keys[0].id == 20 && keys[1].id == 21);
 }
 
 /// The block of the field left at a zero byte, as the game writes a property

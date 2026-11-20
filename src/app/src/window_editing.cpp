@@ -57,7 +57,7 @@ QWidget* WindowDocument::buildPicturesTab()
 {
     m_pictureField = new QComboBox;
     m_pictureField->setObjectName(QStringLiteral("windowPictureField"));
-    m_pictureField->setToolTip(tr("The picture field of the selected control a picture goes into; its twin follows"));
+    m_pictureField->setToolTip(tr("The picture field of the selected control a picture goes into, and no other"));
     m_pictureFilter = new QLineEdit;
     m_pictureFilter->setPlaceholderText(tr("Filter the pictures of the interface"));
     m_pictures = new QListWidget;
@@ -68,6 +68,9 @@ QWidget* WindowDocument::buildPicturesTab()
     m_pictures->setResizeMode(QListView::Adjust);
     m_pictures->setWordWrap(true);
     m_setPicture = new QPushButton(tr("Set picture"));
+    m_takeOff = new QPushButton(tr("Take off"));
+    m_takeOff->setObjectName(QStringLiteral("windowTakeOff"));
+    m_takeOff->setToolTip(tr("Leave the field at the zero byte the game writes where a control has no picture"));
     auto* tab = new QWidget;
     auto* layout = new QVBoxLayout(tab);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -75,6 +78,7 @@ QWidget* WindowDocument::buildPicturesTab()
     row->addWidget(new QLabel(tr("Field")));
     row->addWidget(m_pictureField, 1);
     row->addWidget(m_setPicture);
+    row->addWidget(m_takeOff);
     layout->addLayout(row);
     layout->addWidget(m_pictureFilter);
     layout->addWidget(m_pictures, 1);
@@ -111,6 +115,7 @@ void WindowDocument::connectEdits()
     connect(m_pictureFilter, &QLineEdit::textChanged, this, &WindowDocument::fillPictures);
     connect(m_pictures, &QListWidget::itemDoubleClicked, this, &WindowDocument::setPicture);
     connect(m_setPicture, &QPushButton::clicked, this, &WindowDocument::setPicture);
+    connect(m_takeOff, &QPushButton::clicked, this, &WindowDocument::takePictureOff);
     connect(m_key, &QLineEdit::textEdited, this, &WindowDocument::fillKeys);
     connect(m_key, &QLineEdit::returnPressed, this, &WindowDocument::setKey);
     connect(m_setKey, &QPushButton::clicked, this, &WindowDocument::setKey);
@@ -213,6 +218,12 @@ void WindowDocument::fieldActivated(QTreeWidgetItem* item, int column)
     if (field == nullptr) {
         return;
     }
+    const ui::ReferenceKind kind = ui::referenceKind(control.kind, id);
+    if (kind == ui::ReferenceKind::Picture) {
+        m_pictureField->setCurrentIndex(std::max(0, m_pictureField->findData(id)));
+        m_sideTabs->setCurrentIndex(1);
+        return;
+    }
     if (field->kind == ui::Field::Kind::Number || field->kind == ui::Field::Kind::Byte) {
         if (column == 2) {
             m_filling = true;
@@ -225,11 +236,7 @@ void WindowDocument::fieldActivated(QTreeWidgetItem* item, int column)
     if (field->kind != ui::Field::Kind::Reference) {
         return;
     }
-    const ui::ReferenceKind kind = ui::referenceKind(control.kind, id);
-    if (kind == ui::ReferenceKind::Picture) {
-        m_pictureField->setCurrentIndex(std::max(0, m_pictureField->findData(id)));
-        m_sideTabs->setCurrentIndex(1);
-    } else if (kind == ui::ReferenceKind::Text) {
+    if (kind == ui::ReferenceKind::Text) {
         m_key->setText(QString::fromStdString(field->reference.chunk));
         m_sideTabs->setCurrentIndex(2);
     }
@@ -255,18 +262,22 @@ void WindowDocument::showPictureFields()
         return;
     }
     const ui::Control& control = *m_window->controls[*m_selected].control;
+    // every picture field the control carries, a picture or the zero byte,
+    // with what the game makes of it
     for (const ui::Field& field : control.fields) {
-        if (field.kind != ui::Field::Kind::Reference ||
-            ui::referenceKind(control.kind, field.id) != ui::ReferenceKind::Picture) {
+        const bool none = field.kind == ui::Field::Kind::Byte && field.byte == 0;
+        if ((field.kind != ui::Field::Kind::Reference && !none) ||
+            ui::pictureStanding(control.kind, field.id) == ui::PictureStanding::None) {
             continue;
         }
-        const u32 twin = pictureTwin(control.kind, field.id);
-        QString label = QStringLiteral("%1  %2").arg(field.id).arg(
-            QString::fromStdString(field.reference.hasName ? field.reference.name : field.reference.chunk));
-        if (twin != 0 && control.reference(twin) != nullptr) {
-            label += tr("  (with %1)").arg(twin);
-        }
+        const std::string held =
+            none ? std::string("(none)") : (field.reference.hasName ? field.reference.name : field.reference.chunk);
+        const QString label = QStringLiteral("%1  %2  - %3")
+                                  .arg(field.id)
+                                  .arg(QString::fromStdString(held))
+                                  .arg(QString::fromStdString(ui::pictureDrawnText(control, field.id)));
         m_pictureField->addItem(label, static_cast<uint>(field.id));
+        m_pictureField->setItemData(m_pictureField->count() - 1, label, Qt::ToolTipRole);
     }
     m_pictureField->setCurrentIndex(std::max(0, m_pictureField->findData(before)));
 }
@@ -328,6 +339,15 @@ void WindowDocument::setPicture()
     }
     send(pictureRequest(*m_window, *m_selected, m_pictureField->currentData().toUInt(),
                         item->data(Qt::UserRole).toString().toStdString()));
+}
+
+void WindowDocument::takePictureOff()
+{
+    if (!m_window || !m_selected || m_pictureField->currentIndex() < 0) {
+        m_editNote->setText(tr("Select a control and a picture field"));
+        return;
+    }
+    send(pictureRequest(*m_window, *m_selected, m_pictureField->currentData().toUInt(), {}));
 }
 
 void WindowDocument::fillKeys()

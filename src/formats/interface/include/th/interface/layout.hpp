@@ -237,6 +237,35 @@ struct Control
     [[nodiscard]] size_t depth() const;
 };
 
+/// What the game makes of a picture field of a control class, read off its
+/// frames at the eighth and the tenth gate: of a panel and a button it drew
+/// the frame of 50 and the ground of 51 where the reference carries its
+/// chunk, nothing of a reference that names a picture alone, and never what
+/// 54 and 55 name. A list, a memo and an edit are taken to follow it.
+enum class PictureStanding : u8
+{
+    Drawn,    // 50 the frame, 51 the ground of a panel, button, list, memo, edit; 50 of an image
+    NotDrawn, // 54 and 55 of those: the game draws 50 and 51
+    NotKnown, // the highlighted and selected states of a button, the pieces of tabs, gauges and scroll bars
+    None      // no picture field of the class
+};
+
+[[nodiscard]] PictureStanding pictureStanding(ControlKind kind, u32 fieldId);
+
+/// The field the game draws in place of a field it does not draw: 50 for 54,
+/// 51 for 55 of a panel, a button, a list, a memo and an edit; 0 for any other.
+[[nodiscard]] u32 drawnInstead(ControlKind kind, u32 fieldId);
+
+/// Whether the game draws the picture a field of the control names: a field
+/// it draws, holding a reference with its chunk and its name.
+[[nodiscard]] bool drawsPicture(const Control& control, u32 fieldId);
+
+/// The same in words, for a reader: "drawn: the frame", "not drawn: a name
+/// alone, the game draws a reference with its chunk", "not drawn: the game
+/// draws 50", "not known: the highlighted state", "no picture" for a field
+/// holding the zero byte the game writes where a control has none.
+[[nodiscard]] std::string pictureDrawnText(const Control& control, u32 fieldId);
+
 struct Layout
 {
     std::string chunk;
@@ -336,6 +365,28 @@ struct Span
 /// 1920 x 1080 on the window Options by a frame of the game (modes 2, 3 and 4
 /// across, 1 and 2 down). A 3D model without a size is a point: its middle.
 [[nodiscard]] Span placeAlong(const Control& control, Axis axis, i32 parent);
+
+/// Where the game puts a control at 1920 x 1080: its span along each axis
+/// inside its parent by the rule (placeAlong), and the screen point of its
+/// top left corner, that start added to the screen place of its parent; a
+/// 3D model without a size is a point, its middle.
+struct ControlPlace
+{
+    Span across;
+    Span down;
+    i32 screenLeft = 0;
+    i32 screenTop = 0;
+};
+
+/// The place of `control` inside `parent`, the place of its parent, or the
+/// design space for a root (null): the parent's size is its span, 0 for a
+/// parent of no size.
+[[nodiscard]] ControlPlace placeControl(const Control& control, const ControlPlace* parent);
+
+/// What the game is known to draw of a picture field of the control, as one
+/// word: "yes", "no" (a name alone, the zero byte, 54 or 55), "not known"
+/// (the states of a button, the pieces of tabs, gauges and scroll bars).
+[[nodiscard]] const char* pictureDrawnWord(const Control& control, u32 fieldId);
 
 /// Calls `visit` on every control of the layout, parents before children.
 void forEachControl(const Layout& layout, const std::function<void(const Control&, size_t depth)>& visit);

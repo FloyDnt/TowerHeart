@@ -363,23 +363,27 @@ TowerHeart.exe <project.thproj> --quest "D1_SERVANTS,set=CounterMax:12,undo,redo
 ```
 
 A window of the game's interface (an asset of the kind *layout*, from `Interface.prp` or `Interface Patch.prp`)
-opens in a document of its own: the 1920 x 1080 design space scaled to fit (the wheel zooms, a drag pans), its
-controls placed as the game places them, by their alignment fields (the percent of the edge each mode keeps plus
-its offset, or centred), whatever their pixel fields say, and drawn in file order with their pictures (a frame from
-its eight pieces, the corners at their size and the edges stretched, the background inside it; any other picture
-stretched over its control), their texts in the language picked and in the fonts of the game, an icon `<I=n>` of a
-text as a small numbered mark, a 3D model or an effect as a labelled box about its middle. A button is drawn as its
-text and a root panel of a menu that carries field 63 not at all, as the game draws them. *Hidden controls* draws,
-faded, the controls whose record does not mark them visible and those field 154 keeps to the console. A click
-selects the topmost control under the pointer; the tree of the controls beside the canvas follows and leads, and
-the fields of the control selected are listed by their schema names, fact or hypothesis, with what each reference
-resolves to, where the game places it when a pixel field is not what it uses, and its walk.
+opens in a document of its own: the 1920 x 1080 design space scaled to fit (the wheel zooms, a drag pans) on a grey
+ground, its controls placed as the game places them, by their alignment fields (the percent of the edge each mode
+keeps plus its offset, or centred), whatever their pixel fields say, and drawn in file order with what the game
+draws of them: of a panel, a button, a list, a memo and an edit the frame of field 50 (from its eight pieces, the
+corners at their size and the edges stretched) and the ground of field 51 inside it, each where its reference
+carries the chunk beside the name, and nothing of a reference that names a picture alone nor of fields 54 and 55;
+the picture of an image stretched over it; their texts in the language picked and in the fonts of the game, at the
+left, the middle or the right as field 53 of a label and 63 of a button say, an icon `<I=n>` of a text as a small
+numbered mark, a 3D model or an effect as a labelled box about its middle. *Backdrop...* lays a picture file behind
+the window over the design space, a frame of the game to compare it with. *Hidden controls* draws, faded, the
+controls whose record does not mark them visible and those field 154 keeps to the console. A click selects the
+topmost control under the pointer; the tree of the controls beside the canvas follows and leads, and the fields of
+the control selected are listed by their schema names, fact or hypothesis, with what each reference resolves to,
+whether the game draws each picture, where the game places it when a pixel field is not what it uses, and its walk.
 
 The document edits the copy of a window the game reads (that of `Interface Patch.prp` where the patch carries the
 window again; the other copy is shown and takes no edit). A drag of the selected control moves it, a drag of one of
 its eight handles sizes it, a number typed in the field list (a double click on its value) sets that field (a left,
 top, width or height moves or sizes the control), a picture of the interface picked in *Pictures* goes into the
-picture field chosen and the field that names the same picture beside it, and a key of the string tables picked or
+picture field chosen and no other (into field 50 or 51 with its chunk, so the game draws it; *Take off* leaves the
+field at the zero byte the game writes where a control has none), and a key of the string tables picked or
 typed in *Text keys* becomes the text of a label or a button (a text that is no key is written as a literal). A
 place is written as the game reads it: the percent of the edge the alignment mode keeps, the offsets as they are,
 so that the control lands on the pixel asked for at 1920 x 1080, the pixel fields following. Each edit is one step
@@ -387,8 +391,8 @@ of the edit session of the pack: *Edit > Undo*, *Redo* and *Save as mod folder* 
 while its pack holds a step; the window is read again from the session after every step.
 
 ```powershell
-TowerHeart.exe <project.thproj> --open "Resources/Interface Patch.prp|[29081]0\19" --window "select=AudioBtn,language=french,hidden=on"
-TowerHeart.exe <project.thproj> --open "Resources/Interface Patch.prp|[29081]0\19" --window "select=OptionsPnl,move=40:0,select=Options,key=SYSTEM_RPK@MAINMENU@EXTRAS,select=Column,picture=51:Text_Red35%.TIF,undo,redo,save=$env:TEMP\mod"
+TowerHeart.exe <project.thproj> --open "Resources/Interface Patch.prp|[29081]0\19" --window "select=AudioBtn,language=french,hidden=on,backdrop=D:\Shots\options.jpg"
+TowerHeart.exe <project.thproj> --open "Resources/Interface Patch.prp|[29081]0\19" --window "select=OptionsPnl,move=40:0,select=Options,key=SYSTEM_RPK@MAINMENU@EXTRAS,select=Column,picture=51:Text_Red35%.TIF,select=AudioBtn,picture=54:,field=63:2,undo,redo,save=$env:TEMP\mod"
 ```
 
 ## Command line
@@ -670,8 +674,9 @@ thcli shader $game Metal --disasm              # one program, instruction by ins
 thcli effect $game Char_Water_Splash           # particle effect: types, events, sprite cells
 thcli action $game Overlord_Hit                # sound action: its events and the sound each plays
 thcli layout $game                             # the windows of Interface.prp and the copy of each the game reads
-thcli layout $game AnnounceWin                 # interface window: tree of controls in a 1920 x 1080 space
-thcli layout "$game\Resources\Interface Patch.prp" Options --json   # the same as JSON, each control with its walk
+thcli layout $game AnnounceWin                 # interface window: tree of controls where the game places them
+thcli layout "$game\Resources\Interface Patch.prp" Options --json   # the same as JSON: each control with its walk, its
+                                               # place in its parent and on the screen, and per picture whether it is drawn
 ```
 
 ```

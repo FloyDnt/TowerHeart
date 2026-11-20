@@ -169,6 +169,51 @@ TEST_CASE("a left a control lacks goes where the controls of its class keep it, 
                                        "field 23") != std::string::npos);
 }
 
+TEST_CASE("a reference naming a picture alone gains its chunk by its walk, an empty key takes it out", "[layout][walk]")
+{
+    // the panel of TestWin names its frame alone in 50 and with its chunk in 54;
+    // the root of Refs keeps the chunk 20 in front of the name 21
+    const Bytes pack =
+        interfacePack({testWindow(), layoutRecord("[16281]0\\1", "Refs", {menuRootRecord({}, std::nullopt)})});
+    const lab::EditableFile file = editable(pack);
+    const std::string frame = "39/21/#\"TestWin\"/1/30/#\"Pnl\"/50";
+    const Result<lab::WalkEdit> chunk = lab::setOnWalk(file, frame, lab::EditValue{"[X]IMG\\0"});
+    REQUIRE(chunk);
+    CHECK(chunk->edit.inserted);
+    CHECK(chunk->edit.insertIndex == 0);
+    CHECK(chunk->edit.oldValue == "none");
+    const Result<container::Pack> gained = container::Pack::fromMemory(chunk->edit.file, "Interface.prp");
+    REQUIRE(gained);
+    const ui::Layout window = loadFirst(*gained, 0);
+    const ui::Control& panel = window.roots.front();
+    REQUIRE(panel.reference(50) != nullptr);
+    CHECK(panel.reference(50)->chunk == "[X]IMG\\0");
+    CHECK(panel.reference(50)->name == "Frame.TIF");
+    CHECK(panel.field(50)->size == panel.field(54)->size);
+    CHECK(valueOnWalk(editable(chunk->edit.file), frame) == "[X]IMG\\0");
+
+    // an empty key takes the block back to its zero byte, whichever keys it holds
+    const Result<lab::WalkEdit> off = lab::setOnWalk(editable(chunk->edit.file), frame, lab::EditValue{});
+    REQUIRE(off);
+    CHECK(off->edit.oldValue == "[X]IMG\\0");
+    CHECK(off->edit.newValue == "none");
+    const Result<lab::WalkEdit> nameOff = lab::setOnWalk(file, frame, lab::EditValue{});
+    REQUIRE(nameOff);
+    CHECK(nameOff->edit.oldValue == "Frame.TIF");
+    CHECK(nameOff->edit.file == off->edit.file);
+    // from the zero byte: the chunk, then the name behind it, the same file again
+    const Result<lab::WalkEdit> key = lab::setOnWalk(editable(off->edit.file), frame, lab::EditValue{"[X]IMG\\0"});
+    REQUIRE(key);
+    const Result<lab::WalkEdit> name =
+        lab::setOnWalk(editable(key->edit.file), frame + "/21:string", lab::EditValue{"Frame.TIF"});
+    REQUIRE(name);
+    CHECK(name->edit.file == chunk->edit.file);
+    // a key no block of the class carries
+    const Result<lab::WalkEdit> stray = lab::setOnWalk(file, frame + "/22:string", lab::EditValue{"x"});
+    REQUIRE_FALSE(stray);
+    CHECK(stray.error().message.find("carries key 22 in field 50") != std::string::npos);
+}
+
 TEST_CASE("every control of the two interface packs is reached by its walk", "[layout][walk][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
@@ -326,4 +371,57 @@ TEST_CASE("thcli layout says which copy of a window the game reads", "[layout][w
     REQUIRE(baseOne.code == 0);
     CHECK(baseOne.out.find("game reads : the copy of Interface Patch.prp, which carries this window again\n") !=
           std::string::npos);
+}
+
+namespace {
+
+/// The control of a window document of thcli layout --json by its name, depth first.
+const json::Value* controlNamed(const json::Value& controls, std::string_view name)
+{
+    for (const json::Value& control : controls.asArray()) {
+        if (control.get("name").asString() == name) {
+            return &control;
+        }
+        if (const json::Value* below = controlNamed(control.get("children"), name)) {
+            return below;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("thcli layout gives the place by the rule and what the game draws of every picture", "[layout][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::string patch = file::toUtf8(root / "Resources" / "Interface Patch.prp");
+    const Ran ran = dispatched({"layout", patch, "Options", "--json"});
+    REQUIRE(ran.code == 0);
+    const Result<json::Value> document = json::parse(ran.out);
+    REQUIRE(document);
+    const json::Value& roots = document->get("layouts").asArray().front().get("roots");
+    // OptionsPnl: 706 in its pixel field, 1 185 by its far percent; Column centred in it
+    const json::Value* panel = controlNamed(roots, "OptionsPnl");
+    REQUIRE(panel != nullptr);
+    CHECK(panel->get("left").asInt() == 706);
+    CHECK(panel->get("place").get("left").asInt() == 1185);
+    CHECK(panel->get("screen").get("width").asInt() == 600);
+    const json::Value* column = controlNamed(roots, "Column");
+    REQUIRE(column != nullptr);
+    CHECK(column->get("place").get("left").asInt() == 25);
+    CHECK(column->get("screen").get("left").asInt() == 1210);
+    CHECK(column->get("screen").get("top").asInt() == -20);
+    CHECK(controlNamed(roots, "BackBtn")->get("screen").get("left").asInt() == 1395);
+    // the picture fields: drawn where 50 and 51 carry their chunk
+    CHECK(column->get("fields").get("frameName").get("drawn").asString() == "yes");
+    CHECK(column->get("fields").get("background").get("drawn").asString() == "no");
+    CHECK(panel->get("fields").get("frameName").get("drawn").asString() == "no");
+    CHECK(controlNamed(roots, "AudioBtn")->get("fields").get("highlightName").get("drawn").asString() == "not known");
+    // the text listing: the place by the rule, the pixel fields beside it
+    const Ran text = dispatched({"layout", patch, "Options"});
+    REQUIRE(text.code == 0);
+    CHECK(text.out.find("OptionsPnl                     1185,0 600x1080     pixels 706,0 600x1080") !=
+          std::string::npos);
+    CHECK(text.out.find("50 Main_Window_Frame.TIF[0] (drawn)") != std::string::npos);
+    CHECK(text.out.find("50 Main_Window_Frame.TIF[0] (not drawn)") != std::string::npos);
 }

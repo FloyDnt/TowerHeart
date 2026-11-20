@@ -40,17 +40,18 @@ struct WindowEdit
 /// under a percent, and a place the control holds already.
 [[nodiscard]] Result<WindowEdit> placeRequest(const OpenWindow& window, size_t control, ui::Span across, ui::Span down);
 
-/// The field that names the same picture as `field` on a control of that
-/// kind: 50 and 54 (the frame), 51 and 55 (the background) of a panel, a
-/// button, a list, a memo and an edit; 0 for any other.
-[[nodiscard]] u32 pictureTwin(ui::ControlKind kind, u32 field);
-
-/// The picture field `field` of the control, and its twin when the control
-/// carries it, set to the picture `picture` names: a chunk or a name of a
-/// picture record of the packs of the window. A field holding a chunk gets
-/// the chunk and the name, a field naming a picture alone gets the name.
-/// Refused: a picture no pack holds, a field the control does not carry or
-/// that names no picture, the picture it names already.
+/// The picture field `field` of the control, and no other, set to the
+/// picture `picture` names: a chunk or a name of a picture record of the
+/// packs of the window. A field the game draws (ui::pictureStanding: 50 and
+/// 51 of a panel, a button, a list, a memo, an edit; 50 of an image) gets
+/// the chunk and the name, so a reference that named a picture alone gains
+/// its chunk and the game draws it; any other field keeps its form, and one
+/// holding the zero byte gets both. An empty `picture` takes the picture off:
+/// the field goes back to the zero byte the game writes where a control has
+/// none. The note says what the game makes of the field. Refused: a field
+/// that names no picture in its class, a field the control does not carry,
+/// a picture no pack holds, the picture the field names already in that
+/// form, a picture taken off a field that holds none.
 [[nodiscard]] Result<WindowEdit> pictureRequest(const OpenWindow& window, size_t control, u32 field,
                                                 std::string_view picture);
 
@@ -64,8 +65,9 @@ struct WindowEdit
 
 /// One number field typed in the field list: a left, top, width or height
 /// is a place (placeRequest() with that one value changed), any other field
-/// the schema types as a number is set as it is, put in when the control
-/// lacks it. Refused: a field the schema gives no number type, a value that
+/// the schema types as a number (an int, a float, a flag, a byte: 63 the
+/// alignment of the text of a button) is set as it is, put in when the
+/// control lacks it. Refused: a field the schema gives no number type, a value that
 /// is no number of that type, the value it holds.
 [[nodiscard]] Result<WindowEdit> fieldRequest(const OpenWindow& window, size_t control, u32 field,
                                               std::string_view value);

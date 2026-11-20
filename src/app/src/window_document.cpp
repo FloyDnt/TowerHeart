@@ -8,6 +8,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFileDialog>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -70,11 +71,19 @@ WindowDocument::WindowDocument(AppContext& context, QWidget* parent) : QWidget(p
     m_hidden->setObjectName(QStringLiteral("windowHidden"));
     m_hidden->setToolTip(tr("Draw the controls whose record does not mark them visible (field 27), faded"));
     m_fit = new QPushButton(tr("Fit"));
+    m_backdrop = new QPushButton(tr("Backdrop..."));
+    m_backdrop->setObjectName(QStringLiteral("windowBackdrop"));
+    m_backdrop->setToolTip(tr("Lay a picture file, a frame of the game, behind the window over the design space"));
+    m_noBackdrop = new QPushButton(tr("No backdrop"));
+    m_noBackdrop->setObjectName(QStringLiteral("windowNoBackdrop"));
+    m_noBackdrop->setEnabled(false);
     auto* bar = new QHBoxLayout;
     bar->addWidget(m_title, 1);
     bar->addWidget(new QLabel(tr("Language")));
     bar->addWidget(m_language);
     bar->addWidget(m_hidden);
+    bar->addWidget(m_backdrop);
+    bar->addWidget(m_noBackdrop);
     bar->addWidget(m_fit);
 
     m_notes = new QLabel;
@@ -148,6 +157,8 @@ void WindowDocument::connectParts()
     });
     connect(m_hidden, &QCheckBox::toggled, m_canvas, &WindowCanvas::setHiddenShown);
     connect(m_fit, &QPushButton::clicked, m_canvas, &WindowCanvas::fit);
+    connect(m_backdrop, &QPushButton::clicked, this, &WindowDocument::pickBackdrop);
+    connect(m_noBackdrop, &QPushButton::clicked, this, [this]() { setBackdrop({}); });
     connect(m_canvas, &WindowCanvas::controlClicked, this,
             [this](int index) { select(index < 0 ? std::nullopt : std::optional<size_t>(index)); });
     connect(m_tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
@@ -174,6 +185,9 @@ WindowState WindowDocument::viewState() const
     }
     state.language = m_language->currentIndex();
     state.hidden = m_hidden->isChecked();
+    if (!m_backdropPath.isEmpty()) {
+        state.backdrop = m_backdropPath.toStdString();
+    }
     if (!m_canvas->fitted()) {
         state.zoom = m_canvas->zoom();
         state.origin = std::array<double, 2>{m_canvas->origin().x(), m_canvas->origin().y()};
@@ -216,6 +230,9 @@ void WindowDocument::applyWanted()
     }
     if (wanted->hidden) {
         m_hidden->setChecked(*wanted->hidden);
+    }
+    if (wanted->backdrop) {
+        setBackdrop(QString::fromStdString(*wanted->backdrop));
     }
     if (wanted->zoom) {
         const std::array<double, 2> origin = wanted->origin.value_or(std::array<double, 2>{0.0, 0.0});
@@ -343,6 +360,30 @@ void WindowDocument::showNotes()
         notes << QString::fromStdString(note);
     }
     m_notes->setText(notes.join(QStringLiteral("\n")));
+}
+
+void WindowDocument::pickBackdrop()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("A picture behind the window"), m_backdropPath,
+                                                      tr("Pictures (*.png *.jpg *.jpeg *.bmp *.tga)"));
+    if (!path.isEmpty()) {
+        setBackdrop(path);
+    }
+}
+
+void WindowDocument::setBackdrop(const QString& path)
+{
+    QImage image;
+    if (!path.isEmpty() && !image.load(path)) {
+        m_editNote->setText(tr("The backdrop %1 does not open as a picture").arg(path));
+        log::warning("window", "the backdrop {} does not open as a picture", path.toStdString());
+        return;
+    }
+    m_backdropPath = path;
+    m_canvas->setBackdrop(image);
+    m_noBackdrop->setEnabled(!path.isEmpty());
+    m_backdrop->setToolTip(path.isEmpty() ? tr("Lay a picture file, a frame of the game, behind the window")
+                                          : tr("Behind the window: %1").arg(path));
 }
 
 StringLookup WindowDocument::lookup() const

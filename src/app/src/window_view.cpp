@@ -19,19 +19,17 @@ void spread(const ui::Span& span, i32 origin, i32& start, i32& size)
 void layOut(const std::vector<ui::Control>& controls, const ViewControl* parent, size_t parentIndex,
             std::vector<ViewControl>& out)
 {
-    const bool inside = parent != nullptr && parent->sized;
-    const i32 parentWidth = parent == nullptr ? ui::kDesignWidth : (inside ? parent->rect.width : 0);
-    const i32 parentHeight = parent == nullptr ? ui::kDesignHeight : (inside ? parent->rect.height : 0);
     for (const ui::Control& control : controls) {
         ViewControl view;
         view.control = &control;
         view.parent = parentIndex;
         view.depth = parent != nullptr ? parent->depth + 1 : 0;
-        view.across = ui::placeAlong(control, ui::Axis::Across, parentWidth);
-        view.down = ui::placeAlong(control, ui::Axis::Down, parentHeight);
+        view.place = ui::placeControl(control, parent != nullptr ? &parent->place : nullptr);
+        view.across = view.place.across;
+        view.down = view.place.down;
         view.sized = view.across.size > 0 && view.down.size > 0;
-        spread(view.across, parent != nullptr ? parent->rect.left : 0, view.rect.left, view.rect.width);
-        spread(view.down, parent != nullptr ? parent->rect.top : 0, view.rect.top, view.rect.height);
+        spread(view.across, view.place.screenLeft - view.across.start, view.rect.left, view.rect.width);
+        spread(view.down, view.place.screenTop - view.down.start, view.rect.top, view.rect.height);
         view.ownVisible = control.visible;
         view.consoleOnly = control.number(ui::controlField::kPlatforms) == 1;
         view.shown = control.visible && !view.consoleOnly && (parent == nullptr || parent->shown);
@@ -48,18 +46,6 @@ std::optional<ui::Reference> referenceIn(const ui::Control& control, u32 field)
 {
     const ui::Reference* reference = control.reference(field);
     return reference != nullptr ? std::optional<ui::Reference>(*reference) : std::nullopt;
-}
-
-/// The first of two fields that names a picture: the one with the chunk, then
-/// the one by name alone.
-std::optional<PictureUse> pictureIn(const ui::Control& control, u32 withChunk, u32 byName, PictureFill fill)
-{
-    for (const u32 field : {withChunk, byName}) {
-        if (std::optional<ui::Reference> reference = referenceIn(control, field)) {
-            return PictureUse{field, std::move(*reference), fill};
-        }
-    }
-    return std::nullopt;
 }
 
 /// The style block of the text of a control: 52 of a label, 62 of a button,
@@ -104,28 +90,21 @@ std::optional<size_t> controlAt(const std::vector<ViewControl>& controls, i32 x,
 std::vector<PictureUse> drawnPictures(const ui::Control& control)
 {
     std::vector<PictureUse> out;
-    // a panel that carries 63 is a root of a menu: OptionsPnl, of which the game drew nothing
-    constexpr u32 kBareRoot = 63;
+    const auto use = [&control, &out](u32 field, PictureFill fill) {
+        if (ui::drawsPicture(control, field)) {
+            out.push_back(PictureUse{field, *control.reference(field), fill});
+        }
+    };
     switch (control.kind) {
     case ui::ControlKind::Panel:
+    case ui::ControlKind::Button:
     case ui::ControlKind::ListBox:
     case ui::ControlKind::Memo:
     case ui::ControlKind::Edit:
-        if (control.kind == ui::ControlKind::Panel && control.field(kBareRoot) != nullptr) {
-            break;
-        }
-        for (std::optional<PictureUse> use :
-             {pictureIn(control, 51, 55, PictureFill::Inside), pictureIn(control, 54, 50, PictureFill::Frame)}) {
-            if (use) {
-                out.push_back(std::move(*use));
-            }
-        }
+        use(51, PictureFill::Inside);
+        use(50, PictureFill::Frame);
         break;
-    case ui::ControlKind::Image:
-        if (std::optional<PictureUse> use = pictureIn(control, 50, 50, PictureFill::Stretch)) {
-            out.push_back(std::move(*use));
-        }
-        break;
+    case ui::ControlKind::Image: use(50, PictureFill::Stretch); break;
     default: break;
     }
     return out;
@@ -222,6 +201,16 @@ TextLook textLook(const ui::Control& control)
     if (const ui::Reference* font = control.font()) {
         look.font = font->hasName ? font->name : font->chunk;
     }
+    const u32 alignment = control.kind == ui::ControlKind::Label    ? 53u
+                          : control.kind == ui::ControlKind::Button ? 63u
+                                                                    : 0u;
+    // one byte in the records of the game
+    const ui::Field* placed = alignment != 0 ? control.field(alignment) : nullptr;
+    const i32 value = placed == nullptr                         ? 0
+                      : placed->kind == ui::Field::Kind::Byte   ? placed->byte
+                      : placed->kind == ui::Field::Kind::Number ? placed->asInt
+                                                                : 0;
+    look.align = value == 1 ? TextAlign::Centre : (value == 2 ? TextAlign::Right : TextAlign::Left);
     const ui::Field* style = styleOf(control);
     if (style == nullptr) {
         return look;
@@ -232,7 +221,6 @@ TextLook textLook(const ui::Control& control)
         }
         switch (entry.id) {
         case 20: look.colour = static_cast<u32>(entry.asInt) & 0xFFFFFFu; break;
-        case 28: look.alignment = entry.asInt; break;
         case 31: look.height = entry.asInt; break;
         default: break;
         }

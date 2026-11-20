@@ -179,6 +179,27 @@ inline Bytes buttonRecord(std::string_view name)
     return recordBytes(ui::recordClass::kButton, fields);
 }
 
+/// A button whose frame (50) and ground (51) carry their chunks, the caption
+/// set by field 63 (1 centred, 2 right; none left).
+inline Bytes framedButtonRecord(std::string_view name, std::optional<i32> alignment)
+{
+    ListBuilder fields;
+    fields.add(20, emptyChildren());
+    fields.add(22, name);
+    fields.add(25, i32Bytes(300));
+    fields.add(26, i32Bytes(45));
+    fields.add(27, u8Bytes(1));
+    fields.add(50, reference("[X]IMG\\0", "Frame.TIF"));
+    fields.add(51, reference("[X]IMG\\0", "Frame.TIF"));
+    fields.add(54, Bytes{0});
+    fields.add(55, reference("[X]IMG\\0", "Frame.TIF"));
+    if (alignment) {
+        fields.add(63, u8Bytes(static_cast<u8>(*alignment)));
+    }
+    fields.add(167, reference("SYSTEM_RPK@TEST@BUTTON", ""));
+    return recordBytes(ui::recordClass::kButton, fields);
+}
+
 /// A panel with a frame, two backgrounds and field 63, as the roots of the menus carry it.
 inline Bytes menuRootRecord(const std::vector<Bytes>& children, std::optional<i32> field63)
 {

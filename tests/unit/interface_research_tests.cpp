@@ -21,6 +21,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -808,7 +809,7 @@ TEST_CASE("a mark <I=n> of a text names the picture n of the icons of the PC pac
     CHECK(pictures.resolve(arrow)->record->name == "ICON_B_PC.TIF");
 }
 
-TEST_CASE("the panels the game drew nothing of carry field 63, the roots of the menus", "[interface][game]")
+TEST_CASE("field 63 of a panel stands on the roots of the menus alone", "[interface][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
     const PackWindows base = windowsOf(root / "Resources" / "Interface.prp");
@@ -830,9 +831,380 @@ TEST_CASE("the panels the game drew nothing of carry field 63, the roots of the 
             });
         }
     }
-    // OptionsPnl carries 63 and the game drew neither its frame nor its
-    // background; Column below it, without 63, drew both
+    // OptionsPnl and DisplayPnl carry it; the game drew nothing of the one and
+    // the frame and ground of the other: 63 does not say what is drawn
     CHECK(carrying == 93);
     CHECK(roots == 93);
     CHECK(rootPanels == 189);
+}
+
+namespace {
+
+/// The form a picture field of a control is stored in: a reference with a
+/// chunk (key 20) and a name (21), a name alone, the zero byte the game
+/// writes where a control has no picture, or none at all.
+enum class PictureForm : u8
+{
+    Chunk,
+    NameAlone,
+    ZeroByte,
+    Absent,
+    Other
+};
+
+PictureForm pictureForm(const ui::Control& control, u32 id)
+{
+    const ui::Field* field = control.field(id);
+    if (field == nullptr) {
+        return PictureForm::Absent;
+    }
+    if (field->kind == ui::Field::Kind::Byte && field->byte == 0) {
+        return PictureForm::ZeroByte;
+    }
+    if (field->kind != ui::Field::Kind::Reference || !field->reference.hasName) {
+        return PictureForm::Other;
+    }
+    return field->reference.hasChunk ? PictureForm::Chunk : PictureForm::NameAlone;
+}
+
+/// Per form, in the order of PictureForm.
+using FormCounts = std::array<size_t, 5>;
+
+struct FormRow
+{
+    ui::ControlKind kind;
+    u32 field;
+    FormCounts counts; // with a chunk, a name alone, a zero byte, absent, other
+};
+
+/// The forms of the picture fields over the controls of both packs.
+constexpr std::array<FormRow, 25> kForms{{
+    {ui::ControlKind::Panel, 50, {145, 90, 582, 0, 0}},  {ui::ControlKind::Panel, 51, {404, 197, 216, 0, 0}},
+    {ui::ControlKind::Panel, 54, {255, 10, 552, 0, 0}},  {ui::ControlKind::Panel, 55, {652, 39, 126, 0, 0}},
+    {ui::ControlKind::Button, 50, {62, 380, 301, 0, 0}}, {ui::ControlKind::Button, 51, {136, 571, 36, 0, 0}},
+    {ui::ControlKind::Button, 54, {81, 119, 543, 0, 0}}, {ui::ControlKind::Button, 55, {668, 39, 36, 0, 0}},
+    {ui::ControlKind::Button, 64, {590, 117, 36, 0, 0}}, {ui::ControlKind::Button, 65, {672, 35, 36, 0, 0}},
+    {ui::ControlKind::Button, 77, {85, 113, 545, 0, 0}}, {ui::ControlKind::Button, 78, {658, 45, 40, 0, 0}},
+    {ui::ControlKind::ListBox, 50, {0, 2, 38, 0, 0}},    {ui::ControlKind::ListBox, 51, {20, 18, 2, 0, 0}},
+    {ui::ControlKind::ListBox, 54, {2, 20, 18, 0, 0}},   {ui::ControlKind::ListBox, 55, {28, 12, 0, 0, 0}},
+    {ui::ControlKind::Memo, 50, {0, 12, 63, 0, 0}},      {ui::ControlKind::Memo, 51, {14, 20, 41, 0, 0}},
+    {ui::ControlKind::Memo, 54, {12, 2, 61, 0, 0}},      {ui::ControlKind::Memo, 55, {44, 2, 29, 0, 0}},
+    {ui::ControlKind::Edit, 50, {0, 2, 20, 0, 0}},       {ui::ControlKind::Edit, 51, {20, 0, 2, 0, 0}},
+    {ui::ControlKind::Edit, 54, {2, 0, 20, 0, 0}},       {ui::ControlKind::Edit, 55, {20, 0, 2, 0, 0}},
+    {ui::ControlKind::Image, 50, {332, 0, 0, 0, 0}},
+}};
+
+} // namespace
+
+TEST_CASE("the form of every picture reference of the controls of both packs", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows base = windowsOf(root / "Resources" / "Interface.prp");
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    std::map<std::pair<ui::ControlKind, u32>, FormCounts> forms;
+    visitAll({&base, &patch}, [&](const ui::Control& control, i32, i32) {
+        for (const FormRow& row : kForms) {
+            if (row.kind == control.kind) {
+                ++forms[{row.kind, row.field}][static_cast<size_t>(pictureForm(control, row.field))];
+            }
+        }
+    });
+    // every control of these classes carries every one of these fields; the
+    // game drew a frame or a ground only where the reference carries a chunk
+    for (const FormRow& row : kForms) {
+        INFO(ui::controlKindName(row.kind) << " " << row.field);
+        CHECK(forms[{row.kind, row.field}] == row.counts);
+    }
+}
+
+namespace {
+
+/// What the game draws of the root panels with field 63 and of the buttons,
+/// by the forms of their fields 50 and 51.
+struct RootsAndButtons
+{
+    std::map<std::pair<PictureForm, PictureForm>, size_t> roots63;
+    std::map<std::string, size_t> framedButtons; // "<pack>:<window>" -> buttons with a chunk in 50 or 51
+    std::vector<std::string> framedOfOptions;
+};
+
+void tallyRootsAndButtons(const std::string& pack, const ui::Layout& layout, RootsAndButtons& tally)
+{
+    for (const ui::Control& top : layout.roots) {
+        if (top.kind == ui::ControlKind::Panel && top.field(63) != nullptr) {
+            ++tally.roots63[{pictureForm(top, 50), pictureForm(top, 51)}];
+        }
+    }
+    ui::forEachControl(layout, [&](const ui::Control& control, size_t) {
+        if (control.kind != ui::ControlKind::Button ||
+            (pictureForm(control, 50) != PictureForm::Chunk && pictureForm(control, 51) != PictureForm::Chunk)) {
+            return;
+        }
+        ++tally.framedButtons[pack + ":" + layout.name];
+        if (layout.name == "Options") {
+            tally.framedOfOptions.push_back(control.name);
+        }
+    });
+}
+
+} // namespace
+
+TEST_CASE("the root panels with 63 and the buttons whose 50 or 51 carries a chunk", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows base = windowsOf(root / "Resources" / "Interface.prp");
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    RootsAndButtons tally;
+    for (const auto& [pack, windows] : {std::pair{"base", &base}, std::pair{"patch", &patch}}) {
+        for (const ui::Layout& layout : windows->layouts) {
+            tallyRootsAndButtons(pack, layout, tally);
+        }
+    }
+    using enum PictureForm;
+    // DisplayPnl (a chunk in both) was drawn at gate 10, OptionsPnl (a name
+    // alone in both) was not, at gates 8 and 10
+    CHECK(tally.roots63[{Chunk, Chunk}] == 24);
+    CHECK(tally.roots63[{ZeroByte, Chunk}] == 6);
+    CHECK(tally.roots63[{NameAlone, NameAlone}] == 10);
+    CHECK(tally.roots63[{ZeroByte, ZeroByte}] == 23);
+    CHECK(tally.roots63[{NameAlone, ZeroByte}] == 4);
+    CHECK(tally.roots63[{ZeroByte, NameAlone}] == 26);
+    CHECK(tally.roots63.size() == 6);
+    // 136 buttons in ten windows of each pack; the one of Options is hidden
+    size_t buttons = 0;
+    for (const auto& [window, count] : tally.framedButtons) {
+        buttons += count;
+    }
+    CHECK(buttons == 136);
+    CHECK(tally.framedButtons.size() == 20);
+    for (const char* pack : {"base", "patch"}) {
+        const std::string at = std::string(pack) + ":";
+        CHECK(tally.framedButtons[at + "Save"] == 32);
+        CHECK(tally.framedButtons[at + "Load"] == 9);
+        CHECK(tally.framedButtons[at + "Language"] == 7);
+        CHECK(tally.framedButtons[at + "ControlsOptions"] == 7);
+        CHECK(tally.framedButtons[at + "SubDomainPortal"] == 5);
+        CHECK(tally.framedButtons[at + "PauseMenuScreen"] == 3);
+    }
+    CHECK(tally.framedOfOptions == std::vector<std::string>{"PCBack_Btn", "PCBack_Btn"});
+}
+
+namespace {
+
+/// A frame and a ground a control is drawn with: the field and the picture
+/// record it resolves to; an empty name for none.
+struct Drawing
+{
+    u32 frameField = 0;
+    std::string frame;
+    u32 groundField = 0;
+    std::string ground;
+};
+
+bool framedKind(ui::ControlKind kind)
+{
+    return kind == ui::ControlKind::Panel || kind == ui::ControlKind::ListBox || kind == ui::ControlKind::Memo ||
+           kind == ui::ControlKind::Edit;
+}
+
+/// The picture a field names when it resolves; empty otherwise.
+std::string resolvedName(const ui::PictureIndex& pictures, const ui::Control& control, u32 id)
+{
+    const ui::Reference* reference = control.reference(id);
+    const std::optional<ui::PictureIndex::Hit> hit = reference != nullptr ? pictures.resolve(*reference) : std::nullopt;
+    return hit ? hit->record->name : std::string();
+}
+
+/// What the window document of interface-2 drew: of a panel without 63, a
+/// list, a memo and an edit the ground of 51 (else 55) and the frame of 54
+/// (else 50), whatever form the reference has; nothing of a button.
+Drawing interface2Drawing(const ui::PictureIndex& pictures, const ui::Control& control)
+{
+    Drawing out;
+    if (!framedKind(control.kind) || (control.kind == ui::ControlKind::Panel && control.field(63) != nullptr)) {
+        return out;
+    }
+    const u32 ground = control.reference(51) != nullptr ? 51 : 55;
+    const u32 frame = control.reference(54) != nullptr ? 54 : 50;
+    out.groundField = ground;
+    out.ground = resolvedName(pictures, control, ground);
+    out.frameField = frame;
+    out.frame = resolvedName(pictures, control, frame);
+    return out;
+}
+
+/// The rule of gate 10 (ui::drawsPicture): of a panel, a button, a list, a
+/// memo and an edit the frame of 50 and the ground of 51, each where its
+/// reference carries a chunk.
+Drawing gate10Drawing(const ui::PictureIndex& pictures, const ui::Control& control)
+{
+    Drawing out;
+    if (!framedKind(control.kind) && control.kind != ui::ControlKind::Button) {
+        return out;
+    }
+    CHECK(ui::drawsPicture(control, 50) == (pictureForm(control, 50) == PictureForm::Chunk));
+    CHECK(ui::drawsPicture(control, 51) == (pictureForm(control, 51) == PictureForm::Chunk));
+    if (ui::drawsPicture(control, 50)) {
+        out.frameField = 50;
+        out.frame = resolvedName(pictures, control, 50);
+    }
+    if (ui::drawsPicture(control, 51)) {
+        out.groundField = 51;
+        out.ground = resolvedName(pictures, control, 51);
+    }
+    return out;
+}
+
+/// How the controls change from the one drawing to the other.
+struct DrawingChange
+{
+    std::map<std::string, size_t> counts;  // "frame gained", "ground lost", "frame changed" ...
+    std::map<std::string, size_t> windows; // "<pack>:<window>" -> controls that change
+    std::map<std::string, size_t> byKind;  // "<kind> frame gained" ...
+};
+
+/// `drawings` the drawing of interface-2 and the one of gate 10.
+void tallyChange(const std::string& window, const ui::Control& control, const std::pair<Drawing, Drawing>& drawings,
+                 DrawingChange& change)
+{
+    const auto& [before, after] = drawings;
+    bool changed = false;
+    for (const auto& [what, was, now] :
+         {std::tuple{"frame", before.frame, after.frame}, std::tuple{"ground", before.ground, after.ground}}) {
+        const char* verdict = was == now ? nullptr : was.empty() ? " gained" : now.empty() ? " lost" : " changed";
+        if (verdict == nullptr) {
+            continue;
+        }
+        changed = true;
+        ++change.counts[std::string(what) + verdict];
+        ++change.byKind[std::string(ui::controlKindName(control.kind)) + " " + what + verdict];
+    }
+    change.windows[window] += changed ? 1 : 0;
+}
+
+} // namespace
+
+TEST_CASE("the rule of gate 10 against what the window document of interface-2 drew", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows base = windowsOf(root / "Resources" / "Interface.prp");
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    // the pictures a window of the patch names come from both packs, its own first
+    ui::PictureIndex basePictures(base.pack);
+    ui::PictureIndex patchPictures(patch.pack);
+    patchPictures.add(base.pack);
+    DrawingChange change;
+    for (const auto& [pack, windows, pictures] :
+         {std::tuple{"base", &base, &basePictures}, std::tuple{"patch", &patch, &patchPictures}}) {
+        for (const ui::Layout& layout : windows->layouts) {
+            ui::forEachControl(layout, [&](const ui::Control& control, size_t) {
+                tallyChange(std::string(pack) + ":" + layout.name, control,
+                            {interface2Drawing(*pictures, control), gate10Drawing(*pictures, control)}, change);
+            });
+        }
+    }
+    // buttons gain the frame and the ground their chunks name (Save, Load, the
+    // pause menu); the panels, lists and memos whose 50 and 51 name a picture
+    // alone or nothing lose what 54 and 55 named
+    CHECK(change.counts == std::map<std::string, size_t>{{"frame changed", 4},
+                                                         {"frame gained", 86},
+                                                         {"frame lost", 140},
+                                                         {"ground gained", 150},
+                                                         {"ground lost", 257}});
+    CHECK(change.byKind["Button frame gained"] == 62);
+    CHECK(change.byKind["Button ground gained"] == 122);
+    CHECK(change.byKind["Panel frame lost"] == 104);
+    CHECK(change.byKind["Panel ground lost"] == 205);
+    CHECK(change.byKind["Panel frame gained"] == 24);
+    CHECK(change.byKind["Panel ground gained"] == 28);
+    CHECK(change.byKind["ListBox frame lost"] + change.byKind["Memo frame lost"] == 36);
+    CHECK(change.byKind["ListBox ground lost"] + change.byKind["Memo ground lost"] == 52);
+    size_t controls = 0;
+    size_t windowsChanged = 0;
+    for (const auto& [window, count] : change.windows) {
+        controls += count;
+        windowsChanged += count > 0 ? 1 : 0;
+    }
+    CHECK(controls == 446);
+    CHECK(windowsChanged == 102);
+    CHECK(change.windows["base:Save"] == 34);
+    CHECK(change.windows["patch:Save"] == 34);
+    CHECK(change.windows["patch:DomainExitStats"] == 17);
+    CHECK(change.windows["patch:Ingame_StatOverviewScreen"] == 16);
+    CHECK(change.windows["patch:Forge"] == 12);
+    CHECK(change.windows["patch:Load"] == 10);
+    CHECK(change.windows["patch:SpawningNexus"] == 10);
+    // Options: the hidden PCBack_Btn gains both, the two X360 panels (a zero
+    // byte in 51) lose the red ground of 55; DisplayPnl gains its frame and ground
+    CHECK(change.windows["patch:Options"] == 3);
+    CHECK(change.windows["patch:DisplayOptions"] == 1);
+}
+
+namespace {
+
+/// The values of one field over the controls of each class: -1 for absent.
+using FieldValues = std::map<std::string, std::map<i32, size_t>>;
+
+void tallyAlignment(const ui::Control& control, FieldValues& values)
+{
+    for (const u32 id : {53u, 63u}) {
+        const ui::Field* field = control.field(id);
+        const i32 value = field == nullptr                         ? -1
+                          : field->kind == ui::Field::Kind::Number ? field->asInt
+                          : field->kind == ui::Field::Kind::Byte   ? field->byte
+                                                                   : -2;
+        ++values[std::string(ui::controlKindName(control.kind)) + " " + std::to_string(id)][value];
+    }
+}
+
+} // namespace
+
+TEST_CASE("the alignment of a text is field 53 of a label and 63 of a button", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows base = windowsOf(root / "Resources" / "Interface.prp");
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    FieldValues values;
+    visitAll({&base, &patch}, [&](const ui::Control& control, i32, i32) { tallyAlignment(control, values); });
+    // absent left, 1 centred, 2 right (gate 10: Accept, Back, Brightness and
+    // the titles); 53 of a button is a zero byte on all of them
+    CHECK(values["Label 53"] == std::map<i32, size_t>{{-1, 241}, {1, 696}, {2, 276}});
+    CHECK(values["Button 63"] == std::map<i32, size_t>{{-1, 78}, {1, 600}, {2, 65}});
+    CHECK(values["Button 53"] == std::map<i32, size_t>{{0, 743}});
+    CHECK(values["Label 63"] == std::map<i32, size_t>{{-1, 1213}});
+    // the other classes that carry 63: lists and memos 1 or none (their text
+    // is not seen), a panel 1 on the 93 roots, a gauge 50 or 100
+    CHECK(values["ListBox 63"] == std::map<i32, size_t>{{-1, 10}, {1, 30}});
+    CHECK(values["Memo 63"] == std::map<i32, size_t>{{-1, 34}, {1, 41}});
+    CHECK(values["Edit 63"] == std::map<i32, size_t>{{-1, 22}});
+    CHECK(values["Panel 63"] == std::map<i32, size_t>{{-1, 724}, {1, 93}});
+    CHECK(values["Gauge 63"] == std::map<i32, size_t>{{50, 2}, {100, 26}});
+}
+
+TEST_CASE("the pictures of the states of the buttons of Options", "[interface][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const PackWindows patch = windowsOf(root / "Resources" / "Interface Patch.prp");
+    const auto options = std::find_if(patch.layouts.begin(), patch.layouts.end(),
+                                      [](const ui::Layout& layout) { return layout.name == "Options"; });
+    REQUIRE(options != patch.layouts.end());
+    // the form of 50, 51, 54, 55, 64, 65, 77, 78: C a chunk, N a name alone, 0 a zero byte
+    const auto forms = [&options](std::string_view name) {
+        const ui::Control* button = options->find(name);
+        REQUIRE(button != nullptr);
+        std::string out;
+        for (const u32 id : {50u, 51u, 54u, 55u, 64u, 65u, 77u, 78u}) {
+            const PictureForm form = pictureForm(*button, id);
+            out += form == PictureForm::Chunk ? 'C' : form == PictureForm::NameAlone ? 'N' : '0';
+        }
+        return out;
+    };
+    // Display and Audio carry a chunk in the highlighted and the selected
+    // state, Game in none: Game under the pointer showed no frame at gate 8,
+    // Display and Audio were not seen highlighted
+    CHECK(forms("DisplayBtn") == "NNCCCCCC");
+    CHECK(forms("ControlsBtn") == "NNNNNNNN");
+    CHECK(forms("AudioBtn") == "NNNNCCCC");
+    CHECK(forms("BackBtn") == "NNNNNNNN");
+    CHECK(forms("PCBack_Btn") == "CCCCCCCC");
 }
