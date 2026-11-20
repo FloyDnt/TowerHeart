@@ -761,24 +761,32 @@ std::optional<Result<FileScript>> scriptOnWalk(const EditableFile& file, std::st
                                                 name)));
 }
 
-} // namespace
-
-Result<FileScript> findScript(const EditableFile& file, std::string_view name)
+/// The chunks a name answers to, and the name split as it was read.
+struct Answered
 {
-    std::vector<FileScript> found = scriptsAnswering(file, name);
-    if (found.empty() && file.kind == container::FileKind::MapFile) {
+    std::vector<FileScript> found;
+    ScriptName asked;
+};
+
+Result<Answered> answered(const EditableFile& file, std::string_view name)
+{
+    Answered out{scriptsAnswering(file, name), ScriptName{name, std::nullopt}};
+    if (out.found.empty() && file.kind == container::FileKind::MapFile) {
         if (std::optional<Result<FileScript>> walked = scriptOnWalk(file, name)) {
-            return std::move(*walked);
+            if (!*walked) {
+                return walked->error();
+            }
+            out.found.push_back(std::move(**walked));
+            return out;
         }
     }
-    ScriptName asked{name, std::nullopt};
-    if (found.empty()) {
-        asked = splitName(name);
-        if (asked.chunk) {
-            found = scriptsAnswering(file, asked.name);
+    if (out.found.empty()) {
+        out.asked = splitName(name);
+        if (out.asked.chunk) {
+            out.found = scriptsAnswering(file, out.asked.name);
         }
     }
-    if (found.empty()) {
+    if (out.found.empty()) {
         return Error(file.kind == container::FileKind::MapFile
                          ? str::format("no script of the map answers to {}: a record of item 25 is named by its "
                                        "name or its number, any other chunk by the walk to its block, as "
@@ -786,7 +794,34 @@ Result<FileScript> findScript(const EditableFile& file, std::string_view name)
                                        name)
                          : str::format("no script of the file answers to {}", name));
     }
-    return pickChunk(std::move(found), asked.name, asked.chunk);
+    return out;
+}
+
+} // namespace
+
+Result<std::vector<FileScript>> scriptsNamed(const EditableFile& file, std::string_view name)
+{
+    Result<Answered> answer = answered(file, name);
+    if (!answer) {
+        return answer.error();
+    }
+    if (!answer->asked.chunk) {
+        return std::move(answer->found);
+    }
+    Result<FileScript> one = pickChunk(std::move(answer->found), answer->asked.name, answer->asked.chunk);
+    if (!one) {
+        return one.error();
+    }
+    return std::vector<FileScript>{std::move(*one)};
+}
+
+Result<FileScript> findScript(const EditableFile& file, std::string_view name)
+{
+    Result<Answered> answer = answered(file, name);
+    if (!answer) {
+        return answer.error();
+    }
+    return pickChunk(std::move(answer->found), answer->asked.name, answer->asked.chunk);
 }
 
 Result<ScriptWrite> writeScript(const EditableFile& file, std::string_view name, std::string_view source)

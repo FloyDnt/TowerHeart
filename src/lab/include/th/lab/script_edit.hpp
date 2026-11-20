@@ -130,6 +130,13 @@ struct FileScript
 /// to no block of a script.
 [[nodiscard]] Result<FileScript> findScript(const EditableFile& file, std::string_view name);
 
+/// Every chunk `name` names, the way `thcli script` reads them: as
+/// findScript() finds them, and every chunk of every record that answers to
+/// the name where several do or one holds several. Refused when none
+/// answers, when `#<n>` names no chunk of the record, and when a walk leads
+/// to no block of a script.
+[[nodiscard]] Result<std::vector<FileScript>> scriptsNamed(const EditableFile& file, std::string_view name);
+
 /// A script written from its source, and what that did.
 struct ScriptWrite
 {

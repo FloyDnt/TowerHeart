@@ -313,3 +313,101 @@ TEST_CASE("a script of SlaveCamp and of System.psp written and taken back", "[sc
         CHECK(refused.error().message.find("is a script of a quest copy") != std::string::npos);
     }
 }
+
+namespace {
+
+/// The script map with a script of the map itself, item 36, and a spawner
+/// GUARD whose line 1 waits for a condition.
+Bytes walkMap()
+{
+    ListBuilder main;
+    main.add(20, maps::terrainBlock());
+    main.add(21,
+             maps::groupsBlock({{"BASE",
+                                 {maps::entityRecord(70, 11, Vec3{10.0f, 1.0f, 20.0f}, 0),
+                                  maps::spawnerRecord(0x02000010u, "GUARD",
+                                                      {{"T@1@10", ""}, {"T@1@20", "return GetGlobalBool(\"A\")"}})}}}));
+    maps::addStartCamera(main);
+    main.add(25, maps::wrapped({scriptRecord(1, "c_open_gate", kGateSource)}));
+    main.add(36, blockOf("", kOtherSource).build());
+    return maps::mapFileOf(main);
+}
+
+constexpr const char* kItem36 = "scripts36";
+constexpr const char* kGuardLine = "21/20/#'BASE'/32/#'GUARD'/49/#@1/20/25";
+
+} // namespace
+
+TEST_CASE("a script request names a chunk of the map itself and a condition by the walk to their block",
+          "[script][edit]")
+{
+    lab::EditSession session = sessionOf(walkMap(), kMap);
+    const std::vector<lab::FileScript> listed = lab::scriptsOf(session.file());
+    REQUIRE(listed.size() == 3);
+    CHECK(listed[1].name == "item 36");
+    CHECK(listed[1].selector == kItem36);
+    CHECK(listed[2].name == "GUARD / line 1");
+    CHECK(listed[2].selector == kGuardLine);
+    CHECK(listed[2].entity == 0x02000010u);
+
+    Result<lab::SessionEdit> chunk = session.apply(scriptRequest(kItem36, "Kill(\"B\")\nKill(\"C\")"));
+    REQUIRE(chunk);
+    CHECK(chunk->label() == "script item 36");
+    CHECK(chunk->className == "map chunk");
+    REQUIRE(chunk->result.recomputed.size() == 2);
+    CHECK(chunk->result.recomputed[0].rfind("36/22 ", 0) == 0);
+    CHECK(chunk->result.recomputed[1] == "36/21 2 -> 2 lines");
+    CHECK(readBack(session, kItem36).code == *script::compile("Kill(\"B\")\nKill(\"C\")"));
+
+    Result<lab::SessionEdit> condition =
+        session.apply(scriptRequest(kGuardLine, "if GetGlobalBool(\"B\") then\n  return true\nend\nreturn false"));
+    REQUIRE(condition);
+    CHECK(condition->label() == "script GUARD / line 1");
+    CHECK(condition->className == "entity condition");
+    CHECK(condition->result.oldValue == "1 lines of source");
+    CHECK(condition->result.newValue == "4 lines of source");
+    CHECK(condition->result.recomputed.empty());
+    Result<map::Map> parsed = map::parseMap(session.bytes(), kMap);
+    REQUIRE(parsed);
+    CHECK(parsed->groups[0].entities[1].lines[1].condition ==
+          "if GetGlobalBool(\"B\") then\n  return true\nend\nreturn false");
+    CHECK(parsed->groups[0].entities[1].lines[0].condition.empty());
+
+    // a condition that is no Lua is refused and leaves the session as it was
+    const Bytes before = bytesOf(session);
+    Result<lab::SessionEdit> broken = session.apply(scriptRequest(kGuardLine, "return = true"));
+    REQUIRE_FALSE(broken);
+    CHECK(broken.error().message.rfind("line 1: ", 0) == 0);
+    CHECK(bytesOf(session) == before);
+}
+
+TEST_CASE("undo, redo, the recipe and the edit line take a script named by a walk", "[script][edit]")
+{
+    const std::filesystem::path root = scratchFolder("th_script_walk_edit");
+    gameWith(root, kMap, walkMap());
+    lab::EditSession session = sessionOf(walkMap(), kMap);
+    const Bytes original = bytesOf(session);
+    REQUIRE(session.apply(scriptRequest(kItem36, "Kill(\"D\")")));
+    // a walk with a quoted name holding a space stays one word of the line
+    Result<lab::EditRequest> line =
+        lab::parseEditRequest(std::string("script=") + kGuardLine + " return GetGlobalBool(\"C D\")");
+    REQUIRE(line);
+    CHECK(line->script == kGuardLine);
+    CHECK(line->value.text == "return GetGlobalBool(\"C D\")");
+    REQUIRE(session.apply(*line));
+    const Bytes edited = bytesOf(session);
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == original);
+    REQUIRE(session.redo());
+    REQUIRE(session.redo());
+    CHECK(bytesOf(session) == edited);
+
+    Result<json::Value> recipe = lab::recipeOf(session);
+    REQUIRE(recipe);
+    CHECK(recipe->get("edits").asArray().at(0).get("script").asString() == kItem36);
+    CHECK(recipe->get("edits").asArray().at(1).get("script").asString() == kGuardLine);
+    Result<lab::EditSession> replayed = lab::applyRecipe(*recipe, {root});
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == edited);
+}
