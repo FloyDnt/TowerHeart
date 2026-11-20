@@ -154,7 +154,9 @@ struct RecordList
 [[nodiscard]] std::optional<i32> recordId(ByteSpan file, const container::Record& record);
 
 /// The name a record carries in the field its class names "name" (field 2 of
-/// most classes, 21 of a debug command); empty when it carries none.
+/// most classes, 21 of a debug command), or, for a class that names none, in
+/// its "scriptName" (field 12 of an entity of a map); empty when it carries
+/// neither.
 [[nodiscard]] std::string recordName(ByteSpan file, const container::Record& record, Scope scope);
 
 /// The place of the field a walk path names (placeOnWalk()).

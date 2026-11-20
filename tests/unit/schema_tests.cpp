@@ -371,8 +371,9 @@ TEST_CASE("the tree of a whole map names the fields of its cutscene bodies", "[l
     CHECK(bodies->get("name").asString() == "cutsceneBodies");
     const BodyNames names = namesBelow(*bodies);
     // 2 bodies, 2 tracks, 40 events and 5 script hooks, all of known classes;
-    // 247 of the 635 rows below item 120 carry a name (none did before)
-    CHECK(names.named == 247);
+    // 291 of the 635 rows below item 120 carry a name, the fields 32 and 33 of
+    // a track and 24 of an event among them
+    CHECK(names.named == 291);
     CHECK(names.records == 49);
     CHECK(names.unknownRecords == 0);
     // every field the class of its record names carries the name

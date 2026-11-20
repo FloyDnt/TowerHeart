@@ -77,6 +77,7 @@ add_executable(th_tests
     unit/script_places_tests.cpp
     unit/quest_research_tests.cpp
     unit/condition_research_tests.cpp
+    unit/script_walk_research_tests.cpp
     unit/quest_links_tests.cpp
     unit/script_edit_tests.cpp
     unit/texture_encode_tests.cpp
