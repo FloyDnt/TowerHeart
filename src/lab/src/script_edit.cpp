@@ -8,7 +8,10 @@
 #include <th/project/pack_scripts.hpp>
 #include <th/script/compile.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstring>
+#include <map>
 #include <utility>
 
 namespace th::lab {
@@ -97,6 +100,7 @@ void addMapScripts(const EditableFile& file, std::vector<FileScript>& out)
             }
             FileScript script;
             script.name = stringOf(bytes, *block, kMapScriptName);
+            script.selector = script.name;
             script.index = number;
             script.place = ScriptPlace::MapRecord;
             script.record = entry.data;
@@ -110,14 +114,246 @@ void addMapScripts(const EditableFile& file, std::vector<FileScript>& out)
     }
 }
 
+/// A record of item 25 is named by its number where another record carries
+/// its name (in any case, as a name is looked up).
+void numberSharedNames(std::vector<FileScript>& scripts)
+{
+    std::map<std::string, size_t> carried;
+    for (const FileScript& script : scripts) {
+        carried[str::toLower(script.name)] += 1;
+    }
+    for (FileScript& script : scripts) {
+        if (script.name.empty() || carried[str::toLower(script.name)] > 1) {
+            script.selector = std::to_string(script.index);
+        }
+    }
+}
+
+/// The items of the main list of a map that are a script block themselves,
+/// in the order of the main list.
+constexpr u32 kMapChunkItems[] = {33, 36, 45, 122, 123, 127};
+
+/// The class of a script event of a cutscene, and of a line of a spawner.
+constexpr std::array<u8, 4> kScriptEventClass = {97, 6, 70, 0};
+constexpr std::array<u8, 4> kSpawnerLineClass = {8, 17, 70, 0};
+
+/// The fields a walk passes: of the main list item 21 the groups (21/20), of
+/// a group its entities (32), of an entity its lines (49), of a line its
+/// block (20) and the condition in it (25); item 120 the bodies, of a body
+/// its tracks (20), of a track its events (34/30), of a script event its block (30).
+constexpr u32 kGroupsItem = 21;
+constexpr u32 kGroupList = 20;
+constexpr u32 kGroupEntities = 32;
+constexpr u32 kEntityId = 10;
+constexpr u32 kEntityLines = 49;
+constexpr u32 kLineBlock = 20;
+constexpr u32 kLineCondition = 25;
+constexpr u32 kBodiesItem = 120;
+constexpr u32 kBodyTracks = 20;
+constexpr u32 kTrackEvents = 34;
+constexpr u32 kTrackEventList = 30;
+constexpr u32 kEventBlock = 30;
+
+/// The records of the list of records at `entry` ({1 -> records} or the
+/// records themselves), none where it holds no list of records.
+std::vector<container::Record> recordsAt(ByteSpan file, const Entry* entry)
+{
+    std::vector<container::Record> out;
+    const std::optional<List> list =
+        entry != nullptr && entry->size() > 1 ? container::parseList(file, *entry) : std::nullopt;
+    const std::optional<RecordList> records = list ? recordListAt(file, *list) : std::nullopt;
+    for (const Entry& each : records ? records->records.entries : std::vector<Entry>{}) {
+        if (std::optional<container::Record> record = container::parseRecord(file, each)) {
+            out.push_back(std::move(*record));
+        }
+    }
+    return out;
+}
+
+/// The list a field of `list` holds, none for a zero byte or no field.
+std::optional<List> listIn(ByteSpan file, const List& list, u32 id)
+{
+    const Entry* entry = list.find(id);
+    return entry != nullptr && entry->size() > 1 ? container::parseList(file, *entry) : std::nullopt;
+}
+
+/// The walk step to the record at `place` among siblings named `names`: by
+/// its name where no sibling carries it and a quote can hold it, the single
+/// quote unless the name holds one; else by its place.
+std::string recordStep(const std::vector<std::string>& names, size_t place)
+{
+    const std::string& name = names[place];
+    const bool single = name.find('\'') == std::string::npos;
+    const bool quotable = single || name.find('"') == std::string::npos;
+    if (!name.empty() && quotable && std::count(names.begin(), names.end(), name) == 1) {
+        const char quote = single ? '\'' : '"';
+        return std::string("#") + quote + name + quote;
+    }
+    return "#@" + std::to_string(place);
+}
+
+std::vector<std::string> namesOf(ByteSpan file, const std::vector<container::Record>& records)
+{
+    std::vector<std::string> out;
+    for (const container::Record& record : records) {
+        out.push_back(recordName(file, record, Scope::Map));
+    }
+    return out;
+}
+
+/// The items of a map that are a script block themselves, by the name the
+/// schema gives the item ("scripts36"): a bare number would name a record of
+/// item 25.
+void addMapChunks(const EditableFile& file, std::vector<FileScript>& out)
+{
+    const ByteSpan bytes = file.bytes();
+    for (const u32 id : kMapChunkItems) {
+        const Entry* item = file.tops[1].find(id);
+        const std::optional<List> block =
+            item != nullptr && item->size() > 1 ? container::parseList(bytes, *item) : std::nullopt;
+        const Entry* code = block ? block->find(kByteCode) : nullptr;
+        if (code == nullptr || code->size() == 0) {
+            continue;
+        }
+        FileScript script;
+        script.name = "item " + std::to_string(id);
+        script.selector = "scripts" + std::to_string(id);
+        script.place = ScriptPlace::MapChunk;
+        script.record = item->data;
+        script.blockSpan = item->data;
+        script.bytecode = code->data;
+        script.item = id;
+        if (const Entry* lines = block->find(kSourceLines)) {
+            script.stored = sourceText(bytes, *lines);
+        }
+        out.push_back(std::move(script));
+    }
+}
+
+/// The script events of one track whose block holds byte code. `along`
+/// carries the name of the body in front of the label of the event and the
+/// walk down to the list of the events of the track.
+struct TrackWalk
+{
+    std::string body;
+    std::string walk;
+};
+
+void addTrackEvents(ByteSpan file, const List& track, const TrackWalk& along, std::vector<FileScript>& out)
+{
+    const std::optional<List> events = listIn(file, track, kTrackEvents);
+    const std::vector<container::Record> records = recordsAt(file, events ? events->find(kTrackEventList) : nullptr);
+    const std::vector<std::string> labels = namesOf(file, records);
+    for (size_t e = 0; e < records.size(); ++e) {
+        const Entry* held = records[e].flag == kScriptEventClass ? records[e].list.find(kEventBlock) : nullptr;
+        const std::optional<List> block =
+            held != nullptr && held->size() > 1 ? container::parseList(file, *held) : std::nullopt;
+        const Entry* code = block ? block->find(kByteCode) : nullptr;
+        if (code == nullptr || code->size() == 0) {
+            continue;
+        }
+        FileScript script;
+        script.name = along.body + " / " + labels[e];
+        script.selector = along.walk + "/" + recordStep(labels, e) + "/" + std::to_string(kEventBlock);
+        script.place = ScriptPlace::CutsceneEvent;
+        script.record = Span{records[e].list.bounds.offset - kRecordPrefix, records[e].list.bounds.end};
+        script.block = std::to_string(kEventBlock);
+        script.blockSpan = held->data;
+        script.bytecode = code->data;
+        if (const Entry* lines = block->find(kSourceLines)) {
+            script.stored = sourceText(file, *lines);
+        }
+        out.push_back(std::move(script));
+    }
+}
+
+/// The script events of the cutscene bodies of item 120.
+void addCutsceneEvents(const EditableFile& file, std::vector<FileScript>& out)
+{
+    const ByteSpan bytes = file.bytes();
+    const std::vector<container::Record> bodies = recordsAt(bytes, file.tops[1].find(kBodiesItem));
+    const std::vector<std::string> names = namesOf(bytes, bodies);
+    for (size_t b = 0; b < bodies.size(); ++b) {
+        const std::vector<container::Record> tracks = recordsAt(bytes, bodies[b].list.find(kBodyTracks));
+        for (size_t t = 0; t < tracks.size(); ++t) {
+            const TrackWalk along{names[b], str::format("{}/{}/{}/#@{}/{}/{}", kBodiesItem, recordStep(names, b),
+                                                        kBodyTracks, t, kTrackEvents, kTrackEventList)};
+            addTrackEvents(bytes, tracks[t].list, along, out);
+        }
+    }
+}
+
+u32 entityId(ByteSpan file, const container::Record& entity)
+{
+    const Entry* id = entity.list.find(kEntityId);
+    return id != nullptr && id->size() == 4 ? container::readU32(file, *id) : 0;
+}
+
+/// The conditions of the lines of one entity: field 25 of the block of a
+/// line kept as source lines alone; `prefix` is the walk to the entity. The
+/// entity is called by its script name, by its id where it has none.
+void addEntityLines(ByteSpan file, const container::Record& entity, const std::string& prefix,
+                    std::vector<FileScript>& out)
+{
+    const std::vector<container::Record> lines = recordsAt(file, entity.list.find(kEntityLines));
+    std::string owner = recordName(file, entity, Scope::Map);
+    if (owner.empty()) {
+        owner = std::to_string(entityId(file, entity));
+    }
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::optional<List> line =
+            lines[i].flag == kSpawnerLineClass ? listIn(file, lines[i].list, kLineBlock) : std::nullopt;
+        const Entry* held = line ? line->find(kLineCondition) : nullptr;
+        const std::optional<List> block =
+            held != nullptr && held->size() > 1 ? container::parseList(file, *held) : std::nullopt;
+        const Entry* text = block && !block->has(kByteCode) ? block->find(kSourceLines) : nullptr;
+        if (text == nullptr) {
+            continue;
+        }
+        FileScript script;
+        script.name = owner + " / line " + std::to_string(i);
+        script.selector = str::format("{}/{}/#@{}/{}/{}", prefix, kEntityLines, i, kLineBlock, kLineCondition);
+        script.place = ScriptPlace::EntityCondition;
+        script.record = Span{lines[i].list.bounds.offset - kRecordPrefix, lines[i].list.bounds.end};
+        script.block = str::format("{}/{}", kLineBlock, kLineCondition);
+        script.blockSpan = held->data;
+        script.stored = sourceText(file, *text);
+        script.entity = entityId(file, entity);
+        out.push_back(std::move(script));
+    }
+}
+
+/// The conditions of the lines of the spawners of every group of item 21.
+void addEntityConditions(const EditableFile& file, std::vector<FileScript>& out)
+{
+    const ByteSpan bytes = file.bytes();
+    const std::optional<List> item = listIn(bytes, file.tops[1], kGroupsItem);
+    const std::vector<container::Record> groups = recordsAt(bytes, item ? item->find(kGroupList) : nullptr);
+    const std::vector<std::string> groupNames = namesOf(bytes, groups);
+    for (size_t g = 0; g < groups.size(); ++g) {
+        const std::vector<container::Record> entities = recordsAt(bytes, groups[g].list.find(kGroupEntities));
+        const std::vector<std::string> names = namesOf(bytes, entities);
+        for (size_t n = 0; n < entities.size(); ++n) {
+            if (!entities[n].list.has(kEntityLines)) {
+                continue;
+            }
+            const std::string prefix = str::format("{}/{}/{}/{}/{}", kGroupsItem, kGroupList, recordStep(groupNames, g),
+                                                   kGroupEntities, recordStep(names, n));
+            addEntityLines(bytes, entities[n], prefix, out);
+        }
+    }
+}
+
 /// The chunks of one record of a pack, found in its bytes: the field that
 /// holds the block depends on the class of the record.
 void addRecordScripts(ByteSpan file, Span record, const FileScript& like, std::vector<FileScript>& out)
 {
     const ByteSpan bytes = file.subspan(static_cast<size_t>(record.offset), static_cast<size_t>(record.size()));
     size_t index = 0;
-    for (const project::RecordChunk& chunk : project::recordChunks(bytes)) {
+    const std::vector<project::RecordChunk> chunks = project::recordChunks(bytes);
+    for (const project::RecordChunk& chunk : chunks) {
         FileScript script = like;
+        script.selector = like.name + (chunks.size() > 1 ? "#" + std::to_string(index) : std::string());
         script.index = index++;
         script.record = record;
         script.block = chunk.path;
@@ -243,8 +479,17 @@ const char* scriptPlaceName(ScriptPlace place)
     case ScriptPlace::Buyable: return "buyable";
     case ScriptPlace::DebugCommand: return "debug command";
     case ScriptPlace::QuestCopy: return "quest copy";
+    case ScriptPlace::MapChunk: return "map chunk";
+    case ScriptPlace::CutsceneEvent: return "cutscene event";
+    case ScriptPlace::EntityCondition: return "entity condition";
     }
     return "?";
+}
+
+bool namedByWalk(ScriptPlace place)
+{
+    return place == ScriptPlace::MapChunk || place == ScriptPlace::CutsceneEvent ||
+           place == ScriptPlace::EntityCondition;
 }
 
 std::optional<std::string> scriptPlaceRefusal(ScriptPlace place)
@@ -259,8 +504,12 @@ std::optional<std::string> scriptPlaceRefusal(ScriptPlace place)
 std::vector<FileScript> scriptsOf(const EditableFile& file)
 {
     std::vector<FileScript> out;
-    if (file.kind == container::FileKind::MapFile) {
+    if (file.kind == container::FileKind::MapFile && file.tops.size() == 2) {
         addMapScripts(file, out);
+        numberSharedNames(out);
+        addMapChunks(file, out);
+        addCutsceneEvents(file, out);
+        addEntityConditions(file, out);
     } else if (file.kind == container::FileKind::ResourcePack) {
         addPackScripts(file, out);
     }
@@ -359,6 +608,10 @@ ScriptName splitName(std::string_view text)
 /// pack its chunk, its path or the name of its record.
 bool answersTo(const FileScript& script, std::string_view name)
 {
+    // a chunk outside the records answers to the walk to its block alone
+    if (namedByWalk(script.place)) {
+        return false;
+    }
     if (str::iequals(script.name, name) || (!script.title.empty() && str::iequals(script.title, name))) {
         return true;
     }
@@ -420,11 +673,47 @@ std::optional<size_t> storedLineCount(const FileScript& script)
     return sourceLines(*script.stored).size();
 }
 
+/// The script whose block the walk `name` leads to, among the places named
+/// by a walk; none when the name is no walk of the file, an error when it is
+/// one that ends on no block of a script.
+std::optional<Result<FileScript>> scriptOnWalk(const EditableFile& file, std::string_view name)
+{
+    // a number names a record of item 25, never an item of the main list
+    if (name.empty() || name.find_first_not_of("0123456789") == std::string_view::npos) {
+        return std::nullopt;
+    }
+    Result<FieldPlace> place = placeInFile(file, name);
+    if (!place) {
+        // a name with a slash can be nothing but a walk
+        return name.find('/') == std::string_view::npos
+                   ? std::nullopt
+                   : std::optional<Result<FileScript>>(Error(str::format("{}: {}", name, place.error().message)));
+    }
+    Result<std::vector<container::ChainStep>> chain = chainOf(file, *place);
+    if (!chain) {
+        return Result<FileScript>(chain.error());
+    }
+    const Span block = chain->back().list.entries[chain->back().entry].data;
+    for (FileScript& script : scriptsOf(file)) {
+        if (namedByWalk(script.place) && script.blockSpan.offset == block.offset && script.blockSpan.end == block.end) {
+            return Result<FileScript>(std::move(script));
+        }
+    }
+    return Result<FileScript>(Error(str::format("{} leads to no script: a walk names the block of a map chunk, of a "
+                                                "script event of a cutscene or of the condition of a line",
+                                                name)));
+}
+
 } // namespace
 
 Result<FileScript> findScript(const EditableFile& file, std::string_view name)
 {
     std::vector<FileScript> found = scriptsAnswering(file, name);
+    if (found.empty() && file.kind == container::FileKind::MapFile) {
+        if (std::optional<Result<FileScript>> walked = scriptOnWalk(file, name)) {
+            return std::move(*walked);
+        }
+    }
     ScriptName asked{name, std::nullopt};
     if (found.empty()) {
         asked = splitName(name);
@@ -435,7 +724,8 @@ Result<FileScript> findScript(const EditableFile& file, std::string_view name)
     if (found.empty()) {
         return Error(file.kind == container::FileKind::MapFile
                          ? str::format("no script of the map answers to {}: a record of item 25 is named by its "
-                                       "name or its number",
+                                       "name or its number, any other chunk by the walk to its block, as "
+                                       "`thcli script <file>` lists them",
                                        name)
                          : str::format("no script of the file answers to {}", name));
     }
@@ -450,6 +740,10 @@ Result<ScriptWrite> writeScript(const EditableFile& file, std::string_view name,
     }
     if (std::optional<std::string> refusal = scriptPlaceRefusal(script->place)) {
         return Error(str::format("{} is a script of a {}: {}", name, scriptPlaceName(script->place), *refusal));
+    }
+    if (namedByWalk(script->place)) {
+        return Error(str::format("a {} is not written yet: not implemented yet (see the plan: scripts-2)",
+                                 scriptPlaceName(script->place)));
     }
     const ByteSpan stored = file.bytes().subspan(static_cast<size_t>(script->bytecode.offset),
                                                  static_cast<size_t>(script->bytecode.size()));

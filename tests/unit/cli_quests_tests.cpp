@@ -210,8 +210,8 @@ TEST_CASE("quests --links reads the conditions of a map: the site, its entity, a
     const json::Value& chunk = document->get("chunks").asArray().at(0);
     CHECK(chunk.get("kind").asString() == "entity condition");
     CHECK(chunk.get("name").asString() == "GUARD / line 1");
-    CHECK(chunk.get("selector").asString().empty());
-    CHECK_FALSE(chunk.get("named").asBool());
+    CHECK(chunk.get("selector").asString() == "21/20/#'BASE'/32/#'GUARD'/49/#@1/20/25");
+    CHECK(chunk.get("named").asBool());
     CHECK(chunk.get("entity").asInt() == 0x02000010);
     CHECK(document->get("chunks").asArray().at(2).get("entity").isNull());
     const json::Value& totals = document->get("totals");

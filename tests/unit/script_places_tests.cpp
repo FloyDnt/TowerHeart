@@ -210,6 +210,9 @@ void rewriteFile(const std::filesystem::path& path, std::map<std::string, Rewrit
     REQUIRE(opened);
     const ByteSpan bytes = opened->bytes();
     for (const lab::FileScript& one : lab::scriptsOf(*opened)) {
+        if (lab::namedByWalk(one.place)) {
+            continue;
+        }
         RewriteFacts& facts = places[lab::scriptPlaceName(one.place)];
         facts.chunks += 1;
         const ByteSpan code =

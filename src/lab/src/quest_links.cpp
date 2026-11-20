@@ -6,6 +6,7 @@
 #include <th/core/strings.hpp>
 #include <th/lab/edit.hpp>
 #include <th/lab/quest_links.hpp>
+#include <th/lab/script_edit.hpp>
 #include <th/map/map.hpp>
 #include <th/project/pack_scripts.hpp>
 #include <th/script/call_sites.hpp>
@@ -138,47 +139,6 @@ void addMapScripts(const map::Map& parsed, const std::string& file, std::vector<
     }
 }
 
-/// The scripts of the map itself and the script events of its cutscenes.
-void addMapOwnChunks(const map::Map& parsed, const std::string& file, std::vector<ScriptChunk>& out)
-{
-    for (const map::ScriptEntry& entry : parsed.mapChunks) {
-        addChunk(entry.bytecode, ChunkPlace{ChunkKind::MapChunk, file, entry.name, {}}, out);
-    }
-    for (const map::CutsceneBody& body : parsed.cutsceneBodies) {
-        for (const map::CutsceneTrack& track : body.tracks) {
-            for (const map::CutsceneEvent& event : track.events) {
-                if (event.recordClass == map::cutsceneEvent::kScript && !event.script.bytecode.empty()) {
-                    addChunk(event.script.bytecode,
-                             ChunkPlace{ChunkKind::CutsceneEvent, file, body.name + " / " + event.name, {}}, out);
-                }
-            }
-        }
-    }
-}
-
-/// The chunks of the items of the main list the map reader names no script
-/// in (45, 122, 123 on the maps of the game), found by their signature.
-void addMapOtherChunks(const EditableFile& opened, const std::string& file, std::vector<ScriptChunk>& out)
-{
-    if (opened.tops.size() < 2) {
-        return;
-    }
-    const ByteSpan bytes = opened.bytes();
-    for (const container::Entry& item : opened.tops[1].entries) {
-        const bool read = item.id == map::mapItem::kScripts || item.id == map::mapItem::kMapChunk33 ||
-                          item.id == map::mapItem::kMapChunk36 || item.id == map::mapItem::kMapChunk127 ||
-                          item.id == map::mapItem::kCutsceneBodies;
-        if (read) {
-            continue;
-        }
-        const ByteSpan held = bytes.subspan(static_cast<size_t>(item.offset()), static_cast<size_t>(item.size()));
-        for (const Span& span : script::findChunks(held)) {
-            addChunk(held.subspan(static_cast<size_t>(span.offset)),
-                     ChunkPlace{ChunkKind::MapOther, file, "item " + std::to_string(item.id), {}}, out);
-        }
-    }
-}
-
 /// A condition compiled from its source: the chunk, or the error of the
 /// compiler and no code.
 ScriptChunk compiledCondition(ChunkPlace place, const std::string& source)
@@ -195,22 +155,43 @@ ScriptChunk compiledCondition(ChunkPlace place, const std::string& source)
     return out;
 }
 
-/// The conditions of the lines of the spawners: Lua the map keeps as source
-/// lines alone, compiled the way the scripts of the game are. A text that is
-/// no Lua goes out with the error of the compiler and no code.
-void addEntityConditions(const map::Map& parsed, const std::string& file, std::vector<ScriptChunk>& out)
+/// The kind of the chunks a place of a map holds outside item 25: the items
+/// 45, 122 and 123 stand apart from 33, 36 and 127, which the map reader reads.
+ChunkKind kindOf(const FileScript& script)
 {
-    for (const map::EntityGroup& group : parsed.groups) {
-        for (const map::Entity& entity : group.entities) {
-            for (size_t i = 0; i < entity.lines.size(); ++i) {
-                if (entity.lines[i].condition.empty()) {
-                    continue;
-                }
-                const std::string owner = entity.scriptName.empty() ? std::to_string(entity.id) : entity.scriptName;
-                ChunkPlace place{
-                    ChunkKind::EntityCondition, file, owner + " / line " + std::to_string(i), {}, entity.id};
-                out.push_back(compiledCondition(std::move(place), entity.lines[i].condition));
+    switch (script.place) {
+    case ScriptPlace::CutsceneEvent: return ChunkKind::CutsceneEvent;
+    case ScriptPlace::EntityCondition: return ChunkKind::EntityCondition;
+    default: break;
+    }
+    const bool read = script.item == map::mapItem::kMapChunk33 || script.item == map::mapItem::kMapChunk36 ||
+                      script.item == map::mapItem::kMapChunk127;
+    return read ? ChunkKind::MapChunk : ChunkKind::MapOther;
+}
+
+/// The chunks of a map outside item 25, each by the walk to its block: the
+/// scripts of the map itself (33, 36, 127), the script events of its
+/// cutscenes, the other items (45, 122, 123), then the conditions of the
+/// lines of its spawners, Lua the map keeps as source lines alone and
+/// compiled the way the scripts of the game are. A condition that is no Lua
+/// goes out with the error of the compiler and no code.
+void addMapOwnChunks(const EditableFile& opened, const std::string& file, std::vector<ScriptChunk>& out)
+{
+    const std::vector<FileScript> scripts = scriptsOf(opened);
+    for (const ChunkKind kind :
+         {ChunkKind::MapChunk, ChunkKind::CutsceneEvent, ChunkKind::MapOther, ChunkKind::EntityCondition}) {
+        for (const FileScript& script : scripts) {
+            if (!namedByWalk(script.place) || kindOf(script) != kind) {
+                continue;
             }
+            ChunkPlace place{kind, file, script.name, script.selector, script.entity};
+            if (kind == ChunkKind::EntityCondition) {
+                out.push_back(compiledCondition(std::move(place), script.stored.value_or(std::string())));
+                continue;
+            }
+            addChunk(opened.bytes().subspan(static_cast<size_t>(script.bytecode.offset),
+                                            static_cast<size_t>(script.bytecode.size())),
+                     std::move(place), out);
         }
     }
 }
@@ -230,9 +211,7 @@ Status addMapChunks(const std::filesystem::path& path, const std::string& file, 
         return Error(file + ": " + parsed.error().message);
     }
     addMapScripts(*parsed, file, out);
-    addMapOwnChunks(*parsed, file, out);
-    addMapOtherChunks(*opened, file, out);
-    addEntityConditions(*parsed, file, out);
+    addMapOwnChunks(*opened, file, out);
     return Status::success();
 }
 
@@ -385,8 +364,9 @@ std::string_view chunkKindName(ChunkKind kind)
 
 bool chunkKindNamed(ChunkKind kind)
 {
-    return kind != ChunkKind::MapChunk && kind != ChunkKind::CutsceneEvent && kind != ChunkKind::MapOther &&
-           kind != ChunkKind::EntityCondition;
+    // since the chunks of a map outside item 25 are named by the walk to
+    // their block, a name reaches every kind
+    return static_cast<size_t>(kind) < kChunkKindCount;
 }
 
 std::vector<size_t> QuestLinks::sitesOf(size_t chunk) const

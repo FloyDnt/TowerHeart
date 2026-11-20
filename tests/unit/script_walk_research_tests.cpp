@@ -12,6 +12,7 @@
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 #include <th/lab/edit.hpp>
+#include <th/lab/script_edit.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
 
@@ -368,6 +369,99 @@ TEST_CASE("research: every chunk of a map outside item 25 is reached by its walk
     // group among the groups, wherever a chunk lies
     CHECK(census.outerByName["cutscene event"] == 1210);
     CHECK(census.outerByName["entity condition"] == 390);
+}
+
+namespace {
+
+/// The block a walk leads to, in the file.
+Span blockOnWalk(const lab::EditableFile& file, const std::string& walk)
+{
+    Result<lab::FieldPlace> place = lab::placeInFile(file, walk);
+    REQUIRE(place);
+    Result<std::vector<container::ChainStep>> chain = lab::chainOf(file, *place);
+    REQUIRE(chain);
+    return chain->back().list.entries[chain->back().entry].data;
+}
+
+/// The listing of one map against the walks of the research: the same
+/// chunks in the same order, the same walk, bytes and source, and the block
+/// the walk leads to.
+u64 checkListing(const OpenedMap& opened)
+{
+    const ByteSpan bytes = opened.file.bytes();
+    std::vector<lab::FileScript> listed;
+    for (lab::FileScript& script : lab::scriptsOf(opened.file)) {
+        if (lab::namedByWalk(script.place)) {
+            listed.push_back(std::move(script));
+        }
+    }
+    const std::vector<WalkedChunk> research = walksOf(bytes, opened.parsed, opened.file.tops[1]);
+    REQUIRE(listed.size() == research.size());
+    for (size_t i = 0; i < listed.size(); ++i) {
+        const lab::FileScript& script = listed[i];
+        INFO(file::toUtf8(opened.path.filename()) << " " << script.selector);
+        CHECK(script.selector == research[i].walk);
+        CHECK(lab::scriptPlaceName(script.place) == research[i].kind);
+        const ByteSpan code =
+            bytes.subspan(static_cast<size_t>(script.bytecode.offset), static_cast<size_t>(script.bytecode.size()));
+        CHECK(std::equal(code.begin(), code.end(), research[i].bytecode.begin(), research[i].bytecode.end()));
+        CHECK((research[i].source.empty() || script.stored == research[i].source));
+        const Span block = blockOnWalk(opened.file, script.selector);
+        CHECK(block.offset == script.blockSpan.offset);
+        CHECK(block.end == script.blockSpan.end);
+    }
+    return listed.size();
+}
+
+} // namespace
+
+TEST_CASE("the chunks of a map listed: every chunk outside item 25 by the walk of the research, which finds it",
+          "[script][edit][game]")
+{
+    u64 listed = 0;
+    for (const std::filesystem::path& path : mapFiles()) {
+        listed += checkListing(openMap(path));
+    }
+    CHECK(listed == 1696);
+}
+
+TEST_CASE("a chunk of the tower is found by its selector, by another spelling of its walk, a record of item 25 by "
+          "its number",
+          "[script][edit][game]")
+{
+    const OpenedMap tower = openMap(gameRootOrSkip() / "Maps/Tower/Tower.omp");
+    std::map<lab::ScriptPlace, lab::FileScript> first;
+    for (const lab::FileScript& script : lab::scriptsOf(tower.file)) {
+        first.emplace(script.place, script);
+    }
+    REQUIRE(first.size() == 4);
+    for (const auto& [place, script] : first) {
+        INFO(script.selector);
+        Result<lab::FileScript> found = lab::findScript(tower.file, script.selector);
+        REQUIRE(found);
+        CHECK(found->place == place);
+        CHECK(found->name == script.name);
+        CHECK(found->selector == script.selector);
+    }
+    CHECK(first.at(lab::ScriptPlace::MapChunk).name == "item 33");
+    CHECK(first.at(lab::ScriptPlace::MapChunk).selector == "scripts33");
+    // the same block by the double quote and by places alone
+    const std::string& event = first.at(lab::ScriptPlace::CutsceneEvent).selector;
+    std::string doubled = event;
+    std::replace(doubled.begin(), doubled.end(), '\'', '"');
+    Result<lab::FileScript> again = lab::findScript(tower.file, doubled);
+    REQUIRE(again);
+    CHECK(again->selector == event);
+    // a walk to a field that is no block of a script, and to nothing
+    Result<lab::FileScript> name = lab::findScript(tower.file, "120/#@0/12");
+    REQUIRE_FALSE(name);
+    CHECK(name.error().message.find("leads to no script") != std::string::npos);
+    CHECK_FALSE(lab::findScript(tower.file, "120/#'NO_SUCH_BODY'/20"));
+    // a number names a record of item 25, never the item of that id
+    Result<lab::FileScript> numbered = lab::findScript(tower.file, "33");
+    REQUIRE(numbered);
+    CHECK(numbered->place == lab::ScriptPlace::MapRecord);
+    CHECK(numbered->index == 33);
 }
 
 namespace {
