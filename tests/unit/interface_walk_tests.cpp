@@ -169,6 +169,51 @@ TEST_CASE("a left a control lacks goes where the controls of its class keep it, 
                                        "field 23") != std::string::npos);
 }
 
+TEST_CASE("a reference naming a picture alone gains its chunk by its walk, an empty key takes it out", "[layout][walk]")
+{
+    // the panel of TestWin names its frame alone in 50 and with its chunk in 54;
+    // the root of Refs keeps the chunk 20 in front of the name 21
+    const Bytes pack =
+        interfacePack({testWindow(), layoutRecord("[16281]0\\1", "Refs", {menuRootRecord({}, std::nullopt)})});
+    const lab::EditableFile file = editable(pack);
+    const std::string frame = "39/21/#\"TestWin\"/1/30/#\"Pnl\"/50";
+    const Result<lab::WalkEdit> chunk = lab::setOnWalk(file, frame, lab::EditValue{"[X]IMG\\0"});
+    REQUIRE(chunk);
+    CHECK(chunk->edit.inserted);
+    CHECK(chunk->edit.insertIndex == 0);
+    CHECK(chunk->edit.oldValue == "none");
+    const Result<container::Pack> gained = container::Pack::fromMemory(chunk->edit.file, "Interface.prp");
+    REQUIRE(gained);
+    const ui::Layout window = loadFirst(*gained, 0);
+    const ui::Control& panel = window.roots.front();
+    REQUIRE(panel.reference(50) != nullptr);
+    CHECK(panel.reference(50)->chunk == "[X]IMG\\0");
+    CHECK(panel.reference(50)->name == "Frame.TIF");
+    CHECK(panel.field(50)->size == panel.field(54)->size);
+    CHECK(valueOnWalk(editable(chunk->edit.file), frame) == "[X]IMG\\0");
+
+    // an empty key takes the block back to its zero byte, whichever keys it holds
+    const Result<lab::WalkEdit> off = lab::setOnWalk(editable(chunk->edit.file), frame, lab::EditValue{});
+    REQUIRE(off);
+    CHECK(off->edit.oldValue == "[X]IMG\\0");
+    CHECK(off->edit.newValue == "none");
+    const Result<lab::WalkEdit> nameOff = lab::setOnWalk(file, frame, lab::EditValue{});
+    REQUIRE(nameOff);
+    CHECK(nameOff->edit.oldValue == "Frame.TIF");
+    CHECK(nameOff->edit.file == off->edit.file);
+    // from the zero byte: the chunk, then the name behind it, the same file again
+    const Result<lab::WalkEdit> key = lab::setOnWalk(editable(off->edit.file), frame, lab::EditValue{"[X]IMG\\0"});
+    REQUIRE(key);
+    const Result<lab::WalkEdit> name =
+        lab::setOnWalk(editable(key->edit.file), frame + "/21:string", lab::EditValue{"Frame.TIF"});
+    REQUIRE(name);
+    CHECK(name->edit.file == chunk->edit.file);
+    // a key no block of the class carries
+    const Result<lab::WalkEdit> stray = lab::setOnWalk(file, frame + "/22:string", lab::EditValue{"x"});
+    REQUIRE_FALSE(stray);
+    CHECK(stray.error().message.find("carries key 22 in field 50") != std::string::npos);
+}
+
 TEST_CASE("every control of the two interface packs is reached by its walk", "[layout][walk][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();

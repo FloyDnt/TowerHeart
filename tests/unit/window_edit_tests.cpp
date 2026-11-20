@@ -1,7 +1,7 @@
 // The edits of a control of a window as walks, free of Qt: a place written
 // as the game reads it (the percent of the edge the mode keeps, the pixel
-// fields following), a picture and its twin, a text key, a number of the
-// field list, and the refusals. Applied in an edit session in memory and read
+// fields following), a picture set in the field chosen alone, a text key, a
+// number of the field list, and the refusals. Applied in an edit session in memory and read
 // back by the reader; the game folder is only read.
 
 #include "cli_builders.hpp"
@@ -168,7 +168,8 @@ TEST_CASE("an edit of a window is refused where the game would not take it", "[w
     const Result<app::WindowEdit> nowhere = app::pictureRequest(*window, pnl, 54, "Nowhere.TIF");
     REQUIRE_FALSE(nowhere);
     CHECK(nowhere.error().message == "no pack of the interface holds a picture Nowhere.TIF");
-    CHECK(app::pictureRequest(*window, pnl, 54, "Frame.TIF").error().message == "Pnl names Frame.TIF already");
+    CHECK(app::pictureRequest(*window, pnl, 54, "Frame.TIF").error().message ==
+          "Pnl names Frame.TIF already in field 54");
     CHECK_FALSE(app::textRequest(*window, pnl, "SYSTEM_RPK@X@Y", {}));
     CHECK(app::fieldRequest(*window, indexOf(*window, "Lbl"), 140, "x").error().message == "x is no whole number");
     CHECK(app::fieldRequest(*window, indexOf(*window, "Lbl"), 140, "3").error().message ==
@@ -213,6 +214,88 @@ TEST_CASE("a text key and a number of the field list are one walk each", "[windo
     CHECK(top->label == "place of Lbl");
     CHECK(named(*openFrom(applied(pack, *top), path, "[16281]0\\0"), "Lbl").down.start == 12);
     CHECK_FALSE(app::fieldRequest(*window, label, 152, "1"));
+}
+
+namespace {
+
+/// A window whose root carries a reference with its chunk in 50 and 54 and a
+/// name alone in 51: what says where a key put into a block goes.
+Bytes referenceWitness()
+{
+    return layoutRecord("[16281]0\\2", "Refs", {menuRootRecord({}, std::nullopt)});
+}
+
+/// A field of the panel of the test window as the reader holds it: its
+/// kind, its size and, for a reference, its chunk and its name.
+std::string panelField(const Bytes& pack, u32 field)
+{
+    const Result<container::Pack> opened = container::Pack::fromMemory(pack, "Interface.prp");
+    REQUIRE(opened);
+    const ui::LayoutLoader loader(*opened);
+    Result<ui::Layout> layout = loader.load(loader.layouts().front());
+    REQUIRE(layout);
+    const ui::Field* held = layout->roots.front().field(field);
+    REQUIRE(held != nullptr);
+    std::string out = std::string(ui::fieldKindName(held->kind)) + " " + std::to_string(held->size);
+    if (held->kind == ui::Field::Kind::Reference) {
+        out += " " + (held->reference.hasChunk ? held->reference.chunk : std::string("-")) + " " + held->reference.name;
+    }
+    if (held->kind == ui::Field::Kind::Byte) {
+        out += " " + std::to_string(held->byte);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("a picture edit sets the field chosen alone and writes a reference the game draws", "[window][edit]")
+{
+    const std::filesystem::path path = "Game/Resources/Interface.prp";
+    const Bytes pack = interfacePack({testWindow(), witnessWindow(), referenceWitness()});
+    const std::unique_ptr<app::OpenWindow> window = openFrom(pack, path, "[16281]0\\0");
+    const size_t pnl = indexOf(*window, "Pnl");
+    // 50 names its frame alone: the chunk goes in front of the name, 54 stays
+    const Result<app::WindowEdit> frame = app::pictureRequest(*window, pnl, 50, "[X]IMG\\0");
+    REQUIRE(frame);
+    CHECK(frame->label == "frameName of Pnl");
+    CHECK(frame->note == "the reference gains its chunk: the game draws a picture so");
+    CHECK(walksOf(*frame) == std::vector<std::string>{"39/21/#\"TestWin\"/1/30/#\"Pnl\"/50 = [X]IMG\\0"});
+    const Bytes framed = applied(pack, *frame);
+    const std::unique_ptr<app::OpenWindow> after = openFrom(framed, path, "[16281]0\\0");
+    const ui::Reference* gained = named(*after, "Pnl").control->reference(50);
+    REQUIRE(gained != nullptr);
+    CHECK(gained->chunk == "[X]IMG\\0");
+    CHECK(gained->name == "Frame.TIF");
+    CHECK(ui::drawsPicture(*named(*after, "Pnl").control, 50));
+    CHECK(after->pictures[pnl].size() == 1);
+    CHECK(panelField(framed, 54) == panelField(pack, 54));
+    CHECK(app::pictureRequest(*after, pnl, 50, "Frame.TIF").error().message ==
+          "Pnl names Frame.TIF already in field 50");
+
+    // 54 taken off: the zero byte; then given a picture again, a chunk and a name
+    const Result<app::WindowEdit> off = app::pictureRequest(*after, pnl, 54, "");
+    REQUIRE(off);
+    CHECK(off->label == "frame of Pnl taken off");
+    const Bytes bare = applied(framed, *off);
+    CHECK(panelField(bare, 54) == "byte 1 0");
+    CHECK(panelField(bare, 50) == panelField(framed, 50));
+    const std::unique_ptr<app::OpenWindow> without = openFrom(bare, path, "[16281]0\\0");
+    CHECK(app::pictureRequest(*without, pnl, 54, "").error().message == "Pnl holds no picture in field 54");
+    const Result<app::WindowEdit> again = app::pictureRequest(*without, pnl, 54, "Frame.TIF");
+    REQUIRE(again);
+    CHECK(again->note == "the game does not draw field 54: it draws 50");
+    CHECK(walksOf(*again).size() == 2);
+    const Bytes back = applied(bare, *again);
+    CHECK(panelField(back, 54) == panelField(pack, 54));
+
+    // a name alone taken off, and the refusals
+    const Result<app::WindowEdit> nameOff = app::pictureRequest(*window, pnl, 50, "");
+    REQUIRE(nameOff);
+    CHECK(panelField(applied(pack, *nameOff), 50) == "byte 1 0");
+    CHECK(app::pictureRequest(*window, pnl, 51, "Frame.TIF").error().message == "Pnl does not carry field 51");
+    CHECK(app::pictureRequest(*window, pnl, 52, "Frame.TIF").error().message == "field 52 of a Panel names no picture");
+    CHECK(app::pictureRequest(*window, indexOf(*window, "Lbl"), 54, "Frame.TIF").error().message ==
+          "field 54 of a Label names no picture");
 }
 
 namespace {
@@ -270,7 +353,7 @@ TEST_CASE("Options edited in a copy of the patch pack: each edit read back, the 
     REQUIRE(walksOf(edits[1]).size() == 2);
     CHECK(walksOf(edits[1])[0].ends_with("/#\"DisplayBtn\"/24 = 636"));
     CHECK(walksOf(edits[1])[1].ends_with("/#\"DisplayBtn\"/146 = 57.962963"));
-    CHECK(walksOf(edits[3]).size() == 4); // the chunk and the name of 51 and of 55
+    CHECK(walksOf(edits[3]).size() == 2); // the chunk and the name of 51; 55 stays
     Bytes current = *installed;
     for (const app::WindowEdit& edit : edits) {
         current = applied(current, edit);
@@ -280,8 +363,8 @@ TEST_CASE("Options edited in a copy of the patch pack: each edit read back, the 
     CHECK(named(*after, "DisplayBtn").rect.top == 636);
     CHECK(named(*after, "Options").control->text()->chunk == "SYSTEM_RPK@MAINMENU@EXTRAS");
     CHECK(named(*after, "Column").control->reference(51)->name == "Text_Red35%.TIF");
-    CHECK(named(*after, "Column").control->reference(55)->name == "Text_Red35%.TIF");
-    CHECK(named(*after, "Column").control->reference(55)->chunk == "[MAIN_TEXT]IMG\\1");
+    CHECK(named(*after, "Column").control->reference(51)->chunk == "[MAIN_TEXT]IMG\\1");
+    CHECK(named(*after, "Column").control->reference(55)->name == "Text_Trans.TIF");
     // in Options the four controls alone, every other window as installed
     const std::vector<ui::Layout> before = windowsIn(*installed);
     const std::vector<ui::Layout> edited = windowsIn(current);
@@ -293,6 +376,78 @@ TEST_CASE("Options edited in a copy of the patch pack: each edit read back, the 
     }
     // the writer gives the edited file back byte for byte
     const std::filesystem::path scratch = scratchFolder("th_window_edit");
+    const std::filesystem::path written = scratch / "Interface Patch.prp";
+    REQUIRE(file::writeAll(written, current));
+    const std::filesystem::path rewritten = scratch / "rewritten.prp";
+    REQUIRE(dispatched({"lab", "rewrite", file::toUtf8(written), "--out", file::toUtf8(rewritten)}).code == 0);
+    CHECK(file::readAll(rewritten).value() == current);
+}
+
+namespace {
+
+/// The edits of gate 11 on Options: Audio given the frame and the ground of
+/// a button, the root panel a red ground, the caption of Game to the right.
+std::vector<app::WindowEdit> gate11Edits(const app::OpenWindow& window)
+{
+    std::vector<app::WindowEdit> out;
+    const size_t audio = indexOf(window, "AudioBtn");
+    out.push_back(*app::pictureRequest(window, audio, 50, "MainInt_ButStretch2.TIF[0]"));
+    out.push_back(*app::pictureRequest(window, audio, 51, "MainInt_ButStretch2.TIF[8]"));
+    out.push_back(*app::pictureRequest(window, indexOf(window, "OptionsPnl"), 51, "Text_Red35%.TIF"));
+    out.push_back(*app::fieldRequest(window, indexOf(window, "ControlsBtn"), 63, "2"));
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Options framed by the document as gate 11 asks: each edit read back, the rest as it was",
+          "[window][edit][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::filesystem::path path = root / "Resources" / "Interface Patch.prp";
+    const Result<Bytes> installed = file::readAll(path);
+    REQUIRE(installed);
+    const std::unique_ptr<app::OpenWindow> window = openFrom(*installed, path, kOptions);
+    const std::vector<app::WindowEdit> edits = gate11Edits(*window);
+    REQUIRE(edits.size() == 4);
+    // a name alone gains its chunk, the name as it was
+    CHECK(walksOf(edits[0]) ==
+          std::vector<std::string>{
+              "39/21/#\"Options\"/1/30/#\"OptionsPnl\"/20/#\"AudioBtn\"/50 = [MAIN_BTNSTRETCH]IMG\\0"});
+    CHECK(edits[0].note == "the reference gains its chunk: the game draws a picture so");
+    CHECK(walksOf(edits[2]).size() == 2);
+    CHECK(edits[3].label == "textAlignment of ControlsBtn");
+    Bytes current = *installed;
+    for (const app::WindowEdit& edit : edits) {
+        current = applied(current, edit);
+    }
+    const std::unique_ptr<app::OpenWindow> after = openFrom(current, path, kOptions);
+    const ui::Control& audio = *named(*after, "AudioBtn").control;
+    CHECK(ui::drawsPicture(audio, 50));
+    CHECK(ui::drawsPicture(audio, 51));
+    CHECK(audio.reference(51)->name == "MainInt_ButStretch2.TIF[8]");
+    CHECK(after->pictures[indexOf(*after, "AudioBtn")].size() == 2);
+    CHECK(after->pictures[indexOf(*after, "AudioBtn")][1].frame);
+    const ui::Control& panel = *named(*after, "OptionsPnl").control;
+    CHECK(ui::drawsPicture(panel, 51));
+    CHECK(panel.reference(51)->name == "Text_Red35%.TIF");
+    CHECK_FALSE(ui::drawsPicture(panel, 50));
+    CHECK(panel.reference(55)->name == "Text_Black35%.TIF");
+    CHECK(app::textLook(*named(*after, "ControlsBtn").control).align == app::TextAlign::Right);
+    // the fields of Audio the edit did not name are the installed ones
+    const ui::Control& was = *named(*window, "AudioBtn").control;
+    for (const u32 id : {54u, 55u, 64u, 65u, 77u, 78u}) {
+        CHECK(audio.reference(id)->name == was.reference(id)->name);
+        CHECK(audio.reference(id)->hasChunk == was.reference(id)->hasChunk);
+    }
+    const std::vector<ui::Layout> before = windowsIn(*installed);
+    const std::vector<ui::Layout> edited = windowsIn(current);
+    REQUIRE(before.size() == edited.size());
+    for (size_t i = 0; i < before.size(); ++i) {
+        const ui::LayoutDifference difference = ui::compareLayouts(before[i], edited[i]);
+        CHECK(difference.changed == (before[i].name == "Options" ? 3u : 0u));
+    }
+    const std::filesystem::path scratch = scratchFolder("th_window_gate11");
     const std::filesystem::path written = scratch / "Interface Patch.prp";
     REQUIRE(file::writeAll(written, current));
     const std::filesystem::path rewritten = scratch / "rewritten.prp";

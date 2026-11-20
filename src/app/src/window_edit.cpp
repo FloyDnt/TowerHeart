@@ -264,24 +264,56 @@ Result<WindowEdit> placeRequest(const OpenWindow& window, size_t control, ui::Sp
     return out;
 }
 
-u32 pictureTwin(ui::ControlKind kind, u32 field)
+namespace {
+
+/// What the game makes of the picture a field holds after an edit, for the note.
+std::string pictureNote(const ui::Control& control, u32 field, bool chunkGained)
 {
-    switch (kind) {
-    case ui::ControlKind::Panel:
-    case ui::ControlKind::Button:
-    case ui::ControlKind::ListBox:
-    case ui::ControlKind::Memo:
-    case ui::ControlKind::Edit: break;
-    default: return 0;
+    switch (ui::pictureStanding(control.kind, field)) {
+    case ui::PictureStanding::Drawn:
+        return chunkGained ? "the reference gains its chunk: the game draws a picture so" : std::string();
+    case ui::PictureStanding::NotDrawn:
+        return str::format("the game does not draw field {}: it draws {}", field,
+                           ui::drawnInstead(control.kind, field));
+    case ui::PictureStanding::NotKnown: return str::format("whether the game draws field {} is not known", field);
+    case ui::PictureStanding::None: break;
     }
-    switch (field) {
-    case 50: return 54;
-    case 54: return 50;
-    case 51: return 55;
-    case 55: return 51;
-    default: return 0;
-    }
+    return {};
 }
+
+/// The picture field of the control an edit sets, or why it takes none: a
+/// picture field of its class that holds a reference or the zero byte.
+Result<const ui::Field*> pictureField(const ui::Control& control, u32 field)
+{
+    if (ui::pictureStanding(control.kind, field) == ui::PictureStanding::None) {
+        return Error(str::format("field {} of a {} names no picture", field, ui::controlKindName(control.kind)));
+    }
+    const ui::Field* held = control.field(field);
+    if (held == nullptr) {
+        return Error(str::format("{} does not carry field {}", control.name, field));
+    }
+    const bool none = held->kind == ui::Field::Kind::Byte && held->byte == 0;
+    if (held->kind != ui::Field::Kind::Reference && !none) {
+        return Error(str::format("field {} of {} holds no picture reference", field, control.name));
+    }
+    return held;
+}
+
+/// The picture of the field taken off: the zero byte the game writes where
+/// a control has none.
+Result<WindowEdit> pictureTakenOff(const OpenWindow& window, const ui::Control& target, u32 field)
+{
+    if (target.reference(field) == nullptr) {
+        return Error(str::format("{} holds no picture in field {}", target.name, field));
+    }
+    WindowEdit out;
+    out.label = fieldName(target, field) + " of " + target.name + " taken off";
+    out.requests.push_back(setRequest(window, target, std::to_string(field), {}));
+    out.note = str::format("field {} holds the zero byte the game writes where a control has no picture", field);
+    return out;
+}
+
+} // namespace
 
 Result<WindowEdit> pictureRequest(const OpenWindow& window, size_t control, u32 field, std::string_view picture)
 {
@@ -290,6 +322,12 @@ Result<WindowEdit> pictureRequest(const OpenWindow& window, size_t control, u32 
         return found.error();
     }
     const ui::Control& target = *(*found)->control;
+    if (const Result<const ui::Field*> held = pictureField(target, field); !held) {
+        return held.error();
+    }
+    if (picture.empty()) {
+        return pictureTakenOff(window, target, field);
+    }
     ui::Reference wanted;
     wanted.chunk = std::string(picture);
     wanted.name = std::string(picture);
@@ -299,27 +337,24 @@ Result<WindowEdit> pictureRequest(const OpenWindow& window, size_t control, u32 
     if (!hit) {
         return Error(str::format("no pack of the interface holds a picture {}", picture));
     }
-    if (target.reference(field) == nullptr) {
-        return Error(str::format("{} names no picture in field {}", target.name, field));
-    }
+    // a field the game draws, or one holding nothing, takes the chunk and the
+    // name; any other keeps the form it has
+    const ui::Reference* held = target.reference(field);
+    const bool drawn = ui::pictureStanding(target.kind, field) == ui::PictureStanding::Drawn;
+    const bool chunk = drawn || held == nullptr || held->hasChunk;
     WindowEdit out;
-    for (const u32 id : {field, pictureTwin(target.kind, field)}) {
-        const ui::Reference* held = id == 0 ? nullptr : target.reference(id);
-        if (held == nullptr) {
-            continue;
-        }
-        if (held->hasChunk && held->chunk != hit->record->chunk) {
-            out.requests.push_back(setRequest(window, target, std::to_string(id), hit->record->chunk));
-        }
-        if (held->hasName && held->name != hit->record->name) {
-            out.requests.push_back(setRequest(window, target, std::to_string(id) + "/21:string", hit->record->name));
-        }
+    const bool chunkGained = chunk && (held == nullptr || !held->hasChunk);
+    if (chunk && (chunkGained || held->chunk != hit->record->chunk)) {
+        out.requests.push_back(setRequest(window, target, std::to_string(field), hit->record->chunk));
+    }
+    if (held == nullptr || !held->hasName || held->name != hit->record->name) {
+        out.requests.push_back(setRequest(window, target, std::to_string(field) + "/21:string", hit->record->name));
     }
     if (out.requests.empty()) {
-        return Error(str::format("{} names {} already", target.name, hit->record->name));
+        return Error(str::format("{} names {} already in field {}", target.name, hit->record->name, field));
     }
-    const u32 twin = pictureTwin(target.kind, field);
-    out.label = fieldName(target, std::max(field, twin)) + " of " + target.name;
+    out.label = fieldName(target, field) + " of " + target.name;
+    out.note = pictureNote(target, field, drawn && held != nullptr && !held->hasChunk);
     return out;
 }
 
@@ -387,8 +422,11 @@ Result<std::string> typedNumber(const lab::FieldEntry& entry, std::string_view v
     i32 number = 0;
     const auto [end, error] = std::from_chars(first, last, number);
     const bool flag = entry.type == lab::FieldType::Bool8;
-    if (error != std::errc() || end != last || (flag && number != 0 && number != 1)) {
-        return Error(str::format("{} is no {}", value, flag ? "flag of 0 or 1" : "whole number"));
+    const bool byte = entry.type == lab::FieldType::Byte;
+    if (error != std::errc() || end != last || (flag && number != 0 && number != 1) ||
+        (byte && (number < 0 || number > 255))) {
+        return Error(
+            str::format("{} is no {}", value, flag ? "flag of 0 or 1" : (byte ? "byte of 0 to 255" : "whole number")));
     }
     return std::to_string(number);
 }
@@ -402,7 +440,8 @@ bool holdsNumber(const ui::Control& control, u32 field, const lab::FieldEntry& e
     }
     switch (entry.type) {
     case lab::FieldType::Float32: return floatText(held->asFloat) == text;
-    case lab::FieldType::Bool8: return std::to_string(held->byte) == text;
+    case lab::FieldType::Bool8:
+    case lab::FieldType::Byte: return std::to_string(held->byte) == text;
     default: return std::to_string(held->asInt) == text;
     }
 }
@@ -422,7 +461,7 @@ Result<WindowEdit> fieldRequest(const OpenWindow& window, size_t control, u32 fi
     const lab::FieldEntry* entry = lab::fieldEntry(target.flag, std::to_string(field), lab::Scope::Pack);
     const bool number =
         entry != nullptr && (entry->type == lab::FieldType::Float32 || entry->type == lab::FieldType::Int32 ||
-                             entry->type == lab::FieldType::Bool8);
+                             entry->type == lab::FieldType::Bool8 || entry->type == lab::FieldType::Byte);
     if (!number) {
         return Error(
             str::format("the schema gives field {} of a {} no number type", field, ui::controlKindName(target.kind)));

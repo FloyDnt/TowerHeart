@@ -57,7 +57,7 @@ QWidget* WindowDocument::buildPicturesTab()
 {
     m_pictureField = new QComboBox;
     m_pictureField->setObjectName(QStringLiteral("windowPictureField"));
-    m_pictureField->setToolTip(tr("The picture field of the selected control a picture goes into; its twin follows"));
+    m_pictureField->setToolTip(tr("The picture field of the selected control a picture goes into, and no other"));
     m_pictureFilter = new QLineEdit;
     m_pictureFilter->setPlaceholderText(tr("Filter the pictures of the interface"));
     m_pictures = new QListWidget;
@@ -260,12 +260,8 @@ void WindowDocument::showPictureFields()
             ui::referenceKind(control.kind, field.id) != ui::ReferenceKind::Picture) {
             continue;
         }
-        const u32 twin = pictureTwin(control.kind, field.id);
-        QString label = QStringLiteral("%1  %2").arg(field.id).arg(
+        const QString label = QStringLiteral("%1  %2").arg(field.id).arg(
             QString::fromStdString(field.reference.hasName ? field.reference.name : field.reference.chunk));
-        if (twin != 0 && control.reference(twin) != nullptr) {
-            label += tr("  (with %1)").arg(twin);
-        }
         m_pictureField->addItem(label, static_cast<uint>(field.id));
     }
     m_pictureField->setCurrentIndex(std::max(0, m_pictureField->findData(before)));
