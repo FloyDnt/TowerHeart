@@ -9,6 +9,7 @@
 #include <th/core/byte_writer.hpp>
 #include <th/interface/layout.hpp>
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -129,6 +130,71 @@ inline Bytes panelRecord(const std::vector<Bytes>& children)
     fields.add(140, i32Bytes(1));
     fields.add(141, i32Bytes(2));
     fields.add(146, f32Bytes(12.5f));
+    return recordBytes(ui::recordClass::kPanel, fields);
+}
+
+/// A label kept to one platform by field 154: 1 the console, 2 the PC.
+inline Bytes consoleLabel(std::string_view name, i32 platform)
+{
+    ListBuilder fields;
+    fields.add(20, emptyChildren());
+    fields.add(22, name);
+    fields.add(23, i32Bytes(40));
+    fields.add(25, i32Bytes(100));
+    fields.add(26, i32Bytes(40));
+    fields.add(27, u8Bytes(1));
+    fields.add(54, reference("SYSTEM_RPK@TEST@HINT", ""));
+    fields.add(ui::controlField::kPlatforms, i32Bytes(platform));
+    return recordBytes(ui::recordClass::kLabel, fields);
+}
+
+/// A 3D control without a size, centred across and 20 % down.
+inline Bytes sizelessModel(std::string_view name)
+{
+    ListBuilder fields;
+    fields.add(20, emptyChildren());
+    fields.add(22, name);
+    fields.add(27, u8Bytes(1));
+    fields.add(ui::controlField::kAlignWidth, i32Bytes(4));
+    fields.add(ui::controlField::kAlignHeight, i32Bytes(1));
+    fields.add(ui::controlField::kRightOffset, i32Bytes(300));
+    fields.add(ui::controlField::kTopPercent, f32Bytes(20.0f));
+    return recordBytes(ui::recordClass::kModel, fields);
+}
+
+/// A button with a frame by name (50) and by chunk (54), a background by name
+/// (51) and its text key in 167.
+inline Bytes buttonRecord(std::string_view name)
+{
+    ListBuilder fields;
+    fields.add(20, emptyChildren());
+    fields.add(22, name);
+    fields.add(25, i32Bytes(600));
+    fields.add(26, i32Bytes(45));
+    fields.add(27, u8Bytes(1));
+    fields.add(50, reference("", "Frame.TIF"));
+    fields.add(51, reference("", "Frame.TIF"));
+    fields.add(54, reference("[X]IMG\\0", "Frame.TIF"));
+    fields.add(167, reference("SYSTEM_RPK@TEST@BUTTON", ""));
+    return recordBytes(ui::recordClass::kButton, fields);
+}
+
+/// A panel with a frame, two backgrounds and field 63, as the roots of the menus carry it.
+inline Bytes menuRootRecord(const std::vector<Bytes>& children, std::optional<i32> field63)
+{
+    ListBuilder fields;
+    fields.add(20, wrapped(children));
+    fields.add(22, "MenuPnl");
+    fields.add(25, i32Bytes(600));
+    fields.add(26, i32Bytes(1080));
+    fields.add(27, u8Bytes(1));
+    fields.add(50, reference("[X]IMG\\0", "Frame.TIF"));
+    fields.add(51, reference("", "Frame.TIF"));
+    fields.add(54, reference("[X]IMG\\0", "Frame.TIF"));
+    fields.add(55, reference("[X]IMG\\0", "Other.TIF"));
+    if (field63) {
+        fields.add(63, i32Bytes(*field63));
+    }
     return recordBytes(ui::recordClass::kPanel, fields);
 }
 

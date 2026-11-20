@@ -31,7 +31,7 @@ ui::Layout testLayout(const Bytes& pack)
 
 } // namespace
 
-TEST_CASE("the controls of a window are laid out in the design space in file order", "[window]")
+TEST_CASE("the controls of a window are laid out by their alignment fields in file order", "[window]")
 {
     const Bytes pack = interfacePack({testWindow()});
     const ui::Layout layout = testLayout(pack);
@@ -40,29 +40,60 @@ TEST_CASE("the controls of a window are laid out in the design space in file ord
     REQUIRE(controls.size() == 5);
     CHECK(controls[0].control->name == "Pnl");
     CHECK(controls[0].parent == app::ViewControl::kNoParent);
-    CHECK(controls[0].rect.left == 10);
-    CHECK(controls[0].rect.top == 20);
+    // mode 1 across with no left percent: at 0, not at its pixel 10; mode 2
+    // down with no bottom percent: its 200 on the bottom of 1 080, not at 20
+    CHECK(controls[0].rect.left == 0);
+    CHECK(controls[0].rect.top == 880);
     CHECK(controls[0].rect.width == 300);
-    // a child's place is its own added to its parent's
+    // the label, mode 3 across with a left percent of 50: from 150 to the
+    // right edge of the panel; down by its pixel fields
+    CHECK(controls[1].across.start == 150);
+    CHECK(controls[1].across.size == 150);
+    CHECK(controls[1].rect.left == 150);
+    CHECK(controls[1].rect.top == 880);
+    // no alignment fields: the pixel fields, added to the place of the parent
     CHECK(controls[2].control->name == "Pic");
     CHECK(controls[2].parent == 0);
     CHECK(controls[2].depth == 1);
-    CHECK(controls[2].rect.left == 15);
-    CHECK(controls[2].rect.top == 20);
+    CHECK(controls[2].rect.left == 5);
+    CHECK(controls[2].rect.top == 880);
     CHECK(controls[4].control->name == "VScrollBar");
     CHECK(controls[4].parent == 3);
-    CHECK(controls[4].rect.top == 80);
+    CHECK(controls[4].rect.top == 940);
+    CHECK(app::placedElsewhere(controls) == 2);
     // the image carries no field 27: it does not show, and neither would its children
     CHECK(controls[0].shown);
     CHECK_FALSE(controls[2].ownVisible);
     CHECK_FALSE(controls[2].shown);
 
     // a click takes the last control drawn under it among those that show
-    CHECK(app::controlAt(controls, 280, 30, false) == 0u);
-    CHECK(app::controlAt(controls, 20, 30, false) == 1u); // the label, drawn after the panel
-    CHECK(app::controlAt(controls, 20, 30, true) == 2u);  // the hidden image lies on top of it
-    CHECK(app::controlAt(controls, 15, 90, false) == 4u); // the scroll bar of the memo
+    CHECK(app::controlAt(controls, 280, 1000, false) == 0u);
+    CHECK(app::controlAt(controls, 200, 890, false) == 1u); // the label, drawn after the panel
+    CHECK(app::controlAt(controls, 20, 890, false) == 0u);
+    CHECK(app::controlAt(controls, 20, 890, true) == 2u);   // the hidden image lies there
+    CHECK(app::controlAt(controls, 15, 1000, false) == 4u); // the scroll bar of the memo
     CHECK_FALSE(app::controlAt(controls, 5, 5, true));
+}
+
+TEST_CASE("a control of no size is a point, and field 154 = 1 keeps a control off the PC", "[window]")
+{
+    const Bytes pack = interfacePack(
+        {layoutRecord("[16281]0\\0", "Win", {consoleLabel("Hint", 1), consoleLabel("Pc", 2), sizelessModel("Logo")})});
+    const ui::Layout layout = testLayout(pack);
+    const std::vector<app::ViewControl> controls = app::viewControls(layout);
+    REQUIRE(controls.size() == 3);
+    CHECK(controls[0].consoleOnly);
+    CHECK_FALSE(controls[0].shown);
+    CHECK(controls[0].ownVisible);
+    CHECK_FALSE(controls[1].consoleOnly);
+    CHECK(controls[1].shown);
+    // centred across, 20 % down: the middle of a box of 120
+    CHECK_FALSE(controls[2].sized);
+    CHECK(controls[2].across.start == 960);
+    CHECK(controls[2].down.start == 216);
+    CHECK(controls[2].rect.left == 900);
+    CHECK(controls[2].rect.top == 156);
+    CHECK(controls[2].rect.width == app::kUnsizedBox);
 }
 
 TEST_CASE("a control is drawn with its background, then its frame, the chunk before the name", "[window]")
@@ -118,6 +149,50 @@ TEST_CASE("a frame is eight pieces: four corners at their size and four edges st
     CHECK(rects[7].left == 644);
 }
 
+TEST_CASE("a button draws its text alone, a root of a menu with 63 nothing, a background its 51", "[window]")
+{
+    const Bytes pack = interfacePack({layoutRecord(
+        "[16281]0\\0", "Win", {menuRootRecord({buttonRecord("Btn")}, 1), menuRootRecord({}, std::nullopt)})});
+    const ui::Layout layout = testLayout(pack);
+    // the frame fields of a button stay in the record and are not drawn
+    REQUIRE(layout.roots[0].children.size() == 1);
+    CHECK(app::drawnPictures(layout.roots[0].children[0]).empty());
+    CHECK(layout.roots[0].children[0].reference(54) != nullptr);
+    CHECK(app::drawnPictures(layout.roots[0]).empty());
+    // without 63: the background 51 names (55 names another) inside the frame, then the frame
+    const std::vector<app::PictureUse> panel = app::drawnPictures(layout.roots[1]);
+    REQUIRE(panel.size() == 2);
+    CHECK(panel[0].field == 51);
+    CHECK(panel[0].fill == app::PictureFill::Inside);
+    CHECK(panel[1].field == 54);
+    const std::array<app::PictureSize, 8> frame{
+        {{56, 50}, {402, 50}, {56, 50}, {56, 402}, {56, 402}, {56, 50}, {402, 50}, {56, 50}}};
+    const app::DesignRect inside = app::insideFrame(app::DesignRect{1210, -20, 550, 1130}, frame);
+    CHECK(inside.left == 1266);
+    CHECK(inside.top == 30);
+    CHECK(inside.width == 438);
+    CHECK(inside.height == 1030);
+}
+
+TEST_CASE("a mark <I=n> of a text is a run of its own", "[window]")
+{
+    const std::vector<app::TextRun> back = app::textRuns("<I=11> Back");
+    REQUIRE(back.size() == 2);
+    CHECK(back[0].icon == 11);
+    CHECK(back[1].icon == -1);
+    CHECK(back[1].text == " Back");
+    const std::vector<app::TextRun> two = app::textRuns("Press <I=3><I=14> now");
+    REQUIRE(two.size() == 4);
+    CHECK(two[0].text == "Press ");
+    CHECK(two[1].icon == 3);
+    CHECK(two[2].icon == 14);
+    CHECK(two[3].text == " now");
+    // no number, no closing bracket: words
+    REQUIRE(app::textRuns("a <I=x> b <I=12").size() == 1);
+    CHECK(app::textRuns("a <I=x> b <I=12")[0].text == "a <I=x> b <I=12");
+    CHECK(app::textRuns("").empty());
+}
+
 namespace {
 
 app::WindowSource sourceOf(const std::filesystem::path& root, const std::string& pack, const std::string& chunk)
@@ -136,48 +211,88 @@ app::WindowSource sourceOf(const std::filesystem::path& root, const std::string&
     return source;
 }
 
+const app::ViewControl& named(const app::OpenWindow& window, std::string_view name)
+{
+    for (const app::ViewControl& view : window.controls) {
+        if (view.control->name == name) {
+            return view;
+        }
+    }
+    FAIL("no control " << name);
+    return window.controls.front();
+}
+
+size_t indexOf(const app::OpenWindow& window, std::string_view name)
+{
+    return static_cast<size_t>(&named(window, name) - window.controls.data());
+}
+
 } // namespace
 
-TEST_CASE("the window Options reads with its pictures, its frames, its fonts and the other copy", "[window][game]")
+TEST_CASE("the window Options laid out where the game showed it at 1920 x 1080", "[window][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
     app::OpenWindow patch;
     REQUIRE(app::readWindow(sourceOf(root, "Interface Patch.prp", "[29081]0\\19"), patch));
     CHECK(patch.layout.name == "Options");
     REQUIRE(patch.controls.size() == 20);
-    CHECK(patch.controls[0].control->name == "OptionsPnl");
-    CHECK(patch.controls[0].rect.left == 706);
-    // the frame of the panel: eight pieces of Main_Window_Frame.TIF, by its chunk
-    REQUIRE(patch.pictures[0].size() == 2);
-    const app::DrawnPicture& frame = patch.pictures[0][1];
-    CHECK(frame.use.field == 54);
-    CHECK(frame.frame);
-    CHECK(frame.keys[7] == "Interface.prp|[MAIN_FRAMES]IMG\\7");
-    CHECK(frame.sizes[1].width == 402);
-    CHECK(patch.images.at(frame.keys[0]).rgba.size() == 56u * 50u * 4u);
-    // the copy of the base pack: 21 controls against 20, the hidden image
-    // OverlordLogo taken out, the panel moved
+    CHECK(patch.readByGame);
+    // the column 7 % from the right, the buttons at 40, 46 and 52 % plus 10,
+    // Back 15 % from the right of the column, the logo about 20 %
+    CHECK(named(patch, "OptionsPnl").rect.left == 1185);
+    CHECK(named(patch, "Column").rect.left == 1210);
+    CHECK(named(patch, "Column").rect.top == -20);
+    CHECK(named(patch, "AudioBtn").rect.top == 442);
+    CHECK(named(patch, "DisplayBtn").rect.top == 506);
+    CHECK(named(patch, "ControlsBtn").rect.top == 571);
+    CHECK(named(patch, "BackBtn").rect.left == 1395);
+    CHECK(named(patch, "BackBtn").rect.top == 927);
+    CHECK(named(patch, "OverlordLogo").rect.left == 1485 - app::kUnsizedBox / 2);
+    CHECK(named(patch, "OverlordLogo").rect.top == 216 - app::kUnsizedBox / 2);
+    CHECK(app::placedElsewhere(patch.controls) == 7);
+    // shown on the PC: the three buttons; kept to the console: the save device
+    CHECK(named(patch, "ControlsBtn").shown);
+    CHECK_FALSE(named(patch, "SaveDeviceBtn").shown);
+    CHECK(named(patch, "SaveDeviceBtn").consoleOnly);
+    // nothing of the column itself nor of a button; Column: the background 51
+    // names inside the frame of eight pieces of Main_Window_Frame.TIF
+    CHECK(patch.pictures[indexOf(patch, "OptionsPnl")].empty());
+    CHECK(patch.pictures[indexOf(patch, "AudioBtn")].empty());
+    const std::vector<app::DrawnPicture>& column = patch.pictures[indexOf(patch, "Column")];
+    REQUIRE(column.size() == 2);
+    CHECK(column[0].use.field == 51);
+    CHECK(column[0].name == "Text_Black35%.TIF");
+    CHECK(column[1].frame);
+    CHECK(column[1].keys[7] == "Interface.prp|[MAIN_FRAMES]IMG\\7");
+    CHECK(patch.images.at(column[1].keys[0]).rgba.size() == 56u * 50u * 4u);
     CHECK(patch.otherPack == "Interface.prp");
-    CHECK(patch.otherCopies == 1);
     CHECK(patch.difference.removed == 1);
-    CHECK(patch.difference.added == 0);
-    CHECK(patch.difference.moved >= 1);
     CHECK(patch.fonts.contains("title"));
-    CHECK(patch.fonts.contains("overlord"));
+}
 
-    // the inspector names the fields after the schema and says where a reference leads
-    const std::vector<app::FieldRow> rows = app::fieldRows(patch, *patch.controls[0].control, {});
-    REQUIRE_FALSE(rows.empty());
-    bool frameRow = false;
+TEST_CASE("the fields of a control say where the game places it, the base copy says it is not read", "[window][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    app::OpenWindow patch;
+    REQUIRE(app::readWindow(sourceOf(root, "Interface Patch.prp", "[29081]0\\19"), patch));
+    const std::vector<app::FieldRow> rows = app::fieldRows(patch, *named(patch, "OptionsPnl").control, {});
+    size_t noted = 0;
     for (const app::FieldRow& row : rows) {
-        if (row.path == "54") {
-            frameRow = true;
-            CHECK(row.name == "frame");
-            CHECK(row.standing == "fact");
-            CHECK(row.value == "[MAIN_FRAMES]IMG\\0 Main_Window_Frame.TIF[0] -> Interface.prp|[MAIN_FRAMES]IMG\\0");
+        if (row.path == "23") {
+            CHECK(row.value == "706");
+            CHECK(row.note == "not what the game uses: it places 1185 by alignWidth 2");
         }
+        noted += row.note.empty() ? 0 : 1;
     }
-    CHECK(frameRow);
-    const std::vector<std::string> notes = app::windowNotes(patch);
+    CHECK(noted == 1);
+    std::vector<std::string> notes = app::windowNotes(patch);
     CHECK(notes.front().find("Interface.prp carries this window too") == 0);
+    CHECK(notes[1].find("7 of the 20 controls stand elsewhere") != std::string::npos);
+
+    app::OpenWindow base;
+    REQUIRE(app::readWindow(sourceOf(root, "Interface.prp", "[16281]0\\19"), base));
+    CHECK(base.layout.name == "Options");
+    CHECK_FALSE(base.readByGame);
+    notes = app::windowNotes(base);
+    CHECK(notes[1] == "The game reads the copy of Interface Patch.prp: this copy is shown and takes no edit.");
 }

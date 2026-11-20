@@ -4,6 +4,7 @@
 #include <th/core/strings.hpp>
 
 #include <QFont>
+#include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPen>
@@ -172,13 +173,22 @@ void WindowCanvas::drawControl(QPainter& painter, size_t index) const
 void WindowCanvas::drawPictures(QPainter& painter, size_t index) const
 {
     const ViewControl& view = m_window->controls[index];
-    for (const DrawnPicture& drawn : m_window->pictures[index]) {
+    const std::vector<DrawnPicture>& pictures = m_window->pictures[index];
+    // a background lies between the pieces of the frame the control is drawn with
+    DesignRect inside = view.rect;
+    for (const DrawnPicture& drawn : pictures) {
+        if (drawn.resolved && drawn.frame) {
+            inside = insideFrame(view.rect, drawn.sizes);
+        }
+    }
+    for (const DrawnPicture& drawn : pictures) {
         if (!drawn.resolved) {
             continue;
         }
         if (!drawn.frame) {
-            if (const auto image = m_images.find(drawn.keys[0]); image != m_images.end()) {
-                painter.drawImage(rectOf(view.rect), image->second);
+            const DesignRect& area = drawn.use.fill == PictureFill::Inside ? inside : view.rect;
+            if (const auto image = m_images.find(drawn.keys[0]); image != m_images.end() && !area.empty()) {
+                painter.drawImage(rectOf(area), image->second);
             }
             continue;
         }
@@ -206,10 +216,53 @@ void WindowCanvas::drawText(QPainter& painter, size_t index) const
     font.setPixelSize(std::max(1, height));
     painter.setFont(font);
     painter.setPen(colourOf(look.colour));
-    const bool multiline = view.control->kind == ui::ControlKind::Memo;
-    painter.drawText(rectOf(view.rect),
-                     static_cast<int>(alignmentOf(look.alignment)) | (multiline ? Qt::TextWordWrap : 0),
-                     m_texts[index]);
+    const std::vector<TextRun> runs = textRuns(m_texts[index].toStdString());
+    const bool marks = std::any_of(runs.begin(), runs.end(), [](const TextRun& run) { return run.icon >= 0; });
+    if (view.control->kind == ui::ControlKind::Memo || !marks) {
+        const bool multiline = view.control->kind == ui::ControlKind::Memo;
+        painter.drawText(rectOf(view.rect),
+                         static_cast<int>(alignmentOf(look.alignment)) | (multiline ? Qt::TextWordWrap : 0),
+                         m_texts[index]);
+        return;
+    }
+    drawRuns(painter, view, runs, look.alignment);
+}
+
+void WindowCanvas::drawRuns(QPainter& painter, const ViewControl& view, const std::vector<TextRun>& runs,
+                            i32 alignment) const
+{
+    // one line: the words in the font set, each mark <I=n> a small square with its number
+    const QFontMetricsF metrics(painter.font());
+    const double mark = metrics.height() * 0.8;
+    double width = 0.0;
+    for (const TextRun& run : runs) {
+        width += run.icon >= 0 ? mark + 4.0 : metrics.horizontalAdvance(QString::fromStdString(run.text));
+    }
+    const QRectF area = rectOf(view.rect);
+    double x = alignment == 2 ? area.left() : (alignment == 3 ? area.right() - width : area.center().x() - width / 2);
+    const double baseline = area.center().y() + (metrics.ascent() - metrics.descent()) / 2.0;
+    const QPen textPen = painter.pen();
+    for (const TextRun& run : runs) {
+        if (run.icon < 0) {
+            const QString words = QString::fromStdString(run.text);
+            painter.drawText(QPointF(x, baseline), words);
+            x += metrics.horizontalAdvance(words);
+            continue;
+        }
+        const QRectF box(x + 2.0, area.center().y() - mark / 2.0, mark, mark);
+        painter.setPen(QPen(QColor(220, 60, 50), 0));
+        painter.setBrush(QColor(220, 60, 50, 60));
+        painter.drawRoundedRect(box, mark / 6.0, mark / 6.0);
+        QFont small = painter.font();
+        small.setPixelSize(std::max(1, static_cast<int>(mark * 0.6)));
+        painter.save();
+        painter.setFont(small);
+        painter.drawText(box, Qt::AlignCenter, QString::number(run.icon));
+        painter.restore();
+        painter.setPen(textPen);
+        painter.setBrush(Qt::NoBrush);
+        x += mark + 4.0;
+    }
 }
 
 void WindowCanvas::drawBox(QPainter& painter, const ViewControl& view) const

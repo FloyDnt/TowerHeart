@@ -41,9 +41,10 @@ QString familyOf(const std::filesystem::path& path)
 
 QTreeWidgetItem* fieldItem(const FieldRow& row)
 {
+    const std::string value = row.note.empty() ? row.value : row.value + "  (" + row.note + ")";
     auto* item = new QTreeWidgetItem({QString::fromStdString(row.path + "  " + row.name),
-                                      QString::fromStdString(row.value), QString::fromStdString(row.standing)});
-    item->setToolTip(1, QString::fromStdString(row.value));
+                                      QString::fromStdString(row.standing), QString::fromStdString(value)});
+    item->setToolTip(2, QString::fromStdString(value));
     for (const FieldRow& entry : row.entries) {
         item->addChild(fieldItem(entry));
     }
@@ -81,13 +82,13 @@ WindowDocument::WindowDocument(AppContext& context, QWidget* parent) : QWidget(p
     m_canvas = new WindowCanvas;
     m_tree = new QTreeWidget;
     m_tree->setObjectName(QStringLiteral("windowControls"));
-    m_tree->setHeaderLabels({tr("Control"), tr("Class"), tr("Place")});
+    m_tree->setHeaderLabels({tr("Control"), tr("Class"), tr("Place in the game")});
     m_walk = new QLabel;
     m_walk->setWordWrap(true);
     m_walk->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_fields = new QTreeWidget;
     m_fields->setObjectName(QStringLiteral("windowFields"));
-    m_fields->setHeaderLabels({tr("Field"), tr("Value"), tr("Standing")});
+    m_fields->setHeaderLabels({tr("Field"), tr("Standing"), tr("Value")});
 
     auto* inspector = new QWidget;
     auto* inspectorLayout = new QVBoxLayout(inspector);
@@ -100,8 +101,9 @@ WindowDocument::WindowDocument(AppContext& context, QWidget* parent) : QWidget(p
     auto* split = new QSplitter(Qt::Horizontal);
     split->addWidget(m_canvas);
     split->addWidget(side);
-    split->setStretchFactor(0, 3);
-    split->setStretchFactor(1, 2);
+    split->setStretchFactor(0, 1);
+    split->setStretchFactor(1, 1);
+    side->setMinimumWidth(460);
 
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(bar);
@@ -227,14 +229,18 @@ void WindowDocument::buildTree()
     for (size_t i = 0; i < m_window->controls.size(); ++i) {
         const ViewControl& view = m_window->controls[i];
         const ui::Control& control = *view.control;
-        const QString place =
-            QStringLiteral("%1,%2 %3x%4").arg(control.left).arg(control.top).arg(control.width).arg(control.height);
+        const QString place = QStringLiteral("%1,%2 %3x%4")
+                                  .arg(view.across.start)
+                                  .arg(view.down.start)
+                                  .arg(view.across.size)
+                                  .arg(view.down.size);
         auto* item = new QTreeWidgetItem(
             {QString::fromStdString(control.name), QString::fromLatin1(ui::controlKindName(control.kind)), place});
         item->setData(0, Qt::UserRole, static_cast<qulonglong>(i));
-        if (!view.ownVisible) {
+        if (!view.ownVisible || view.consoleOnly) {
             item->setForeground(0, palette().color(QPalette::Disabled, QPalette::Text));
-            item->setToolTip(0, tr("The record does not mark this control visible (field 27)"));
+            item->setToolTip(0, view.consoleOnly ? tr("Field 154 keeps this control to the console")
+                                                 : tr("The record does not mark this control visible (field 27)"));
         }
         if (view.parent == ViewControl::kNoParent) {
             m_tree->addTopLevelItem(item);
@@ -244,7 +250,9 @@ void WindowDocument::buildTree()
         m_items.push_back(item);
     }
     m_tree->expandAll();
-    m_tree->resizeColumnToContents(0);
+    for (int column = 0; column < m_tree->columnCount(); ++column) {
+        m_tree->resizeColumnToContents(column);
+    }
 }
 
 void WindowDocument::select(std::optional<size_t> index)
@@ -271,8 +279,19 @@ void WindowDocument::showFields()
         m_walk->setText(m_window ? QString::fromStdString("walk " + m_window->layout.walk) : QString());
         return;
     }
-    const ui::Control& control = *m_window->controls[*m_selected].control;
-    m_walk->setText(QStringLiteral("walk %1").arg(QString::fromStdString(ui::layoutWalk(m_window->layout, control))));
+    const ViewControl& view = m_window->controls[*m_selected];
+    const ui::Control& control = *view.control;
+    m_walk->setText(
+        QStringLiteral("walk %1\nin the game at %2,%3 %4x%5 of its parent; its pixel fields say %6,%7 %8x%9")
+            .arg(QString::fromStdString(ui::layoutWalk(m_window->layout, control)))
+            .arg(view.across.start)
+            .arg(view.down.start)
+            .arg(view.across.size)
+            .arg(view.down.size)
+            .arg(control.left)
+            .arg(control.top)
+            .arg(control.width)
+            .arg(control.height));
     const std::shared_ptr<const AppContext::TextData> text = m_context.textData();
     const auto language = static_cast<text::Language>(m_language->currentIndex());
     const StringLookup lookup = [&text, language](std::string_view key) -> const std::string* {
@@ -284,6 +303,7 @@ void WindowDocument::showFields()
     }
     m_fields->expandAll();
     m_fields->resizeColumnToContents(0);
+    m_fields->resizeColumnToContents(1);
 }
 
 std::vector<QString> WindowDocument::textsOf() const

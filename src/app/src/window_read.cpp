@@ -11,6 +11,7 @@
 #include <th/lab/schema.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <system_error>
 
 namespace th::app {
@@ -138,6 +139,7 @@ void readOtherCopy(const WindowSource& source, OpenWindow& out)
     const std::vector<const container::AssetRecord*> copies = loader.find(out.layout.name);
     out.otherPack = file::toUtf8(other.filename());
     out.otherCopies = copies.size();
+    out.readByGame = patch || copies.empty();
     if (copies.empty()) {
         return;
     }
@@ -271,11 +273,39 @@ std::string referenceText(const OpenWindow& window, const ui::Control& control, 
     return named + (resolved.resolved ? " -> " + resolved.target : " -> no record of the installation");
 }
 
+/// What the game makes of a pixel field the alignment fields of the control
+/// override: empty where the two agree or the mode keeps the pixels.
+std::string placeNote(const ViewControl& view, u32 fieldId)
+{
+    using namespace ui::controlField;
+    const bool across = fieldId == kLeft || fieldId == kWidth;
+    const ui::Axis axis = across ? ui::Axis::Across : ui::Axis::Down;
+    const ui::AlignMode mode = ui::alignMode(*view.control, axis);
+    if (mode == ui::AlignMode::Pixels) {
+        return {};
+    }
+    const ui::Span& span = across ? view.across : view.down;
+    const bool start = fieldId == kLeft || fieldId == kTop;
+    const i32 placed = start ? span.start : span.size;
+    if (std::abs(placed - view.control->number(fieldId).value_or(0)) <= 1) {
+        return {};
+    }
+    return str::format("not what the game uses: it places {} by {} {}", placed, across ? "alignWidth" : "alignHeight",
+                       static_cast<int>(mode));
+}
+
 FieldRow fieldRow(const OpenWindow& window, const ui::Control& control, const ui::Field& field,
                   const StringLookup& lookup)
 {
     FieldRow row;
     nameRow(control, std::to_string(field.id), row);
+    if (field.id >= ui::controlField::kLeft && field.id <= ui::controlField::kHeight) {
+        for (const ViewControl& view : window.controls) {
+            if (view.control == &control) {
+                row.note = placeNote(view, field.id);
+            }
+        }
+    }
     switch (field.kind) {
     case ui::Field::Kind::Number: row.value = numberText(control, row.path, field); break;
     case ui::Field::Kind::Byte: row.value = std::to_string(field.byte); break;
@@ -328,12 +358,21 @@ std::vector<std::string> windowNotes(const OpenWindow& window)
                                   window.otherPack, window.otherCopies > 1 ? " (twice, the first compared)" : "",
                                   d.differing(), d.added, d.removed, d.changed, d.moved));
     }
-    out.push_back("Placed by the pixel fields in the 1920 x 1080 design space; at another resolution the game moves "
-                  "the controls by the alignment fields 140 to 151, which this view does not do.");
+    if (!window.readByGame) {
+        out.push_back(
+            str::format("The game reads the copy of {}: this copy is shown and takes no edit.", window.otherPack));
+    }
+    out.push_back(str::format("Placed by the alignment fields 140 to 151 as the game places a control at 1920 x 1080: "
+                              "{} of the {} controls stand elsewhere than their pixel fields 23 to 26 say, which the "
+                              "game does not use where the two differ.",
+                              placedElsewhere(window.controls), window.controls.size()));
+    out.push_back("A button is drawn as its text, as the game drew those of Options, and a panel that carries field 63 "
+                  "not at all; what makes the game draw the frame of a button is not known, so its frame fields are "
+                  "listed and not drawn. A background lies inside the frame of its control. Field 154 = 1 keeps a "
+                  "control to the console: hidden here as on the PC. A mark <I=n> is the icon n of PC Pack.prp.");
     out.push_back("Overlapping controls are drawn in file order, the later on top; the order the game draws them in "
-                  "is not known (field 28 never says otherwise).");
-    out.push_back("Buttons in their normal state; the pictures of the highlighted and selected states are listed, not "
-                  "drawn. The colours, the height and the alignment of a text are read from its style, unproven.");
+                  "is not known (field 28 never says otherwise). The colours, the height and the alignment of a text "
+                  "are read from its style, unproven.");
     return out;
 }
 
