@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -344,15 +345,37 @@ TEST_CASE("the fields of a control say where the game places it, the base copy s
     app::OpenWindow patch;
     REQUIRE(app::readWindow(sourceOf(root, "Interface Patch.prp", "[29081]0\\19"), patch));
     const std::vector<app::FieldRow> rows = app::fieldRows(patch, *named(patch, "OptionsPnl").control, {});
-    size_t noted = 0;
+    std::map<std::string, std::string> rowNotes;
     for (const app::FieldRow& row : rows) {
         if (row.path == "23") {
             CHECK(row.value == "706");
-            CHECK(row.note == "not what the game uses: it places 1185 by alignWidth 2");
         }
-        noted += row.note.empty() ? 0 : 1;
+        if (!row.note.empty()) {
+            rowNotes[row.path] = row.note;
+        }
     }
-    CHECK(noted == 1);
+    // the place the game uses, and what it draws of each picture field
+    CHECK(rowNotes == std::map<std::string, std::string>{
+                          {"23", "not what the game uses: it places 1185 by alignWidth 2"},
+                          {"50", "not drawn: a name alone, the game draws a reference with its chunk"},
+                          {"51", "not drawn: a name alone, the game draws a reference with its chunk"},
+                          {"54", "not drawn: the game draws 50"},
+                          {"55", "not drawn: the game draws 51"}});
+    const auto noteOf = [&patch](std::string_view control, std::string_view path) {
+        for (const app::FieldRow& row : app::fieldRows(patch, *named(patch, control).control, {})) {
+            if (row.path == path) {
+                return row.note;
+            }
+        }
+        return std::string("no field");
+    };
+    CHECK(noteOf("Column", "50") == "drawn: the frame");
+    CHECK(noteOf("Column", "51") == "drawn: the ground");
+    CHECK(noteOf("AudioBtn", "64") == "not known: the highlighted state");
+    CHECK(noteOf("AudioBtn", "78") == "not known: the selected state");
+    CHECK(noteOf("BackBtn", "63") == "the text stands right");
+    CHECK(noteOf("Options", "53") == "the text stands centred");
+    CHECK(noteOf("X360BackGroupPnl", "51") == "no picture");
     std::vector<std::string> notes = app::windowNotes(patch);
     CHECK(notes.front().find("Interface.prp carries this window too") == 0);
     CHECK(notes[1].find("7 of the 20 controls stand elsewhere") != std::string::npos);

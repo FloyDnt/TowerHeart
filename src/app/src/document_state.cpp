@@ -200,6 +200,8 @@ ReadState<WindowState> readWindowSwitch(std::string_view settings)
             read.state.zoom.reset();
         } else if (entry.key == "zoom" && intOf(value) && *intOf(value) > 0) {
             read.state.zoom = static_cast<float>(*intOf(value)) / 100.0f;
+        } else if (entry.key == "backdrop" && !entry.value.empty()) {
+            read.state.backdrop = entry.value; // a path keeps its case
         } else {
             read.problems.push_back("unknown window view setting: " + lower(entry.raw));
         }

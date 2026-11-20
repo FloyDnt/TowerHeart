@@ -32,7 +32,9 @@ namespace th::app {
 class AppContext;
 
 /// The canvas of a window: the 1920 x 1080 design space scaled to fit, with
-/// zoom (the wheel) and pan (a drag), the controls drawn in file order. No
+/// zoom (the wheel) and pan (a drag), on a grey ground (a black at half, the
+/// ground of a menu, shows on it) or on a backdrop picture, a frame of the
+/// game, with the controls drawn over it in file order. No
 /// OpenGL: QPainter draws it. A click selects the control the view drew last
 /// under the pointer. While the window takes edits, a drag of the selected
 /// control moves it and a drag of one of its eight handles sizes it: the
@@ -54,6 +56,9 @@ public:
     void setEditable(bool editable) { m_editable = editable; }
     void setTexts(std::vector<QString> texts);
     void setHiddenShown(bool shown);
+    /// A picture drawn behind the window over the whole design space; a null
+    /// image for none.
+    void setBackdrop(QImage backdrop);
     void setSelected(std::optional<size_t> index);
     void fit();
     void setView(float zoom, QPointF origin);
@@ -101,6 +106,7 @@ private:
 
     std::shared_ptr<const OpenWindow> m_window;
     std::map<std::string, QImage> m_images;
+    QImage m_backdrop;
     std::vector<QString> m_texts;
     std::map<std::string, QString> m_families;
     std::optional<size_t> m_selected;
@@ -178,6 +184,10 @@ private:
     void showPictureFields();
     void fillPictures();
     void setPicture();
+    void takePictureOff();
+    /// Lays the picture file behind the window, or says why it does not open.
+    void setBackdrop(const QString& path);
+    void pickBackdrop();
     void fillKeys();
     void setKey();
     void runSteps();
@@ -198,6 +208,9 @@ private:
     QComboBox* m_language = nullptr;
     QCheckBox* m_hidden = nullptr;
     QPushButton* m_fit = nullptr;
+    QPushButton* m_backdrop = nullptr;
+    QPushButton* m_noBackdrop = nullptr;
+    QString m_backdropPath;
     WindowCanvas* m_canvas = nullptr;
     QTreeWidget* m_tree = nullptr;
     QLabel* m_walk = nullptr;
@@ -208,6 +221,7 @@ private:
     QLineEdit* m_pictureFilter = nullptr;
     QListWidget* m_pictures = nullptr;
     QPushButton* m_setPicture = nullptr;
+    QPushButton* m_takeOff = nullptr;
     QLineEdit* m_key = nullptr;
     QListWidget* m_keys = nullptr;
     QPushButton* m_setKey = nullptr;

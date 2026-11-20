@@ -113,6 +113,12 @@ void WindowCanvas::setHiddenShown(bool shown)
     update();
 }
 
+void WindowCanvas::setBackdrop(QImage backdrop)
+{
+    m_backdrop = std::move(backdrop);
+    update();
+}
+
 void WindowCanvas::setSelected(std::optional<size_t> index)
 {
     m_selected = index;
@@ -147,8 +153,12 @@ void WindowCanvas::paintEvent(QPaintEvent*)
     painter.translate(m_origin);
     painter.scale(m_zoom, m_zoom);
     const QRectF design(0, 0, ui::kDesignWidth, ui::kDesignHeight);
-    painter.fillRect(design, Qt::black);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    // a neutral ground: the grounds of the menus are black at half or less
+    painter.fillRect(design, QColor(128, 128, 128));
+    if (!m_backdrop.isNull()) {
+        painter.drawImage(design, m_backdrop);
+    }
     painter.setRenderHint(QPainter::TextAntialiasing, true);
     if (m_window) {
         for (size_t i = 0; i < m_window->controls.size(); ++i) {

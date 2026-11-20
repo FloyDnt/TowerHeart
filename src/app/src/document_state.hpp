@@ -83,6 +83,10 @@ struct WindowState
     /// The scale of the design space on the canvas; absent, the window fits.
     std::optional<float> zoom;
     std::optional<std::array<double, 2>> origin;
+    /// A picture file drawn behind the window over the design space (a frame
+    /// of the game to lay the window on); kept while the tab is, not between
+    /// sessions.
+    std::optional<std::string> backdrop;
     /// The edits the --window switch makes once the window shows, in order,
     /// each waiting for the step before it to land; a tab put aside carries
     /// none. "move" <x>:<y> and "size" <width>:<height> of the control
@@ -97,8 +101,9 @@ struct WindowState
     std::vector<Step> steps;
 };
 
-/// "select=<walk or name>", "language=french", "hidden=on|off" and
-/// "zoom=fit|<percent>", comma separated, as the --window switch spells them,
+/// "select=<walk or name>", "language=french", "hidden=on|off",
+/// "zoom=fit|<percent>" and "backdrop=<picture file>", comma separated, as the
+/// --window switch spells them,
 /// and the edits: "move=<x>:<y>", "size=<w>:<h>", "picture=<field>:<picture>",
 /// "key=<text>", "field=<id>:<value>", "undo", "redo", "save=<folder>"; a
 /// select behind an edit is a step of its own.

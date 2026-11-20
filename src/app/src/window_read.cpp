@@ -294,11 +294,32 @@ std::string placeNote(const ViewControl& view, u32 fieldId)
                        static_cast<int>(mode));
 }
 
+/// What the game makes of a field that is no place: the picture it draws
+/// or not, where the text stands.
+std::string gameNote(const ui::Control& control, u32 fieldId)
+{
+    if (ui::pictureStanding(control.kind, fieldId) != ui::PictureStanding::None) {
+        return ui::pictureDrawnText(control, fieldId);
+    }
+    const bool alignment = (control.kind == ui::ControlKind::Label && fieldId == 53) ||
+                           (control.kind == ui::ControlKind::Button && fieldId == 63);
+    if (!alignment) {
+        return {};
+    }
+    switch (textLook(control).align) {
+    case TextAlign::Left: return "the text stands left";
+    case TextAlign::Centre: return "the text stands centred";
+    case TextAlign::Right: return "the text stands right";
+    }
+    return {};
+}
+
 FieldRow fieldRow(const OpenWindow& window, const ui::Control& control, const ui::Field& field,
                   const StringLookup& lookup)
 {
     FieldRow row;
     nameRow(control, std::to_string(field.id), row);
+    row.note = gameNote(control, field.id);
     if (field.id >= ui::controlField::kLeft && field.id <= ui::controlField::kHeight) {
         for (const ViewControl& view : window.controls) {
             if (view.control == &control) {
