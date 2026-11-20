@@ -111,6 +111,14 @@ struct FileScript
                                                              ByteSpan bytecode,
                                                              const std::optional<std::vector<std::string>>& source);
 
+/// The condition `script` (a block that keeps its source lines alone, no
+/// field 23) given `lines` in its field 21, every other entry of the block as
+/// stored, put back as writeChunk() puts a block back. Refused for a block
+/// that holds byte code or no field 21, and for a character Windows-1252
+/// lacks, with its line. Nothing is compiled here.
+[[nodiscard]] Result<container::EntryReplacement> writeSourceLines(const EditableFile& file, const FileScript& script,
+                                                                   const std::vector<std::string>& lines);
+
 /// The chunk `name` names in the file, the way `thcli script` names it: on a
 /// map the name of a record of item 25 (any case) or its number, and any
 /// other chunk by a walk to its block (placeInFile(): the selector the listing
@@ -128,7 +136,7 @@ struct ScriptWrite
     Bytes file;
     std::vector<container::ListChange> lists; // the lists from the top of the file to the block
     FileScript script;                        // the chunk as it stood before
-    u64 oldCode = 0;                          // the size of the byte code before and after
+    u64 oldCode = 0;                          // the size of the byte code before and after; 0 for a condition
     u64 newCode = 0;
     /// The lines field 21 held and holds; none when the block keeps no source.
     std::optional<size_t> oldLines;
@@ -138,10 +146,11 @@ struct ScriptWrite
 /// The script `name` names (findScript) given `source`: its carriage returns
 /// before a line feed dropped, the text compiled the way the stored chunk was
 /// (script::numeralsOf), then written with writeChunk(), the lines of the text
-/// into field 21 where the block keeps one. Refused, and nothing written, for
-/// a place that is not written (scriptPlaceRefusal), a character Windows-1252
-/// lacks and a text that does not compile, each with the line it stands on
-/// ("line 3: ...").
+/// into field 21 where the block keeps one. A condition is compiled the same
+/// way and its lines alone written (writeSourceLines()): no size and no byte
+/// code are made. Refused, and nothing written, for a place that is not
+/// written (scriptPlaceRefusal), a character Windows-1252 lacks and a text
+/// that does not compile, each with the line it stands on ("line 3: ...").
 [[nodiscard]] Result<ScriptWrite> writeScript(const EditableFile& file, std::string_view name, std::string_view source);
 
 } // namespace th::lab

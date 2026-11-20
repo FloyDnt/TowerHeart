@@ -415,9 +415,13 @@ std::optional<u32> fieldIdOf(std::string_view step)
     return id;
 }
 
-/// The steps from the list of the record down to the entry of the block.
+/// The steps from the list of the record down to the entry of the block; a
+/// place named by a walk is found by its walk, on the bytes of the file.
 Result<FieldPlace> blockPlace(const EditableFile& file, const FileScript& script)
 {
+    if (namedByWalk(script.place)) {
+        return placeInFile(file, script.selector);
+    }
     const Scope scope = file.kind == container::FileKind::MapFile ? Scope::Map : Scope::Pack;
     Result<RecordPlace> record = findRecord(file, script.record, scope);
     if (!record) {
@@ -568,7 +572,8 @@ Result<container::EntryReplacement> writeChunk(const EditableFile& file, const F
     const std::optional<List> fields = container::parseList(stored, Span{0, stored.size()});
     const Entry* size = fields ? fields->find(kCodeSize) : nullptr;
     if (size == nullptr || size->size() != 4 || !fields->has(kByteCode)) {
-        return Error(str::format("the block at {} has no field 22 of four bytes and 23", script.block));
+        return Error(str::format("the block at {} has no field 22 of four bytes and 23",
+                                 script.block.empty() ? script.selector : script.block));
     }
     Result<Bytes> block = blockWith(stored, kByteCode, bytecode);
     if (block) {
@@ -578,6 +583,35 @@ Result<container::EntryReplacement> writeChunk(const EditableFile& file, const F
         Result<Bytes> lines = sourceLinesBytes(*source);
         block = lines ? blockWith(*block, kSourceLines, *lines) : Result<Bytes>(lines.error());
     }
+    if (!block) {
+        return block.error();
+    }
+    return replaceAt(file, *place, *block);
+}
+
+Result<container::EntryReplacement> writeSourceLines(const EditableFile& file, const FileScript& script,
+                                                     const std::vector<std::string>& lines)
+{
+    Result<FieldPlace> place = blockPlace(file, script);
+    if (!place) {
+        return place.error();
+    }
+    Result<std::vector<container::ChainStep>> chain = chainOf(file, *place);
+    if (!chain) {
+        return chain.error();
+    }
+    const Entry& entry = chain->back().list.entries[chain->back().entry];
+    const ByteSpan stored =
+        file.bytes().subspan(static_cast<size_t>(entry.offset()), static_cast<size_t>(entry.size()));
+    const std::optional<List> fields = container::parseList(stored, Span{0, stored.size()});
+    if (!fields || !fields->has(kSourceLines) || fields->has(kByteCode)) {
+        return Error(str::format("the block at {} keeps no source lines alone", script.selector));
+    }
+    Result<Bytes> bytes = sourceLinesBytes(lines);
+    if (!bytes) {
+        return bytes.error();
+    }
+    Result<Bytes> block = blockWith(stored, kSourceLines, *bytes);
     if (!block) {
         return block.error();
     }
@@ -673,6 +707,29 @@ std::optional<size_t> storedLineCount(const FileScript& script)
     return sourceLines(*script.stored).size();
 }
 
+/// A condition written from `text`: compiled first, the way the game reads
+/// such source, and refused with the line of the compiler when it is no Lua;
+/// then its lines alone into field 21 of its block, no size and no byte code.
+Result<ScriptWrite> writeCondition(const EditableFile& file, FileScript script, const std::string& text)
+{
+    const script::Compiled compiled = script::compile(text);
+    if (!compiled) {
+        return Error(compiled.error->text());
+    }
+    const std::vector<std::string> lines = sourceLines(text);
+    Result<container::EntryReplacement> written = writeSourceLines(file, script, lines);
+    if (!written) {
+        return written.error();
+    }
+    ScriptWrite out;
+    out.file = std::move(written->bytes);
+    out.lists = std::move(written->lists);
+    out.oldLines = storedLineCount(script);
+    out.newLines = lines.size();
+    out.script = std::move(script);
+    return out;
+}
+
 /// The script whose block the walk `name` leads to, among the places named
 /// by a walk; none when the name is no walk of the file, an error when it is
 /// one that ends on no block of a script.
@@ -741,9 +798,8 @@ Result<ScriptWrite> writeScript(const EditableFile& file, std::string_view name,
     if (std::optional<std::string> refusal = scriptPlaceRefusal(script->place)) {
         return Error(str::format("{} is a script of a {}: {}", name, scriptPlaceName(script->place), *refusal));
     }
-    if (namedByWalk(script->place)) {
-        return Error(str::format("a {} is not written yet: not implemented yet (see the plan: scripts-2)",
-                                 scriptPlaceName(script->place)));
+    if (script->place == ScriptPlace::EntityCondition) {
+        return writeCondition(file, std::move(*script), withoutCarriageReturns(source));
     }
     const ByteSpan stored = file.bytes().subspan(static_cast<size_t>(script->bytecode.offset),
                                                  static_cast<size_t>(script->bytecode.size()));
