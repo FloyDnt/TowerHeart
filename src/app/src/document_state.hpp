@@ -83,10 +83,25 @@ struct WindowState
     /// The scale of the design space on the canvas; absent, the window fits.
     std::optional<float> zoom;
     std::optional<std::array<double, 2>> origin;
+    /// The edits the --window switch makes once the window shows, in order,
+    /// each waiting for the step before it to land; a tab put aside carries
+    /// none. "move" <x>:<y> and "size" <width>:<height> of the control
+    /// selected inside its parent, "picture" <field>:<chunk or name>, "key"
+    /// <text>, "field" <id>:<value>, "select" (behind an edit), "undo",
+    /// "redo" and "save" <folder>.
+    struct Step
+    {
+        std::string name;
+        std::string value;
+    };
+    std::vector<Step> steps;
 };
 
 /// "select=<walk or name>", "language=french", "hidden=on|off" and
-/// "zoom=fit|<percent>", comma separated, as the --window switch spells them.
+/// "zoom=fit|<percent>", comma separated, as the --window switch spells them,
+/// and the edits: "move=<x>:<y>", "size=<w>:<h>", "picture=<field>:<picture>",
+/// "key=<text>", "field=<id>:<value>", "undo", "redo", "save=<folder>"; a
+/// select behind an edit is a step of its own.
 [[nodiscard]] ReadState<WindowState> readWindowSwitch(std::string_view settings);
 
 /// What the transport of the sound or the video document does once its clip is

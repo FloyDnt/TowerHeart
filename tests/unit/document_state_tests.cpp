@@ -136,6 +136,26 @@ TEST_CASE("the window switch selects a control and sets the language, the hidden
                                    "unknown window view setting: frame"});
 }
 
+TEST_CASE("the --window switch reads the edits it makes in order", "[app][state]")
+{
+    const app::ReadState<WindowState> read = readWindowSwitch(
+        "select=OptionsPnl,move=40:0,select=DisplayBtn,move=0:636,picture=51:Text_Red35%.TIF,key=SYSTEM_RPK@A@B,"
+        "field=27:0,undo,redo,save=D:/Mods/Gate");
+    CHECK(read.problems.empty());
+    CHECK(read.state.select == std::string("OptionsPnl"));
+    REQUIRE(read.state.steps.size() == 9);
+    CHECK(read.state.steps[0].name == "move");
+    CHECK(read.state.steps[0].value == "40:0");
+    CHECK(read.state.steps[1].name == "select");
+    CHECK(read.state.steps[1].value == "DisplayBtn");
+    CHECK(read.state.steps[3].value == "51:Text_Red35%.TIF");
+    CHECK(read.state.steps[4].value == "SYSTEM_RPK@A@B");
+    CHECK(read.state.steps[6].name == "undo");
+    CHECK(read.state.steps[8].value == "D:/Mods/Gate");
+    CHECK(readWindowSwitch("undo=1,move=").problems ==
+          std::vector<std::string>{"unknown window view setting: undo=1", "unknown window view setting: move="});
+}
+
 TEST_CASE("every kind a document reads has its viewer", "[app][state]")
 {
     CHECK(viewerOf(AssetKind::Model) == Viewer::Viewport);

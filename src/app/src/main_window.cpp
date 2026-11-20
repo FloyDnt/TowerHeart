@@ -798,6 +798,12 @@ void MainWindow::buildDocuments()
     connect(m_quests, &QuestDocument::redoRequested, this, [this]() { m_history->redo(); });
     connect(m_quests, &QuestDocument::saveRequested, this,
             [this](const QString& folder) { m_context.saveEditsAsMod(file::fromUtf8(folder.toStdString())); });
+    // the steps of --window that are items of the menus
+    m_window->setHistoryChecks([this]() { return m_history->canUndo(); }, [this]() { return m_history->canRedo(); });
+    connect(m_window, &WindowDocument::undoRequested, this, [this]() { m_history->undo(); });
+    connect(m_window, &WindowDocument::redoRequested, this, [this]() { m_history->redo(); });
+    connect(m_window, &WindowDocument::saveRequested, this,
+            [this](const QString& folder) { m_context.saveEditsAsMod(file::fromUtf8(folder.toStdString())); });
 }
 
 void MainWindow::connectDocumentRequests()

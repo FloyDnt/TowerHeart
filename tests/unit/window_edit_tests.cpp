@@ -266,6 +266,10 @@ TEST_CASE("Options edited in a copy of the patch pack: each edit read back, the 
     const std::vector<app::WindowEdit> edits = gateEdits(*window);
     REQUIRE(edits.size() == 4);
     CHECK(edits[0].label == "place of OptionsPnl");
+    // a move down leaves the percents across as the record holds them
+    REQUIRE(walksOf(edits[1]).size() == 2);
+    CHECK(walksOf(edits[1])[0].ends_with("/#\"DisplayBtn\"/24 = 636"));
+    CHECK(walksOf(edits[1])[1].ends_with("/#\"DisplayBtn\"/146 = 57.962963"));
     CHECK(walksOf(edits[3]).size() == 4); // the chunk and the name of 51 and of 55
     Bytes current = *installed;
     for (const app::WindowEdit& edit : edits) {

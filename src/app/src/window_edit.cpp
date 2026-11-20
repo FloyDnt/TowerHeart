@@ -108,6 +108,10 @@ struct PercentAim
 template <typename Holds>
 bool settlePercent(ui::Control& copy, const PercentAim& aim, i32 parent, const Holds& holds)
 {
+    // a percent that puts the edge there already is kept as the record holds it
+    if (holds()) {
+        return true;
+    }
     for (const double gap : {aim.pixels, aim.pixels + aim.shift}) {
         putReal(copy, aim.id, static_cast<f32>(gap * 100.0 / parent));
         if (holds()) {

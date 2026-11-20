@@ -1,15 +1,32 @@
 #include "window_part.hpp"
 
 #include <th/core/file.hpp>
+#include <th/core/strings.hpp>
 
+#include <map>
 #include <utility>
 
 namespace th::app {
 
-WindowPart::WindowPart(JobsPart& jobs, ProjectPart& project, QObject* parent)
-    : QObject(parent), m_jobs(jobs), m_project(project)
+namespace {
+
+constexpr std::string_view kBasePack = "Interface.prp";
+constexpr std::string_view kPatchPack = "Interface Patch.prp";
+
+/// The two interface packs beside the pack of a window.
+std::vector<std::filesystem::path> interfacePacks(const std::filesystem::path& pack)
+{
+    return {pack.parent_path() / std::filesystem::path(kBasePack),
+            pack.parent_path() / std::filesystem::path(kPatchPack)};
+}
+
+} // namespace
+
+WindowPart::WindowPart(JobsPart& jobs, ProjectPart& project, EditsPart& edits, QObject* parent)
+    : QObject(parent), m_jobs(jobs), m_project(project), m_edits(edits)
 {
     connect(&m_jobs, &JobsPart::jobFinished, this, &WindowPart::onJobFinished);
+    connect(&m_edits, &EditsPart::editsChanged, this, &WindowPart::onEditsChanged);
 }
 
 void WindowPart::onJobFinished(quint64 id)
@@ -19,9 +36,57 @@ void WindowPart::onJobFinished(quint64 id)
     }
 }
 
+void WindowPart::onEditsChanged(const QString& file)
+{
+    if (!m_window || !m_windowRef) {
+        return;
+    }
+    for (const std::filesystem::path& pack : interfacePacks(m_window->packPath)) {
+        if (file.isEmpty() || file.toStdString() == m_project.editKey(pack)) {
+            readWindowOf(*m_windowRef, true);
+            return;
+        }
+    }
+}
+
+WindowSource WindowPart::sourceOf(const std::filesystem::path& file, const std::string& chunk) const
+{
+    // a pack with a session is read from the bytes of its session
+    std::map<std::filesystem::path, EditSessions::Session> sessions;
+    for (const std::filesystem::path& pack : interfacePacks(file)) {
+        if (EditSessions::Session session = m_edits.session(pack)) {
+            sessions.emplace(pack, std::move(session));
+        }
+    }
+    WindowSource source;
+    source.pack = file;
+    source.chunk = chunk;
+    source.gameRoot = m_project.file()->gameRoot;
+    ProjectPart* project = &m_project;
+    source.open = [project,
+                   sessions](const std::filesystem::path& path) -> Result<std::shared_ptr<const container::Pack>> {
+        const auto edited = sessions.find(path);
+        if (edited == sessions.end()) {
+            return project->packs().open(path);
+        }
+        const ByteSpan bytes = edited->second->bytes();
+        Result<container::Pack> pack = container::Pack::fromMemory(Bytes(bytes.begin(), bytes.end()), path);
+        if (!pack) {
+            return pack.error();
+        }
+        return std::make_shared<const container::Pack>(std::move(*pack));
+    };
+    return source;
+}
+
 void WindowPart::openWindow(const AssetRef& ref)
 {
     m_project.dropHeldAsset();
+    readWindowOf(ref, false);
+}
+
+void WindowPart::readWindowOf(const AssetRef& ref, bool again)
+{
     if (!m_project.file()) {
         return;
     }
@@ -37,15 +102,13 @@ void WindowPart::openWindow(const AssetRef& ref)
     }
     auto slot = std::make_shared<WindowSlot>();
     slot->ref = catalog->refOf(*entry);
-    WindowSource source;
-    source.pack = entry->file;
-    source.chunk = slot->ref.chunk;
-    source.gameRoot = m_project.file()->gameRoot;
-    source.open = [this](const std::filesystem::path& path) { return m_project.packs().open(path); };
+    slot->again = again;
+    WindowSource source = sourceOf(entry->file, slot->ref.chunk);
     m_jobs.cancel(m_job);
     m_slot = slot;
+    const QString verb = again ? QStringLiteral("Reading %1 again") : QStringLiteral("Opening %1");
     m_job = m_jobs.runTracked(
-        QStringLiteral("Opening %1").arg(QString::fromStdString(slot->ref.name)),
+        verb.arg(QString::fromStdString(slot->ref.name)),
         [this, source, slot, catalog](const JobsPart::JobProgress& progress, const CancelToken& cancel) mutable {
             progress(0.2f, "reading the window and its pictures");
             source.chunks = m_project.chunkIndexFor(catalog);
@@ -92,6 +155,11 @@ void WindowPart::adoptWindow(quint64 id)
     if (info->state == JobState::Failed || !slot || !slot->window) {
         emit windowFailed(info->message.empty() ? QStringLiteral("the window produced nothing")
                                                 : QString::fromStdString(info->message));
+        return;
+    }
+    if (slot->again && m_window && m_windowRef && *m_windowRef == slot->ref) {
+        m_window = slot->window;
+        emit windowReread(QString::fromStdString(m_windowRef->name));
         return;
     }
     if (m_window) {

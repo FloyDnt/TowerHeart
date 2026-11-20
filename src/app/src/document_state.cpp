@@ -167,11 +167,29 @@ ReadState<TextureState> readTextureSwitch(std::string_view settings)
     return read;
 }
 
+/// An edit of the --window switch, or a select behind one: a step of its
+/// own, in order; the values keep their case.
+bool readWindowStep(const Entry& entry, WindowState& state)
+{
+    const bool edit = entry.key == "move" || entry.key == "size" || entry.key == "picture" || entry.key == "key" ||
+                      entry.key == "field" || entry.key == "save";
+    const bool bare = (entry.key == "undo" || entry.key == "redo") && !entry.hasValue;
+    const bool later = entry.key == "select" && !state.steps.empty();
+    if (((edit || later) && !entry.value.empty()) || bare) {
+        state.steps.push_back(WindowState::Step{entry.key, entry.value});
+        return true;
+    }
+    return false;
+}
+
 ReadState<WindowState> readWindowSwitch(std::string_view settings)
 {
     ReadState<WindowState> read;
     for (const Entry& entry : entriesOf(settings)) {
         const std::string value = lower(entry.value);
+        if (readWindowStep(entry, read.state)) {
+            continue;
+        }
         if (entry.key == "select" && !entry.value.empty()) {
             read.state.select = entry.value; // a name keeps its case
         } else if (entry.key == "language" && text::languageFromName(value)) {

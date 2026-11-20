@@ -16,6 +16,7 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStringList>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -41,10 +42,11 @@ QString familyOf(const std::filesystem::path& path)
 
 QTreeWidgetItem* fieldItem(const FieldRow& row)
 {
-    const std::string value = row.note.empty() ? row.value : row.value + "  (" + row.note + ")";
-    auto* item = new QTreeWidgetItem({QString::fromStdString(row.path + "  " + row.name),
-                                      QString::fromStdString(row.standing), QString::fromStdString(value)});
-    item->setToolTip(2, QString::fromStdString(value));
+    auto* item =
+        new QTreeWidgetItem({QString::fromStdString(row.path + "  " + row.name), QString::fromStdString(row.standing),
+                             QString::fromStdString(row.value), QString::fromStdString(row.note)});
+    item->setToolTip(2, QString::fromStdString(row.value));
+    item->setToolTip(3, QString::fromStdString(row.note));
     for (const FieldRow& entry : row.entries) {
         item->addChild(fieldItem(entry));
     }
@@ -80,6 +82,32 @@ WindowDocument::WindowDocument(AppContext& context, QWidget* parent) : QWidget(p
     m_notes->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     m_canvas = new WindowCanvas;
+    QWidget* side = buildSide();
+    auto* split = new QSplitter(Qt::Horizontal);
+    split->addWidget(m_canvas);
+    split->addWidget(side);
+    split->setStretchFactor(0, 1);
+    split->setStretchFactor(1, 1);
+
+    m_editNote = new QLabel;
+    m_editNote->setObjectName(QStringLiteral("windowEditNote"));
+    m_editNote->setWordWrap(true);
+    m_editNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // two lines kept for it, so a note does not move the canvas under the pointer
+    m_editNote->setFixedHeight(m_editNote->fontMetrics().lineSpacing() * 2 + 4);
+    m_editNote->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->addLayout(bar);
+    layout->addWidget(m_notes);
+    layout->addWidget(split, 1);
+    layout->addWidget(m_editNote);
+    connectParts();
+    connectEdits();
+}
+
+QWidget* WindowDocument::buildSide()
+{
     m_tree = new QTreeWidget;
     m_tree->setObjectName(QStringLiteral("windowControls"));
     m_tree->setHeaderLabels({tr("Control"), tr("Class"), tr("Place in the game")});
@@ -88,33 +116,30 @@ WindowDocument::WindowDocument(AppContext& context, QWidget* parent) : QWidget(p
     m_walk->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_fields = new QTreeWidget;
     m_fields->setObjectName(QStringLiteral("windowFields"));
-    m_fields->setHeaderLabels({tr("Field"), tr("Standing"), tr("Value")});
+    m_fields->setHeaderLabels({tr("Field"), tr("Standing"), tr("Value"), tr("The game")});
+    m_fields->setToolTip(tr("Double click a value to edit it: a number, a picture, a text"));
 
     auto* inspector = new QWidget;
     auto* inspectorLayout = new QVBoxLayout(inspector);
     inspectorLayout->setContentsMargins(0, 0, 0, 0);
     inspectorLayout->addWidget(m_walk);
     inspectorLayout->addWidget(m_fields, 1);
+    m_sideTabs = new QTabWidget;
+    m_sideTabs->setObjectName(QStringLiteral("windowSideTabs"));
+    m_sideTabs->addTab(inspector, tr("Fields"));
+    m_sideTabs->addTab(buildPicturesTab(), tr("Pictures"));
+    m_sideTabs->addTab(buildKeysTab(), tr("Text keys"));
     auto* side = new QSplitter(Qt::Vertical);
     side->addWidget(m_tree);
-    side->addWidget(inspector);
-    auto* split = new QSplitter(Qt::Horizontal);
-    split->addWidget(m_canvas);
-    split->addWidget(side);
-    split->setStretchFactor(0, 1);
-    split->setStretchFactor(1, 1);
+    side->addWidget(m_sideTabs);
     side->setMinimumWidth(460);
-
-    auto* layout = new QVBoxLayout(this);
-    layout->addLayout(bar);
-    layout->addWidget(m_notes);
-    layout->addWidget(split, 1);
-    connectParts();
+    return side;
 }
 
 void WindowDocument::connectParts()
 {
     connect(&m_context, &AppContext::windowOpened, this, &WindowDocument::showWindow);
+    connect(&m_context, &AppContext::windowReread, this, &WindowDocument::rereadWindow);
     connect(&m_context, &AppContext::textOpened, this, &WindowDocument::refreshTexts);
     connect(&m_context, &AppContext::textEdited, this, &WindowDocument::refreshTexts);
     connect(m_language, &QComboBox::currentIndexChanged, this, [this]() {
@@ -166,18 +191,18 @@ void WindowDocument::showWindow()
     if (!m_context.textData()) {
         m_context.openText(); // the texts follow when the tables are read
     }
-    m_title->setText(QStringLiteral("<b>%1</b> of %2, %3 controls")
-                         .arg(QString::fromStdString(m_window->layout.name), QString::fromStdString(m_window->packName))
-                         .arg(m_window->layout.controlCount()));
-    QStringList notes;
-    for (const std::string& note : windowNotes(*m_window)) {
-        notes << QString::fromStdString(note);
-    }
-    m_notes->setText(notes.join(QStringLiteral("\n")));
+    showNotes();
     m_canvas->setWindow(m_window, textsOf(), fontFamilies());
+    m_canvas->setEditable(m_window->readByGame);
+    m_choices = pictureChoices(*m_window);
+    m_editNote->setText(m_window->readByGame ? QString()
+                                             : tr("The game reads the copy of %1: this copy takes no edit.")
+                                                   .arg(QString::fromStdString(m_window->otherPack)));
     buildTree();
     applyWanted();
     showFields();
+    fillPictures();
+    runSteps();
 }
 
 void WindowDocument::applyWanted()
@@ -203,6 +228,8 @@ void WindowDocument::applyWanted()
         }
         select(found);
     }
+    m_steps = wanted->steps;
+    m_stepLanding = false;
 }
 
 std::optional<size_t> WindowDocument::controlNamed(const std::string& wanted) const
@@ -274,6 +301,7 @@ void WindowDocument::select(std::optional<size_t> index)
 
 void WindowDocument::showFields()
 {
+    const QSignalBlocker block(m_fields);
     m_fields->clear();
     if (!m_window || !m_selected) {
         m_walk->setText(m_window ? QString::fromStdString("walk " + m_window->layout.walk) : QString());
@@ -292,18 +320,39 @@ void WindowDocument::showFields()
             .arg(control.top)
             .arg(control.width)
             .arg(control.height));
-    const std::shared_ptr<const AppContext::TextData> text = m_context.textData();
-    const auto language = static_cast<text::Language>(m_language->currentIndex());
-    const StringLookup lookup = [&text, language](std::string_view key) -> const std::string* {
-        const text::StringRow* row = text ? text->strings.find(key) : nullptr;
-        return row != nullptr ? &row->in(language) : nullptr;
-    };
-    for (const FieldRow& row : fieldRows(*m_window, control, lookup)) {
-        m_fields->addTopLevelItem(fieldItem(row));
+    const std::vector<FieldRow> rows = fieldRows(*m_window, control, lookup());
+    for (size_t i = 0; i < rows.size(); ++i) {
+        QTreeWidgetItem* item = fieldItem(rows[i]);
+        // the field a double click edits, by its id
+        item->setData(0, Qt::UserRole, static_cast<uint>(control.fields[i].id));
+        m_fields->addTopLevelItem(item);
     }
     m_fields->expandAll();
     m_fields->resizeColumnToContents(0);
     m_fields->resizeColumnToContents(1);
+    showPictureFields();
+}
+
+void WindowDocument::showNotes()
+{
+    m_title->setText(QStringLiteral("<b>%1</b> of %2, %3 controls")
+                         .arg(QString::fromStdString(m_window->layout.name), QString::fromStdString(m_window->packName))
+                         .arg(m_window->layout.controlCount()));
+    QStringList notes;
+    for (const std::string& note : windowNotes(*m_window)) {
+        notes << QString::fromStdString(note);
+    }
+    m_notes->setText(notes.join(QStringLiteral("\n")));
+}
+
+StringLookup WindowDocument::lookup() const
+{
+    const std::shared_ptr<const AppContext::TextData> text = m_context.textData();
+    const auto language = static_cast<text::Language>(m_language->currentIndex());
+    return [text, language](std::string_view key) -> const std::string* {
+        const text::StringRow* row = text ? text->strings.find(key) : nullptr;
+        return row != nullptr ? &row->in(language) : nullptr;
+    };
 }
 
 std::vector<QString> WindowDocument::textsOf() const
@@ -312,15 +361,10 @@ std::vector<QString> WindowDocument::textsOf() const
     if (!m_window) {
         return out;
     }
-    const std::shared_ptr<const AppContext::TextData> text = m_context.textData();
-    const auto language = static_cast<text::Language>(m_language->currentIndex());
-    const StringLookup lookup = [&text, language](std::string_view key) -> const std::string* {
-        const text::StringRow* row = text ? text->strings.find(key) : nullptr;
-        return row != nullptr ? &row->in(language) : nullptr;
-    };
+    const StringLookup find = lookup();
     out.reserve(m_window->controls.size());
     for (const ViewControl& view : m_window->controls) {
-        out.push_back(QString::fromStdString(shownText(*view.control, lookup).text));
+        out.push_back(QString::fromStdString(shownText(*view.control, find).text));
     }
     return out;
 }

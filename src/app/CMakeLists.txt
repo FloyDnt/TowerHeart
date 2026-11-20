@@ -159,6 +159,7 @@ th_add_executable(th_app
         src/window_read.cpp
         src/window_edit.hpp
         src/window_edit.cpp
+        src/window_editing.cpp
         src/window_part.hpp
         src/window_part.cpp
         src/window_document.hpp
