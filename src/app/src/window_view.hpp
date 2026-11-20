@@ -99,15 +99,13 @@ struct PictureUse
     PictureFill fill = PictureFill::Stretch;
 };
 
-/// The pictures of the normal state of a control, in the order they are
-/// drawn: the background (51, or 55 when 51 names none) inside the frame,
-/// then the frame (54, or 50) of a panel, a list, a memo and an edit; the
-/// picture (50) of an image. The game drew Column of Options so: its frame,
-/// and the background 51 names (55 names a clear one) between the pieces.
-/// None of a button (the game drew the buttons of Options as their texts,
-/// whatever their frame fields name) nor of a panel that carries field 63
-/// (OptionsPnl, a root of a menu, of which it drew nothing); none of a tab
-/// control, a gauge or a scroll bar.
+/// The pictures of the normal state of a control the game draws
+/// (ui::drawsPicture), in the order they are drawn: of a panel, a button, a
+/// list, a memo and an edit the ground of 51 inside the frame, then the frame
+/// of 50, each where its reference carries a chunk; the picture (50) of an
+/// image. Nothing of 54 and 55 nor of a reference naming a picture alone
+/// (gate 10: OptionsPnl drew nothing, DisplayPnl and Column their 50 and 51);
+/// none of a tab control, a gauge or a scroll bar.
 [[nodiscard]] std::vector<PictureUse> drawnPictures(const ui::Control& control);
 
 /// The names of the eight pieces of a frame that opens with `first`,
@@ -135,15 +133,26 @@ struct PictureSize
 /// the corners.
 [[nodiscard]] DesignRect insideFrame(const DesignRect& rect, const std::array<PictureSize, 8>& pieces);
 
+/// Where a text stands across its control.
+enum class TextAlign : u8
+{
+    Left,
+    Centre,
+    Right
+};
+
 /// How the text of a label, a button, a list, an edit or a memo is set:
-/// the font by its stem, the height of its glyphs, its colour and its
-/// alignment, from the style block (52 of a label, 62 of the others).
+/// the font by its stem, the height of its glyphs and its colour from the
+/// style block (52 of a label, 62 of the others), its alignment from field 53
+/// of a label and 63 of a button: absent left, 1 centred, 2 right (gate 10:
+/// Accept left, Back and Brightness right, the titles centred). The text of a
+/// list, a memo and an edit stands left: theirs is not seen.
 struct TextLook
 {
     std::string font;
     i32 height = 0;         // 31 of the style, design space pixels; 0 when it is not there
     u32 colour = 0xFFFFFFu; // 20 of the style, 0x00BBGGRR
-    i32 alignment = 1;      // 28 of the style: 1 centred, 2 left, 3 right (read off the data, not proven)
+    TextAlign align = TextAlign::Left;
 };
 
 [[nodiscard]] TextLook textLook(const ui::Control& control);

@@ -407,6 +407,89 @@ const char* referenceKindName(ReferenceKind kind)
     return "reference";
 }
 
+namespace {
+
+/// The classes whose 50 and 51 the game draws as a frame and a ground.
+bool framedClass(ControlKind kind)
+{
+    return kind == ControlKind::Panel || kind == ControlKind::Button || kind == ControlKind::ListBox ||
+           kind == ControlKind::Memo || kind == ControlKind::Edit;
+}
+
+/// What the picture of a drawn field is: the frame, the ground, the picture.
+const char* drawnRole(ControlKind kind, u32 fieldId)
+{
+    if (kind == ControlKind::Image) {
+        return "the picture";
+    }
+    return fieldId == 50 ? "the frame" : "the ground";
+}
+
+/// Why the game is not known to draw a field of a class.
+const char* unknownRole(ControlKind kind, u32 fieldId)
+{
+    if (kind == ControlKind::Button && (fieldId == 64 || fieldId == 65)) {
+        return "the highlighted state";
+    }
+    if (kind == ControlKind::Button && (fieldId == 77 || fieldId == 78)) {
+        return "the selected state";
+    }
+    if (kind == ControlKind::TabControl || kind == ControlKind::Gauge || kind == ControlKind::VScrollBar ||
+        kind == ControlKind::HScrollBar) {
+        return "a piece of a control the view does not lay out";
+    }
+    return "never seen in a frame of the game";
+}
+
+} // namespace
+
+PictureStanding pictureStanding(ControlKind kind, u32 fieldId)
+{
+    if (referenceKind(kind, fieldId) != ReferenceKind::Picture) {
+        return PictureStanding::None;
+    }
+    if (kind == ControlKind::Image) {
+        return PictureStanding::Drawn;
+    }
+    if (framedClass(kind) && (fieldId == 50 || fieldId == 51)) {
+        return PictureStanding::Drawn;
+    }
+    return drawnInstead(kind, fieldId) != 0 ? PictureStanding::NotDrawn : PictureStanding::NotKnown;
+}
+
+u32 drawnInstead(ControlKind kind, u32 fieldId)
+{
+    if (!framedClass(kind)) {
+        return 0;
+    }
+    return fieldId == 54 ? 50 : (fieldId == 55 ? 51 : 0);
+}
+
+bool drawsPicture(const Control& control, u32 fieldId)
+{
+    const Reference* reference = control.reference(fieldId);
+    return pictureStanding(control.kind, fieldId) == PictureStanding::Drawn && reference != nullptr &&
+           reference->hasChunk && reference->hasName;
+}
+
+std::string pictureDrawnText(const Control& control, u32 fieldId)
+{
+    const Reference* reference = control.reference(fieldId);
+    if (reference == nullptr) {
+        return "no picture";
+    }
+    switch (pictureStanding(control.kind, fieldId)) {
+    case PictureStanding::Drawn:
+        return drawsPicture(control, fieldId) ? std::string("drawn: ") + drawnRole(control.kind, fieldId)
+                                              : "not drawn: a name alone, the game draws a reference with its chunk";
+    case PictureStanding::NotDrawn:
+        return str::format("not drawn: the game draws {}", drawnInstead(control.kind, fieldId));
+    case PictureStanding::NotKnown: return std::string("not known: ") + unknownRole(control.kind, fieldId);
+    case PictureStanding::None: break;
+    }
+    return "no picture field";
+}
+
 bool isTextKey(std::string_view text)
 {
     return std::count(text.begin(), text.end(), '@') >= 2;

@@ -237,6 +237,35 @@ struct Control
     [[nodiscard]] size_t depth() const;
 };
 
+/// What the game makes of a picture field of a control class, read off its
+/// frames at the eighth and the tenth gate: of a panel and a button it drew
+/// the frame of 50 and the ground of 51 where the reference carries its
+/// chunk, nothing of a reference that names a picture alone, and never what
+/// 54 and 55 name. A list, a memo and an edit are taken to follow it.
+enum class PictureStanding : u8
+{
+    Drawn,    // 50 the frame, 51 the ground of a panel, button, list, memo, edit; 50 of an image
+    NotDrawn, // 54 and 55 of those: the game draws 50 and 51
+    NotKnown, // the highlighted and selected states of a button, the pieces of tabs, gauges and scroll bars
+    None      // no picture field of the class
+};
+
+[[nodiscard]] PictureStanding pictureStanding(ControlKind kind, u32 fieldId);
+
+/// The field the game draws in place of a field it does not draw: 50 for 54,
+/// 51 for 55 of a panel, a button, a list, a memo and an edit; 0 for any other.
+[[nodiscard]] u32 drawnInstead(ControlKind kind, u32 fieldId);
+
+/// Whether the game draws the picture a field of the control names: a field
+/// it draws, holding a reference with its chunk and its name.
+[[nodiscard]] bool drawsPicture(const Control& control, u32 fieldId);
+
+/// The same in words, for a reader: "drawn: the frame", "not drawn: a name
+/// alone, the game draws a reference with its chunk", "not drawn: the game
+/// draws 50", "not known: the highlighted state", "no picture" for a field
+/// holding the zero byte the game writes where a control has none.
+[[nodiscard]] std::string pictureDrawnText(const Control& control, u32 fieldId);
+
 struct Layout
 {
     std::string chunk;

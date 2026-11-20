@@ -81,7 +81,7 @@ private:
     void drawControl(QPainter& painter, size_t index) const;
     void drawPictures(QPainter& painter, size_t index) const;
     void drawText(QPainter& painter, size_t index) const;
-    void drawRuns(QPainter& painter, const ViewControl& view, const std::vector<TextRun>& runs, i32 alignment) const;
+    void drawRuns(QPainter& painter, const ViewControl& view, const std::vector<TextRun>& runs, TextAlign align) const;
     void drawBox(QPainter& painter, const ViewControl& view) const;
     [[nodiscard]] QPointF toDesign(QPointF point) const;
     void drawSelection(QPainter& painter) const;

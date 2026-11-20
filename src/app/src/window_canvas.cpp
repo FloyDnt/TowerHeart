@@ -39,13 +39,14 @@ QColor colourOf(u32 stored)
                   static_cast<int>((stored >> 16) & 0xFFu));
 }
 
-Qt::Alignment alignmentOf(i32 alignment)
+Qt::Alignment alignmentOf(TextAlign align)
 {
-    switch (alignment) {
-    case 2: return Qt::AlignLeft | Qt::AlignVCenter;
-    case 3: return Qt::AlignRight | Qt::AlignVCenter;
-    default: return Qt::AlignCenter;
+    switch (align) {
+    case TextAlign::Left: return Qt::AlignLeft | Qt::AlignVCenter;
+    case TextAlign::Right: return Qt::AlignRight | Qt::AlignVCenter;
+    case TextAlign::Centre: break;
     }
+    return Qt::AlignCenter;
 }
 
 bool drawsText(ui::ControlKind kind)
@@ -312,15 +313,15 @@ void WindowCanvas::drawText(QPainter& painter, size_t index) const
     if (view.control->kind == ui::ControlKind::Memo || !marks) {
         const bool multiline = view.control->kind == ui::ControlKind::Memo;
         painter.drawText(rectOf(view.rect),
-                         static_cast<int>(alignmentOf(look.alignment)) | (multiline ? Qt::TextWordWrap : 0),
+                         static_cast<int>(alignmentOf(look.align)) | (multiline ? Qt::TextWordWrap : 0),
                          m_texts[index]);
         return;
     }
-    drawRuns(painter, view, runs, look.alignment);
+    drawRuns(painter, view, runs, look.align);
 }
 
 void WindowCanvas::drawRuns(QPainter& painter, const ViewControl& view, const std::vector<TextRun>& runs,
-                            i32 alignment) const
+                            TextAlign align) const
 {
     // one line: the words in the font set, each mark <I=n> a small square with its number
     const QFontMetricsF metrics(painter.font());
@@ -330,7 +331,9 @@ void WindowCanvas::drawRuns(QPainter& painter, const ViewControl& view, const st
         width += run.icon >= 0 ? mark + 4.0 : metrics.horizontalAdvance(QString::fromStdString(run.text));
     }
     const QRectF area = rectOf(view.rect);
-    double x = alignment == 2 ? area.left() : (alignment == 3 ? area.right() - width : area.center().x() - width / 2);
+    double x = align == TextAlign::Left    ? area.left()
+               : align == TextAlign::Right ? area.right() - width
+                                           : area.center().x() - width / 2;
     const double baseline = area.center().y() + (metrics.ascent() - metrics.descent()) / 2.0;
     const QPen textPen = painter.pen();
     for (const TextRun& run : runs) {

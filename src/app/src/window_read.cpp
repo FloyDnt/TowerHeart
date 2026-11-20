@@ -366,13 +366,15 @@ std::vector<std::string> windowNotes(const OpenWindow& window)
                               "{} of the {} controls stand elsewhere than their pixel fields 23 to 26 say, which the "
                               "game does not use where the two differ.",
                               placedElsewhere(window.controls), window.controls.size()));
-    out.push_back("A button is drawn as its text, as the game drew those of Options, and a panel that carries field 63 "
-                  "not at all; what makes the game draw the frame of a button is not known, so its frame fields are "
-                  "listed and not drawn. A background lies inside the frame of its control. Field 154 = 1 keeps a "
-                  "control to the console: hidden here as on the PC. A mark <I=n> is the icon n of PC Pack.prp.");
+    out.push_back("Of a panel, a button, a list, a memo and an edit the frame of 50 and the ground of 51 are drawn, "
+                  "the ground inside the frame, each where its reference carries a chunk, as the game drew them; a "
+                  "reference naming a picture alone, 54 and 55 are not drawn, nor the highlighted and selected states "
+                  "of a button. Field 154 = 1 keeps a control to the console: hidden here as on the PC. A mark <I=n> "
+                  "is the icon n of PC Pack.prp.");
     out.push_back("Overlapping controls are drawn in file order, the later on top; the order the game draws them in "
-                  "is not known (field 28 never says otherwise). The colours, the height and the alignment of a text "
-                  "are read from its style, unproven.");
+                  "is not known (field 28 never says otherwise). A text stands where field 53 of a label and 63 of a "
+                  "button say (absent left, 1 centred, 2 right); its colour and height are read from its style, "
+                  "unproven.");
     return out;
 }
 

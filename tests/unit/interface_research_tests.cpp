@@ -1033,19 +1033,22 @@ Drawing interface2Drawing(const ui::PictureIndex& pictures, const ui::Control& c
     return out;
 }
 
-/// The rule of gate 10: of a panel, a button, a list, a memo and an edit the
-/// frame of 50 and the ground of 51, each where its reference carries a chunk.
+/// The rule of gate 10 (ui::drawsPicture): of a panel, a button, a list, a
+/// memo and an edit the frame of 50 and the ground of 51, each where its
+/// reference carries a chunk.
 Drawing gate10Drawing(const ui::PictureIndex& pictures, const ui::Control& control)
 {
     Drawing out;
     if (!framedKind(control.kind) && control.kind != ui::ControlKind::Button) {
         return out;
     }
-    if (pictureForm(control, 50) == PictureForm::Chunk) {
+    CHECK(ui::drawsPicture(control, 50) == (pictureForm(control, 50) == PictureForm::Chunk));
+    CHECK(ui::drawsPicture(control, 51) == (pictureForm(control, 51) == PictureForm::Chunk));
+    if (ui::drawsPicture(control, 50)) {
         out.frameField = 50;
         out.frame = resolvedName(pictures, control, 50);
     }
-    if (pictureForm(control, 51) == PictureForm::Chunk) {
+    if (ui::drawsPicture(control, 51)) {
         out.groundField = 51;
         out.ground = resolvedName(pictures, control, 51);
     }
