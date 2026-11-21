@@ -263,7 +263,7 @@ void ObjectWalk::place(const map::Entity& entity, u32 g, u32 e)
         ++stats.unresolvedTemplate;
         return;
     }
-    const std::string chunk = map::drawnModel(*tpl, m_options.stage.stateOf(entity.id, m_options.state));
+    const std::string chunk = map::drawnModel(*tpl, m_options.stage.shownState(entity, m_options.state));
     if (chunk.empty()) {
         // a piece whose state shown has no model draws nothing, not even a
         // marker; it keeps a place for its pick

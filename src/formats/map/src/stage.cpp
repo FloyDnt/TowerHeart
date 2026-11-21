@@ -216,6 +216,17 @@ int StageStates::stateOf(u32 entityId, int otherwise) const
     return piece != nullptr ? piece->state : otherwise;
 }
 
+std::optional<int> StageStates::shownState(const Entity& entity, int viewState) const
+{
+    if (const PieceState* piece = find(entity.id)) {
+        return piece->state;
+    }
+    if (entity.family() == EntityFamily::DestructibleProp) {
+        return std::nullopt;
+    }
+    return viewState;
+}
+
 Result<StageStates> stageStates(const Map& map, const std::vector<std::string>& scripts)
 {
     StageBuilder builder;

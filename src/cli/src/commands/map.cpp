@@ -257,7 +257,7 @@ json::Value cutsceneBodiesJson(const map::Map& m)
     return bodies;
 }
 
-/// The states a structure template lists: per state its number, the model
+/// The states a structure or prop template lists: per state its number, the model
 /// link of its entry and the model the piece shows in it (empty for none).
 json::Value templateStatesJson(const map::ObjectTemplate& tpl)
 {

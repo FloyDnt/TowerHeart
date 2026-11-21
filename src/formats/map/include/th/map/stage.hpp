@@ -5,6 +5,7 @@
 #include <th/map/map.hpp>
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -93,6 +94,10 @@ struct StageStates
     [[nodiscard]] const PieceState* find(u32 entityId) const;
     /// The state the stage gives an entity, `otherwise` for one it sets none of.
     [[nodiscard]] int stateOf(u32 entityId, int otherwise) const;
+    /// The state an entity is drawn in: the one the stage gives it, else
+    /// `viewState` for a structure piece and none for a destructible prop,
+    /// which keeps the model of its template until a script sets its state.
+    [[nodiscard]] std::optional<int> shownState(const Entity& entity, int viewState) const;
 };
 
 /// Applies the scripts named, in order. Refused by name: a script the map

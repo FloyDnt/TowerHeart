@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -180,6 +181,12 @@ struct MapObjects
 
     /// The state a piece is drawn in: the one the stage gives it, else `state`.
     [[nodiscard]] int stateOf(u32 entityId) const { return stage.stateOf(entityId, state); }
+    /// The same for an entity of any family: none for a destructible prop no
+    /// stage gives a state (map::StageStates::shownState).
+    [[nodiscard]] std::optional<int> shownState(const map::Entity& entity) const
+    {
+        return stage.shownState(entity, state);
+    }
     /// The packs the pictures of the models were read from, each once.
     std::vector<std::filesystem::path> pictureFiles;
 

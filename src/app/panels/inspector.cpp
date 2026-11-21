@@ -822,10 +822,12 @@ void addIdentityRows(const EntityView& view, const AppContext& context)
             modelRow->setForeground(1, QBrush(QColor(120, 180, 250)));
         }
     } else {
-        // a structure piece whose state shown has no model draws nothing at all
-        row(QStringLiteral("Model"),
-            pick.undrawn >= 0 ? QStringLiteral("none in the state shown (%1)").arg(scene.objects.stateOf(entity.id))
-                              : QStringLiteral("marker"));
+        // a piece whose state shown has no model draws nothing at all, nor does
+        // a prop whose template names the stand-in while no stage gives it a state
+        const std::optional<int> shown = scene.objects.shownState(entity);
+        row(QStringLiteral("Model"), pick.undrawn < 0 ? QStringLiteral("marker")
+                                     : shown          ? QStringLiteral("none in the state shown (%1)").arg(*shown)
+                                                      : QStringLiteral("none until a stage gives it a state"));
     }
 
     row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity.family())));
@@ -889,9 +891,9 @@ void addStageRow(const EntityView& view, const render::MapObjects& objects)
                              .arg(scripts.join(QStringLiteral(", "))));
 }
 
-/// The states the template of a structure piece lists, state n being entry
-/// 40 + n of its field 70: the model link of each, the one the view shows
-/// marked.
+/// The states the template of a structure piece or a destructible prop lists,
+/// state n being entry 40 + n of its field 70: the model link of each, the one
+/// the view shows marked.
 void addStateRows(const EntityView& view)
 {
     const map::ObjectTemplate* tpl = view.tpl;
@@ -899,22 +901,25 @@ void addStateRows(const EntityView& view)
         return;
     }
     const render::MapObjects& objects = view.scene.objects;
-    const int shown = objects.stateOf(view.entity.id);
+    const std::optional<int> shown = objects.shownState(view.entity);
     // the stage first: the states below it fill the height of the dock
     addStageRow(view, objects);
-    auto* states = entityRow(view.tree, QStringLiteral("States"), QStringLiteral("state %1 shown").arg(shown));
+    auto* states = entityRow(view.tree, QStringLiteral("States"),
+                             shown ? QStringLiteral("state %1 shown").arg(*shown)
+                                   : QStringLiteral("none given: the model of the template"));
     states->setToolTip(1, QStringLiteral("The states field 70 of the template lists, each with the model its link "
                                          "names; the one shown is marked: the one the Stage of the Map panel gives "
-                                         "the piece, else the Structure state. A link without a chunk leaves the "
-                                         "model of the template (field 50), and the stand-in of the tower draws "
-                                         "nothing"));
+                                         "the piece, else the Structure state for a structure piece; a destructible "
+                                         "prop keeps the model of its template (field 31) until the Stage gives it "
+                                         "a state. A link without a chunk leaves the model of the template (field "
+                                         "50 or 31), and the stand-in of the tower draws nothing"));
     for (size_t n = 0; n < tpl->states.size(); ++n) {
         const map::TemplateState& link = tpl->states[n];
         const QString name = QString::fromStdString(link.name);
         const QString text = !link.chunk.empty()  ? name
                              : !link.name.empty() ? QStringLiteral("%1 (a name alone)").arg(name)
                                                   : QStringLiteral("none");
-        const bool current = static_cast<int>(n) == shown;
+        const bool current = shown && static_cast<int>(n) == *shown;
         auto* state =
             new QTreeWidgetItem(states, {current ? QStringLiteral("%1 shown").arg(n) : QString::number(n), text});
         const std::string model = map::stateModel(*tpl, static_cast<int>(n));

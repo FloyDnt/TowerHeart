@@ -31,7 +31,8 @@ struct EntityReport
     const map::StageStates* stage = nullptr;
 
     /// The model an entity of `tpl` is drawn and exported with: map::drawnModel
-    /// in the state the stage gives it, else in kExportedState.
+    /// in the state the stage gives it, else in kExportedState (a destructible
+    /// prop in none: the model of its template).
     [[nodiscard]] std::string drawnModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const;
 };
 

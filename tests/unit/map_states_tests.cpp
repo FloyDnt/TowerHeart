@@ -99,14 +99,15 @@ const render::MapModel* modelNamed(const render::MapScene& built, const std::str
     return nullptr;
 }
 
-/// Instances of the pieces whose template lists states.
+/// Instances of the structure pieces whose template lists states.
 size_t drawnPieces(const render::MapScene& built, const map::TemplateIndex& index)
 {
     size_t count = 0;
     for (const render::MapModel& model : built.objects.models) {
         for (const render::MapInstance& instance : model.instances) {
             const map::ObjectTemplate* tpl = index.find(instance.templateId);
-            count += tpl != nullptr && tpl->hasStates() ? 1 : 0;
+            const bool piece = instance.family == map::EntityFamily::Structure;
+            count += piece && tpl != nullptr && tpl->hasStates() ? 1 : 0;
         }
     }
     return count;
@@ -180,6 +181,43 @@ TEST_CASE("a piece draws the model of the state shown, a piece without states it
     CHECK(map::drawnModel(pine, 7) == "[TEST]OBJ\\3");
 }
 
+TEST_CASE("a prop keeps the model of its template until a stage gives it a state", "[map][stage]")
+{
+    // a pumpkin whose list names the barrel it was copied from
+    map::ObjectTemplate pumpkin;
+    pumpkin.flag = {24, 48, 70, 0};
+    pumpkin.modelChunk = "[TEST]OBJ\\20";
+    pumpkin.states.resize(map::kTemplateStateCount);
+    pumpkin.states[0] = {"[TEST]OBJ\\9", "Barrel"};
+    pumpkin.states[1] = {"[TEST]OBJ\\10", "Barrel_Broken"};
+    CHECK(map::drawnModel(pumpkin, std::nullopt) == "[TEST]OBJ\\20");
+    CHECK(map::drawnModel(pumpkin, 1) == "[TEST]OBJ\\10");
+    CHECK(map::drawnModel(pumpkin, 2) == "[TEST]OBJ\\20"); // no link: field 31
+    // the cage of the jewel: the stand-in in field 31 is no model either
+    map::ObjectTemplate cage = pumpkin;
+    cage.modelChunk = kStandIn;
+    cage.states[0] = {kStandIn, "Dummy Model [DO NOT REMOVE]"};
+    cage.states[1] = {"[TEST]OBJ\\316", "Cage - Prop"};
+    CHECK(map::drawnModel(cage, std::nullopt).empty());
+    CHECK(map::drawnModel(cage, 0).empty());
+    CHECK(map::drawnModel(cage, 1) == "[TEST]OBJ\\316");
+
+    // the state shown: a structure piece takes the one of the view where no
+    // stage sets it, a prop none
+    map::Entity piece;
+    piece.id = 1;
+    piece.flag = {19, 80, 70, 0};
+    map::Entity prop;
+    prop.id = 2;
+    prop.flag = {24, 48, 70, 0};
+    map::StageStates stage;
+    CHECK(stage.shownState(piece, 3) == std::optional<int>(3));
+    CHECK(stage.shownState(prop, 3) == std::nullopt);
+    stage.scripts = {"Tomb1"};
+    stage.pieces[2] = map::PieceState{1, 0};
+    CHECK(stage.shownState(prop, 3) == std::optional<int>(1));
+}
+
 TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
@@ -204,13 +242,15 @@ TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]"
     // Tower_Exterior_Scaffolding1, and the four SpellObjects name a _BLOCK
     // model whose mesh no pack holds (they stand as markers)
     CHECK(drawnPieces(broken, index) == 122);
-    CHECK(broken.objects.undrawn.size() == 152 - 127);
+    // and the cage of the jewel, a prop whose field 31 is the stand-in, while
+    // no stage gives it a state
+    CHECK(broken.objects.undrawn.size() == 152 - 127 + 1);
     checkThrone(broken, throne->position, "[OVERLORDTOWER_BROKEN_OPTIMIZED]OBJ\\140");
     checkUndrawn(broken);
 
     const render::MapScene fixed = towerIn(*tower, index, *installation, 1);
     CHECK(drawnPieces(fixed, index) == 56);
-    CHECK(fixed.objects.undrawn.size() == 152 - 56);
+    CHECK(fixed.objects.undrawn.size() == 152 - 56 + 1);
     checkThrone(fixed, throne->position, "[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\141");
     checkUndrawn(fixed);
 
@@ -226,6 +266,60 @@ TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]"
     REQUIRE(hull != nullptr);
     REQUIRE(hullPick != nullptr);
     CHECK(pivotOf(broken, *hullPick, hull->position) == Approx(95.35f).margin(0.01f));
+}
+
+namespace {
+
+/// The model an entity is drawn with in `built`, empty where it draws none.
+std::string drawnChunk(const render::MapScene& built, u32 entityId)
+{
+    const render::MapPick* pick = pickOf(built, entityId);
+    REQUIRE(pick != nullptr);
+    return pick->model >= 0 ? built.objects.models[static_cast<size_t>(pick->model)].chunk : std::string();
+}
+
+} // namespace
+
+TEST_CASE("the props of a map take the states a stage gives them", "[render][map][stage][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const TemplateFixture& templates = TemplateFixture::instance();
+    INFO(templates.failure());
+    REQUIRE(templates.index() != nullptr);
+    const map::TemplateIndex& index = *templates.index();
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    const Result<map::Map> tower = map::loadMap(mapFile(root, "Tower", "Tower.omp"));
+    REQUIRE(tower);
+    constexpr u32 kCage = 33'554'488;  // CAGE_JEWEL, Jewel Cage
+    constexpr u32 kHeart = 33'555'621; // HEART, TowerHeart
+
+    // no stage: the cage keeps its field 31, the stand-in, and draws nothing;
+    // the Heart its dark stone, not the bright one of its state 0
+    const render::MapScene opened = towerIn(*tower, index, *installation, 0);
+    CHECK(drawnChunk(opened, kCage).empty());
+    CHECK(pickOf(opened, kCage)->undrawn >= 0);
+    CHECK(drawnChunk(opened, kHeart) == "[HALF_PROP_WORLDSTONE]OBJ\\4");
+    // the structure state of the view leaves the props as they are
+    CHECK(drawnChunk(towerIn(*tower, index, *installation, 1), kCage).empty());
+
+    // the jewel captured: both scripts that set the cage give it state 1
+    for (const char* script : {"_S04_Jewel", "CS Jewel - OnEnd - D5_CAPTUREJEWEL2"}) {
+        INFO(script);
+        const render::MapScene jewel = towerAt(*tower, index, *installation, {script});
+        CHECK(drawnChunk(jewel, kCage) == "[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\316");
+        CHECK(jewel.objects.shownState(*entityOf(*tower, kCage)) == std::optional<int>(1));
+    }
+
+    // a rubble tower of the Paladin main domain, brought down by the script
+    // that ends the second fight: field 31 standing, state 1 fallen
+    const Result<map::Map> paladin = map::loadMap(root / "Maps" / "domain_03" / "Main Domain" / "PaladinMain.omp");
+    REQUIRE(paladin);
+    constexpr u32 kRubbleTower = 33'560'946; // TOWER1, TowerState
+    CHECK(drawnChunk(towerIn(*paladin, index, *installation, 0), kRubbleTower) ==
+          "[STRUCTURE_PAL_WARRIORRUBBLE]OBJ\\8");
+    CHECK(drawnChunk(towerAt(*paladin, index, *installation, {"CS_Fight2_off"}), kRubbleTower) ==
+          "[STRUCTURE_PAL_WARRIORRUBBLE]OBJ\\9");
 }
 
 TEST_CASE("the tower draws each piece in the state a stage gives it", "[render][map][stage][game]")

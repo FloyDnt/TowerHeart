@@ -34,7 +34,7 @@ inline constexpr u32 kScaleMin = 36;
 inline constexpr u32 kScaleMax = 37;
 inline constexpr u32 kStructureModel = 50;
 inline constexpr u32 kSpawnerModel = 67;
-inline constexpr u32 kStates = 70;     // structures: the entries 40 to 47 and 60
+inline constexpr u32 kStates = 70;     // structures, props: the entries 40 to 47 and 60
 inline constexpr u32 kFirstState = 40; // state n is the entry 40 + n
 inline constexpr u32 kStateModel = 42; // of an entry: {20 chunk, 21 name}
 } // namespace templateField
@@ -224,7 +224,7 @@ PackScan scanPack(const std::filesystem::path& file)
             entry.name = record.name;
             readModel(data, fields, entry);
             readDistances(data, fields, entry);
-            if (entry.family() == EntityFamily::Structure) {
+            if (entry.family() == EntityFamily::Structure || entry.family() == EntityFamily::DestructibleProp) {
                 entry.states = readTemplateStates(data, fields);
             }
             out.templates.push_back(std::move(entry));

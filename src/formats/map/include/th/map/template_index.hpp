@@ -19,12 +19,13 @@ namespace th::map {
 
 /// Layout version of the on-disk template index cache. Bump it whenever the
 /// cached fields change shape; a cache written by any other version is discarded.
-/// 2: the states of the structure templates.
-inline constexpr u32 kTemplateIndexCacheVersion = 2;
+/// 2: the states of the structure templates. 3: those of the destructible props.
+inline constexpr u32 kTemplateIndexCacheVersion = 3;
 
-/// Field 70 of a structure template lists its states as the entries 40 to 47,
-/// state n being entry 40 + n (the executable names them "State #0" to
-/// "State #7"); every one of the 1 037 lists of the installation has all eight.
+/// Field 70 of a structure or destructible prop template lists its states as
+/// the entries 40 to 47, state n being entry 40 + n (the executable names them
+/// "State #0" to "State #7"); every one of the 1 037 lists of the installation
+/// (242 structures, 795 props) has all eight.
 inline constexpr size_t kTemplateStateCount = 8;
 
 /// "Dummy Model [DO NOT REMOVE]", a 24 vertex box: field 50 of 128 structure
@@ -61,8 +62,9 @@ struct ObjectTemplate
     f32 fadeDistance = 0; // field 34, same
     f32 scaleMin = 1;     // field 36, same
     f32 scaleMax = 1;     // field 37, same
-    /// The states of a structure template whose field 70 lists them, the
-    /// kTemplateStateCount of them in order; empty for every other template.
+    /// The states of a structure or destructible prop template whose field 70
+    /// lists them, the kTemplateStateCount of them in order; empty for every
+    /// other template.
     std::vector<TemplateState> states;
 
     [[nodiscard]] u32 creatorPackId() const { return id >> 22; }
@@ -79,10 +81,10 @@ struct ObjectTemplate
 [[nodiscard]] std::vector<TemplateState> readTemplateStates(ByteSpan data, const container::List& fields);
 
 /// The model a piece of `tpl` shows in `state`: the chunk of the state's link,
-/// else the model of the template (field 50) - a state whose link names no
-/// chunk, a name kept alone among them, changes nothing of the model; the
-/// stand-in is no model. Empty for none, for a state outside the list and for
-/// a template without states.
+/// else the model of the template (field 50, field 31 of a prop) - a state
+/// whose link names no chunk, a name kept alone among them, changes nothing of
+/// the model; the stand-in is no model. Empty for none, for a state outside the
+/// list and for a template without states.
 [[nodiscard]] std::string stateModel(const ObjectTemplate& tpl, int state);
 
 /// Index of every template of every pack of an installation, plus which

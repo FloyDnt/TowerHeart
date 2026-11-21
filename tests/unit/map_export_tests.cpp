@@ -1018,7 +1018,7 @@ std::pair<size_t, size_t> checkStatePieces(const MapGltfScene& built, const map:
     for (const MapEntityPlacement& placement : built.placements) {
         const map::Entity& entity = tower.groups[placement.group].entities[placement.entity];
         const map::ObjectTemplate* tpl = index.find(entity.templateId);
-        if (tpl == nullptr || !tpl->hasStates()) {
+        if (tpl == nullptr || !tpl->hasStates() || entity.family() != map::EntityFamily::Structure) {
             continue;
         }
         ++pieces;
