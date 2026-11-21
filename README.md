@@ -107,7 +107,10 @@ on the command line.
    lies more than ten units outside the box of what it draws (the pieces of the Tower, which keep one
    origin for the building) carries the gizmo at the middle of that box: an arrow moves it by the travel
    of the gizmo, a ring turns it about that middle and writes the turn and the position as one step;
-   *View → Gizmo at the Position* (`--gizmo position`) keeps the gizmo at the position of every object. The inspector takes the
+   *View → Gizmo at the Position* (`--gizmo position`) keeps the gizmo at the position of every object.
+   The helper boxes some models carry (a unit cube about the origin of a model or a bone that names
+   collision, a pivot or a dummy) are left out of a model that draws anything else, in the map and in the
+   model viewer, neither drawn nor picked; *View → Helper Boxes* (`--helper-boxes show`) draws them. The inspector takes the
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation
@@ -998,7 +1001,9 @@ the map give it, laid in that order (the same stage `map --stage` lists and the 
 panel draws; a map that lacks one of them fails by its name), with the meta ints of `--map-save-slot <slot>`
 and `--map-ints "<name>=<n>[,...]"` its scripts read; `--map-structure-state N` gives the pieces no script
 sets state N. The window exports a map that is open as its tab shows it: its Structure state, its stage and
-the meta ints of it (`--export` with `--open` takes the ones the switches give). Beside the scene lie the
+the meta ints of it (`--export` with `--open` takes the ones the switches give). A model, and every model of a
+map, goes out without its helper boxes where it has another mesh; `--helper-boxes` keeps them, as an export
+from the window does while *View → Helper Boxes* is on. Beside the scene lie the
 entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
 map, its water and the counts of the run; the water of a map that stores no level is marked as the
 inference it is. Anything no format exporter reads is written as the bytes of its record, exactly

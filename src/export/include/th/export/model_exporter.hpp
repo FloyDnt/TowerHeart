@@ -68,4 +68,9 @@ public:
                                                ClipSelection clips = ClipSelection::Own,
                                                SkinPose pose = SkinPose::Skinned, bool* hasSkeleton = nullptr);
 
+/// Takes the slots whose mesh is a helper box (geometry::isHelperBox) out of
+/// `scene` where another slot carries a mesh; a model of helper boxes alone
+/// keeps them. How many it took out.
+size_t leaveOutHelperBoxes(GltfScene& scene);
+
 } // namespace th::exporter

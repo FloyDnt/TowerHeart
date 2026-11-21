@@ -312,6 +312,7 @@ struct ModelReader
     std::filesystem::path environmentPack;
     std::unordered_map<std::string, ModelEntry> models;
     std::unordered_map<std::string, int> textureOfChunk;
+    bool helperBoxes = false; // ExportOptions::helperBoxes
 };
 
 /// One model read into the scene of `built`, or why it could not be.
@@ -334,6 +335,9 @@ ModelEntry readModelEntry(ModelReader& reader, const std::string& chunk, MapGltf
     if (!read) {
         warnings.push_back(chunk + ": " + read.error().message);
         return entry;
+    }
+    if (!reader.helperBoxes) {
+        leaveOutHelperBoxes(*read);
     }
     entry.fromEnvironmentPack = fromEnvironment;
     entry.group = mergeModel(built.scene, std::move(*read), chunk, reader.textureOfChunk, entry.triangles);
@@ -744,7 +748,7 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
         return Error(kCancelledMessage);
     }
 
-    ModelReader reader{templates, context, {}, {}, {}};
+    ModelReader reader{templates, context, {}, {}, {}, options.helperBoxes};
     if (const auto found = templates.packFiles().find(map.environmentPackId()); found != templates.packFiles().end()) {
         reader.environmentPack = found->second;
     }

@@ -776,6 +776,34 @@ bool clipSelectionFromName(std::string_view name, ClipSelection& out)
     return true;
 }
 
+size_t leaveOutHelperBoxes(GltfScene& scene)
+{
+    const auto helper = [](const GltfPart& part) { return geometry::isHelperBox(part.mesh); };
+    const auto drawn = [](const GltfPart& part) { return !part.mesh.vertices.empty(); };
+    const bool other = std::any_of(scene.parts.begin(), scene.parts.end(),
+                                   [&](const GltfPart& part) { return drawn(part) && !helper(part); });
+    if (!other) {
+        return 0;
+    }
+    const size_t before = scene.parts.size();
+    std::erase_if(scene.parts, helper);
+    return before - scene.parts.size();
+}
+
+namespace {
+
+/// The scene of a model as the options ask: without its helper boxes unless
+/// ExportOptions::helperBoxes keeps them.
+Result<GltfScene> asAsked(Result<GltfScene> scene, const ExportOptions& options)
+{
+    if (scene && !options.helperBoxes) {
+        leaveOutHelperBoxes(*scene);
+    }
+    return scene;
+}
+
+} // namespace
+
 Result<GltfScene> buildGltfScene(const container::Pack& pack, const std::string& chunk, const ExportContext& context,
                                  std::vector<std::string>& warnings, ClipSelection clips, SkinPose pose,
                                  bool* hasSkeleton)
@@ -945,8 +973,9 @@ Result<ExportOutput> ModelExporter::run(const AssetRef& asset, const ExportTarge
         progress({0.3f, "reading the model"});
         ExportOutput output;
         bool hasSkeleton = false;
-        const Result<GltfScene> scene = buildGltfScene(**pack, asset.chunk, context, output.warnings,
-                                                       ClipSelection::None, SkinPose::Rest, &hasSkeleton);
+        const Result<GltfScene> scene = asAsked(buildGltfScene(**pack, asset.chunk, context, output.warnings,
+                                                               ClipSelection::None, SkinPose::Rest, &hasSkeleton),
+                                                options);
         if (!scene) {
             return scene.error();
         }
@@ -959,9 +988,7 @@ Result<ExportOutput> ModelExporter::run(const AssetRef& asset, const ExportTarge
         }
 
         progress({0.7f, "writing"});
-        ObjOptions writerOptions;
-        writerOptions.overwrite = options.overwrite;
-        writerOptions.baseName = target.baseName;
+        const ObjOptions writerOptions{options.overwrite, target.baseName};
         const Result<ObjOutput> written = writeObj(*scene, target.file("obj"), writerOptions);
         if (!written) {
             return written.error();
@@ -980,7 +1007,8 @@ Result<ExportOutput> ModelExporter::run(const AssetRef& asset, const ExportTarge
 
     progress({0.3f, "reading the model"});
     ExportOutput output;
-    const Result<GltfScene> scene = buildGltfScene(**pack, asset.chunk, context, output.warnings, clips);
+    const Result<GltfScene> scene =
+        asAsked(buildGltfScene(**pack, asset.chunk, context, output.warnings, clips), options);
     if (!scene) {
         return scene.error();
     }

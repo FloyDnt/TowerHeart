@@ -409,7 +409,8 @@ TEST_CASE("census of the states the maps offer", "[map][game][.sweep]")
         for (const map::EntityGroup& group : m->groups) {
             for (const map::Entity& entity : group.entities) {
                 const map::ObjectTemplate* tpl = templates.index()->find(entity.templateId);
-                places = places || (tpl != nullptr && tpl->hasStates() && entity.hasTransform);
+                places = places || (tpl != nullptr && tpl->hasStates() && entity.hasTransform &&
+                                    entity.family() == map::EntityFamily::Structure);
             }
         }
         placing += places ? 1 : 0;

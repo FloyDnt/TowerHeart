@@ -178,6 +178,7 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
     auto slot = std::make_shared<ModelSlot>();
     slot->ref = catalog->refOf(entry);
     slot->again = again;
+    slot->helperBoxes = m_helperBoxes;
     m_modelSlot = slot;
     const std::filesystem::path packFile = entry.file;
     m_modelJob = m_jobs.runTracked(
@@ -207,6 +208,9 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
             Result<render::ModelScene> built = render::loadModelScene(**pack, slot->ref.chunk, &source, options);
             if (!built) {
                 return Status(built.error());
+            }
+            if (!slot->helperBoxes) {
+                render::hideHelperBoxes(*built);
             }
             slot->scene = std::make_shared<render::ModelScene>(std::move(*built));
             slot->pictureFiles = pictures.files();
@@ -552,6 +556,14 @@ void ModelPart::adoptMaterial(quint64 id)
     m_materialThumbnails.assign(m_material->material.textures.size(), TextureFrame{});
     emit materialChanged();
     readMaterialThumbnails();
+}
+
+void ModelPart::setHelperBoxes(bool shown)
+{
+    if (shown != m_helperBoxes) {
+        m_helperBoxes = shown;
+        readAgain();
+    }
 }
 
 void ModelPart::readAgain()

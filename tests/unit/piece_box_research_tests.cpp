@@ -103,10 +103,13 @@ TEST_CASE("research: positions outside the box of what an entity draws", "[resea
         CachePacks opener(installation->packs);
         render::MapObjectOptions options;
         options.source = installation->source.get();
+        options.helperBoxes = true; // the boxes are counted, so they are kept
         countMap(file::toUtf8(cf.relative.filename()), render::buildMapObjects(*m, *index, opener, options), out);
     }
     std::map<std::string, size_t>& counts = out.counts;
-    CHECK(counts["instances"] == 88'201);
+    // 88 201 before the props read their states: the cage of the jewel draws
+    // nothing while no stage sets it
+    CHECK(counts["instances"] == 88'200);
     // outside at all: a sixth, most of them within a unit of their box (a
     // piece whose position is a corner of its block, a model a hair above its
     // foot); farther from the box than its radius 417, 131 of them on the

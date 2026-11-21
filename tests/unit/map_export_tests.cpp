@@ -1329,7 +1329,7 @@ TEST_CASE("no attribute of the tool's own goes out as an integer in the document
     // parts their pulse weight too, and the parts whose stored alpha the
     // program does not draw with carry it apart
     const ToolAttributes camp = toolAttributesOf(documents.at("SlaveCamp"));
-    CHECK(camp.primitives == 270);
+    CHECK(camp.primitives == 266); // 270 with the four helper boxes the export leaves out
     CHECK(camp.carrying("_WIND_FLUTTER") == 35);
     CHECK(camp.carrying("_WIND_BEND") == 35);
     CHECK(camp.carrying("_WIND_PULSE") == 9);

@@ -623,9 +623,9 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
     CHECK(shown->cameras == 19);
     CHECK(shown->lights == 62);
     CHECK(scene.pointLights.size() == 62);
-    // the 269 batches of the objects, the one marker batch that holds
-    // something while the stand-ins are drawn, and the three layers
-    CHECK(shown->batches == 273);
+    // the 265 batches of the objects (no helper boxes), the one marker batch
+    // with something while the stand-ins are drawn, and the three layers
+    CHECK(shown->batches == 269);
 
     constexpr u32 kSize = 512;
     render::Camera camera;
@@ -647,7 +647,7 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         CHECK(counts->markers == 208);
         // the thirteen batches of the stand-in models go quiet, all three
         // family marker batches light up, and the three layers stay as they were
-        CHECK(counts->batches == 269 - 13 + 3 + 3);
+        CHECK(counts->batches == 265 - 13 + 3 + 3);
 
         const Result<Bytes> marked = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
         REQUIRE(marked);
@@ -709,7 +709,7 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         CHECK(bare->lights == 62);
         // the two layer batches release their buffers and go quiet, the
         // light layer stays
-        CHECK(bare->batches == 269 - 13 + 3 + 1);
+        CHECK(bare->batches == 265 - 13 + 3 + 1);
         const Result<Bytes> plain = gl.renderer().renderToImage(scene, above, kSize, kSize, 4);
         REQUIRE(plain);
         CHECK(pixelsColored(*plain, render::cameraColor()) == 0);
@@ -721,7 +721,7 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         const Result<render::MapFilterCounts> dark = render::applyMapFilter(built, scene, noLights);
         REQUIRE(dark);
         CHECK(dark->lights == 0);
-        CHECK(dark->batches == 269 - 13 + 3);
+        CHECK(dark->batches == 265 - 13 + 3);
         CHECK(scene.pointLights.empty());
 
         REQUIRE(render::applyMapFilter(built, scene, everything));
@@ -739,7 +739,7 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         CHECK(counts->spawnPoints == 3);
         CHECK(counts->cameras == 19);
         CHECK(counts->lights == 62);
-        CHECK(counts->batches == 91 + 3);
+        CHECK(counts->batches == 89 + 3);
 
         const Result<Bytes> structures = gl.renderer().renderToImage(scene, camera, kSize, kSize, 4);
         REQUIRE(structures);
@@ -748,11 +748,11 @@ TEST_CASE("SlaveCamp marks what it cannot draw and filters what it can", "[rende
         INFO("draw calls " << drawn.drawCalls << ", instance draws " << drawn.instances);
         // the terrain tiles keep their own draw calls short of the ones the
         // frustum rejects, and every part of a model draws every copy of it,
-        // so 91 batches of 117 structures cost 398 instance draws, and the
+        // so 89 batches of 117 structures cost 387 instance draws, and the
         // three layers add their 22 markers and 62 lights
         CHECK(drawn.drawCalls == terrainItems + counts->batches - drawn.culled);
         CHECK(drawn.drawCalls < whole.drawCalls);
-        CHECK(drawn.instances == 398 + 22 + 62);
+        CHECK(drawn.instances == 387 + 22 + 62);
         CHECK(drawn.instances < whole.instances);
         // a twentieth of the frame until the foliage was cut out: the leaves of
         // the hidden families now let the ground behind them through, and that

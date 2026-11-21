@@ -157,6 +157,9 @@ struct Switches
     /// --gizmo position|model: the gizmo at the position of every entity, or
     /// at the middle of a model its position lies far from (the default).
     std::string gizmo;
+    /// --helper-boxes show|hide: the helper boxes of the models drawn, or left
+    /// out of a model that draws anything else (the default).
+    std::string helperBoxes;
     std::string sound;
     std::string video;
     std::string document;

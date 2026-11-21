@@ -150,6 +150,11 @@ public:
     void applyMapInts(const std::string& slot, const std::string& ints);
     /// --gizmo position|model: View > Gizmo at the position on or off.
     void applyGizmoSwitch(const QString& text);
+    /// The switches of the map view: what it shows, its lighting, state, stage
+    /// and ints, the gizmo, the helper boxes and the entity selected.
+    void applyMapViewSwitches(const Switches& switches);
+    /// --helper-boxes show|hide: View > Helper Boxes on or off.
+    void applyHelperBoxesSwitch(const QString& text);
 
     /// Selects one entity of the open map by the name scripts address it with,
     /// by the label the editor shows, or by its record id, the way the --map-
@@ -620,6 +625,8 @@ private:
     QAction* m_bvh = nullptr;
     /// View > Gizmo at the position (MapInteraction::setGizmoAtPosition).
     QAction* m_gizmoAtPosition = nullptr;
+    /// View > Helper Boxes (AppContext::setHelperBoxes).
+    QAction* m_helperBoxes = nullptr;
     QAction* m_boxes = nullptr;
     QAction* m_grid = nullptr;
     // the MSAA options of the View menu; the sample count rides along as the

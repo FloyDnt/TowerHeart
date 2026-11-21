@@ -182,13 +182,12 @@ struct ModelScene
     [[nodiscard]] size_t textureCount() const;
 };
 
-/// The helper box some models carry: a mesh of 24 vertices and 12 triangles
-/// whose corners lie at -0.5 and 0.5 on every axis of the space its placement
-/// puts it in, the origin of its model or of the bone it rides. 458 mesh
-/// records of the game have that shape; their names say collision, physics,
-/// hit box, pivot block, dummy or the default shader of the modelling tool, 457
-/// name no material of their own and 328 carry the volumes of their model.
-[[nodiscard]] bool isHelperBox(const geometry::Mesh& mesh);
+using geometry::isHelperBox;
+
+/// Takes the helper boxes of `scene` out of what it draws (drawable off, so
+/// nothing draws or picks them) where the model draws anything else; a model
+/// of helper boxes alone keeps them, as its box does (boxParts).
+void hideHelperBoxes(ModelScene& scene);
 
 /// The parts the box of a model spans, by index: its drawable parts without
 /// the helper boxes, or the helper boxes when the model draws nothing else.

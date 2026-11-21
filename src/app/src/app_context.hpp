@@ -190,6 +190,14 @@ public:
     void setMapViewStage(const std::vector<std::string>& scripts) { m_map.setViewStage(scripts); }
     void setMapStageWhenOpened(std::vector<std::string> scripts) { m_map.setStageWhenOpened(std::move(scripts)); }
     void setMapViewInts(const map::MetaInts& ints) { m_map.setViewInts(ints); }
+    /// The helper boxes of the models drawn in the map and the model viewer
+    /// (View > Helper Boxes), and kept in an export from the window.
+    void setHelperBoxes(bool shown)
+    {
+        m_helperBoxes = shown;
+        m_map.setHelperBoxes(shown);
+        m_model.setHelperBoxes(shown);
+    }
     void setMapIntsWhenOpened(map::MetaInts ints) { m_map.setIntsWhenOpened(std::move(ints)); }
     [[nodiscard]] const render::MapPick* mapPick() const { return m_map.pick(); }
     [[nodiscard]] const map::Entity* mapEntity() const { return m_map.entity(); }
@@ -287,6 +295,7 @@ public:
                 withMapView(options, *view);
             }
         }
+        options.helperBoxes = m_helperBoxes;
         m_exports.exportAssets(std::move(assets), std::move(options), layout, installationText);
     }
     /// The same for the asset of --export, the map as it is open or as the
@@ -295,6 +304,7 @@ public:
                               exporter::ExportLayout layout = exporter::ExportLayout::Mirror)
     {
         withMapView(options, m_map.viewOf(ref).value_or(m_map.viewWhenOpened()));
+        options.helperBoxes = m_helperBoxes;
         m_exports.exportWhenReady(ref, std::move(options), layout);
     }
     [[nodiscard]] const exporter::ExporterRegistry& exporters() const { return m_exports.exporters(); }
@@ -506,6 +516,8 @@ private:
     SourcePart m_sources;
     TextPart m_text;
     MapPart m_map;
+    /// View > Helper Boxes (setHelperBoxes).
+    bool m_helperBoxes = false;
     CutscenePart m_cutscenes;
     ExportsPart m_exports;
     AppSettings m_settings;

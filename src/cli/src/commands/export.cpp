@@ -109,6 +109,9 @@ constexpr Option kExportOptions[] = {
      .meaning = "a map goes out at the stage of the story the scripts named set, in order, over state 0; a map "
                 "that does not hold one of them, or holds one that sets a piece to several numbers, fails by its "
                 "name"},
+    {.name = "helper-boxes",
+     .meaning = "keep the helper boxes of the models (a unit cube about the origin of a model or a bone), which an "
+                "export leaves out of a model that has another mesh"},
     {.name = "map-structure-state",
      .kind = Kind::Number,
      .placeholder = "N",
@@ -133,7 +136,8 @@ constexpr Form kExportForms[] = {
               "[--model-format gltf|glb|obj] [--embed-textures] [--animations own|all|none] "
               "[--audio-format wav|stored] [--video-format png-sequence|mp4] [--script-listing] "
               "[--map-terrain-texture N] [--map-empty-nodes] [--map-stage <script>[,<script>]] "
-              "[--map-structure-state N] [--map-ints <name>=<n>[,<name>=<n>]] [--map-save-slot <slot>] [--text] "
+              "[--helper-boxes] [--map-structure-state N] [--map-ints <name>=<n>[,<name>=<n>]] [--map-save-slot "
+              "<slot>] [--text] "
               "[--text-only]",
      .description = "export assets of the catalog and write report.json; same filters as catalog; --layout flat "
                     "drops the folders of the mirrored one, --cache reuses the index; dry-run prints the plan and "
@@ -202,6 +206,9 @@ void applyFormatFlags(const Args& args, exporter::ExportOptions& options)
     }
     if (args.has("map-stage")) {
         options.mapStage = map::splitStageNames(args.get("map-stage"));
+    }
+    if (args.has("helper-boxes")) {
+        options.helperBoxes = true;
     }
     options.mapStructureState =
         static_cast<int>(args.getInt("map-structure-state", static_cast<long long>(options.mapStructureState)));

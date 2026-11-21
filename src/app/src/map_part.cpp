@@ -121,6 +121,7 @@ public:
         scene->objects.state = slot.state;         // the state the objects are built in
         scene->objects.stage.scripts = slot.stage; // and the stage, read in placeObjects
         scene->objects.stage.ints = slot.ints;
+        scene->objects.helperBoxes = slot.helperBoxes;
         m_stages.mark("terrain");
         if (Status placed = placeObjects(catalog, *parsed, *scene); !placed) {
             return placed;
@@ -194,6 +195,7 @@ private:
         };
         options.cancel = &m_cancel;
         options.state = scene.objects.state;
+        options.helperBoxes = scene.objects.helperBoxes;
         const map::MetaInts ints = scene.objects.stage.ints;
         options.stage = stageOf(parsed, scene.objects.stage.scripts, ints);
         options.stage.ints = ints;
@@ -376,6 +378,16 @@ std::optional<MapView> MapPart::viewOf(const AssetRef& ref) const
     return MapView{objects.state, objects.stage.scripts, objects.stage.ints};
 }
 
+void MapPart::setHelperBoxes(bool shown)
+{
+    if (shown != m_helperBoxes) {
+        m_helperBoxes = shown;
+        if (m_mapScene) {
+            reloadMap();
+        }
+    }
+}
+
 void MapPart::setViewInts(const map::MetaInts& ints)
 {
     if (m_mapScene && m_view.askInts(ints)) {
@@ -401,6 +413,7 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     slot->state = reload ? m_view.asked().state : std::exchange(m_openState, 0);
     slot->stage = reload ? m_view.asked().stage : std::exchange(m_openStage, {});
     slot->ints = reload ? m_view.asked().ints : std::exchange(m_openInts, {});
+    slot->helperBoxes = m_helperBoxes;
     slot->ticket = m_view.reading();
     if (selection) {
         slot->selection = std::move(*selection);

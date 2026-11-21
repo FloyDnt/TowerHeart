@@ -55,6 +55,10 @@ struct ExportOptions
     std::vector<std::string> mapStage;
     /// Maps: the meta ints the scripts of mapStage read (map::stageStates).
     map::MetaInts mapInts;
+    /// Models and maps: keep the helper boxes of the models (a unit cube about
+    /// the origin of a model or a bone, geometry::isHelperBox); left out of a
+    /// model that has another mesh when false.
+    bool helperBoxes = false;
     /// Maps: the state the structure pieces whose template lists states go
     /// out in where no stage gives them one (0 to 7, the Structure state of
     /// the Map panel).
