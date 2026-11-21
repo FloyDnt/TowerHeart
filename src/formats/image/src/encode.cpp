@@ -285,6 +285,26 @@ Result<Bytes> encodeLevel(const Rgba8Picture& picture, PixelFormat format, Bc1Al
     return Error(str::format("no texture record stores {}", pixelFormatName(format)));
 }
 
+Bytes encodeRgb565(const Rgba8Picture& picture, std::optional<u16> colourKey)
+{
+    const size_t texels = static_cast<size_t>(picture.width) * picture.height;
+    Bytes out(texels * 2);
+    for (size_t t = 0; t < texels && (t + 1) * 4 <= picture.pixels.size(); ++t) {
+        const u8* in = picture.pixels.data() + t * 4;
+        u16 value = static_cast<u16>(((in[0] * 31u + 127u) / 255u) << 11 | ((in[1] * 63u + 127u) / 255u) << 5 |
+                                     (in[2] * 31u + 127u) / 255u);
+        if (colourKey && in[3] < kPunchThroughAlpha) {
+            value = *colourKey;
+        } else if (colourKey && value == *colourKey) {
+            // the next blue step, down where the blue is full
+            value = (value & 0x1fu) == 0x1fu ? static_cast<u16>(value - 1) : static_cast<u16>(value + 1);
+        }
+        out[t * 2] = static_cast<u8>(value & 0xffu);
+        out[t * 2 + 1] = static_cast<u8>(value >> 8);
+    }
+    return out;
+}
+
 bool looksLikeBlueNormalMap(const Rgba8Picture& picture)
 {
     const size_t texels = static_cast<size_t>(picture.width) * picture.height;

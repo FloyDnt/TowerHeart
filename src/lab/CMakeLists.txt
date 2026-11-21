@@ -17,6 +17,7 @@ th_add_library(th_lab
         include/th/lab/texture_edit.hpp
         include/th/lab/texture_forms.hpp
         include/th/lab/slot_edit.hpp
+        include/th/lab/picture_edit.hpp
         include/th/lab/entity_record.hpp
         include/th/lab/find.hpp
         include/th/lab/report.hpp
@@ -36,6 +37,7 @@ th_add_library(th_lab
         src/texture_edit.cpp
         src/texture_forms.cpp
         src/slot_edit.cpp
+        src/picture_edit.cpp
         src/edit_json.hpp
         src/edit_json.cpp
         src/entity_record.cpp

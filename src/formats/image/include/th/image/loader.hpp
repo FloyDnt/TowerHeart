@@ -49,6 +49,22 @@ struct StoredLevel
 /// 7 DXT1, 9 DXT3, 11 DXT5; none for any other format.
 [[nodiscard]] std::optional<i32> formatCode(PixelFormat format);
 
+/// An interface picture (152, 118, 119) as the file holds it: its size
+/// (fields 32 and 33), its pixels (field 30 of field 1, rows padded to eight
+/// bytes) and, for the keyed class, the colour of field 40 that stands for
+/// "nothing here".
+struct StoredPicture
+{
+    u32 width = 0;
+    u32 height = 0;
+    bool sixteenBit = false; // RGB565 (118, 119); else BGRA (152)
+    std::optional<u16> colourKey;
+    Span pixels;
+};
+
+/// Refused as loadTexture() refuses a malformed picture record.
+[[nodiscard]] Result<StoredPicture> storedPicture(const container::AssetRecord& record, ByteSpan file);
+
 /// Reads the picture stored in a texture record. The pixels sit in the record
 /// itself, not in an embedded file: field 1 wraps a list of level records, one
 /// per mip, six chains in a row for a cube map.

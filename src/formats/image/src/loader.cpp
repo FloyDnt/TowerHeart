@@ -1,5 +1,6 @@
 #include "colour565.hpp"
 
+#include <th/core/strings.hpp>
 #include <th/image/loader.hpp>
 
 #include <algorithm>
@@ -324,6 +325,37 @@ std::optional<i32> formatCode(PixelFormat format)
     case PixelFormat::Bc3: return kCodeDxt5;
     default: return std::nullopt;
     }
+}
+
+Result<StoredPicture> storedPicture(const container::AssetRecord& record, ByteSpan file)
+{
+    const std::array<u8, 4>& flag = record.record.flag;
+    if (flag != recordClass::kIcon && flag != recordClass::kInterfaceImage &&
+        flag != recordClass::kInterfaceImageKeyed) {
+        return Error(str::format("{} is no interface picture", record.chunk));
+    }
+    const Entry* width = record.record.list.find(pictureField::kWidth);
+    const Entry* height = record.record.list.find(pictureField::kHeight);
+    const Entry* payload = record.record.list.find(kRecordField);
+    const std::optional<List> list = payload ? container::parseList(file, *payload) : std::nullopt;
+    const Entry* pixels = list ? list->find(pictureField::kPixels) : nullptr;
+    if (width == nullptr || height == nullptr || pixels == nullptr) {
+        return Error(str::format("{} is missing its size or its pixels", record.chunk));
+    }
+    StoredPicture out;
+    const i32 w = container::readI32(file, *width);
+    const i32 h = container::readI32(file, *height);
+    out.sixteenBit = flag != recordClass::kIcon;
+    if (w <= 0 || h <= 0 || pixels->size() < rowPitch(static_cast<u32>(w), out.sixteenBit ? 2 : 4) * h) {
+        return Error(str::format("{} holds fewer bytes than its size needs", record.chunk));
+    }
+    out.width = static_cast<u32>(w);
+    out.height = static_cast<u32>(h);
+    out.pixels = pixels->data;
+    if (const Entry* key = record.record.list.find(pictureField::kColourKey)) {
+        out.colourKey = static_cast<u16>(static_cast<u32>(container::readI32(file, *key)) & 0xffffu);
+    }
+    return out;
 }
 
 Result<std::vector<StoredLevel>> storedLevels(const container::AssetRecord& record, ByteSpan file)

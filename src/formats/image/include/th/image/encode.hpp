@@ -62,6 +62,14 @@ inline constexpr u8 kPunchThroughAlpha = 128;
 [[nodiscard]] Result<Bytes> encodeLevel(const Rgba8Picture& picture, PixelFormat format,
                                         Bc1Alpha alpha = Bc1Alpha::Opaque);
 
+/// The picture as RGB565, two bytes a texel, rows without padding, as the 16
+/// bit interface pictures store it: every channel rounded to the nearest of
+/// its steps. With a colour key a texel with an alpha under
+/// kPunchThroughAlpha takes the key, and a texel that would come out as the
+/// key without being clear takes the next blue step instead, so the key
+/// stands for the clear texels alone.
+[[nodiscard]] Bytes encodeRgb565(const Rgba8Picture& picture, std::optional<u16> colourKey);
+
 /// A normal map of the kind a model export writes: x in the red, y in the
 /// green, z in the blue, every texel opaque. The game keeps x in the alpha and
 /// y in the green. Read here: every alpha 255, and at least nine in ten texels
