@@ -45,6 +45,10 @@ struct StoredLevel
 /// formats start on an eight byte boundary, a row of blocks is dense.
 [[nodiscard]] u64 storedRowPitch(PixelFormat format, u32 width);
 
+/// Field 23 of a level record for a format a texture holds: 3 BGR, 5 BGRA,
+/// 7 DXT1, 9 DXT3, 11 DXT5; none for any other format.
+[[nodiscard]] std::optional<i32> formatCode(PixelFormat format);
+
 /// Reads the picture stored in a texture record. The pixels sit in the record
 /// itself, not in an embedded file: field 1 wraps a list of level records, one
 /// per mip, six chains in a row for a cube map.

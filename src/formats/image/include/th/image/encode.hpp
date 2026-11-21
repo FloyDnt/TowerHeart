@@ -4,6 +4,7 @@
 #include <th/core/types.hpp>
 #include <th/image/image.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,17 @@ inline constexpr u8 kPunchThroughAlpha = 128;
 /// other block, and every block with Opaque, in the four colour mode.
 [[nodiscard]] Result<Bytes> encodeLevel(const Rgba8Picture& picture, PixelFormat format,
                                         Bc1Alpha alpha = Bc1Alpha::Opaque);
+
+/// A normal map of the kind a model export writes: x in the red, y in the
+/// green, z in the blue, every texel opaque. The game keeps x in the alpha and
+/// y in the green. Read here: every alpha 255, and at least nine in ten texels
+/// a vector of a length between 0.8 and 1.2 that points out of the surface
+/// (z of at least zero), x and y taken 2c - 1 of their bytes.
+[[nodiscard]] bool looksLikeBlueNormalMap(const Rgba8Picture& picture);
+
+/// A normal map of the blue kind turned into the layout of the game: the
+/// alpha takes x (the red), the green keeps y, the red and the blue are 0.
+[[nodiscard]] Rgba8Picture turnBlueNormalMap(Rgba8Picture picture);
 
 /// The DXT1 blocks of the level hold a texel that is not there (a block in
 /// the three colour mode with an index 3) inside the level; the texels a block

@@ -314,6 +314,18 @@ u64 storedRowPitch(PixelFormat format, u32 width)
     return levelByteSize(format, width, 4);
 }
 
+std::optional<i32> formatCode(PixelFormat format)
+{
+    switch (format) {
+    case PixelFormat::Bgr8: return kCodeRgb24;
+    case PixelFormat::Bgra8: return kCodeBgra32;
+    case PixelFormat::Bc1: return kCodeDxt1;
+    case PixelFormat::Bc2: return kCodeDxt3;
+    case PixelFormat::Bc3: return kCodeDxt5;
+    default: return std::nullopt;
+    }
+}
+
 Result<std::vector<StoredLevel>> storedLevels(const container::AssetRecord& record, ByteSpan file)
 {
     const std::array<u8, 4>& flag = record.record.flag;

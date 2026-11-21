@@ -220,6 +220,9 @@ Result<TexturePlan> planTexture(const TextureTarget& target, const image::Image&
     }
     TexturePlan plan;
     plan.target = target;
+    plan.width = target.width;
+    plan.height = target.height;
+    plan.format = target.format;
     plan.pictureWidth = fit.pictureWidth;
     plan.pictureHeight = fit.pictureHeight;
     plan.pictureFormat = fit.pictureFormat;
@@ -238,21 +241,29 @@ Result<TexturePlan> planTexture(const TextureTarget& target, const image::Image&
 
 std::string planText(const TexturePlan& plan, const TexturePicture& picture)
 {
-    if (plan.copied) {
-        return str::format("{} copied level by level", picture.text());
-    }
     const TextureTarget& target = plan.target;
-    std::string out = str::format("{} {}x{} {}", picture.text(), plan.pictureWidth, plan.pictureHeight,
-                                  image::pixelFormatName(plan.pictureFormat));
+    const size_t levels = plan.levels.size();
+    std::string out = plan.copied ? str::format("{} copied level by level", picture.text())
+                                  : str::format("{} {}x{} {}", picture.text(), plan.pictureWidth, plan.pictureHeight,
+                                                image::pixelFormatName(plan.pictureFormat));
+    if (!plan.copied && plan.turned) {
+        out += ", a normal map of the blue kind turned (x into the alpha)";
+    }
     if (plan.scaled) {
-        out += str::format(", scaled to {}x{}", target.width, target.height);
+        out += str::format(", scaled to {}x{}", plan.width, plan.height);
     }
-    if (target.levels.size() > 1) {
-        out += str::format(", {} levels made by halving", target.levels.size());
+    if (!plan.copied && levels > 1) {
+        out += str::format(", {} levels made by halving", levels);
     }
-    out += str::format(", encoded as {}", image::pixelFormatName(target.format));
-    if (target.punchThrough) {
+    if (!plan.copied) {
+        out += str::format(", encoded as {}", image::pixelFormatName(plan.format));
+    }
+    if (!plan.copied && target.punchThrough && plan.format == image::PixelFormat::Bc1) {
         out += " with the texel that is not there";
+    }
+    if (plan.relaid) {
+        out += str::format("; the record goes from {} to {}x{} {}, {} level{}", targetText(target), plan.width,
+                           plan.height, image::pixelFormatName(plan.format), levels, levels == 1 ? "" : "s");
     }
     return out;
 }

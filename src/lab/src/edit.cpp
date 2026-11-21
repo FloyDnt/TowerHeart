@@ -1936,13 +1936,25 @@ Result<Bytes> recordCopyBytes(const EditableFile& file, Span span, const RecordC
     if (copy.hasGlobalId && (globalId == nullptr || globalId->size() != 4)) {
         return Error("the record carries no four byte global id in field 22 to set");
     }
+    const Entry* name = record->list.find(21);
+    if (!copy.name.empty() && (name == nullptr || name->size() < 4 || copy.name.find('\0') != std::string::npos)) {
+        return Error("the copy takes a name without a NUL byte, in a field 21 the record carries");
+    }
     const Bytes chunkBytes = countedStringLike(
         file.bytes().subspan(static_cast<size_t>(chunk->offset()), static_cast<size_t>(chunk->size())), copy.chunk);
+    const Bytes nameBytes = copy.name.empty()
+                                ? Bytes()
+                                : countedStringLike(file.bytes().subspan(static_cast<size_t>(name->offset()),
+                                                                         static_cast<size_t>(name->size())),
+                                                    copy.name);
     Bytes idBytes;
     store<u32>(idBytes, copy.globalId);
     return rewrittenRecord(file, span, [&](const Entry& e) -> std::optional<std::optional<Bytes>> {
         if (e.id == 20) {
             return std::optional<Bytes>(chunkBytes);
+        }
+        if (e.id == 21 && !copy.name.empty()) {
+            return std::optional<Bytes>(nameBytes);
         }
         if (e.id == 22 && copy.hasGlobalId) {
             return std::optional<Bytes>(idBytes);

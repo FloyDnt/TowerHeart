@@ -15,6 +15,7 @@
 #include <th/geometry/material_class.hpp>
 #include <th/image/loader.hpp>
 #include <th/interface/layout.hpp>
+#include <th/lab/texture_forms.hpp>
 #include <th/map/map.hpp>
 
 #include <algorithm>
@@ -412,6 +413,24 @@ TEST_CASE("the sizes, formats and counts of levels of the textures by their use"
     CHECK(table.largestSide == 2048);
     CHECK(table.widestRatio == 8);
     CHECK(table.notPowerOfTwo == 0);
+    // what the edit offers is what the census holds, use by use
+    for (const Use use : {Use::Colour, Use::Normal, Use::Mask, Use::Specular, Use::Reflection, Use::Terrain}) {
+        const lab::TextureUse same = static_cast<lab::TextureUse>(use);
+        std::set<std::string> offered;
+        for (const image::PixelFormat format : lab::heldFormats(same)) {
+            offered.insert(image::pixelFormatName(format));
+        }
+        std::set<std::string> held;
+        for (const auto& [format, count] : table.formats.at(use)) {
+            held.insert(format);
+        }
+        INFO(useName(use));
+        CHECK(offered == held);
+        CHECK(lab::holdsTopLevelAlone(same) == table.chains.at(use).contains("top alone"));
+        CHECK(std::string(lab::textureUseName(same)).starts_with(std::string(useName(use)).substr(0, 4)));
+    }
+    CHECK(lab::sizeRefusal(table.smallestSide, table.smallestSide).empty());
+    CHECK(lab::sizeRefusal(table.largestSide, table.largestSide / table.widestRatio).empty());
 }
 
 TEST_CASE("a cube map and an interface picture against a texture record", "[texture][research][game]")
