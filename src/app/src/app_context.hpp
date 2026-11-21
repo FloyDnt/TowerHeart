@@ -270,14 +270,31 @@ public:
     [[nodiscard]] bool textLoading() const { return m_text.loading(); }
 
     // --- exports (ExportsPart) ---
+    /// The structure state, the stage and the meta ints a map goes out with.
+    static void withMapView(exporter::ExportOptions& options, const MapView& view)
+    {
+        options.mapStructureState = view.state;
+        options.mapStage = view.stage;
+        options.mapInts = view.ints;
+    }
+    /// A map exported alone goes out as its tab shows it: the structure state,
+    /// the stage and its meta ints of the open map.
     void exportAssets(std::vector<AssetRef> assets, exporter::ExportOptions options,
                       exporter::ExportLayout layout = exporter::ExportLayout::Mirror, bool installationText = false)
     {
+        if (assets.size() == 1) {
+            if (const std::optional<MapView> view = m_map.viewOf(assets.front())) {
+                withMapView(options, *view);
+            }
+        }
         m_exports.exportAssets(std::move(assets), std::move(options), layout, installationText);
     }
+    /// The same for the asset of --export, the map as it is open or as the
+    /// switches ask the map of --open to show.
     void exportAssetWhenReady(const AssetRef& ref, exporter::ExportOptions options,
                               exporter::ExportLayout layout = exporter::ExportLayout::Mirror)
     {
+        withMapView(options, m_map.viewOf(ref).value_or(m_map.viewWhenOpened()));
         m_exports.exportWhenReady(ref, std::move(options), layout);
     }
     [[nodiscard]] const exporter::ExporterRegistry& exporters() const { return m_exports.exporters(); }

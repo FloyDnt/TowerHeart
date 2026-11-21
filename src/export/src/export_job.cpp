@@ -148,6 +148,7 @@ json::Value optionsToJson(const ExportOptions& options)
         ints.set(name, value);
     }
     out.set("mapInts", std::move(ints));
+    out.set("mapStructureState", options.mapStructureState);
     out.set("preset", options.preset);
     return out;
 }
@@ -173,6 +174,7 @@ ExportOptions optionsFromJson(const json::Value& value)
     for (const auto& [name, number] : value.get("mapInts").asObject()) {
         options.mapInts[name] = static_cast<i32>(number.asInt());
     }
+    options.mapStructureState = static_cast<int>(value.get("mapStructureState").asInt(options.mapStructureState));
     options.preset = value.get("preset").asString(options.preset);
     return options;
 }

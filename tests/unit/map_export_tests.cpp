@@ -1116,6 +1116,53 @@ TEST_CASE("the tower goes out with the models of its pieces in state 0", "[map][
     checkDrawnModels(out / "Maps" / "Tower" / "map", *parsed, *index);
 }
 
+TEST_CASE("the tower goes out at the structure state and the meta ints of its tab", "[map][export][stage][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const map::TemplateIndex* index = th::test::TemplateFixture::instance().index();
+    REQUIRE(index != nullptr);
+    const Result<map::Map> parsed = map::loadMap(th::test::mapFile(root, "Tower", "Tower.omp"));
+    REQUIRE(parsed);
+    std::unique_ptr<th::test::Installation> installation = th::test::openInstallation(root);
+    REQUIRE(installation);
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &installation->packs;
+    context.catalog = installation->catalog.get();
+    context.templates = sharedIndex(index);
+    ExportOptions options;
+    options.mapTerrainTexture = 0;
+    std::vector<std::string> warnings;
+    const map::Entity* throne = findMapEntity(*parsed, 33'554'446);
+    REQUIRE(throne != nullptr);
+    const map::ObjectTemplate* throneTemplate = index->find(throne->templateId);
+    REQUIRE(throneTemplate != nullptr);
+
+    // the structure state the Map panel shows: the pieces no script sets go out
+    // in it, the throne in state 1 with no stage
+    ExportOptions fixedState = options;
+    fixedState.mapStructureState = 1;
+    const Result<MapGltfScene> inState = buildMapGltfScene(*parsed, *index, context, fixedState, warnings);
+    REQUIRE(inState);
+    CHECK(inState->scene.extras.get("structureState").asInt(-1) == 1);
+    for (const MapEntityPlacement& placement : inState->placements) {
+        if (parsed->groups[placement.group].entities[placement.entity].id == throne->id) {
+            CHECK(placement.modelChunk == map::stateModel(*throneTemplate, 1));
+        }
+    }
+    CHECK(buildEntityCsv(EntityReport{*parsed, *index, &inState->stage, 1}).find(map::stateModel(*throneTemplate, 1)) !=
+          std::string::npos);
+
+    // the ints a script left out without them reads: the throne bought at 3
+    ExportOptions bought = options;
+    bought.mapStage = {"_S03_Fixed", "CS Buyable - OnEnd CS"};
+    bought.mapInts = {{"Buy_Throne", 3}};
+    const Result<MapGltfScene> withInts = buildMapGltfScene(*parsed, *index, context, bought, warnings);
+    REQUIRE(withInts);
+    CHECK(withInts->stage.stateOf(33'554'446, -1) == 3);
+    CHECK(withInts->scene.extras.get("metaInts").get("Buy_Throne").asInt() == 3);
+}
+
 TEST_CASE("the tower goes out at a stage of the story", "[map][export][stage][game]")
 {
     const std::filesystem::path root = th::test::gameRootOrSkip();
@@ -1160,15 +1207,6 @@ TEST_CASE("the tower goes out at a stage of the story", "[map][export][stage][ga
     CHECK(csv.find("33554446,") != std::string::npos);
     CHECK(csv.find(level + "\n") != std::string::npos);
     CHECK(csv != buildEntityCsv(EntityReport{*parsed, *index}));
-
-    // the ints a script left out without them reads: the throne bought at 3
-    ExportOptions bought = options;
-    bought.mapStage = {"_S03_Fixed", "CS Buyable - OnEnd CS"};
-    bought.mapInts = {{"Buy_Throne", 3}};
-    const Result<MapGltfScene> withInts = buildMapGltfScene(*parsed, *index, context, bought, warnings);
-    REQUIRE(withInts);
-    CHECK(withInts->stage.stateOf(33'554'446, -1) == 3);
-    CHECK(withInts->scene.extras.get("metaInts").get("Buy_Throne").asInt() == 3);
 
     // a script the map does not hold fails the map by its name
     options.mapStage = {"_S03_Fixed", "nowhere"};

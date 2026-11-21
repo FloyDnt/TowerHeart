@@ -129,6 +129,11 @@ public:
     /// what GetMetaInt reads, given by hand or read from a save slot; read
     /// again as setViewStage does. Empty: none.
     void setViewInts(const map::MetaInts& ints);
+    /// What the tab of `ref` shows when it is the open map: its structure
+    /// state, its stage and the ints of it; none for another asset.
+    [[nodiscard]] std::optional<MapView> viewOf(const AssetRef& ref) const;
+    /// What the next map opened is asked to show (the switches of the window).
+    [[nodiscard]] MapView viewWhenOpened() const { return MapView{m_openState, m_openStage, m_openInts}; }
     /// The next map opened lays its stage with these ints from its first reading.
     void setIntsWhenOpened(map::MetaInts ints) { m_openInts = std::move(ints); }
     /// Where the selected entity stands among the batches, or null when

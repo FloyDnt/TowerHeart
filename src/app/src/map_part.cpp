@@ -367,6 +367,15 @@ void MapPart::setViewStage(const std::vector<std::string>& scripts)
     }
 }
 
+std::optional<MapView> MapPart::viewOf(const AssetRef& ref) const
+{
+    if (!m_mapScene || !m_mapRef || !(*m_mapRef == ref)) {
+        return std::nullopt;
+    }
+    const render::MapObjects& objects = m_mapScene->objects;
+    return MapView{objects.state, objects.stage.scripts, objects.stage.ints};
+}
+
 void MapPart::setViewInts(const map::MetaInts& ints)
 {
     if (m_mapScene && m_view.askInts(ints)) {

@@ -3,6 +3,7 @@
 #include <th/core/json.hpp>
 #include <th/export/exporter.hpp>
 #include <th/export/gltf_writer.hpp>
+#include <th/export/map_report.hpp>
 #include <th/map/environment.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
@@ -130,6 +131,8 @@ struct MapGltfScene
     /// The bake, empty when ExportOptions::mapTerrainTexture is zero or the
     /// texture set of the map holds no atlas.
     std::shared_ptr<const image::Image> terrainAlbedo;
+    /// The state of the structure pieces no stage sets (ExportOptions::mapStructureState).
+    int structureState = kExportedState;
     /// The states ExportOptions::mapStage gives the pieces; empty for none.
     map::StageStates stage;
 };

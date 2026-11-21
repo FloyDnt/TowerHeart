@@ -622,7 +622,7 @@ namespace {
 /// The entity CSV beside a scene, its pieces at the stage the scene went out at.
 std::string csvOf(const map::Map& map, const map::TemplateIndex& templates, const MapGltfScene& built)
 {
-    return buildEntityCsv(EntityReport{map, templates, &built.stage});
+    return buildEntityCsv(EntityReport{map, templates, &built.stage, built.structureState});
 }
 
 /// The node of the layer the entities of a group hang under, made with the
@@ -638,11 +638,19 @@ int layerNode(GltfScene& scene, int& groupNode, const std::string& name)
     return groupNode;
 }
 
-/// The states ExportOptions::mapStage gives the pieces, its scripts named in
-/// the extras of the scene; a script the map lacks, or one that is no stage,
-/// fails the map.
+/// The entity report of a scene: the stage and the structure state it goes out at.
+EntityReport reportOf(const MapGltfScene& built, const map::Map& map, const map::TemplateIndex& templates)
+{
+    return EntityReport{map, templates, &built.stage, built.structureState};
+}
+
+/// The structure state and the states ExportOptions::mapStage gives the
+/// pieces, both named in the extras of the scene; a script the map lacks, or
+/// one that is no stage, fails the map.
 Status applyStage(const map::Map& map, const ExportOptions& options, MapGltfScene& built)
 {
+    built.structureState = options.mapStructureState;
+    built.scene.extras.set("structureState", built.structureState);
     if (options.mapStage.empty()) {
         return Status::success();
     }
@@ -676,7 +684,6 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
     MapGltfScene built;
     built.scene.name = map.displayName.empty() ? map.mapId : map.displayName;
     built.scene.extras = json::Value::object();
-    built.scene.extras.set("structureState", kExportedState);
     if (Status staged = applyStage(map, options, built); !staged) {
         return staged.error();
     }
@@ -772,7 +779,7 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
             // a structure piece goes out with the model of the state the stage
             // gives it, else of the exported state
             const std::string chunk =
-                tpl != nullptr ? EntityReport{map, templates, &built.stage}.drawnModel(entity, *tpl) : std::string();
+                tpl != nullptr ? reportOf(built, map, templates).drawnModel(entity, *tpl) : std::string();
             if (entity.templateId == map::kNoTemplateId) {
                 ++built.counts.noTemplateId;
             } else if (tpl == nullptr) {
@@ -1102,7 +1109,7 @@ json::Value mapSceneToJson(const map::Map& map, const map::TemplateIndex& templa
             value.set("target", entity.targetId);
             value.set("link", entity.linkId);
             value.set("script", entity.scriptName);
-            addResolvedEntityFields(value, entity, EntityReport{map, templates, &built.stage});
+            addResolvedEntityFields(value, entity, EntityReport{map, templates, &built.stage, built.structureState});
             if (flat < built.placements.size()) {
                 const MapEntityPlacement& placement = built.placements[flat];
                 value.set("placement", placementName(placement.kind));

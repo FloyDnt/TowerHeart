@@ -55,6 +55,10 @@ struct ExportOptions
     std::vector<std::string> mapStage;
     /// Maps: the meta ints the scripts of mapStage read (map::stageStates).
     map::MetaInts mapInts;
+    /// Maps: the state the structure pieces whose template lists states go
+    /// out in where no stage gives them one (0 to 7, the Structure state of
+    /// the Map panel).
+    int mapStructureState = 0;
     /// Name of the preset applyPreset() last set these fields from, "Custom"
     /// when none ever ran; report.json carries a run's choice under this name.
     std::string preset = "Custom";

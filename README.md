@@ -996,7 +996,9 @@ entity that draws nothing keeps an empty node with `--map-empty-nodes`. A struct
 with the model of state 0, or, with `--map-stage "<script>[,<script>]"`, of the state those scripts of
 the map give it, laid in that order (the same stage `map --stage` lists and the *Stage* list of the Map
 panel draws; a map that lacks one of them fails by its name), with the meta ints of `--map-save-slot <slot>`
-and `--map-ints "<name>=<n>[,...]"` its scripts read. Beside the scene lie the
+and `--map-ints "<name>=<n>[,...]"` its scripts read; `--map-structure-state N` gives the pieces no script
+sets state N. The window exports a map that is open as its tab shows it: its Structure state, its stage and
+the meta ints of it (`--export` with `--open` takes the ones the switches give). Beside the scene lie the
 entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
 map, its water and the counts of the run; the water of a map that stores no level is marked as the
 inference it is. Anything no format exporter reads is written as the bytes of its record, exactly

@@ -109,6 +109,11 @@ constexpr Option kExportOptions[] = {
      .meaning = "a map goes out at the stage of the story the scripts named set, in order, over state 0; a map "
                 "that does not hold one of them, or holds one that sets a piece to several numbers, fails by its "
                 "name"},
+    {.name = "map-structure-state",
+     .kind = Kind::Number,
+     .placeholder = "N",
+     .meaning = "a map goes out with its structure pieces in state N (0 to 7) where no script of --map-stage sets "
+                "them, 0 when not given"},
     {.name = "map-ints",
      .kind = Kind::Text,
      .placeholder = "<name>=<n>[,<name>=<n>]",
@@ -128,7 +133,8 @@ constexpr Form kExportForms[] = {
               "[--model-format gltf|glb|obj] [--embed-textures] [--animations own|all|none] "
               "[--audio-format wav|stored] [--video-format png-sequence|mp4] [--script-listing] "
               "[--map-terrain-texture N] [--map-empty-nodes] [--map-stage <script>[,<script>]] "
-              "[--map-ints <name>=<n>[,<name>=<n>]] [--map-save-slot <slot>] [--text] [--text-only]",
+              "[--map-structure-state N] [--map-ints <name>=<n>[,<name>=<n>]] [--map-save-slot <slot>] [--text] "
+              "[--text-only]",
      .description = "export assets of the catalog and write report.json; same filters as catalog; --layout flat "
                     "drops the folders of the mirrored one, --cache reuses the index; dry-run prints the plan and "
                     "its collisions, writes nothing; --preset applied before the flags below, which override its "
@@ -197,6 +203,8 @@ void applyFormatFlags(const Args& args, exporter::ExportOptions& options)
     if (args.has("map-stage")) {
         options.mapStage = map::splitStageNames(args.get("map-stage"));
     }
+    options.mapStructureState =
+        static_cast<int>(args.getInt("map-structure-state", static_cast<long long>(options.mapStructureState)));
 }
 
 /// Applies --preset and then the format flags to `options`; returns the exit code of a failed preset, or -1.
