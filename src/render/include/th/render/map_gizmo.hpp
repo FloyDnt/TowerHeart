@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/core/types.hpp>
+#include <th/geometry/model.hpp>
 #include <th/render/map_drag.hpp>
 #include <th/render/scene.hpp>
 
@@ -94,6 +95,23 @@ struct Gizmo
     /// Whether the handle can be taken from where the eye stands.
     [[nodiscard]] bool usable(GizmoHandle handle) const;
 };
+
+/// Where the gizmo of an entity stands: the middle of `box`, the box of what it
+/// draws, where its position lies outside that box by more than
+/// kGizmoFarOutside, else the position. 134 of the 88 201 placed copies of the
+/// 37 maps stand so far, 131 of them pieces of the Tower that keep one origin
+/// for the building (the throne 57 units from the middle of its model, a hull
+/// piece 95); 14 795 lie outside their box at all, 3 721 by more than a unit,
+/// most of them pieces whose position is a corner of their cell or models a
+/// hair above their foot, and keep the gizmo at the position. A box of no size
+/// (a piece that draws nothing) keeps it there too.
+[[nodiscard]] glm::vec3 gizmoAnchor(const glm::vec3& position, const geometry::Obb& box);
+
+/// How far outside the box of its model the position of an entity lies before
+/// the gizmo leaves it, in world units: two and a half cells of the grid of
+/// the structure pieces (4 by 4 by 3), whose meshes lie in or beside their own
+/// cell.
+inline constexpr f32 kGizmoFarOutside = 10.0f;
 
 /// The gizmo at `position` for a frame of `viewProj` on a viewport of `size`
 /// logical pixels; none when the position lies behind the eye.

@@ -909,6 +909,16 @@ void MainWindow::applyMapStructureState(const QString& text)
     m_context.setMapStateWhenOpened(state);
 }
 
+void MainWindow::applyGizmoSwitch(const QString& text)
+{
+    const QString value = text.trimmed().toLower();
+    if (value != QStringLiteral("position") && value != QStringLiteral("model")) {
+        log::error("app", "--gizmo takes position or model, not \"{}\"", text.toStdString());
+        return;
+    }
+    m_gizmoAtPosition->setChecked(value == QStringLiteral("position"));
+}
+
 void MainWindow::applyMapInts(const std::string& slot, const std::string& ints)
 {
     Result<map::MetaInts> given = save::metaIntsOf(slot.empty() ? std::filesystem::path() : file::fromUtf8(slot), ints);
@@ -1376,6 +1386,14 @@ QAction* MainWindow::addFrameActions(QMenu* view)
                                      "(Ctrl: whole units), the rings turn it about one (Ctrl: 15 degrees, Shift: 90; a "
                                      "structure piece turns by 90), the centre square drags it over the ground"));
     connect(gizmo, &QAction::toggled, this, [this](bool on) { m_viewport->setGizmoVisible(on); });
+    m_gizmoAtPosition = view->addAction(QStringLiteral("Gizmo at the &Position"));
+    m_gizmoAtPosition->setCheckable(true);
+    m_gizmoAtPosition->setChecked(m_viewport->gizmoAtPosition());
+    m_gizmoAtPosition->setToolTip(
+        QStringLiteral("Keep the gizmo at the position of every entity. Off, the gizmo of an entity whose position "
+                       "lies more than ten units outside the box of its model (the pieces of the Tower, which keep one "
+                       "origin for the building) stands at the middle of that box, and a ring turns it about there"));
+    connect(m_gizmoAtPosition, &QAction::toggled, this, [this](bool on) { m_viewport->setGizmoAtPosition(on); });
     connect(m_viewport, &ViewportWidget::gizmoDragged, this,
             [this](const QString& text) { statusBar()->showMessage(text, 2000); });
     return frame;
@@ -2504,6 +2522,9 @@ void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<Lay
     }
     if (!switches.mapStage.empty()) {
         m_context.setMapStageWhenOpened(map::splitStageNames(switches.mapStage));
+    }
+    if (!switches.gizmo.empty()) {
+        applyGizmoSwitch(textOf(switches.gizmo));
     }
     if (!switches.mapInts.empty() || !switches.mapSaveSlot.empty()) {
         applyMapInts(switches.mapSaveSlot, switches.mapInts);

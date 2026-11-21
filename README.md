@@ -103,7 +103,11 @@ on the command line.
    move it along the world x, y and z axis (`Ctrl`: whole units), the rings of the same colours turn it
    about that axis (`Ctrl`: steps of 15 degrees, `Shift`: 90), and the square in the middle drags it over
    the ground as above; `Esc` puts it back
-   and each release is one step of *Edit → Undo* ("rotation of PQ_BLOCKER_01"). The inspector takes the
+   and each release is one step of *Edit → Undo* ("rotation of PQ_BLOCKER_01"). An object whose position
+   lies more than ten units outside the box of what it draws (the pieces of the Tower, which keep one
+   origin for the building) carries the gizmo at the middle of that box: an arrow moves it by the travel
+   of the gizmo, a ring turns it about that middle and writes the turn and the position as one step;
+   *View → Gizmo at the Position* (`--gizmo position`) keeps the gizmo at the position of every object. The inspector takes the
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation

@@ -154,6 +154,9 @@ struct Switches
     /// and the pairs over them (map::parseMetaInts, save::readSlotFile).
     std::string mapInts;
     std::string mapSaveSlot;
+    /// --gizmo position|model: the gizmo at the position of every entity, or
+    /// at the middle of a model its position lies far from (the default).
+    std::string gizmo;
     std::string sound;
     std::string video;
     std::string document;

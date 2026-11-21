@@ -204,6 +204,10 @@ public:
     /// about one, the centre square that drags it over the ground.
     void setGizmoVisible(bool on);
     [[nodiscard]] bool gizmoVisible() const { return m_interaction->gizmoVisible(); }
+    /// The gizmo at the position of every entity, not at the middle of a
+    /// model its position lies far from (MapInteraction::setGizmoAtPosition).
+    void setGizmoAtPosition(bool on);
+    [[nodiscard]] bool gizmoAtPosition() const { return m_interaction->gizmoAtPosition(); }
     /// Turns the selected entity by `degrees` about world axis `axis` (0 to 2
     /// for x, y, z) through the code a drag of its ring runs: the ring taken
     /// where the gizmo offers it, the pointer carried round the centre in

@@ -220,6 +220,18 @@ bool Gizmo::usable(GizmoHandle handle) const
     return rings && (!uprightOnly || index == 1) && std::abs(along) >= kGizmoEdgeOn;
 }
 
+glm::vec3 gizmoAnchor(const glm::vec3& position, const geometry::Obb& box)
+{
+    const glm::vec3 centre(box.center.x, box.center.y, box.center.z);
+    const glm::vec3 half(box.halfSize.x, box.halfSize.y, box.halfSize.z);
+    glm::vec3 outside(0.0f);
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 direction(box.axes[axis].x, box.axes[axis].y, box.axes[axis].z);
+        outside[axis] = std::max(std::abs(glm::dot(position - centre, direction)) - half[axis], 0.0f);
+    }
+    return glm::length(outside) > kGizmoFarOutside ? centre : position;
+}
+
 std::optional<Gizmo> makeGizmo(const glm::vec3& position, const glm::quat& orientation, const glm::mat4& viewProj,
                                const glm::vec2& size)
 {
