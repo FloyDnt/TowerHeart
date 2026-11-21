@@ -248,36 +248,42 @@ Status takeFormWords(EditLineReader& line, TextureForm& form)
     }
 }
 
-/// "@<file>" once, or six times for a cube map, each file read here.
-Status takePictureFiles(std::string_view source, EditRequest& request)
+/// One picture file read here; its path as typed.
+Result<std::shared_ptr<const TexturePicture>> pictureFileOf(std::string_view path)
 {
-    std::vector<std::shared_ptr<const TexturePicture>> files;
-    for (size_t at = 0; at < source.size();) {
-        const size_t next = source.find(" @", at + 1);
-        const std::string_view path =
-            source.substr(at + 1, next == std::string_view::npos ? std::string_view::npos : next - at - 1);
-        if (!str::isUtf8(path)) {
-            return Error("the path of the picture file is not UTF-8 text");
-        }
-        Result<TexturePicture> picture = readPictureFile(file::fromUtf8(path), std::string(path));
-        if (!picture) {
-            return picture.error();
-        }
-        files.push_back(std::make_shared<const TexturePicture>(std::move(*picture)));
-        at = next == std::string_view::npos ? source.size() : next + 1;
+    if (path.empty() || !str::isUtf8(path)) {
+        return Error("the path of the picture file is empty or not UTF-8 text");
     }
-    if (files.size() == 1) {
-        request.picture = std::move(files.front());
-    } else if (files.size() == 6) {
-        request.faces = std::move(files);
-    } else {
-        return Error(str::format("a texture takes one picture file, a cube map six; {} given", files.size()));
+    Result<TexturePicture> picture = readPictureFile(file::fromUtf8(path), std::string(path));
+    if (!picture) {
+        return picture.error();
+    }
+    return std::make_shared<const TexturePicture>(std::move(*picture));
+}
+
+/// "faces=@<file>|@<file>|...": the six faces of a cube map, +X to -Z. The bar
+/// stands between them since no path of a file holds one.
+Status takeFaceFiles(std::string_view faces, EditRequest& request)
+{
+    for (const std::string& part : str::split(faces, '|')) {
+        if (part.empty() || part.front() != '@') {
+            return Error(str::format("{} is no face: faces=@<file>|@<file>|... six times", part));
+        }
+        Result<std::shared_ptr<const TexturePicture>> face = pictureFileOf(std::string_view(part).substr(1));
+        if (!face) {
+            return face.error();
+        }
+        request.faces.push_back(std::move(*face));
+    }
+    if (request.faces.size() != 6) {
+        return Error(str::format("a cube map takes six faces, +X, -X, +Y, -Y, +Z, -Z; {} given", request.faces.size()));
     }
     return Status::success();
 }
 
-/// "texture=<chunk> [form words] @<file>": the picture file read here (six of
-/// them for a cube map); "texture=<chunk> [form words] <pack>|<chunk>": a
+/// "texture=<chunk> [form words] @<file>": the picture file read here, the
+/// whole rest of the line its path; "texture=<chunk> faces=@<file>|...": the
+/// six faces of a cube map; "texture=<chunk> [form words] <pack>|<chunk>": a
 /// texture of the game, read by loadGameTexture().
 Result<EditRequest> textureLine(std::string_view first, EditLineReader& line)
 {
@@ -290,12 +296,20 @@ Result<EditRequest> textureLine(std::string_view first, EditLineReader& line)
     const std::string_view source = line.rest();
     if (request.locator.chunk.empty() || source.empty()) {
         return Error("texture names no texture or no picture: texture=<chunk> [size=picture] [format=<format>] "
-                     "[levels=whole|top] [normal=turn] @<picture file> or <pack>|<chunk>");
+                     "[levels=whole|top] [normal=turn] @<picture file>, faces=@<file>|... or <pack>|<chunk>");
     }
-    if (source.front() == '@') {
-        if (Status status = takePictureFiles(source, request); !status) {
+    if (str::startsWith(source, "faces=")) {
+        if (Status status = takeFaceFiles(source.substr(6), request); !status) {
             return status.error();
         }
+        return request;
+    }
+    if (source.front() == '@') {
+        Result<std::shared_ptr<const TexturePicture>> picture = pictureFileOf(source.substr(1));
+        if (!picture) {
+            return picture.error();
+        }
+        request.picture = std::move(*picture);
         return request;
     }
     const size_t bar = source.rfind('|');

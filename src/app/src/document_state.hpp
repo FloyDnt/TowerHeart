@@ -69,7 +69,7 @@ struct TextureState
 };
 
 /// "channel=rgb|r|g|b|a", "face=3", "mip=2", "zoom=800" or "zoom=fit",
-/// "replace=@<file>" or "replace=<file>|<chunk>" (six "@<file>" joined by ";"
+/// "replace=@<file>" or "replace=<file>|<chunk>" (six "@<file>" joined by "|"
 /// for the faces of a cube map, +X to -Z), the words of a form, "add=<name>"
 /// and "confirm=1", comma separated, as the --texture switch spells them.
 [[nodiscard]] ReadState<TextureState> readTextureSwitch(std::string_view settings);

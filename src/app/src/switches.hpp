@@ -34,7 +34,7 @@ namespace th::app {
 /// then offers a new picture to it, "confirm=1" without the question; the words of
 /// a form, "size=picture,format=dxt5,levels=top,normal=turn", ask the record of
 /// another shape, "add=<name>" a texture added beside the one open, six
-/// "@<file>" joined by ";" the faces of a cube map), --material
+/// "@<file>" joined by "|" the faces of a cube map), --material
 /// "slot=<field|role>,texture=<chunk|pack|chunk>" points a slot of the material
 /// the Inspector shows at a texture ("confirm=1" without the question), --window
 /// "select=<walk or name>,language=french,hidden=on,zoom=fit" says how a window

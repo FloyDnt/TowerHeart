@@ -320,7 +320,7 @@ as mod folder* writes the pack with its recipe and the picture file. *Set a slot
 Inspector points a slot at a texture of its pack or of a system pack, and the models drawn after the step show
 it. `--texture "replace=@<file>"` or `"replace=<file>|<chunk>"` offers a picture once the texture of `--open`
 shows (`size=picture`, `format=dxt5`, `levels=top`, `normal=turn` ask a form, `add=<name>` a texture added, six
-`@<file>` joined by `;` the faces of a cube map, `confirm=1` makes the step without the question), `--material
+`@<file>` joined by `|` the faces of a cube map, `confirm=1` makes the step without the question), `--material
 "slot=<field|role>,texture=<chunk|pack|chunk>"` asks a slot of the material `--open` names, and `--edit
 "texture=<chunk> @<file>"` is the line of a recipe:
 
@@ -806,8 +806,8 @@ adds an entity, `text=<key> <language> <text>` sets a string of the table of a p
 file, the rest of the line after the language being the text, `script=<name> @<file.lua>` compiles a script
 into its record, `texture=<chunk> @<picture>` or `texture=<chunk> <pack below the game root>|<chunk>` replaces
 the picture of a texture, with the words `size=picture`, `format=<dxt1|dxt3|dxt5|bgr|bgra>`, `levels=whole|top`
-and `normal=turn` in front of the picture asking a texture of another shape and six `@<picture>` giving a cube
-map its faces, `copy record=<chunk> chunk=<chunk> name=<name>` adds a record under a name of its own,
+and `normal=turn` in front of the picture asking a texture of another shape and `faces=@<file>|@<file>|...`
+giving a cube map its six faces (the rest of a line is the path of one picture), `copy record=<chunk> chunk=<chunk> name=<name>` adds a record under a name of its own,
 `slot=<material> <field or role> <chunk>` or `... <pack below the game root>|<chunk>` points a slot of a
 material at a texture) and writes the result into the mod folder in the layout of the game, beside it
 `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order; the

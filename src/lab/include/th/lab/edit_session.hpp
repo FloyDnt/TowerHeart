@@ -148,8 +148,10 @@ struct EditRequest
 /// the source the rest of the line or "@<path>" for the text of a file (read
 /// as UTF-8, or as Windows-1252 when it is not UTF-8). A texture:
 /// "texture=<chunk> [size=picture] [format=<dxt1|dxt3|dxt5|bgr|bgra>]
-/// [levels=whole|top] [normal=turn] @<picture file>" (the file read here; six
-/// of them for a cube map, +X to -Z) or the same with "<pack>|<chunk>", a
+/// [levels=whole|top] [normal=turn] @<picture file>" (the file read here, the
+/// rest of the line its path), "texture=<chunk> faces=@<file>|@<file>|..."
+/// (the six faces of a cube map, +X to -Z, a bar between them since no path
+/// holds one) or the same with "<pack>|<chunk>", a
 /// texture of the game by the path of its pack below the game root, which
 /// loadGameTexture() reads. A copy of a record may name the copy:
 /// "name=<name>" (a word). A slot: "slot=<material chunk> <field or role>

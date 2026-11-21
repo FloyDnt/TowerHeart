@@ -334,9 +334,9 @@ void TextureDocument::replaceBySwitch(const TextureState& wanted)
     m_confirmNext = wanted.confirm;
     m_formNext = wanted.form;
     m_addNext = wanted.add;
-    if (replace.find(';') != std::string::npos) {
+    if (replace.starts_with('@') && replace.find("|@") != std::string::npos) {
         QStringList paths;
-        for (const QString& part : QString::fromStdString(replace).split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+        for (const QString& part : QString::fromStdString(replace).split(QLatin1Char('|'), Qt::SkipEmptyParts)) {
             paths.push_back(part.startsWith(QLatin1Char('@')) ? part.mid(1) : part);
         }
         offerFaces(paths);
@@ -350,7 +350,7 @@ void TextureDocument::replaceBySwitch(const TextureState& wanted)
     const size_t bar = replace.rfind('|');
     if (bar == std::string::npos) {
         m_confirmNext = false;
-        log::warning("texture", "replace={}: @<file>, six @<file> joined by ; or <file>|<chunk>", replace);
+        log::warning("texture", "replace={}: @<file>, six @<file> joined by | or <file>|<chunk>", replace);
         return;
     }
     offerPicture(lab::readGameTexture(session->gameRoot, m_context.editKey(file::fromUtf8(replace.substr(0, bar))),

@@ -213,14 +213,14 @@ TEST_CASE("a picture line asks a form and names six faces; a slot line names its
     REQUIRE(formed);
     CHECK(formed->form.words() == std::vector<std::string>{"size=picture", "format=dxt5", "levels=top", "normal=turn"});
     REQUIRE(formed->picture);
-    std::string six = "texture=[TEST]TX\\3";
-    for (int i = 0; i < 6; ++i) {
-        six += " " + at;
+    std::string six = "texture=[TEST]TX\\3 faces=" + at;
+    for (int i = 1; i < 6; ++i) {
+        six += "|" + at;
     }
     Result<lab::EditRequest> faces = lab::parseEditRequest(six);
     REQUIRE(faces);
     CHECK(faces->faces.size() == 6);
-    CHECK_FALSE(lab::parseEditRequest("texture=[TEST]TX\\3 " + at + " " + at));
+    CHECK_FALSE(lab::parseEditRequest("texture=[TEST]TX\\3 faces=" + at + "|" + at));
     CHECK_FALSE(lab::parseEditRequest("texture=[TEST]TX\\0 format=bc7 " + at));
 
     Result<lab::EditRequest> own = lab::parseEditRequest("slot=[TEST]MAT\\0 normal [TEST]TX\\1");
@@ -321,4 +321,41 @@ TEST_CASE("a set that renames a texture in front of a picture edit goes with the
     REQUIRE(session.apply(pictureRequest("[TEST]TX\7", pngPicture(rampPicture(8, 8), "d.png"))));
     REQUIRE(session.apply(slotRequest("colour", "[TEST]TX\7")));
     CHECK(colourSlotShown(session) == "[TEST]TX\7");
+}
+
+TEST_CASE("a picture file whose path holds a space and an at sign is one file", "[texture][edit]")
+{
+    const std::filesystem::path scratch = scratchFolder("th_texture_forms_at");
+    const std::filesystem::path folder = scratch / "pics @2";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path png = folder / "a @b.png";
+    REQUIRE(file::writeAll(png, pngOf(rampPicture(8, 8))));
+    // one file is the whole rest of the line, as before this branch
+    Result<lab::EditRequest> one = lab::parseEditRequest("texture=[TEST]TX\\0 @" + file::toUtf8(png));
+    REQUIRE(one);
+    REQUIRE(one->picture);
+    CHECK(one->picture->path == file::toUtf8(png));
+    // six faces stand behind faces= and between bars, which no path of the system holds
+    std::string six = "texture=[TEST]TX\\3 faces=@" + file::toUtf8(png);
+    for (int i = 1; i < 6; ++i) {
+        six += "|@" + file::toUtf8(png);
+    }
+    Result<lab::EditRequest> faces = lab::parseEditRequest(six);
+    REQUIRE(faces);
+    REQUIRE(faces->faces.size() == 6);
+    CHECK(faces->faces.back()->path == file::toUtf8(png));
+    CHECK_FALSE(lab::parseEditRequest("texture=[TEST]TX\\3 faces=@" + file::toUtf8(png) + "|" + file::toUtf8(png)));
+
+    // a recipe of a picture written as textures-1 wrote one reads as it did
+    lab::EditSession session = sessionOf(formsPack(), kPack);
+    REQUIRE(session.apply(*one));
+    const std::filesystem::path game = scratch / "game";
+    std::filesystem::create_directories((game / kPack).parent_path());
+    REQUIRE(file::writeAll(game / kPack, formsPack()));
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", game);
+    REQUIRE(saved);
+    Result<lab::EditSession> replayed = lab::applyRecipeFile(saved->recipe, game);
+    REQUIRE(replayed);
+    CHECK(bytesOf(*replayed) == bytesOf(session));
+    std::filesystem::remove_all(scratch);
 }
