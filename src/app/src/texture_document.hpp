@@ -6,8 +6,10 @@
 
 #include <th/core/asset.hpp>
 #include <th/core/result.hpp>
+#include <th/lab/edit_session.hpp>
 #include <th/lab/texture_edit.hpp>
 
+#include <QStringList>
 #include <QWidget>
 
 #include <optional>
@@ -69,21 +71,41 @@ private:
     /// The open picture read again after a step: shown with the same level,
     /// face, channel, zoom and scroll.
     void showReread();
-    /// The open picture is a texture record, which takes a new picture.
+    /// The open picture is a picture record of a pack (a texture, a cube map,
+    /// an interface picture), which takes a new picture.
     [[nodiscard]] bool takesPicture() const;
+    [[nodiscard]] bool isTexture() const;
+    [[nodiscard]] bool isCubeMap() const;
     void replaceFromFile();
-    /// The picture --texture replace= names, offered as a picked file or a
-    /// dropped texture would be.
-    void replaceBySwitch(const std::string& replace, bool confirm);
-    /// The question that says what the picture makes of the texture, then the
+    /// *Add a texture...*: a name, then a picture, then the question.
+    void addFromFile();
+    /// The picture --texture replace= names (the form, the name of a texture
+    /// added and confirm beside it), offered as a picked file or a dropped
+    /// texture would be.
+    void replaceBySwitch(const TextureState& wanted);
+    /// Six picked files put in the order of a cube map by the ends of their names.
+    void offerFaceFiles(const QStringList& paths);
+    /// Six pictures, +X to -Z, offered to the cube map.
+    void offerFaces(const QStringList& paths);
+    /// The question that says what the picture makes of the record, then the
     /// step; a refusal says why instead.
     void offerPicture(Result<lab::TexturePicture> picture);
-    /// The open texture as the session of its pack finds it, or as installed.
-    [[nodiscard]] Result<lab::TextureTarget> targetOf(const AssetRef& ref) const;
-    /// What the picture makes of the texture of `ref`, or why it does not go.
-    [[nodiscard]] ReplaceOffer offerFor(const Result<lab::TexturePicture>& picture, const AssetRef& ref) const;
-    /// The materials of the pack of the open texture that read it as a normal map.
-    [[nodiscard]] std::vector<std::string> normalMapsOf(const AssetRef& ref) const;
+    void offerRequest(lab::EditRequest request);
+    /// A texture: the question with its choices (ReplaceDialog), then the step,
+    /// or the batch of a texture added.
+    void offerTexture(lab::EditRequest request, const AssetRef& ref, bool confirm,
+                      const std::optional<std::string>& add);
+    void addTexture(lab::EditRequest picture, const AssetRef& ref, const std::string& name);
+    /// The plain question of a cube map or an interface picture; true to go on.
+    bool askOffer(const ReplaceOffer& offer, bool confirm, const std::string& name);
+    /// The texture added by the last batch opened once its pack shows it.
+    void openAdded(const QString& file);
+    /// The pack of `ref` as the session of its pack holds it, or as installed.
+    [[nodiscard]] Result<lab::EditableFile> editableOf(const AssetRef& ref) const;
+    /// What the question of a texture is made from.
+    [[nodiscard]] Result<OfferInput> offerInputOf(const lab::TexturePicture& picture, const AssetRef& ref) const;
+    /// What the pictures of the request make of a cube map or an interface picture.
+    [[nodiscard]] ReplaceOffer recordOffer(const lab::EditRequest& request, const AssetRef& ref) const;
     void clear();
     /// Fills the mip and face lists and the fact table from the open picture.
     void describe();
@@ -106,10 +128,16 @@ private:
     QButtonGroup* m_channels = nullptr;
     QLabel* m_zoom = nullptr;
     QPushButton* m_replace = nullptr;
+    QPushButton* m_add = nullptr;
     /// The folder the last picture file was picked in.
     QString m_pictureFolder;
-    /// The next offer makes its step without the question (--texture confirm=1).
+    /// The next offer makes its step without the question (--texture confirm=1),
+    /// asks the form of the switch, and goes to a texture added under that name.
     bool m_confirmNext = false;
+    lab::TextureForm m_formNext;
+    std::optional<std::string> m_addNext;
+    /// The texture added by a batch, opened once the pack of the step shows it.
+    std::optional<AssetRef> m_openAfterStep;
     /// What the next picture opened is shown with, asked for once.
     TextureState m_wanted;
 };

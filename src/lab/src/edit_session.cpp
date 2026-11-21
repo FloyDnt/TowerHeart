@@ -1258,11 +1258,11 @@ PictureFiles pictureFilesOf(const EditSession& session)
 
 namespace {
 
-/// A picture given to a record, or a copy of a picture record: what the
-/// pictures of a session are made of.
+/// A picture given to a record, a copy of a picture record or a slot of a
+/// material pointed at a texture: what the pictures of a session are made of.
 bool isPictureEdit(const EditRequest& request, const EditableFile& original)
 {
-    if (request.kind == EditRequest::Kind::Texture) {
+    if (request.kind == EditRequest::Kind::Texture || request.kind == EditRequest::Kind::Slot) {
         return true;
     }
     if (request.kind != EditRequest::Kind::Copy || request.locator.kind != EditLocator::Kind::Record) {

@@ -2473,6 +2473,9 @@ void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<Lay
     if (!switches.texture.empty()) {
         applyTextureView(textOf(switches.texture));
     }
+    if (!switches.material.empty()) {
+        m_inspector->applyMaterialSwitch(textOf(switches.material));
+    }
     if (!switches.window.empty()) {
         m_window->applySwitch(textOf(switches.window));
     }
@@ -2806,6 +2809,14 @@ void MainWindow::runPendingEdit(PendingEdits& pending)
             return;
         }
         request->picture = std::make_shared<const lab::TexturePicture>(std::move(picture));
+    }
+    // a slot names a texture of a system pack by its chunk; its name is read there
+    if (m_context.project()) {
+        if (Status read = lab::loadSlotTexture(*request, m_context.project()->gameRoot); !read) {
+            log::error("app", "--edit \"{}\": {}", text.toStdString(), read.error().message);
+            m_pendingEdits.reset();
+            return;
+        }
     }
     // the file of the asset --open names: the map, or the pack of the record
     pending.waiting = 1;

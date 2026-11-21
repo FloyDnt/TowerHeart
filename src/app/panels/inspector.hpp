@@ -1,12 +1,17 @@
 #pragma once
 
+#include "src/slot_choice.hpp"
+
 #include <th/project/catalog.hpp>
 
 #include <QWidget>
 
+#include <optional>
 #include <unordered_map>
 
 class QListWidget;
+class QPushButton;
+class QVBoxLayout;
 class QModelIndex;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -33,11 +38,20 @@ class AppContext;
 /// and Enter hands the value to the edit session of the file. The row shows
 /// the stored value until the session has applied the new one; a field the
 /// session holds an edit of is tinted. An edited file is read from its session.
+///
+/// *Set a slot...* under the material points one of its slots at a texture it
+/// can name (SlotDialog), a step of the edit session of its pack; the material
+/// and every model drawn after the step read the slot from the session.
 class Inspector : public QWidget
 {
     Q_OBJECT
 public:
     explicit Inspector(AppContext& context, QWidget* parent = nullptr);
+
+    /// The --material switch: "slot=<field|role>,texture=<chunk|pack|chunk>"
+    /// with "confirm=1" for the step without the question; it lands on the
+    /// material the Inspector shows, or the next one it shows.
+    void applyMaterialSwitch(const QString& settings);
 
 private:
     void show(const project::AssetEntry* asset);
@@ -68,8 +82,16 @@ private:
     void showParts();
     void highlightPart(int index);
     void showMaterial();
+    /// The material rows and *Set a slot...* under them.
+    void addMaterialSection(QVBoxLayout& layout);
     void showMaterialThumbnails();
     void openSlot(QTreeWidgetItem* item);
+    /// The question of a slot (SlotDialog), set to what the switch asks when
+    /// one is given; the step goes to the session of the pack of the material.
+    void setSlot(const std::optional<MaterialSwitch>& wanted);
+    /// The textures the open material can name: its own pack as its session
+    /// holds it and the system packs as the window shows them.
+    [[nodiscard]] std::vector<SlotChoice> materialChoices() const;
     /// Opens the script of the open map named `name`, a step from the map.
     void openMapScript(const QString& name);
     /// The value typed into the cell at `index` goes to the session of its
@@ -102,6 +124,9 @@ private:
     QTreeWidget* m_parts = nullptr;
     QLabel* m_materialTitle = nullptr;
     QTreeWidget* m_material = nullptr;
+    QPushButton* m_setSlot = nullptr;
+    /// What --material asked, for the material shown next.
+    std::optional<MaterialSwitch> m_wantedSlot;
     /// The place and the field of the edit applied last ("entity=33554756",
     /// "20"), the row brought into view when its section is shown again.
     QString m_lastEditLocator;

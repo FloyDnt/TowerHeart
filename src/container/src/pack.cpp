@@ -226,4 +226,24 @@ std::vector<std::pair<std::string, size_t>> Pack::recordHistogram() const
     return out;
 }
 
+std::optional<AssetRecord> recordAtOrByChunk(const Pack& pack, Span span, std::string_view chunk)
+{
+    const ByteSpan file = pack.bytes();
+    const std::optional<Record> stored =
+        span.end <= file.size() && span.size() > 4 ? parseRecord(file, span) : std::nullopt;
+    const Entry* field = stored ? stored->list.find(20) : nullptr;
+    if (field != nullptr && readLengthString(file, *field) == chunk) {
+        const Entry* name = stored->list.find(21);
+        return AssetRecord{*stored, std::string(chunk), name ? readLengthString(file, *name) : std::string(), span};
+    }
+    for (const Entry& item : pack.topList().entries) {
+        for (AssetRecord& record : recordsInItem(file, item)) {
+            if (record.chunk == chunk) {
+                return std::move(record);
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace th::container

@@ -75,6 +75,15 @@ struct AssetRecord
 /// opened one is.
 [[nodiscard]] std::vector<AssetRecord> recordsInItem(ByteSpan file, const Entry& item);
 
+class Pack;
+
+/// The record a catalog took at `span` of a pack: read there while the record
+/// at that place carries `chunk` in field 20, else looked up by its chunk in
+/// every item of the pack, since a pack the window shows with the pictures of
+/// an edit session may lay out otherwise than the file the catalog read. None
+/// when neither finds it.
+[[nodiscard]] std::optional<AssetRecord> recordAtOrByChunk(const Pack& pack, Span span, std::string_view chunk);
+
 /// Resource pack in memory. Parsing is lazy: the header and the top level
 /// list are read on open, records on demand. A pack opened from disk is a
 /// mapping of its file (see file::MappedFile), so only the pages the readers

@@ -3,6 +3,8 @@
 #include <th/export/export_job.hpp>
 #include <th/export/raw_exporter.hpp>
 
+#include <optional>
+
 namespace th::exporter {
 
 bool RawExporter::accepts(AssetKind kind) const
@@ -29,6 +31,36 @@ bool RawExporter::accepts(AssetKind kind) const
     default: return false;
     }
 }
+
+namespace {
+
+/// The bytes of the record of `asset`. The catalog indexes the records of
+/// the namespaces (templates, effects, actions, editor objects) as well as
+/// those of the main asset list, and records the span of each; only the main
+/// list has a lookup by chunk, so the span of the catalog entry is what a
+/// namespace record is cut by. A pack shown with the pictures of an edit
+/// session may lay out otherwise than the file the catalog read, so the span
+/// is checked against the chunk first.
+Result<ByteSpan> recordBytesOf(const container::Pack& pack, const project::Catalog* catalog, const AssetRef& asset)
+{
+    const project::AssetEntry* entry = catalog != nullptr ? catalog->find(asset) : nullptr;
+    const std::optional<container::AssetRecord> found =
+        entry != nullptr
+            ? container::recordAtOrByChunk(pack, Span{entry->offset, entry->offset + entry->size}, asset.chunk)
+            : std::nullopt;
+    if (found) {
+        return pack.recordBytes(*found);
+    }
+    if (entry != nullptr && entry->size > 0 && entry->offset + entry->size <= pack.bytes().size()) {
+        return pack.bytes().subspan(static_cast<size_t>(entry->offset), static_cast<size_t>(entry->size));
+    }
+    if (const container::AssetRecord* record = pack.findRecord(asset.chunk); record != nullptr) {
+        return pack.recordBytes(*record);
+    }
+    return Error("no record " + asset.chunk);
+}
+
+} // namespace
 
 Result<ExportOutput> RawExporter::run(const AssetRef& asset, const ExportTarget& target, const ExportOptions& options,
                                       const ExportContext& context, const ProgressCallback& progress,
@@ -72,18 +104,9 @@ Result<ExportOutput> RawExporter::run(const AssetRef& asset, const ExportTarget&
     if (cancel.cancelled()) {
         return Error(kCancelledMessage);
     }
-    // the catalog indexes the records of the namespaces (templates, effects,
-    // actions, editor objects) as well as those of the main asset list, and
-    // records the span of each; only the main list has a lookup by chunk, so
-    // the span of the catalog entry is what a namespace record is cut by
-    ByteSpan bytes;
-    const project::AssetEntry* entry = context.catalog != nullptr ? context.catalog->find(asset) : nullptr;
-    if (entry != nullptr && entry->size > 0 && entry->offset + entry->size <= (*pack)->bytes().size()) {
-        bytes = (*pack)->bytes().subspan(static_cast<size_t>(entry->offset), static_cast<size_t>(entry->size));
-    } else if (const container::AssetRecord* record = (*pack)->findRecord(asset.chunk); record != nullptr) {
-        bytes = (*pack)->recordBytes(*record);
-    } else {
-        return Error("no record " + asset.chunk + " in " + file::toUtf8(source));
+    Result<ByteSpan> bytes = recordBytesOf(**pack, context.catalog, asset);
+    if (!bytes) {
+        return Error(bytes.error().message + " in " + file::toUtf8(source));
     }
     const std::filesystem::path out = target.file(kRecordExtension);
     if (!options.overwrite && std::filesystem::exists(out)) {
@@ -94,11 +117,11 @@ Result<ExportOutput> RawExporter::run(const AssetRef& asset, const ExportTarget&
         return status.error();
     }
     progress({0.8f, "writing"});
-    if (const Status status = file::writeAll(out, bytes); !status) {
+    if (const Status status = file::writeAll(out, *bytes); !status) {
         return status.error();
     }
     output.written.push_back(out);
-    output.bytes = bytes.size();
+    output.bytes = bytes->size();
     return output;
 }
 

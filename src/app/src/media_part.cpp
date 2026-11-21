@@ -64,6 +64,15 @@ void MediaPart::openTexture(const AssetRef& ref)
         return;
     }
     const project::AssetEntry* entry = catalog->find(ref);
+    const std::filesystem::path shown = m_project.file()->gameRoot / ref.file;
+    if (entry == nullptr && !ref.chunk.empty() && m_project.packs().shows(shown)) {
+        // a texture added by an edit session: the catalog lists the pack as
+        // installed, the pack cache shows it with the pictures of its session
+        auto slot = std::make_shared<TextureSlot>();
+        slot->ref = ref;
+        startTextureJob(slot, shown);
+        return;
+    }
     if (entry == nullptr) {
         emit textureFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
         return;
@@ -91,13 +100,14 @@ void MediaPart::followFile(const std::string& file)
         return; // another picture is on its way and replaces this one
     }
     const project::AssetEntry* entry = catalog->find(*m_textureRef);
-    if (entry == nullptr) {
+    const std::filesystem::path shown = m_project.file()->gameRoot / m_textureRef->file;
+    if (entry == nullptr && !m_project.packs().shows(shown)) {
         return;
     }
     auto slot = std::make_shared<TextureSlot>();
     slot->ref = *m_textureRef;
     slot->reread = true;
-    startTextureJob(slot, entry->file);
+    startTextureJob(slot, entry != nullptr ? entry->file : shown);
 }
 
 void MediaPart::startTextureJob(const std::shared_ptr<TextureSlot>& slot, const std::filesystem::path& path)
@@ -399,11 +409,15 @@ Status MediaPart::readAction(ActionRead read, ActionSlot& slot, const JobsPart::
     if (!pack) {
         return Status(pack.error());
     }
-    const std::optional<container::Record> parsed = container::parseRecord((*pack)->bytes(), read.record.span);
-    if (!parsed) {
+    // the pack may be shown with the pictures of an edit session, laid out
+    // otherwise than the file the catalog read
+    const std::optional<container::AssetRecord> stored =
+        container::recordAtOrByChunk(**pack, read.record.span, read.record.chunk);
+    if (!stored) {
         return Status(Error("no record " + slot.ref.chunk + " in " + file::toUtf8(read.path)));
     }
-    read.record.record = *parsed;
+    read.record.record = stored->record;
+    read.record.span = stored->span;
     Result<effect::Action> action = effect::parseAction((*pack)->bytes(), read.record);
     if (!action) {
         return Status(action.error());

@@ -307,14 +307,15 @@ private:
 };
 
 /// The session holds an edit of a picture: a texture, a cube map or an
-/// interface picture given a picture, or a texture record added (the parts of
-/// a batch counted).
+/// interface picture given a picture, a texture record added, or a slot of a
+/// material pointed at a texture (the parts of a batch counted).
 [[nodiscard]] bool holdsTextureEdits(const EditSession& session);
 
 /// The original bytes of the file with the picture edits of the session
-/// applied again in their order (every picture given and every texture record
-/// added) and nothing else of the session: a reader that wants the pictures
-/// of the session and the other records as installed reads these. A picture
+/// applied again in their order (every picture given, every texture record
+/// added and every slot pointed at a texture) and nothing else of the
+/// session: a reader that wants the pictures of the session and the other
+/// records as installed reads these. A picture
 /// that keeps its record as it is writes its levels in place, so the result
 /// lays out as the original does; one of another size, format or count of
 /// levels, or a texture added, moves what lies behind it.

@@ -31,7 +31,12 @@ namespace th::app {
 /// the inspector follows that highlight), --overlays "skeleton,bounds"
 /// switches viewer overlays on beforehand, --texture "channel=a,face=3" says
 /// how the picture is to be shown ("replace=@<file>" or "replace=<file>|<chunk>"
-/// then offers a new picture to it, "confirm=1" without the question), --window
+/// then offers a new picture to it, "confirm=1" without the question; the words of
+/// a form, "size=picture,format=dxt5,levels=top,normal=turn", ask the record of
+/// another shape, "add=<name>" a texture added beside the one open, six
+/// "@<file>" joined by ";" the faces of a cube map), --material
+/// "slot=<field|role>,texture=<chunk|pack|chunk>" points a slot of the material
+/// the Inspector shows at a texture ("confirm=1" without the question), --window
 /// "select=<walk or name>,language=french,hidden=on,zoom=fit" says how a window
 /// of the interface is shown (the control selected, the language of its texts,
 /// the controls its record does not mark visible drawn), --view "scene|front|side|top|selected,..."
@@ -138,6 +143,7 @@ struct Switches
     std::optional<std::string> part;
     std::string overlays;
     std::string texture;
+    std::string material;
     std::string view;
     std::string mapShow;
     std::string mapEnvironment;

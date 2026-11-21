@@ -231,6 +231,15 @@ std::string withFinalNewline(std::string text)
 Result<ByteSpan> recordBytes(const AssetRef& asset, const container::Pack& pack, const ExportContext& context)
 {
     const project::AssetEntry* entry = context.catalog != nullptr ? context.catalog->find(asset) : nullptr;
+    // a pack shown with the pictures of an edit session may lay out otherwise
+    // than the file the catalog read, so the span is checked against the chunk
+    const std::optional<container::AssetRecord> found =
+        entry != nullptr && !asset.chunk.empty()
+            ? container::recordAtOrByChunk(pack, Span{entry->offset, entry->offset + entry->size}, asset.chunk)
+            : std::nullopt;
+    if (found) {
+        return pack.recordBytes(*found);
+    }
     if (entry != nullptr && entry->size > 0 && entry->offset + entry->size <= pack.bytes().size()) {
         return pack.bytes().subspan(static_cast<size_t>(entry->offset), static_cast<size_t>(entry->size));
     }

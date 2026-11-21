@@ -123,7 +123,7 @@ TEST_CASE("a texture of another shape, a texture added and a slot set are steps 
     CHECK(bytesOf(session) == all);
 }
 
-TEST_CASE("the pictures of a session are its picture edits on the original and nothing else", "[texture][edit]")
+TEST_CASE("the pictures of a session are its picture edits on the original", "[texture][edit]")
 {
     const lab::EditSession session = threeEdits();
     CHECK(lab::holdsTextureEdits(session));
@@ -136,7 +136,25 @@ TEST_CASE("the pictures of a session are its picture edits on the original and n
     REQUIRE(shown);
     Result<geometry::Material> metal = geometry::GeometryLoader(*shown).loadMaterial(kFormsMetal);
     REQUIRE(metal);
-    CHECK(metal->slot(44) == nullptr); // the slot set is no picture edit: the material as installed
+    REQUIRE(metal->slot(44) != nullptr); // a slot pointed at a texture is shown with the pictures
+    CHECK(metal->slot(44)->chunk == kAdded);
+}
+
+TEST_CASE("the pictures of a session leave out the edits that draw no picture", "[texture][edit]")
+{
+    lab::EditSession session = threeEdits();
+    lab::EditRequest renamed;
+    renamed.locator = lab::EditLocator::record(kFormsMetal);
+    renamed.field = "21";
+    renamed.value.text = "renamed";
+    REQUIRE(session.apply(renamed));
+    Result<Bytes> pictures = lab::sessionPictures(session);
+    REQUIRE(pictures);
+    Result<container::Pack> shown = container::Pack::fromMemory(Bytes(*pictures));
+    REQUIRE(shown);
+    const container::AssetRecord* metal = shown->findRecord(kFormsMetal);
+    REQUIRE(metal != nullptr);
+    CHECK(metal->name == "metal");
 }
 
 TEST_CASE("a refused form or slot leaves the session as it was", "[texture][edit]")
@@ -219,4 +237,25 @@ TEST_CASE("a picture line asks a form and names six faces; a slot line names its
     REQUIRE(copy);
     CHECK(copy->newName == "added.dds");
     std::filesystem::remove_all(scratch);
+}
+
+TEST_CASE("a record a catalog found is found again in a pack its pictures moved", "[texture][edit]")
+{
+    const Bytes original = formsPack();
+    Result<container::Pack> before = container::Pack::fromMemory(Bytes(original));
+    REQUIRE(before);
+    const container::AssetRecord* metal = before->findRecord(kFormsMetal);
+    REQUIRE(metal != nullptr);
+    const Span catalogued = metal->span;
+    const lab::EditSession session = threeEdits();
+    Result<Bytes> pictures = lab::sessionPictures(session);
+    REQUIRE(pictures);
+    Result<container::Pack> shown = container::Pack::fromMemory(Bytes(*pictures));
+    REQUIRE(shown);
+    const std::optional<container::AssetRecord> moved = container::recordAtOrByChunk(*shown, catalogued, kFormsMetal);
+    REQUIRE(moved);
+    CHECK(moved->span.offset != catalogued.offset); // the texture before it grew
+    CHECK(moved->chunk == kFormsMetal);
+    CHECK(container::recordAtOrByChunk(*before, catalogued, kFormsMetal)->span.offset == catalogued.offset);
+    CHECK_FALSE(container::recordAtOrByChunk(*shown, catalogued, "[TEST]MAT\\9"));
 }

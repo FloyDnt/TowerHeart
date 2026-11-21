@@ -306,18 +306,29 @@ TowerHeart.exe <project.thproj> --document text --edit "text=SYSTEM_RPK@MAINMENU
 
 The picture of a texture is replaced in its document: *Replace from a file...* takes a PNG, TGA or DDS file,
 and a texture row of the Assets panel dropped on the picture takes that texture of the game. A question says
-what will be written first: the size the picture is scaled to, the levels made by halving and the format it is
-encoded into (or a copy level by level when the picture has the format, size and levels of the record), and
-the materials of the pack that read the texture as a normal map, x in the alpha and y in the green. The step
+what will be written first and what the record keeps: it keeps its size, format and levels unless asked, and
+offers the size of the picture, another format, the whole chain or the top level alone where the game holds
+such a texture for its use (the materials, the terrain set and the windows of the pack say the use); a picture
+that looks like a normal map of the blue kind going into a texture read as a normal map is named, with a switch
+that turns it into the layout of the game (x in the alpha, y in the green). A cube map takes a DDS cube map or
+six pictures whose names end `_posx`, `_negx`, `_posy`, `_negy`, `_posz` and `_negz`, as the export writes them;
+an interface picture takes a picture, and the window document shows it from the session at once. *Add a
+texture...* adds a copy of the open texture under a name of its own, given a picture, and opens it. The step
 goes to the edit session of the pack (*Edit > Undo* "picture of Green_Beetle_Color copy.DDS"); the document, the
 slot thumbnails of the Inspector and every model or map read after it show the new picture, and *File > Save
-as mod folder* writes the pack with its recipe and the picture file. `--texture "replace=@<file>"` or
-`"replace=<file>|<chunk>"` offers a picture once the texture of `--open` shows (`confirm=1` makes the step
-without the question), and `--edit "texture=<chunk> @<file>"` is the line of a recipe:
+as mod folder* writes the pack with its recipe and the picture file. *Set a slot...* under the material in the
+Inspector points a slot at a texture of its pack or of a system pack, and the models drawn after the step show
+it. `--texture "replace=@<file>"` or `"replace=<file>|<chunk>"` offers a picture once the texture of `--open`
+shows (`size=picture`, `format=dxt5`, `levels=top`, `normal=turn` ask a form, `add=<name>` a texture added, six
+`@<file>` joined by `;` the faces of a cube map, `confirm=1` makes the step without the question), `--material
+"slot=<field|role>,texture=<chunk|pack|chunk>"` asks a slot of the material `--open` names, and `--edit
+"texture=<chunk> @<file>"` is the line of a recipe:
 
 ```powershell
 TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\9" --texture "replace=@brick.png"
 TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\9" --edit "texture=[FIRE_BEETLE]TX\9 @brick.png" --save-mod "$env:TEMP\mod"
+TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\0" --texture "replace=@brick.png,add=Brick,size=picture"
+TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]MAT\0" --material "slot=colour,texture=[FIRE_BEETLE]TX\2"
 ```
 
 The data tables of `System.psp` are edited in the *System tables* document (*View → System Tables*, *Open
@@ -572,7 +583,7 @@ thcli texture $pack "[FIRE_BEETLE]TX\0" --from "$game\Resources\Props Elf.prp|[E
 thcli texture $pack "[FIRE_BEETLE]TX\0" --picture brick.png --picture-size --format dxt5 --out Beetle.prp
 thcli texture $pack "[FIRE_BEETLE]TX\0" --add Brick.dds --picture brick.png --out Beetle.prp  # a texture added
 thcli material $pack "[FIRE_BEETLE]MAT\0"     # the slots of a material and the textures they name
-thcli material $pack "[FIRE_BEETLE]MAT\0" --slot colour --texture "[FIRE_BEETLE]TX\30" --out Beetle.prp
+thcli material $pack "[FIRE_BEETLE]MAT\0" --slot colour --texture "[FIRE_BEETLE]TX\2" --out Beetle.prp
 thcli sound $pack "[FIRE_BEETLE]SFX\10"        # codec, rate, channels, frames, loop
 thcli video "$game\Video\Attract.bik"          # size, frame rate, frames, audio track
 thcli video "$game\Video\Attract.bik" --frame 100 frame.tga   # one decoded frame
