@@ -389,11 +389,11 @@ void MediaPart::openAction(const AssetRef& ref)
     read.path = entry->file;
     read.root = m_project.file()->gameRoot;
     read.catalog = catalog;
-    // an action is a record of a namespace item, not of the main list, so it
-    // is read where the catalog found it rather than looked up by chunk
-    read.record.span = Span{entry->offset, entry->offset + entry->size};
+    // an action is a record of a namespace item, not of the main list: the
+    // catalog entry finds it again in the pack as the window shows it
     read.record.chunk = entry->chunk;
     read.record.name = entry->name;
+    read.entry = *entry;
     m_actionJob =
         m_jobs.runTracked(QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
                           [this, read, slot](const JobsPart::JobProgress& progress, const CancelToken& cancel) {
@@ -411,13 +411,15 @@ Status MediaPart::readAction(ActionRead read, ActionSlot& slot, const JobsPart::
     }
     // the pack may be shown with the pictures of an edit session, laid out
     // otherwise than the file the catalog read
-    const std::optional<container::AssetRecord> stored =
-        container::recordAtOrByChunk(**pack, read.record.span, read.record.chunk);
-    if (!stored) {
-        return Status(Error("no record " + slot.ref.chunk + " in " + file::toUtf8(read.path)));
+    const Result<Span> span = project::recordSpanIn(**pack, read.entry);
+    const std::optional<container::Record> parsed =
+        span ? container::parseRecord((*pack)->bytes(), *span) : std::nullopt;
+    if (!parsed) {
+        return Status(
+            Error(span ? "no record " + slot.ref.chunk + " in " + file::toUtf8(read.path) : span.error().message));
     }
-    read.record.record = stored->record;
-    read.record.span = stored->span;
+    read.record.record = *parsed;
+    read.record.span = *span;
     Result<effect::Action> action = effect::parseAction((*pack)->bytes(), read.record);
     if (!action) {
         return Status(action.error());

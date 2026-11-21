@@ -13,6 +13,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace th::container {
+class Pack;
+} // namespace th::container
+
 namespace th::project {
 
 using th::AssetKind;
@@ -123,5 +127,14 @@ private:
     CacheStats m_cacheStats;
     std::unordered_map<std::string, size_t> m_index; // AssetRef::toString() -> index in m_assets
 };
+
+/// The span of the record a catalogue entry names, found again in `pack`: the
+/// pack as installed, or as the window shows it with the pictures of an edit
+/// session, which may lay it out otherwise than the file the catalogue read. A
+/// record keyed by its chunk is read at the span of the entry while the record
+/// there carries the chunk, else looked up by the chunk; a script of the
+/// campaign item by the field path its key holds. The span of the entry is
+/// never taken on trust: a record not found again is an error that says so.
+[[nodiscard]] Result<Span> recordSpanIn(const container::Pack& pack, const AssetEntry& entry);
 
 } // namespace th::project

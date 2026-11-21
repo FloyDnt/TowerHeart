@@ -39,25 +39,24 @@ namespace {
 /// those of the main asset list, and records the span of each; only the main
 /// list has a lookup by chunk, so the span of the catalog entry is what a
 /// namespace record is cut by. A pack shown with the pictures of an edit
-/// session may lay out otherwise than the file the catalog read, so the span
-/// is checked against the chunk first.
+/// session may lay out otherwise than the file the catalog read, so the
+/// record is found again (project::recordSpanIn) and never cut at the span of
+/// the catalog on trust; without a catalog the main list is looked up by the
+/// chunk, and an asset without one names nothing.
 Result<ByteSpan> recordBytesOf(const container::Pack& pack, const project::Catalog* catalog, const AssetRef& asset)
 {
-    const project::AssetEntry* entry = catalog != nullptr ? catalog->find(asset) : nullptr;
-    const std::optional<container::AssetRecord> found =
-        entry != nullptr
-            ? container::recordAtOrByChunk(pack, Span{entry->offset, entry->offset + entry->size}, asset.chunk)
-            : std::nullopt;
-    if (found) {
-        return pack.recordBytes(*found);
+    if (const project::AssetEntry* entry = catalog != nullptr ? catalog->find(asset) : nullptr) {
+        Result<Span> span = project::recordSpanIn(pack, *entry);
+        if (!span) {
+            return span.error();
+        }
+        return pack.bytes().subspan(static_cast<size_t>(span->offset), static_cast<size_t>(span->size()));
     }
-    if (entry != nullptr && entry->size > 0 && entry->offset + entry->size <= pack.bytes().size()) {
-        return pack.bytes().subspan(static_cast<size_t>(entry->offset), static_cast<size_t>(entry->size));
+    const container::AssetRecord* record = asset.chunk.empty() ? nullptr : pack.findRecord(asset.chunk);
+    if (record == nullptr) {
+        return Error(asset.chunk.empty() ? std::string("the asset names no chunk") : "no record " + asset.chunk);
     }
-    if (const container::AssetRecord* record = pack.findRecord(asset.chunk); record != nullptr) {
-        return pack.recordBytes(*record);
-    }
-    return Error("no record " + asset.chunk);
+    return pack.recordBytes(*record);
 }
 
 } // namespace

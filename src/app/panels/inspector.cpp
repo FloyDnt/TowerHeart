@@ -1562,8 +1562,9 @@ void Inspector::show(const project::AssetEntry* asset)
 namespace {
 
 /// The bytes a catalog entry is read from: the bytes of the session of its
-/// pack, where the record is found by its chunk, or the pack as installed,
-/// where the catalog offset holds. `owner` keeps them alive.
+/// pack, where the record is found by its chunk, or the pack as the window
+/// shows it, where the record of the catalog entry is found again
+/// (project::recordSpanIn). `owner` keeps them alive.
 struct RecordView
 {
     std::shared_ptr<const void> owner;
@@ -1588,8 +1589,12 @@ std::optional<RecordView> recordView(AppContext& context, const project::AssetEn
     if (!pack) {
         return std::nullopt;
     }
-    const Span span{asset.offset, asset.offset + asset.size};
-    const std::optional<container::Record> record = container::parseRecord((*pack)->bytes(), span);
+    // a pack the window shows with the pictures of a session may lay out
+    // otherwise than the file the catalog read
+    const Result<Span> found = project::recordSpanIn(**pack, asset);
+    const Span span = found ? *found : Span{};
+    const std::optional<container::Record> record =
+        found ? container::parseRecord((*pack)->bytes(), span) : std::nullopt;
     if (!record) {
         return std::nullopt;
     }
