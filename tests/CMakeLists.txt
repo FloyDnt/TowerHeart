@@ -60,6 +60,8 @@ add_executable(th_tests
     unit/video_tests.cpp
     unit/template_index_tests.cpp
     unit/template_states_tests.cpp
+    unit/prop_states_research_tests.cpp
+    unit/piece_box_research_tests.cpp
     unit/map_stage_edit_tests.cpp
     unit/map_view_ask_tests.cpp
     unit/map_stage_tests.cpp
