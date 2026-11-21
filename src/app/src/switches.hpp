@@ -149,6 +149,11 @@ struct Switches
     std::string mapEnvironment;
     std::string mapStructureState;
     std::string mapStage;
+    /// --map-ints "<name>=<n>[,...]" and --map-save-slot <slot>: the meta ints
+    /// the stage of the map of --open is laid with, those of the slot first
+    /// and the pairs over them (map::parseMetaInts, save::readSlotFile).
+    std::string mapInts;
+    std::string mapSaveSlot;
     std::string sound;
     std::string video;
     std::string document;

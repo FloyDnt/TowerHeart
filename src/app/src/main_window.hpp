@@ -145,6 +145,9 @@ public:
     void applyMapEnvironment(const QString& name);
     /// --map-structure-state: the state the map of --open draws its pieces in.
     void applyMapStructureState(const QString& text);
+    /// --map-save-slot and --map-ints: the meta ints the stage of the map of
+    /// --open is laid with; a slot or a pair that does not read is logged.
+    void applyMapInts(const std::string& slot, const std::string& ints);
 
     /// Selects one entity of the open map by the name scripts address it with,
     /// by the label the editor shows, or by its record id, the way the --map-

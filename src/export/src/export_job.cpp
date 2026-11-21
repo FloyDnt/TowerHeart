@@ -143,6 +143,11 @@ json::Value optionsToJson(const ExportOptions& options)
         stage.push(script);
     }
     out.set("mapStage", std::move(stage));
+    json::Value ints = json::Value::object();
+    for (const auto& [name, value] : options.mapInts) {
+        ints.set(name, value);
+    }
+    out.set("mapInts", std::move(ints));
     out.set("preset", options.preset);
     return out;
 }
@@ -164,6 +169,9 @@ ExportOptions optionsFromJson(const json::Value& value)
     options.mapEmptyNodes = value.get("mapEmptyNodes").asBool(options.mapEmptyNodes);
     for (const json::Value& script : value.get("mapStage").asArray()) {
         options.mapStage.push_back(script.asString());
+    }
+    for (const auto& [name, number] : value.get("mapInts").asObject()) {
+        options.mapInts[name] = static_cast<i32>(number.asInt());
     }
     options.preset = value.get("preset").asString(options.preset);
     return options;

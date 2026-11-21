@@ -52,6 +52,7 @@
 #include <th/render/map_drag.hpp>
 #include <th/render/map_gizmo.hpp>
 #include <th/render/map_select.hpp>
+#include <th/save/slot.hpp>
 
 #include <QAction>
 #include <QActionGroup>
@@ -906,6 +907,16 @@ void MainWindow::applyMapStructureState(const QString& text)
         return;
     }
     m_context.setMapStateWhenOpened(state);
+}
+
+void MainWindow::applyMapInts(const std::string& slot, const std::string& ints)
+{
+    Result<map::MetaInts> given = save::metaIntsOf(slot.empty() ? std::filesystem::path() : file::fromUtf8(slot), ints);
+    if (!given) {
+        log::error("app", "--map-save-slot, --map-ints: {}", given.error().message);
+        return;
+    }
+    m_context.setMapIntsWhenOpened(std::move(*given));
 }
 
 void MainWindow::applyXml(const QString& settings)
@@ -2493,6 +2504,9 @@ void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<Lay
     }
     if (!switches.mapStage.empty()) {
         m_context.setMapStageWhenOpened(map::splitStageNames(switches.mapStage));
+    }
+    if (!switches.mapInts.empty() || !switches.mapSaveSlot.empty()) {
+        applyMapInts(switches.mapSaveSlot, switches.mapInts);
     }
     if (!switches.mapSelect.empty()) {
         applyMapSelect(textOf(switches.mapSelect));

@@ -6,6 +6,7 @@ th_add_library(th_image
         include/th/image/encode.hpp
         include/th/image/png.hpp
         include/th/image/loader.hpp
+        include/th/image/zlib.hpp
     SOURCES
         src/image.cpp
         src/colour565.hpp
@@ -14,6 +15,7 @@ th_add_library(th_image
         src/loader.cpp
         src/stb_codecs.hpp
         src/codec_stb.cpp
+        src/zlib.cpp
     PUBLIC_DEPS th::container
 )
 

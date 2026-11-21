@@ -4,6 +4,7 @@
 #include <th/core/job_system.hpp>
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
+#include <th/map/stage.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
@@ -52,6 +53,8 @@ struct ExportOptions
     /// order over kExportedState; empty for none. A map that lacks one, or
     /// holds one that is no stage, fails.
     std::vector<std::string> mapStage;
+    /// Maps: the meta ints the scripts of mapStage read (map::stageStates).
+    map::MetaInts mapInts;
     /// Name of the preset applyPreset() last set these fields from, "Custom"
     /// when none ever ran; report.json carries a run's choice under this name.
     std::string preset = "Custom";

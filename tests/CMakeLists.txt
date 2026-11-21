@@ -62,6 +62,8 @@ add_executable(th_tests
     unit/template_states_tests.cpp
     unit/prop_states_research_tests.cpp
     unit/piece_box_research_tests.cpp
+    unit/save_slot_tests.cpp
+    unit/meta_ints_tests.cpp
     unit/map_stage_edit_tests.cpp
     unit/map_view_ask_tests.cpp
     unit/map_stage_tests.cpp
@@ -179,7 +181,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/quest_edit.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/cell_text.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_cli_commands Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th::save th_cli_commands Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the

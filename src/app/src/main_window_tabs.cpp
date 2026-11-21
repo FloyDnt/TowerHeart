@@ -539,6 +539,7 @@ MapState MainWindow::captureMapState() const
     state.structureState = m_context.mapScene() ? m_context.mapScene()->objects.state : 0;
     if (m_context.mapScene()) {
         state.stage = m_context.mapScene()->objects.stage.scripts;
+        state.ints = m_context.mapScene()->objects.stage.ints;
     }
     const AppContext::CutsceneSelection& pick = m_context.cutsceneSelection();
     state.cutscene = CutscenePick{pick.body, pick.track, pick.event};
@@ -554,6 +555,7 @@ void MainWindow::wishState(Viewer viewer, const ParkedState& parked)
             m_pendingMapState = *map;
             m_context.setMapStateWhenOpened(map->structureState);
             m_context.setMapStageWhenOpened(map->stage);
+            m_context.setMapIntsWhenOpened(map->ints);
         } else if (const auto* model = std::get_if<ModelState>(&parked.state)) {
             m_context.viewModelWhenOpened(*model);
         }

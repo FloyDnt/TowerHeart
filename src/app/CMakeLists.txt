@@ -218,7 +218,7 @@ th_add_executable(th_app
         panels/dock_scroll_area.hpp
         panels/dock_scroll_area.cpp
         resources/app.qrc
-    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text th::effect th::interface Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
+    DEPS th::project th::export th::lab th::render th::map th::image th::audio th::video th::script th::text th::effect th::interface th::save Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets
 )
 
 if(Qt6Multimedia_FOUND)

@@ -40,7 +40,7 @@ add_library(th_cli_commands STATIC
 target_include_directories(th_cli_commands PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(th_cli_commands
     PUBLIC th::options th::project th::export th::lab th::geometry th::map th::image th::video th::script th::shader
-           th::effect th::audio th::text th::interface
+           th::effect th::audio th::text th::interface th::save
     PRIVATE cxxopts::cxxopts)
 set_target_properties(th_cli_commands PROPERTIES FOLDER "Apps")
 

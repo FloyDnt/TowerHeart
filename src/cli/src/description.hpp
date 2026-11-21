@@ -113,7 +113,7 @@ inline constexpr std::string_view kAssetKindNames[] = {
 /// The number of the contract between the tool and a script or a program
 /// that drives it: it goes up whenever the command line or an output changes
 /// in a way such a program would notice.
-inline constexpr int kContract = 13;
+inline constexpr int kContract = 14;
 
 /// An exit code of the tool and what it means.
 struct ExitCode

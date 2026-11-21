@@ -44,6 +44,12 @@ struct CallArgument
     /// of that global in the chunk, a SETGLOBAL of a literal, with no jump
     /// target between that write and the call.
     std::string global;
+    /// Dynamic, origin CALL: the global the call that wrote the register
+    /// called and its first argument where that is a string constant, so
+    /// GetMetaInt and "Buy_Spire" for SetState("BLOCK_010",
+    /// GetMetaInt("Buy_Spire")); empty for any other call.
+    std::string call;
+    std::string key;
 };
 
 /// The origin of a constant read through a global (CallArgument::global).
@@ -74,6 +80,31 @@ struct CallSite
 /// written once when one SETGLOBAL of the function and its nested ones names it.
 [[nodiscard]] std::vector<CallSite> callSites(const LuaFunction& function);
 [[nodiscard]] std::vector<CallSite> callSites(const LuaChunk& chunk);
+
+/// One conditional test of a function: EQ, LT or LE with the two operands RK
+/// reads (`expect` its A), or TEST with the register it tests in `left`
+/// (`expect` its C). The instruction after it is the jump the test skips
+/// when it does not hold.
+struct Branch
+{
+    u32 pc = 0;
+    OpCode op = OpCode::Test;
+    u16 expect = 0;
+    CallArgument left;
+    CallArgument right;
+};
+
+/// The calls and the tests of one function, in code order: what the paths
+/// through it are decided by (reach.hpp). The calls of its nested functions
+/// are not among them, and a global counts as written once over the function
+/// and its nested ones, as callSites counts it.
+struct CallFlow
+{
+    std::vector<CallSite> calls;
+    std::vector<Branch> branches;
+};
+
+[[nodiscard]] CallFlow callFlow(const LuaFunction& function);
 
 /// The argument as source text: "C_GATE", 0.5, true, nil, <Candidate> for a
 /// global read, ? for anything else dynamic.

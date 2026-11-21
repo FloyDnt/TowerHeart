@@ -109,6 +109,14 @@ constexpr Option kExportOptions[] = {
      .meaning = "a map goes out at the stage of the story the scripts named set, in order, over state 0; a map "
                 "that does not hold one of them, or holds one that sets a piece to several numbers, fails by its "
                 "name"},
+    {.name = "map-ints",
+     .kind = Kind::Text,
+     .placeholder = "<name>=<n>[,<name>=<n>]",
+     .meaning = "the meta ints the scripts of --map-stage read, over those of --map-save-slot"},
+    {.name = "map-save-slot",
+     .kind = Kind::File,
+     .placeholder = "<slot>",
+     .meaning = "a save slot of a profile: its meta table gives the meta ints of --map-stage"},
     {.name = "text", .meaning = "add the text of the installation - tables, quests, XML blocks"},
     {.name = "text-only", .meaning = "the text of the installation and nothing else"},
 };
@@ -119,8 +127,8 @@ constexpr Form kExportForms[] = {
               "[--preset Blender|Unity|Godot|Archive|Custom] [--texture-format png|tga|dds] [--mip N] [--flip] "
               "[--model-format gltf|glb|obj] [--embed-textures] [--animations own|all|none] "
               "[--audio-format wav|stored] [--video-format png-sequence|mp4] [--script-listing] "
-              "[--map-terrain-texture N] [--map-empty-nodes] [--map-stage <script>[,<script>]] [--text] "
-              "[--text-only]",
+              "[--map-terrain-texture N] [--map-empty-nodes] [--map-stage <script>[,<script>]] "
+              "[--map-ints <name>=<n>[,<name>=<n>]] [--map-save-slot <slot>] [--text] [--text-only]",
      .description = "export assets of the catalog and write report.json; same filters as catalog; --layout flat "
                     "drops the folders of the mirrored one, --cache reuses the index; dry-run prints the plan and "
                     "its collisions, writes nothing; --preset applied before the flags below, which override its "
@@ -129,7 +137,8 @@ constexpr Form kExportForms[] = {
                     "goes out in its rest pose; sounds: decoded 16 bit PCM, or the payload as stored; video: "
                     "numbered pictures and a wave file, or one MP4; scripts: a byte code listing beside every "
                     "source; maps: side of the baked landscape picture, 0 for none; maps: a node for every entity "
-                    "that draws nothing; maps: the states of a stage of the story; --text: the text of the "
+                    "that draws nothing; maps: the states of a stage of the story and the meta ints its scripts read; "
+                    "--text: the text of the "
                     "installation (string tables as CSV and JSON, "
                     "quests.json, the XML blocks) beside the assets the filters name, or on its own",
      .arguments = kExportArguments,
@@ -204,6 +213,13 @@ int applyExportOptions(const Args& args, exporter::ExportOptions& options)
         options = *withPreset;
     }
     applyFormatFlags(args, options);
+    Result<map::MetaInts> ints = metaIntsOf(args, "map-save-slot", "map-ints");
+    if (!ints) {
+        return fail(ints.error().message);
+    }
+    if (!ints->empty()) {
+        options.mapInts = std::move(*ints);
+    }
     return -1;
 }
 

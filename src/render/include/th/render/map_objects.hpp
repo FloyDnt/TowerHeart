@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -178,6 +179,9 @@ struct MapObjects
     /// The scripts of the map a stage can be made of, a base before what is
     /// laid over it (map::stageScripts); filled by whoever builds the scene.
     std::vector<map::ScriptStates> stageScripts;
+    /// The meta ints the scripts that set states read by a constant name
+    /// (ScriptStates::ints); filled by whoever builds the scene.
+    std::set<std::string> metaIntsRead;
 
     /// The state a piece is drawn in: the one the stage gives it, else `state`.
     [[nodiscard]] int stateOf(u32 entityId) const { return stage.stateOf(entityId, state); }

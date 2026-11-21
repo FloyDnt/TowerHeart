@@ -120,6 +120,7 @@ public:
         }
         scene->objects.state = slot.state;         // the state the objects are built in
         scene->objects.stage.scripts = slot.stage; // and the stage, read in placeObjects
+        scene->objects.stage.ints = slot.ints;
         m_stages.mark("terrain");
         if (Status placed = placeObjects(catalog, *parsed, *scene); !placed) {
             return placed;
@@ -193,10 +194,13 @@ private:
         };
         options.cancel = &m_cancel;
         options.state = scene.objects.state;
-        options.stage = stageOf(parsed, scene.objects.stage.scripts);
+        const map::MetaInts ints = scene.objects.stage.ints;
+        options.stage = stageOf(parsed, scene.objects.stage.scripts, ints);
+        options.stage.ints = ints;
         scene.objects = render::buildMapObjects(parsed, **templates, opener, options);
         scene.objects.stateCounts = map::structureStateCounts(parsed, **templates);
-        scene.objects.stageScripts = map::stageScripts(parsed);
+        scene.objects.stageScripts = map::stageScripts(parsed, ints);
+        scene.objects.metaIntsRead = metaIntsRead(parsed, ints);
         if (m_cancel.cancelled()) {
             return Status(Error(kCancelledMessage));
         }
@@ -207,19 +211,34 @@ private:
 
     /// The states the scripts of a stage give the pieces; a stage refused (a
     /// script the map lacks, or one that is no stage) is logged and draws none.
-    static map::StageStates stageOf(const map::Map& parsed, const std::vector<std::string>& scripts)
+    static map::StageStates stageOf(const map::Map& parsed, const std::vector<std::string>& scripts,
+                                    const map::MetaInts& ints)
     {
         if (scripts.empty()) {
             return {};
         }
-        Result<map::StageStates> stage = map::stageStates(parsed, scripts);
+        Result<map::StageStates> stage = map::stageStates(parsed, scripts, ints);
         if (!stage) {
             log::warning("app", "stage of {}: {}", parsed.mapId, stage.error().message);
             return {};
         }
-        log::info("app", "stage of {}: {} pieces set, {} sites read at run time, {} pieces the map lacks", parsed.mapId,
-                  stage->pieces.size(), stage->unfolded.size(), stage->missing.size());
+        log::info("app",
+                  "stage of {}: {} pieces set, {} sites read at run time, {} pieces the map lacks; meta ints {}, {} "
+                  "sites undecided",
+                  parsed.mapId, stage->pieces.size(), stage->unfolded.size(), stage->missing.size(),
+                  ints.empty() ? std::string("none") : map::metaIntsText(ints), stage->undecided.size());
         return std::move(*stage);
+    }
+
+    /// The meta ints the scripts that set states read by a constant name: what
+    /// the Map panel offers to give.
+    static std::set<std::string> metaIntsRead(const map::Map& parsed, const map::MetaInts& ints)
+    {
+        std::set<std::string> out;
+        for (const map::ScriptStates& script : map::scriptStates(parsed, ints)) {
+            out.insert(script.ints.begin(), script.ints.end());
+        }
+        return out;
     }
 
     /// The terrain textures, the lighting and the markers: what does not read
@@ -287,6 +306,7 @@ void MapPart::open(const AssetRef& ref)
     if (entry == nullptr || entry->kind != AssetKind::Map) {
         m_openState = 0; // asked for the map that does not open
         m_openStage.clear();
+        m_openInts.clear();
     }
     if (entry == nullptr) {
         emit mapFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
@@ -347,6 +367,13 @@ void MapPart::setViewStage(const std::vector<std::string>& scripts)
     }
 }
 
+void MapPart::setViewInts(const map::MetaInts& ints)
+{
+    if (m_mapScene && m_view.askInts(ints)) {
+        reloadMap();
+    }
+}
+
 void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<const Bytes> bytes, bool reload,
                           std::optional<EditSessions::MapSelection> selection)
 {
@@ -364,6 +391,7 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     // a map opens in state 0, or in the one it was left in
     slot->state = reload ? m_view.asked().state : std::exchange(m_openState, 0);
     slot->stage = reload ? m_view.asked().stage : std::exchange(m_openStage, {});
+    slot->ints = reload ? m_view.asked().ints : std::exchange(m_openInts, {});
     slot->ticket = m_view.reading();
     if (selection) {
         slot->selection = std::move(*selection);
@@ -391,13 +419,15 @@ void MapPart::cancelOpen()
     m_pendingScriptRef.reset();
     m_openState = 0;
     m_openStage.clear();
+    m_openInts.clear();
     resetAsks();
 }
 
 void MapPart::resetAsks()
 {
     if (m_mapScene) {
-        m_view.shown(MapView{m_mapScene->objects.state, m_mapScene->objects.stage.scripts});
+        m_view.shown(
+            MapView{m_mapScene->objects.state, m_mapScene->objects.stage.scripts, m_mapScene->objects.stage.ints});
     }
 }
 

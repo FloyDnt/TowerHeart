@@ -646,7 +646,7 @@ Status applyStage(const map::Map& map, const ExportOptions& options, MapGltfScen
     if (options.mapStage.empty()) {
         return Status::success();
     }
-    Result<map::StageStates> stage = map::stageStates(map, options.mapStage);
+    Result<map::StageStates> stage = map::stageStates(map, options.mapStage, options.mapInts);
     if (!stage) {
         return Status(stage.error());
     }
@@ -656,6 +656,13 @@ Status applyStage(const map::Map& map, const ExportOptions& options, MapGltfScen
         scripts.push(script);
     }
     built.scene.extras.set("stage", std::move(scripts));
+    if (!options.mapInts.empty()) {
+        json::Value ints = json::Value::object();
+        for (const auto& [name, value] : options.mapInts) {
+            ints.set(name, value);
+        }
+        built.scene.extras.set("metaInts", std::move(ints));
+    }
     return Status::success();
 }
 

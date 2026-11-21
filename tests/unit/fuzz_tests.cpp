@@ -15,6 +15,7 @@
 #include "lzx_builders.hpp"
 #include "map_builders.hpp"
 #include "mini_pack.hpp"
+#include "save_builders.hpp"
 #include "shader_builders.hpp"
 #include "test_env.hpp"
 #include "text_builders.hpp"
@@ -46,6 +47,7 @@
 #include <th/map/script_calls.hpp>
 #include <th/map/script_index.hpp>
 #include <th/map/texture_set.hpp>
+#include <th/save/slot.hpp>
 #include <th/script/call_sites.hpp>
 #include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
@@ -137,6 +139,21 @@ const std::filesystem::path& recipeGame()
 
 /// A recipe of a mod folder, which comes from elsewhere: the JSON text read,
 /// then its edits replayed on the file it names.
+/// A save slot of two meta ints.
+Bytes slotSeed()
+{
+    return slotFile({{"Buy_Throne", 3}, {"TOWER@TO_CRANE", 1}});
+}
+
+/// A save slot: the inflater and the meta table on any bytes, a refusal or a
+/// table whose values pair with its names.
+void runSlot(ByteSpan input)
+{
+    if (const Result<save::Slot> slot = save::readSlot(input)) {
+        (void)slot->metaInts();
+    }
+}
+
 void runRecipe(ByteSpan input)
 {
     if (const Result<json::Value> recipe = json::parse(asText(input))) {
@@ -1073,9 +1090,9 @@ const std::vector<Suite>& suites()
                        packs,
                        gameFiles({walkPlane, "Resources/Interface Patch.prp"}),
                        gameFiles({"Resources/System.psp"})});
-        out.push_back({{"recipe", runRecipe}, only({seedOf("recipe", recipeSeed())}), [](const std::filesystem::path&) {
-                           return std::vector<fuzz::Seed>{};
-                       }});
+        const auto none = [](const std::filesystem::path&) { return std::vector<fuzz::Seed>{}; };
+        out.push_back({{"recipe", runRecipe}, only({seedOf("recipe", recipeSeed())}), none});
+        out.push_back({{"slot", runSlot}, only({seedOf("slot", slotSeed())}), none});
         out.push_back({{"tree", runTree},
                        [packs] {
                            std::vector<fuzz::Seed> seeds = packs();

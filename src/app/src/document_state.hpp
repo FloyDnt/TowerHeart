@@ -7,6 +7,7 @@
 #include <th/lab/texture_forms.hpp>
 
 #include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -223,8 +224,10 @@ struct MapState
     std::vector<bool> groups;
     int environment = 0;
     int structureState = 0;
-    /// The scripts of the stage drawn over it, in their order.
+    /// The scripts of the stage drawn over it, in their order, and the meta
+    /// ints they were laid with.
     std::vector<std::string> stage;
+    std::map<std::string, i32> ints;
     CutscenePick cutscene;
 };
 

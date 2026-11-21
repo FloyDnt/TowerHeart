@@ -1,6 +1,7 @@
 #include <th/script/call_sites.hpp>
 
 #include <array>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -134,7 +135,7 @@ public:
         : m_function(function), m_writes(writes), m_targets(targetCounts(function))
     {}
 
-    void run(std::vector<CallSite>& out)
+    void run(CallFlow& out)
     {
         for (u32 pc = 0; pc < m_function.code.size(); ++pc) {
             const Instruction in = decodeInstruction(m_function.code[pc]);
@@ -142,7 +143,8 @@ public:
                 write(in.a, dynamic("UNKNOWN"), pc);
                 continue;
             }
-            step(in, pc, out);
+            branch(in, pc, out.branches);
+            step(in, pc, out.calls);
         }
     }
 
@@ -175,6 +177,23 @@ private:
         m_slots[reg].value = std::move(value);
         m_slots[reg].setPc = pc;
         m_slots[reg].folded = false;
+    }
+
+    /// An RK operand: a constant from kMaxStack on, a register below it.
+    CallArgument rk(u32 operand, u32 pc) const
+    {
+        return operand >= kMaxStack ? constant(m_function, operand - kMaxStack) : read(operand, pc);
+    }
+
+    /// EQ, LT, LE and TEST, with what their operands hold.
+    void branch(const Instruction& in, u32 pc, std::vector<Branch>& out) const
+    {
+        const OpCode op = in.op();
+        if (op == OpCode::Eq || op == OpCode::Lt || op == OpCode::Le) {
+            out.push_back(Branch{pc, op, in.a, rk(in.b, pc), rk(in.c, pc)});
+        } else if (op == OpCode::Test) {
+            out.push_back(Branch{pc, op, in.c, read(in.b, pc), {}});
+        }
     }
 
     std::string globalName(u32 index) const
@@ -318,13 +337,19 @@ private:
                 site.arguments.push_back(read(reg, pc));
             }
         }
+        // the first result says which call gave it: GetMetaInt("Buy_Spire")
+        CallArgument result = dynamic("CALL");
+        result.call = site.function;
+        if (!site.arguments.empty() && site.arguments[0].kind == ArgKind::String) {
+            result.key = site.arguments[0].text;
+        }
         out.push_back(std::move(site));
         // the results land in R(A) upwards and everything above them is free
         forget(in.a);
-        if (in.c == 0) {
-            write(in.a, dynamic("CALL"), pc);
+        if (in.c == 0 || in.c > 1) {
+            write(in.a, std::move(result), pc);
         }
-        for (u32 i = 0; i + 1 < in.c; ++i) {
+        for (u32 i = 1; i + 1 < in.c; ++i) {
             write(in.a + i, dynamic("CALL"), pc);
         }
     }
@@ -351,7 +376,9 @@ std::string quoted(const std::string& text)
 
 void collectSites(const LuaFunction& function, const GlobalWrites& writes, std::vector<CallSite>& out)
 {
-    Pass(function, writes).run(out);
+    CallFlow flow;
+    Pass(function, writes).run(flow);
+    out.insert(out.end(), std::make_move_iterator(flow.calls.begin()), std::make_move_iterator(flow.calls.end()));
     for (const LuaFunction& child : function.children) {
         collectSites(child, writes, out);
     }
@@ -371,6 +398,15 @@ std::vector<CallSite> callSites(const LuaFunction& function)
 std::vector<CallSite> callSites(const LuaChunk& chunk)
 {
     return callSites(chunk.main);
+}
+
+CallFlow callFlow(const LuaFunction& function)
+{
+    GlobalWrites writes;
+    countGlobalWrites(function, writes);
+    CallFlow flow;
+    Pass(function, writes).run(flow);
+    return flow;
 }
 
 std::string argumentText(const CallArgument& argument)

@@ -35,6 +35,7 @@
 #include <th/project/installation_packs.hpp>
 #include <th/project/pack_cache.hpp>
 #include <th/project/pack_scripts.hpp>
+#include <th/save/slot.hpp>
 #include <th/script/lua50.hpp>
 #include <th/text/localisation.hpp>
 #include <th/text/quests.hpp>
@@ -582,6 +583,13 @@ std::shared_ptr<map::TemplateIndex> templateIndexOf(const std::filesystem::path&
     auto shared = std::make_shared<map::TemplateIndex>(std::move(*index));
     built[key] = shared;
     return shared;
+}
+
+Result<map::MetaInts> metaIntsOf(const Args& args, std::string_view slotOption, std::string_view intsOption)
+{
+    const std::string slot = args.get(std::string(slotOption));
+    return save::metaIntsOf(slot.empty() ? std::filesystem::path() : file::fromUtf8(slot),
+                            args.get(std::string(intsOption)));
 }
 
 /// How a session of this installation finds a template by its global id.

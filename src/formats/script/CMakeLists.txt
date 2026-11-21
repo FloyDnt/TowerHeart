@@ -4,6 +4,7 @@ th_add_library(th_script
         include/th/script/call_sites.hpp
         include/th/script/compile.hpp
         include/th/script/lua50.hpp
+        include/th/script/reach.hpp
     SOURCES
         src/call_sites.cpp
         src/compile.cpp
@@ -11,6 +12,7 @@ th_add_library(th_script
         src/lua50.cpp
         src/disassemble.cpp
         src/decompile.cpp
+        src/reach.cpp
     PUBLIC_DEPS th::container
     PRIVATE_DEPS lua50
 )

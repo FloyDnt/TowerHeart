@@ -189,6 +189,8 @@ public:
     void setMapStateWhenOpened(int state) { m_map.setStateWhenOpened(state); }
     void setMapViewStage(const std::vector<std::string>& scripts) { m_map.setViewStage(scripts); }
     void setMapStageWhenOpened(std::vector<std::string> scripts) { m_map.setStageWhenOpened(std::move(scripts)); }
+    void setMapViewInts(const map::MetaInts& ints) { m_map.setViewInts(ints); }
+    void setMapIntsWhenOpened(map::MetaInts ints) { m_map.setIntsWhenOpened(std::move(ints)); }
     [[nodiscard]] const render::MapPick* mapPick() const { return m_map.pick(); }
     [[nodiscard]] const map::Entity* mapEntity() const { return m_map.entity(); }
     [[nodiscard]] const map::ObjectTemplate* mapTemplate() const { return m_map.entityTemplate(); }

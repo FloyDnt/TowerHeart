@@ -1161,6 +1161,15 @@ TEST_CASE("the tower goes out at a stage of the story", "[map][export][stage][ga
     CHECK(csv.find(level + "\n") != std::string::npos);
     CHECK(csv != buildEntityCsv(EntityReport{*parsed, *index}));
 
+    // the ints a script left out without them reads: the throne bought at 3
+    ExportOptions bought = options;
+    bought.mapStage = {"_S03_Fixed", "CS Buyable - OnEnd CS"};
+    bought.mapInts = {{"Buy_Throne", 3}};
+    const Result<MapGltfScene> withInts = buildMapGltfScene(*parsed, *index, context, bought, warnings);
+    REQUIRE(withInts);
+    CHECK(withInts->stage.stateOf(33'554'446, -1) == 3);
+    CHECK(withInts->scene.extras.get("metaInts").get("Buy_Throne").asInt() == 3);
+
     // a script the map does not hold fails the map by its name
     options.mapStage = {"_S03_Fixed", "nowhere"};
     const Result<MapGltfScene> refused = buildMapGltfScene(*parsed, *index, context, options, warnings);

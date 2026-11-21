@@ -22,6 +22,7 @@
 
 #include <cstring>
 #include <limits>
+#include <string>
 
 namespace th::image::stb {
 
@@ -65,6 +66,46 @@ bool resize(const Rgba8Picture& in, Rgba8Picture& out)
     return stbir_resize_uint8_linear(in.pixels.data(), static_cast<int>(in.width), static_cast<int>(in.height), 0,
                                      out.pixels.data(), static_cast<int>(out.width), static_cast<int>(out.height), 0,
                                      STBIR_4CHANNEL) != nullptr;
+}
+
+Result<Bytes> inflate(ByteSpan stream, size_t size)
+{
+    constexpr size_t kLargest = static_cast<size_t>(std::numeric_limits<int>::max());
+    if (stream.size() > kLargest || size > kLargest - 1) {
+        return Error("the stream is larger than the decoder takes");
+    }
+    // deflate gives at most 1032 bytes for a byte of its stream, and a zlib
+    // stream ends in the Adler-32 of what it holds
+    constexpr size_t kMostPerByte = 1032;
+    if (stream.size() < 6 || size > stream.size() * kMostPerByte) {
+        return Error("the stream cannot hold " + std::to_string(size) + " bytes");
+    }
+    // one byte more than asked for, so a stream that holds more is told apart
+    Bytes out(size + 1);
+    const int got =
+        stbi_zlib_decode_buffer(reinterpret_cast<char*>(out.data()), static_cast<int>(out.size()),
+                                reinterpret_cast<const char*>(stream.data()), static_cast<int>(stream.size()));
+    if (got < 0) {
+        const char* reason = stbi_failure_reason();
+        return Error(std::string("the zlib stream is broken: ") + (reason != nullptr ? reason : "unknown reason"));
+    }
+    if (static_cast<size_t>(got) != size) {
+        return Error("the zlib stream holds " + std::to_string(got) + " bytes, not " + std::to_string(size));
+    }
+    out.resize(size);
+    // the decoder leaves the checksum alone, so it is read here
+    u32 a = 1;
+    u32 b = 0;
+    for (const u8 byte : out) {
+        a = (a + byte) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    const u8* tail = stream.data() + stream.size() - 4;
+    const u32 stored = (u32{tail[0]} << 24) | (u32{tail[1]} << 16) | (u32{tail[2]} << 8) | u32{tail[3]};
+    if (stored != ((b << 16) | a)) {
+        return Error("the Adler-32 of the zlib stream does not match what it holds");
+    }
+    return out;
 }
 
 } // namespace th::image::stb

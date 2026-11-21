@@ -27,4 +27,8 @@ void dxt5Block(u8* out, const u8* rgba16);
 /// linear values.
 [[nodiscard]] bool resize(const Rgba8Picture& in, Rgba8Picture& out);
 
+/// The `size` bytes a zlib stream inflates to, with the decoder of the PNG
+/// reader; refused when the stream is broken or holds another count.
+[[nodiscard]] Result<Bytes> inflate(ByteSpan stream, size_t size);
+
 } // namespace th::image::stb
