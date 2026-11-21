@@ -83,6 +83,7 @@ add_executable(th_tests
     unit/texture_encode_tests.cpp
     unit/texture_edit_tests.cpp
     unit/texture_census_tests.cpp
+    unit/texture_forms_research_tests.cpp
     unit/texture_measure_tests.cpp
     unit/texture_replace_tests.cpp
     unit/picture_follow_tests.cpp
