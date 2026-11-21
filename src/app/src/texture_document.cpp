@@ -3,12 +3,14 @@
 #include "app_context.hpp"
 #include "template_drag.hpp"
 #include "texture_replace.hpp"
+#include "texture_replace_dialog.hpp"
 #include "texture_view.hpp"
 
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/lab/picture_edit.hpp>
 
 #include <QAbstractButton>
 #include <QButtonGroup>
@@ -21,6 +23,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QImage>
+#include <QInputDialog>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMimeData>
@@ -170,16 +173,23 @@ void TextureDocument::connectContext()
     connect(&m_context, &AppContext::textureReread, this, &TextureDocument::showReread);
     connect(&m_context, &AppContext::textureClosed, this, &TextureDocument::clear);
     connect(&m_context, &AppContext::projectClosed, this, &TextureDocument::clear);
+    connect(&m_context, &AppContext::picturesChanged, this, &TextureDocument::openAdded);
 }
 
 void TextureDocument::addReplace(QVBoxLayout& side)
 {
     m_replace = new QPushButton(QStringLiteral("Replace from a file..."));
-    m_replace->setToolTip(QStringLiteral("A PNG, TGA or DDS file as the picture of this texture, scaled to its size "
-                                         "and encoded into its format; a texture row of the Assets panel dropped on "
-                                         "the picture does the same with that texture"));
+    m_replace->setToolTip(QStringLiteral("A PNG, TGA or DDS file as the picture of this texture, a cube map or an "
+                                         "interface picture; a question says what the record keeps and what it takes "
+                                         "from the picture. A texture row of the Assets panel dropped on the picture "
+                                         "does the same with that texture"));
     side.addWidget(m_replace);
     connect(m_replace, &QPushButton::clicked, this, &TextureDocument::replaceFromFile);
+    m_add = new QPushButton(QStringLiteral("Add a texture..."));
+    m_add->setToolTip(QStringLiteral("A texture added beside this one: a copy of it under a name of its own, given a "
+                                     "picture; a slot of a material names it from the Inspector"));
+    side.addWidget(m_add);
+    connect(m_add, &QPushButton::clicked, this, &TextureDocument::addFromFile);
     setAcceptDrops(true);
 }
 
@@ -203,6 +213,7 @@ void TextureDocument::clear()
     m_face->setEnabled(false);
     m_faceLabel->setEnabled(false);
     m_replace->setEnabled(false);
+    m_add->setEnabled(false);
     m_view->clear();
 }
 
@@ -220,9 +231,7 @@ void TextureDocument::showTexture()
     }
     if (wanted.replace) {
         // after the picture is on screen, as a click on the button would come
-        QTimer::singleShot(0, this, [this, replace = *wanted.replace, confirm = wanted.confirm]() {
-            replaceBySwitch(replace, confirm);
-        });
+        QTimer::singleShot(0, this, [this, wanted]() { replaceBySwitch(wanted); });
     }
 }
 
@@ -241,23 +250,39 @@ void TextureDocument::showReread()
 bool TextureDocument::takesPicture() const
 {
     const std::shared_ptr<const AppContext::OpenTexture>& open = m_context.texture();
-    return open && open->recordClass == "(61,0,65,0)" && m_context.project().has_value();
+    return open && !open->recordClass.empty() && m_context.project().has_value();
 }
 
-std::vector<std::string> TextureDocument::normalMapsOf(const AssetRef& ref) const
+bool TextureDocument::isTexture() const
 {
-    const project::Catalog* catalog = m_context.catalog();
-    const project::AssetEntry* entry = catalog ? catalog->find(ref) : nullptr;
-    if (entry == nullptr) {
-        return {};
-    }
-    const Result<std::shared_ptr<const container::Pack>> pack = m_context.packs().open(entry->file);
-    return pack ? lab::normalMapReaders(**pack, ref.chunk) : std::vector<std::string>{};
+    const std::shared_ptr<const AppContext::OpenTexture>& open = m_context.texture();
+    return takesPicture() && open->recordClass == "(61,0,65,0)";
+}
+
+bool TextureDocument::isCubeMap() const
+{
+    const std::shared_ptr<const AppContext::OpenTexture>& open = m_context.texture();
+    return takesPicture() && open->recordClass == "(153,0,65,0)";
 }
 
 void TextureDocument::replaceFromFile()
 {
     if (!takesPicture()) {
+        return;
+    }
+    if (isCubeMap()) {
+        const QStringList paths = QFileDialog::getOpenFileNames(
+            this, QStringLiteral("Replace the faces of the cube map"), m_pictureFolder,
+            QStringLiteral("A DDS cube map, or six pictures ending _posx, _negx, _posy, _negy, _posz, _negz "
+                           "(*.png *.tga *.dds);;All files (*)"));
+        if (paths.size() == 1) {
+            m_pictureFolder = QFileInfo(paths.front()).absolutePath();
+            const std::filesystem::path file(paths.front().toStdWString());
+            offerPicture(lab::readPictureFile(file, file::toUtf8(file)));
+        } else if (!paths.isEmpty()) {
+            m_pictureFolder = QFileInfo(paths.front()).absolutePath();
+            offerFaceFiles(paths);
+        }
         return;
     }
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Replace from a file"), m_pictureFolder,
@@ -270,14 +295,53 @@ void TextureDocument::replaceFromFile()
     offerPicture(lab::readPictureFile(file, file::toUtf8(file)));
 }
 
-void TextureDocument::replaceBySwitch(const std::string& replace, bool confirm)
+void TextureDocument::addFromFile()
 {
-    const std::optional<project::ProjectFile>& session = m_context.project();
-    if (!takesPicture() || !session) {
-        log::warning("texture", "replace={}: the open picture is no texture record of a pack", replace);
+    const std::optional<AssetRef>& ref = m_context.textureRef();
+    if (!isTexture() || !ref) {
         return;
     }
-    m_confirmNext = confirm;
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+        this, QStringLiteral("Add a texture"),
+        QStringLiteral("The name of the texture added beside %1, a copy of it given a picture of its own:")
+            .arg(QString::fromStdString(ref->name)),
+        QLineEdit::Normal, QStringLiteral("%1 added").arg(QFileInfo(QString::fromStdString(ref->name)).baseName()),
+        &ok);
+    if (!ok || name.trimmed().isEmpty()) {
+        return;
+    }
+    const QString path =
+        QFileDialog::getOpenFileName(this, QStringLiteral("The picture of the texture added"), m_pictureFolder,
+                                     QStringLiteral("Pictures (*.png *.tga *.dds);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    m_pictureFolder = QFileInfo(path).absolutePath();
+    m_addNext = name.trimmed().toStdString();
+    const std::filesystem::path file(path.toStdWString());
+    offerPicture(lab::readPictureFile(file, file::toUtf8(file)));
+}
+
+void TextureDocument::replaceBySwitch(const TextureState& wanted)
+{
+    const std::string& replace = *wanted.replace;
+    const std::optional<project::ProjectFile>& session = m_context.project();
+    if (!takesPicture() || !session) {
+        log::warning("texture", "replace={}: the open picture is no picture record of a pack", replace);
+        return;
+    }
+    m_confirmNext = wanted.confirm;
+    m_formNext = wanted.form;
+    m_addNext = wanted.add;
+    if (replace.starts_with('@') && replace.find("|@") != std::string::npos) {
+        QStringList paths;
+        for (const QString& part : QString::fromStdString(replace).split(QLatin1Char('|'), Qt::SkipEmptyParts)) {
+            paths.push_back(part.startsWith(QLatin1Char('@')) ? part.mid(1) : part);
+        }
+        offerFaces(paths);
+        return;
+    }
     if (replace.starts_with('@')) {
         const std::filesystem::path file = file::fromUtf8(replace.substr(1));
         offerPicture(lab::readPictureFile(file, file::toUtf8(file)));
@@ -286,51 +350,171 @@ void TextureDocument::replaceBySwitch(const std::string& replace, bool confirm)
     const size_t bar = replace.rfind('|');
     if (bar == std::string::npos) {
         m_confirmNext = false;
-        log::warning("texture", "replace={}: @<file> or <file>|<chunk>", replace);
+        log::warning("texture", "replace={}: @<file>, six @<file> joined by | or <file>|<chunk>", replace);
         return;
     }
     offerPicture(lab::readGameTexture(session->gameRoot, m_context.editKey(file::fromUtf8(replace.substr(0, bar))),
                                       replace.substr(bar + 1)));
 }
 
+void TextureDocument::offerFaceFiles(const QStringList& paths)
+{
+    std::vector<std::string> names;
+    for (const QString& path : paths) {
+        names.push_back(QFileInfo(path).fileName().toStdString());
+    }
+    Result<std::vector<size_t>> order = cubeFaceOrder(names);
+    if (!order) {
+        QMessageBox::warning(
+            this, QStringLiteral("Replace the faces"),
+            QStringLiteral("The faces are not replaced: %1").arg(QString::fromStdString(order.error().message)));
+        return;
+    }
+    QStringList ordered;
+    for (const size_t index : *order) {
+        ordered.push_back(paths[static_cast<qsizetype>(index)]);
+    }
+    offerFaces(ordered);
+}
+
+void TextureDocument::offerFaces(const QStringList& paths)
+{
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Texture;
+    for (const QString& path : paths) {
+        const std::filesystem::path file(path.toStdWString());
+        Result<lab::TexturePicture> face = lab::readPictureFile(file, file::toUtf8(file));
+        if (!face) {
+            m_confirmNext = false;
+            QMessageBox::warning(
+                this, QStringLiteral("Replace the faces"),
+                QStringLiteral("The faces are not replaced: %1").arg(QString::fromStdString(face.error().message)));
+            return;
+        }
+        request.faces.push_back(std::make_shared<const lab::TexturePicture>(std::move(*face)));
+    }
+    offerRequest(std::move(request));
+}
+
 void TextureDocument::offerPicture(Result<lab::TexturePicture> picture)
 {
+    if (!picture) {
+        m_confirmNext = false;
+        m_addNext.reset();
+        QMessageBox::warning(
+            this, QStringLiteral("Replace the picture"),
+            QStringLiteral("The picture is not replaced: %1").arg(QString::fromStdString(picture.error().message)));
+        return;
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Texture;
+    request.picture = std::make_shared<const lab::TexturePicture>(std::move(*picture));
+    offerRequest(std::move(request));
+}
+
+void TextureDocument::offerRequest(lab::EditRequest request)
+{
     const bool confirm = std::exchange(m_confirmNext, false);
+    const lab::TextureForm form = std::exchange(m_formNext, lab::TextureForm{});
+    const std::optional<std::string> add = std::exchange(m_addNext, std::nullopt);
     const std::optional<AssetRef>& ref = m_context.textureRef();
     if (!m_context.texture() || !ref) {
         return;
     }
-    const ReplaceOffer offer = offerFor(picture, *ref);
-    if (!offer.refusal.empty()) {
-        log::warning("texture", "{}: not replaced: {}", ref->name, offer.refusal);
-        QMessageBox::warning(
-            this, QStringLiteral("Replace the picture"),
-            QStringLiteral("The picture is not replaced: %1").arg(QString::fromStdString(offer.refusal)));
+    request.locator = lab::EditLocator::record(ref->chunk);
+    if (isTexture()) {
+        request.form = form;
+        offerTexture(std::move(request), *ref, confirm, add);
         return;
     }
-    if (!confirm) {
-        QMessageBox box(QMessageBox::Question, QStringLiteral("Replace the picture"),
-                        QString::fromStdString(offer.text), QMessageBox::NoButton, this);
-        QPushButton* yes = box.addButton(QStringLiteral("Replace"), QMessageBox::AcceptRole);
-        box.addButton(QMessageBox::Cancel);
-        box.setDefaultButton(yes);
-        box.exec();
-        if (box.clickedButton() != yes) {
-            return;
-        }
+    const ReplaceOffer offer = recordOffer(request, *ref);
+    if (!askOffer(offer, confirm, ref->name)) {
+        return;
     }
-    lab::EditRequest request;
-    request.kind = lab::EditRequest::Kind::Texture;
-    request.locator = lab::EditLocator::record(ref->chunk);
-    request.picture = std::make_shared<const lab::TexturePicture>(std::move(*picture));
     m_context.applyEdit(ref->file, std::move(request));
 }
 
-Result<lab::TextureTarget> TextureDocument::targetOf(const AssetRef& ref) const
+bool TextureDocument::askOffer(const ReplaceOffer& offer, bool confirm, const std::string& name)
 {
-    // the texture as the session of its pack will find it, or as installed
+    if (!offer.refusal.empty()) {
+        log::warning("texture", "{}: not replaced: {}", name, offer.refusal);
+        QMessageBox::warning(
+            this, QStringLiteral("Replace the picture"),
+            QStringLiteral("The picture is not replaced: %1").arg(QString::fromStdString(offer.refusal)));
+        return false;
+    }
+    if (confirm) {
+        return true;
+    }
+    QMessageBox box(QMessageBox::Question, QStringLiteral("Replace the picture"), QString::fromStdString(offer.text),
+                    QMessageBox::NoButton, this);
+    QPushButton* yes = box.addButton(QStringLiteral("Replace"), QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(yes);
+    box.exec();
+    return box.clickedButton() == yes;
+}
+
+void TextureDocument::offerTexture(lab::EditRequest request, const AssetRef& ref, bool confirm,
+                                   const std::optional<std::string>& add)
+{
+    Result<OfferInput> input = offerInputOf(*request.picture, ref);
+    if (!input) {
+        askOffer(ReplaceOffer{input.error().message, {}}, true, ref.name);
+        return;
+    }
+    if (!confirm) {
+        ReplaceDialog dialog(*input, request.form, this);
+        if (add) {
+            dialog.setWindowTitle(QStringLiteral("The picture of %1").arg(QString::fromStdString(*add)));
+        }
+        if (dialog.exec() != QDialog::Accepted) {
+            return;
+        }
+        request.form = dialog.form();
+    } else if (const ReplaceOffer offer = formOffer(*input, request.form); !offer.refusal.empty()) {
+        askOffer(offer, true, ref.name);
+        return;
+    }
+    if (!add) {
+        m_context.applyEdit(ref.file, std::move(request));
+        return;
+    }
+    addTexture(std::move(request), ref, *add);
+}
+
+void TextureDocument::addTexture(lab::EditRequest picture, const AssetRef& ref, const std::string& name)
+{
+    Result<lab::EditableFile> file = editableOf(ref);
+    Result<std::string> chunk = file ? lab::nextChunkBeside(*file, ref.chunk) : Result<std::string>(file.error());
+    if (!chunk) {
+        askOffer(ReplaceOffer{chunk.error().message, {}}, true, ref.name);
+        return;
+    }
+    lab::EditRequest copy;
+    copy.kind = lab::EditRequest::Kind::Copy;
+    copy.locator = lab::EditLocator::record(ref.chunk);
+    copy.newChunk = *chunk;
+    copy.newName = name;
+    picture.locator = lab::EditLocator::record(*chunk);
+    // the document turns to the texture added once the pack shows it
+    m_openAfterStep = AssetRef{AssetKind::Texture, ref.file, *chunk, name};
+    m_context.applyEditBatch(ref.file, str::format("texture {} added", name), {std::move(copy), std::move(picture)});
+}
+
+void TextureDocument::openAdded(const QString& file)
+{
+    if (m_openAfterStep && m_context.editKey(m_openAfterStep->file) == file.toStdString()) {
+        const AssetRef added = *std::exchange(m_openAfterStep, std::nullopt);
+        m_context.openAssetAs(added, TabUse::Step);
+    }
+}
+
+Result<lab::EditableFile> TextureDocument::editableOf(const AssetRef& ref) const
+{
+    // the pack as the session of its pack holds it, or as installed
     if (const EditSessions::Session session = m_context.editSession(ref.file)) {
-        return lab::textureTarget(session->file(), ref.chunk);
+        return session->file();
     }
     const project::Catalog* catalog = m_context.catalog();
     const project::AssetEntry* entry = catalog ? catalog->find(ref) : nullptr;
@@ -342,28 +526,63 @@ Result<lab::TextureTarget> TextureDocument::targetOf(const AssetRef& ref) const
         return pack.error();
     }
     const ByteSpan bytes = (*pack)->bytes();
-    Result<lab::EditableFile> file = lab::openEditable(Bytes(bytes.begin(), bytes.end()), file::extension(entry->file));
-    if (!file) {
-        return file.error();
-    }
-    return lab::textureTarget(*file, ref.chunk);
+    return lab::openEditable(Bytes(bytes.begin(), bytes.end()), file::extension(entry->file));
 }
 
-ReplaceOffer TextureDocument::offerFor(const Result<lab::TexturePicture>& picture, const AssetRef& ref) const
+Result<OfferInput> TextureDocument::offerInputOf(const lab::TexturePicture& picture, const AssetRef& ref) const
 {
-    if (!picture) {
-        return ReplaceOffer{picture.error().message, {}};
-    }
-    Result<lab::TextureTarget> target = targetOf(ref);
-    if (!target) {
-        return ReplaceOffer{target.error().message, {}};
-    }
-    Result<image::Image> image = lab::pictureImage(*picture);
+    Result<lab::EditableFile> file = editableOf(ref);
+    Result<lab::TextureTarget> target =
+        file ? lab::textureTarget(*file, ref.chunk) : Result<lab::TextureTarget>(file.error());
+    Result<image::Image> image = target ? lab::pictureImage(picture) : Result<image::Image>(target.error());
     if (!image) {
-        return ReplaceOffer{image.error().message, {}};
+        return image.error();
     }
-    // the rule the session writes by: the question says what the step will do
-    return replaceOffer(*target, lab::fitPicture(*target, *image), picture->text(), normalMapsOf(ref));
+    OfferInput out;
+    out.target = std::move(*target);
+    out.picture = std::move(*image);
+    out.pictureName = picture.text();
+    Result<container::Pack> pack = container::Pack::fromMemory(Bytes(file->bytes().begin(), file->bytes().end()));
+    out.uses = pack ? lab::textureUses(*pack, ref.chunk) : std::set<lab::TextureUse>{};
+    out.normalMapOf = pack ? lab::normalMapReaders(*pack, ref.chunk) : std::vector<std::string>{};
+    return out;
+}
+
+ReplaceOffer TextureDocument::recordOffer(const lab::EditRequest& request, const AssetRef& ref) const
+{
+    std::vector<image::Image> pictures;
+    for (const lab::TexturePicture* picture : request.pictures()) {
+        Result<image::Image> image = lab::pictureImage(*picture);
+        if (!image) {
+            return ReplaceOffer{image.error().message, {}};
+        }
+        pictures.push_back(std::move(*image));
+    }
+    Result<lab::EditableFile> file = editableOf(ref);
+    if (!file || pictures.empty()) {
+        return ReplaceOffer{file ? std::string("no picture") : file.error().message, {}};
+    }
+    const std::string source =
+        request.faces.empty() ? request.picture->text() : str::format("{} pictures", request.faces.size());
+    if (isCubeMap()) {
+        Result<lab::CubeTarget> target = lab::cubeTarget(*file, ref.chunk);
+        Result<lab::CubePlan> plan = target ? lab::planCube(*target, pictures) : Result<lab::CubePlan>(target.error());
+        return plan ? ReplaceOffer{{},
+                                   str::format("The six faces of {} are replaced: {}. The cube map keeps its size, "
+                                               "format and levels.",
+                                               ref.name, lab::cubePlanText(*plan, source))}
+                    : ReplaceOffer{plan.error().message, {}};
+    }
+    Result<lab::InterfaceTarget> target = lab::interfaceTarget(*file, ref.chunk);
+    Result<lab::InterfacePlan> plan =
+        target && pictures.size() == 1
+            ? lab::planInterfacePicture(*target, pictures.front())
+            : Result<lab::InterfacePlan>(target ? Error("an interface picture takes one picture") : target.error());
+    return plan
+               ? ReplaceOffer{{},
+                              str::format("The picture of {} ({}) is replaced: {}. It keeps its size and format.",
+                                          ref.name, lab::interfaceText(*target), lab::interfacePlanText(*plan, source))}
+               : ReplaceOffer{plan.error().message, {}};
 }
 
 void TextureDocument::dragEnterEvent(QDragEnterEvent* event)
@@ -506,6 +725,7 @@ void TextureDocument::describe()
     m_face->setEnabled(picture.cubeMap);
     m_faceLabel->setEnabled(picture.cubeMap);
     m_replace->setEnabled(takesPicture());
+    m_add->setEnabled(isTexture());
 }
 
 void TextureDocument::compose(bool keepView)

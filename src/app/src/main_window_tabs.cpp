@@ -231,6 +231,12 @@ bool MainWindow::assetTarget(const AssetRef& asked, TabTarget& target) const
         target.document.name = entry->name;
         return true;
     }
+    // a texture added by an edit session, which the catalog does not list
+    if (!asked.chunk.empty() && asked.kind == AssetKind::Texture) {
+        target.viewer = Viewer::Texture;
+        target.document.name = asked.name;
+        return true;
+    }
     // a loose audio or video file, catalogued or not
     if (!asked.chunk.empty()) {
         return false;

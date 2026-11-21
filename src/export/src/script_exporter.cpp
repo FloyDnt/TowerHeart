@@ -227,12 +227,17 @@ std::string withFinalNewline(std::string text)
 /// The bytes of the record the asset names, cut out of the pack. The catalog
 /// records the span of every record it indexes, which is the only way to reach
 /// one of a namespace: the lookup by chunk of a pack knows the main asset list
-/// alone.
+/// alone. The pack may be shown with the pictures of an edit session, laid out
+/// otherwise than the file the catalog read, so the record is found again
+/// (project::recordSpanIn) and never cut at the span of the catalog on trust.
 Result<ByteSpan> recordBytes(const AssetRef& asset, const container::Pack& pack, const ExportContext& context)
 {
-    const project::AssetEntry* entry = context.catalog != nullptr ? context.catalog->find(asset) : nullptr;
-    if (entry != nullptr && entry->size > 0 && entry->offset + entry->size <= pack.bytes().size()) {
-        return pack.bytes().subspan(static_cast<size_t>(entry->offset), static_cast<size_t>(entry->size));
+    if (const project::AssetEntry* entry = context.catalog != nullptr ? context.catalog->find(asset) : nullptr) {
+        Result<Span> span = project::recordSpanIn(pack, *entry);
+        if (!span) {
+            return span.error();
+        }
+        return pack.bytes().subspan(static_cast<size_t>(span->offset), static_cast<size_t>(span->size()));
     }
     if (const container::AssetRecord* record = pack.findRecord(asset.chunk); record != nullptr) {
         return pack.recordBytes(*record);

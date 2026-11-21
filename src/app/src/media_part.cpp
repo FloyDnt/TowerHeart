@@ -64,6 +64,15 @@ void MediaPart::openTexture(const AssetRef& ref)
         return;
     }
     const project::AssetEntry* entry = catalog->find(ref);
+    const std::filesystem::path shown = m_project.file()->gameRoot / ref.file;
+    if (entry == nullptr && !ref.chunk.empty() && m_project.packs().shows(shown)) {
+        // a texture added by an edit session: the catalog lists the pack as
+        // installed, the pack cache shows it with the pictures of its session
+        auto slot = std::make_shared<TextureSlot>();
+        slot->ref = ref;
+        startTextureJob(slot, shown);
+        return;
+    }
     if (entry == nullptr) {
         emit textureFailed(QStringLiteral("no asset %1 in the catalog").arg(QString::fromStdString(ref.toString())));
         return;
@@ -91,13 +100,14 @@ void MediaPart::followFile(const std::string& file)
         return; // another picture is on its way and replaces this one
     }
     const project::AssetEntry* entry = catalog->find(*m_textureRef);
-    if (entry == nullptr) {
+    const std::filesystem::path shown = m_project.file()->gameRoot / m_textureRef->file;
+    if (entry == nullptr && !m_project.packs().shows(shown)) {
         return;
     }
     auto slot = std::make_shared<TextureSlot>();
     slot->ref = *m_textureRef;
     slot->reread = true;
-    startTextureJob(slot, entry->file);
+    startTextureJob(slot, entry != nullptr ? entry->file : shown);
 }
 
 void MediaPart::startTextureJob(const std::shared_ptr<TextureSlot>& slot, const std::filesystem::path& path)
@@ -379,11 +389,11 @@ void MediaPart::openAction(const AssetRef& ref)
     read.path = entry->file;
     read.root = m_project.file()->gameRoot;
     read.catalog = catalog;
-    // an action is a record of a namespace item, not of the main list, so it
-    // is read where the catalog found it rather than looked up by chunk
-    read.record.span = Span{entry->offset, entry->offset + entry->size};
+    // an action is a record of a namespace item, not of the main list: the
+    // catalog entry finds it again in the pack as the window shows it
     read.record.chunk = entry->chunk;
     read.record.name = entry->name;
+    read.entry = *entry;
     m_actionJob =
         m_jobs.runTracked(QStringLiteral("Opening %1").arg(QString::fromStdString(entry->name)),
                           [this, read, slot](const JobsPart::JobProgress& progress, const CancelToken& cancel) {
@@ -399,11 +409,17 @@ Status MediaPart::readAction(ActionRead read, ActionSlot& slot, const JobsPart::
     if (!pack) {
         return Status(pack.error());
     }
-    const std::optional<container::Record> parsed = container::parseRecord((*pack)->bytes(), read.record.span);
+    // the pack may be shown with the pictures of an edit session, laid out
+    // otherwise than the file the catalog read
+    const Result<Span> span = project::recordSpanIn(**pack, read.entry);
+    const std::optional<container::Record> parsed =
+        span ? container::parseRecord((*pack)->bytes(), *span) : std::nullopt;
     if (!parsed) {
-        return Status(Error("no record " + slot.ref.chunk + " in " + file::toUtf8(read.path)));
+        return Status(
+            Error(span ? "no record " + slot.ref.chunk + " in " + file::toUtf8(read.path) : span.error().message));
     }
     read.record.record = *parsed;
+    read.record.span = *span;
     Result<effect::Action> action = effect::parseAction((*pack)->bytes(), read.record);
     if (!action) {
         return Status(action.error());

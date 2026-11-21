@@ -4,6 +4,7 @@
 
 #include <th/core/asset.hpp>
 #include <th/core/types.hpp>
+#include <th/lab/texture_forms.hpp>
 
 #include <array>
 #include <optional>
@@ -60,11 +61,17 @@ struct TextureState
     /// a texture of the game; confirm makes the step without the question.
     std::optional<std::string> replace;
     bool confirm = false;
+    /// What the replace asks beyond keeping the record as it is: "size=picture",
+    /// "format=dxt5", "levels=whole|top", "normal=turn".
+    lab::TextureForm form;
+    /// The picture goes to a texture added beside the open one under this name.
+    std::optional<std::string> add;
 };
 
 /// "channel=rgb|r|g|b|a", "face=3", "mip=2", "zoom=800" or "zoom=fit",
-/// "replace=@<file>" or "replace=<file>|<chunk>" and "confirm=1", comma
-/// separated, as the --texture switch spells them.
+/// "replace=@<file>" or "replace=<file>|<chunk>" (six "@<file>" joined by "|"
+/// for the faces of a cube map, +X to -Z), the words of a form, "add=<name>"
+/// and "confirm=1", comma separated, as the --texture switch spells them.
 [[nodiscard]] ReadState<TextureState> readTextureSwitch(std::string_view settings);
 
 /// How the window document shows a window. The --window switch fills what it

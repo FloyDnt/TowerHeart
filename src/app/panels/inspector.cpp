@@ -4,16 +4,19 @@
 #include "src/app_context.hpp"
 #include "src/material_view.hpp"
 #include "src/shortcut_table.hpp"
+#include "src/slot_dialog.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/container/tree.hpp>
 #include <th/core/file.hpp>
+#include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/effect/effect.hpp>
 #include <th/export/cutscene_view.hpp>
 #include <th/lab/edit.hpp>
 #include <th/lab/edit_session.hpp>
 #include <th/lab/schema.hpp>
+#include <th/lab/slot_edit.hpp>
 #include <th/map/map.hpp>
 #include <th/map/script_calls.hpp>
 #include <th/map/stage.hpp>
@@ -37,11 +40,13 @@
 #include <QPainter>
 #include <QPen>
 #include <QPixmap>
+#include <QPushButton>
 #include <QRectF>
 #include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QSize>
 #include <QStyledItemDelegate>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
@@ -51,6 +56,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace th::app {
@@ -548,7 +554,7 @@ Inspector::Inspector(AppContext& context, QWidget* parent) : QWidget(parent), m_
     layout->addWidget(m_materialTitle);
     // the slot rows are as tall as their thumbnails, so this list needs the
     // room the property tree gets
-    layout->addWidget(m_material, 2);
+    addMaterialSection(*layout);
     // an entity shows four sections at once, and the Map panel stands under
     // this dock: the sections scroll rather than push the window past the
     // screen
@@ -1294,8 +1300,13 @@ void Inspector::showMaterial()
     const std::shared_ptr<const AppContext::OpenMaterial>& open = m_context.material();
     m_materialTitle->setVisible(open != nullptr);
     m_material->setVisible(open != nullptr);
+    m_setSlot->setVisible(open != nullptr);
     if (!open) {
         return;
+    }
+    if (m_wantedSlot) {
+        // after the rows are on screen, as a click on the button would come
+        QTimer::singleShot(0, this, [this, wanted = *std::exchange(m_wantedSlot, std::nullopt)]() { setSlot(wanted); });
     }
     m_materialTitle->setText(QStringLiteral("Material %1").arg(QString::fromStdString(open->material.name)));
     m_materialTitle->setToolTip(QString::fromStdString(open->material.chunk));
@@ -1357,6 +1368,105 @@ void Inspector::openMapScript(const QString& name)
     if (const std::optional<AssetRef>& map = m_context.mapRef()) {
         m_context.openScript(AppContext::scriptRef(map->file, name.toStdString()), TabUse::Step);
     }
+}
+
+void Inspector::addMaterialSection(QVBoxLayout& layout)
+{
+    // the slot rows are as tall as their thumbnails, so this list needs the
+    // room the property tree gets
+    layout.addWidget(m_material, 2);
+    m_setSlot = new QPushButton(QStringLiteral("Set a slot..."));
+    m_setSlot->setToolTip(QStringLiteral("Points a slot of this material at a texture of its pack or of a system pack, "
+                                         "a step of the edit session of its pack"));
+    m_setSlot->setVisible(false);
+    layout.addWidget(m_setSlot);
+    connect(m_setSlot, &QPushButton::clicked, this, [this]() { setSlot(std::nullopt); });
+}
+
+void Inspector::applyMaterialSwitch(const QString& settings)
+{
+    Result<MaterialSwitch> wanted = readMaterialSwitch(settings.toStdString());
+    if (!wanted) {
+        log::warning("app", "{}", wanted.error().message);
+        return;
+    }
+    if (m_context.material()) {
+        setSlot(*wanted);
+        return;
+    }
+    m_wantedSlot = *wanted;
+}
+
+std::vector<SlotChoice> Inspector::materialChoices() const
+{
+    const std::shared_ptr<const AppContext::OpenMaterial>& open = m_context.material();
+    const std::optional<project::ProjectFile>& project = m_context.project();
+    if (!open || !project) {
+        return {};
+    }
+    std::optional<container::Pack> edited;
+    if (const EditSessions::Session session = m_context.editSession(open->ref.file)) {
+        Result<container::Pack> pack =
+            container::Pack::fromMemory(Bytes(session->bytes().begin(), session->bytes().end()));
+        edited = pack ? std::optional<container::Pack>(std::move(*pack)) : std::nullopt;
+    }
+    const Result<std::shared_ptr<const container::Pack>> installed =
+        m_context.packs().open(project->gameRoot / open->ref.file);
+    const container::Pack* own = edited ? &*edited : installed ? installed->get() : nullptr;
+    if (own == nullptr) {
+        return {};
+    }
+    std::vector<std::shared_ptr<const container::Pack>> held;
+    std::vector<std::pair<std::string, const container::Pack*>> system;
+    for (const char* relative :
+         {"Resources/System.psp", "Resources/System Content1.prp", "Resources/System Content2.prp"}) {
+        const Result<std::shared_ptr<const container::Pack>> pack =
+            m_context.packs().open(project->gameRoot / relative);
+        if (pack) {
+            held.push_back(*pack);
+            system.emplace_back(relative, pack->get());
+        }
+    }
+    return slotChoices(*own, system);
+}
+
+void Inspector::setSlot(const std::optional<MaterialSwitch>& wanted)
+{
+    const std::shared_ptr<const AppContext::OpenMaterial>& open = m_context.material();
+    if (!open) {
+        return;
+    }
+    std::vector<std::pair<lab::MaterialSlot, std::string>> rows;
+    for (const lab::MaterialSlot& slot : lab::slotsOfClass(open->material.shaderClass)) {
+        const geometry::TextureSlot* stored = open->material.slot(slot.field);
+        rows.emplace_back(slot, stored ? str::format("{} {}", stored->chunk, stored->name) : std::string("empty"));
+    }
+    std::vector<SlotChoice> choices = materialChoices();
+    SlotDialog dialog(open->material.shaderClass, std::move(rows), choices, this);
+    Result<lab::MaterialSlot> asked = wanted ? lab::slotOfWord(open->material.shaderClass, wanted->slot)
+                                             : Result<lab::MaterialSlot>(Error("no slot asked"));
+    if (wanted && !asked) {
+        log::warning("app", "--material: {}", asked.error().message);
+    }
+    const SlotChoice* named = wanted ? choiceNamed(choices, wanted->texture) : nullptr;
+    if (asked) {
+        dialog.preselect(asked->field, named);
+    }
+    const bool confirmed = wanted && wanted->confirm && asked && named != nullptr;
+    if (!confirmed && dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const std::optional<lab::MaterialSlot> slot = confirmed ? std::optional(*asked) : dialog.slot();
+    const SlotChoice* choice = confirmed ? named : dialog.choice();
+    if (!slot || choice == nullptr) {
+        return;
+    }
+    lab::EditRequest request;
+    request.kind = lab::EditRequest::Kind::Slot;
+    request.locator = lab::EditLocator::record(open->material.chunk);
+    request.field = std::to_string(slot->field);
+    request.slotTexture = choice->texture;
+    m_context.applyEdit(open->ref.file, std::move(request));
 }
 
 void Inspector::openSlot(QTreeWidgetItem* item)
@@ -1452,8 +1562,9 @@ void Inspector::show(const project::AssetEntry* asset)
 namespace {
 
 /// The bytes a catalog entry is read from: the bytes of the session of its
-/// pack, where the record is found by its chunk, or the pack as installed,
-/// where the catalog offset holds. `owner` keeps them alive.
+/// pack, where the record is found by its chunk, or the pack as the window
+/// shows it, where the record of the catalog entry is found again
+/// (project::recordSpanIn). `owner` keeps them alive.
 struct RecordView
 {
     std::shared_ptr<const void> owner;
@@ -1478,8 +1589,12 @@ std::optional<RecordView> recordView(AppContext& context, const project::AssetEn
     if (!pack) {
         return std::nullopt;
     }
-    const Span span{asset.offset, asset.offset + asset.size};
-    const std::optional<container::Record> record = container::parseRecord((*pack)->bytes(), span);
+    // a pack the window shows with the pictures of a session may lay out
+    // otherwise than the file the catalog read
+    const Result<Span> found = project::recordSpanIn(**pack, asset);
+    const Span span = found ? *found : Span{};
+    const std::optional<container::Record> record =
+        found ? container::parseRecord((*pack)->bytes(), span) : std::nullopt;
     if (!record) {
         return std::nullopt;
     }

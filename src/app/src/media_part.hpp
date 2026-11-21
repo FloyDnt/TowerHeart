@@ -188,6 +188,7 @@ private:
         std::filesystem::path path;
         std::filesystem::path root;
         std::shared_ptr<const project::Catalog> catalog;
+        project::AssetEntry entry; // found again in the pack as the window shows it
         container::AssetRecord record;
     };
 

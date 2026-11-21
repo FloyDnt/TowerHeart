@@ -34,6 +34,7 @@ constexpr SwitchRow kSwitchRows[] = {
     {"--part", SwitchKind::Part},
     {"--overlays", SwitchKind::Text, &Switches::overlays},
     {"--texture", SwitchKind::Text, &Switches::texture},
+    {"--material", SwitchKind::Text, &Switches::material},
     {"--window", SwitchKind::Text, &Switches::window},
     {"--view", SwitchKind::Text, &Switches::view},
     {"--map-show", SwitchKind::Text, &Switches::mapShow},

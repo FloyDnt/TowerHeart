@@ -34,6 +34,7 @@ add_library(th_cli_commands STATIC
     src/commands/sound.cpp
     src/commands/text.cpp
     src/commands/texture.cpp
+    src/commands/material.cpp
     src/commands/video.cpp
 )
 target_include_directories(th_cli_commands PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

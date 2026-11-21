@@ -95,6 +95,12 @@ th_add_executable(th_app
         src/picture_follow.cpp
         src/texture_replace.hpp
         src/texture_replace.cpp
+        src/texture_replace_dialog.hpp
+        src/texture_replace_dialog.cpp
+        src/slot_choice.hpp
+        src/slot_choice.cpp
+        src/slot_dialog.hpp
+        src/slot_dialog.cpp
         src/template_drop.hpp
         src/template_drop.cpp
         src/camera_marks.hpp

@@ -306,18 +306,29 @@ TowerHeart.exe <project.thproj> --document text --edit "text=SYSTEM_RPK@MAINMENU
 
 The picture of a texture is replaced in its document: *Replace from a file...* takes a PNG, TGA or DDS file,
 and a texture row of the Assets panel dropped on the picture takes that texture of the game. A question says
-what will be written first: the size the picture is scaled to, the levels made by halving and the format it is
-encoded into (or a copy level by level when the picture has the format, size and levels of the record), and
-the materials of the pack that read the texture as a normal map, x in the alpha and y in the green. The step
+what will be written first and what the record keeps: it keeps its size, format and levels unless asked, and
+offers the size of the picture, another format, the whole chain or the top level alone where the game holds
+such a texture for its use (the materials, the terrain set and the windows of the pack say the use); a picture
+that looks like a normal map of the blue kind going into a texture read as a normal map is named, with a switch
+that turns it into the layout of the game (x in the alpha, y in the green). A cube map takes a DDS cube map or
+six pictures whose names end `_posx`, `_negx`, `_posy`, `_negy`, `_posz` and `_negz`, as the export writes them;
+an interface picture takes a picture, and the window document shows it from the session at once. *Add a
+texture...* adds a copy of the open texture under a name of its own, given a picture, and opens it. The step
 goes to the edit session of the pack (*Edit > Undo* "picture of Green_Beetle_Color copy.DDS"); the document, the
 slot thumbnails of the Inspector and every model or map read after it show the new picture, and *File > Save
-as mod folder* writes the pack with its recipe and the picture file. `--texture "replace=@<file>"` or
-`"replace=<file>|<chunk>"` offers a picture once the texture of `--open` shows (`confirm=1` makes the step
-without the question), and `--edit "texture=<chunk> @<file>"` is the line of a recipe:
+as mod folder* writes the pack with its recipe and the picture file. *Set a slot...* under the material in the
+Inspector points a slot at a texture of its pack or of a system pack, and the models drawn after the step show
+it. `--texture "replace=@<file>"` or `"replace=<file>|<chunk>"` offers a picture once the texture of `--open`
+shows (`size=picture`, `format=dxt5`, `levels=top`, `normal=turn` ask a form, `add=<name>` a texture added, six
+`@<file>` joined by `|` the faces of a cube map, `confirm=1` makes the step without the question), `--material
+"slot=<field|role>,texture=<chunk|pack|chunk>"` asks a slot of the material `--open` names, and `--edit
+"texture=<chunk> @<file>"` is the line of a recipe:
 
 ```powershell
 TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\9" --texture "replace=@brick.png"
 TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\9" --edit "texture=[FIRE_BEETLE]TX\9 @brick.png" --save-mod "$env:TEMP\mod"
+TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]TX\0" --texture "replace=@brick.png,add=Brick,size=picture"
+TowerHeart.exe <project.thproj> --open "Resources/Character Beetle.prp|[FIRE_BEETLE]MAT\0" --material "slot=colour,texture=[FIRE_BEETLE]TX\2"
 ```
 
 The data tables of `System.psp` are edited in the *System tables* document (*View → System Tables*, *Open
@@ -569,6 +580,10 @@ thcli model $pack "[FIRE_BEETLE]OBJ\10"        # skeleton, mesh slots, animation
 thcli texture $pack "[FIRE_BEETLE]TX\9" out.tga # size, mips, faces; with a file name, the picture
 thcli texture $pack "[FIRE_BEETLE]TX\0" --picture brick.png --out Beetle.prp   # the picture replaced in a copy
 thcli texture $pack "[FIRE_BEETLE]TX\0" --from "$game\Resources\Props Elf.prp|[ELF_PROPS]TX\0" --out Beetle.prp
+thcli texture $pack "[FIRE_BEETLE]TX\0" --picture brick.png --picture-size --format dxt5 --out Beetle.prp
+thcli texture $pack "[FIRE_BEETLE]TX\0" --add Brick.dds --picture brick.png --out Beetle.prp  # a texture added
+thcli material $pack "[FIRE_BEETLE]MAT\0"     # the slots of a material and the textures they name
+thcli material $pack "[FIRE_BEETLE]MAT\0" --slot colour --texture "[FIRE_BEETLE]TX\2" --out Beetle.prp
 thcli sound $pack "[FIRE_BEETLE]SFX\10"        # codec, rate, channels, frames, loop
 thcli video "$game\Video\Attract.bik"          # size, frame rate, frames, audio track
 thcli video "$game\Video\Attract.bik" --frame 100 frame.tga   # one decoded frame
@@ -790,7 +805,11 @@ a record, `add template=<global id> position=<x,y,z> [group=<name>] [id=<id>] [r
 adds an entity, `text=<key> <language> <text>` sets a string of the table of a pack or a `Language/*.8ld`
 file, the rest of the line after the language being the text, `script=<name> @<file.lua>` compiles a script
 into its record, `texture=<chunk> @<picture>` or `texture=<chunk> <pack below the game root>|<chunk>` replaces
-the picture of a texture) and writes the result into the mod folder in the layout of the game, beside it
+the picture of a texture, with the words `size=picture`, `format=<dxt1|dxt3|dxt5|bgr|bgra>`, `levels=whole|top`
+and `normal=turn` in front of the picture asking a texture of another shape and `faces=@<file>|@<file>|...`
+giving a cube map its six faces (the rest of a line is the path of one picture), `copy record=<chunk> chunk=<chunk> name=<name>` adds a record under a name of its own,
+`slot=<material> <field or role> <chunk>` or `... <pack below the game root>|<chunk>` points a slot of a
+material at a texture) and writes the result into the mod folder in the layout of the game, beside it
 `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order; the
 picture file of a texture edit goes beside it as `<file>.pictures/<name>`, and the recipe names it by that path.
 With `--batch "<label>"` every `--set` line goes into one batch: one edit of the session, written to the
@@ -825,11 +844,17 @@ folder instead: `folder`, `report` (its `report.json`), `files` and `bytes` (the
   `edit` (`{"script", "source"}`), `oldValue` and `newValue` (the sizes of the byte code), `size`, `lists`,
   `recomputed` (fields 22 and 21 of the block), `warnings` and `readBack` (`bytecodeBytes`, `instructions` and
   `lines` of the chunk read from the copy);
-- `texture ... --picture` and `--from`: `pack`, `texture` (the chunk), `name`, `edit` (`{"texture",
-  "picture"}` or `{"texture", "from": {"pack", "chunk"}}`), `oldValue` (the size, format and levels of the
-  record), `newValue` (what the picture became), `size`, `lists` (none: every level keeps its byte count),
-  `normalMapOf` (the materials of the pack that read the texture as a normal map) and `readBack` (`width`,
-  `height`, `format`, `mips` of the texture read from the copy);
+- `texture ... --picture`, `--from`, `--cube-face` and `--add`: `pack`, `texture` (the chunk), `name`, `edit`
+  (`{"texture", "picture"}`, `{"texture", "from": {"pack", "chunk"}}` or `{"texture", "faces": [...]}`, with
+  `"form"` when one was asked; for `--add` the batch of the copy and the picture), `oldValue` (the size, format
+  and levels of the record), `newValue` (what the picture became), `size`, `lists` (none when every level keeps
+  its byte count, the lists laid out again when the record changed its shape), `warnings` (a normal map of the
+  blue kind going into a normal map unturned), `normalMapOf` (the materials of the pack that read the texture as
+  a normal map), `added` (`--add`: `chunk`, `name`, `copyOf`) and `readBack` (`width`, `height`, `format`,
+  `mips`, `faces` of the texture read from the copy);
+- `material ... --slot`: `pack`, `material`, `slot` (its role), `edit` (`{"slot", "field", "texture": {"chunk",
+  "name"}}`, with `pack` for a texture of a system pack), `oldValue` and `newValue` (the chunk and the name the
+  slot named and names), `size`, `lists`, `recomputed`, `warnings`;
 - `mod recipe`, `mod apply`: `file`, `size`, `edits` (each with its `label`, its `edit` and what it did, a
   batch with its `parts`), `recipe` (the recipe as written beside the file); `written` holds the file, the
   recipe and the picture files of the texture edits.
@@ -872,16 +897,37 @@ scripts, which live twice (`System_Quests.spf` and its copy in `System.psp`). In
 
 `texture <pack> <chunk> --picture <file> --out <copy>` replaces the picture of a texture record in a copy of
 the pack: a PNG, TGA or DDS file of any size, or with `--from "<pack>|<chunk>"` another texture of the game.
-The record keeps its size, its format (BGR, BGRA, DXT1, DXT3 or DXT5) and its number of levels: the picture
-is scaled to the stored size, the levels are made again by halving (the mean of the bytes, cut down, as the
-stored chains were made) and every level is encoded into the stored format; a DXT1 texture whose blocks hold
-transparent texels keeps that mode. A picture of the same format and size with as many levels, a texture of
-the game or a DDS file, is copied level by level, byte for byte. Cube maps and interface pictures are
-refused. The channels are written as they are given, nothing moves between them: a normal map of the game
-keeps x in the alpha and y in the green (z is rebuilt by the shader), so a normal map exported as a texture
-goes back as it was, while the blue normal map a model export writes, or one made elsewhere, does not fit a
-normal map slot; the command names the materials of the pack that read the texture as a normal map. In a
-recipe the edit is `texture=<chunk> @<picture>`.
+The record keeps its size, its format (BGR, BGRA, DXT1, DXT3 or DXT5) and its number of levels unless asked
+otherwise: the picture is scaled to the stored size, the levels are made again by halving (the mean of the
+bytes, cut down, as the stored chains were made) and every level is encoded into the stored format; a DXT1
+texture whose blocks hold transparent texels keeps that mode. A picture of the same format and size with as
+many levels, a texture of the game or a DDS file, is copied level by level, byte for byte.
+
+Asked, the record takes another shape and its list of levels is written anew: `--picture-size` the size of the
+picture, `--format` another format, `--levels whole` the whole chain and `--levels top` its top level alone.
+What is offered is what the game holds, read from the 6 893 textures of the installation by what names them:
+both sides a power of two from 8 to 2048, one side at most 8 times the other; colour maps and normal maps in
+all five formats, masks in DXT1, DXT3, DXT5 or BGR, specular colours in DXT1, DXT3 or BGR, the pictures of a
+terrain set in DXT1, DXT3, DXT5 or BGRA and always with the whole chain; the rest is refused with the reason.
+The use is told by the materials, the terrain set and the windows of the pack the texture lies in.
+
+The channels are written as they are given: a normal map of the game keeps x in the alpha and y in the green (z
+is rebuilt by the shader), so a normal map exported as a texture goes back as it was. The blue normal map a
+model export writes (x in red, y in green, z in blue) goes into that layout with `--turn-normal`; given
+without it to a texture the materials of the pack read as a normal map, the command says so and names the
+switch. A cube map takes a DDS file with six faces (`--picture`) or six pictures (`--cube-face` six times, +X,
+-X, +Y, -Y, +Z, -Z), an interface picture a picture; both keep their size and format, the 16 bit interface
+pictures written as RGB565 and the keyed ones taking their colour key for every clear texel.
+
+`texture <pack> <chunk> --add <name> --picture <file> --out <copy>` adds a texture: a copy of the texture
+`<chunk>` under the next chunk of its namespace (or `--chunk`) and the name given, then given its picture,
+one step of the session. `material <pack> <chunk>` lists the slots the class of a material reads and the
+texture each names; `--slot <field or role> --texture <chunk> --out <copy>` points one at a texture of the
+pack by its chunk and its name, or at one of a system pack (`Resources/System.psp`, `System Content1`,
+`System Content2`, which the game holds on every map) as `<path below the game root>|<chunk>`; a texture of any
+other pack is refused, since the game finds it only on a map that loads that pack too, and a cube map goes only
+into a reflection. In a recipe the edits are `texture=<chunk> [words] @<picture>`, `copy record=<chunk>
+chunk=<chunk> name=<name>` and `slot=<material> <field or role> <chunk>`.
 
 ## Exporting
 

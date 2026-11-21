@@ -137,6 +137,27 @@ std::optional<Viewer> viewerOf(AssetKind kind)
     }
 }
 
+namespace {
+
+/// A word of the --texture switch that shapes a replace: the words of a form
+/// and the name of a texture added; false for any other word.
+bool readTextureEdit(const Entry& entry, ReadState<TextureState>& read)
+{
+    if (entry.key == "add" && !entry.value.empty()) {
+        read.state.add = entry.value; // a name keeps its case
+        return true;
+    }
+    if (entry.key != "size" && entry.key != "format" && entry.key != "levels" && entry.key != "normal") {
+        return false;
+    }
+    if (Status status = lab::addFormWord(read.state.form, entry.key + "=" + lower(entry.value)); !status) {
+        read.problems.push_back(status.error().message);
+    }
+    return true;
+}
+
+} // namespace
+
 ReadState<TextureState> readTextureSwitch(std::string_view settings)
 {
     ReadState<TextureState> read;
@@ -160,7 +181,7 @@ ReadState<TextureState> readTextureSwitch(std::string_view settings)
             read.state.replace = entry.value; // a path keeps its case
         } else if (entry.key == "confirm" && (value == "1" || value == "yes")) {
             read.state.confirm = true;
-        } else {
+        } else if (!readTextureEdit(entry, read)) {
             read.problems.push_back("unknown texture view setting: " + lower(entry.raw));
         }
     }

@@ -574,6 +574,15 @@ bool ModelPart::drewPicturesOf(const std::string& file) const
 
 void ModelPart::followFile(const std::string& file)
 {
+    // a slot of the material set in a session: the record is read again
+    if (m_material && !m_material->ref.file.empty() && m_project.editKey(m_material->ref.file) == file &&
+        m_project.file()) {
+        const std::string chunk = m_material->material.chunk;
+        const std::filesystem::path pack = m_project.file()->gameRoot / m_material->ref.file;
+        closeMaterial();
+        openMaterial(chunk, pack);
+        return;
+    }
     const bool reads =
         m_material && std::any_of(m_material->slotRefs.begin(), m_material->slotRefs.end(), [&](const AssetRef& ref) {
             return !ref.file.empty() && m_project.editKey(ref.file) == file;

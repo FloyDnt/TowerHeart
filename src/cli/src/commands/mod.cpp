@@ -59,7 +59,7 @@ void printSessionEdit(size_t number, const lab::SessionEdit& edit)
         return;
     }
     line("{}: {}  {}", pad("edit " + std::to_string(number), 11), edit.request.locator.text(), edit.subject);
-    if (edit.request.kind != lab::EditRequest::Kind::Set) {
+    if (edit.request.kind != lab::EditRequest::Kind::Set && edit.request.kind != lab::EditRequest::Kind::Slot) {
         printRecordEdit(edit);
         return;
     }
@@ -116,7 +116,7 @@ json::Value editReportJson(const lab::SessionEdit& edit)
         return out;
     }
     out.set("locator", edit.request.locator.text());
-    if (edit.request.kind != lab::EditRequest::Kind::Set) {
+    if (edit.request.kind != lab::EditRequest::Kind::Set && edit.request.kind != lab::EditRequest::Kind::Slot) {
         addRecordEdit(out, edit);
         return out;
     }
@@ -184,8 +184,9 @@ using EditReport = void (*)(size_t number, const lab::SessionEdit& edit);
 
 void reportNothing(size_t /*number*/, const lab::SessionEdit& /*edit*/) {}
 
-/// The requests of the --set lines; a texture of the game a line names is
-/// read from the installation at `root`. A line that does not parse refuses
+/// The requests of the --set lines; a texture of the game a line names, and
+/// the texture of a system pack a slot names, are read from the installation
+/// at `root`. A line that does not parse refuses
 /// them all.
 Result<std::vector<lab::EditRequest>> requestsOf(const std::vector<std::string>& sets,
                                                  const std::filesystem::path& root)
@@ -202,6 +203,9 @@ Result<std::vector<lab::EditRequest>> requestsOf(const std::vector<std::string>&
         }
         if (!request) {
             return Error(str::format("--set {}: {}", i + 1, request.error().message));
+        }
+        if (Status status = lab::loadSlotTexture(*request, root); !status) {
+            return Error(str::format("--set {}: {}", i + 1, status.error().message));
         }
         requests.push_back(std::move(*request));
     }

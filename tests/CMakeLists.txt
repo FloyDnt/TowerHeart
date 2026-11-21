@@ -83,8 +83,15 @@ add_executable(th_tests
     unit/texture_encode_tests.cpp
     unit/texture_edit_tests.cpp
     unit/texture_census_tests.cpp
+    unit/texture_forms_research_tests.cpp
+    unit/texture_forms_tests.cpp
+    unit/picture_edit_tests.cpp
+    unit/texture_session_tests.cpp
+    unit/moved_pack_tests.cpp
+    unit/cli_texture_forms_tests.cpp
     unit/texture_measure_tests.cpp
     unit/texture_replace_tests.cpp
+    unit/slot_choice_tests.cpp
     unit/picture_follow_tests.cpp
     unit/shader_tests.cpp
     unit/shader_disasm_tests.cpp
@@ -152,6 +159,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/frame_times.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_frame.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_replace.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/slot_choice.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/picture_follow.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/waveform.cpp

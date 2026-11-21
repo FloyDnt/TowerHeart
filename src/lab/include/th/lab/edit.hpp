@@ -240,13 +240,15 @@ struct EntityCopy
 struct RecordCopy
 {
     std::string chunk;        // field 20 of the copy
+    std::string name;         // field 21 of the copy; empty keeps the stored one
     bool hasGlobalId = false; // field 22 set to globalId; the record has to carry one then
     u32 globalId = 0;
 };
 
 /// The bytes of a copy of the record at `span` of `file`: field 20 set to the
-/// chunk (with the NUL the stored chunk carries), field 22 to the global id
-/// when one is given, the rest as stored.
+/// chunk (with the NUL the stored chunk carries), field 21 to the name when
+/// one is given (laid out as the stored name), field 22 to the global id when
+/// one is given, the rest as stored.
 [[nodiscard]] Result<Bytes> recordCopyBytes(const EditableFile& file, Span span, const RecordCopy& copy);
 
 /// The chunk a new record takes beside the record with `chunk` in a pack:

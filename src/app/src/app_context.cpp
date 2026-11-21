@@ -321,6 +321,10 @@ void AppContext::readAsset(const AssetRef& ref)
         m_media.openVideo(ref); // the same for a video outside the folders of the game
         return;
     }
+    if (entry == nullptr && !ref.chunk.empty() && ref.kind == AssetKind::Texture) {
+        m_media.openTexture(ref); // a texture added by an edit session, which the catalog does not list
+        return;
+    }
     if (entry == nullptr) {
         // no kind to report against, so there is no one document's failed
         // signal for this - the status bar, the log and the toast all carry

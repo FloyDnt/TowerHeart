@@ -19,6 +19,7 @@ constexpr std::string_view kGroupPrefix = "group=";
 constexpr std::string_view kTextPrefix = "text=";
 constexpr std::string_view kScriptPrefix = "script=";
 constexpr std::string_view kTexturePrefix = "texture=";
+constexpr std::string_view kSlotPrefix = "slot=";
 
 /// The first space of `text` outside the record name of a walk step, from the
 /// double or single quote behind a # to the next of the same: a walk step
@@ -151,6 +152,8 @@ Status copyPart(std::string_view first, std::string_view word, EditRequest& requ
         request.position = std::string(word.substr(9));
     } else if (copy && str::startsWith(word, "chunk=")) {
         request.newChunk = std::string(word.substr(6));
+    } else if (copy && str::startsWith(word, "name=")) {
+        request.newName = std::string(word.substr(5));
     } else if (copy && str::startsWith(word, "id=")) {
         const std::optional<u64> id = wholeNumber(word.substr(3), 0xFFFFFFFFu);
         if (!id || *id == 0) {
@@ -161,7 +164,7 @@ Status copyPart(std::string_view first, std::string_view word, EditRequest& requ
         request.keepName = true;
     } else {
         return Error(str::format("{} is no part of a {}: entity=<id> or record=<chunk>{}", word, first,
-                                 copy ? ", position=<x,y,z>, chunk=<chunk>, id=<id>, keep-name" : ""));
+                                 copy ? ", position=<x,y,z>, chunk=<chunk>, name=<name>, id=<id>, keep-name" : ""));
     }
     return Status::success();
 }
@@ -227,28 +230,86 @@ Result<EditRequest> scriptLine(std::string_view first, EditLineReader& line)
     return request;
 }
 
-/// "texture=<chunk> @<file>": the picture file read here; "texture=<chunk>
-/// <pack>|<chunk>": a texture of the game, read by loadGameTexture().
+/// The words of a form in front of the picture of a texture line.
+Status takeFormWords(EditLineReader& line, TextureForm& form)
+{
+    for (;;) {
+        EditLineReader peek = line;
+        const std::string_view word = peek.word();
+        const bool formWord = str::startsWith(word, "size=") || str::startsWith(word, "format=") ||
+                              str::startsWith(word, "levels=") || str::startsWith(word, "normal=");
+        if (!formWord) {
+            return Status::success();
+        }
+        if (Status status = addFormWord(form, word); !status) {
+            return status;
+        }
+        line = peek;
+    }
+}
+
+/// One picture file read here; its path as typed.
+Result<std::shared_ptr<const TexturePicture>> pictureFileOf(std::string_view path)
+{
+    if (path.empty() || !str::isUtf8(path)) {
+        return Error("the path of the picture file is empty or not UTF-8 text");
+    }
+    Result<TexturePicture> picture = readPictureFile(file::fromUtf8(path), std::string(path));
+    if (!picture) {
+        return picture.error();
+    }
+    return std::make_shared<const TexturePicture>(std::move(*picture));
+}
+
+/// "faces=@<file>|@<file>|...": the six faces of a cube map, +X to -Z. The bar
+/// stands between them since no path of a file holds one.
+Status takeFaceFiles(std::string_view faces, EditRequest& request)
+{
+    for (const std::string& part : str::split(faces, '|')) {
+        if (part.empty() || part.front() != '@') {
+            return Error(str::format("{} is no face: faces=@<file>|@<file>|... six times", part));
+        }
+        Result<std::shared_ptr<const TexturePicture>> face = pictureFileOf(std::string_view(part).substr(1));
+        if (!face) {
+            return face.error();
+        }
+        request.faces.push_back(std::move(*face));
+    }
+    if (request.faces.size() != 6) {
+        return Error(str::format("a cube map takes six faces, +X, -X, +Y, -Y, +Z, -Z; {} given", request.faces.size()));
+    }
+    return Status::success();
+}
+
+/// "texture=<chunk> [form words] @<file>": the picture file read here, the
+/// whole rest of the line its path; "texture=<chunk> faces=@<file>|...": the
+/// six faces of a cube map; "texture=<chunk> [form words] <pack>|<chunk>": a
+/// texture of the game, read by loadGameTexture().
 Result<EditRequest> textureLine(std::string_view first, EditLineReader& line)
 {
     EditRequest request;
     request.kind = EditRequest::Kind::Texture;
     request.locator = EditLocator::record(std::string(first.substr(kTexturePrefix.size())));
+    if (Status status = takeFormWords(line, request.form); !status) {
+        return status.error();
+    }
     const std::string_view source = line.rest();
     if (request.locator.chunk.empty() || source.empty()) {
-        return Error("texture names no texture or no picture: texture=<chunk> @<picture file> or texture=<chunk> "
-                     "<pack>|<chunk>");
+        return Error("texture names no texture or no picture: texture=<chunk> [size=picture] [format=<format>] "
+                     "[levels=whole|top] [normal=turn] @<picture file>, faces=@<file>|... or <pack>|<chunk>");
+    }
+    if (str::startsWith(source, "faces=")) {
+        if (Status status = takeFaceFiles(source.substr(6), request); !status) {
+            return status.error();
+        }
+        return request;
     }
     if (source.front() == '@') {
-        const std::string_view path = source.substr(1);
-        if (!str::isUtf8(path)) {
-            return Error("the path of the picture file is not UTF-8 text");
-        }
-        Result<TexturePicture> picture = readPictureFile(file::fromUtf8(path), std::string(path));
+        Result<std::shared_ptr<const TexturePicture>> picture = pictureFileOf(source.substr(1));
         if (!picture) {
             return picture.error();
         }
-        request.picture = std::make_shared<const TexturePicture>(std::move(*picture));
+        request.picture = std::move(*picture);
         return request;
     }
     const size_t bar = source.rfind('|');
@@ -260,6 +321,32 @@ Result<EditRequest> textureLine(std::string_view first, EditLineReader& line)
     picture->pack = std::string(source.substr(0, bar));
     picture->chunk = std::string(source.substr(bar + 1));
     request.picture = std::move(picture);
+    return request;
+}
+
+/// "slot=<material> <field or role> <chunk>" for a texture of the pack, or
+/// "... <pack>|<chunk>" for a texture of a system pack.
+Result<EditRequest> slotLine(std::string_view first, EditLineReader& line)
+{
+    EditRequest request;
+    request.kind = EditRequest::Kind::Slot;
+    request.locator = EditLocator::record(std::string(first.substr(kSlotPrefix.size())));
+    request.field = std::string(line.word());
+    const std::string_view texture = line.rest();
+    if (request.locator.chunk.empty() || request.field.empty() || texture.empty()) {
+        return Error("slot names no material, slot or texture: slot=<material chunk> <field or role> <texture "
+                     "chunk> or <pack>|<chunk>");
+    }
+    const size_t bar = texture.rfind('|');
+    if (bar == std::string_view::npos) {
+        request.slotTexture.chunk = std::string(texture);
+        return request;
+    }
+    if (bar == 0 || bar + 1 == texture.size()) {
+        return Error(str::format("{} is no texture: <chunk> or <pack>|<chunk>", texture));
+    }
+    request.slotTexture.pack = std::string(texture.substr(0, bar));
+    request.slotTexture.chunk = std::string(texture.substr(bar + 1));
     return request;
 }
 
@@ -381,6 +468,9 @@ Result<EditRequest> parseEditRequest(std::string_view text)
     }
     if (str::startsWith(first, kTexturePrefix)) {
         return textureLine(first, line);
+    }
+    if (str::startsWith(first, kSlotPrefix)) {
+        return slotLine(first, line);
     }
     if (first == "add") {
         return addLine(line);

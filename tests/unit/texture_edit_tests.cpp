@@ -208,7 +208,7 @@ TEST_CASE("a picture of the format and the size of the record is copied, a padde
           encoded(image::scalePicture(gradient(2, 2), 4, 2), image::PixelFormat::Bgra8));
 }
 
-TEST_CASE("a texture request that does not fit is refused with the reason and writes nothing", "[texture][edit]")
+TEST_CASE("a picture request that does not fit is refused with the reason and writes nothing", "[texture][edit]")
 {
     const Bytes original = texturePack();
     lab::EditSession session = sessionOf(original, kPack);
@@ -220,8 +220,8 @@ TEST_CASE("a texture request that does not fit is refused with the reason and wr
         CHECK(session.edits().empty());
         return refused.error().message;
     };
-    CHECK(refusal(textureRequest(kCube, picture)).find("is a cube map") != std::string::npos);
-    CHECK(refusal(textureRequest(kPicture, picture)).find("is an interface picture") != std::string::npos);
+    CHECK(refusal(textureRequest(kCube, picture)).find("is no cube map: a cube map takes a DDS file with six faces") !=
+          std::string::npos);
     CHECK(refusal(textureRequest("[TEST]TX\\9", picture)).find("no record of the pack carries") != std::string::npos);
     CHECK(refusal(textureRequest(kChain, filePicture(Bytes{1, 2, 3}, "broken.png"))).find("broken.png") !=
           std::string::npos);

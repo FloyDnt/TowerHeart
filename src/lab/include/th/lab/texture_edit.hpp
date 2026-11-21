@@ -117,6 +117,17 @@ struct TexturePlan
     bool copied = false;
     /// The top level of the picture was scaled to the size of the target.
     bool scaled = false;
+    /// The shape the levels are written in: the one of the target, or the
+    /// size, the format and the count of levels a form asked
+    /// (planTextureForm()); `relaid` when it differs from the target, so the
+    /// level list is written anew (writeTextureLevels()).
+    u32 width = 0;
+    u32 height = 0;
+    image::PixelFormat format = image::PixelFormat::Unknown;
+    bool relaid = false;
+    /// The picture was a normal map of the blue kind, turned into the layout
+    /// of the game before it was scaled and encoded.
+    bool turned = false;
 };
 
 /// The levels of `target` made from `picture` as fitPicture() decides:

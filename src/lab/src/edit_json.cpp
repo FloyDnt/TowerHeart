@@ -120,24 +120,62 @@ json::Value scriptJson(const EditRequest& request)
     return out;
 }
 
+/// One picture: a file by the path the namer gives it.
+std::string picturePath(const TexturePicture& picture, const PictureNamer& names)
+{
+    return names ? names(picture) : picture.path;
+}
+
 /// The texture by its chunk and the picture: a file by the path the namer
-/// gives it, a texture of the game by its pack and chunk.
+/// gives it, a texture of the game by its pack and chunk, six faces by their
+/// paths; the words of a form asked.
 json::Value textureJson(const EditRequest& request, const PictureNamer& names)
 {
     json::Value out = json::Value::object();
     out.set("texture", request.locator.chunk);
+    if (!request.form.words().empty()) {
+        json::Value form = json::Value::array();
+        for (const std::string& word : request.form.words()) {
+            form.push(word);
+        }
+        out.set("form", std::move(form));
+    }
+    if (!request.faces.empty()) {
+        json::Value faces = json::Value::array();
+        for (const TexturePicture* face : request.pictures()) {
+            faces.push(picturePath(*face, names));
+        }
+        out.set("faces", std::move(faces));
+        return out;
+    }
     if (!request.picture) {
         return out;
     }
     const TexturePicture& picture = *request.picture;
     if (picture.origin == TexturePicture::Origin::File) {
-        out.set("picture", names ? names(picture) : picture.path);
+        out.set("picture", picturePath(picture, names));
         return out;
     }
     json::Value from = json::Value::object();
     from.set("pack", picture.pack);
     from.set("chunk", picture.chunk);
     out.set("from", std::move(from));
+    return out;
+}
+
+/// {"slot": "<material>", "field": "<id>", "texture": {"chunk", "name", "pack"}}.
+json::Value slotJson(const EditRequest& request)
+{
+    json::Value out = json::Value::object();
+    out.set("slot", request.locator.chunk);
+    out.set("field", request.field);
+    json::Value texture = json::Value::object();
+    texture.set("chunk", request.slotTexture.chunk);
+    texture.set("name", request.slotTexture.name);
+    if (!request.slotTexture.pack.empty()) {
+        texture.set("pack", request.slotTexture.pack);
+    }
+    out.set("texture", std::move(texture));
     return out;
 }
 
@@ -166,6 +204,9 @@ json::Value copyTargetJson(const EditRequest& request)
     json::Value to = json::Value::object();
     if (request.locator.kind == EditLocator::Kind::Record) {
         to.set("chunk", request.newChunk);
+    }
+    if (!request.newName.empty()) {
+        to.set("name", request.newName);
     }
     if (request.newId != 0 || request.locator.kind == EditLocator::Kind::Entity) {
         to.set("id", static_cast<unsigned>(request.newId));
@@ -257,9 +298,49 @@ Result<EditRequest> scriptRequestOf(const json::Value& object, const std::string
     return request;
 }
 
-/// {"texture": "<chunk>", "picture": "<path>"} or {"texture": "<chunk>",
-/// "from": {"pack": "<path>", "chunk": "<chunk>"}}; the picture is read by
-/// the replay.
+/// The words of "form", each one a word addFormWord() takes.
+Status takeForm(const json::Value& object, const std::string& what, TextureForm& form)
+{
+    if (!object.has("form")) {
+        return Status::success();
+    }
+    const json::Value& words = object.get("form");
+    if (!words.isArray()) {
+        return Error(what + ": \"form\" is a list of words");
+    }
+    for (size_t i = 0; i < words.size(); ++i) {
+        if (!words.asArray()[i].isString()) {
+            return Error(what + ": a word of \"form\" is no text");
+        }
+        if (Status status = addFormWord(form, words.asArray()[i].asString()); !status) {
+            return Error(what + ": " + status.error().message);
+        }
+    }
+    return Status::success();
+}
+
+/// The six paths of "faces", each a picture file the replay reads.
+Status takeFaces(const json::Value& object, const std::string& what, EditRequest& request)
+{
+    const json::Value& faces = object.get("faces");
+    if (!faces.isArray() || faces.size() != 6) {
+        return Error(what + ": \"faces\" names six pictures, +X, -X, +Y, -Y, +Z, -Z");
+    }
+    for (size_t i = 0; i < faces.size(); ++i) {
+        if (!faces.asArray()[i].isString()) {
+            return Error(what + ": a face is no path");
+        }
+        auto face = std::make_shared<TexturePicture>();
+        face->path = faces.asArray()[i].asString();
+        request.faces.push_back(std::move(face));
+    }
+    return Status::success();
+}
+
+/// {"texture": "<chunk>", "picture": "<path>"}, {"texture": "<chunk>",
+/// "from": {"pack": "<path>", "chunk": "<chunk>"}} or {"texture": "<chunk>",
+/// "faces": [six paths]}, with "form" when one was asked; the pictures are
+/// read by the replay.
 Result<EditRequest> textureRequestOf(const json::Value& object, const std::string& what)
 {
     EditRequest request;
@@ -269,9 +350,17 @@ Result<EditRequest> textureRequestOf(const json::Value& object, const std::strin
         return chunk.error();
     }
     request.locator = EditLocator::record(std::move(*chunk));
-    if (object.has("picture") == object.has("from")) {
-        return Error(what +
-                     " names its picture by \"picture\" (a file) or \"from\" (a texture of the game), one of them");
+    if (Status status = takeForm(object, what, request.form); !status) {
+        return status.error();
+    }
+    const int sources = (object.has("picture") ? 1 : 0) + (object.has("from") ? 1 : 0) + (object.has("faces") ? 1 : 0);
+    if (sources != 1) {
+        return Error(what + " names its picture by \"picture\" (a file), \"from\" (a texture of the game) or "
+                            "\"faces\" (six files), one of them");
+    }
+    if (object.has("faces")) {
+        Status status = takeFaces(object, what, request);
+        return status ? Result<EditRequest>(std::move(request)) : Result<EditRequest>(status.error());
     }
     auto picture = std::make_shared<TexturePicture>();
     if (object.has("picture")) {
@@ -288,6 +377,33 @@ Result<EditRequest> textureRequestOf(const json::Value& object, const std::strin
         }
     }
     request.picture = std::move(picture);
+    return request;
+}
+
+/// {"slot": "<material>", "field": "<id>", "texture": {"chunk": ..., "name":
+/// ..., "pack": ...}}; a system pack's texture without a name takes it from
+/// the installation when the recipe is replayed.
+Result<EditRequest> slotRequestOf(const json::Value& object, const std::string& what)
+{
+    EditRequest request;
+    request.kind = EditRequest::Kind::Slot;
+    std::string material;
+    if (Status status = textsOf(object, {{"slot", &material}, {"field", &request.field}}, what); !status) {
+        return status.error();
+    }
+    request.locator = EditLocator::record(std::move(material));
+    const json::Value& texture = object.get("texture");
+    if (!texture.isObject()) {
+        return Error(what + ": \"texture\" is no object");
+    }
+    if (Status status = textsOf(texture, {{"chunk", &request.slotTexture.chunk}}, what); !status) {
+        return status.error();
+    }
+    if (Status status =
+            presentTextsOf(texture, {{"name", &request.slotTexture.name}, {"pack", &request.slotTexture.pack}}, what);
+        !status) {
+        return status.error();
+    }
     return request;
 }
 
@@ -360,7 +476,8 @@ Status takeCopyTarget(const json::Value& to, const std::string& what, EditReques
         return id.error();
     }
     request.newId = id->has_value() ? static_cast<u32>(**id) : request.newId;
-    if (Status status = presentTextsOf(to, {{"chunk", &request.newChunk}, {"position", &request.position}}, what);
+    if (Status status = presentTextsOf(
+            to, {{"chunk", &request.newChunk}, {"position", &request.position}, {"name", &request.newName}}, what);
         !status) {
         return status;
     }
@@ -493,6 +610,7 @@ json::Value editJson(const SessionEdit& edit, const PictureNamer& names)
     const EditRequest& request = edit.request;
     switch (request.kind) {
     case EditRequest::Kind::Texture: return textureJson(request, names);
+    case EditRequest::Kind::Slot: return slotJson(request);
     case EditRequest::Kind::Text: return textJson(request);
     case EditRequest::Kind::Script: return scriptJson(request);
     case EditRequest::Kind::Add: return addJson(request);
@@ -513,6 +631,9 @@ Result<EditRequest> requestOf(const json::Value& object, const std::string& what
     }
     if (object.has("script")) {
         return scriptRequestOf(object, what);
+    }
+    if (object.has("slot")) {
+        return slotRequestOf(object, what);
     }
     if (object.has("texture")) {
         return textureRequestOf(object, what);

@@ -285,6 +285,58 @@ Result<Bytes> encodeLevel(const Rgba8Picture& picture, PixelFormat format, Bc1Al
     return Error(str::format("no texture record stores {}", pixelFormatName(format)));
 }
 
+Bytes encodeRgb565(const Rgba8Picture& picture, std::optional<u16> colourKey)
+{
+    const size_t texels = static_cast<size_t>(picture.width) * picture.height;
+    Bytes out(texels * 2);
+    for (size_t t = 0; t < texels && (t + 1) * 4 <= picture.pixels.size(); ++t) {
+        const u8* in = picture.pixels.data() + t * 4;
+        u16 value = static_cast<u16>(((in[0] * 31u + 127u) / 255u) << 11 | ((in[1] * 63u + 127u) / 255u) << 5 |
+                                     (in[2] * 31u + 127u) / 255u);
+        if (colourKey && in[3] < kPunchThroughAlpha) {
+            value = *colourKey;
+        } else if (colourKey && value == *colourKey) {
+            // the next blue step, down where the blue is full
+            value = (value & 0x1fu) == 0x1fu ? static_cast<u16>(value - 1) : static_cast<u16>(value + 1);
+        }
+        out[t * 2] = static_cast<u8>(value & 0xffu);
+        out[t * 2 + 1] = static_cast<u8>(value >> 8);
+    }
+    return out;
+}
+
+bool looksLikeBlueNormalMap(const Rgba8Picture& picture)
+{
+    const size_t texels = static_cast<size_t>(picture.width) * picture.height;
+    if (texels == 0 || picture.pixels.size() < texels * 4) {
+        return false;
+    }
+    size_t unit = 0;
+    for (size_t t = 0; t < texels; ++t) {
+        const u8* in = picture.pixels.data() + t * 4;
+        if (in[3] != 255) {
+            return false;
+        }
+        const double x = in[0] / 127.5 - 1.0;
+        const double y = in[1] / 127.5 - 1.0;
+        const double z = in[2] / 127.5 - 1.0;
+        const double length = x * x + y * y + z * z;
+        unit += z >= 0.0 && length >= 0.64 && length <= 1.44 ? 1 : 0;
+    }
+    return unit * 10 >= texels * 9;
+}
+
+Rgba8Picture turnBlueNormalMap(Rgba8Picture picture)
+{
+    for (size_t at = 0; at + 4 <= picture.pixels.size(); at += 4) {
+        u8* texel = picture.pixels.data() + at;
+        texel[3] = texel[0];
+        texel[0] = 0;
+        texel[2] = 0;
+    }
+    return picture;
+}
+
 bool usesPunchThrough(const MipLevel& level)
 {
     const u32 blocksX = std::max(1u, (level.width + kBlockSide - 1) / kBlockSide);

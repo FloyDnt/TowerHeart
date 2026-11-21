@@ -587,4 +587,27 @@ std::map<std::string, size_t> Catalog::unknownClassHistogram() const
     return out;
 }
 
+Result<Span> recordSpanIn(const container::Pack& pack, const AssetEntry& entry)
+{
+    // a script of the campaign item is keyed by the path to it, which reaches
+    // it in any layout
+    if (const std::string_view path = scriptChunkPath(entry.chunk); !path.empty()) {
+        const Span span = packSpanAt(pack, path);
+        if (span.empty()) {
+            return Error(str::format("no record at {} in {}", path, file::toUtf8(pack.path().filename())));
+        }
+        return span;
+    }
+    if (entry.chunk.empty()) {
+        return Error(str::format("the catalogue names {} by no chunk, so it is not found again in {}", entry.name,
+                                 file::toUtf8(pack.path().filename())));
+    }
+    const std::optional<container::AssetRecord> found =
+        container::recordAtOrByChunk(pack, Span{entry.offset, entry.offset + entry.size}, entry.chunk);
+    if (!found) {
+        return Error(str::format("no record {} in {}", entry.chunk, file::toUtf8(pack.path().filename())));
+    }
+    return found->span;
+}
+
 } // namespace th::project
