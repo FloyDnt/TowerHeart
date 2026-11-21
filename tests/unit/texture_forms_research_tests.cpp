@@ -542,3 +542,23 @@ TEST_CASE("where a slot of a material finds its texture against the packs a map 
     CHECK(all.loads.size() == 37);
     CHECK(namingSystem == 0);
 }
+
+TEST_CASE("the normal maps of the game stored without an alpha", "[texture][research][game]")
+{
+    const Installation& all = installation();
+    std::vector<std::string> plain;
+    for (const auto& [key, texture] : all.textures) {
+        const bool alpha = texture.format == image::PixelFormat::Bc2 || texture.format == image::PixelFormat::Bc3 ||
+                           texture.format == image::PixelFormat::Bgra8;
+        if (texture.uses.contains(Use::Normal) && !alpha) {
+            plain.push_back(str::format("{} {} {} {}", key.first, key.second, texture.name,
+                                        image::pixelFormatName(texture.format)));
+        }
+    }
+    std::string listed;
+    for (const std::string& line : plain) {
+        listed += "\n" + line;
+    }
+    WARN("normal maps without an alpha:" << listed);
+    CHECK(plain.size() == 12);
+}

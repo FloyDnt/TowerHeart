@@ -334,6 +334,12 @@ bool holdsTopLevelAlone(TextureUse use)
            use == TextureUse::Specular;
 }
 
+bool holdsAlpha(image::PixelFormat format)
+{
+    return format == image::PixelFormat::Bc2 || format == image::PixelFormat::Bc3 ||
+           format == image::PixelFormat::Bgra8;
+}
+
 size_t wholeChain(u32 width, u32 height)
 {
     size_t count = 1;
@@ -445,6 +451,11 @@ TextureShape shapeOf(const TextureTarget& target, const image::Image& picture, c
     }
     if (out.refusal.empty() && out.levels == 1 && target.levels.size() != 1) {
         out.refusal = topAloneRefusal(uses);
+    }
+    if (out.refusal.empty() && form.turnNormal && !holdsAlpha(out.format)) {
+        out.refusal = str::format("a normal map turned keeps x in the alpha, which {} does not hold: ask a format with "
+                                  "an alpha (dxt3, dxt5, bgra) or leave the picture as it is",
+                                  image::pixelFormatName(out.format));
     }
     return out;
 }

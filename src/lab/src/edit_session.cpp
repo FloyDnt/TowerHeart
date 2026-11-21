@@ -765,8 +765,12 @@ std::optional<std::string> blueNormalWarning(const EditableFile& file, const Tex
     }
     return str::format("{} looks like a normal map of the blue kind (x in red, y in green, z in blue) and the "
                        "materials of the pack read {} as a normal map, which keeps x in the alpha and y in the "
-                       "green: normal=turn (thcli texture --turn-normal) turns it into that layout",
-                       sourceText(request), target.chunk);
+                       "green: normal=turn (thcli texture --turn-normal) turns it into that layout{}",
+                       sourceText(request), target.chunk,
+                       holdsAlpha(target.format) ? std::string()
+                                                 : str::format(", with a format that holds an alpha ({} holds "
+                                                               "none): format=dxt5",
+                                                               image::pixelFormatName(target.format)));
 }
 
 /// A texture (61,0,65,0): its levels made from the picture in the shape the

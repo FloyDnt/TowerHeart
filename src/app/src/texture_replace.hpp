@@ -67,6 +67,10 @@ struct FormChoices
 
 [[nodiscard]] FormChoices formChoices(const OfferInput& input);
 
+/// The turn of a normal map of the blue kind is offered for a record of that
+/// format: the picture looks like one and the format holds the alpha x goes to.
+[[nodiscard]] bool offersTurn(const FormChoices& choices, image::PixelFormat format);
+
 /// The six faces of a cube map in the order of a DDS cube map, +X, -X, +Y, -Y,
 /// +Z, -Z, told by the end of each file name as the export writes them
 /// (`_posx`, `_negx`, `_posy`, `_negy`, `_posz`, `_negz`, before the

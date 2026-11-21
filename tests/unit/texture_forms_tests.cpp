@@ -292,6 +292,26 @@ TEST_CASE("a slot of a material is set to a texture by its chunk and its name", 
     CHECK_FALSE(lab::slotOfWord(36, "glow"));
 }
 
+TEST_CASE("a normal map turned into a format without an alpha is refused", "[texture][forms]")
+{
+    const lab::EditableFile file = editable(formsPack());
+    Result<lab::TextureTarget> colour = lab::textureTarget(file, kColour); // DXT1
+    Result<lab::TextureTarget> plain = lab::textureTarget(file, kPlain);   // BGRA
+    REQUIRE(colour);
+    REQUIRE(plain);
+    lab::TextureForm turn;
+    turn.turnNormal = true;
+    const image::Image picture = pictureOf(gradient(8, 8));
+    CHECK(lab::shapeOf(*colour, picture, turn, {}).refusal.find("which BC1 (DXT1) does not hold") != std::string::npos);
+    CHECK_FALSE(lab::planTextureForm(*colour, picture, turn, {}));
+    turn.format = image::PixelFormat::Bgr8;
+    CHECK(lab::shapeOf(*plain, picture, turn, {}).refusal.find("which BGR8 does not hold") != std::string::npos);
+    turn.format = image::PixelFormat::Bc3;
+    CHECK(lab::shapeOf(*colour, picture, turn, {}).refusal.empty());
+    CHECK(lab::holdsAlpha(image::PixelFormat::Bc2));
+    CHECK_FALSE(lab::holdsAlpha(image::PixelFormat::Bgr8));
+}
+
 TEST_CASE("a normal map of the blue kind is turned into the layout of the game when asked", "[texture][forms]")
 {
     image::Rgba8Picture blue{2, 1, Bytes{200, 128, 200, 255, 60, 140, 230, 255}};

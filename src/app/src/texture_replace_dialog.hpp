@@ -36,6 +36,7 @@ private:
     void follow();
 
     OfferInput m_input;
+    FormChoices m_choices;
     QLabel* m_text = nullptr;
     QCheckBox* m_size = nullptr;
     QComboBox* m_format = nullptr;

@@ -6,6 +6,7 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 namespace th::app {
@@ -35,6 +36,7 @@ ReplaceDialog::ReplaceDialog(OfferInput input, const lab::TextureForm& initial, 
 {
     setWindowTitle(tr("Replace the picture"));
     const FormChoices choices = formChoices(m_input);
+    m_choices = choices;
     m_text = new QLabel;
     m_text->setWordWrap(true);
     m_text->setMinimumWidth(460);
@@ -112,12 +114,23 @@ lab::TextureForm ReplaceDialog::form() const
     out.levels = levels == kWhole ? lab::TextureForm::Levels::Whole
                  : levels == kTop ? lab::TextureForm::Levels::TopAlone
                                   : lab::TextureForm::Levels::Kept;
-    out.turnNormal = !m_turn->isHidden() && m_turn->isChecked();
+    out.turnNormal = !m_turn->isHidden() && m_turn->isEnabled() && m_turn->isChecked();
     return out;
 }
 
 void ReplaceDialog::follow()
 {
+    // the turn is offered where the format the record takes holds an alpha
+    const image::PixelFormat format = form().format.value_or(m_input.target.format);
+    const bool turn = offersTurn(m_choices, format);
+    if (!turn) {
+        const QSignalBlocker blocker(m_turn);
+        m_turn->setChecked(false);
+    }
+    m_turn->setEnabled(turn);
+    m_turn->setToolTip(
+        turn ? QString()
+             : tr("%1 holds no alpha for x: pick a format with one to turn the normal map").arg(formatName(format)));
     const ReplaceOffer offer = formOffer(m_input, form());
     m_text->setText(offer.refusal.empty()
                         ? QString::fromStdString(offer.text)

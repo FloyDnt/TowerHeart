@@ -56,6 +56,11 @@ enum class TextureUse : u8
 /// (38 sizes over the 6 893 records).
 [[nodiscard]] std::string sizeRefusal(u32 width, u32 height);
 
+/// The format keeps an alpha a normal map turned into the layout of the game
+/// can hold x in: DXT3, DXT5 and BGRA; DXT1 (whose alpha is a texel left out)
+/// and BGR do not.
+[[nodiscard]] bool holdsAlpha(image::PixelFormat format);
+
 /// The levels a whole chain of that size holds: halved down to one texel.
 [[nodiscard]] size_t wholeChain(u32 width, u32 height);
 
@@ -101,7 +106,8 @@ struct TextureForm
 
 /// What the form asks of the target given that picture, the uses of the
 /// texture deciding what the game holds: the size, the format and the count
-/// of levels the record takes, or why it does not go.
+/// of levels the record takes, or why it does not go (a normal map turned into
+/// a format without an alpha among the refusals: x would be lost).
 struct TextureShape
 {
     std::string refusal;

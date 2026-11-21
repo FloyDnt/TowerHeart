@@ -150,6 +150,11 @@ FormChoices formChoices(const OfferInput& input)
     return out;
 }
 
+bool offersTurn(const FormChoices& choices, image::PixelFormat format)
+{
+    return choices.blueNormal && lab::holdsAlpha(format);
+}
+
 Result<std::vector<size_t>> cubeFaceOrder(const std::vector<std::string>& names)
 {
     static constexpr std::array<std::string_view, 6> kSuffixes{"_posx", "_negx", "_posy", "_negy", "_posz", "_negz"};

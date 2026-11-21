@@ -212,3 +212,20 @@ TEST_CASE("six faces are put in the order of a cube map by the ends of their nam
     CHECK_FALSE(cubeFaceOrder({"a_posx.png", "a_posx.png", "a_posy.png", "a_negy.png", "a_posz.png", "a_negz.png"}));
     CHECK_FALSE(cubeFaceOrder({"a_posx.png", "b.png", "a_posy.png", "a_negy.png", "a_posz.png", "a_negz.png"}));
 }
+
+TEST_CASE("a normal map is turned only into a format that holds an alpha", "[state]")
+{
+    OfferInput normal = inputOf(target(image::PixelFormat::Bc1, 64, 64, 7), blueNormal(64), {lab::TextureUse::Normal});
+    normal.normalMapOf = {"Torso"};
+    const FormChoices choices = formChoices(normal);
+    CHECK(choices.blueNormal);
+    CHECK_FALSE(offersTurn(choices, image::PixelFormat::Bc1));
+    CHECK_FALSE(offersTurn(choices, image::PixelFormat::Bgr8));
+    CHECK(offersTurn(choices, image::PixelFormat::Bc3));
+    CHECK(offersTurn(choices, image::PixelFormat::Bgra8));
+    lab::TextureForm turn;
+    turn.turnNormal = true;
+    CHECK(formOffer(normal, turn).refusal.find("which BC1 (DXT1) does not hold") != std::string::npos);
+    turn.format = image::PixelFormat::Bc3;
+    CHECK(formOffer(normal, turn).refusal.empty());
+}

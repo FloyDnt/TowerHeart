@@ -74,6 +74,13 @@ TEST_CASE("thcli texture adds a texture and thcli material points a slot at it",
                     "Resources/Env Elf.prp|[ELF]TX\\3", "--out", file::toUtf8(out / "elsewhere.prp")});
     CHECK(elsewhere.code == 1);
     CHECK(elsewhere.error.find("System Content1") != std::string::npos);
+    const Ran lost =
+        dispatched({"texture", pack, "[OVERLORD_MINION]TX\\19", "--picture", file::toUtf8(out / "checker.png"),
+                    "--turn-normal", "--out", file::toUtf8(out / "lost.prp")});
+    CHECK(lost.code == 1);
+    CHECK(lost.error.find("holds an alpha") == std::string::npos);
+    CHECK(lost.error.find("does not hold") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(out / "lost.prp"));
     std::filesystem::remove_all(out);
 }
 
