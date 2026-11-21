@@ -35,6 +35,19 @@ std::string slotText(ByteSpan file, const container::Entry& field)
     return chunk ? str::format("{} {}", container::readLengthString(file, *chunk), named) : named;
 }
 
+/// The class a slot reads: a texture, or a cube map in a reflection.
+std::optional<std::string> classRefusal(const MaterialSlot& slot, const SlotTexture& texture)
+{
+    const bool cube = texture.flag == image::recordClass::kReflectionMap;
+    if (texture.flag == image::recordClass::kTexture || (cube && slot.use == TextureUse::Reflection)) {
+        return std::nullopt;
+    }
+    return str::format("{} is of the class ({},{},{},{}): the {} slot reads a texture (61,0,65,0){}", texture.chunk,
+                       static_cast<int>(texture.flag[0]), static_cast<int>(texture.flag[1]),
+                       static_cast<int>(texture.flag[2]), static_cast<int>(texture.flag[3]), slot.role,
+                       slot.use == TextureUse::Reflection ? " or a cube map (153,0,65,0)" : "");
+}
+
 /// The texture as the slot will name it: an own texture looked up and named
 /// by its record, a texture of a system pack as given.
 Result<SlotTexture> slotTarget(const EditableFile& file, const MaterialSlot& slot, const SlotTexture& texture)
@@ -49,19 +62,20 @@ Result<SlotTexture> slotTarget(const EditableFile& file, const MaterialSlot& slo
             return Error(str::format("the slot names {} of {} by its chunk and its name; the name is missing",
                                      texture.chunk, texture.pack));
         }
+        if (std::optional<std::string> refusal = classRefusal(slot, texture)) {
+            return Error(*refusal);
+        }
         return texture;
     }
     const std::optional<container::AssetRecord> record = recordByChunk(file.bytes(), file.tops.front(), texture.chunk);
     if (!record) {
         return Error(str::format("no record of the pack carries the chunk {}", texture.chunk));
     }
-    const bool cube = record->record.flag == image::recordClass::kReflectionMap;
-    if (record->record.flag != image::recordClass::kTexture && !(cube && slot.use == TextureUse::Reflection)) {
-        return Error(str::format("{} is of the class {}: the {} slot reads a texture (61,0,65,0){}", texture.chunk,
-                                 record->record.flagText(), slot.role,
-                                 slot.use == TextureUse::Reflection ? " or a cube map (153,0,65,0)" : ""));
+    SlotTexture own{record->chunk, record->name, {}, record->record.flag};
+    if (std::optional<std::string> refusal = classRefusal(slot, own)) {
+        return Error(*refusal);
     }
-    return SlotTexture{record->chunk, record->name, {}};
+    return own;
 }
 
 Result<Bytes> slotBlock(const EditableFile& file, const container::AssetRecord& material, const SlotTexture& texture)

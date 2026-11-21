@@ -86,6 +86,8 @@ add_executable(th_tests
     unit/texture_forms_research_tests.cpp
     unit/texture_forms_tests.cpp
     unit/picture_edit_tests.cpp
+    unit/texture_session_tests.cpp
+    unit/cli_texture_forms_tests.cpp
     unit/texture_measure_tests.cpp
     unit/texture_replace_tests.cpp
     unit/picture_follow_tests.cpp

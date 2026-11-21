@@ -4,8 +4,8 @@
 // data: read back by the readers, every other record as it was, the file laid
 // out as the list writer lays it out, and the refusals.
 
-#include "edit_builders.hpp"
 #include "test_env.hpp"
+#include "texture_builders.hpp"
 
 #include <th/container/pack.hpp>
 #include <th/container/writer.hpp>
@@ -29,102 +29,15 @@ using namespace th::test;
 
 namespace {
 
-constexpr const char* kColour = "[TEST]TX\\0"; // DXT1 8x8, four levels, the colour map of the material
-constexpr const char* kNormal = "[TEST]TX\\1"; // DXT5 8x8, four levels, its normal map
-constexpr const char* kPlain = "[TEST]TX\\2";  // BGRA 4x2, the top level alone, rows padded
-constexpr const char* kCube = "[TEST]TX\\3";   // a cube map
-constexpr const char* kMetal = "[TEST]MAT\\0";
-
-Bytes i32Of(i32 value)
-{
-    ByteWriter w;
-    w.i32v(value);
-    return w.take();
-}
+constexpr const char* kColour = kFormsColour;
+constexpr const char* kNormal = kFormsNormal;
+constexpr const char* kPlain = kFormsPlain;
+constexpr const char* kCube = kFormsCube;
+constexpr const char* kMetal = kFormsMetal;
 
 image::Rgba8Picture gradient(u32 width, u32 height)
 {
-    image::Rgba8Picture out{width, height, Bytes(static_cast<size_t>(width) * height * 4)};
-    for (size_t t = 0; t < out.pixels.size() / 4; ++t) {
-        out.pixels[t * 4] = static_cast<u8>(t * 7);
-        out.pixels[t * 4 + 1] = static_cast<u8>(255 - t * 5);
-        out.pixels[t * 4 + 2] = static_cast<u8>(t * 13);
-        out.pixels[t * 4 + 3] = static_cast<u8>(200 + t % 50);
-    }
-    return out;
-}
-
-struct TextureSpec
-{
-    const char* chunk;
-    const char* name;
-    image::PixelFormat format;
-    image::Rgba8Picture top;
-    size_t count;
-};
-
-/// A texture record laid out by the rule: the levels of `count` halvings of
-/// the picture in the format given, the plain rows padded with 0x14.
-Bytes textureOf(const TextureSpec& spec)
-{
-    const image::PixelFormat format = spec.format;
-    RuleList levels;
-    u32 index = 0;
-    for (const image::Rgba8Picture& level : image::mipChain(spec.top, spec.count)) {
-        Result<Bytes> bytes = image::encodeLevel(level, format);
-        REQUIRE(bytes);
-        Bytes pixels;
-        const size_t row = bytes->size() / level.height;
-        const size_t pitch = image::isCompressed(format) ? row : image::storedRowPitch(format, level.width);
-        for (u32 y = 0; y < level.height; ++y) {
-            pixels.insert(pixels.end(), bytes->begin() + y * row, bytes->begin() + (y + 1) * row);
-            pixels.insert(pixels.end(), pitch - row, u8{0x14});
-        }
-        RuleList record;
-        record.add(20, i32Of(static_cast<i32>(level.width))).add(21, i32Of(static_cast<i32>(level.height)));
-        record.add(23, i32Of(*image::formatCode(format))).add(22, pixels);
-        levels.add(index++, recordOf({36, 0, 65, 0}, record));
-    }
-    RuleList wrapper;
-    wrapper.addList(1, levels);
-    RuleList payload;
-    payload.addList(20, wrapper).add(21, i32Of(0));
-    RuleList fields;
-    fields.add(20, nulString(spec.chunk)).add(21, nulString(spec.name)).add(19, i32Of(-1)).addList(1, payload);
-    return recordOf({61, 0, 65, 0}, fields);
-}
-
-Bytes slotOf(const char* chunk, const char* name)
-{
-    RuleList block;
-    block.add(20, nulString(chunk)).add(21, nulString(name));
-    return block.build();
-}
-
-Bytes formsPack()
-{
-    RuleList metal;
-    metal.add(20, nulString(kMetal)).add(21, nulString("metal")).add(40, Bytes{0});
-    metal.add(30, slotOf(kColour, "colour.dds")).add(42, slotOf(kNormal, "normal.dds"));
-    metal.add(43, Bytes{0}).add(44, Bytes{0}).add(49, Bytes{0}).add(19, i32Of(-1)).add(1, Bytes{0});
-    Bytes cube = textureOf({kCube, "cube.dds", image::PixelFormat::Bc1, gradient(4, 4), 1});
-    cube[0] = 153;
-    const std::vector<Bytes> records{
-        textureOf({kColour, "colour.dds", image::PixelFormat::Bc1, gradient(8, 8), 4}),
-        textureOf({kNormal, "normal.dds", image::PixelFormat::Bc3, gradient(8, 8), 4}),
-        textureOf({kPlain, "plain.tga", image::PixelFormat::Bgra8, gradient(4, 2), 1}),
-        cube,
-        recordOf({36, 6, 65, 0}, metal),
-    };
-    RuleList list;
-    for (size_t i = 0; i < records.size(); ++i) {
-        list.add(static_cast<u32>(i), records[i]);
-    }
-    RuleList item26;
-    item26.addList(1, list);
-    RuleList top;
-    top.addList(container::packItem::kRecords, item26);
-    return packBytes(top, "Forms Pack");
+    return rampPicture(width, height);
 }
 
 lab::EditableFile editable(ByteSpan bytes)
@@ -358,14 +271,17 @@ TEST_CASE("a slot of a material is set to a texture by its chunk and its name", 
     othersAsTheyWere(pack, mask->file, {kMetal});
     rewritesAsItIs(mask->file);
 
-    Result<lab::FieldEdit> system =
-        lab::setMaterialSlot(file, kMetal, 30, lab::SlotTexture{"[SYSTEM]TX\\1", "white.dds", "Resources/System.psp"});
+    Result<lab::FieldEdit> system = lab::setMaterialSlot(
+        file, kMetal, 30, lab::SlotTexture{"[SYSTEM]TX\\1", "white.dds", "Resources/System.psp", {61, 0, 65, 0}});
     REQUIRE(system);
     CHECK(system->oldValue == "[TEST]TX\\0 colour.dds");
     CHECK(system->newValue == "[SYSTEM]TX\\1 white.dds");
 
     CHECK_FALSE(lab::setMaterialSlot(file, kMetal, 30, {"[ELF]TX\\3", "elf.dds", "Resources/Env Elf.prp"}));
     CHECK_FALSE(lab::setMaterialSlot(file, kMetal, 30, {"[SYSTEM]TX\\1", "", "Resources/System.psp"}));
+    CHECK_FALSE(lab::setMaterialSlot(file, kMetal, 30, {"[SYSTEM]TX\\1", "white.dds", "Resources/System.psp"}));
+    CHECK_FALSE(lab::setMaterialSlot(
+        file, kMetal, 42, {"[REFLECTIONMAPS]TX\\1", "cube", "Resources/System Content1.prp", {153, 0, 65, 0}}));
     CHECK_FALSE(lab::setMaterialSlot(file, kMetal, 42, {kCube, "", {}}));         // a cube map outside a reflection
     CHECK(lab::setMaterialSlot(file, kMetal, 43, {kCube, "", {}}));               // the reflection of Metal reads one
     CHECK_FALSE(lab::setMaterialSlot(file, kMetal, 45, {kColour, "", {}}));       // no slot of Metal

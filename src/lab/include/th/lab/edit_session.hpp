@@ -5,7 +5,9 @@
 #include <th/core/result.hpp>
 #include <th/core/types.hpp>
 #include <th/lab/edit.hpp>
+#include <th/lab/slot_edit.hpp>
 #include <th/lab/texture_edit.hpp>
+#include <th/lab/texture_forms.hpp>
 
 #include <array>
 #include <filesystem>
@@ -62,13 +64,14 @@ struct EditRequest
 {
     enum class Kind
     {
-        Set,    // the field of the record or the entity set to the value, put in when the record lacks it
-        Copy,   // a copy of the entity or the record put at the end of its list
-        Remove, // the entity or the record taken out of its list
-        Add,    // a new entity from a template put at the end of the list of a group
-        Text,   // the string of a key in one language set to the value, in the table of the file that carries it
-        Script, // the source of a script (the value) compiled and written into the block of its chunk
-        Texture // the levels of the texture record of the locator made from the picture
+        Set,     // the field of the record or the entity set to the value, put in when the record lacks it
+        Copy,    // a copy of the entity or the record put at the end of its list
+        Remove,  // the entity or the record taken out of its list
+        Add,     // a new entity from a template put at the end of the list of a group
+        Text,    // the string of a key in one language set to the value, in the table of the file that carries it
+        Script,  // the source of a script (the value) compiled and written into the block of its chunk
+        Texture, // the picture of the texture, cube map or interface picture of the locator made from the picture
+        Slot     // the slot `field` of the material of the locator set to a texture by its chunk and its name
     };
 
     EditLocator locator;
@@ -84,6 +87,9 @@ struct EditRequest
     /// Copy of a record: the chunk of the copy; empty asks for the next index
     /// of the namespace and kind of the original.
     std::string newChunk;
+    /// Copy of a record: field 21 of the copy, the name of a texture added;
+    /// empty keeps the name of the original.
+    std::string newName;
     /// Copy of an entity: "x,y,z" for field 20; empty keeps the position of
     /// the original. Add: where the new entity stands.
     std::string position;
@@ -111,6 +117,16 @@ struct EditRequest
     /// Texture: where the picture comes from, read once when the request is
     /// made (writeTexturePlan()); the texture is the record of the locator.
     std::shared_ptr<const TexturePicture> picture;
+    /// Texture of a cube map: six pictures, +X, -X, +Y, -Y, +Z, -Z, in place
+    /// of `picture`.
+    std::vector<std::shared_ptr<const TexturePicture>> faces;
+    /// Texture: what a replace asks beyond keeping the record as it is.
+    TextureForm form;
+    /// Slot: the texture the slot `field` (its id) of the material is set to.
+    SlotTexture slotTexture;
+
+    /// The pictures of the request, the six faces or the one picture.
+    [[nodiscard]] std::vector<const TexturePicture*> pictures() const;
 };
 
 /// One edit written on one line, as the command line and the automation of
@@ -131,10 +147,20 @@ struct EditRequest
 /// walk whose quoted record names hold spaces among them),
 /// the source the rest of the line or "@<path>" for the text of a file (read
 /// as UTF-8, or as Windows-1252 when it is not UTF-8). A texture:
-/// "texture=<chunk> @<picture file>" (the file read here) or
-/// "texture=<chunk> <pack>|<chunk>", a texture of the game by the path of its
-/// pack below the game root, which loadGameTexture() reads.
+/// "texture=<chunk> [size=picture] [format=<dxt1|dxt3|dxt5|bgr|bgra>]
+/// [levels=whole|top] [normal=turn] @<picture file>" (the file read here; six
+/// of them for a cube map, +X to -Z) or the same with "<pack>|<chunk>", a
+/// texture of the game by the path of its pack below the game root, which
+/// loadGameTexture() reads. A copy of a record may name the copy:
+/// "name=<name>" (a word). A slot: "slot=<material chunk> <field or role>
+/// <texture chunk>" for a texture of the pack, or "... <pack>|<chunk>" for one
+/// of a system pack, whose name loadSlotTexture() reads.
 [[nodiscard]] Result<EditRequest> parseEditRequest(std::string_view text);
+
+/// Reads the name of the texture a slot request names in a system pack of the
+/// installation when the request carries none; any other request is left as
+/// it is.
+[[nodiscard]] Status loadSlotTexture(EditRequest& request, const std::filesystem::path& gameRoot);
 
 /// What a session needs of a template to place an entity from it: its class
 /// bytes, which pick the class of the entity, and its name for the log.
@@ -280,15 +306,18 @@ private:
     static constexpr size_t kNeverSaved = static_cast<size_t>(-1);
 };
 
-/// The session holds an edit of the picture of a texture (the parts of a
-/// batch counted).
+/// The session holds an edit of a picture: a texture, a cube map or an
+/// interface picture given a picture, or a texture record added (the parts of
+/// a batch counted).
 [[nodiscard]] bool holdsTextureEdits(const EditSession& session);
 
-/// The original bytes of the file with the levels of every texture the
-/// session gave a new picture taken from the bytes the session holds, and
-/// nothing else of the session: a reader that wants the pictures of the
-/// session and the records as installed reads these. A texture edit writes
-/// its levels in place, so the result lays out as the original does.
+/// The original bytes of the file with the picture edits of the session
+/// applied again in their order (every picture given and every texture record
+/// added) and nothing else of the session: a reader that wants the pictures
+/// of the session and the other records as installed reads these. A picture
+/// that keeps its record as it is writes its levels in place, so the result
+/// lays out as the original does; one of another size, format or count of
+/// levels, or a texture added, moves what lies behind it.
 [[nodiscard]] Result<Bytes> sessionPictures(const EditSession& session);
 
 /// A recipe replays the edits of a session on another installation: the path

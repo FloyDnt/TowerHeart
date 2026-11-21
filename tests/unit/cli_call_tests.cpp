@@ -85,7 +85,7 @@ TEST_CASE("a command that needs an argument, given none, is refused with the usa
             }
         }
     }
-    CHECK(tried == 33);
+    CHECK(tried == 34);
 }
 
 TEST_CASE("an option of another command is refused by name, the help of the command named", "[cli]")

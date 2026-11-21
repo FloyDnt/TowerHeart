@@ -24,6 +24,7 @@ constexpr Command kCommands[] = {
     {"export", runExport, &kExportDescription},
     {"model", runModel, &kModelDescription},
     {"texture", runTexture, &kTextureDescription},
+    {"material", runMaterial, &kMaterialDescription},
     {"sound", runSound, &kSoundDescription},
     {"video", runVideo, &kVideoDescription},
     {"script", runScript, &kScriptDescription},

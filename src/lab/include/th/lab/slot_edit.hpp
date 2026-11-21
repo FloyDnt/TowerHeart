@@ -5,6 +5,7 @@
 #include <th/lab/edit.hpp>
 #include <th/lab/texture_forms.hpp>
 
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +42,10 @@ struct SlotTexture
     std::string chunk;
     std::string name;
     std::string pack;
+    /// The class of the record of another pack as its pack holds it
+    /// (loadSlotTexture() reads it); the class of an own texture is read from
+    /// the pack of the material.
+    std::array<u8, 4> flag{};
 };
 
 /// The material `material` of the pack with its slot `field` set to the
@@ -52,7 +57,7 @@ struct SlotTexture
 /// does not carry, a texture of the own pack it does not hold or of a class
 /// the slot does not read (a cube map outside a reflection), a texture of
 /// another pack that is no system pack, since the game finds it only on a map
-/// that loads that pack too.
+/// that loads that pack too, or whose class was not read.
 [[nodiscard]] Result<FieldEdit> setMaterialSlot(const EditableFile& file, std::string_view material, u32 field,
                                                 const SlotTexture& texture);
 

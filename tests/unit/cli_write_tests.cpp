@@ -51,6 +51,16 @@ const std::vector<WritingLine> kLines{
     {"texture.from",
      {"texture", kBeetle, "[FIRE_BEETLE]TX\\0", "--from", "{game}/Resources/Character Beetle.prp|[FIRE_BEETLE]TX\\2",
       "--out", "{scratch}/from.prp"}},
+    {"texture.faces",
+     {"texture", "{game}/Resources/System Content1.prp", "[REFLECTIONMAPS]TX\\3", "--cube-face", "{scratch}/brick.png",
+      "--cube-face", "{scratch}/brick.png", "--cube-face", "{scratch}/brick.png", "--cube-face", "{scratch}/brick.png",
+      "--cube-face", "{scratch}/brick.png", "--cube-face", "{scratch}/brick.png", "--out", "{scratch}/cube.prp"}},
+    {"texture.add",
+     {"texture", kBeetle, "[FIRE_BEETLE]TX\\0", "--add", "Brick.dds", "--picture", "{scratch}/brick.png", "--out",
+      "{scratch}/added.prp"}},
+    {"material.slot",
+     {"material", kBeetle, "[FIRE_BEETLE]MAT\\0", "--slot", "colour", "--texture", "[FIRE_BEETLE]TX\\2", "--out",
+      "{scratch}/slot.prp"}},
     {"video.frame", {"video", "{game}/Video/Ending_C10.bik", "--frame", "5", "{scratch}/frame5.tga"}},
     {"map.csv", {"map", kTower, "--csv", "{scratch}/tower.csv", "--root", "{game}"}},
     {"export",
@@ -346,7 +356,7 @@ TEST_CASE("script.set refuses an --out inside the installation its map lies in",
     CHECK(itself.code == 1);
 }
 
-TEST_CASE("texture.picture refuses a cube map, an interface picture and a file that is no picture", "[cli][game]")
+TEST_CASE("texture.picture refuses a cube map one picture and a file that is no picture", "[cli][game]")
 {
     const std::filesystem::path root = th::test::gameRootOrSkip();
     const std::filesystem::path out = th::test::scratchFolder("th_cli_texture_refused");
@@ -358,9 +368,7 @@ TEST_CASE("texture.picture refuses a cube map, an interface picture and a file t
         CHECK(ran.code == 1);
         return ran.error;
     };
-    CHECK(refused("System Content1.prp", "[REFLECTIONMAPS]TX\\1", "brick.png").find("is a cube map") !=
-          std::string::npos);
-    CHECK(refused("Interface.prp", "[PLACEHOLDER]IMG\\40", "brick.png").find("is an interface picture") !=
+    CHECK(refused("System Content1.prp", "[REFLECTIONMAPS]TX\\1", "brick.png").find("is no cube map") !=
           std::string::npos);
     CHECK(refused("Character Beetle.prp", "[FIRE_BEETLE]TX\\0", "junk.png").find("junk.png") != std::string::npos);
     CHECK_FALSE(std::filesystem::exists(out / "copy.prp"));

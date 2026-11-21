@@ -5,6 +5,7 @@
 #include <th/lab/address.hpp>
 #include <th/lab/edit_session.hpp>
 #include <th/lab/entity_record.hpp>
+#include <th/lab/picture_edit.hpp>
 #include <th/lab/script_edit.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
@@ -351,6 +352,10 @@ Result<SessionEdit> copyRecordRequest(const EditableFile& file, const EditReques
     }
     RecordCopy copy;
     copy.chunk = *chunk;
+    copy.name = request.newName;
+    if (!std::all_of(copy.name.begin(), copy.name.end(), [](char c) { return c >= 0x20 && c < 0x7f; })) {
+        return Error(str::format("{} is no name of a record: a name of the copy is plain ASCII text", copy.name));
+    }
     Result<std::optional<NewGlobalId>> counter = takeCopyGlobalId(file, *record, request, copy);
     if (!counter) {
         return counter.error();
@@ -701,39 +706,204 @@ Result<SessionEdit> scriptRequest(const EditableFile& file, const EditRequest& r
     return out;
 }
 
-/// The levels of a texture made from the picture of the request
-/// (planTexture()) and written over the levels it holds.
+/// The pictures of the request decoded, in their order.
+Result<std::vector<image::Image>> decodedPictures(const EditRequest& request)
+{
+    std::vector<image::Image> out;
+    for (const TexturePicture* picture : request.pictures()) {
+        Result<image::Image> image = pictureImage(*picture);
+        if (!image) {
+            return image.error();
+        }
+        out.push_back(std::move(*image));
+    }
+    if (out.empty()) {
+        return Error(str::format("the picture edit of {} names no picture", request.locator.chunk));
+    }
+    return out;
+}
+
+/// "brick.png", or "6 pictures" for the faces of a cube map.
+std::string sourceText(const EditRequest& request)
+{
+    return request.faces.empty() && request.picture ? request.picture->text()
+                                                    : str::format("{} pictures", request.faces.size());
+}
+
+SessionEdit pictureEdit(const EditableFile& file, const EditRequest& request, std::string subject,
+                        const char* className)
+{
+    SessionEdit out;
+    out.request = request;
+    out.request.field.clear();
+    out.fieldName = "picture";
+    out.className = className;
+    out.subject = std::move(subject);
+    out.result.oldSize = file.size();
+    return out;
+}
+
+/// The uses of the texture in the pack, read when a form asks for something or
+/// the picture looks like a normal map of the blue kind.
+std::set<TextureUse> usesIn(const EditableFile& file, std::string_view chunk)
+{
+    Result<container::Pack> pack = container::Pack::fromMemory(Bytes(file.bytes().begin(), file.bytes().end()));
+    return pack ? textureUses(*pack, chunk) : std::set<TextureUse>{};
+}
+
+/// The warning of a picture that looks like a normal map of the blue kind
+/// going into a texture the pack reads as a normal map, unless it is turned.
+std::optional<std::string> blueNormalWarning(const EditableFile& file, const TextureTarget& target,
+                                             const image::Image& picture, const EditRequest& request)
+{
+    if (request.form.turnNormal) {
+        return std::nullopt;
+    }
+    Result<image::Rgba8Picture> top = image::topPicture(picture);
+    if (!top || !image::looksLikeBlueNormalMap(*top) || !usesIn(file, target.chunk).contains(TextureUse::Normal)) {
+        return std::nullopt;
+    }
+    return str::format("{} looks like a normal map of the blue kind (x in red, y in green, z in blue) and the "
+                       "materials of the pack read {} as a normal map, which keeps x in the alpha and y in the "
+                       "green: normal=turn (thcli texture --turn-normal) turns it into that layout",
+                       sourceText(request), target.chunk);
+}
+
+/// A texture (61,0,65,0): its levels made from the picture in the shape the
+/// form asks (planTextureForm()), written over the stored ones when the shape
+/// is kept, else as a level list of its own.
+Result<SessionEdit> textureFormRequest(const EditableFile& file, const EditRequest& request,
+                                       const image::Image& picture)
+{
+    Result<TextureTarget> target = textureTarget(file, request.locator.chunk);
+    if (!target) {
+        return target.error();
+    }
+    const std::set<TextureUse> uses = request.form.reshapes() ? usesIn(file, target->chunk) : std::set<TextureUse>{};
+    Result<TexturePlan> plan = planTextureForm(*target, picture, request.form, uses);
+    if (!plan) {
+        return Error(
+            str::format("{} does not go into {}: {}", sourceText(request), target->chunk, plan.error().message));
+    }
+    SessionEdit out = pictureEdit(file, request, target->name.empty() ? target->chunk : target->name, "texture");
+    if (plan->relaid) {
+        Result<container::EntryReplacement> written = writeTextureLevels(file, *plan);
+        if (!written) {
+            return written.error();
+        }
+        out.result.file = std::move(written->bytes);
+        out.result.lists = std::move(written->lists);
+    } else {
+        out.result.file = Bytes(file.bytes().begin(), file.bytes().end());
+        writeTexturePlan(out.result.file, *plan);
+    }
+    out.result.newSize = out.result.file.size();
+    out.result.oldValue = targetText(*target);
+    out.result.newValue = planText(*plan, *request.pictures().front());
+    if (std::optional<std::string> warning = blueNormalWarning(file, *target, picture, request)) {
+        out.result.warnings.push_back(std::move(*warning));
+    }
+    return out;
+}
+
+/// A cube map: six faces kept in its size and format (planCube()).
+Result<SessionEdit> cubeRequest(const EditableFile& file, const EditRequest& request,
+                                const std::vector<image::Image>& faces)
+{
+    Result<CubeTarget> target = cubeTarget(file, request.locator.chunk);
+    Result<CubePlan> plan = target ? planCube(*target, faces) : Result<CubePlan>(target.error());
+    if (!plan) {
+        return Error(str::format("{} does not go into {}: {}", sourceText(request), request.locator.chunk,
+                                 plan.error().message));
+    }
+    SessionEdit out = pictureEdit(file, request, target->name.empty() ? target->chunk : target->name, "cubeMap");
+    out.result.file = Bytes(file.bytes().begin(), file.bytes().end());
+    writeCubePlan(out.result.file, *plan);
+    out.result.newSize = out.result.file.size();
+    out.result.oldValue = str::format("{}x{} {}, six faces of {} levels", target->width, target->height,
+                                      image::pixelFormatName(target->format), target->levelsPerFace);
+    out.result.newValue = cubePlanText(*plan, sourceText(request));
+    return out;
+}
+
+/// An interface picture: kept in its size and format (planInterfacePicture()).
+Result<SessionEdit> interfaceRequest(const EditableFile& file, const EditRequest& request, const image::Image& picture)
+{
+    Result<InterfaceTarget> target = interfaceTarget(file, request.locator.chunk);
+    Result<InterfacePlan> plan =
+        target ? planInterfacePicture(*target, picture) : Result<InterfacePlan>(target.error());
+    if (!plan) {
+        return Error(str::format("{} does not go into {}: {}", sourceText(request), request.locator.chunk,
+                                 plan.error().message));
+    }
+    SessionEdit out =
+        pictureEdit(file, request, target->name.empty() ? target->chunk : target->name, "interfacePicture");
+    out.result.file = Bytes(file.bytes().begin(), file.bytes().end());
+    writeInterfacePlan(out.result.file, *plan);
+    out.result.newSize = out.result.file.size();
+    out.result.oldValue = interfaceText(*target);
+    out.result.newValue = interfacePlanText(*plan, sourceText(request));
+    return out;
+}
+
+/// The picture of the request given to the record of its locator, by the
+/// class of the record: a texture, a cube map or an interface picture.
 Result<SessionEdit> textureRequest(const EditableFile& file, const EditRequest& request)
 {
     if (request.locator.kind != EditLocator::Kind::Record) {
         return Error("a texture edit names its texture by its chunk: texture=<chunk>");
     }
-    if (!request.picture) {
-        return Error(str::format("the texture edit of {} names no picture", request.locator.chunk));
+    Result<container::AssetRecord> record = recordIn(file, request.locator.chunk);
+    if (!record) {
+        return record.error();
     }
-    Result<TextureTarget> target = textureTarget(file, request.locator.chunk);
-    if (!target) {
-        return target.error();
+    Result<std::vector<image::Image>> pictures = decodedPictures(request);
+    if (!pictures) {
+        return Error(str::format("{} does not go into {}: {}", sourceText(request), request.locator.chunk,
+                                 pictures.error().message));
     }
-    Result<image::Image> picture = pictureImage(*request.picture);
-    Result<TexturePlan> plan = picture ? planTexture(*target, *picture) : Result<TexturePlan>(picture.error());
-    if (!plan) {
+    const std::array<u8, 4>& flag = record->record.flag;
+    if (flag != image::recordClass::kTexture && image::recordClass::isPicture(flag) && !request.form.plain()) {
+        return Error(str::format("{} is a {}: it keeps its size and its format, which a form of a texture does not "
+                                 "change",
+                                 request.locator.chunk,
+                                 flag == image::recordClass::kReflectionMap ? "cube map" : "interface picture"));
+    }
+    if (flag == image::recordClass::kReflectionMap) {
+        return cubeRequest(file, request, *pictures);
+    }
+    if (pictures->size() != 1) {
         return Error(
-            str::format("{} does not go into {}: {}", request.picture->text(), target->chunk, plan.error().message));
+            str::format("{} is no cube map: it takes one picture, not {}", request.locator.chunk, pictures->size()));
     }
-    Bytes bytes(file.bytes().begin(), file.bytes().end());
-    writeTexturePlan(bytes, *plan);
+    if (flag != image::recordClass::kTexture && image::recordClass::isPicture(flag)) {
+        return interfaceRequest(file, request, pictures->front());
+    }
+    return textureFormRequest(file, request, pictures->front());
+}
+
+/// The slot of a material set to a texture by its chunk and its name
+/// (setMaterialSlot()).
+Result<SessionEdit> slotRequest(const EditableFile& file, const EditRequest& request)
+{
+    if (request.locator.kind != EditLocator::Kind::Record) {
+        return Error("a slot names its material by its chunk: slot=<material chunk>");
+    }
+    Result<container::AssetRecord> material = recordIn(file, request.locator.chunk);
+    Result<MaterialSlot> slot =
+        material ? slotOfWord(material->record.flag[0], request.field) : Result<MaterialSlot>(material.error());
+    Result<FieldEdit> edit = slot ? setMaterialSlot(file, request.locator.chunk, slot->field, request.slotTexture)
+                                  : Result<FieldEdit>(slot.error());
+    if (!edit) {
+        return edit.error();
+    }
     SessionEdit out;
     out.request = request;
-    out.request.field.clear();
-    out.fieldName = "picture";
-    out.className = "texture";
-    out.subject = target->name.empty() ? target->chunk : target->name;
-    out.result.oldSize = file.size();
-    out.result.newSize = bytes.size();
-    out.result.oldValue = targetText(*target);
-    out.result.newValue = planText(*plan, *request.picture);
-    out.result.file = std::move(bytes);
+    out.request.field = std::to_string(slot->field);
+    out.fieldName = slot->role;
+    out.className = "material";
+    out.subject = material->name.empty() ? material->chunk : material->name;
+    out.result = std::move(*edit);
     return out;
 }
 
@@ -752,6 +922,7 @@ Result<SessionEdit> applyRequest(const EditableFile& file, const std::filesystem
     case EditRequest::Kind::Text: return textRequest(file, relative, request);
     case EditRequest::Kind::Script: return scriptRequest(file, request);
     case EditRequest::Kind::Texture: return textureRequest(file, request);
+    case EditRequest::Kind::Slot: return slotRequest(file, request);
     }
     return Error("the request is of no known kind");
 }
@@ -842,6 +1013,42 @@ Result<Applied> applyAgain(const EditableFile& file, const std::filesystem::path
 
 } // namespace
 
+std::vector<const TexturePicture*> EditRequest::pictures() const
+{
+    std::vector<const TexturePicture*> out;
+    for (const std::shared_ptr<const TexturePicture>& face : faces) {
+        if (face) {
+            out.push_back(face.get());
+        }
+    }
+    if (out.empty() && picture) {
+        out.push_back(picture.get());
+    }
+    return out;
+}
+
+Status loadSlotTexture(EditRequest& request, const std::filesystem::path& gameRoot)
+{
+    SlotTexture& texture = request.slotTexture;
+    // a texture of a pack that is no system pack is refused by the request itself
+    if (request.kind != EditRequest::Kind::Slot || texture.pack.empty() || !isSystemPack(texture.pack)) {
+        return Status::success();
+    }
+    Result<std::filesystem::path> relative = gameRelativePath(texture.pack);
+    Result<container::Pack> pack =
+        relative ? container::Pack::open(gameRoot / *relative) : Result<container::Pack>(relative.error());
+    if (!pack) {
+        return Error(str::format("the pack {} does not open: {}", texture.pack, pack.error().message));
+    }
+    const container::AssetRecord* record = pack->findRecord(texture.chunk);
+    if (record == nullptr) {
+        return Error(str::format("no record of {} carries the chunk {}", texture.pack, texture.chunk));
+    }
+    texture.name = texture.name.empty() ? record->name : texture.name;
+    texture.flag = record->record.flag;
+    return Status::success();
+}
+
 std::string SessionEdit::label() const
 {
     if (isBatch()) {
@@ -858,6 +1065,10 @@ std::string SessionEdit::label() const
     }
     if (request.kind == EditRequest::Kind::Texture) {
         return str::format("picture of {}", subject.empty() ? request.locator.chunk : subject);
+    }
+    if (request.kind == EditRequest::Kind::Slot) {
+        return str::format("{} of {}", fieldName.empty() ? "slot " + request.field : fieldName,
+                           subject.empty() ? request.locator.chunk : subject);
     }
     const std::string field = !fieldName.empty()                                ? fieldName
                               : request.locator.kind == EditLocator::Kind::Walk ? request.locator.path
@@ -973,12 +1184,19 @@ Result<Span> EditSession::entity(u32 id) const
 
 namespace {
 
-/// A file picture of a request, or none.
-const TexturePicture* filePictureOf(const EditRequest& request)
+/// The file pictures of a request: its picture or its six faces.
+std::vector<const TexturePicture*> filePicturesOf(const EditRequest& request)
 {
-    const bool file = request.kind == EditRequest::Kind::Texture && request.picture &&
-                      request.picture->origin == TexturePicture::Origin::File && request.picture->bytes;
-    return file ? request.picture.get() : nullptr;
+    std::vector<const TexturePicture*> out;
+    if (request.kind != EditRequest::Kind::Texture) {
+        return out;
+    }
+    for (const TexturePicture* picture : request.pictures()) {
+        if (picture->origin == TexturePicture::Origin::File && picture->bytes) {
+            out.push_back(picture);
+        }
+    }
+    return out;
 }
 
 /// "brick (2).png" for the second picture of the name "brick.png".
@@ -1028,7 +1246,7 @@ PictureFiles pictureFilesOf(const EditSession& session)
     std::replace(folder.begin(), folder.end(), '\\', '/');
     for (const SessionEdit& edit : session.edits()) {
         for (const SessionEdit& part : edit.isBatch() ? edit.parts : std::vector<SessionEdit>{edit}) {
-            if (const TexturePicture* picture = filePictureOf(part.request)) {
+            for (const TexturePicture* picture : filePicturesOf(part.request)) {
                 namePicture(*picture, folder, out);
             }
         }
@@ -1040,16 +1258,29 @@ PictureFiles pictureFilesOf(const EditSession& session)
 
 namespace {
 
-/// The chunks of the textures the edits of the session gave a picture, each once.
-std::vector<std::string> editedTextures(const EditSession& session)
+/// A picture given to a record, or a copy of a picture record: what the
+/// pictures of a session are made of.
+bool isPictureEdit(const EditRequest& request, const EditableFile& original)
 {
-    std::vector<std::string> out;
+    if (request.kind == EditRequest::Kind::Texture) {
+        return true;
+    }
+    if (request.kind != EditRequest::Kind::Copy || request.locator.kind != EditLocator::Kind::Record) {
+        return false;
+    }
+    Result<container::AssetRecord> record = recordIn(original, request.locator.chunk);
+    return record && image::recordClass::isPicture(record->record.flag);
+}
+
+/// The picture edits of the session in their order, the parts of a batch
+/// taken one by one.
+std::vector<EditRequest> pictureEdits(const EditSession& session, const EditableFile& original)
+{
+    std::vector<EditRequest> out;
     for (const SessionEdit& edit : session.edits()) {
         for (const SessionEdit& part : edit.isBatch() ? edit.parts : std::vector<SessionEdit>{edit}) {
-            const std::string& chunk = part.request.locator.chunk;
-            if (part.request.kind == EditRequest::Kind::Texture &&
-                std::find(out.begin(), out.end(), chunk) == out.end()) {
-                out.push_back(chunk);
+            if (isPictureEdit(part.request, original)) {
+                out.push_back(part.request);
             }
         }
     }
@@ -1060,7 +1291,9 @@ std::vector<std::string> editedTextures(const EditSession& session)
 
 bool holdsTextureEdits(const EditSession& session)
 {
-    return !editedTextures(session).empty();
+    // a copy is told a picture edit by the class of its original, which the
+    // bytes the session holds carry as well
+    return !pictureEdits(session, session.file()).empty();
 }
 
 Result<Bytes> sessionPictures(const EditSession& session)
@@ -1071,29 +1304,41 @@ Result<Bytes> sessionPictures(const EditSession& session)
     if (!file) {
         return file.error();
     }
-    Bytes out(original.begin(), original.end());
-    for (const std::string& chunk : editedTextures(session)) {
-        Result<TextureTarget> target = textureTarget(*file, chunk);
-        Result<container::AssetRecord> record =
-            target ? session.record(chunk) : Result<container::AssetRecord>(target.error());
-        Result<image::Image> picture =
-            record ? image::loadTexture(*record, session.bytes()) : Result<image::Image>(record.error());
-        Result<TexturePlan> plan = picture ? planTexture(*target, *picture) : Result<TexturePlan>(picture.error());
-        if (!plan) {
-            return Error(str::format("the picture of {} in the session: {}", chunk, plan.error().message));
+    for (const EditRequest& request : pictureEdits(session, *file)) {
+        Result<Applied> applied = applyOne(*file, session.relativePath(), request, session.templateLookup());
+        if (!applied) {
+            return Error(str::format("the picture edit of {} does not apply again: {}", request.locator.chunk,
+                                     applied.error().message));
         }
-        if (!plan->copied) {
-            return Error(str::format("the picture of {} in the session is not laid out as the original", chunk));
-        }
-        writeTexturePlan(out, *plan);
+        file = std::move(applied->file);
     }
-    return out;
+    return Bytes(file->bytes().begin(), file->bytes().end());
 }
 
 std::vector<RecipePicture> recipePictures(const EditSession& session)
 {
     return pictureFilesOf(session).files;
 }
+
+namespace {
+
+/// The texts of the request are UTF-8: typed text comes from the command line
+/// or a field of the window, both UTF-8, and anything else would not survive
+/// the JSON text of a recipe.
+bool requestIsUtf8(const EditRequest& request)
+{
+    const std::vector<const TexturePicture*> pictures = request.pictures();
+    const bool picturesUtf8 = std::all_of(pictures.begin(), pictures.end(), [](const TexturePicture* picture) {
+        return str::isUtf8(picture->path) && str::isUtf8(picture->pack) && str::isUtf8(picture->chunk);
+    });
+    const SlotTexture& slot = request.slotTexture;
+    return picturesUtf8 && (request.value.fromFile || str::isUtf8(request.value.text)) &&
+           str::isUtf8(request.position) && str::isUtf8(request.newChunk) && str::isUtf8(request.locator.group) &&
+           str::isUtf8(request.rotation) && str::isUtf8(request.key) && str::isUtf8(request.script) &&
+           str::isUtf8(request.newName) && str::isUtf8(slot.chunk) && str::isUtf8(slot.name) && str::isUtf8(slot.pack);
+}
+
+} // namespace
 
 Result<json::Value> recipeOf(const EditSession& session)
 {
@@ -1104,16 +1349,6 @@ Result<json::Value> recipeOf(const EditSession& session)
     recipe.set("size", static_cast<unsigned long long>(original.size()));
     recipe.set("head", edit_json::hexOf(headOf(original)));
     recipe.set("tail", edit_json::hexOf(tailOf(original)));
-    // typed text comes from the command line or a field of the window, both
-    // UTF-8; anything else would not survive the JSON text
-    const auto utf8 = [](const SessionEdit& edit) {
-        const EditRequest& request = edit.request;
-        return (request.value.fromFile || str::isUtf8(request.value.text)) && str::isUtf8(request.position) &&
-               str::isUtf8(request.newChunk) && str::isUtf8(request.locator.group) && str::isUtf8(request.rotation) &&
-               str::isUtf8(request.key) && str::isUtf8(request.script) &&
-               (!request.picture || (str::isUtf8(request.picture->path) && str::isUtf8(request.picture->pack) &&
-                                     str::isUtf8(request.picture->chunk)));
-    };
     const PictureFiles pictures = pictureFilesOf(session);
     const edit_json::PictureNamer names = [&pictures](const TexturePicture& picture) {
         const auto found = pictures.names.find(&picture);
@@ -1125,7 +1360,7 @@ Result<json::Value> recipeOf(const EditSession& session)
             return Error("the name of a batch is not UTF-8 text");
         }
         for (const SessionEdit& part : edit.isBatch() ? edit.parts : std::vector<SessionEdit>{edit}) {
-            if (!utf8(part)) {
+            if (!requestIsUtf8(part.request)) {
                 return Error(str::format("the value of {} is not UTF-8 text", part.label()));
             }
         }
@@ -1236,20 +1471,20 @@ Result<SavedMod> saveAsMod(const EditSession& session, const std::filesystem::pa
 
 namespace {
 
-/// The picture a texture edit of a recipe names, read: a file from the mod
+/// One picture a texture edit of a recipe names, read: a file from the mod
 /// folder, a texture of the game from the installation.
-Status loadRecipePicture(EditRequest& request, const std::filesystem::path& gameRoot,
-                         const std::filesystem::path& modRoot, const std::string& what)
+Status loadOneRecipePicture(std::shared_ptr<const TexturePicture>& slot, const RecipeFolders& folders,
+                            const std::string& what)
 {
-    if (request.kind != EditRequest::Kind::Texture || !request.picture || request.picture->loaded()) {
+    if (!slot || slot->loaded()) {
         return Status::success();
     }
-    TexturePicture picture = *request.picture;
+    TexturePicture picture = *slot;
     if (picture.origin == TexturePicture::Origin::Texture) {
         if (Result<std::filesystem::path> pack = gameRelativePath(picture.pack); !pack) {
             return Error(str::format("{}: {}", what, pack.error().message));
         }
-        if (Status status = loadGameTexture(picture, gameRoot); !status) {
+        if (Status status = loadGameTexture(picture, folders.game); !status) {
             return Error(str::format("{}: {}", what, status.error().message));
         }
     } else {
@@ -1260,17 +1495,39 @@ Status loadRecipePicture(EditRequest& request, const std::filesystem::path& game
             return Error(str::format("{}: the picture {}", what, relative.error().message));
         }
         std::error_code ignored;
-        if (modRoot.empty() || !std::filesystem::is_regular_file(modRoot / *relative, ignored)) {
+        if (folders.mod.empty() || !std::filesystem::is_regular_file(folders.mod / *relative, ignored)) {
             return Error(str::format("{}: the picture {} is not in the mod folder{}", what, picture.path,
-                                     modRoot.empty() ? std::string() : " " + file::toUtf8(modRoot)));
+                                     folders.mod.empty() ? std::string() : " " + file::toUtf8(folders.mod)));
         }
-        Result<TexturePicture> read = readPictureFile(modRoot / *relative, picture.path);
+        Result<TexturePicture> read = readPictureFile(folders.mod / *relative, picture.path);
         if (!read) {
             return Error(str::format("{}: {}", what, read.error().message));
         }
         picture = std::move(*read);
     }
-    request.picture = std::make_shared<const TexturePicture>(std::move(picture));
+    slot = std::make_shared<const TexturePicture>(std::move(picture));
+    return Status::success();
+}
+
+/// The pictures a texture edit of a recipe names, read; a slot request of a
+/// system pack takes the name of its texture from the installation.
+Status loadRecipePicture(EditRequest& request, const RecipeFolders& folders, const std::string& what)
+{
+    if (request.kind == EditRequest::Kind::Slot) {
+        Status status = loadSlotTexture(request, folders.game);
+        return status ? status : Status(Error(str::format("{}: {}", what, status.error().message)));
+    }
+    if (request.kind != EditRequest::Kind::Texture) {
+        return Status::success();
+    }
+    if (Status status = loadOneRecipePicture(request.picture, folders, what); !status) {
+        return status;
+    }
+    for (std::shared_ptr<const TexturePicture>& face : request.faces) {
+        if (Status status = loadOneRecipePicture(face, folders, what); !status) {
+            return status;
+        }
+    }
     return Status::success();
 }
 
@@ -1321,7 +1578,7 @@ Result<EditRequest> recipeRequest(const json::Value& object, const RecipeFolders
     if (!request) {
         return request.error();
     }
-    if (Status status = loadRecipePicture(*request, sources.game, sources.mod, what); !status) {
+    if (Status status = loadRecipePicture(*request, sources, what); !status) {
         return status.error();
     }
     return request;
