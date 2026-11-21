@@ -1258,30 +1258,69 @@ PictureFiles pictureFilesOf(const EditSession& session)
 
 namespace {
 
-/// A picture given to a record, a copy of a picture record or a slot of a
-/// material pointed at a texture: what the pictures of a session are made of.
-bool isPictureEdit(const EditRequest& request, const EditableFile& original)
+/// The record of the locator in `file` is a picture or a material: what a
+/// picture edit or a slot names.
+bool namesPictureOrMaterial(const EditRequest& request, const EditableFile& file)
+{
+    if (request.locator.kind != EditLocator::Kind::Record) {
+        return false;
+    }
+    Result<container::AssetRecord> record = recordIn(file, request.locator.chunk);
+    if (!record) {
+        return false;
+    }
+    const std::array<u8, 4>& flag = record->record.flag;
+    return image::recordClass::isPicture(flag) || (flag[1] == 6 && flag[2] == 65 && flag[3] == 0);
+}
+
+/// A picture given to a record, a slot of a material pointed at a texture, or
+/// a copy of a picture record or a material: what the pictures of a session
+/// are made of. A copy is judged on the bytes it meets, which hold the records
+/// the edits before it added.
+bool isPictureEdit(const EditRequest& request, const EditableFile& file)
 {
     if (request.kind == EditRequest::Kind::Texture || request.kind == EditRequest::Kind::Slot) {
         return true;
     }
-    if (request.kind != EditRequest::Kind::Copy || request.locator.kind != EditLocator::Kind::Record) {
-        return false;
-    }
-    Result<container::AssetRecord> record = recordIn(original, request.locator.chunk);
-    return record && image::recordClass::isPicture(record->record.flag);
+    return request.kind == EditRequest::Kind::Copy && namesPictureOrMaterial(request, file);
 }
 
-/// The picture edits of the session in their order, the parts of a batch
-/// taken one by one.
-std::vector<EditRequest> pictureEdits(const EditSession& session, const EditableFile& original)
+/// The chunk a set of the chunk or the name of a record leaves the record
+/// with; empty for any other request.
+std::string renamedChunk(const EditRequest& request)
 {
-    std::vector<EditRequest> out;
+    if (request.kind != EditRequest::Kind::Set || request.locator.kind != EditLocator::Kind::Record) {
+        return {};
+    }
+    if (request.field == "20" || request.field == "chunk") {
+        return request.value.text;
+    }
+    return request.field == "21" || request.field == "name" ? request.locator.chunk : std::string();
+}
+
+/// A request after `from` that names the record of `chunk`: a picture given
+/// to it, a slot of it or pointed at it, a copy of it.
+bool namedLater(const std::vector<const EditRequest*>& requests, size_t from, const std::string& chunk)
+{
+    return std::any_of(
+        requests.begin() + static_cast<std::ptrdiff_t>(from) + 1, requests.end(), [&](const EditRequest* later) {
+            const bool picture = later->kind == EditRequest::Kind::Texture || later->kind == EditRequest::Kind::Slot ||
+                                 later->kind == EditRequest::Kind::Copy;
+            return picture && (later->locator.chunk == chunk || later->slotTexture.chunk == chunk);
+        });
+}
+
+/// The requests of the session in their order, the parts of a batch taken
+/// one by one.
+std::vector<const EditRequest*> requestsOf(const EditSession& session)
+{
+    std::vector<const EditRequest*> out;
     for (const SessionEdit& edit : session.edits()) {
-        for (const SessionEdit& part : edit.isBatch() ? edit.parts : std::vector<SessionEdit>{edit}) {
-            if (isPictureEdit(part.request, original)) {
-                out.push_back(part.request);
-            }
+        if (!edit.isBatch()) {
+            out.push_back(&edit.request);
+        }
+        for (const SessionEdit& part : edit.parts) {
+            out.push_back(&part.request);
         }
     }
     return out;
@@ -1291,9 +1330,11 @@ std::vector<EditRequest> pictureEdits(const EditSession& session, const Editable
 
 bool holdsTextureEdits(const EditSession& session)
 {
-    // a copy is told a picture edit by the class of its original, which the
-    // bytes the session holds carry as well
-    return !pictureEdits(session, session.file()).empty();
+    // judged on the bytes the session holds, which carry every record its
+    // edits added
+    const std::vector<const EditRequest*> requests = requestsOf(session);
+    return std::any_of(requests.begin(), requests.end(),
+                       [&](const EditRequest* request) { return isPictureEdit(*request, session.file()); });
 }
 
 Result<Bytes> sessionPictures(const EditSession& session)
@@ -1304,10 +1345,21 @@ Result<Bytes> sessionPictures(const EditSession& session)
     if (!file) {
         return file.error();
     }
-    for (const EditRequest& request : pictureEdits(session, *file)) {
-        Result<Applied> applied = applyOne(*file, session.relativePath(), request, session.templateLookup());
+    // each edit judged on the bytes the picture edits before it left; a set of
+    // the chunk or the name of a picture or a material goes along when a
+    // picture edit behind it names that record
+    const std::vector<const EditRequest*> requests = requestsOf(session);
+    for (size_t i = 0; i < requests.size(); ++i) {
+        const EditRequest* request = requests[i];
+        const std::string renamed = renamedChunk(*request);
+        const bool along =
+            !renamed.empty() && namedLater(requests, i, renamed) && namesPictureOrMaterial(*request, *file);
+        if (!along && !isPictureEdit(*request, *file)) {
+            continue;
+        }
+        Result<Applied> applied = applyOne(*file, session.relativePath(), *request, session.templateLookup());
         if (!applied) {
-            return Error(str::format("the picture edit of {} does not apply again: {}", request.locator.chunk,
+            return Error(str::format("the picture edit of {} does not apply again: {}", request->locator.chunk,
                                      applied.error().message));
         }
         file = std::move(applied->file);

@@ -259,3 +259,66 @@ TEST_CASE("a record a catalog found is found again in a pack its pictures moved"
     CHECK(container::recordAtOrByChunk(*before, catalogued, kFormsMetal)->span.offset == catalogued.offset);
     CHECK_FALSE(container::recordAtOrByChunk(*shown, catalogued, "[TEST]MAT\\9"));
 }
+
+namespace {
+
+lab::EditRequest copyOf(const char* chunk, const char* into, const char* name)
+{
+    lab::EditRequest copy;
+    copy.kind = lab::EditRequest::Kind::Copy;
+    copy.locator = lab::EditLocator::record(chunk);
+    copy.newChunk = into;
+    copy.newName = name;
+    return copy;
+}
+
+/// The colour slot of the material in the pictures of the session.
+std::string colourSlotShown(const lab::EditSession& session)
+{
+    Result<Bytes> pictures = lab::sessionPictures(session);
+    REQUIRE(pictures);
+    Result<container::Pack> shown = container::Pack::fromMemory(Bytes(*pictures));
+    REQUIRE(shown);
+    Result<geometry::Material> metal = geometry::GeometryLoader(*shown).loadMaterial(kFormsMetal);
+    REQUIRE(metal);
+    return metal->slot(30) != nullptr ? metal->slot(30)->chunk : std::string();
+}
+
+} // namespace
+
+TEST_CASE("a copy of a texture the session added is judged on the bytes it meets", "[texture][edit]")
+{
+    lab::EditSession session = sessionOf(formsPack(), kPack);
+    REQUIRE(session.apply(copyOf(kFormsColour, "[TEST]TX\4", "b.dds")));
+    REQUIRE(session.apply(copyOf("[TEST]TX\4", "[TEST]TX\5", "c.dds")));
+    REQUIRE(session.apply(pictureRequest("[TEST]TX\5", pngPicture(rampPicture(8, 8), "c.png"))));
+    REQUIRE(session.apply(slotRequest("colour", "[TEST]TX\5")));
+    CHECK(colourSlotShown(session) == "[TEST]TX\5");
+    Result<Bytes> pictures = lab::sessionPictures(session);
+    REQUIRE(pictures);
+    CHECK(textureOfPack(*pictures, "[TEST]TX\5").levels.front().data ==
+          textureOfPack(session.bytes(), "[TEST]TX\5").levels.front().data);
+
+    REQUIRE(session.undo());
+    CHECK(colourSlotShown(session) == kFormsColour);
+    REQUIRE(session.undo());
+    REQUIRE(session.undo());
+    REQUIRE(session.redo());
+    REQUIRE(session.redo());
+    REQUIRE(session.redo());
+    CHECK(colourSlotShown(session) == "[TEST]TX\5");
+}
+
+TEST_CASE("a set that renames a texture in front of a picture edit goes with the pictures", "[texture][edit]")
+{
+    lab::EditSession session = sessionOf(formsPack(), kPack);
+    REQUIRE(session.apply(copyOf(kFormsColour, "[TEST]TX\4", "b.dds")));
+    lab::EditRequest rename;
+    rename.locator = lab::EditLocator::record("[TEST]TX\4");
+    rename.field = "20";
+    rename.value.text = "[TEST]TX\7";
+    REQUIRE(session.apply(rename));
+    REQUIRE(session.apply(pictureRequest("[TEST]TX\7", pngPicture(rampPicture(8, 8), "d.png"))));
+    REQUIRE(session.apply(slotRequest("colour", "[TEST]TX\7")));
+    CHECK(colourSlotShown(session) == "[TEST]TX\7");
+}
