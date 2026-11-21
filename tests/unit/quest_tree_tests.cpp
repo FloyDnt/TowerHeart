@@ -67,7 +67,7 @@ Built built()
     // the condition of a line of a spawner reads B
     lab::ScriptChunk condition = mapScript("GUARD / line 2", "return GetQuestCompleted(\"B\")\n");
     condition.place.kind = lab::ChunkKind::EntityCondition;
-    condition.place.selector.clear();
+    condition.place.selector = "21/20/#'BASE'/32/#'GUARD'/49/#@2/20/25";
     condition.place.entity = 33554502;
     chunks->push_back(std::move(condition));
     out.links = lab::questLinks(out.quests, *chunks);
@@ -178,7 +178,8 @@ TEST_CASE("under a quest: its keys, its properties, its chunk and the sites that
     CHECK(childOf(a, "Its completion sets").value == "no OnCompleted chunk");
 }
 
-TEST_CASE("a site in a condition leads to its spawner: the map, the entity, no script to open", "[app][quest]")
+TEST_CASE("a site in a condition opens the condition at its line, the row under it leads to the spawner",
+          "[app][quest]")
 {
     const Built data = built();
     const std::vector<QuestRow> rows = app::questTree(sourceOf(data));
@@ -189,10 +190,17 @@ TEST_CASE("a site in a condition leads to its spawner: the map, the entity, no s
     const QuestRow& site = read.children[0];
     CHECK(site.label == "GetQuestCompleted");
     CHECK(site.value == "GUARD / line 2");
-    CHECK(site.detail == "Maps/Built.omp, entity condition, line 1; the condition of a line of this spawner");
-    CHECK(site.entity == 33554502);
+    CHECK(site.detail == "Maps/Built.omp, entity condition, line 1; the condition of a line of a spawner");
     CHECK(site.scriptFile == "Maps/Built.omp");
-    CHECK(site.scriptSelector.empty());
+    CHECK(site.scriptSelector == "21/20/#'BASE'/32/#'GUARD'/49/#@2/20/25");
+    CHECK(site.line == 1);
+    CHECK(site.entity == 0);
+    const QuestRow& spawner = childOf(site, "the spawner");
+    CHECK(spawner.kind == QuestRow::Kind::Other);
+    CHECK(spawner.value == "GUARD");
+    CHECK(spawner.entity == 33554502);
+    CHECK(spawner.scriptFile == "Maps/Built.omp");
+    CHECK(spawner.scriptSelector.empty());
     // a site of byte code names no entity
     CHECK(childOf(b, "Enabled by").children[0].entity == 0);
 }

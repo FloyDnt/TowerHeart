@@ -10,7 +10,9 @@
 #include <th/container/list.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
+#include <th/lab/quest_links.hpp>
 #include <th/lab/script_edit.hpp>
+#include <th/map/map.hpp>
 #include <th/script/compile.hpp>
 #include <th/script/lua50.hpp>
 
@@ -202,6 +204,50 @@ struct RewriteFacts
     std::vector<std::string> differ;
 };
 
+/// A chunk of a map outside item 25 written again from its own stored source:
+/// the bytes the source compiles to (`fromText`; the stored bytes where it
+/// compiles to others, `asStored`) and its lines; a condition its lines
+/// alone, `fromText` counting those that compile.
+Result<container::EntryReplacement> rewriteWalked(const lab::EditableFile& file, const lab::FileScript& one,
+                                                  RewriteFacts& facts)
+{
+    REQUIRE(one.stored);
+    const std::vector<std::string> lines = lab::sourceLines(*one.stored);
+    if (one.place == lab::ScriptPlace::EntityCondition) {
+        (script::compile(*one.stored) ? facts.fromText : facts.asStored) += 1;
+        return lab::writeSourceLines(file, one, lines);
+    }
+    const ByteSpan code =
+        file.bytes().subspan(static_cast<size_t>(one.bytecode.offset), static_cast<size_t>(one.bytecode.size()));
+    const Result<script::LuaChunk> chunk = script::parseChunk(code);
+    REQUIRE(chunk);
+    const Bytes written(code.begin(), code.end());
+    const script::Compiled compiled = script::compile(*one.stored, script::numeralsOf(*chunk));
+    (compiled && *compiled == written ? facts.fromText : facts.asStored) += 1;
+    return lab::writeChunk(file, one, written, lines);
+}
+
+/// A chunk of a record written again: the bytes compiled from its
+/// decompiled text (`fromText`; the stored bytes where no text compiles to
+/// them, `asStored`) and its stored lines.
+Result<container::EntryReplacement> rewriteRecordChunk(const lab::EditableFile& file, const lab::FileScript& one,
+                                                       RewriteFacts& facts)
+{
+    const ByteSpan code =
+        file.bytes().subspan(static_cast<size_t>(one.bytecode.offset), static_cast<size_t>(one.bytecode.size()));
+    const Result<script::LuaChunk> chunk = script::parseChunk(code);
+    REQUIRE(chunk);
+    const Bytes written(code.begin(), code.end());
+    const Result<std::string> text = script::decompile(*chunk);
+    const script::Compiled compiled = text ? script::compile(*text, script::numeralsOf(*chunk)) : script::Compiled{};
+    (text && compiled && *compiled == written ? facts.fromText : facts.asStored) += 1;
+    std::optional<std::vector<std::string>> lines;
+    if (one.stored) {
+        lines = lab::sourceLines(*one.stored);
+    }
+    return lab::writeChunk(file, one, written, lines);
+}
+
 void rewriteFile(const std::filesystem::path& path, std::map<std::string, RewriteFacts>& places)
 {
     Result<Bytes> data = file::readAll(path);
@@ -212,24 +258,8 @@ void rewriteFile(const std::filesystem::path& path, std::map<std::string, Rewrit
     for (const lab::FileScript& one : lab::scriptsOf(*opened)) {
         RewriteFacts& facts = places[lab::scriptPlaceName(one.place)];
         facts.chunks += 1;
-        const ByteSpan code =
-            bytes.subspan(static_cast<size_t>(one.bytecode.offset), static_cast<size_t>(one.bytecode.size()));
-        const Result<script::LuaChunk> chunk = script::parseChunk(code);
-        REQUIRE(chunk);
-        Bytes written(code.begin(), code.end());
-        const Result<std::string> text = script::decompile(*chunk);
-        const script::Compiled compiled =
-            text ? script::compile(*text, script::numeralsOf(*chunk)) : script::Compiled{};
-        if (text && compiled && *compiled == written) {
-            facts.fromText += 1;
-        } else {
-            facts.asStored += 1;
-        }
-        std::optional<std::vector<std::string>> lines;
-        if (one.stored) {
-            lines = lab::sourceLines(*one.stored);
-        }
-        const Result<container::EntryReplacement> again = lab::writeChunk(*opened, one, written, lines);
+        const Result<container::EntryReplacement> again =
+            lab::namedByWalk(one.place) ? rewriteWalked(*opened, one, facts) : rewriteRecordChunk(*opened, one, facts);
         if (again && std::equal(again->bytes.begin(), again->bytes.end(), bytes.begin(), bytes.end())) {
             facts.identical += 1;
         } else {
@@ -274,13 +304,29 @@ TEST_CASE("research: every chunk of a sample written again gives its file back",
     CHECK(places["buyable"].chunks == 90);
     CHECK(places["debug command"].chunks == 62);
     CHECK(places["quest copy"].chunks == 28);
+    // the slave camp: items 33, 36 and 127, and 14 conditions, one of them no Lua
+    CHECK(places["map chunk"].chunks == 3);
+    CHECK(places["entity condition"].chunks == 14);
+    CHECK(places["entity condition"].asStored == 1);
+}
+
+TEST_CASE("every chunk of the tower outside item 25 written again from its own source gives the file back",
+          "[script][edit][game]")
+{
+    std::map<std::string, RewriteFacts> places = rewriteAll({gameRootOrSkip() / "Maps/Tower/Tower.omp"});
+    CHECK(places["map chunk"].chunks == 6);
+    CHECK(places["map chunk"].fromText == 6);
+    CHECK(places["cutscene event"].chunks > 0);
+    CHECK(places["cutscene event"].fromText == places["cutscene event"].chunks);
+    CHECK(places["entity condition"].chunks == 85);
+    CHECK(places["entity condition"].fromText == 85);
 }
 
 TEST_CASE("research: every chunk of every place written again gives its file back", "[script][edit][game][.sweep]")
 {
     const std::filesystem::path root = gameRootOrSkip();
     std::map<std::string, RewriteFacts> places = rewriteAll(filesWith(root, {"omp", "prp", "psp", "pvp", "debug-vpk"}));
-    CHECK(places.size() == 5);
+    CHECK(places.size() == 8);
     CHECK(places["map record"].chunks == 4890);
     // EVIL_MINIONS_05_B and DEBUG: no text compiles to their bytes, which go back as stored
     CHECK(places["map record"].asStored == 2);
@@ -288,6 +334,14 @@ TEST_CASE("research: every chunk of every place written again gives its file bac
     CHECK(places["buyable"].chunks == 90);
     CHECK(places["debug command"].chunks == 62);
     CHECK(places["quest copy"].chunks == 28);
+    // the 1 306 chunks of byte code outside item 25, each compiled from its own
+    // stored source to its stored bytes, and the 390 conditions, 389 of them Lua
+    CHECK(places["map chunk"].chunks == 96);
+    CHECK(places["map chunk"].fromText == 96);
+    CHECK(places["cutscene event"].chunks == 1210);
+    CHECK(places["cutscene event"].fromText == 1210);
+    CHECK(places["entity condition"].chunks == 390);
+    CHECK(places["entity condition"].fromText == 389);
 }
 
 namespace {
@@ -312,7 +366,7 @@ struct LongerChunk
     std::string source;
 };
 
-LongerChunk writeLonger(const std::filesystem::path& path, std::string_view name)
+LongerChunk writeLonger(const std::filesystem::path& path, std::string_view selector)
 {
     Result<Bytes> data = file::readAll(path);
     REQUIRE(data);
@@ -320,7 +374,7 @@ LongerChunk writeLonger(const std::filesystem::path& path, std::string_view name
     REQUIRE(before);
     const std::vector<lab::FileScript> scripts = lab::scriptsOf(*before);
     const auto at =
-        std::find_if(scripts.begin(), scripts.end(), [&](const lab::FileScript& s) { return s.name == name; });
+        std::find_if(scripts.begin(), scripts.end(), [&](const lab::FileScript& s) { return s.selector == selector; });
     REQUIRE(at != scripts.end());
     const Result<script::LuaChunk> chunk = script::parseChunk(spanBytes(before->bytes(), at->bytecode));
     REQUIRE(chunk);
@@ -349,7 +403,7 @@ void checkScriptsAfter(const LongerChunk& longer)
     for (size_t i = 0; i < after.size(); ++i) {
         INFO(after[i].name << " #" << after[i].index);
         CHECK(after[i].name == before[i].name);
-        if (after[i].name == longer.script.name && after[i].index == longer.script.index) {
+        if (after[i].selector == longer.script.selector && after[i].index == longer.script.index) {
             CHECK(sameBytes(spanBytes(longer.after.bytes(), after[i].bytecode), longer.code));
             CHECK(after[i].stored == std::optional<std::string>(longer.source));
             continue;
@@ -393,16 +447,20 @@ void checkOtherItems(const LongerChunk& longer)
 TEST_CASE("research: a chunk written longer changes its block and the lists above it alone", "[script][edit][game]")
 {
     const std::filesystem::path root = gameRootOrSkip();
+    // a sample without a selector writes the first chunk of its place
     struct Sample
     {
         std::filesystem::path file;
         std::string name;
+        lab::ScriptPlace place = lab::ScriptPlace::Template;
     };
     const Sample samples[] = {
         {"Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp", "c_open_gate"},
         {"Expansion/SplitScreenPack/Resources/Exp - Props MP.prp", ""},
-        {"Resources/System.psp", "70/92/1/0"},
+        {"Resources/System.psp", "70/92/1/0#0"},
         {"Resources/System.psp", "70/98/1/0"},
+        {"Maps/Tower/Tower.omp", "scripts36"},
+        {"Maps/Tower/Tower.omp", "", lab::ScriptPlace::CutsceneEvent},
     };
     for (const Sample& sample : samples) {
         if (!std::filesystem::exists(root / sample.file)) {
@@ -412,13 +470,145 @@ TEST_CASE("research: a chunk written longer changes its block and the lists abov
         if (name.empty()) {
             Result<Bytes> data = file::readAll(root / sample.file);
             REQUIRE(data);
-            Result<lab::EditableFile> opened = lab::openEditable(std::move(*data), "prp");
+            Result<lab::EditableFile> opened = lab::openEditable(std::move(*data), file::extension(sample.file));
             REQUIRE(opened);
-            name = lab::scriptsOf(*opened).front().name;
+            for (const lab::FileScript& script : lab::scriptsOf(*opened)) {
+                name = name.empty() && script.place == sample.place ? script.selector : name;
+            }
         }
         INFO(file::toUtf8(sample.file) << " " << name);
         const LongerChunk longer = writeLonger(root / sample.file, name);
         checkScriptsAfter(longer);
         checkOtherItems(longer);
     }
+}
+
+namespace {
+
+/// The tower with the condition of line 4 of the jester given `source`.
+struct ChangedCondition
+{
+    lab::EditableFile before;
+    lab::EditableFile after;
+    lab::ScriptWrite written;
+};
+
+ChangedCondition changeJester(std::string_view source)
+{
+    const std::filesystem::path path = gameRootOrSkip() / "Maps/Tower/Tower.omp";
+    Result<Bytes> data = file::readAll(path);
+    REQUIRE(data);
+    Result<lab::EditableFile> before = lab::openEditable(std::move(*data), "omp");
+    REQUIRE(before);
+    std::string selector;
+    for (const lab::FileScript& script : lab::scriptsOf(*before)) {
+        selector = script.name == "JESTER_MINION / line 4" ? script.selector : selector;
+    }
+    REQUIRE_FALSE(selector.empty());
+    Result<lab::ScriptWrite> written = lab::writeScript(*before, selector, source);
+    REQUIRE(written);
+    Result<lab::EditableFile> after = lab::openEditable(written->file, "omp");
+    REQUIRE(after);
+    return ChangedCondition{std::move(*before), std::move(*after), std::move(*written)};
+}
+
+/// The lines of the jester as the map reader reads them.
+std::vector<map::EntityLine> jesterLines(const lab::EditableFile& file)
+{
+    Result<map::Map> parsed = map::parseMap(file.bytes());
+    REQUIRE(parsed);
+    for (const map::EntityGroup& group : parsed->groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (entity.scriptName == "JESTER_MINION") {
+                return entity.lines;
+            }
+        }
+    }
+    FAIL("no jester");
+    return {};
+}
+
+} // namespace
+
+TEST_CASE("a condition changed: its lines alone, read back by the map reader and the links, the rest as it was",
+          "[script][edit][game]")
+{
+    const std::string source = "if GetQuestCompleted(\"D1_KAHN\") then\n  return true\nend\nreturn false";
+    const ChangedCondition changed = changeJester(source);
+    CHECK(changed.written.oldCode == 0);
+    CHECK(changed.written.newCode == 0);
+    CHECK(changed.written.newLines == std::optional<size_t>(4));
+    // the map reader: line 4 holds the text, every other line as it was
+    const std::vector<map::EntityLine> was = jesterLines(changed.before);
+    const std::vector<map::EntityLine> is = jesterLines(changed.after);
+    REQUIRE(is.size() == was.size());
+    for (size_t i = 0; i < is.size(); ++i) {
+        INFO("line " << i);
+        CHECK(is[i].key == was[i].key);
+        CHECK(is[i].condition == (i == 4 ? source : was[i].condition));
+    }
+    // the block keeps its lines alone; every other chunk and every other item
+    // of the main list as they were
+    const std::vector<lab::FileScript> after = lab::scriptsOf(changed.after);
+    const std::vector<lab::FileScript> before = lab::scriptsOf(changed.before);
+    REQUIRE(after.size() == before.size());
+    for (size_t i = 0; i < after.size(); ++i) {
+        CHECK(sameBytes(spanBytes(changed.after.bytes(), after[i].bytecode),
+                        spanBytes(changed.before.bytes(), before[i].bytecode)));
+        CHECK(after[i].stored == (after[i].name == "JESTER_MINION / line 4" ? source : before[i].stored));
+    }
+    const List& mainBefore = changed.before.tops[1];
+    const List& mainAfter = changed.after.tops[1];
+    for (size_t i = 0; i < mainBefore.entries.size(); ++i) {
+        if (mainBefore.entries[i].id != 21) {
+            CHECK(sameBytes(spanBytes(changed.after.bytes(), mainAfter.entries[i].data),
+                            spanBytes(changed.before.bytes(), mainBefore.entries[i].data)));
+        }
+    }
+    // the links of a made-up installation holding the changed map
+    const std::filesystem::path root = test::scratchInstallation("th_script_condition_links");
+    std::filesystem::create_directories(root / "Maps/Tower");
+    REQUIRE(file::writeAll(root / "Maps/Tower/Tower.omp", changed.after.bytes()));
+    Result<std::vector<quest::Quest>> quests = quest::loadQuests(gameRootOrSkip() / "Resources/System_Quests.spf");
+    REQUIRE(quests);
+    Result<std::vector<lab::ScriptChunk>> chunks = lab::installationChunks(root);
+    REQUIRE(chunks);
+    const lab::QuestLinks links = lab::questLinks(*quests, *chunks);
+    size_t kahn = 0;
+    for (const lab::QuestSite& site : links.sites) {
+        const lab::ChunkPlace& chunk = links.chunks[site.chunk];
+        kahn += chunk.name == "JESTER_MINION / line 4" && site.quest == "D1_KAHN" && site.line == 1 ? 1 : 0;
+    }
+    CHECK(kahn == 1);
+}
+
+TEST_CASE("a condition that is no Lua is refused with the line of the compiler, the one of the game among them",
+          "[script][edit][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    Result<Bytes> data = file::readAll(root / "Maps/domain_01/Sub 01 - Slave Camp/SlaveCamp.omp");
+    REQUIRE(data);
+    Result<lab::EditableFile> camp = lab::openEditable(std::move(*data), "omp");
+    REQUIRE(camp);
+    const std::vector<lab::FileScript> scripts = lab::scriptsOf(*camp);
+    const auto slave = std::find_if(scripts.begin(), scripts.end(),
+                                    [](const lab::FileScript& s) { return s.name == "SLAVE1 / line 0"; });
+    REQUIRE(slave != scripts.end());
+    REQUIRE(slave->stored);
+    // its own text, as the file keeps it
+    Result<lab::ScriptWrite> own = lab::writeScript(*camp, slave->selector, *slave->stored);
+    REQUIRE_FALSE(own);
+    CHECK(own.error().message == "line 1: `=' expected near `=='");
+    // another condition given a text that is no Lua
+    const auto other = std::find_if(scripts.begin(), scripts.end(), [](const lab::FileScript& s) {
+        return s.place == lab::ScriptPlace::EntityCondition && s.name != "SLAVE1 / line 0";
+    });
+    REQUIRE(other != scripts.end());
+    Result<lab::ScriptWrite> broken = lab::writeScript(*camp, other->selector, "return true\nif then");
+    REQUIRE_FALSE(broken);
+    CHECK(broken.error().message.rfind("line 2:", 0) == 0);
+    // a character Windows-1252 lacks
+    Result<lab::ScriptWrite> arrow = lab::writeScript(*camp, other->selector, "-- \xE2\x86\x92\nreturn true");
+    REQUIRE_FALSE(arrow);
+    CHECK(arrow.error().message.rfind("line 1:", 0) == 0);
 }

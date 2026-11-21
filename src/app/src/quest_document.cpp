@@ -69,13 +69,13 @@ QString tipOf(const QuestRow& row)
                               "walk=%1")
             .arg(asQt(row.walk));
     }
+    if (row.entity != 0) {
+        return QStringLiteral("Double click: the spawner %1 selected in its map").arg(row.entity);
+    }
     switch (row.kind) {
     case QuestRow::Kind::Site:
-        if (row.entity != 0) {
-            return QStringLiteral("Double click: the spawner %1 selected in its map").arg(row.entity);
-        }
         return row.scriptSelector.empty()
-                   ? QStringLiteral("A chunk of the map no script name reaches yet: it cannot be opened from here")
+                   ? QStringLiteral("A chunk no script name reaches: it cannot be opened from here")
                    : QStringLiteral("Double click: the script at line %1").arg(row.line);
     case QuestRow::Kind::Other:
     case QuestRow::Kind::Call:
@@ -548,7 +548,7 @@ void QuestDocument::activate(QTreeWidgetItem* item)
         return;
     }
     if (kind == QuestRow::Kind::Site) {
-        m_status->setText(QStringLiteral("%1 of %2: no script name reaches this chunk yet")
+        m_status->setText(QStringLiteral("%1 of %2: no script name reaches this chunk")
                               .arg(item->text(kValueColumn), item->text(kDetailColumn)));
     }
 }

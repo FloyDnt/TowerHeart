@@ -80,8 +80,8 @@ inline constexpr size_t kChunkKindCount = 9;
 [[nodiscard]] std::string_view chunkKindName(ChunkKind kind);
 
 /// A name of the script document and of `thcli script` reaches a chunk of
-/// this kind; the chunks of a map outside its item 25, the conditions of its
-/// spawners among them, carry none yet.
+/// this kind: every kind, the chunks of a map outside its item 25 (the
+/// conditions of its spawners among them) by the walk to their block.
 [[nodiscard]] bool chunkKindNamed(ChunkKind kind);
 
 /// One chunk and where it lies.
@@ -99,7 +99,8 @@ struct ChunkPlace
     /// (its number among the scripts when another record carries the name),
     /// the chunk of a pack record or the path of a campaign record ("#<n>"
     /// behind it when the record holds several), the number of the chunk in
-    /// the quest file. Empty for a kind no name reaches.
+    /// the quest file, and for any other chunk of a map the walk from its main
+    /// list to the block (lab::FileScript::selector).
     std::string selector;
     /// An entity condition: the id of the spawner in its map; 0 on any other kind.
     u32 entity = 0;

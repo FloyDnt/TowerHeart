@@ -676,16 +676,25 @@ Result<SessionEdit> scriptRequest(const EditableFile& file, const EditRequest& r
     out.request.field.clear();
     out.fieldName = "script";
     out.className = scriptPlaceName(written->script.place);
-    out.subject = request.script;
+    // a chunk named by a walk is called by its name: "item 36", "CS1 / Script"
+    out.subject = namedByWalk(written->script.place) ? written->script.name : request.script;
     out.result.oldSize = file.size();
     out.result.newSize = written->file.size();
-    out.result.oldValue = str::format("{} bytes of byte code", written->oldCode);
-    out.result.newValue = str::format("{} bytes of byte code", written->newCode);
-    out.result.recomputed.push_back(
-        str::format("{}/22 {} -> {}", written->script.block, written->oldCode, written->newCode));
-    if (written->oldLines && written->newLines) {
-        out.result.recomputed.push_back(
-            str::format("{}/21 {} -> {} lines", written->script.block, *written->oldLines, *written->newLines));
+    // the block of a map chunk is the item itself
+    const std::string block =
+        written->script.block.empty() ? std::to_string(written->script.item) : written->script.block;
+    if (written->script.place == ScriptPlace::EntityCondition) {
+        // the lines are the value: a condition keeps no size and no byte code
+        out.result.oldValue = str::format("{} lines of source", written->oldLines.value_or(0));
+        out.result.newValue = str::format("{} lines of source", written->newLines.value_or(0));
+    } else {
+        out.result.oldValue = str::format("{} bytes of byte code", written->oldCode);
+        out.result.newValue = str::format("{} bytes of byte code", written->newCode);
+        out.result.recomputed.push_back(str::format("{}/22 {} -> {}", block, written->oldCode, written->newCode));
+        if (written->oldLines && written->newLines) {
+            out.result.recomputed.push_back(
+                str::format("{}/21 {} -> {} lines", block, *written->oldLines, *written->newLines));
+        }
     }
     out.result.lists = std::move(written->lists);
     out.result.file = std::move(written->file);

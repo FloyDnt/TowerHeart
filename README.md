@@ -59,10 +59,12 @@ on the command line.
      ![A map with the Map panel, its environment zones and map states, and a zone in the Inspector](media/map-panel.png)
    - The **Cutscenes** panel, next to *Map*, lists every cutscene of the open map with its events; a
      click on a row shows, in the *Inspector*, the camera, the line of dialogue as text, the voice
-     file and the Lua the event runs.
+     file and the Lua the event runs; a double click on a script event opens its script.
      ![The cutscenes of a map](media/cutscenes-panel.png)
    - A **script** opens as source decompiled from the byte code, as a listing or as stored; the
-     panel on the right lists the objects that mention it.
+     panel on the right lists the objects that mention it. Every chunk of a map opens so: a record of
+     item 25, a script of the map itself, a script event of a cutscene, and the condition of a line of
+     a spawner, which shows its source and says that the file keeps no byte code for it.
      ![A script of a map](media/script-viewer.png)
 5. **Export.** Select assets in the table and pick *Export selected...* from the context menu (or
    *File → Export...* for the open one). Choose a folder and a preset; the run shows up in the
@@ -339,10 +341,10 @@ without a domain under a node of their own. Under a quest stand its three text k
 language picked, its properties, and what ties it: the call sites of the nine quest functions that enable,
 complete, count and read it, and every call of its own OnCompleted chunk. The sites are read off the byte code
 of every chunk of the installation in a job when the document opens, and the status line says how long that
-took. A double click on a site opens its script with the line of the call tinted (a chunk of a map no script
-name reaches yet says so and does not open); a site in the condition of a line of a spawner, Lua the map keeps
-as source alone, opens the map with that spawner selected and framed; a double click on a row that names
-another quest goes to that quest. A site says that a chunk makes the call, never under which condition. The
+took. A double click on a site opens its script with the line of the call tinted, every chunk of a map by the
+walk to its block as `thcli script` lists it; a site in the condition of a line of a spawner, Lua the map keeps
+as source alone, opens that condition the same way, and the row *the spawner* under it opens the map with that
+spawner selected and framed; a double click on a row that names another quest goes to that quest. A site says that a chunk makes the call, never under which condition. The
 search shows the quests whose name, key or string holds the text with the domains above them open, and the
 rows opened and shut by hand are kept across searches: a cleared search gives the tree as it was.
 
@@ -405,6 +407,7 @@ $game = "D:\Games\Overlord"
 $pack = "$game\Resources\Character Beetle.prp"
 $map  = "$game\Maps\domain_01\Sub 01 - Slave Camp\SlaveCamp.omp"
 $domain = "$game\Maps\domain_01\Main Domain\HalflingMain.omp"
+$tower = "$game\Maps\Tower\Tower.omp"
 ```
 
 A record of a pack is named by its chunk key, `[NAMESPACE]KIND\index`, shown in the *Chunk* column of
@@ -631,21 +634,34 @@ zones      : 16 environment zones (16 of 16 entities with a template of the reso
 ### Scripts and text
 
 ```powershell
-thcli script $map                              # a map holds many scripts: lists none, asks for a name
+thcli script $map                              # every chunk of the map: its kind, lines, bytes and selector
 thcli script $map c_open_gate --source         # Lua 5.0 source decompiled from the byte code
 thcli script $map c_open_gate                  # the byte code listing, with the stored source under it
 thcli script $map c_open_gate --source-file gate.lua --out SlaveCamp.omp   # the script compiled into a copy
+thcli script $tower scripts36                  # a script of the map itself, item 36, by its selector
+thcli script $tower "21/20/#'BASE'/32/#'JESTER_MINION'/49/#@4/20/25" --source-file c.lua --out Tower.omp
 thcli text $game --search troll --lang English # string tables: TAG@SCENE ID@TEXT ID and the text
 thcli quests $game --lang English              # the quest records with their strings resolved
 thcli quests $game --links                     # what ties the quests: who enables, completes, counts and reads each
 ```
 
+A map keeps Lua in four places: the records of item 25, named by their name (or their number where another
+record carries the name); the scripts of the map itself, the items 33, 36, 45, 122, 123 and 127 (their sources
+call themselves the pre load, post load, resource pack load, title and start simulation scripts); the script
+events of the cutscene bodies; and the conditions of the lines a spawner can say, which keep their source alone
+and no byte code. The last three are named by the walk from the main list to their block, the way `thcli lab get
+--walk` follows it: a record on the way by its name where no sibling carries it and by its place where one does
+(`scripts36`, `120/#'BUYABLE_CS'/20/#@1/34/30/#'Script - Bought Interface SFX'/30`). The listing prints that
+selector, every form takes it, and a write goes through the edit session as any step: a condition is compiled
+to be checked and its lines alone written, and a text that is no Lua is refused with the line of the compiler. A
+number names a record of item 25 and nothing else.
+
 Nothing in a quest record says what follows what: a quest is enabled, completed, counted and read by the calls
 of nine functions of the script API (`SetQuestEnabled`, `SetQuestCompleted`, `SetQuestCompletedEvil`,
 `SetQuestCompletedSilent`, `IncreaseQuestCounter` and the four that read). `--links` reads those calls off the
 byte code of every chunk of the installation and lists them per quest: the function, the file, where the chunk
-lies (a script of a map, a template of a pack, the OnCompleted chunk of a quest, a chunk no script name reaches)
-and the line, then every call of the quest's own OnCompleted chunk. A map also keeps Lua as source alone, with
+lies (a script of a map, a template of a pack, the OnCompleted chunk of a quest, a chunk of a map named by its
+walk) and the line, then every call of the quest's own OnCompleted chunk. A map also keeps Lua as source alone, with
 no byte code beside it: the condition of a line a spawner can say (`return GetQuestCompleted("TOWER_WIZARD2")`).
 Those are compiled first and read the same way, as the place `entity condition` named by the spawner and the
 line (`JESTER_MINION / line 12`); a text that does not compile is named in the totals and not read. The totals
@@ -653,8 +669,8 @@ follow: the sites by function and by place, the names no record carries, the sou
 no site enables, completes or reads. No script is run and no flow of control is followed, so a site says that a
 chunk makes the call, never under which condition. With `--json` the document holds `quests` (each with
 `enabledBy`, `completedBy`, `countedBy`, `readBy` as indices into `sites`, `chunk` and `completion`), `chunks`
-(each with `entity`, the id of the spawner of a condition, null elsewhere), `sites`, `edges` and `totals` (with
-`notCompiled`).
+(each with `selector`, what `thcli script` takes, and `entity`, the id of the spawner of a condition, null
+elsewhere), `sites`, `edges` and `totals` (with `notCompiled`).
 
 ```
 9    D1_WORLDSTONE            Mellow Hills

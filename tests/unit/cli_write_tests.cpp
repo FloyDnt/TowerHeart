@@ -275,6 +275,55 @@ TEST_CASE("script.set refuses a source that does not compile, or a quest script,
     CHECK(std::filesystem::directory_iterator(out)->path().filename() == "broken.lua"); // nothing but the source
 }
 
+TEST_CASE("script lists the chunks of the tower, reads one by its walk and writes a condition into a copy",
+          "[cli][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const std::filesystem::path out = th::test::scratchFolder("th_cli_script_walk");
+    const std::string map = file::toUtf8(root / "Maps/Tower/Tower.omp");
+    const Ran listed = dispatched({"script", map, "--json"});
+    REQUIRE(listed.code == 0);
+    Result<json::Value> listing = json::parse(listed.out);
+    REQUIRE(listing);
+    CHECK(listing->get("byKind").get("map chunk").asInt() == 6);
+    CHECK(listing->get("byKind").get("entity condition").asInt() == 85);
+    std::string condition;
+    for (const json::Value& chunk : listing->get("chunks").asArray()) {
+        if (chunk.get("name").asString() == "JESTER_MINION / line 4") {
+            condition = chunk.get("selector").asString();
+            CHECK(chunk.get("bytecodeBytes").asInt() == 0);
+            CHECK(chunk.get("lines").asInt() == 1);
+        }
+    }
+    REQUIRE_FALSE(condition.empty());
+
+    const Ran read = dispatched({"script", map, condition, "--json"});
+    REQUIRE(read.code == 0);
+    Result<json::Value> one = json::parse(read.out);
+    REQUIRE(one);
+    const json::Value& script = one->get("scripts").asArray().at(0);
+    CHECK(script.get("kind").asString() == "entity condition");
+    CHECK(script.get("sourceOnly").asBool());
+    CHECK(script.get("source").asString() == "return GetQuestCompleted(\"TOWER_WIZARD2\")");
+
+    const std::filesystem::path source = out / "condition.lua";
+    REQUIRE(file::writeAll(source, asBytes("return GetQuestCompleted(\"D1_KAHN\")\r\n")));
+    const Ran written = dispatched({"script", map, condition, "--source-file", file::toUtf8(source), "--out",
+                                    file::toUtf8(out / "condition.omp"), "--json"});
+    REQUIRE(written.code == 0);
+    Result<json::Value> set = json::parse(written.out);
+    REQUIRE(set);
+    CHECK(set->get("place").asString() == "entity condition");
+    CHECK(set->get("readBack").get("lines").asInt() == 1);
+    CHECK(set->get("readBack").get("bytecodeBytes").asInt() == 0);
+    const Ran again = dispatched({"script", file::toUtf8(out / "condition.omp"), condition});
+    REQUIRE(again.code == 0);
+    CHECK(again.out.find("return GetQuestCompleted(\"D1_KAHN\")") != std::string::npos);
+    // a number names a record of item 25 alone: no chunk of the bytes stands in for it
+    const Ran number = dispatched({"script", map, "9999"});
+    CHECK(number.code == 1);
+}
+
 TEST_CASE("script.set refuses an --out inside the installation its map lies in", "[cli][game]")
 {
     // a made-up installation holding a copy of the Tower: no test names a path

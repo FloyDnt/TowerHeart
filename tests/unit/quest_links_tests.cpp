@@ -66,7 +66,7 @@ TEST_CASE("a quest function is told by its name and tied by what it does", "[que
     CHECK(lab::questTieName(lab::QuestTie::Completes) == "completes");
     CHECK(lab::chunkKindName(lab::ChunkKind::CutsceneEvent) == "cutscene event");
     CHECK(lab::chunkKindNamed(lab::ChunkKind::MapScript));
-    CHECK_FALSE(lab::chunkKindNamed(lab::ChunkKind::MapOther));
+    CHECK(lab::chunkKindNamed(lab::ChunkKind::MapOther));
 }
 
 namespace {
@@ -155,14 +155,14 @@ TEST_CASE("the links of built chunks: one edge out of an OnCompleted chunk, a na
     CHECK(links.sites[7].quest.empty());
 }
 
-TEST_CASE("a condition of an entity is a chunk no name reaches, and one that is no Lua is named, not read",
+TEST_CASE("a condition of an entity keeps its spawner and its walk, and one that is no Lua is named, not read",
           "[quest][links]")
 {
     Bytes file;
     const std::vector<quest::Quest> quests = builtQuests(file);
     lab::ScriptChunk condition = chunkOf(lab::ChunkKind::EntityCondition, "GUARD / line 2",
                                          "if GetQuestCompleted(\"B\") then\n  return true\nend\nreturn false\n");
-    condition.place.selector.clear();
+    condition.place.selector = "21/20/#'BASE'/32/#'GUARD'/49/#@2/20/25";
     condition.place.entity = 33554502;
     lab::ScriptChunk broken{lab::ChunkPlace{lab::ChunkKind::EntityCondition, "Maps/Built.omp", "GUARD / line 3", {}, 7},
                             {},
@@ -171,7 +171,7 @@ TEST_CASE("a condition of an entity is a chunk no name reaches, and one that is 
     CHECK(links.chunksRead == 2);
     REQUIRE(links.sites.size() == 1);
     CHECK(links.chunks[links.sites[0].chunk].entity == 33554502);
-    CHECK(links.chunks[links.sites[0].chunk].selector.empty());
+    CHECK(links.chunks[links.sites[0].chunk].selector == "21/20/#'BASE'/32/#'GUARD'/49/#@2/20/25");
     CHECK(links.sitesIn(lab::ChunkKind::EntityCondition) == 1);
     CHECK(links.quests[1].readBy == std::vector<size_t>{0});
     CHECK(links.edges.empty());
@@ -179,7 +179,7 @@ TEST_CASE("a condition of an entity is a chunk no name reaches, and one that is 
     CHECK(links.notCompiled[0].place.name == "GUARD / line 3");
     CHECK(links.notCompiled[0].message == "line 1: `=' expected near `=='");
     CHECK(lab::chunkKindName(lab::ChunkKind::EntityCondition) == "entity condition");
-    CHECK_FALSE(lab::chunkKindNamed(lab::ChunkKind::EntityCondition));
+    CHECK(lab::chunkKindNamed(lab::ChunkKind::EntityCondition));
 }
 
 namespace {
@@ -224,7 +224,6 @@ TEST_CASE("the chunks of the installation by their kind, the copy of the quest f
     size_t unnamed = 0;
     for (const lab::ScriptChunk& chunk : all.chunks) {
         kinds[chunk.place.kind] += 1;
-        CHECK(chunk.place.selector.empty() != lab::chunkKindNamed(chunk.place.kind));
         unnamed += chunk.place.selector.empty() ? 1 : 0;
     }
     // the 7 505 chunks of the list based files but the 28 of the copy at 70/99,
@@ -239,7 +238,8 @@ TEST_CASE("the chunks of the installation by their kind, the copy of the quest f
     CHECK(kinds[lab::ChunkKind::Template] == 1101);
     CHECK(kinds[lab::ChunkKind::Buyable] == 90);
     CHECK(kinds[lab::ChunkKind::DebugCommand] == 62);
-    CHECK(unnamed == 1696);
+    // every chunk carries what opens it, the 1 696 of a map outside item 25 a walk
+    CHECK(unnamed == 0);
     WARN("quest links: " << all.chunks.size() << " chunks read in " << all.readSeconds << " s, linked in "
                          << all.linkSeconds << " s");
 }
@@ -277,8 +277,8 @@ TEST_CASE("the links of the installation: the sites by function and by kind, no 
         CHECK(links.sitesIn(kind) == perKind[i]);
         named += lab::chunkKindNamed(kind) ? links.sitesIn(kind) : 0;
     }
-    // 588 sites lie in a chunk a name reaches, 252 in one no name reaches yet
-    CHECK(named == 588);
+    // every site lies in a chunk a name reaches, 252 of them by a walk
+    CHECK(named == 840);
 }
 
 TEST_CASE("the links of the installation per quest: who enables, completes, counts and reads", "[quest][links][game]")
@@ -336,7 +336,7 @@ TEST_CASE("the quests no site enables, completes and reads, the conditions of th
     CHECK(without[2] == "D1_SLAVECAMP D1_CHECKVILLAGE D1_LADY D2_ROOTSOURCE D2_ROOTNODES D3_VELVET D5_FINDJEWEL "
                         "D5_CAPTUREJEWEL1 TOWER_WIZARD1 ");
 
-    // the sites of the conditions: the entity, no selector, 154 reads of 35 quests
+    // the sites of the conditions: the entity, the walk, 154 reads of 35 quests
     std::map<std::string, size_t> perMap;
     std::set<std::string> read;
     for (const lab::QuestSite& site : all.links.sites) {

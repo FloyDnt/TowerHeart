@@ -1149,12 +1149,16 @@ std::optional<i32> recordId(ByteSpan file, const container::Record& record)
     return load<i32>(file, static_cast<size_t>(entry->offset()));
 }
 
-std::string recordName(ByteSpan file, const container::Record& record, Scope scope)
+namespace {
+
+/// The text of the first field of the record's classes named `name`; none
+/// when no class names one or the record lacks it.
+std::optional<std::string> namedText(ByteSpan file, const container::Record& record, Scope scope, std::string_view name)
 {
     for (const ClassSchema* schema : classesOf(record.flag, scope)) {
         for (const FieldEntry& field : schema->fields) {
             const std::optional<u32> id = fieldId(field.path);
-            const Entry* entry = id && field.name == "name" ? record.list.find(*id) : nullptr;
+            const Entry* entry = id && field.name == name ? record.list.find(*id) : nullptr;
             if (entry == nullptr) {
                 continue;
             }
@@ -1164,7 +1168,20 @@ std::string recordName(ByteSpan file, const container::Record& record, Scope sco
             return text ? str::utf8FromFileBytes(asText(*text)) : std::string();
         }
     }
-    return {};
+    return std::nullopt;
+}
+
+} // namespace
+
+std::string recordName(ByteSpan file, const container::Record& record, Scope scope)
+{
+    // an entity of a map carries no name but the one its scripts address it
+    // by, field 12
+    std::optional<std::string> name = namedText(file, record, scope, "name");
+    if (!name) {
+        name = namedText(file, record, scope, "scriptName");
+    }
+    return name.value_or(std::string());
 }
 
 namespace {

@@ -104,8 +104,9 @@ struct EditRequest
     std::string language;
     /// Script: the script as `thcli script` names it in the file (the name of
     /// a map record or its number, the chunk or name of a pack record, the
-    /// path of a campaign record), `#<n>` behind it for one chunk of a record
-    /// holding several; the source is `value`, UTF-8.
+    /// path of a campaign record, the walk to the block of any other chunk of
+    /// a map), `#<n>` behind it for one chunk of a record holding several;
+    /// the source is `value`, UTF-8.
     std::string script;
     /// Texture: where the picture comes from, read once when the request is
     /// made (writeTexturePlan()); the texture is the record of the locator.
@@ -126,7 +127,8 @@ struct EditRequest
 /// [seed=<0..255>]", the group BASE unless named. A string: "text=<key>
 /// <language> <text>": the key runs to the first word that names a language
 /// (a tag may hold spaces), the text is the rest of the line after one space
-/// and may be empty. A script: "script=<name> <source>", the name one word,
+/// and may be empty. A script: "script=<name> <source>", the name one word (a
+/// walk whose quoted record names hold spaces among them),
 /// the source the rest of the line or "@<path>" for the text of a file (read
 /// as UTF-8, or as Windows-1252 when it is not UTF-8). A texture:
 /// "texture=<chunk> @<picture file>" (the file read here) or

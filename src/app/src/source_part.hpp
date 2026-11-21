@@ -70,6 +70,13 @@ public:
         script::Numerals numerals = script::Numerals::Game;
         bool storedCompiles = false;
         std::string editRefusal;
+        /// A chunk of a map outside item 25: what it is ("map chunk", "cutscene
+        /// event", "entity condition"); empty for a record.
+        std::string kind;
+        /// The condition of a line of a spawner: the file keeps its source
+        /// alone and no byte code; `chunk` is what the source compiles to,
+        /// for the mentions, empty when it is no Lua.
+        bool sourceOnly = false;
     };
 
     /// One editor XML block read for the XML document.

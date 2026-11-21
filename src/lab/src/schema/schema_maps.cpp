@@ -48,11 +48,19 @@ constexpr FieldEntry kMap[] = {
     {"28", "environment", FieldType::Ref, "Reference to the environment preset the map is lit by.", Confidence::Fact},
     {"30", "timers", FieldType::List, "Timers of the map.", Confidence::Fact},
     {"32", "resources", FieldType::Records, "The packs the map loads, one record each.", Confidence::Fact},
-    {"33", "scripts33", FieldType::List, "Further script chunks of the map, in the same shape as items 36 and 127.",
+    {"33", "scripts33", FieldType::List,
+     "A script of the map itself, the block {21 source, 22 size, 23 byte code} with no name, on 29 maps (a zero "
+     "byte on 8): the pre load script by the words of its own source.",
      Confidence::Fact},
     {"34", "mapId", FieldType::String, "Id string of the map, D1_SUB1_MAP1.", Confidence::Fact},
     {"35", "states", FieldType::Records, "The map states: which groups a state switches on.", Confidence::Fact},
-    {"36", "scripts36", FieldType::List, "Further script chunks of the map, in the same shape as items 33 and 127.",
+    {"36", "scripts36", FieldType::List,
+     "A script of the map itself in the shape of item 33, on 36 maps: the post load script by the words of its "
+     "source.",
+     Confidence::Fact},
+    {"45", "scripts45", FieldType::List,
+     "A script of the map itself in the shape of item 33, on six maps (a zero byte on 30): the resource pack load "
+     "script by the words of its source, which loads packs by LoadResourcePack.",
      Confidence::Fact},
     {"46", "levelXml", FieldType::Strings,
      "An int32 count and that many names of the level xml files the editor wrote, D1_MAIN.xml.", Confidence::Fact},
@@ -62,7 +70,17 @@ constexpr FieldEntry kMap[] = {
     {"120", "cutsceneBodies", FieldType::Records,
      "Bodies of the cutscenes: the timeline of camera cuts, dialogue, animations, scripts and fades.",
      Confidence::Fact},
-    {"127", "scripts127", FieldType::List, "Further script chunks of the map, in the same shape as items 33 and 36.",
+    {"122", "scripts122", FieldType::List,
+     "A script of the map itself in the shape of item 33, on two maps: the tower starts its title camera sequence "
+     "from it.",
+     Confidence::Fact},
+    {"123", "scripts123", FieldType::List,
+     "A script of the map itself in the shape of item 33, on three maps: run when the title camera sequence is "
+     "left, by the words of the source of the tower.",
+     Confidence::Fact},
+    {"127", "scripts127", FieldType::List,
+     "A script of the map itself in the shape of item 33, on 20 maps (a zero byte on 16): the start simulation "
+     "script by the words of its source.",
      Confidence::Fact},
 };
 
@@ -264,6 +282,12 @@ constexpr FieldEntry kCutsceneTrack[] = {
      "The same eighteen slots of script hooks as field 40 of the body; 34 hooks over the game in the slots 30 to "
      "32, all of them scripts of item 25.",
      Confidence::Fact, true},
+    {"32", "script32", FieldType::List,
+     "A script block kept as source alone, {21 lines}, on one track of the game (_00_INTRO of the Mellow Hills: "
+     "PlaySequence); a zero byte on the other 385. Nothing compiled stands beside it.",
+     Confidence::Hypothesis},
+    {"33", "script33", FieldType::List, "The same on the same track (StopCutScene); a zero byte on the other 385.",
+     Confidence::Hypothesis},
     {"34", "events", FieldType::List,
      "A block {30 -> {1 -> event records}}: the events of the track in the order of the editor, the last of them "
      "the end point.",
@@ -285,12 +309,16 @@ constexpr FieldEntry kScriptHook[] = {
      "carries none.",                                                                                                  \
      Confidence::Fact},                                                                                                \
         {"21", "name", FieldType::String, "Label the editor shows for the event.", Confidence::Fact, true},            \
+        {"22", "order", FieldType::Int32,                                                                              \
+         "Twice the place of the event among its siblings in the order the editor listed them; 0xFFFFFF on the "       \
+         "end "                                                                                                        \
+         "point.",                                                                                                     \
+         Confidence::Fact},                                                                                            \
     {                                                                                                                  \
-        "22", "order", FieldType::Int32,                                                                               \
-            "Twice the place of the event among its siblings in the order the editor listed them; 0xFFFFFF on the "    \
-            "end "                                                                                                     \
-            "point.",                                                                                                  \
-            Confidence::Fact                                                                                           \
+        "24", "condition", FieldType::List,                                                                            \
+            "A zero byte on 5 800 of the 5 802 events that carry it; on two dialogue events of the tower labelled "    \
+            "Conditional a block {21 lines} of Lua kept as source alone that returns true or false.",                  \
+            Confidence::Hypothesis                                                                                     \
     }
 
 constexpr FieldEntry kCutsceneAnimation[] = {
@@ -421,6 +449,20 @@ constexpr FieldEntry kCutsceneVideo[] = {
 };
 
 #undef TH_CUTSCENE_EVENT_HEAD
+
+// A line a spawner can say (quests-1 round two): an entry of field 49 of the
+// spawner, 994 on 17 maps.
+constexpr FieldEntry kSpawnerLine[] = {
+    {"20", "line", FieldType::List, "The line: its key (33), its condition (25), its hook slots (24) and more.",
+     Confidence::Fact, true},
+    {"20/25", "condition", FieldType::List,
+     "The Lua the line waits for: a block {21 lines} kept as source alone, no size and no byte code beside it, on "
+     "390 lines; a zero byte on 604.",
+     Confidence::Fact, true},
+    {"20/25/21", "conditionSource", FieldType::Strings,
+     "The Lua source, a line count and one length prefixed line each.", Confidence::Fact},
+    {"21", "number", FieldType::Int32, "The number of the line, 0 to 459.", Confidence::Fact, true},
+};
 
 constexpr FieldEntry kMapState[] = {
     {"20", "name", FieldType::String, "Name of the state, Default or SubConquered.", Confidence::Fact, true},
@@ -686,6 +728,10 @@ constexpr ClassSchema kClasses[] = {
      "names the preset the zone switches the map to; 128 on the 37 maps, 16 on the Mellow Hills. The radii are "
      "fields 63 and 64 of the entity, or Range Start / Range End of the preset when the entity stores none.",
      kEnvironmentZone, "objectGroup", "32/1/*"},
+    {"spawnerLine", ClassFlag(8, 17, 70, 0), true, Scope::Map,
+     "A line a spawner can say, an entry of its field 49: the key of the text and the condition the line waits "
+     "for.",
+     kSpawnerLine, "entity", "49/1/*"},
     {"mapStartState", ClassFlag(84, 0, 70, 0), true, Scope::Map,
      "The record of item 31: the state the map starts in, DEFAULT on every map, with two empty script slots and "
      "on eleven maps the file name of a music track.",
