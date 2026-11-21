@@ -368,7 +368,8 @@ void countPieces(const CensusMap& at, const map::ScriptStates& states, StateCens
         for (const map::Entity* entity : found->second) {
             structure = structure || entity->family() == map::EntityFamily::Structure;
             const map::ObjectTemplate* tpl = at.index.find(entity->templateId);
-            if (tpl == nullptr || !tpl->hasStates()) {
+            // the structure pieces: the props read their lists since structures-3
+            if (tpl == nullptr || !tpl->hasStates() || entity->family() != map::EntityFamily::Structure) {
                 continue;
             }
             listed = true;

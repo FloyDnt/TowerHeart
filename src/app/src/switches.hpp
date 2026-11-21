@@ -149,6 +149,17 @@ struct Switches
     std::string mapEnvironment;
     std::string mapStructureState;
     std::string mapStage;
+    /// --map-ints "<name>=<n>[,...]" and --map-save-slot <slot>: the meta ints
+    /// the stage of the map of --open is laid with, those of the slot first
+    /// and the pairs over them (map::parseMetaInts, save::readSlotFile).
+    std::string mapInts;
+    std::string mapSaveSlot;
+    /// --gizmo position|model: the gizmo at the position of every entity, or
+    /// at the middle of a model its position lies far from (the default).
+    std::string gizmo;
+    /// --helper-boxes show|hide: the helper boxes of the models drawn, or left
+    /// out of a model that draws anything else (the default).
+    std::string helperBoxes;
     std::string sound;
     std::string video;
     std::string document;

@@ -435,4 +435,12 @@ struct Model
     [[nodiscard]] bool hasSkeleton() const { return skeleton.has_value(); }
 };
 
+/// The helper box some models carry: a mesh of 24 vertices and 12 triangles
+/// whose corners lie at -0.5 and 0.5 on every axis of the space its placement
+/// puts it in, the origin of its model or of the bone it rides. 458 mesh
+/// records of the game have that shape; their names say collision, physics,
+/// hit box, pivot block, dummy or the default shader of the modelling tool, 457
+/// name no material of their own and 328 carry the volumes of their model.
+[[nodiscard]] bool isHelperBox(const Mesh& mesh);
+
 } // namespace th::geometry

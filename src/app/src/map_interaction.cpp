@@ -434,10 +434,17 @@ std::optional<render::Gizmo> MapInteraction::currentGizmo() const
     if (entity == nullptr || !position) {
         return std::nullopt;
     }
+    // at the middle of what the entity draws where its position lies far
+    // from it (the pieces of the Tower), unless the view keeps it at the position
+    glm::vec3 anchor = *position;
+    const render::MapPick* pick = m_context.mapPick();
+    if (!m_gizmoAtPosition && pick->model >= 0) {
+        anchor = render::gizmoAnchor(*position, render::mapPickBounds(*m_host.shownMap(), *pick));
+    }
     // the world axes: the request is a turn about a world axis, and a move
     // along one
     std::optional<render::Gizmo> gizmo =
-        render::makeGizmo(*position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), m_host.viewProjection(), m_host.viewSize());
+        render::makeGizmo(anchor, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), m_host.viewProjection(), m_host.viewSize());
     if (gizmo) {
         // a record without field 21 takes one from a ring: the request puts
         // the field in where the records of the family store it
@@ -546,8 +553,6 @@ bool MapInteraction::beginGizmoDrag(const QPointF& local, Qt::KeyboardModifiers 
         // the drag of the entity itself, over the ground or upright with Shift
         return beginEntityDrag(local, modifiers.testFlag(Qt::ShiftModifier));
     }
-    const render::Ray ray = rayAt(local);
-    const glm::vec3 axis = gizmo->axis(render::gizmoAxisIndex(handle));
     GizmoDragState state;
     state.entity = entity->id;
     state.handle = handle;
@@ -556,34 +561,46 @@ bool MapInteraction::beginGizmoDrag(const QPointF& local, Qt::KeyboardModifiers 
     state.rotation = shownRotationOf(*entity);
     state.shownRotation = state.rotation;
     state.pivot = gizmo->position;
+    if (const std::optional<glm::vec3> lead = shownEntityPosition()) {
+        state.offset = gizmo->position - *lead;
+        // a gizmo at the middle of the model turns the group about it
+        state.inPlace = state.offset != glm::vec3(0.0f);
+    }
     std::vector<GroupMember> group = selectionGroup(entity->id);
     for (const GroupMember& member : group) {
         state.structure = state.structure || member.structure;
     }
-    if (render::isMoveHandle(handle)) {
-        const std::optional<render::AxisMove> move = render::beginAxisMove(gizmo->position, axis, ray);
-        if (!move) {
-            return false;
-        }
-        state.move = *move;
-    } else {
-        const std::optional<render::RingTurn> turn = render::beginRingTurn(gizmo->position, axis, ray);
-        if (!turn) {
-            return false;
-        }
-        state.turn = *turn;
-        // with Alt the group turns about the centre of the model of the
-        // current entity, which then stays where it is: a turn in place
-        const render::MapPick* pick = m_context.mapPick();
-        if (modifiers.testFlag(Qt::AltModifier) && pick != nullptr && m_host.shownMap() != nullptr) {
-            const geometry::Obb box = render::mapPickBounds(*m_host.shownMap(), *pick);
-            state.pivot = glm::vec3(box.center.x, box.center.y, box.center.z);
-            state.inPlace = true;
-        }
+    if (!takeHandle(state, *gizmo, rayAt(local), modifiers)) {
+        return false;
     }
     m_gizmoDrag = state;
     m_group = std::move(group);
     m_host.requestPaint();
+    return true;
+}
+
+bool MapInteraction::takeHandle(GizmoDragState& state, const render::Gizmo& gizmo, const render::Ray& ray,
+                                Qt::KeyboardModifiers modifiers) const
+{
+    const glm::vec3 axis = gizmo.axis(render::gizmoAxisIndex(state.handle));
+    if (render::isMoveHandle(state.handle)) {
+        const std::optional<render::AxisMove> move = render::beginAxisMove(gizmo.position, axis, ray);
+        state.move = move.value_or(render::AxisMove{});
+        return move.has_value();
+    }
+    const std::optional<render::RingTurn> turn = render::beginRingTurn(gizmo.position, axis, ray);
+    if (!turn) {
+        return false;
+    }
+    state.turn = *turn;
+    // with Alt the group turns about the centre of the model of the current
+    // entity, which then stays where it is: a turn in place
+    const render::MapPick* pick = m_context.mapPick();
+    if (modifiers.testFlag(Qt::AltModifier) && pick != nullptr && m_host.shownMap() != nullptr) {
+        const geometry::Obb box = render::mapPickBounds(*m_host.shownMap(), *pick);
+        state.pivot = glm::vec3(box.center.x, box.center.y, box.center.z);
+        state.inPlace = true;
+    }
     return true;
 }
 
@@ -611,7 +628,7 @@ void MapInteraction::moveAlongArrow(const render::Ray& ray, bool snap, const QSt
     state.shown = *position;
     // an arrow along x or z carries the others over their own ground
     const int axisIndex = std::clamp(render::gizmoAxisIndex(state.handle), 0, 2);
-    showGroupMoved(*position - state.position, axisIndex != 1, *position);
+    showGroupMoved(*position - state.position, axisIndex != 1, *position - state.offset);
     m_host.reportGizmoDrag(QStringLiteral("Move %1 along %2%3%4")
                                .arg(glm::dot(*position - state.position, state.move.axis), 0, 'f', 3)
                                .arg(axisName(state.handle))

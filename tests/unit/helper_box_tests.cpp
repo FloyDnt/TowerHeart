@@ -7,10 +7,13 @@
 #include "test_env.hpp"
 
 #include <th/core/content_root.hpp>
+#include <th/export/gltf_writer.hpp>
+#include <th/export/model_exporter.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
 #include <th/map/template_index.hpp>
 #include <th/render/gpu_resources.hpp>
+#include <th/render/map_objects.hpp>
 #include <th/render/model_scene.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -19,6 +22,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -123,6 +127,82 @@ TEST_CASE("the box of a model leaves its helper box out while it draws anything 
     missing.note = "missing";
     CHECK(render::boxParts({missing, partOf(helper)}) == std::vector<size_t>{1});
     CHECK(render::boxParts({missing}).empty());
+}
+
+TEST_CASE("a view and an export leave the helper box out of a model that draws anything else", "[render][export]")
+{
+    const std::shared_ptr<const geometry::Mesh> helper = boxMesh(glm::vec3(0.0f), glm::vec3(0.5f));
+    const std::shared_ptr<const geometry::Mesh> body =
+        boxMesh(glm::vec3(56.7f, 1.5f, 4.0f), glm::vec3(1.4f, 1.5f, 1.2f));
+    render::ModelScene scene;
+    scene.parts = {partOf(body), partOf(helper)};
+    render::hideHelperBoxes(scene);
+    CHECK(scene.parts[0].drawable);
+    CHECK_FALSE(scene.parts[1].drawable);
+    // a model of helper boxes alone keeps them, as its box does
+    render::ModelScene alone;
+    alone.parts = {partOf(helper)};
+    render::hideHelperBoxes(alone);
+    CHECK(alone.parts[0].drawable);
+
+    // an export: the slot of the box taken out, the body kept; alone it stays
+    exporter::GltfScene written;
+    written.parts.resize(2);
+    written.parts[0].mesh = *body;
+    written.parts[1].mesh = *helper;
+    CHECK(exporter::leaveOutHelperBoxes(written) == 1);
+    REQUIRE(written.parts.size() == 1);
+    CHECK_FALSE(geometry::isHelperBox(written.parts[0].mesh));
+    exporter::GltfScene lone;
+    lone.parts.resize(1);
+    lone.parts[0].mesh = *helper;
+    CHECK(exporter::leaveOutHelperBoxes(lone) == 0);
+    CHECK(lone.parts.size() == 1);
+}
+
+TEST_CASE("the throne of the tower draws and exports without its helper box unless asked", "[render][export][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    REQUIRE(TemplateFixture::instance().index() != nullptr);
+    // the model viewer
+    render::ModelScene throne = modelOf(*installation, kThroneModel);
+    render::hideHelperBoxes(throne);
+    CHECK(throne.parts[0].drawable);
+    CHECK_FALSE(throne.parts[1].drawable);
+
+    // the map: the throne draws one part, two with the helper boxes asked for
+    const Result<map::Map> tower = map::loadMap(mapFile(root, "Tower", "Tower.omp"));
+    REQUIRE(tower);
+    CachePacks opener(installation->packs);
+    std::map<bool, size_t> parts;
+    for (const bool shown : {false, true}) {
+        render::MapObjectOptions options;
+        options.source = installation->source.get();
+        options.helperBoxes = shown;
+        const render::MapObjects objects =
+            render::buildMapObjects(*tower, *TemplateFixture::instance().index(), opener, options);
+        CHECK(objects.helperBoxes == shown);
+        for (const render::MapModel& model : objects.models) {
+            parts[shown] += model.chunk == kThroneModel ? model.parts.size() : 0;
+        }
+    }
+    CHECK(parts == std::map<bool, size_t>{{false, 1}, {true, 2}});
+
+    // the document of an export
+    exporter::ExportContext context;
+    context.gameRoot = root;
+    context.packs = &installation->packs;
+    context.catalog = installation->catalog.get();
+    const container::Pack* pack = installation->source->packFor(kThroneModel);
+    REQUIRE(pack != nullptr);
+    std::vector<std::string> warnings;
+    Result<exporter::GltfScene> scene = exporter::buildGltfScene(*pack, kThroneModel, context, warnings);
+    REQUIRE(scene);
+    REQUIRE(scene->parts.size() == 2);
+    CHECK(exporter::leaveOutHelperBoxes(*scene) == 1);
+    CHECK(scene->parts.size() == 1);
 }
 
 TEST_CASE("the throne of the tower is boxed by its throne mesh and the hull piece by its other meshes",
@@ -404,13 +484,16 @@ void countPlaced(BoxCensus& census, const map::Map& m, const std::string& name)
             if (tpl == nullptr) {
                 continue;
             }
-            for (int n = 0; name == "Tower.omp" && tpl->hasStates() && n < 8; ++n) {
+            const bool piece = entity.family() == map::EntityFamily::Structure;
+            for (int n = 0; name == "Tower.omp" && piece && tpl->hasStates() && n < 8; ++n) {
                 const std::string chunk = map::stateModel(*tpl, n);
                 if (!chunk.empty()) {
                     placed.towerStates.insert(chunk);
                 }
             }
-            const std::string chunk = map::drawnModel(*tpl, 0);
+            // what the map draws when it opens: a piece in state 0, a prop the
+            // model of its template
+            const std::string chunk = map::drawnModel(*tpl, piece ? std::optional<int>(0) : std::nullopt);
             placed.beside[name] += census.slots.besideChunks.count(chunk);
             placed.alone[name] += census.slots.aloneChunks.count(chunk);
             placed.shrinking[name] += census.posed.shrinking.count(chunk);

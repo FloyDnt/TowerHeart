@@ -641,11 +641,16 @@ TEST_CASE("the states of a structure template are read from the list of its fiel
     REQUIRE(index->find(201)->states.size() == map::kTemplateStateCount);
     CHECK(index->find(201)->states[1].chunk == "[TEST]OBJ\\21");
     CHECK(index->find(201)->states[7] == map::TemplateState{});
-    for (const u32 id : {202u, 203u, 204u}) { // no list, another list, not a structure
+    for (const u32 id : {202u, 203u}) { // no list, another list
         INFO("template " << id);
         REQUIRE(index->find(id) != nullptr);
         CHECK_FALSE(index->find(id)->hasStates());
     }
+    // a destructible prop keeps the same list beside its model of field 31
+    const map::ObjectTemplate* barrel = index->find(204);
+    REQUIRE(barrel != nullptr);
+    CHECK(barrel->hasStates());
+    CHECK(barrel->states == index->find(201)->states);
 
     // the cache carries the states, and a cache of the layout before them is
     // read again from the packs
@@ -746,6 +751,7 @@ map::Map piecesOf(const std::vector<u32>& templateIds)
     for (const u32 id : templateIds) {
         map::Entity entity;
         entity.templateId = id;
+        entity.flag = {19, 80, 70, 0}; // a structure piece
         entity.hasTransform = true;
         base.entities.push_back(entity);
     }
@@ -779,6 +785,13 @@ TEST_CASE("a map offers state 0 and the states one of its pieces links another m
     map::Map unplaced = piecesOf({302});
     unplaced.groups[0].entities[0].hasTransform = false;
     CHECK(map::structureStateCounts(unplaced, *index).empty());
+    // a destructible prop of the same template takes its states from a stage
+    // alone: the list leaves it out
+    map::Map prop = piecesOf({302, 303});
+    for (map::Entity& entity : prop.groups[0].entities) {
+        entity.flag = {24, 48, 70, 0};
+    }
+    CHECK(map::structureStateCounts(prop, *index).empty());
     std::filesystem::remove_all(root);
 }
 

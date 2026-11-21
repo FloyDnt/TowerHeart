@@ -51,7 +51,12 @@ on the command line.
      sets. The checked ones give their pieces their states over the *Structure states* number, laid the
      one that sets more pieces first (by name between two that set as many), so a base stage
      (`_S03_Fixed` on the Tower) comes before what is laid over it (a mistress level, the upgrades), and
-     picking a map state checks the script of its name with a leading `_` where the map has one. Click an object
+     picking a map state checks the script of its name with a leading `_` where the map has one. A
+     destructible prop whose template lists states keeps the model of its template until a script of the
+     stage sets its state (the cage of the jewel at `_S04_Jewel`). Under the list, *Meta ints* takes the
+     numbers the scripts read by `GetMetaInt` (`Buy_Throne=3, Buy_Spikes=5`), typed or read from a save
+     slot of a profile with *Slot...*: a script that sets a piece to several numbers without them (the
+     bought blocks of the Tower) is laid with the tests they decide. Click an object
      to see its fields, the scripts that name it and the calls they make; a zone also shows the preset
      it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
      while `1` `3` `7` turn the view to the front, side and top of the point it looks at (the
@@ -98,7 +103,14 @@ on the command line.
    move it along the world x, y and z axis (`Ctrl`: whole units), the rings of the same colours turn it
    about that axis (`Ctrl`: steps of 15 degrees, `Shift`: 90), and the square in the middle drags it over
    the ground as above; `Esc` puts it back
-   and each release is one step of *Edit → Undo* ("rotation of PQ_BLOCKER_01"). The inspector takes the
+   and each release is one step of *Edit → Undo* ("rotation of PQ_BLOCKER_01"). An object whose position
+   lies more than ten units outside the box of what it draws (the pieces of the Tower, which keep one
+   origin for the building) carries the gizmo at the middle of that box: an arrow moves it by the travel
+   of the gizmo, a ring turns it about that middle and writes the turn and the position as one step;
+   *View → Gizmo at the Position* (`--gizmo position`) keeps the gizmo at the position of every object.
+   The helper boxes some models carry (a unit cube about the origin of a model or a bone that names
+   collision, a pivot or a dummy) are left out of a model that draws anything else, in the map and in the
+   model viewer, neither drawn nor picked; *View → Helper Boxes* (`--helper-boxes show`) draws them. The inspector takes the
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation
@@ -263,7 +275,8 @@ TowerHeart.exe <project.thproj> --open "Maps/domain_01/Main Domain/HalflingMain.
 `--map-show` takes the labels of the families and `helpers`, `spawns`, `cameras`, `links`, `calls`, `lights`
 and `zones`, each with `no-` in front to switch it off; `--map-env "<part of a preset name>"` picks the
 lighting preset, `--map-structure-state <n>` draws the structure pieces in state n and `--map-stage
-"<script>[,<script>]"` at the stage those scripts set, and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
+"<script>[,<script>]"` at the stage those scripts set, with the meta ints of `--map-save-slot <slot>` and
+`--map-ints "<name>=<n>[,...]"` over them, and `--map-select "<name|id>"` selects one object; `--view top,selected` frames it from
 above, and `--view scene,top` shows the whole map from above (`scene` frames it as `F` does).
 `--select "<id>,<id>,..."` selects several objects (the first the current one) and `--box
 "x0,y0,x1,y1"` the ones whose position a box of the viewport holds (logical pixels), the way the mouse
@@ -621,6 +634,8 @@ thcli map $map --entities --root $game --csv entities.csv   # the placed objects
 thcli map $domain --root $game                 # with the root: the environment zones, their presets and radii
 thcli map $map --calls                         # the calls of its scripts and the arrows they draw
 thcli map $tower --entities --root $game --stage "_S03_Fixed,_S03_M01_Lvl1"   # at a stage of the story
+thcli map $tower --stage "_S03_Fixed,CS Buyable - OnEnd CS" --ints Buy_Throne=3   # with the meta ints it reads
+                                               # (--save-slot <slot> reads them from a save slot of a profile)
 thcli cutscene $map                            # the cutscene bodies of the map
 thcli cutscene $map FATTY --root $game --lang English       # one scene, event by event, lines as text
 ```
@@ -983,7 +998,12 @@ goes out with it, so a material of your own can be built from the data rather th
 entity that draws nothing keeps an empty node with `--map-empty-nodes`. A structure piece goes out
 with the model of state 0, or, with `--map-stage "<script>[,<script>]"`, of the state those scripts of
 the map give it, laid in that order (the same stage `map --stage` lists and the *Stage* list of the Map
-panel draws; a map that lacks one of them fails by its name). Beside the scene lie the
+panel draws; a map that lacks one of them fails by its name), with the meta ints of `--map-save-slot <slot>`
+and `--map-ints "<name>=<n>[,...]"` its scripts read; `--map-structure-state N` gives the pieces no script
+sets state N. The window exports a map that is open as its tab shows it: its Structure state, its stage and
+the meta ints of it (`--export` with `--open` takes the ones the switches give). A model, and every model of a
+map, goes out without its helper boxes where it has another mesh; `--helper-boxes` keeps them, as an export
+from the window does while *View → Helper Boxes* is on. Beside the scene lie the
 entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
 map, its water and the counts of the run; the water of a map that stores no level is marked as the
 inference it is. Anything no format exporter reads is written as the bytes of its record, exactly

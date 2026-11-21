@@ -153,7 +153,7 @@ std::optional<map::StageStates> stageAfter(const MapObjects& before, const MapOb
     if (before.stage.scripts.empty()) {
         return before.stage;
     }
-    Result<map::StageStates> stage = map::stageStates(map, before.stage.scripts);
+    Result<map::StageStates> stage = map::stageStates(map, before.stage.scripts, before.stage.ints);
     if (!stage) {
         return std::nullopt;
     }

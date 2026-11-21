@@ -13,6 +13,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QVBoxLayout;
 
@@ -120,6 +121,17 @@ private:
     /// Draws the open map at the stage the checks name, laid in the order of
     /// the map (map::layStage), not in the order of the rows.
     void publishStage();
+    /// The meta ints under the list: a line of name=number pairs and the
+    /// button that reads them from a save slot.
+    void addMetaInts(QVBoxLayout* switches);
+    /// The line of the ints the stage was laid with, shown while the scripts
+    /// of the map read one.
+    void refreshMetaInts(const render::MapScene* scene);
+    /// Lays the stage with the ints of the line; a line that does not read
+    /// says why and changes nothing.
+    void publishMetaInts();
+    /// The ints of a save slot picked in a file dialog, in the line and laid.
+    void readSaveSlot();
     /// A map state picked: the script of its name with a leading _ checked,
     /// the others unchecked, where the list holds one. True when it did.
     bool checkStageOf(const std::string& stateName);
@@ -149,6 +161,10 @@ private:
     /// laid over it; hidden with its label on a map without one.
     QListWidget* m_stage = nullptr;
     QLabel* m_stageLabel = nullptr;
+    /// The meta ints the stage is laid with (map::MetaInts as text), with the
+    /// button of a save slot; hidden while no script of the map reads one.
+    QWidget* m_metaRow = nullptr;
+    QLineEdit* m_metaInts = nullptr;
     QListWidget* m_groups = nullptr;
     QLabel* m_counts = nullptr;
     /// "3 entities selected" while the map has a selection.

@@ -2,6 +2,7 @@
 
 #include <th/core/types.hpp>
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +20,8 @@ struct MapView
 {
     int state = 0;
     std::vector<std::string> stage;
+    /// The meta ints the scripts of the stage read (map::MetaInts).
+    std::map<std::string, i32> ints;
 
     friend bool operator==(const MapView&, const MapView&) = default;
 };
@@ -47,6 +50,16 @@ public:
             return false;
         }
         m_asked.stage = std::move(scripts);
+        return true;
+    }
+
+    /// The same for the meta ints the scripts of the stage read.
+    [[nodiscard]] bool askInts(std::map<std::string, i32> ints)
+    {
+        if (ints == m_asked.ints) {
+            return false;
+        }
+        m_asked.ints = std::move(ints);
         return true;
     }
 

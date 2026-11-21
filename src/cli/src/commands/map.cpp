@@ -84,6 +84,9 @@ struct MapRun
     std::map<u32, std::string> zoneTails;  // entity id -> the tail of its line
     std::optional<json::Value> written;    // the CSV of --csv, as the document lists it
     std::optional<map::StageStates> stage; // --stage: the states its scripts give the pieces
+    /// --save-slot, --ints: what GetMetaInt reads, for the scripts that are no
+    /// stage without them.
+    map::MetaInts ints;
     /// The scripts a stage can be made of, in the order a stage is laid in.
     std::vector<map::ScriptStates> stageScripts;
 
@@ -257,7 +260,7 @@ json::Value cutsceneBodiesJson(const map::Map& m)
     return bodies;
 }
 
-/// The states a structure template lists: per state its number, the model
+/// The states a structure or prop template lists: per state its number, the model
 /// link of its entry and the model the piece shows in it (empty for none).
 json::Value templateStatesJson(const map::ObjectTemplate& tpl)
 {
@@ -390,9 +393,20 @@ json::Value zonesJson(const MapRun& run)
     return out;
 }
 
+/// The meta ints by name, as an object.
+json::Value metaIntsJson(const map::MetaInts& ints)
+{
+    json::Value out = json::Value::object();
+    for (const auto& [name, value] : ints) {
+        out.set(name, value);
+    }
+    return out;
+}
+
 /// The stage of --stage: its scripts, how many entities it sets, the sites
-/// that read their piece or number at run time and the piece names the map
-/// lacks.
+/// that read their piece or number at run time, the piece names the map
+/// lacks, the meta ints it was laid with, the sites a test those ints leave
+/// open may pass by and the ints its scripts read that were not given.
 json::Value stageJson(const map::StageStates& stage)
 {
     json::Value out = json::Value::object();
@@ -416,6 +430,21 @@ json::Value stageJson(const map::StageStates& stage)
         missing.push(name);
     }
     out.set("missing", std::move(missing));
+    out.set("ints", metaIntsJson(stage.ints));
+    json::Value undecided = json::Value::array();
+    for (const map::UnfoldedSite& site : stage.undecided) {
+        json::Value item = json::Value::object();
+        item.set("script", site.script);
+        item.set("line", site.line);
+        item.set("call", site.call);
+        undecided.push(std::move(item));
+    }
+    out.set("undecided", std::move(undecided));
+    json::Value missingInts = json::Value::array();
+    for (const std::string& name : stage.missingInts) {
+        missingInts.push(name);
+    }
+    out.set("missingInts", std::move(missingInts));
     return out;
 }
 
@@ -432,6 +461,8 @@ json::Value stageScriptsJson(const std::vector<map::ScriptStates>& scripts)
         item.set("pieces", script.pieces.size());
         item.set("sites", script.sites);
         item.set("unfolded", script.unfolded);
+        item.set("byInts", script.byInts);
+        item.set("undecided", script.undecided);
         out.push(std::move(item));
     }
     return out;
@@ -447,9 +478,20 @@ void printStageScripts(const MapRun& run)
     line("stage scripts: {}, in the order a stage is laid in (more pieces first, then by name)",
          run.stageScripts.size());
     for (const map::ScriptStates& script : run.stageScripts) {
-        line("  {}: pieces {}, sites {}, read at run time {}", script.name, script.pieces.size(), script.sites,
-             script.unfolded);
+        line("  {}: pieces {}, sites {}, read at run time {}{}", script.name, script.pieces.size(), script.sites,
+             script.unfolded,
+             script.byInts ? str::format(", read with the ints, {} undecided", script.undecided) : std::string());
     }
+}
+
+/// Names one after the other, a comma between two.
+std::string namesText(const std::vector<std::string>& names)
+{
+    std::string out;
+    for (const std::string& name : names) {
+        out += (out.empty() ? "" : ", ") + name;
+    }
+    return out;
 }
 
 /// Prints the line of --stage.
@@ -465,6 +507,11 @@ void printStage(const MapRun& run)
     }
     line("stage      : {}: {} entities set, {} sites read at run time, {} piece names the map lacks", names,
          stage.pieces.size(), stage.unfolded.size(), stage.missing.size());
+    if (!stage.ints.empty() || !stage.missingInts.empty()) {
+        line("meta ints  : {}; {} sites a test they leave open may pass by; not given: {}",
+             stage.ints.empty() ? std::string("none") : map::metaIntsText(stage.ints), stage.undecided.size(),
+             stage.missingInts.empty() ? std::string("none") : namesText(stage.missingInts));
+    }
 }
 
 /// The map states of item 35 with their layers as a JSON array.
@@ -563,6 +610,9 @@ json::Value mapJson(const MapRun& run)
     out.set("states", statesJson(m));
     out.set("startState", startStateJson(m));
     out.set("stageScripts", stageScriptsJson(run.stageScripts));
+    if (!run.ints.empty()) {
+        out.set("metaInts", metaIntsJson(run.ints));
+    }
     out.set("warnings", warningsJson(m));
     if (run.templates) {
         out.set("counts", templateCountsJson(m, *run.templates));
@@ -872,10 +922,20 @@ constexpr Option kStage{.name = "stage",
                                    "they set the states the entities, the JSON and the CSV draw them in "
                                    "(drawnModel); a script the map does not hold, or one that sets a piece to "
                                    "several numbers, is refused by its name"};
+constexpr Option kInts{.name = "ints",
+                       .kind = Kind::Text,
+                       .placeholder = "<name>=<n>[,<name>=<n>]",
+                       .meaning = "meta ints GetMetaInt reads, over those of --save-slot: a script that sets a piece "
+                                  "to several numbers without them is read again, its tests decided by them"};
+constexpr Option kSaveSlot{.name = "save-slot",
+                           .kind = Kind::File,
+                           .placeholder = "<slot>",
+                           .meaning = "a save slot of a profile (slotN.osg.tzf): its meta table gives the meta ints"};
 constexpr Option kMapOptions[] = {
     kEntities,   kCalls,
     kJsonOption, {.name = "root", .kind = Kind::GameRoot, .placeholder = "<gameRoot>", .meaning = kRootMeaning},
-    kStage,
+    kStage,      kInts,
+    kSaveSlot,
 };
 constexpr Option kMapCsvOptions[] = {
     {.name = "csv",
@@ -888,19 +948,22 @@ constexpr Option kMapCsvOptions[] = {
     kCalls,
     kJsonOption,
     kStage,
+    kInts,
+    kSaveSlot,
 };
 constexpr Form kMapForms[] = {
     {.id = "map",
      .usage = "thcli map <file.omp> [--entities] [--calls] [--json] [--root <gameRoot>] "
-              "[--stage <script>[,<script>]]",
+              "[--stage <script>[,<script>]] [--ints <name>=<n>[,<name>=<n>]] [--save-slot <slot>]",
      .description = "map summary (terrain, groups, camera, references, the scripts a stage can be made of); "
                     "--calls the calls of its scripts and the arrows they draw; --root resolves template names; "
-                    "--stage the states the scripts named give the pieces",
+                    "--stage the states the scripts named give the pieces; --ints, --save-slot the meta ints the "
+                    "scripts read",
      .arguments = kMapArguments,
      .options = kMapOptions},
     {.id = "map.csv",
      .usage = "thcli map <file.omp> --csv <out> --root <gameRoot> [--entities] [--calls] [--json] "
-              "[--stage <script>[,<script>]]",
+              "[--stage <script>[,<script>]] [--ints <name>=<n>[,<name>=<n>]] [--save-slot <slot>]",
      .description = "the same, and the entities written as CSV, their templates and models named from the "
                     "installation --root names",
      .arguments = kMapArguments,
@@ -927,9 +990,14 @@ int runMap(const Args& args)
         run.calls = map::buildScriptCalls(run.m, map::MapScriptIndex::build(run.m));
     }
     run.families = familyCounts(run.m);
-    run.stageScripts = map::stageScripts(run.m);
+    Result<map::MetaInts> ints = metaIntsOf(args, "save-slot", "ints");
+    if (!ints) {
+        return fail(ints.error().message);
+    }
+    run.ints = std::move(*ints);
+    run.stageScripts = map::stageScripts(run.m, run.ints);
     if (args.has("stage")) {
-        Result<map::StageStates> stage = map::stageStates(run.m, map::splitStageNames(args.get("stage")));
+        Result<map::StageStates> stage = map::stageStates(run.m, map::splitStageNames(args.get("stage")), run.ints);
         if (!stage) {
             return fail(stage.error().message);
         }

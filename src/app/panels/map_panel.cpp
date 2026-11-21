@@ -3,6 +3,7 @@
 #include "dock_scroll_area.hpp"
 #include "src/app_context.hpp"
 
+#include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/core/strings.hpp>
 #include <th/map/map.hpp>
@@ -10,12 +11,15 @@
 #include <th/render/map_calls.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/map_zones.hpp>
+#include <th/save/slot.hpp>
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
 #include <QPixmap>
@@ -266,6 +270,7 @@ void MapPanel::addChoiceBoxes(QVBoxLayout* switches)
                        "game: the scripts set the pieces one by one, and the states of a map are of several kinds "
                        "(the look of the tower, a fill level, an upgrade, a style)"));
     addStageList(switches);
+    addMetaInts(switches);
     connect(m_states, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_loading) {
             applyState(index - 1); // the first entry leaves the groups alone
@@ -309,6 +314,75 @@ void MapPanel::addStageList(QVBoxLayout* switches)
     });
 }
 
+void MapPanel::addMetaInts(QVBoxLayout* switches)
+{
+    m_metaRow = new QWidget;
+    auto* row = new QHBoxLayout(m_metaRow);
+    row->setContentsMargins(0, 0, 0, 0);
+    m_metaInts = new QLineEdit;
+    m_metaInts->setPlaceholderText(QStringLiteral("Buy_Throne=3, Buy_Spikes=5"));
+    m_metaInts->setToolTip(
+        QStringLiteral("The meta ints of a profile the scripts read by GetMetaInt, as name=number pairs. A script "
+                       "that sets a piece to several numbers without them (the bought blocks of the Tower) is read "
+                       "again: its tests that compare an int given are decided, a site no path reaches sets "
+                       "nothing, and the number GetMetaInt gives is the int. Sites a test the ints do not decide "
+                       "may pass by set nothing either. Enter lays the stage with them"));
+    auto* slot = new QPushButton(QStringLiteral("Slot..."));
+    slot->setToolTip(QStringLiteral("Read the meta ints of a save slot of a profile (slotN.osg.tzf); the file is "
+                                    "read and never written"));
+    row->addWidget(new QLabel(QStringLiteral("Meta ints")));
+    row->addWidget(m_metaInts, 1);
+    row->addWidget(slot);
+    switches->addWidget(m_metaRow);
+    connect(m_metaInts, &QLineEdit::returnPressed, this, [this]() { publishMetaInts(); });
+    connect(slot, &QPushButton::clicked, this, [this]() { readSaveSlot(); });
+    m_metaRow->setVisible(false);
+}
+
+void MapPanel::refreshMetaInts(const render::MapScene* scene)
+{
+    const bool reads = scene != nullptr && !scene->objects.metaIntsRead.empty();
+    m_metaRow->setVisible(reads);
+    if (scene == nullptr || m_metaInts->hasFocus()) {
+        return;
+    }
+    m_metaInts->setText(QString::fromStdString(map::metaIntsText(scene->objects.stage.ints)));
+    QStringList names;
+    for (const std::string& name : scene->objects.metaIntsRead) {
+        names << QString::fromStdString(name);
+    }
+    m_metaInts->setStatusTip(QStringLiteral("The scripts of this map read: %1").arg(names.join(QStringLiteral(", "))));
+}
+
+void MapPanel::publishMetaInts()
+{
+    const Result<map::MetaInts> ints = map::parseMetaInts(m_metaInts->text().toStdString());
+    if (!ints) {
+        log::warning("app", "meta ints: {}", ints.error().message);
+        m_metaInts->setStyleSheet(QStringLiteral("color: #e06c5a;"));
+        return;
+    }
+    m_metaInts->setStyleSheet({});
+    m_context.setMapViewInts(*ints);
+}
+
+void MapPanel::readSaveSlot()
+{
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Read the meta ints of a save slot"), {},
+                                                      QStringLiteral("Save slots (*.osg.tzf);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    const Result<map::MetaInts> ints = save::metaIntsOf(file::fromUtf8(path.toStdString()), {});
+    if (!ints) {
+        log::warning("app", "save slot: {}", ints.error().message);
+        return;
+    }
+    m_metaInts->setText(QString::fromStdString(map::metaIntsText(*ints)));
+    m_metaInts->setStyleSheet({});
+    m_context.setMapViewInts(*ints);
+}
+
 void MapPanel::refreshStage(const render::MapScene* scene)
 {
     const bool loading = std::exchange(m_loading, true);
@@ -342,6 +416,7 @@ void MapPanel::refreshStage(const render::MapScene* scene)
     }
     m_stageLabel->setVisible(m_stage->count() > 0);
     m_stage->setVisible(m_stage->count() > 0);
+    refreshMetaInts(scene);
     m_loading = loading;
 }
 

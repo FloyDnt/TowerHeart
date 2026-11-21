@@ -316,31 +316,15 @@ size_t ModelScene::textureCount() const
     return chunks.size();
 }
 
-bool isHelperBox(const geometry::Mesh& mesh)
+void hideHelperBoxes(ModelScene& scene)
 {
-    // a cube with a normal of its own on every face: four corners per face
-    constexpr size_t kVertices = 24;
-    constexpr size_t kIndices = 36;
-    constexpr float kHalf = 0.5f;
-    // 457 of the boxes lie within a millionth of the halves; the pivot block
-    // of Armory_Block_001 is 0.0004 off, the next box of that shape 0.0085
-    constexpr float kTolerance = 1e-3f;
-    if (mesh.vertices.size() != kVertices || mesh.indices.size() != kIndices) {
-        return false;
-    }
-    const glm::mat4 placement = placementOf(mesh);
-    glm::vec3 lo(std::numeric_limits<float>::max());
-    glm::vec3 hi(std::numeric_limits<float>::lowest());
-    for (const geometry::Vertex& vertex : mesh.vertices) {
-        const glm::vec3 p(placement * glm::vec4(vertex.position.x, vertex.position.y, vertex.position.z, 1.0f));
-        if (glm::any(glm::greaterThan(glm::abs(glm::abs(p) - kHalf), glm::vec3(kTolerance)))) {
-            return false;
+    const std::vector<size_t> kept = boxParts(scene.parts);
+    for (size_t i = 0; i < scene.parts.size(); ++i) {
+        ModelPart& part = scene.parts[i];
+        if (part.drawable && part.mesh && isHelperBox(*part.mesh) && !std::binary_search(kept.begin(), kept.end(), i)) {
+            part.drawable = false;
         }
-        lo = glm::min(lo, p);
-        hi = glm::max(hi, p);
     }
-    // every corner at a half on every axis, and both halves met on each
-    return glm::all(glm::lessThan(lo, glm::vec3(0.0f))) && glm::all(glm::greaterThan(hi, glm::vec3(0.0f)));
 }
 
 std::vector<size_t> boxParts(const std::vector<ModelPart>& parts)

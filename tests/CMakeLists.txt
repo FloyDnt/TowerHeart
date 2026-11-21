@@ -60,6 +60,10 @@ add_executable(th_tests
     unit/video_tests.cpp
     unit/template_index_tests.cpp
     unit/template_states_tests.cpp
+    unit/prop_states_research_tests.cpp
+    unit/piece_box_research_tests.cpp
+    unit/save_slot_tests.cpp
+    unit/meta_ints_tests.cpp
     unit/map_stage_edit_tests.cpp
     unit/map_view_ask_tests.cpp
     unit/map_stage_tests.cpp
@@ -177,7 +181,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/quest_edit.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/cell_text.cpp
 )
-target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th_cli_commands Catch2::Catch2WithMain)
+target_link_libraries(th_tests PRIVATE th::options th::project th::export th::lab th::map th::geometry th::image th::audio th::video th::script th::shader th::effect th::text th::interface th::save th_cli_commands Catch2::Catch2WithMain)
 target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 
 # Tests of the renderer: the [gl] ones skip themselves at run time when the
@@ -185,7 +189,7 @@ target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 # context at all. glad comes along so a test can read pipeline state back; it is
 # one static copy in the executable, loaded by the renderer.
 if(TH_HAVE_RENDER)
-    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/sprite_render_tests.cpp unit/material_shots_tests.cpp unit/mesh_volumes_tests.cpp unit/helper_box_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_links_tests.cpp unit/map_calls_tests.cpp unit/map_pick_tests.cpp unit/map_drag_tests.cpp unit/map_gizmo_tests.cpp unit/map_select_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/sprite_render_tests.cpp unit/material_shots_tests.cpp unit/mesh_volumes_tests.cpp unit/helper_box_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_links_tests.cpp unit/map_calls_tests.cpp unit/map_pick_tests.cpp unit/map_drag_tests.cpp unit/map_gizmo_tests.cpp unit/gizmo_anchor_tests.cpp unit/map_select_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
     target_link_libraries(th_tests PRIVATE th::render glad::glad)
 endif()
 # The reader the written pictures are checked with; the writer under test is a

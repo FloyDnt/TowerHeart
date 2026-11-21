@@ -52,6 +52,7 @@
 #include <th/render/map_drag.hpp>
 #include <th/render/map_gizmo.hpp>
 #include <th/render/map_select.hpp>
+#include <th/save/slot.hpp>
 
 #include <QAction>
 #include <QActionGroup>
@@ -908,6 +909,36 @@ void MainWindow::applyMapStructureState(const QString& text)
     m_context.setMapStateWhenOpened(state);
 }
 
+void MainWindow::applyGizmoSwitch(const QString& text)
+{
+    const QString value = text.trimmed().toLower();
+    if (value != QStringLiteral("position") && value != QStringLiteral("model")) {
+        log::error("app", "--gizmo takes position or model, not \"{}\"", text.toStdString());
+        return;
+    }
+    m_gizmoAtPosition->setChecked(value == QStringLiteral("position"));
+}
+
+void MainWindow::applyHelperBoxesSwitch(const QString& text)
+{
+    const QString value = text.trimmed().toLower();
+    if (value != QStringLiteral("show") && value != QStringLiteral("hide")) {
+        log::error("app", "--helper-boxes takes show or hide, not \"{}\"", text.toStdString());
+        return;
+    }
+    m_helperBoxes->setChecked(value == QStringLiteral("show"));
+}
+
+void MainWindow::applyMapInts(const std::string& slot, const std::string& ints)
+{
+    Result<map::MetaInts> given = save::metaIntsOf(slot.empty() ? std::filesystem::path() : file::fromUtf8(slot), ints);
+    if (!given) {
+        log::error("app", "--map-save-slot, --map-ints: {}", given.error().message);
+        return;
+    }
+    m_context.setMapIntsWhenOpened(std::move(*given));
+}
+
 void MainWindow::applyXml(const QString& settings)
 {
     const ReadState<SourceState> read = readXmlSwitch(settings.toStdString());
@@ -1365,6 +1396,23 @@ QAction* MainWindow::addFrameActions(QMenu* view)
                                      "(Ctrl: whole units), the rings turn it about one (Ctrl: 15 degrees, Shift: 90; a "
                                      "structure piece turns by 90), the centre square drags it over the ground"));
     connect(gizmo, &QAction::toggled, this, [this](bool on) { m_viewport->setGizmoVisible(on); });
+    m_gizmoAtPosition = view->addAction(QStringLiteral("Gizmo at the &Position"));
+    m_gizmoAtPosition->setCheckable(true);
+    m_gizmoAtPosition->setChecked(m_viewport->gizmoAtPosition());
+    m_gizmoAtPosition->setToolTip(
+        QStringLiteral("Keep the gizmo at the position of every entity. Off, the gizmo of an entity whose position "
+                       "lies more than ten units outside the box of its model (the pieces of the Tower, which keep one "
+                       "origin for the building) stands at the middle of that box, and a ring turns it about there"));
+    connect(m_gizmoAtPosition, &QAction::toggled, this, [this](bool on) { m_viewport->setGizmoAtPosition(on); });
+    m_helperBoxes = view->addAction(QStringLiteral("Helper &Boxes"));
+    m_helperBoxes->setCheckable(true);
+    m_helperBoxes->setChecked(false);
+    m_helperBoxes->setToolTip(
+        QStringLiteral("Draw the helper boxes of the models: the unit cube about the origin of a model or a bone that "
+                       "names collision, a pivot or a dummy. Off, they are left out of a model that draws anything "
+                       "else, in the map and in the model viewer, neither drawn nor picked, and out of an export from "
+                       "the window"));
+    connect(m_helperBoxes, &QAction::toggled, this, [this](bool on) { m_context.setHelperBoxes(on); });
     connect(m_viewport, &ViewportWidget::gizmoDragged, this,
             [this](const QString& text) { statusBar()->showMessage(text, 2000); });
     return frame;
@@ -2482,6 +2530,20 @@ void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<Lay
     if (!switches.view.empty()) {
         applyCameraView(textOf(switches.view));
     }
+    applyMapViewSwitches(switches);
+    if (!switches.outliner.empty()) {
+        applyOutliner(textOf(switches.outliner));
+    }
+    if (!switches.script.empty()) {
+        applyScript(textOf(switches.script));
+    }
+    if (!switches.xml.empty()) {
+        applyXml(textOf(switches.xml));
+    }
+}
+
+void MainWindow::applyMapViewSwitches(const Switches& switches)
+{
     if (!switches.mapShow.empty()) {
         applyMapShow(textOf(switches.mapShow));
     }
@@ -2494,17 +2556,17 @@ void MainWindow::applyWindowSwitches(const Switches& switches, std::optional<Lay
     if (!switches.mapStage.empty()) {
         m_context.setMapStageWhenOpened(map::splitStageNames(switches.mapStage));
     }
+    if (!switches.gizmo.empty()) {
+        applyGizmoSwitch(textOf(switches.gizmo));
+    }
+    if (!switches.helperBoxes.empty()) {
+        applyHelperBoxesSwitch(textOf(switches.helperBoxes));
+    }
+    if (!switches.mapInts.empty() || !switches.mapSaveSlot.empty()) {
+        applyMapInts(switches.mapSaveSlot, switches.mapInts);
+    }
     if (!switches.mapSelect.empty()) {
         applyMapSelect(textOf(switches.mapSelect));
-    }
-    if (!switches.outliner.empty()) {
-        applyOutliner(textOf(switches.outliner));
-    }
-    if (!switches.script.empty()) {
-        applyScript(textOf(switches.script));
-    }
-    if (!switches.xml.empty()) {
-        applyXml(textOf(switches.xml));
     }
 }
 

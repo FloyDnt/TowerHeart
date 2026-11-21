@@ -5,6 +5,7 @@
 #include <th/map/template_index.hpp>
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,10 +35,13 @@ enum class EntityPlacement : u8
 /// is nowhere to put a marker for them.
 [[nodiscard]] EntityPlacement placementOf(const Entity& entity, const ObjectTemplate* tpl, bool modelFound);
 
-/// The model a piece of `tpl` is drawn with while the view shows `state`: the
-/// model of that state for a template whose field 70 lists states
-/// (stateModel), the model of the template for every other one. Empty for none.
-[[nodiscard]] std::string drawnModel(const ObjectTemplate& tpl, int state);
+/// The model an entity of `tpl` is drawn with in `state`: the model of that
+/// state for a template whose field 70 lists states (stateModel), the model of
+/// the template for every other one. With no state (a destructible prop no
+/// stage gives one: 143 of the props a map opens with list the states of a
+/// barrel beside a pumpkin or a sign of their own) the model of the template,
+/// the stand-in of a template with states being none. Empty for none.
+[[nodiscard]] std::string drawnModel(const ObjectTemplate& tpl, std::optional<int> state);
 
 /// One state the structure pieces of a map are shown in, and how many of the
 /// placed pieces whose template lists states have a model in it.
@@ -50,7 +54,8 @@ struct StateCount
 };
 
 /// The states the placed structure pieces of `map` whose template lists states
-/// are offered in: state 0 and every other state in which such a piece links a
+/// (kind 80; the destructible props take a state from a stage alone) are
+/// offered in: state 0 and every other state in which such a piece links a
 /// chunk whose model is not the one it draws in state 0 (stateModel; the
 /// stand-in, which draws nothing, is another), in order, each with the count of
 /// the pieces that have a model in it. Empty when that leaves state 0 alone, as

@@ -140,7 +140,9 @@ TEST_CASE("map --entities --json lists the states of a piece beside its model", 
             listed += entity.has("states") ? 1 : 0;
         }
     }
-    CHECK(listed == 152); // the pieces of the tower whose template lists states
+    // the pieces of the tower whose template lists states, 152, and its 88
+    // destructible props, every one with a list
+    CHECK(listed == 152 + 88);
     const json::Value* throne = entityIn(*document, kThroneEntity);
     REQUIRE(throne != nullptr);
     CHECK(throne->get("modelChunk").asString() == kStandIn); // field 50, as before
@@ -158,6 +160,32 @@ TEST_CASE("map --entities --json lists the states of a piece beside its model", 
     CHECK(states[1].get("model").asString() == towerState("STATES", 141));
     CHECK(states[6].get("chunk").asString().empty());
     CHECK(states[6].get("model").asString().empty());
+}
+
+TEST_CASE("map --stage gives the cage of the jewel the model of its state", "[cli][game]")
+{
+    constexpr u32 kCage = 33'554'488; // CAGE_JEWEL, a destructible prop
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::string tower = file::toUtf8(root / "Maps" / "Tower" / "Tower.omp");
+    const Ran plain = dispatched({"map", tower, "--entities", "--root", file::toUtf8(root), "--json"});
+    const Ran jewel =
+        dispatched({"map", tower, "--entities", "--root", file::toUtf8(root), "--stage", "_S04_Jewel", "--json"});
+    REQUIRE(plain.code == 0);
+    REQUIRE(jewel.code == 0);
+    Result<json::Value> before = json::parse(plain.out);
+    Result<json::Value> after = json::parse(jewel.out);
+    REQUIRE(before);
+    REQUIRE(after);
+    const json::Value* opened = entityIn(*before, kCage);
+    const json::Value* set = entityIn(*after, kCage);
+    REQUIRE(opened != nullptr);
+    REQUIRE(set != nullptr);
+    // field 31 is the stand-in: nothing until the stage sets state 1
+    CHECK(opened->get("modelChunk").asString() == kStandIn);
+    CHECK(opened->get("drawnModel").asString().empty());
+    CHECK(opened->get("states").asArray().size() == map::kTemplateStateCount);
+    CHECK(set->get("drawnModel").asString() == towerState("STATES", 316));
+    CHECK(set->get("stage").get("state").asInt() == 1);
 }
 
 TEST_CASE("map --csv names the model a piece is drawn with in its last column", "[cli][game]")

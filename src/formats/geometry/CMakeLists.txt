@@ -8,5 +8,6 @@ th_add_library(th_geometry
         src/loader.cpp
         src/material_class.cpp
         src/skinning.cpp
+        src/helper_box.cpp
     PUBLIC_DEPS th::container
 )

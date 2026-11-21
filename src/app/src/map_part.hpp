@@ -125,6 +125,20 @@ public:
     void setViewStage(const std::vector<std::string>& scripts);
     /// The next map opened draws that stage from its first reading.
     void setStageWhenOpened(std::vector<std::string> scripts) { m_openStage = std::move(scripts); }
+    /// Lays the stage of the open map with these meta ints (map::stageStates):
+    /// what GetMetaInt reads, given by hand or read from a save slot; read
+    /// again as setViewStage does. Empty: none.
+    void setViewInts(const map::MetaInts& ints);
+    /// Draws the helper boxes of the models of the map, or leaves them out of
+    /// a model that draws anything else (the default); read again.
+    void setHelperBoxes(bool shown);
+    /// What the tab of `ref` shows when it is the open map: its structure
+    /// state, its stage and the ints of it; none for another asset.
+    [[nodiscard]] std::optional<MapView> viewOf(const AssetRef& ref) const;
+    /// What the next map opened is asked to show (the switches of the window).
+    [[nodiscard]] MapView viewWhenOpened() const { return MapView{m_openState, m_openStage, m_openInts}; }
+    /// The next map opened lays its stage with these ints from its first reading.
+    void setIntsWhenOpened(map::MetaInts ints) { m_openInts = std::move(ints); }
     /// Where the selected entity stands among the batches, or null when
     /// nothing is selected.
     [[nodiscard]] const render::MapPick* pick() const;
@@ -228,6 +242,8 @@ private:
         /// the stage drawn over it.
         int state = 0;
         std::vector<std::string> stage;
+        map::MetaInts ints;
+        bool helperBoxes = false;
         /// The reading this is (MapViewAsks::reading).
         u64 ticket = 0;
     };
@@ -295,6 +311,8 @@ private:
     /// and the scripts of its stage.
     int m_openState = 0;
     std::vector<std::string> m_openStage;
+    map::MetaInts m_openInts;
+    bool m_helperBoxes = false;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
 };
 

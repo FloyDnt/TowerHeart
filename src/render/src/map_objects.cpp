@@ -237,6 +237,9 @@ int ObjectWalk::modelFor(const std::string& chunk)
         m_known.emplace(chunk, -1);
         return -1;
     }
+    if (!m_options.helperBoxes) {
+        hideHelperBoxes(*scene); // the helper boxes left out of a model that draws anything else
+    }
     MapModel model = modelOf(*scene);
     if (model.parts.empty()) {
         m_known.emplace(chunk, -1);
@@ -263,7 +266,7 @@ void ObjectWalk::place(const map::Entity& entity, u32 g, u32 e)
         ++stats.unresolvedTemplate;
         return;
     }
-    const std::string chunk = map::drawnModel(*tpl, m_options.stage.stateOf(entity.id, m_options.state));
+    const std::string chunk = map::drawnModel(*tpl, m_options.stage.shownState(entity, m_options.state));
     if (chunk.empty()) {
         // a piece whose state shown has no model draws nothing, not even a
         // marker; it keeps a place for its pick
@@ -385,6 +388,7 @@ MapObjects buildMapObjects(const map::Map& map, const map::TemplateIndex& templa
 {
     MapObjects built;
     built.state = options.state;
+    built.helperBoxes = options.helperBoxes;
     built.stage = options.stage;
     // main list item 27 names a record of the environment pack, and the high
     // bits of a global id are the pack that created the record

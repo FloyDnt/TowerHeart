@@ -75,6 +75,8 @@ ExportRequest makeRequest(std::vector<AssetRef> assets, const std::filesystem::p
     request.options.outputDir = out;
     request.options.modelFormat = format;
     request.options.embedTextures = embed;
+    // the documents are held against the whole record: the helper boxes kept
+    request.options.helperBoxes = true;
     return request;
 }
 

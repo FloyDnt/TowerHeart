@@ -8,6 +8,7 @@
 #include <th/effect/effect.hpp>
 #include <th/lab/edit.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/map/stage.hpp>
 #include <th/map/template_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/script/lua50.hpp>
@@ -148,6 +149,11 @@ std::optional<text::Language> languageOption(const Args& args, bool& bad);
 Status writeTga(const std::filesystem::path& path, u32 width, u32 height, const Bytes& rgba);
 u64 instructionCount(const script::LuaFunction& function);
 std::shared_ptr<map::TemplateIndex> templateIndexOf(const std::filesystem::path& gameRoot, std::string& failure);
+/// The meta ints a command line gives a stage: the table of the save slot
+/// `slotOption` names, then the pairs `intsOption` lists over them
+/// (map::parseMetaInts); none when it names neither.
+[[nodiscard]] Result<map::MetaInts> metaIntsOf(const Args& args, std::string_view slotOption,
+                                               std::string_view intsOption);
 lab::TemplateLookup templateLookupOf(const std::filesystem::path& gameRoot);
 
 // --- the fields of particle effects and sound actions ---

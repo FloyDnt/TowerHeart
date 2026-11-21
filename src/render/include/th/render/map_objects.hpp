@@ -19,6 +19,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -177,9 +179,20 @@ struct MapObjects
     /// The scripts of the map a stage can be made of, a base before what is
     /// laid over it (map::stageScripts); filled by whoever builds the scene.
     std::vector<map::ScriptStates> stageScripts;
+    /// The meta ints the scripts that set states read by a constant name
+    /// (ScriptStates::ints); filled by whoever builds the scene.
+    std::set<std::string> metaIntsRead;
+    /// The helper boxes were drawn (MapObjectOptions::helperBoxes).
+    bool helperBoxes = false;
 
     /// The state a piece is drawn in: the one the stage gives it, else `state`.
     [[nodiscard]] int stateOf(u32 entityId) const { return stage.stateOf(entityId, state); }
+    /// The same for an entity of any family: none for a destructible prop no
+    /// stage gives a state (map::StageStates::shownState).
+    [[nodiscard]] std::optional<int> shownState(const map::Entity& entity) const
+    {
+        return stage.shownState(entity, state);
+    }
     /// The packs the pictures of the models were read from, each once.
     std::vector<std::filesystem::path> pictureFiles;
 
@@ -208,6 +221,9 @@ struct MapObjectOptions
     /// A stage of the story: the states its scripts give single pieces, drawn
     /// over `state` (map::stageStates); empty when a map opens.
     map::StageStates stage;
+    /// Draw the helper boxes of the models; off (the default) they are left
+    /// out of a model that draws anything else (hideHelperBoxes).
+    bool helperBoxes = false;
 };
 
 /// Resolves every entity of `map` to a model and collects the instance

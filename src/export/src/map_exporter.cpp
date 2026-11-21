@@ -312,6 +312,7 @@ struct ModelReader
     std::filesystem::path environmentPack;
     std::unordered_map<std::string, ModelEntry> models;
     std::unordered_map<std::string, int> textureOfChunk;
+    bool helperBoxes = false; // ExportOptions::helperBoxes
 };
 
 /// One model read into the scene of `built`, or why it could not be.
@@ -334,6 +335,9 @@ ModelEntry readModelEntry(ModelReader& reader, const std::string& chunk, MapGltf
     if (!read) {
         warnings.push_back(chunk + ": " + read.error().message);
         return entry;
+    }
+    if (!reader.helperBoxes) {
+        leaveOutHelperBoxes(*read);
     }
     entry.fromEnvironmentPack = fromEnvironment;
     entry.group = mergeModel(built.scene, std::move(*read), chunk, reader.textureOfChunk, entry.triangles);
@@ -622,7 +626,7 @@ namespace {
 /// The entity CSV beside a scene, its pieces at the stage the scene went out at.
 std::string csvOf(const map::Map& map, const map::TemplateIndex& templates, const MapGltfScene& built)
 {
-    return buildEntityCsv(EntityReport{map, templates, &built.stage});
+    return buildEntityCsv(EntityReport{map, templates, &built.stage, built.structureState});
 }
 
 /// The node of the layer the entities of a group hang under, made with the
@@ -638,15 +642,23 @@ int layerNode(GltfScene& scene, int& groupNode, const std::string& name)
     return groupNode;
 }
 
-/// The states ExportOptions::mapStage gives the pieces, its scripts named in
-/// the extras of the scene; a script the map lacks, or one that is no stage,
-/// fails the map.
+/// The entity report of a scene: the stage and the structure state it goes out at.
+EntityReport reportOf(const MapGltfScene& built, const map::Map& map, const map::TemplateIndex& templates)
+{
+    return EntityReport{map, templates, &built.stage, built.structureState};
+}
+
+/// The structure state and the states ExportOptions::mapStage gives the
+/// pieces, both named in the extras of the scene; a script the map lacks, or
+/// one that is no stage, fails the map.
 Status applyStage(const map::Map& map, const ExportOptions& options, MapGltfScene& built)
 {
+    built.structureState = options.mapStructureState;
+    built.scene.extras.set("structureState", built.structureState);
     if (options.mapStage.empty()) {
         return Status::success();
     }
-    Result<map::StageStates> stage = map::stageStates(map, options.mapStage);
+    Result<map::StageStates> stage = map::stageStates(map, options.mapStage, options.mapInts);
     if (!stage) {
         return Status(stage.error());
     }
@@ -656,6 +668,13 @@ Status applyStage(const map::Map& map, const ExportOptions& options, MapGltfScen
         scripts.push(script);
     }
     built.scene.extras.set("stage", std::move(scripts));
+    if (!options.mapInts.empty()) {
+        json::Value ints = json::Value::object();
+        for (const auto& [name, value] : options.mapInts) {
+            ints.set(name, value);
+        }
+        built.scene.extras.set("metaInts", std::move(ints));
+    }
     return Status::success();
 }
 
@@ -669,7 +688,6 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
     MapGltfScene built;
     built.scene.name = map.displayName.empty() ? map.mapId : map.displayName;
     built.scene.extras = json::Value::object();
-    built.scene.extras.set("structureState", kExportedState);
     if (Status staged = applyStage(map, options, built); !staged) {
         return staged.error();
     }
@@ -730,7 +748,7 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
         return Error(kCancelledMessage);
     }
 
-    ModelReader reader{templates, context, {}, {}, {}};
+    ModelReader reader{templates, context, {}, {}, {}, options.helperBoxes};
     if (const auto found = templates.packFiles().find(map.environmentPackId()); found != templates.packFiles().end()) {
         reader.environmentPack = found->second;
     }
@@ -765,7 +783,7 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
             // a structure piece goes out with the model of the state the stage
             // gives it, else of the exported state
             const std::string chunk =
-                tpl != nullptr ? EntityReport{map, templates, &built.stage}.drawnModel(entity, *tpl) : std::string();
+                tpl != nullptr ? reportOf(built, map, templates).drawnModel(entity, *tpl) : std::string();
             if (entity.templateId == map::kNoTemplateId) {
                 ++built.counts.noTemplateId;
             } else if (tpl == nullptr) {
@@ -1095,7 +1113,7 @@ json::Value mapSceneToJson(const map::Map& map, const map::TemplateIndex& templa
             value.set("target", entity.targetId);
             value.set("link", entity.linkId);
             value.set("script", entity.scriptName);
-            addResolvedEntityFields(value, entity, EntityReport{map, templates, &built.stage});
+            addResolvedEntityFields(value, entity, EntityReport{map, templates, &built.stage, built.structureState});
             if (flat < built.placements.size()) {
                 const MapEntityPlacement& placement = built.placements[flat];
                 value.set("placement", placementName(placement.kind));

@@ -50,6 +50,9 @@ public:
     /// part stay, and modelReread() replaces the scene (the viewport keeps its
     /// camera). The pictures of a pack it drew may have changed.
     void readAgain();
+    /// Draws the helper boxes of the model, or takes them out of a model that
+    /// draws anything else (the default); read again.
+    void setHelperBoxes(bool shown);
     /// The open model drew a picture of `file` (a path below the game root),
     /// out of its own pack or another one.
     [[nodiscard]] bool drewPicturesOf(const std::string& file) const;
@@ -144,6 +147,7 @@ private:
     /// thread after the job reports itself finished.
     struct ModelSlot
     {
+        bool helperBoxes = false;
         std::shared_ptr<render::ModelScene> scene;
         AssetRef ref;
         bool again = false; // the open model read again (readAgain())
@@ -218,6 +222,8 @@ private:
     std::shared_ptr<MaterialThumbnailSlot> m_materialThumbnailSlot;
     u64 m_materialThumbnailJob = 0;
     int m_selectedPart = -1;
+    /// View > Helper Boxes: drawn, or taken out of a model that draws anything else.
+    bool m_helperBoxes = false;
     render::AnimationPlayer m_player;
     /// What the next model opened is shown with.
     ModelState m_pending;

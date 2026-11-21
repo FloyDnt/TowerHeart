@@ -820,6 +820,12 @@ void ViewportWidget::setGizmoVisible(bool on)
     update();
 }
 
+void ViewportWidget::setGizmoAtPosition(bool on)
+{
+    m_interaction->setGizmoAtPosition(on);
+    update();
+}
+
 std::optional<glm::vec3> ViewportWidget::groundPointAt(const QPointF& local)
 {
     return m_interaction->groundPointAt(local);

@@ -34,9 +34,15 @@ EntityPlacement placementOf(const Entity& entity, const ObjectTemplate* tpl, boo
     return EntityPlacement::Model;
 }
 
-std::string drawnModel(const ObjectTemplate& tpl, int state)
+std::string drawnModel(const ObjectTemplate& tpl, std::optional<int> state)
 {
-    return tpl.hasStates() ? stateModel(tpl, state) : tpl.modelChunk;
+    if (!tpl.hasStates()) {
+        return tpl.modelChunk;
+    }
+    if (state) {
+        return stateModel(tpl, *state);
+    }
+    return tpl.modelChunk == kStateStandIn ? std::string() : tpl.modelChunk;
 }
 
 std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex& templates)
@@ -54,7 +60,8 @@ std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex
         for (const Entity& entity : group.entities) {
             const ObjectTemplate* tpl =
                 entity.templateId != kNoTemplateId ? templates.find(entity.templateId) : nullptr;
-            if (tpl == nullptr || !tpl->hasStates() || !entity.hasTransform) {
+            if (tpl == nullptr || !tpl->hasStates() || !entity.hasTransform ||
+                entity.family() != EntityFamily::Structure) {
                 continue;
             }
             for (StateCount& count : counts) {

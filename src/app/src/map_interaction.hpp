@@ -103,6 +103,12 @@ public:
     // --- the gizmo ---
     void setGizmoVisible(bool on);
     [[nodiscard]] bool gizmoVisible() const { return m_gizmoWanted; }
+    /// The gizmo of an entity whose position lies far outside the box of what
+    /// it draws stands at the middle of that box (render::gizmoAnchor); on,
+    /// this puts it at the position of every entity (View > Gizmo at the
+    /// position).
+    void setGizmoAtPosition(bool on) { m_gizmoAtPosition = on; }
+    [[nodiscard]] bool gizmoAtPosition() const { return m_gizmoAtPosition; }
     [[nodiscard]] std::optional<QPointF> gizmoHandlePoint(render::GizmoHandle handle) const;
     void hoverGizmo(const QPointF& local);
     /// The lines of the gizmo for the frame the camera sees now, the handle
@@ -192,12 +198,21 @@ private:
         /// A structure piece in the group: the turn snaps to 90 degrees.
         bool structure = false;
         /// The point the group turns about: the position of the lead, or the
-        /// centre of its model with Alt (a turn in place).
+        /// centre of its model where the gizmo stands there or with Alt (a turn
+        /// in place, which writes the turn and the position as one step).
         glm::vec3 pivot{0.0f};
         bool inPlace = false;
+        /// Where the gizmo stands against the position of the lead: an arrow
+        /// moves the lead by the travel of the gizmo.
+        glm::vec3 offset{0.0f};
     };
 
     [[nodiscard]] render::Ray rayAt(const QPointF& local) const;
+    /// The arrow or the ring of `state.handle` taken where `ray` meets it: the
+    /// move along the axis, or the turn about it (about the middle of the
+    /// model with Alt); false when the pointer meets no plane to read it on.
+    [[nodiscard]] bool takeHandle(GizmoDragState& state, const render::Gizmo& gizmo, const render::Ray& ray,
+                                  Qt::KeyboardModifiers modifiers) const;
     /// Takes the selected entity `lead` (0: the current one) at `local` for a
     /// drag, the rest of the selection with it; false when it is not placed
     /// or the pointer meets no surface to drag it over.
@@ -259,6 +274,7 @@ private:
 
     /// View > Gizmo.
     bool m_gizmoWanted = true;
+    bool m_gizmoAtPosition = false;
     /// The handle under the pointer, drawn bright, and the entity whose
     /// gizmo it is.
     render::GizmoHandle m_gizmoHover = render::GizmoHandle::None;

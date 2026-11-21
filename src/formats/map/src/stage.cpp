@@ -1,8 +1,10 @@
 #include <th/map/stage.hpp>
 #include <th/script/call_sites.hpp>
 #include <th/script/lua50.hpp>
+#include <th/script/reach.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <optional>
 
@@ -20,25 +22,6 @@ std::optional<int> stateNumber(const script::CallArgument& argument)
     return static_cast<int>(argument.number);
 }
 
-/// The SetState sites of one chunk, in code order.
-std::vector<script::CallSite> setStateSites(const ScriptEntry& entry)
-{
-    std::vector<script::CallSite> out;
-    if (entry.bytecode.empty()) {
-        return out;
-    }
-    const Result<script::LuaChunk> chunk = script::parseChunk(entry.bytecode);
-    if (!chunk) {
-        return out;
-    }
-    for (script::CallSite& site : script::callSites(*chunk)) {
-        if (site.function == kSetState) {
-            out.push_back(std::move(site));
-        }
-    }
-    return out;
-}
-
 /// The piece and the number of a site, when both are constants.
 bool constantSite(const script::CallSite& site, std::string& piece, int& number)
 {
@@ -54,20 +37,155 @@ bool constantSite(const script::CallSite& site, std::string& piece, int& number)
     return true;
 }
 
-ScriptStates statesOf(const Map& map, size_t index)
+/// The same where the number is GetMetaInt(name) of an int given: the int. The
+/// call stands open ended (SetState takes every result of GetMetaInt), its
+/// first result the number.
+bool intSite(const script::CallSite& site, const MetaInts& ints, std::string& piece, int& number)
 {
-    ScriptStates out;
-    out.script = index;
-    out.name = map.scripts[index].name;
-    for (const script::CallSite& site : setStateSites(map.scripts[index])) {
+    if (constantSite(site, piece, number)) {
+        return true;
+    }
+    if (site.arguments.size() < 2 || site.arguments[0].kind != script::ArgKind::String) {
+        return false;
+    }
+    const script::CallArgument& value = site.arguments[1];
+    const auto given = value.call == kGetMetaInt ? ints.find(value.key) : ints.end();
+    if (value.kind != script::ArgKind::Dynamic || given == ints.end()) {
+        return false;
+    }
+    piece = site.arguments[0].text;
+    number = given->second;
+    return true;
+}
+
+/// What the SetState sites of one chunk set.
+struct SiteRead
+{
+    size_t sites = 0;
+    std::vector<std::pair<std::string, int>> set; // piece, number, in code order
+    std::vector<UnfoldedSite> unfolded;
+    std::vector<UnfoldedSite> undecided;
+    std::set<std::string> ints;
+    bool byInts = false;
+
+    [[nodiscard]] bool stage() const
+    {
+        std::map<std::string, int> numbers;
+        for (const auto& [piece, number] : set) {
+            if (const auto [at, added] = numbers.emplace(piece, number); !added && at->second != number) {
+                return false;
+            }
+        }
+        return !set.empty();
+    }
+};
+
+UnfoldedSite unfoldedOf(const std::string& script, const script::CallSite& site)
+{
+    return UnfoldedSite{script, site.line, script::callText(site)};
+}
+
+/// The meta ints the calls of a chunk read by a constant name.
+std::set<std::string> intsRead(const std::vector<script::CallSite>& calls)
+{
+    std::set<std::string> out;
+    for (const script::CallSite& call : calls) {
+        if (call.function == kGetMetaInt && !call.arguments.empty() &&
+            call.arguments[0].kind == script::ArgKind::String) {
+            out.insert(call.arguments[0].text);
+        }
+    }
+    return out;
+}
+
+/// Every site as it stands: a constant piece and number set it, anything else
+/// is read at run time.
+SiteRead plainRead(const ScriptEntry& entry, const std::vector<script::CallSite>& calls)
+{
+    SiteRead out;
+    out.ints = intsRead(calls);
+    for (const script::CallSite& site : calls) {
+        if (site.function != kSetState) {
+            continue;
+        }
         ++out.sites;
         std::string piece;
         int number = 0;
         if (constantSite(site, piece, number)) {
-            out.pieces[piece].insert(number);
+            out.set.emplace_back(std::move(piece), number);
         } else {
-            ++out.unfolded;
+            out.unfolded.push_back(unfoldedOf(entry.name, site));
         }
+    }
+    return out;
+}
+
+/// The sites of the main function as the ints decide its tests.
+SiteRead intRead(const ScriptEntry& entry, const script::LuaFunction& main, const MetaInts& ints)
+{
+    const script::CallFlow flow = script::callFlow(main);
+    std::vector<const script::CallSite*> sites;
+    std::vector<u32> pcs;
+    for (const script::CallSite& call : flow.calls) {
+        if (call.function == kSetState) {
+            sites.push_back(&call);
+            pcs.push_back(call.pc);
+        }
+    }
+    const script::CallValue value = [&ints](const script::CallArgument& argument) -> std::optional<f64> {
+        const auto given = argument.call == kGetMetaInt ? ints.find(argument.key) : ints.end();
+        return given != ints.end() ? std::optional<f64>(given->second) : std::nullopt;
+    };
+    const std::vector<script::Reach> reach = script::reachOf(main, flow.branches, pcs, value);
+    SiteRead out;
+    out.byInts = true;
+    out.ints = intsRead(flow.calls);
+    out.sites = sites.size();
+    for (size_t i = 0; i < sites.size(); ++i) {
+        std::string piece;
+        int number = 0;
+        if (reach[i] == script::Reach::Maybe) {
+            out.undecided.push_back(unfoldedOf(entry.name, *sites[i]));
+        } else if (reach[i] == script::Reach::Always && intSite(*sites[i], ints, piece, number)) {
+            out.set.emplace_back(std::move(piece), number);
+        } else if (reach[i] == script::Reach::Always) {
+            out.unfolded.push_back(unfoldedOf(entry.name, *sites[i]));
+        }
+    }
+    return out;
+}
+
+/// The SetState sites of one chunk; with ints, a chunk that is no stage
+/// without them and reads a meta int is read again as they decide its tests.
+SiteRead readSites(const ScriptEntry& entry, const MetaInts& ints)
+{
+    if (entry.bytecode.empty()) {
+        return {};
+    }
+    const Result<script::LuaChunk> chunk = script::parseChunk(entry.bytecode);
+    if (!chunk) {
+        return {};
+    }
+    SiteRead plain = plainRead(entry, script::callSites(*chunk));
+    if (ints.empty() || plain.sites == 0 || plain.stage() || plain.ints.empty()) {
+        return plain;
+    }
+    return intRead(entry, chunk->main, ints);
+}
+
+ScriptStates statesOf(const Map& map, size_t index, const MetaInts& ints)
+{
+    const SiteRead read = readSites(map.scripts[index], ints);
+    ScriptStates out;
+    out.script = index;
+    out.name = map.scripts[index].name;
+    out.sites = read.sites;
+    out.unfolded = read.unfolded.size();
+    out.undecided = read.undecided.size();
+    out.byInts = read.byInts;
+    out.ints = read.ints;
+    for (const auto& [piece, number] : read.set) {
+        out.pieces[piece].insert(number);
     }
     return out;
 }
@@ -116,18 +234,20 @@ struct StageBuilder
     Names names;
     StageStates stage;
     std::set<std::string> missing;
+    std::set<std::string> missingInts;
 
     /// One script over what the stage holds so far, the latest of its scripts.
-    void apply(const ScriptEntry& entry)
+    void apply(const SiteRead& read)
     {
         const size_t place = stage.scripts.size() - 1;
-        for (const script::CallSite& site : setStateSites(entry)) {
-            std::string piece;
-            int number = 0;
-            if (!constantSite(site, piece, number)) {
-                stage.unfolded.push_back(UnfoldedSite{entry.name, site.line, script::callText(site)});
-                continue;
+        stage.unfolded.insert(stage.unfolded.end(), read.unfolded.begin(), read.unfolded.end());
+        stage.undecided.insert(stage.undecided.end(), read.undecided.begin(), read.undecided.end());
+        for (const std::string& name : read.ints) {
+            if (stage.ints.count(name) == 0) {
+                missingInts.insert(name);
             }
+        }
+        for (const auto& [piece, number] : read.set) {
             const auto carriers = names.find(piece);
             if (carriers == names.end()) {
                 missing.insert(piece);
@@ -140,7 +260,60 @@ struct StageBuilder
     }
 };
 
+/// One pair of parseMetaInts, the spaces around it dropped.
+Result<std::pair<std::string, i32>> metaPair(std::string_view text)
+{
+    const auto trim = [](std::string_view s) {
+        while (!s.empty() && s.front() == ' ') {
+            s.remove_prefix(1);
+        }
+        while (!s.empty() && s.back() == ' ') {
+            s.remove_suffix(1);
+        }
+        return s;
+    };
+    const size_t equals = text.find('=');
+    const std::string_view name = trim(text.substr(0, std::min(equals, text.size())));
+    const std::string_view number =
+        equals == std::string_view::npos ? std::string_view{} : trim(text.substr(equals + 1));
+    i32 value = 0;
+    const auto [end, fault] = std::from_chars(number.data(), number.data() + number.size(), value);
+    if (name.empty() || number.empty() || fault != std::errc() || end != number.data() + number.size()) {
+        return Error("\"" + std::string(trim(text)) + "\" is no meta int: write name=number");
+    }
+    return std::pair<std::string, i32>{std::string(name), value};
+}
+
 } // namespace
+
+Result<MetaInts> parseMetaInts(std::string_view text)
+{
+    MetaInts out;
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t comma = std::min(text.find(',', start), text.size());
+        const std::string_view part = text.substr(start, comma - start);
+        start = comma + 1;
+        if (part.find_first_not_of(' ') == std::string_view::npos) {
+            continue;
+        }
+        Result<std::pair<std::string, i32>> pair = metaPair(part);
+        if (!pair) {
+            return pair.error();
+        }
+        out[pair->first] = pair->second;
+    }
+    return out;
+}
+
+std::string metaIntsText(const MetaInts& ints)
+{
+    std::string out;
+    for (const auto& [name, value] : ints) {
+        out += (out.empty() ? "" : ", ") + name + "=" + std::to_string(value);
+    }
+    return out;
+}
 
 bool ScriptStates::stage() const
 {
@@ -148,11 +321,11 @@ bool ScriptStates::stage() const
            std::all_of(pieces.begin(), pieces.end(), [](const auto& piece) { return piece.second.size() == 1; });
 }
 
-std::vector<ScriptStates> scriptStates(const Map& map)
+std::vector<ScriptStates> scriptStates(const Map& map, const MetaInts& ints)
 {
     std::vector<ScriptStates> out;
     for (size_t i = 0; i < map.scripts.size(); ++i) {
-        ScriptStates states = statesOf(map, i);
+        ScriptStates states = statesOf(map, i, ints);
         if (states.sites != 0) {
             out.push_back(std::move(states));
         }
@@ -160,9 +333,9 @@ std::vector<ScriptStates> scriptStates(const Map& map)
     return out;
 }
 
-std::vector<ScriptStates> stageScripts(const Map& map)
+std::vector<ScriptStates> stageScripts(const Map& map, const MetaInts& ints)
 {
-    std::vector<ScriptStates> out = scriptStates(map);
+    std::vector<ScriptStates> out = scriptStates(map, ints);
     std::erase_if(out, [](const ScriptStates& states) { return !states.stage(); });
     std::stable_sort(out.begin(), out.end(), [](const ScriptStates& a, const ScriptStates& b) {
         if (a.pieces.size() != b.pieces.size()) {
@@ -216,24 +389,37 @@ int StageStates::stateOf(u32 entityId, int otherwise) const
     return piece != nullptr ? piece->state : otherwise;
 }
 
-Result<StageStates> stageStates(const Map& map, const std::vector<std::string>& scripts)
+std::optional<int> StageStates::shownState(const Entity& entity, int viewState) const
+{
+    if (const PieceState* piece = find(entity.id)) {
+        return piece->state;
+    }
+    if (entity.family() == EntityFamily::DestructibleProp) {
+        return std::nullopt;
+    }
+    return viewState;
+}
+
+Result<StageStates> stageStates(const Map& map, const std::vector<std::string>& scripts, const MetaInts& ints)
 {
     StageBuilder builder;
     builder.names = entityNames(map);
+    builder.stage.ints = ints;
     for (const std::string& name : scripts) {
         size_t index = 0;
         const ScriptEntry* entry = scriptNamed(map, name, index);
         if (entry == nullptr) {
             return Error("the map holds no script \"" + name + "\"");
         }
-        const ScriptStates states = statesOf(map, index);
+        const ScriptStates states = statesOf(map, index, ints);
         if (!states.stage()) {
             return Error(notAStage(states));
         }
         builder.stage.scripts.push_back(name);
-        builder.apply(*entry);
+        builder.apply(readSites(*entry, ints));
     }
     builder.stage.missing.assign(builder.missing.begin(), builder.missing.end());
+    builder.stage.missingInts.assign(builder.missingInts.begin(), builder.missingInts.end());
     return std::move(builder.stage);
 }
 
