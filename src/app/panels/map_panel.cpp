@@ -106,6 +106,7 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     auto* switches = new QVBoxLayout;
     switches->setContentsMargins(0, 0, 0, 0);
     switches->setSpacing(2);
+    addChoiceBoxes(switches);
     switches->addWidget(shown);
     m_families.reserve(render::kFamilyCount);
     for (const map::EntityFamily family : render::kEntityFamilies) {
@@ -162,8 +163,6 @@ MapPanel::MapPanel(AppContext& context, QWidget* parent) : QWidget(parent), m_co
     m_zones->setIcon(swatch(render::zoneColor()));
     // the label and the tooltip of this one carry counts, so refresh() writes them
     switches->addWidget(m_zones);
-
-    addChoiceBoxes(switches);
 
     auto* groupsLabel = new QLabel(QStringLiteral("Groups"));
     groupsLabel->setObjectName(QStringLiteral("hint"));
@@ -252,10 +251,6 @@ void MapPanel::addChoiceBoxes(QVBoxLayout* switches)
         switches->addWidget(box);
         return label;
     };
-    m_environment = new QComboBox;
-    labelled(QStringLiteral("Environment"), m_environment,
-             QStringLiteral("Lighting variants of the map: the preset it starts with, the one the editor had "
-                            "selected, and the ones its environment influencer zones switch to in the game"));
     m_states = new QComboBox;
     labelled(QStringLiteral("Map state"), m_states,
              QStringLiteral("Map states of the file (item 35): picking one switches the groups the state puts at 1 on "
@@ -271,6 +266,10 @@ void MapPanel::addChoiceBoxes(QVBoxLayout* switches)
                        "(the look of the tower, a fill level, an upgrade, a style)"));
     addStageList(switches);
     addMetaInts(switches);
+    m_environment = new QComboBox;
+    labelled(QStringLiteral("Environment"), m_environment,
+             QStringLiteral("Lighting variants of the map: the preset it starts with, the one the editor had "
+                            "selected, and the ones its environment influencer zones switch to in the game"));
     connect(m_states, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_loading) {
             applyState(index - 1); // the first entry leaves the groups alone
@@ -293,7 +292,7 @@ void MapPanel::addChoiceBoxes(QVBoxLayout* switches)
 void MapPanel::addStageList(QVBoxLayout* switches)
 {
     m_stage = new QListWidget;
-    m_stage->setMaximumHeight(160);
+    m_stage->setMaximumHeight(120);
     m_stageLabel = new QLabel(QStringLiteral("Stage"));
     m_stageLabel->setObjectName(QStringLiteral("hint"));
     switches->addWidget(m_stageLabel);

@@ -104,9 +104,10 @@ private:
     /// Moves the group switches the way map state `index` of the open map
     /// does; a negative index moves nothing.
     void applyState(int index);
-    /// The boxes that pick one of a list: the lighting variant, the map state
-    /// that moves the group switches, the state the structure pieces are
-    /// drawn in.
+    /// The boxes that pick one of a list: the map state that moves the group
+    /// switches, the state the structure pieces are drawn in, the stage and its
+    /// meta ints, then the lighting variant. They head the panel: the dock of
+    /// the layout map is some 290 pixels tall, and the switches below scroll.
     void addChoiceBoxes(QVBoxLayout* switches);
     /// The list of the scripts of a stage, under them.
     void addStageList(QVBoxLayout* switches);

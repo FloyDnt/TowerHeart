@@ -23,6 +23,7 @@
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -201,6 +202,23 @@ Span LabTreeModel::spanOf(const QModelIndex& index) const
 {
     const Item* item = itemOf(index);
     return item ? item->node.span : Span{};
+}
+
+QString LabTreeModel::unnamedWhy(const QModelIndex& index) const
+{
+    const Item* item = itemOf(index);
+    if (item == nullptr || item->path.empty()) {
+        return {};
+    }
+    if (item->node.record) {
+        return QStringLiteral("A record in a list: it has no name to get; its class and its fields say what it is");
+    }
+    const lab::FieldEntry* parent = item->parent != nullptr ? entryOf(*item->parent) : nullptr;
+    if (parent != nullptr && parent->type == lab::FieldType::Records) {
+        return QStringLiteral("The list %1 keeps its records in: an entry of a list has no name to get")
+            .arg(asQt(parent->name));
+    }
+    return {};
 }
 
 std::string LabTreeModel::pathOf(const QModelIndex& index) const
@@ -445,9 +463,7 @@ QWidget* LabDocument::buildStructurePage()
     m_tree->setAllColumnsShowFocus(true);
     m_tree->setAlternatingRowColors(true);
     m_tree->header()->setStretchLastSection(true);
-    m_tree->setColumnWidth(LabTreeModel::FieldColumn, 175);
-    m_tree->setColumnWidth(LabTreeModel::TypeColumn, 95);
-    m_tree->setColumnWidth(LabTreeModel::SizeColumn, 55);
+    setUpTreeColumns();
     m_tree->setToolTip(QStringLiteral("Fields of the record; the schema names the ones the research has settled"));
 
     m_hex = new HexView;
@@ -848,6 +864,8 @@ void LabDocument::showValues(u64 offset, const QModelIndex& node)
             card += QStringLiteral("\n%1 - %2, %3\n%4")
                         .arg(asQt(named->name), QString::fromLatin1(lab::typeName(named->type)),
                              QString::fromLatin1(lab::confidenceName(named->confidence)), asQt(named->meaning));
+        } else if (const QString unnamed = m_model->unnamedWhy(node); !unnamed.isEmpty()) {
+            card += QStringLiteral("\n") + unnamed;
         } else if (!path.empty()) {
             card += QStringLiteral("\nNo name in the schema: nobody has explained this field yet");
         }
@@ -864,7 +882,33 @@ void LabDocument::selectPath(const std::string& path)
     }
     m_tree->setCurrentIndex(index);
     m_tree->scrollTo(index);
+    widenFieldColumn();
     onTreeSelected(index);
+}
+
+void LabDocument::setUpTreeColumns()
+{
+    m_tree->setColumnWidth(LabTreeModel::FieldColumn, kFieldColumnWidth);
+    m_tree->setColumnWidth(LabTreeModel::TypeColumn, 95);
+    m_tree->setColumnWidth(LabTreeModel::SizeColumn, 55);
+    // each level indents the names; a row opened deeper widens the column to
+    // its names, so they read at once (the tree scrolls across instead)
+    connect(m_tree, &QTreeView::expanded, this, &LabDocument::widenFieldColumn);
+}
+
+void LabDocument::widenFieldColumn()
+{
+    // the rows laid out after the expansion count; the column never narrows
+    QTimer::singleShot(0, this, [this]() {
+        const int was = m_tree->columnWidth(LabTreeModel::FieldColumn);
+        m_tree->resizeColumnToContents(LabTreeModel::FieldColumn);
+        if (m_tree->columnWidth(LabTreeModel::FieldColumn) < was) {
+            m_tree->setColumnWidth(LabTreeModel::FieldColumn, was);
+        }
+        if (const QModelIndex current = m_tree->currentIndex(); current.isValid()) {
+            m_tree->scrollTo(current);
+        }
+    });
 }
 
 void LabDocument::startStats()

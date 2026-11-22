@@ -218,6 +218,8 @@ void MainWindow::connectProjectStatus()
         syncTitle();
         m_progress->setVisible(false);
         m_status->clear();
+        m_stats->clear();
+        m_frameTime->clear();
         statusBar()->clearMessage();
     });
 }
@@ -229,7 +231,7 @@ void MainWindow::connectViewportStatus()
     });
     connect(m_viewport, &ViewportWidget::frameTimingChanged, this,
             [this](double averageMs, double maxMs, const QString& passes) {
-                if (averageMs <= 0.0) {
+                if (averageMs <= 0.0 || !m_context.project()) {
                     m_frameTime->clear();
                     return;
                 }
@@ -242,6 +244,11 @@ void MainWindow::connectViewportStatus()
             });
     connect(m_viewport, &ViewportWidget::statsChanged, this,
             [this](unsigned drawCalls, quint64 triangles, unsigned culled) {
+                // the empty view of a closed project counts nothing of a project
+                if (!m_context.project()) {
+                    m_stats->clear();
+                    return;
+                }
                 QString text = QStringLiteral("%1 draw calls, %2 triangles")
                                    .arg(drawCalls)
                                    .arg(QString::fromStdString(str::groupDigits(triangles)));
