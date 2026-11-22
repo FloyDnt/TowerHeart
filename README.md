@@ -434,6 +434,14 @@ $domain = "$game\Maps\domain_01\Main Domain\HalflingMain.omp"
 $tower = "$game\Maps\Tower\Tower.omp"
 ```
 
+The index of the templates of every pack, which `map --root`, `map --stage`, `lab` and an export of a map
+need and a cold pass builds from every pack, is kept between runs in the temporary folder of the user:
+`th_cli\templates.bin` for the commands, `th_export\templates.bin` for an export (about 1 MB each, checked
+against the size and the time of every pack and built again when one changed). The temporary folder is the
+one `TMP` names, so `$env:TMP = "D:\Cache"` in front of a run puts them there; deleting them costs one cold
+pass. `--cache <dir>` of `catalog`, `export` and `lab stats` keeps the catalog of the installation in a
+folder of its own.
+
 A record of a pack is named by its chunk key, `[NAMESPACE]KIND\index`, shown in the *Chunk* column of
 the asset browser and printed by `catalog`. `thcli help` lists every form of every command (see below);
 the output here is cut to its first lines.
