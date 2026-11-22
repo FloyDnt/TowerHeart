@@ -822,10 +822,10 @@ file, the rest of the line after the language being the text, `script=<name> @<f
 into its record, `texture=<chunk> @<picture>` or `texture=<chunk> <pack below the game root>|<chunk>` replaces
 the picture of a texture, with the words `size=picture`, `format=<dxt1|dxt3|dxt5|bgr|bgra>`, `levels=whole|top`
 and `normal=turn` in front of the picture asking a texture of another shape and `faces=@<file>|@<file>|...`
-giving a cube map its six faces (the rest of a line is the path of one picture), `copy record=<chunk> chunk=<chunk> name=<name>` adds a record under a name of its own,
-`slot=<material> <field or role> <chunk>` or `... <pack below the game root>|<chunk>` points a slot of a
-material at a texture) and writes the result into the mod folder in the layout of the game, beside it
-`<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order; the
+giving a cube map its six faces (the rest of a line is the path of one picture), `copy record=<chunk>
+chunk=<chunk> name=<name>` adds a record under a name of its own, `slot=<material> <field or role> <chunk>`
+or `... <pack below the game root>|<chunk>` points a slot of a material at a texture) and writes the result
+into the mod folder in the layout of the game, beside it `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order; the
 picture file of a texture edit goes beside it as `<file>.pictures/<name>`, and the recipe names it by that path.
 With `--batch "<label>"` every `--set` line goes into one batch: one edit of the session, written to the
 recipe as `{"batch": "<label>", "edits": [ ... ]}` and replayed as one; a refused line refuses them all.
