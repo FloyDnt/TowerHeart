@@ -270,6 +270,16 @@ AssetRef SourcePart::scriptRef(const std::filesystem::path& file, std::string_vi
     return ref;
 }
 
+std::string SourcePart::mapSelector(const std::shared_ptr<const Bytes>& map, const std::string& walk)
+{
+    if (!map) {
+        return walk;
+    }
+    const Result<lab::EditableFile> file = lab::openEditable(map, "omp");
+    const std::optional<std::string> listed = file ? lab::listedSelector(*file, walk) : std::nullopt;
+    return listed.value_or(walk);
+}
+
 bool SourcePart::isXmlRef(const AssetRef& ref)
 {
     const std::string prefix(kXmlChunkPrefix);

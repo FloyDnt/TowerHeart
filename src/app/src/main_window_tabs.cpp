@@ -20,6 +20,7 @@
 #include "xml_document.hpp"
 
 #include <th/core/file.hpp>
+#include <th/lab/script_edit.hpp>
 
 #include <QAction>
 #include <QEvent>
@@ -199,8 +200,12 @@ std::optional<MainWindow::TabTarget> MainWindow::tabTarget(const AssetRef& asked
     TabTarget target;
     target.ref = asked;
     if (AppContext::isScriptRef(asked)) {
+        // a chunk named by a walk goes by what the listing calls it; the walk
+        // stands in the tooltip, which names the key
         target.viewer = Viewer::Script;
-        target.document.name = asked.chunk.substr(AppContext::kScriptChunkPrefix.size());
+        const std::string selector = asked.chunk.substr(AppContext::kScriptChunkPrefix.size());
+        const std::string named = lab::walkName(selector);
+        target.document.name = shortTabName(named.empty() ? selector : named);
     } else if (AppContext::isXmlRef(asked)) {
         target.viewer = Viewer::Xml;
         const size_t colon = asked.chunk.find(':');

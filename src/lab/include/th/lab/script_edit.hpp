@@ -119,6 +119,12 @@ struct FileScript
 [[nodiscard]] Result<container::EntryReplacement> writeSourceLines(const EditableFile& file, const FileScript& script,
                                                                    const std::vector<std::string>& lines);
 
+/// What the listing calls the chunk a walk of scriptsOf leads to, read off the
+/// walk alone: "item 36" for scripts36, "<body> / <event>" for a script event,
+/// "<spawner> / line <n>" for the condition of a line, a step by its place as
+/// it stands ("#@2"). Empty for any other selector.
+[[nodiscard]] std::string walkName(std::string_view selector);
+
 /// The chunk `name` names in the file, the way `thcli script` names it: on a
 /// map the name of a record of item 25 (any case) or its number, and any
 /// other chunk by a walk to its block (placeInFile(): the selector the listing
@@ -136,6 +142,12 @@ struct FileScript
 /// answers, when `#<n>` names no chunk of the record, and when a walk leads
 /// to no block of a script.
 [[nodiscard]] Result<std::vector<FileScript>> scriptsNamed(const EditableFile& file, std::string_view name);
+
+/// The selector the listing (scriptsOf) gives the one chunk `name` names in
+/// the file: by names where the names tell the records apart, so a walk by
+/// places and one by names give one selector. None when `name` answers to no
+/// chunk or to several.
+[[nodiscard]] std::optional<std::string> listedSelector(const EditableFile& file, std::string_view name);
 
 /// A script written from its source, and what that did.
 struct ScriptWrite

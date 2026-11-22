@@ -25,8 +25,7 @@ constexpr std::array<std::string_view, kQuestFunctionCount> kFunctionNames = {
 };
 
 constexpr std::array<std::string_view, kChunkKindCount> kKindNames = {
-    "quest",    "map script", "map chunk",     "cutscene event",   "map other",
-    "template", "buyable",    "debug command", "entity condition",
+    "quest", "map script", "map chunk", "cutscene event", "template", "buyable", "debug command", "entity condition",
 };
 
 /// The field of a quest record that holds its OnCompleted chunk.
@@ -155,33 +154,51 @@ ScriptChunk compiledCondition(ChunkPlace place, const std::string& source)
     return out;
 }
 
-/// The kind of the chunks a place of a map holds outside item 25: the items
-/// 45, 122 and 123 stand apart from 33, 36 and 127, which the map reader reads.
-ChunkKind kindOf(const FileScript& script)
+/// The places of a map outside item 25 in the order its chunks are listed: the
+/// items the map reader reads (33, 36, 127), the script events of the
+/// cutscenes, the other items (45, 122, 123), the conditions of the spawners.
+enum class MapGroup : u8
+{
+    ReadItem,
+    Event,
+    OtherItem,
+    Condition,
+};
+
+MapGroup groupOf(const FileScript& script)
 {
     switch (script.place) {
-    case ScriptPlace::CutsceneEvent: return ChunkKind::CutsceneEvent;
-    case ScriptPlace::EntityCondition: return ChunkKind::EntityCondition;
+    case ScriptPlace::CutsceneEvent: return MapGroup::Event;
+    case ScriptPlace::EntityCondition: return MapGroup::Condition;
     default: break;
     }
     const bool read = script.item == map::mapItem::kMapChunk33 || script.item == map::mapItem::kMapChunk36 ||
                       script.item == map::mapItem::kMapChunk127;
-    return read ? ChunkKind::MapChunk : ChunkKind::MapOther;
+    return read ? MapGroup::ReadItem : MapGroup::OtherItem;
 }
 
-/// The chunks of a map outside item 25, each by the walk to its block: the
-/// scripts of the map itself (33, 36, 127), the script events of its
-/// cutscenes, the other items (45, 122, 123), then the conditions of the
-/// lines of its spawners, Lua the map keeps as source lines alone and
-/// compiled the way the scripts of the game are. A condition that is no Lua
-/// goes out with the error of the compiler and no code.
+ChunkKind kindOf(MapGroup group)
+{
+    switch (group) {
+    case MapGroup::Event: return ChunkKind::CutsceneEvent;
+    case MapGroup::Condition: return ChunkKind::EntityCondition;
+    case MapGroup::ReadItem:
+    case MapGroup::OtherItem: break;
+    }
+    return ChunkKind::MapChunk;
+}
+
+/// The chunks of a map outside item 25, each by the walk to its block, in the
+/// order of MapGroup. A condition is Lua the map keeps as source lines alone,
+/// compiled the way the scripts of the game are; one that is no Lua goes out
+/// with the error of the compiler and no code.
 void addMapOwnChunks(const EditableFile& opened, const std::string& file, std::vector<ScriptChunk>& out)
 {
     const std::vector<FileScript> scripts = scriptsOf(opened);
-    for (const ChunkKind kind :
-         {ChunkKind::MapChunk, ChunkKind::CutsceneEvent, ChunkKind::MapOther, ChunkKind::EntityCondition}) {
+    for (const MapGroup group : {MapGroup::ReadItem, MapGroup::Event, MapGroup::OtherItem, MapGroup::Condition}) {
+        const ChunkKind kind = kindOf(group);
         for (const FileScript& script : scripts) {
-            if (!namedByWalk(script.place) || kindOf(script) != kind) {
+            if (!namedByWalk(script.place) || groupOf(script) != group) {
                 continue;
             }
             ChunkPlace place{kind, file, script.name, script.selector, script.entity};

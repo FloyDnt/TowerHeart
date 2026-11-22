@@ -39,6 +39,10 @@ public:
     [[nodiscard]] static bool isScriptRef(const AssetRef& ref);
     /// Builds such a key. `file` is relative to the installation root.
     [[nodiscard]] static AssetRef scriptRef(const std::filesystem::path& file, std::string_view selector);
+    /// The selector the listing gives the chunk `walk` leads to in the bytes
+    /// of a map (lab::scriptsNamed): by names where the names tell the records
+    /// apart. `walk` itself where the bytes hold no such chunk.
+    [[nodiscard]] static std::string mapSelector(const std::shared_ptr<const Bytes>& map, const std::string& walk);
 
     /// Chunk half of the key of an XML block: "<file>|xml[:<item>]". Item 28
     /// of any pack (the XML its editor tables were built from) is the short

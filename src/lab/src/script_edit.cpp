@@ -799,6 +799,48 @@ Result<Answered> answered(const EditableFile& file, std::string_view name)
 
 } // namespace
 
+namespace {
+
+/// "item 36" for the selector scripts36 of a map chunk; empty for any other.
+std::string itemName(std::string_view selector)
+{
+    const std::string_view items = "scripts";
+    const std::string_view item = selector.substr(std::min(items.size(), selector.size()));
+    if (selector.rfind(items, 0) != 0 || item.empty() || item.find_first_not_of("0123456789") != std::string::npos) {
+        return {};
+    }
+    return "item " + std::string(item);
+}
+
+} // namespace
+
+std::string walkName(std::string_view selector)
+{
+    if (std::string item = itemName(selector); !item.empty()) {
+        return item;
+    }
+    const Result<std::vector<std::string>> steps = walkSegments(selector);
+    if (!steps) {
+        return {};
+    }
+    const auto is = [&steps](size_t at, u32 field) { return (*steps)[at] == std::to_string(field); };
+    // a record by its name, #'X' or #"X", is called X; by its place, #@n
+    const auto called = [&steps](size_t at) {
+        const std::string& step = (*steps)[at];
+        const bool quoted = step.size() >= 3 && step[0] == '#' && (step[1] == '\'' || step[1] == '"');
+        return quoted ? step.substr(2, step.size() - 3) : step;
+    };
+    if (steps->size() == 8 && is(0, kBodiesItem) && is(2, kBodyTracks) && is(4, kTrackEvents) &&
+        is(5, kTrackEventList) && is(7, kEventBlock)) {
+        return called(1) + " / " + called(6);
+    }
+    if (steps->size() == 9 && is(0, kGroupsItem) && is(5, kEntityLines) && is(7, kLineBlock) && is(8, kLineCondition) &&
+        (*steps)[6].rfind("#@", 0) == 0) {
+        return called(4) + " / line " + (*steps)[6].substr(2);
+    }
+    return {};
+}
+
 Result<std::vector<FileScript>> scriptsNamed(const EditableFile& file, std::string_view name)
 {
     Result<Answered> answer = answered(file, name);
@@ -813,6 +855,15 @@ Result<std::vector<FileScript>> scriptsNamed(const EditableFile& file, std::stri
         return one.error();
     }
     return std::vector<FileScript>{std::move(*one)};
+}
+
+std::optional<std::string> listedSelector(const EditableFile& file, std::string_view name)
+{
+    const Result<std::vector<FileScript>> named = scriptsNamed(file, name);
+    if (!named || named->size() != 1 || named->front().selector.empty()) {
+        return std::nullopt;
+    }
+    return named->front().selector;
 }
 
 Result<FileScript> findScript(const EditableFile& file, std::string_view name)

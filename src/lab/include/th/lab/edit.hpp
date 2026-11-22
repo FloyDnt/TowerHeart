@@ -162,6 +162,11 @@ struct RecordList
 /// The place of the field a walk path names (placeOnWalk()).
 [[nodiscard]] Result<FieldPlace> placeInFile(const EditableFile& file, std::string_view path);
 
+/// The steps of a walk path: split at the slashes outside a quoted name, which
+/// runs from a double or a single quote to the next of the same. Refused for a
+/// quote left open and for an empty step.
+[[nodiscard]] Result<std::vector<std::string>> walkSegments(std::string_view path);
+
 /// The lists the route of `place` runs through in `file`; refused when the
 /// bytes no longer hold them.
 [[nodiscard]] Result<std::vector<container::ChainStep>> chainOf(const EditableFile& file, const FieldPlace& place);

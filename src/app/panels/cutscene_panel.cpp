@@ -445,11 +445,11 @@ void CutscenePanel::openEventScript(const QTreeWidgetItem* row)
         return;
     }
     // the walk to the block of the event by the places of the body, the track
-    // and the event, which are their places in the file; the document names
-    // the chunk by its own selector
+    // and the event, which are their places in the file, opened by the
+    // selector the listing gives it, so it is the tab the Quests list opens
     const std::string walk = "120/#@" + std::to_string(body) + "/20/#@" + std::to_string(track) + "/34/30/#@" +
                              std::to_string(event) + "/30";
-    m_context.openScript(AppContext::scriptRef(map->file, walk), TabUse::Step);
+    m_context.openScript(AppContext::scriptRef(map->file, m_context.mapScriptSelector(walk)), TabUse::Step);
 }
 
 QTreeWidgetItem* CutscenePanel::rowOf(int body, int track, int event) const
