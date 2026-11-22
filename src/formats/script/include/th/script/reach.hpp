@@ -29,8 +29,16 @@ using CallValue = std::function<std::optional<f64>(const CallArgument& argument)
 /// The reach of the instructions at `pcs` of `function`, in their order. The
 /// tests are `branches` (callFlow of the same function); EQ compares two known
 /// values of any kind, LT and LE two numbers, TEST one known value. A path ends
-/// at a RETURN or past the last instruction.
+/// at a RETURN or past the last instruction. A generic loop tests before its
+/// body (TFORPREP jumps to its TFORLOOP), so its body runs on some paths.
 [[nodiscard]] std::vector<Reach> reachOf(const LuaFunction& function, const std::vector<Branch>& branches,
                                          const std::vector<u32>& pcs, const CallValue& value);
+
+/// For each instruction at `reads`, whether one at `writes` can run before it:
+/// a path from the start passes the write and goes on to the read, a loop
+/// bringing a later write round in front of it. Only the tests of constants
+/// are decided, so no answer of a call narrows the paths.
+[[nodiscard]] std::vector<bool> writtenBefore(const LuaFunction& function, const std::vector<Branch>& branches,
+                                              const std::vector<u32>& reads, const std::vector<u32>& writes);
 
 } // namespace th::script

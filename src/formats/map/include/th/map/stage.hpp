@@ -29,6 +29,10 @@ inline constexpr std::string_view kSetState = "SetState";
 /// The script API function that reads a meta int of the profile by name.
 inline constexpr std::string_view kGetMetaInt = "GetMetaInt";
 
+/// The one that writes it; a write the script makes before a read hides the
+/// int given from that read.
+inline constexpr std::string_view kSetMetaInt = "SetMetaInt";
+
 /// The meta ints of a profile by name, what GetMetaInt reads: given by hand or
 /// read from a save slot.
 using MetaInts = std::map<std::string, i32>;
@@ -68,8 +72,11 @@ struct ScriptStates
 /// that is no stage without them and reads a meta int is read again: its tests
 /// are decided where they compare constants and those ints (script::reachOf),
 /// a site no path reaches sets nothing, a site some path passes by is
-/// undecided, and the number GetMetaInt(name) gives at a site is the int.
-/// Every other script reads as it does without ints.
+/// undecided, and the number GetMetaInt(name) gives at a site is the int. A
+/// read takes the int only where no SetMetaInt of its name, nor one whose name
+/// is no constant, can run before it on any path, and none of a nested
+/// function names it; else it is not known. The sites of nested functions are
+/// undecided. Every other script reads as it does without ints.
 [[nodiscard]] std::vector<ScriptStates> scriptStates(const Map& map, const MetaInts& ints = {});
 
 /// The scripts of scriptStates that a stage is made of, in the order a stage

@@ -88,24 +88,31 @@ public:
         }
         for (u32 pc = 0; pc < m_size; ++pc) {
             const auto found = decided.find(pc);
-            m_next[pc] = successors(decodeInstruction(function.code[pc]), pc,
+            const Instruction in = decodeInstruction(function.code[pc]);
+            m_next[pc] = successors(in, pc, closureUpvalues(function, in),
                                     found != decided.end() ? found->second : std::nullopt);
         }
     }
 
     /// Whether a path from the start reaches `target`, passing by `avoid`
     /// (the size of the code for none).
-    [[nodiscard]] bool reaches(u32 target, u32 avoid) const
+    [[nodiscard]] bool reaches(u32 target, u32 avoid) const { return walk({0}, avoid)[target]; }
+
+    /// The instructions a path that leaves `from` reaches, `from` itself only
+    /// where a path comes back to it.
+    [[nodiscard]] std::vector<bool> after(u32 from) const { return walk(m_next[from], m_size); }
+
+    /// Every instruction a path from `starts` reaches without going on past
+    /// `avoid`; the starts count as reached.
+    [[nodiscard]] std::vector<bool> walk(std::vector<u32> open, u32 avoid) const
     {
         std::vector<bool> seen(m_size + 1, false);
-        std::vector<u32> open{0};
-        seen[0] = true;
+        for (const u32 pc : open) {
+            seen[pc] = true;
+        }
         while (!open.empty()) {
             const u32 pc = open.back();
             open.pop_back();
-            if (pc == target) {
-                return true;
-            }
             if (pc == m_size || pc == avoid) {
                 continue;
             }
@@ -116,7 +123,7 @@ public:
                 }
             }
         }
-        return false;
+        return seen;
     }
 
     /// Whether an end is reached from the start without passing `avoid`.
@@ -135,7 +142,10 @@ public:
 private:
     [[nodiscard]] bool isEnd(u32 pc) const { return pc == m_size || m_next[pc].empty(); }
 
-    [[nodiscard]] std::vector<u32> successors(const Instruction& in, u32 pc, std::optional<bool> skip) const
+    /// TFORPREP jumps to the TFORLOOP that tests the loop; a CLOSURE steps over
+    /// the instructions that name its upvalues.
+    [[nodiscard]] std::vector<u32> successors(const Instruction& in, u32 pc, u32 upvalues,
+                                              std::optional<bool> skip) const
     {
         const auto at = [this](i64 to) { return static_cast<u32>(std::clamp<i64>(to, 0, m_size)); };
         if (!in.known()) {
@@ -143,7 +153,9 @@ private:
         }
         switch (in.op()) {
         case OpCode::Return: return {};
-        case OpCode::Jmp: return {at(pc + 1 + static_cast<i64>(in.sbx))};
+        case OpCode::Jmp:
+        case OpCode::TForPrep: return {at(pc + 1 + static_cast<i64>(in.sbx))};
+        case OpCode::Closure: return {at(pc + 1 + static_cast<i64>(upvalues))};
         case OpCode::ForLoop: return {at(pc + 1 + static_cast<i64>(in.sbx)), at(pc + 1)};
         case OpCode::TForLoop: return {at(pc + 1), at(pc + 2)};
         case OpCode::LoadBool: return {at(in.c != 0 ? pc + 2 : pc + 1)};
@@ -176,6 +188,23 @@ std::vector<Reach> reachOf(const LuaFunction& function, const std::vector<Branch
             out.push_back(Reach::Never);
         } else {
             out.push_back(paths.endsWithout(pc) ? Reach::Maybe : Reach::Always);
+        }
+    }
+    return out;
+}
+
+std::vector<bool> writtenBefore(const LuaFunction& function, const std::vector<Branch>& branches,
+                                const std::vector<u32>& reads, const std::vector<u32>& writes)
+{
+    const Paths paths(function, branches, CallValue{});
+    std::vector<bool> out(reads.size(), false);
+    for (const u32 write : writes) {
+        if (write >= paths.size() || !paths.reaches(write, paths.size())) {
+            continue;
+        }
+        const std::vector<bool> later = paths.after(write);
+        for (size_t i = 0; i < reads.size(); ++i) {
+            out[i] = out[i] || (reads[i] < later.size() && later[reads[i]]);
         }
     }
     return out;

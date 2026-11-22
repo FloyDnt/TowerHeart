@@ -167,6 +167,11 @@ struct Instruction
 
 [[nodiscard]] Instruction decodeInstruction(u32 word);
 
+/// The instructions behind `in` that belong to it: for a CLOSURE one MOVE or
+/// GETUPVAL per upvalue of the function it makes, which name that upvalue and
+/// are stepped over when the CLOSURE runs; 0 for every other instruction.
+[[nodiscard]] u32 closureUpvalues(const LuaFunction& function, const Instruction& in);
+
 /// "GETGLOBAL"; "UNKNOWN" when the opcode is none of Lua 5.0.
 [[nodiscard]] std::string_view opCodeName(u8 opcode);
 [[nodiscard]] OpMode opCodeMode(u8 opcode);
