@@ -87,6 +87,11 @@ struct ObjectTemplate
 /// list and for a template without states.
 [[nodiscard]] std::string stateModel(const ObjectTemplate& tpl, int state);
 
+/// Whether the list of `tpl` is worth listing: a structure's whenever it has
+/// one, a destructible prop's where an entry links a chunk or keeps a name. A
+/// prop whose entries link nothing draws field 31 in every state.
+[[nodiscard]] bool listsStates(const ObjectTemplate& tpl);
+
 /// Index of every template of every pack of an installation, plus which
 /// packs contain which model chunk. Built once per project and cached.
 class TemplateIndex

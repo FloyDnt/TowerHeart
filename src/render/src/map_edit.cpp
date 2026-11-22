@@ -141,12 +141,58 @@ void removeEntity(MapObjects& objects, std::vector<MapZone>& zones, u32 entityId
     objects.stats.placed -= std::min(objects.stats.placed, removed);
 }
 
+/// What the scene before an edit shows a piece of the file after it as: the
+/// state of the entity its instances came from (a copy's original), none for
+/// a destructible prop no stage set, which draws the model of its template.
+class ShownBefore
+{
+public:
+    ShownBefore(const MapObjects& before, const map::Map& map, std::span<const MapEntityUpdate> updates)
+        : m_before(before), m_places(placesOf(map))
+    {
+        for (const MapEntityUpdate& update : updates) {
+            if (update.change == MapEntityChange::Added) {
+                m_copiedFrom[update.entityId] = update.sourceId;
+            }
+        }
+    }
+
+    /// The entity of the file after the edit; null for one it lacks.
+    [[nodiscard]] const map::Entity* record(u32 entityId) const
+    {
+        const auto found = m_places.find(entityId);
+        return found != m_places.end() ? found->second.record : nullptr;
+    }
+
+    /// The state the scene before the edit draws `entity` in.
+    [[nodiscard]] std::optional<int> shown(const map::Entity& entity) const
+    {
+        u32 drawnAs = entity.id;
+        for (auto source = m_copiedFrom.find(drawnAs); source != m_copiedFrom.end();
+             source = m_copiedFrom.find(drawnAs)) {
+            drawnAs = source->second;
+        }
+        if (const map::PieceState* piece = m_before.stage.find(drawnAs)) {
+            return piece->state;
+        }
+        if (entity.family() == map::EntityFamily::DestructibleProp) {
+            return std::nullopt;
+        }
+        return m_before.state;
+    }
+
+private:
+    const MapObjects& m_before;
+    std::unordered_map<u32, EntityPlace> m_places;
+    std::unordered_map<u32, u32> m_copiedFrom;
+};
+
 /// The stage the scene shows read again off the file after the edit, when
-/// every piece the scene keeps is drawn in the state that stage gives it: a
-/// copy is drawn in the state of its original, so a copy that left the script
-/// name behind, or a new entity whose instances came from another of its
-/// template, may need the model of another state, which only a build reads.
-/// Nothing when one does, or when the stage is refused.
+/// every piece the scene keeps is drawn as that stage shows it: a copy is
+/// drawn as its original, so a copy that left the script name behind, or a
+/// new entity whose instances came from another of its template, may need the
+/// model of another state, or a prop the model of its template, which only a
+/// build reads. Nothing when one does, or when the stage is refused.
 std::optional<map::StageStates> stageAfter(const MapObjects& before, const MapObjects& after, const map::Map& map,
                                            std::span<const MapEntityUpdate> updates)
 {
@@ -157,19 +203,11 @@ std::optional<map::StageStates> stageAfter(const MapObjects& before, const MapOb
     if (!stage) {
         return std::nullopt;
     }
-    std::unordered_map<u32, u32> copiedFrom;
-    for (const MapEntityUpdate& update : updates) {
-        if (update.change == MapEntityChange::Added) {
-            copiedFrom[update.entityId] = update.sourceId;
-        }
-    }
-    const auto drawn = [&](u32 entityId) {
-        for (auto source = copiedFrom.find(entityId); source != copiedFrom.end(); source = copiedFrom.find(entityId)) {
-            entityId = source->second;
-        }
-        return before.stateOf(entityId);
+    const ShownBefore shown(before, map, updates);
+    const auto same = [&](u32 entityId) {
+        const map::Entity* record = shown.record(entityId);
+        return record != nullptr && shown.shown(*record) == stage->shownState(*record, after.state);
     };
-    const auto same = [&](u32 entityId) { return drawn(entityId) == stage->stateOf(entityId, after.state); };
     for (const MapModel& model : after.models) {
         for (const MapInstance& instance : model.instances) {
             if (!same(instance.entityId)) {

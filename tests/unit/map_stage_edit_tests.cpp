@@ -85,11 +85,14 @@ struct TowerEdit
         return applied->request.newId;
     }
 
-    /// The scene of `tower` built at the stage, as a reading of the map gives it.
-    [[nodiscard]] render::MapScene sceneOf(const map::Map& tower) const
+    /// The scene of `tower` built at a stage over a Structure state, as a
+    /// reading of the map gives it.
+    [[nodiscard]] render::MapScene sceneOf(const map::Map& tower, const std::vector<std::string>& scripts = kStage,
+                                           int state = 0) const
     {
         render::MapObjectOptions options;
-        Result<map::StageStates> stage = map::stageStates(tower, kStage);
+        options.state = state;
+        Result<map::StageStates> stage = map::stageStates(tower, scripts);
         REQUIRE(stage.ok());
         options.stage = std::move(*stage);
         options.source = installation->source.get();
@@ -226,4 +229,34 @@ TEST_CASE("the tower at a stage is built again for a copy the stage leaves in th
     CHECK_FALSE(render::updateMapScene(built, added, render::MapEntityChange::Added, placed, kThroneEntity));
     // it carries no script name, so the stage leaves it in the Structure state
     CHECK(map::stageStates(added, kStage)->find(placed) == nullptr);
+}
+
+TEST_CASE("the tower at a stage is built again for a copy of a prop the stage set", "[render][map][stage][edit][game]")
+{
+    // the cage of the jewel at _S04_Jewel over state 1: the stage sets it to
+    // 1, the cage; a copy without its name is set by nothing and draws field
+    // 31, the stand-in, so nothing, though the Structure state is 1 as well
+    constexpr u32 kCage = 33'554'488;
+    const std::vector<std::string> jewel{"_S04_Jewel"};
+    TowerEdit tower(gameRootOrSkip());
+    render::MapScene built = tower.sceneOf(tower.file(), jewel, 1);
+    REQUIRE(built.objects.stateOf(kCage) == 1);
+    Drawn drawn;
+    const std::vector<std::string>* cage = chunksOf(built, kCage, drawn);
+    REQUIRE(cage != nullptr);
+    CHECK(*cage == std::vector<std::string>{"[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\316"});
+
+    const u32 copyId = tower.apply("copy entity=33554488");
+    const map::Map copied = tower.file();
+    CHECK_FALSE(render::updateMapScene(built, copied, render::MapEntityChange::Added, copyId, kCage));
+    const render::MapScene rebuilt = tower.sceneOf(copied, jewel, 1);
+    CHECK(chunksOf(rebuilt, copyId, drawn) == nullptr);
+    CHECK(chunksOf(rebuilt, kCage, drawn) != nullptr);
+
+    // a copy that keeps the name is set as the cage is: followed in place
+    const u32 named = tower.apply("copy entity=33554488 keep-name");
+    const map::Map both = tower.file();
+    render::MapScene again = tower.sceneOf(copied, jewel, 1);
+    REQUIRE(render::updateMapScene(again, both, render::MapEntityChange::Added, named, kCage));
+    checkSame(again, tower.sceneOf(both, jewel, 1));
 }

@@ -893,11 +893,11 @@ void addStageRow(const EntityView& view, const render::MapObjects& objects)
 
 /// The states the template of a structure piece or a destructible prop lists,
 /// state n being entry 40 + n of its field 70: the model link of each, the one
-/// the view shows marked.
+/// the view shows marked. A prop whose list links nothing lists none.
 void addStateRows(const EntityView& view)
 {
     const map::ObjectTemplate* tpl = view.tpl;
-    if (tpl == nullptr || !tpl->hasStates()) {
+    if (tpl == nullptr || !map::listsStates(*tpl)) {
         return;
     }
     const render::MapObjects& objects = view.scene.objects;

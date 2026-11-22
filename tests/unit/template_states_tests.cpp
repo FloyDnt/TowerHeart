@@ -140,8 +140,9 @@ TEST_CASE("map --entities --json lists the states of a piece beside its model", 
             listed += entity.has("states") ? 1 : 0;
         }
     }
-    // the pieces of the tower whose template lists states, 152, and its 88
-    // destructible props, every one with a list
+    // the pieces of the tower whose template lists states, 152, and of its 88
+    // destructible props, every one with a list, those whose list links a
+    // model in an entry
     CHECK(listed == 152 + 88);
     const json::Value* throne = entityIn(*document, kThroneEntity);
     REQUIRE(throne != nullptr);
@@ -160,6 +161,22 @@ TEST_CASE("map --entities --json lists the states of a piece beside its model", 
     CHECK(states[1].get("model").asString() == towerState("STATES", 141));
     CHECK(states[6].get("chunk").asString().empty());
     CHECK(states[6].get("model").asString().empty());
+}
+
+TEST_CASE("map --entities --json lists no states for a prop whose list links nothing", "[cli][game]")
+{
+    constexpr u32 kSilent = 33'555'361; // a prop of the Spawning Pit, its eight entries link nothing
+    const std::filesystem::path root = gameRootOrSkip();
+    const Ran run = dispatched({"map", file::toUtf8(root / "Maps" / "Tower" / "Tower_Spawnpit.omp"), "--entities",
+                                "--root", file::toUtf8(root), "--json"});
+    REQUIRE(run.code == 0);
+    Result<json::Value> document = json::parse(run.out);
+    REQUIRE(document);
+    const json::Value* silent = entityIn(*document, kSilent);
+    REQUIRE(silent != nullptr);
+    CHECK(silent->get("class").asArray()[1].asInt() == 48);
+    CHECK_FALSE(silent->has("states"));
+    CHECK_FALSE(silent->get("drawnModel").asString().empty()); // field 31
 }
 
 TEST_CASE("map --stage gives the cage of the jewel the model of its state", "[cli][game]")
@@ -529,6 +546,7 @@ TEST_CASE("census of the lists of states of the installation", "[templates][game
     const std::filesystem::path root = gameRootOrSkip();
     StateCensus census;
     PlacedCount placed;
+    std::map<std::string, size_t> silentPlaced;
     const map::TemplateIndex& index = installationIndex();
     for (const ContentFile& cf : ContentRoot(root).scan()) {
         if (cf.kind == ContentKind::ResourcePack) {
@@ -537,10 +555,30 @@ TEST_CASE("census of the lists of states of the installation", "[templates][game
             Result<map::Map> m = map::loadMap(cf.path);
             REQUIRE(m);
             countMap(placed, *m, index, cf.relative.filename() == "Tower.omp");
+            for (const map::EntityGroup& group : m->groups) {
+                for (const map::Entity& entity : group.entities) {
+                    const map::ObjectTemplate* tpl = index.find(entity.templateId);
+                    if (tpl != nullptr && tpl->hasStates() && !map::listsStates(*tpl)) {
+                        ++silentPlaced[file::toUtf8(cf.relative)];
+                    }
+                }
+            }
         }
     }
     checkInstallationLists(census);
     checkTowerLists(census, placed);
+    // the prop lists that link nothing in any entry, so list no states
+    size_t silent = 0;
+    for (const auto& [id, tpl] : index.templates()) {
+        silent += tpl.hasStates() && !map::listsStates(tpl) ? 1 : 0;
+    }
+    CHECK(silent == 255);
+    size_t silentProps = 0;
+    for (const auto& [where, count] : silentPlaced) {
+        silentProps += count;
+    }
+    CHECK(silentPlaced.size() == 32);
+    CHECK(silentProps == 4'037);
 
     // beside the model: animations in 40 and 41, 43 empty everywhere, effect
     // links (86,7,70,0) and sound links (88,7,70,0) in 44 and 45

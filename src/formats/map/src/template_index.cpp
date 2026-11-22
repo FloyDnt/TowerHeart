@@ -429,6 +429,15 @@ std::string stateModel(const ObjectTemplate& tpl, int state)
     return chunk == kStateStandIn ? std::string() : chunk;
 }
 
+bool listsStates(const ObjectTemplate& tpl)
+{
+    if (tpl.family() != EntityFamily::DestructibleProp) {
+        return tpl.hasStates();
+    }
+    return std::any_of(tpl.states.begin(), tpl.states.end(),
+                       [](const TemplateState& state) { return !state.chunk.empty() || !state.name.empty(); });
+}
+
 const ObjectTemplate* TemplateIndex::find(u32 id) const
 {
     auto it = m_templates.find(id);

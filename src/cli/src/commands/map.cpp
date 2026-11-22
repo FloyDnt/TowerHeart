@@ -307,7 +307,7 @@ json::Value entityJson(const MapRun& run, const map::Entity& e)
         exporter::addResolvedEntityFields(entity, e, run.report());
         const map::ObjectTemplate* tpl =
             e.templateId != map::kNoTemplateId ? run.templates->find(e.templateId) : nullptr;
-        if (tpl != nullptr && tpl->hasStates()) {
+        if (tpl != nullptr && map::listsStates(*tpl)) {
             entity.set("states", templateStatesJson(*tpl));
         }
     }
