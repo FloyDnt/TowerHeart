@@ -67,6 +67,48 @@ TEST_CASE("a save slot that is broken is refused, not guessed at", "[save]")
     CHECK(refused.error().message.find("OSG") != std::string::npos);
 }
 
+TEST_CASE("a save file with bytes behind its stream is judged by what it holds", "[save]")
+{
+    // the checksum is read where the stream ends, not at the end of the file
+    Bytes padded = slotFile({{"Buy_Throne", 3}});
+    padded.insert(padded.end(), 16, 0xAB);
+    const Result<save::Slot> slot = save::readSlot(padded);
+    REQUIRE(slot);
+    CHECK(slot->metaInts() == std::map<std::string, i32>{{"Buy_Throne", 3}});
+
+    // the list of the slots of a profile, 16 bytes behind its stream: refused
+    // by its magic
+    Bytes raw = slotRaw({{"Buy_Throne", 3}});
+    raw[6] = 'I';
+    Bytes info{static_cast<u8>(raw.size()), static_cast<u8>(raw.size() >> 8), 0, 0};
+    const Bytes stream = storedZlib(raw);
+    info.insert(info.end(), stream.begin(), stream.end());
+    info.insert(info.end(), 16, 0);
+    const Result<save::Slot> refused = save::readSlot(info);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message == "the slot does not start with version 1 and OSG");
+
+    // a stream whose data runs to the last byte keeps no checksum
+    const Bytes good = slotFile({{"Buy_Throne", 3}});
+    const Result<save::Slot> cut = save::readSlot(ByteSpan(good).first(good.size() - 4));
+    REQUIRE_FALSE(cut);
+    CHECK(cut.error().message.find("ends before its Adler-32") != std::string::npos);
+}
+
+TEST_CASE("a save slot that states more than a slot holds is refused before it is inflated", "[save]")
+{
+    // a slot inflates to a few kilobytes; a stream of empty names stating
+    // tens of megabytes would take a string per four bytes
+    Bytes large = slotFile({{"Buy_Throne", 3}});
+    const u32 stated = 2u << 20;
+    for (int i = 0; i < 4; ++i) {
+        large[static_cast<size_t>(i)] = static_cast<u8>(stated >> (8 * i));
+    }
+    const Result<save::Slot> refused = save::readSlot(large);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message == "the slot states 2097152 bytes, more than a slot holds");
+}
+
 TEST_CASE("the six slots of a profile keep the meta ints of the Tower", "[save][game]")
 {
     const std::filesystem::path profile = saveProfile();
@@ -104,4 +146,8 @@ TEST_CASE("the six slots of a profile keep the meta ints of the Tower", "[save][
     CHECK(six.at("TOWER@TO_MISTRESS1") == -1);
     CHECK(six.at("TOWER@TO_MISTRESS2") == 1);
     CHECK(five.at("TOWER@TO_CRANE") == 1);
+    // the list of the slots, 16 bytes behind its stream: no slot, by its magic
+    const Result<save::Slot> info = save::readSlotFile(profile / "SaveInfo.osi.tzf");
+    REQUIRE_FALSE(info);
+    CHECK(info.error().message == "SaveInfo.osi.tzf: the slot does not start with version 1 and OSG");
 }
