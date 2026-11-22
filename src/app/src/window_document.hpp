@@ -196,6 +196,9 @@ private:
     /// The steps that edit the control selected: move, size, picture, field, key.
     bool runEditStep(const WindowState::Step& step);
     QWidget* buildSide();
+    /// The canvas and the buttons of the edits take edits where the game reads
+    /// this copy of the window, and say why not where it reads the other.
+    void enableEdits();
     [[nodiscard]] QIcon thumbnail(const PictureChoice& choice);
 
     AppContext& m_context;

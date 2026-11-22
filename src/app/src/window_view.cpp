@@ -1,6 +1,7 @@
 #include "window_view.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <string_view>
 
@@ -193,6 +194,13 @@ std::vector<TextRun> textRuns(std::string_view text)
         out.push_back(TextRun{std::move(words), -1});
     }
     return out;
+}
+
+int textEm(const TextLook& look)
+{
+    constexpr double kEmOfHeight = 0.95;
+    constexpr int kEmWithoutHeight = 27;
+    return look.height > 0 ? std::max(1, static_cast<int>(std::lround(look.height * kEmOfHeight))) : kEmWithoutHeight;
 }
 
 TextLook textLook(const ui::Control& control)

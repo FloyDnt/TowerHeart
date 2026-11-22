@@ -425,12 +425,17 @@ const char* drawnRole(ControlKind kind, u32 fieldId)
     return fieldId == 50 ? "the frame" : "the ground";
 }
 
+/// The pictures of the highlighted state of a button: not drawn, the game
+/// shows that state by the colour of the text (gate 11, Display of Options
+/// under the pointer, its 64 and 65 with their chunk).
+bool highlightPicture(ControlKind kind, u32 fieldId)
+{
+    return kind == ControlKind::Button && (fieldId == 64 || fieldId == 65);
+}
+
 /// Why the game is not known to draw a field of a class.
 const char* unknownRole(ControlKind kind, u32 fieldId)
 {
-    if (kind == ControlKind::Button && (fieldId == 64 || fieldId == 65)) {
-        return "the highlighted state";
-    }
     if (kind == ControlKind::Button && (fieldId == 77 || fieldId == 78)) {
         return "the selected state";
     }
@@ -454,7 +459,8 @@ PictureStanding pictureStanding(ControlKind kind, u32 fieldId)
     if (framedClass(kind) && (fieldId == 50 || fieldId == 51)) {
         return PictureStanding::Drawn;
     }
-    return drawnInstead(kind, fieldId) != 0 ? PictureStanding::NotDrawn : PictureStanding::NotKnown;
+    return drawnInstead(kind, fieldId) != 0 || highlightPicture(kind, fieldId) ? PictureStanding::NotDrawn
+                                                                               : PictureStanding::NotKnown;
 }
 
 u32 drawnInstead(ControlKind kind, u32 fieldId)
@@ -483,6 +489,9 @@ std::string pictureDrawnText(const Control& control, u32 fieldId)
         return drawsPicture(control, fieldId) ? std::string("drawn: ") + drawnRole(control.kind, fieldId)
                                               : "not drawn: a name alone, the game draws a reference with its chunk";
     case PictureStanding::NotDrawn:
+        if (highlightPicture(control.kind, fieldId)) {
+            return "not drawn: the highlighted state, which the game shows by the colour of the text";
+        }
         return str::format("not drawn: the game draws {}", drawnInstead(control.kind, fieldId));
     case PictureStanding::NotKnown: return std::string("not known: ") + unknownRole(control.kind, fieldId);
     case PictureStanding::None: break;

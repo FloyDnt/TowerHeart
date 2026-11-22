@@ -207,7 +207,7 @@ void WindowDocument::showWindow()
     }
     showNotes();
     m_canvas->setWindow(m_window, textsOf(), fontFamilies());
-    m_canvas->setEditable(m_window->readByGame);
+    enableEdits();
     m_choices = pictureChoices(*m_window);
     m_editNote->setText(m_window->readByGame ? QString()
                                              : tr("The game reads the copy of %1: this copy takes no edit.")

@@ -792,6 +792,11 @@ the other counts and sizes the game keeps beside a field are left as stored, whi
 when it applies. It writes a copy and refuses a path inside the game folder; the copy is carried into
 the game by hand, after a backup of the original.
 
+An empty value for key 20 of a block that holds it alone, or keys 20 and 21 alone, takes the whole block
+out in any file: `lab set <file> --walk <record>/<field>/20 --value ""` leaves the field at the zero byte the
+game writes where a property is not set (a reference of a control of a window keeps no picture), the name
+in 21 going with it.
+
 `lab copy` puts a copy of an entity at the end of the list of its group with the next free id of the map
 (one above the highest id of its records), the position given (the navigation cell follows it) and no
 script name unless `--keep-name` asks for it; a copy of a record of a pack takes the next chunk index of

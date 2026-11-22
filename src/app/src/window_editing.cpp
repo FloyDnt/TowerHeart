@@ -66,11 +66,15 @@ QWidget* WindowDocument::buildPicturesTab()
     m_pictures->setIconSize(QSize(kThumb, kThumb));
     m_pictures->setGridSize(QSize(kThumb + 72, kThumb + 34));
     m_pictures->setResizeMode(QListView::Adjust);
-    m_pictures->setWordWrap(true);
+    // the pieces of one family differ at the end of their names,
+    // MainInt_ButStretch2.TIF[0] to [8]: a name too long is cut in the middle
+    m_pictures->setWordWrap(false);
+    m_pictures->setTextElideMode(Qt::ElideMiddle);
     m_setPicture = new QPushButton(tr("Set picture"));
     m_takeOff = new QPushButton(tr("Take off"));
     m_takeOff->setObjectName(QStringLiteral("windowTakeOff"));
     m_takeOff->setToolTip(tr("Leave the field at the zero byte the game writes where a control has no picture"));
+    m_takeOff->setProperty("editTip", m_takeOff->toolTip());
     auto* tab = new QWidget;
     auto* layout = new QVBoxLayout(tab);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -132,6 +136,17 @@ void WindowDocument::connectEdits()
             fillKeys();
         }
     });
+    // an edit of the window taken back or applied again: the line under the
+    // canvas says so, not the edit made last
+    const auto history = [this](const QString& file, const QString& label, const QString& what) {
+        if (m_window && file.toStdString() == m_context.editKey(m_window->packPath)) {
+            m_editNote->setText(what.arg(label));
+        }
+    };
+    connect(&m_context, &AppContext::editUndone, this,
+            [history](const QString& file, const QString& label) { history(file, label, tr("Undone: %1")); });
+    connect(&m_context, &AppContext::editRedone, this,
+            [history](const QString& file, const QString& label) { history(file, label, tr("Redone: %1")); });
     // a step the session refused lands nowhere: the steps of the switch go on
     connect(&m_context, &AppContext::editFailed, this, [this](const QString& file, const QString& message) {
         if (!m_window || file.toStdString() != m_context.editKey(m_window->packPath)) {
@@ -163,13 +178,25 @@ void WindowDocument::rereadWindow()
     m_window = fresh;
     m_selected.reset();
     m_canvas->replaceWindow(m_window, textsOf());
-    m_canvas->setEditable(m_window->readByGame);
+    enableEdits();
     m_choices = pictureChoices(*m_window);
     showNotes();
     buildTree();
     select(selected.empty() ? std::nullopt : controlNamed(selected));
     m_stepLanding = false;
     runSteps();
+}
+
+void WindowDocument::enableEdits()
+{
+    const bool editable = m_window && m_window->readByGame;
+    m_canvas->setEditable(editable);
+    const QString why =
+        editable ? QString() : tr("The game reads the other copy of this window: this one takes no edit");
+    for (QPushButton* button : {m_setPicture, m_takeOff, m_setKey}) {
+        button->setEnabled(editable);
+        button->setToolTip(editable ? button->property("editTip").toString() : why);
+    }
 }
 
 void WindowDocument::moveControl(int index, int dx, int dy)
