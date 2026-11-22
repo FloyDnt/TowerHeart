@@ -8,6 +8,7 @@
 #include "switches.hpp"
 #include "theme.hpp"
 #include "tooltip_audit.hpp"
+#include "tree_access.hpp"
 
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
@@ -51,6 +52,8 @@ void setUpApplication(th::app::TimedApplication& app)
     // letter shortcuts of the menus and the panels on a non-Latin layout; the
     // filter belongs to the application so the launcher window is covered too
     app.installEventFilter(new th::app::ShortcutLayoutFilter(&app));
+    // every tree answers a client of the accessibility after a row is shut
+    app.installEventFilter(new th::app::TreeAccessFilter(&app));
 
     (void)th::log::addFileSink(th::file::userDataDir() / "logs");
 
