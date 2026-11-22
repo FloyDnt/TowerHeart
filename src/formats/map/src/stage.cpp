@@ -375,7 +375,9 @@ Result<MetaInts> parseMetaInts(std::string_view text)
         if (!pair) {
             return pair.error();
         }
-        out[pair->first] = pair->second;
+        if (!out.emplace(pair->first, pair->second).second) {
+            return Error("the meta int " + pair->first + " is given twice");
+        }
     }
     return out;
 }

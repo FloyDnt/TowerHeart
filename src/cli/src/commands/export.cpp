@@ -11,6 +11,7 @@
 #include <th/export/map_report.hpp>
 #include <th/export/text_exporter.hpp>
 #include <th/map/stage.hpp>
+#include <th/map/template_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/chunk_index.hpp>
 #include <th/project/installation_packs.hpp>
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace th::cli {
@@ -210,8 +212,31 @@ void applyFormatFlags(const Args& args, exporter::ExportOptions& options)
     if (args.has("helper-boxes")) {
         options.helperBoxes = true;
     }
-    options.mapStructureState =
-        static_cast<int>(args.getInt("map-structure-state", static_cast<long long>(options.mapStructureState)));
+}
+
+/// --map-structure-state, a state of the lists (0 to 7), and the meta ints of
+/// --map-ints and --map-save-slot, which --map-stage alone reads; returns the
+/// exit code of a refusal, or -1.
+int applyStageOptions(const Args& args, exporter::ExportOptions& options)
+{
+    const long long state = args.getInt("map-structure-state", static_cast<long long>(options.mapStructureState));
+    if (state < 0 || state >= static_cast<long long>(map::kTemplateStateCount)) {
+        return fail("--map-structure-state takes a state from 0 to " + std::to_string(map::kTemplateStateCount - 1) +
+                    ", the eight a list of states holds, not " + std::to_string(state));
+    }
+    options.mapStructureState = static_cast<int>(state);
+    Result<map::MetaInts> ints = metaIntsOf(args, "map-save-slot", "map-ints");
+    if (!ints) {
+        return fail(ints.error().message);
+    }
+    if (!ints->empty()) {
+        options.mapInts = std::move(*ints);
+    }
+    if ((args.has("map-ints") || args.has("map-save-slot")) && options.mapStage.empty()) {
+        warn("--map-ints and --map-save-slot give the meta ints the scripts of --map-stage read; without "
+             "--map-stage nothing reads them");
+    }
+    return -1;
 }
 
 /// Applies --preset and then the format flags to `options`; returns the exit code of a failed preset, or -1.
@@ -228,14 +253,7 @@ int applyExportOptions(const Args& args, exporter::ExportOptions& options)
         options = *withPreset;
     }
     applyFormatFlags(args, options);
-    Result<map::MetaInts> ints = metaIntsOf(args, "map-save-slot", "map-ints");
-    if (!ints) {
-        return fail(ints.error().message);
-    }
-    if (!ints->empty()) {
-        options.mapInts = std::move(*ints);
-    }
-    return -1;
+    return applyStageOptions(args, options);
 }
 
 /// Prints the target of every entry of the plan and a line of its totals.

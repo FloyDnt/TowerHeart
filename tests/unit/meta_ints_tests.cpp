@@ -115,6 +115,10 @@ TEST_CASE("the meta ints of a command line are names and whole numbers", "[map][
         REQUIRE_FALSE(refused);
         CHECK(refused.error().message.find("name=number") != std::string::npos);
     }
+    // a name given twice is refused, not taken at its last value
+    const Result<map::MetaInts> twice = map::parseMetaInts("Buy_Throne=3, Buy_Spire=1, Buy_Throne=4");
+    REQUIRE_FALSE(twice);
+    CHECK(twice.error().message == "the meta int Buy_Throne is given twice");
 }
 
 namespace {
@@ -372,4 +376,33 @@ TEST_CASE("thcli map and thcli export take the meta ints by hand or from a slot"
     REQUIRE(file::writeAll(scratch / "slot2.osg.tzf", Bytes{1, 2, 3, 4, 5}));
     CHECK(dispatched({"map", map, "--save-slot", file::toUtf8(scratch / "slot2.osg.tzf")}).code == 1);
     CHECK(dispatched({"map", map, "--ints", "Buy_Throne"}).code == 1);
+}
+
+TEST_CASE("thcli export refuses a structure state past the states and says what reads no ints", "[cli][stage][game]")
+{
+    const std::string game = file::toUtf8(gameRootOrSkip());
+    const std::string out = file::toUtf8(scratchFolder("th_export_stage_options"));
+    const std::vector<std::string> line{
+        "export", game, "--out", out, "--kind", "texture", "--search", "Green_Beetle_Color", "--dry-run"};
+    const auto with = [&line](std::initializer_list<std::string> more) {
+        std::vector<std::string> out = line;
+        out.insert(out.end(), more);
+        return dispatched(out);
+    };
+    for (const char* past : {"8", "-1", "99"}) {
+        INFO(past);
+        const Ran refused = with({"--map-structure-state", past});
+        CHECK(refused.code == 1);
+        CHECK(refused.error.find("--map-structure-state takes a state from 0 to 7") != std::string::npos);
+    }
+    CHECK(with({"--map-structure-state", "7"}).code == 0);
+
+    // the ints of no stage: the run goes on and says that nothing reads them
+    const std::string note = "warning: --map-ints and --map-save-slot give the meta ints";
+    const Ran unread = with({"--map-ints", "Buy_Throne=3", "--json"});
+    CHECK(unread.code == 0);
+    CHECK(unread.error.find(note) != std::string::npos);
+    CHECK(json::parse(unread.out));
+    CHECK(with({"--map-ints", "Buy_Throne=3", "--map-stage", "_S03_Fixed"}).error.find(note) == std::string::npos);
+    CHECK(with({"--map-ints", "Buy_Throne=3,Buy_Throne=4", "--map-stage", "_S03_Fixed"}).code == 1);
 }

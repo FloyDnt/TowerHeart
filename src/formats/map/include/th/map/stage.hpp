@@ -39,7 +39,8 @@ using MetaInts = std::map<std::string, i32>;
 
 /// "Buy_Throne=3, Buy_Spikes=5": the ints of a command line, split at the
 /// commas, a name and a whole number each, the spaces around them dropped. A
-/// pair without both, or with a number that is no i32, is refused by its text.
+/// pair without both, or with a number that is no i32, is refused by its text,
+/// a name given twice by its name.
 [[nodiscard]] Result<MetaInts> parseMetaInts(std::string_view text);
 
 /// The ints as parseMetaInts reads them, by name: "Buy_Spikes=5, Buy_Throne=3".
