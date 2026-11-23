@@ -211,6 +211,10 @@ TEST_CASE("six faces are put in the order of a cube map by the ends of their nam
     CHECK_FALSE(cubeFaceOrder({"a.png", "b.png"}));
     CHECK_FALSE(cubeFaceOrder({"a_posx.png", "a_posx.png", "a_posy.png", "a_negy.png", "a_posz.png", "a_negz.png"}));
     CHECK_FALSE(cubeFaceOrder({"a_posx.png", "b.png", "a_posy.png", "a_negy.png", "a_posz.png", "a_negz.png"}));
+    // the question names the file of each face in that order
+    CHECK(cubeFacesText({"sky_posx.png", "SKY_NEGX.PNG", "sky_posy.tga", "sky_negy.png", "sky_posz.png",
+                         "sky_negz.png"}) == "+X sky_posx.png, -X SKY_NEGX.PNG, +Y sky_posy.tga, -Y sky_negy.png, "
+                                             "+Z sky_posz.png, -Z sky_negz.png");
 }
 
 TEST_CASE("a normal map is turned only into a format that holds an alpha", "[state]")

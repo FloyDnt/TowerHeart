@@ -1552,9 +1552,14 @@ void Inspector::show(const project::AssetEntry* asset)
             // the catalog offset holds for the file as installed; the edited
             // bytes keep the record wherever the edits before moved it
             if (const Result<container::AssetRecord> record = session->record(asset->chunk)) {
-                offset->setText(1, QStringLiteral("%1 in the edited file (%2 as installed)")
+                // a record an edit added is not in the file as installed
+                const project::Catalog* catalog = m_context.catalog();
+                const bool installed = catalog != nullptr && catalog->find(catalog->refOf(*asset)) != nullptr;
+                offset->setText(
+                    1, installed ? QStringLiteral("%1 in the edited file (%2 as installed)")
                                        .arg(record->span.offset)
-                                       .arg(asset->offset));
+                                       .arg(asset->offset)
+                                 : QStringLiteral("%1 in the edited file (added by an edit)").arg(record->span.offset));
                 offset->setToolTip(1, offset->text(1));
             }
         }
