@@ -77,13 +77,14 @@ enum class MetaWrite : u8
     Any,   // any name: one read at run time, or a function not known
 };
 
-/// SetMetaInt writes the name it gives; a call whose function
+/// SetMetaInt and SetMetaBool (a slot keeps the flags in the table of the
+/// ints) write the name they give; a call whose function
 /// is not known at the call (a value joined from two paths, a field, a method)
 /// may be one of them; a global function the chunk does not make is taken to
 /// write nothing, and a function of the chunk (CLOSURE) by its own calls.
 MetaWrite metaWrite(const script::CallSite& call, std::string& name)
 {
-    if (call.function == kSetMetaInt) {
+    if (call.function == kSetMetaInt || call.function == kSetMetaBool) {
         const std::optional<std::string> given = firstName(call);
         name = given.value_or(std::string());
         return given ? MetaWrite::Named : MetaWrite::Any;

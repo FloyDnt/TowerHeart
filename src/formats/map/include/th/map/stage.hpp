@@ -33,6 +33,10 @@ inline constexpr std::string_view kGetMetaInt = "GetMetaInt";
 /// int given from that read.
 inline constexpr std::string_view kSetMetaInt = "SetMetaInt";
 
+/// The one that writes a flag of the profile. A slot keeps the flags in the
+/// table of the ints, so it writes the int of its name too.
+inline constexpr std::string_view kSetMetaBool = "SetMetaBool";
+
 /// The meta ints of a profile by name, what GetMetaInt reads: given by hand or
 /// read from a save slot.
 using MetaInts = std::map<std::string, i32>;
@@ -75,7 +79,7 @@ struct ScriptStates
 /// a site no path reaches sets nothing, a site some path passes by is
 /// undecided, and the number GetMetaInt(name) gives at a site is the int. A
 /// read takes the int only where no write of the table can run before it on
-/// any path, nor one in a nested function: a SetMetaInt of its
+/// any path, nor one in a nested function: a SetMetaInt or SetMetaBool of its
 /// name or of a name read at run time, or a call whose function is not known
 /// at the call (it may be either); else it is not known. A global function the
 /// chunk does not make is taken to write nothing, and the ints are those given

@@ -256,6 +256,25 @@ TEST_CASE("a call whose function is not known at the call may write any int", "[
     CHECK(readWith(plain, ints).undecided == 2);
 }
 
+TEST_CASE("a SetMetaBool of a name writes the int of that name", "[script][stage]")
+{
+    // a slot keeps the flags in the table of the ints: GetMetaInt reads what
+    // SetMetaBool wrote
+    const map::Map m = scriptMap(R"(SetMetaBool("Buy_Throne", true)
+if GetMetaInt("Buy_Throne") >= 2 then SetState("THRONE", 1) else SetState("THRONE", 2) end
+)",
+                                 {"THRONE"});
+    const map::ScriptStates read = readWith(m, {{"Buy_Throne", 3}});
+    CHECK(read.pieces.empty());
+    CHECK(read.undecided == 2);
+    // a flag of another name leaves the int given
+    const map::Map other = scriptMap(R"(SetMetaBool("Buy_Spire", true)
+if GetMetaInt("Buy_Throne") >= 2 then SetState("THRONE", 1) else SetState("THRONE", 2) end
+)",
+                                     {"THRONE"});
+    CHECK(readWith(other, {{"Buy_Throne", 3}}).pieces == std::map<std::string, std::set<int>>{{"THRONE", {1}}});
+}
+
 TEST_CASE("the instructions behind a CLOSURE carry its upvalues and write no register", "[script][stage]")
 {
     // CLOSURE 2 0 is followed by MOVE 0 1, which names the upvalue b and is
