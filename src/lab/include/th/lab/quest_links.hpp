@@ -62,21 +62,22 @@ enum class ChunkKind : u8
 {
     QuestCompleted, // field 48 of a quest record of System_Quests.spf
     MapScript,      // a record of item 25 of a map
-    MapChunk,       // item 33, 36 or 127 of a map: a script of the map itself
-    CutsceneEvent,  // a script event of a cutscene body, item 120 of a map
-    MapOther,       // another item of a map (45, 122, 123)
-    Template,       // a record of a pack
-    Buyable,        // System.psp 70/92
-    DebugCommand,   // System.psp 70/98
+    /// An item of a map outside item 25 that holds a chunk: 33, 36, 45, 122,
+    /// 123 or 127, as thcli script calls each of them.
+    MapChunk,
+    CutsceneEvent, // a script event of a cutscene body, item 120 of a map
+    Template,      // a record of a pack
+    Buyable,       // System.psp 70/92
+    DebugCommand,  // System.psp 70/98
     /// The condition of a line of a spawner of a map (field 49 of its record):
     /// Lua kept as source lines alone, compiled here.
     EntityCondition,
 };
 
-inline constexpr size_t kChunkKindCount = 9;
+inline constexpr size_t kChunkKindCount = 8;
 
-/// "quest", "map script", "map chunk", "cutscene event", "map other",
-/// "template", "buyable", "debug command", "entity condition".
+/// "quest", "map script", "map chunk", "cutscene event", "template",
+/// "buyable", "debug command", "entity condition".
 [[nodiscard]] std::string_view chunkKindName(ChunkKind kind);
 
 /// A name of the script document and of `thcli script` reaches a chunk of

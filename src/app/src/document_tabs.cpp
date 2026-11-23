@@ -20,6 +20,20 @@ std::string_view fileOf(const DocumentTab& tab)
 
 } // namespace
 
+std::string shortTabName(std::string_view name)
+{
+    if (name.size() <= kTabNameLongest) {
+        return std::string(name);
+    }
+    const std::string_view dots = "...";
+    std::size_t cut = kTabNameLongest - dots.size();
+    // never inside a character of UTF-8: a continuation byte is 10xxxxxx
+    while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0u) == 0x80u) {
+        --cut;
+    }
+    return std::string(name.substr(0, cut)) + std::string(dots);
+}
+
 TabOpening DocumentTabs::open(TabDocument document, TabUse use)
 {
     if (document.kind != TabKind::Asset) {

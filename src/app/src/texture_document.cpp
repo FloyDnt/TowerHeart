@@ -463,6 +463,10 @@ void TextureDocument::offerTexture(lab::EditRequest request, const AssetRef& ref
         askOffer(ReplaceOffer{input.error().message, {}}, true, ref.name);
         return;
     }
+    if (add) {
+        // the copy has the shape of the texture copied and the name given
+        input->target.name = *add;
+    }
     if (!confirm) {
         ReplaceDialog dialog(*input, request.form, this);
         if (add) {
@@ -567,10 +571,14 @@ ReplaceOffer TextureDocument::recordOffer(const lab::EditRequest& request, const
     if (isCubeMap()) {
         Result<lab::CubeTarget> target = lab::cubeTarget(*file, ref.chunk);
         Result<lab::CubePlan> plan = target ? lab::planCube(*target, pictures) : Result<lab::CubePlan>(target.error());
+        std::vector<std::string> names;
+        for (const std::shared_ptr<const lab::TexturePicture>& face : request.faces) {
+            names.push_back(file::toUtf8(file::fromUtf8(face->text()).filename()));
+        }
         return plan ? ReplaceOffer{{},
                                    str::format("The six faces of {} are replaced: {}. The cube map keeps its size, "
-                                               "format and levels.",
-                                               ref.name, lab::cubePlanText(*plan, source))}
+                                               "format and levels. The faces take {}.",
+                                               ref.name, lab::cubePlanText(*plan, source), cubeFacesText(names))}
                     : ReplaceOffer{plan.error().message, {}};
     }
     Result<lab::InterfaceTarget> target = lab::interfaceTarget(*file, ref.chunk);

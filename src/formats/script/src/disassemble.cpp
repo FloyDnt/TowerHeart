@@ -254,6 +254,14 @@ Instruction decodeInstruction(u32 word)
     return in;
 }
 
+u32 closureUpvalues(const LuaFunction& function, const Instruction& in)
+{
+    if (!in.known() || in.op() != OpCode::Closure || in.bx >= function.children.size()) {
+        return 0;
+    }
+    return function.children[in.bx].numUpvalues;
+}
+
 std::string_view opCodeName(u8 opcode)
 {
     return opcode < kOpCodeCount ? std::string_view(kOps[opcode].name) : std::string_view("UNKNOWN");

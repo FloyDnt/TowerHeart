@@ -29,13 +29,22 @@ inline constexpr std::string_view kSetState = "SetState";
 /// The script API function that reads a meta int of the profile by name.
 inline constexpr std::string_view kGetMetaInt = "GetMetaInt";
 
+/// The one that writes it; a write the script makes before a read hides the
+/// int given from that read.
+inline constexpr std::string_view kSetMetaInt = "SetMetaInt";
+
+/// The one that writes a flag of the profile. A slot keeps the flags in the
+/// table of the ints, so it writes the int of its name too.
+inline constexpr std::string_view kSetMetaBool = "SetMetaBool";
+
 /// The meta ints of a profile by name, what GetMetaInt reads: given by hand or
 /// read from a save slot.
 using MetaInts = std::map<std::string, i32>;
 
 /// "Buy_Throne=3, Buy_Spikes=5": the ints of a command line, split at the
 /// commas, a name and a whole number each, the spaces around them dropped. A
-/// pair without both, or with a number that is no i32, is refused by its text.
+/// pair without both, or with a number that is no i32, is refused by its text,
+/// a name given twice by its name.
 [[nodiscard]] Result<MetaInts> parseMetaInts(std::string_view text);
 
 /// The ints as parseMetaInts reads them, by name: "Buy_Spikes=5, Buy_Throne=3".
@@ -68,8 +77,15 @@ struct ScriptStates
 /// that is no stage without them and reads a meta int is read again: its tests
 /// are decided where they compare constants and those ints (script::reachOf),
 /// a site no path reaches sets nothing, a site some path passes by is
-/// undecided, and the number GetMetaInt(name) gives at a site is the int.
-/// Every other script reads as it does without ints.
+/// undecided, and the number GetMetaInt(name) gives at a site is the int. A
+/// read takes the int only where no write of the table can run before it on
+/// any path, nor one in a nested function: a SetMetaInt or SetMetaBool of its
+/// name or of a name read at run time, or a call whose function is not known
+/// at the call (it may be either); else it is not known. A global function the
+/// chunk does not make is taken to write nothing, and the ints are those given
+/// for every script of a stage: a script that writes one does not change what
+/// the next one reads. The sites of nested functions are undecided. Every other
+/// script reads as it does without ints.
 [[nodiscard]] std::vector<ScriptStates> scriptStates(const Map& map, const MetaInts& ints = {});
 
 /// The scripts of scriptStates that a stage is made of, in the order a stage

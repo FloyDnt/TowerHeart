@@ -63,6 +63,10 @@ public:
     /// The schema entry of the node, through the records nested on the way to
     /// it; null for the root and for a field the schema does not name.
     [[nodiscard]] const lab::FieldEntry* entryAt(const QModelIndex& index) const;
+    /// Why a row the schema names nothing for has no name to get: a record in
+    /// a list, or the entry a field of records keeps them in; empty for a
+    /// field nobody has explained yet.
+    [[nodiscard]] QString unnamedWhy(const QModelIndex& index) const;
 
     /// The deepest node whose bytes hold `offset`, opening the nodes it passes
     /// through on the way down.
@@ -159,6 +163,14 @@ private:
     /// cursor and the node that holds it.
     void showValues(u64 offset, const QModelIndex& node);
     void selectPath(const std::string& path);
+    /// The first widths of the columns of the structure tree.
+    void setUpTreeColumns();
+    /// The Field column wide enough for the names of the rows laid out.
+    void widenFieldColumn();
+    /// The tree scrolled across so the name of the row reads, its indent counted.
+    void showRowText(const QModelIndex& index);
+    /// The first width of the Field column of the structure tree.
+    static constexpr int kFieldColumnWidth = 175;
 
     void startStats();
     void showStats();

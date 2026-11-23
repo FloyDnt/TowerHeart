@@ -8,6 +8,7 @@
 #include "template_drop.hpp"
 
 #include <th/core/asset.hpp>
+#include <th/project/catalog.hpp>
 #include <th/project/project.hpp>
 #include <th/render/camera.hpp>
 #include <th/render/map_filter.hpp>
@@ -406,7 +407,9 @@ private:
     /// The group switches, the lighting, the selection and the cutscene of a
     /// map tab, once its map is open again.
     void applyPendingMapState();
-    /// Makes the asset of a tab in front the selected one, for the inspector.
+    /// Makes the asset of a tab in front the selected one, for the inspector;
+    /// a record an edit added, which the catalog does not list, as the session
+    /// of its pack holds it (m_heldEntry).
     void selectTabAsset(const AssetRef& ref);
     /// Notes the status line on the tab in front before another one takes its
     /// place, and puts it back when that tab comes back.
@@ -584,6 +587,9 @@ private:
     std::optional<render::Camera> m_pendingCamera;
     /// The rest of the state of a map tab that comes back.
     std::optional<MapState> m_pendingMapState;
+    /// The record of the tab in front that the catalog does not list (a texture
+    /// added by an edit), as the session holds it: the inspector shows it.
+    std::optional<project::AssetEntry> m_heldEntry;
     /// The tab --tab names, from 1, waiting for the documents of the switches.
     int m_pendingTab = 0;
     /// --tab waits for the document of the last --open.

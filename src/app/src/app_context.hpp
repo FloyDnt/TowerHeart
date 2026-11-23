@@ -238,6 +238,12 @@ public:
     {
         return SourcePart::scriptRef(file, selector);
     }
+    /// The selector the listing gives the chunk a walk leads to on the open
+    /// map, as its session holds it (SourcePart::mapSelector).
+    [[nodiscard]] std::string mapScriptSelector(const std::string& walk) const
+    {
+        return SourcePart::mapSelector(m_map.bytes(), walk);
+    }
     [[nodiscard]] static bool isXmlRef(const AssetRef& ref) { return SourcePart::isXmlRef(ref); }
     /// Opens one Lua chunk through the router, the map it may belong to left as
     /// it is.

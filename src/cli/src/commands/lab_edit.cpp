@@ -209,7 +209,9 @@ Status placeEntity(const Args& args, LabPlace& place)
 
 /// A script key of the catalog ("script:<path>") names a record outside the
 /// main list and the namespaces, the lists an edit by chunk writes into; a
-/// walk from the top list reaches its fields.
+/// walk from the top list reaches its fields. The walk by places names no
+/// field the schema reads, so the hint gives the type, or the record by the
+/// id of its field 1 in its list (<item>/<field>/1/<n> is entry n of list 1).
 Status refuseScriptRecord(const std::string& key)
 {
     const std::string chunk = AssetRef::fromString(key).chunk;
@@ -217,9 +219,19 @@ Status refuseScriptRecord(const std::string& key)
     if (path.empty()) {
         return Status::success();
     }
+    std::string byId;
+    const size_t entry = path.rfind('/');
+    const size_t list = entry != std::string_view::npos ? path.rfind('/', entry - 1) : std::string_view::npos;
+    if (list != std::string_view::npos && path.substr(list, entry - list) == "/1") {
+        byId =
+            str::format(", or --walk {}/#<id>/<field> by the id in field 1 of the record and the names of the schema "
+                        "(the record of id 1: {}/#1/2)",
+                        path.substr(0, list), path.substr(0, list));
+    }
     return Error(str::format("{} names a script record of the pack, outside the main list and the namespaces an edit "
-                             "by chunk writes into; lab set <file> --walk {}/<field> changes a field of it",
-                             chunk, path));
+                             "by chunk writes into; lab set <file> --walk {}/<field>:<type> changes a field of it, "
+                             "the type its bytes hold ({}/2:string){}",
+                             chunk, path, path, byId));
 }
 
 /// The record `<file>|<chunk>` names, as the place of lab copy and lab

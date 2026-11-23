@@ -612,3 +612,62 @@ TEST_CASE("a condition that is no Lua is refused with the line of the compiler, 
     REQUIRE_FALSE(arrow);
     CHECK(arrow.error().message.rfind("line 1:", 0) == 0);
 }
+
+TEST_CASE("a walk names its chunk as the listing does, and a walk by places gives the selector by names",
+          "[script][edit][game]")
+{
+    CHECK(lab::walkName("scripts123") == "item 123");
+    CHECK(lab::walkName("120/#'BUYABLE_CS'/20/#@0/34/30/#'Script - A/B'/30") == "BUYABLE_CS / Script - A/B");
+    CHECK(lab::walkName("120/#@3/20/#@0/34/30/#@7/30") == "#@3 / #@7");
+    CHECK(lab::walkName("21/20/#'BASE'/32/#'JESTER_MINION'/49/#@4/20/25") == "JESTER_MINION / line 4");
+    CHECK(lab::walkName("CS Buyable - OnEnd CS").empty());
+    CHECK(lab::walkName("scripts").empty());
+
+    const std::filesystem::path path = gameRootOrSkip() / "Maps/Tower/Tower.omp";
+    Result<Bytes> bytes = file::readAll(path);
+    REQUIRE(bytes);
+    Result<map::Map> parsed = map::parseMap(*bytes, "Tower.omp");
+    REQUIRE(parsed);
+    Result<lab::EditableFile> tower = lab::openEditable(std::move(*bytes), "omp");
+    REQUIRE(tower);
+    // every chunk the listing names by a walk is called what walkName reads
+    // off it; an event whose label another event of its track carries goes by
+    // its place, which tells the two apart
+    size_t named = 0;
+    size_t byPlace = 0;
+    for (const lab::FileScript& script : lab::scriptsOf(*tower)) {
+        if (!lab::namedByWalk(script.place) || script.place == lab::ScriptPlace::EntityCondition) {
+            continue;
+        }
+        const std::string name = lab::walkName(script.selector);
+        if (name.find("#@") != std::string::npos) {
+            CHECK(name.substr(0, name.find(" / ")) == script.name.substr(0, script.name.find(" / ")));
+            ++byPlace;
+        } else {
+            CHECK(name == script.name);
+        }
+        ++named;
+    }
+    CHECK(byPlace > 0);
+    CHECK(named > 6);
+    // the Cutscenes panel walks to an event by places; the selector it opens is the listing's
+    size_t events = 0;
+    for (size_t b = 0; b < parsed->cutsceneBodies.size(); ++b) {
+        const map::CutsceneBody& body = parsed->cutsceneBodies[b];
+        for (size_t t = 0; t < body.tracks.size(); ++t) {
+            for (size_t e = 0; e < body.tracks[t].events.size(); ++e) {
+                const map::CutsceneEvent& event = body.tracks[t].events[e];
+                if (event.recordClass != map::cutsceneEvent::kScript || event.script.bytecode.empty()) {
+                    continue;
+                }
+                const std::string walk = str::format("120/#@{}/20/#@{}/34/30/#@{}/30", b, t, e);
+                const std::optional<std::string> listed = lab::listedSelector(*tower, walk);
+                REQUIRE(listed);
+                CHECK(listed->find("120/#@") == std::string::npos);
+                CHECK(lab::walkName(*listed).rfind(body.name + " / ", 0) == 0);
+                ++events;
+            }
+        }
+    }
+    CHECK(events + 6 == named);
+}

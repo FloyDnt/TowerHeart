@@ -318,3 +318,14 @@ TEST_CASE("a link followed from the tab in front keeps that tab", "[app][tabs]")
     CHECK(tabs.find(TabKind::Asset, "Sounds/a.psp|1")->kept);
     CHECK(tabs.tabs().size() == 3);
 }
+
+TEST_CASE("a long tab name is cut at a character with dots behind it", "[app][tabs]")
+{
+    CHECK(th::app::shortTabName("BUYABLE_CS / Script - SetBannerState 0") == "BUYABLE_CS / Script - SetBannerState 0");
+    const std::string longName(60, 'a');
+    CHECK(th::app::shortTabName(longName) == std::string(45, 'a') + "...");
+    CHECK(th::app::shortTabName(longName).size() == th::app::kTabNameLongest);
+    // a two byte character across the cut stays whole
+    const std::string accented = std::string(44, 'a') + "\xC3\xA9" + std::string(20, 'b');
+    CHECK(th::app::shortTabName(accented) == std::string(44, 'a') + "...");
+}

@@ -13,9 +13,11 @@ namespace {
 constexpr std::string_view kMagic{"OSG\0", 4};
 constexpr size_t kRecordAt = 8; // the class bytes of the record, after the version and the magic
 
-/// The stream of a slot holds a few kilobytes on the profiles of the game; a
-/// length past this is no slot.
-constexpr u32 kLargestSlot = 64u << 20;
+/// A slot inflates to 1 to 4 KB on the profiles of the game: a table of some
+/// ninety names and the state of the creatures. A length past this is no slot;
+/// it bounds what a made up stream of empty names can take, a string per four
+/// bytes.
+constexpr u32 kLargestSlot = 1u << 20;
 
 namespace field {
 inline constexpr u32 kGame = 20;   // of the record: the state of the game

@@ -359,3 +359,78 @@ TEST_CASE("a picture file whose path holds a space and an at sign is one file", 
     CHECK(bytesOf(*replayed) == bytesOf(session));
     std::filesystem::remove_all(scratch);
 }
+
+namespace {
+
+/// A set of field 20 of a record: its chunk renamed.
+lab::EditRequest renameOf(const char* chunk, const char* to)
+{
+    lab::EditRequest rename;
+    rename.locator = lab::EditLocator::record(chunk);
+    rename.field = "20";
+    rename.value.text = to;
+    return rename;
+}
+
+/// Every texel the normal (0.6, 0, 0.8) in x red, y green, z blue, opaque.
+image::Rgba8Picture blueNormalPicture(u32 side)
+{
+    image::Rgba8Picture out = rampPicture(side, side);
+    for (size_t t = 0; t + 4 <= out.pixels.size(); t += 4) {
+        out.pixels[t] = 204;
+        out.pixels[t + 1] = 128;
+        out.pixels[t + 2] = 229;
+        out.pixels[t + 3] = 255;
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("two renames in a row in front of a picture edit go with the pictures", "[texture][edit]")
+{
+    // B a copy of A, B renamed Y, Y renamed Z, a picture given to Z
+    lab::EditSession session = sessionOf(formsPack(), kPack);
+    REQUIRE(session.apply(copyOf(kFormsColour, "[TEST]TX\10", "b.dds")));
+    REQUIRE(session.apply(renameOf("[TEST]TX\10", "[TEST]TX\11")));
+    REQUIRE(session.apply(renameOf("[TEST]TX\11", "[TEST]TX\12")));
+    REQUIRE(session.apply(pictureRequest("[TEST]TX\12", pngPicture(rampPicture(8, 8), "z.png"))));
+    CHECK(lab::holdsTextureEdits(session));
+    Result<Bytes> pictures = lab::sessionPictures(session);
+    REQUIRE(pictures);
+    CHECK(textureOfPack(*pictures, "[TEST]TX\12").levels.front().data ==
+          textureOfPack(session.bytes(), "[TEST]TX\12").levels.front().data);
+}
+
+TEST_CASE("a copy whose source is renamed later is judged on the bytes it met", "[texture][edit]")
+{
+    lab::EditSession session = sessionOf(formsPack(), kPack);
+    REQUIRE(session.apply(copyOf(kFormsColour, "[TEST]TX\10", "b.dds")));
+    REQUIRE(session.apply(renameOf(kFormsColour, "[TEST]TX\13")));
+    CHECK(lab::holdsTextureEdits(session));
+    Result<Bytes> pictures = lab::sessionPictures(session);
+    REQUIRE(pictures);
+    // the copy of the colour map, under the name the session gave it; the
+    // rename draws no picture of its own and stays out
+    CHECK(textureOfPack(*pictures, "[TEST]TX\10").levels.front().data ==
+          textureOfPack(formsPack(), kFormsColour).levels.front().data);
+}
+
+TEST_CASE("the warning of an unturned blue normal map names the format asked", "[texture][edit]")
+{
+    lab::EditSession session = sessionOf(formsPack(), kPack);
+    // the normal map is DXT5, which holds an alpha; DXT1 asked holds none
+    lab::EditRequest dxt1 = pictureRequest(kFormsNormal, pngPicture(blueNormalPicture(8), "blue.png"));
+    REQUIRE(lab::addFormWord(dxt1.form, "format=dxt1"));
+    Result<lab::SessionEdit> applied = session.apply(dxt1);
+    REQUIRE(applied);
+    REQUIRE(applied->result.warnings.size() == 1);
+    CHECK(applied->result.warnings.front().find("(BC1 (DXT1) holds none): format=dxt5") != std::string::npos);
+    // the format of the target kept: no word of a format
+    lab::EditSession kept = sessionOf(formsPack(), kPack);
+    Result<lab::SessionEdit> same =
+        kept.apply(pictureRequest(kFormsNormal, pngPicture(blueNormalPicture(8), "blue.png")));
+    REQUIRE(same);
+    REQUIRE(same->result.warnings.size() == 1);
+    CHECK(same->result.warnings.front().find("format=dxt5") == std::string::npos);
+}

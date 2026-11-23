@@ -155,6 +155,16 @@ bool offersTurn(const FormChoices& choices, image::PixelFormat format)
     return choices.blueNormal && lab::holdsAlpha(format);
 }
 
+std::string cubeFacesText(const std::vector<std::string>& names)
+{
+    static constexpr std::array<std::string_view, 6> kFaces{"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+    std::string out;
+    for (size_t i = 0; i < names.size() && i < kFaces.size(); ++i) {
+        out += (out.empty() ? "" : ", ") + std::string(kFaces[i]) + " " + names[i];
+    }
+    return out;
+}
+
 Result<std::vector<size_t>> cubeFaceOrder(const std::vector<std::string>& names)
 {
     static constexpr std::array<std::string_view, 6> kSuffixes{"_posx", "_negx", "_posy", "_negy", "_posz", "_negz"};

@@ -158,6 +158,13 @@ struct TextLook
 
 [[nodiscard]] TextLook textLook(const ui::Control& control);
 
+/// The em of a text as the game sets it, design space pixels: 0.95 of the
+/// height of its style (the frames of gates 10 and 11 at 1920 x 1080 fit the
+/// fonts of the game at 36 for 38, 43 for 45, 57 for 60 and 77 for 80); 27 for
+/// a text whose style holds no height, whatever the height of the control
+/// (Back of Options, 45 high, and of the display options, 38 high, both 27).
+[[nodiscard]] int textEm(const TextLook& look);
+
 /// The line of a key of the string tables in the language picked; null
 /// when no table carries the key.
 using StringLookup = std::function<const std::string*(std::string_view key)>;

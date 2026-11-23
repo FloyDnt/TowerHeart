@@ -50,6 +50,8 @@ struct CallArgument
     /// GetMetaInt("Buy_Spire")); empty for any other call.
     std::string call;
     std::string key;
+    /// Dynamic, origin CALL: the instruction of that call.
+    u32 callPc = 0;
 };
 
 /// The origin of a constant read through a global (CallArgument::global).
@@ -78,6 +80,8 @@ struct CallSite
 /// Every call of the function in code order, the calls of its nested
 /// functions after it (the scripts of the game nest none). A global is
 /// written once when one SETGLOBAL of the function and its nested ones names it.
+/// The MOVE or GETUPVAL behind a CLOSURE, one per upvalue of the function it
+/// makes, names that upvalue and never runs: no register takes it.
 [[nodiscard]] std::vector<CallSite> callSites(const LuaFunction& function);
 [[nodiscard]] std::vector<CallSite> callSites(const LuaChunk& chunk);
 

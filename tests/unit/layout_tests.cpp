@@ -286,12 +286,12 @@ TEST_CASE("the json of a layout names the fields after the schema and resolves t
     CHECK(panelFields.get("alignWidth").asInt() == 1);
     CHECK(panelFields.get("topPercent").asNumber() == Approx(12.5));
     CHECK(panelFields.get("owner").asInt() == -1);
-    CHECK(panelFields.has("frame"));
-    CHECK(panelFields.get("frame").get("kind").asString() == "picture");
-    CHECK(panelFields.get("frame").get("chunk").asString() == "[X]IMG\\0");
+    CHECK(panelFields.has("undrawnFrame"));
+    CHECK(panelFields.get("undrawnFrame").get("kind").asString() == "picture");
+    CHECK(panelFields.get("undrawnFrame").get("chunk").asString() == "[X]IMG\\0");
+    CHECK(panelFields.get("undrawnFrame").get("resolved").asBool());
+    CHECK(panelFields.get("undrawnFrame").get("target").asString() == "Interface.prp|[X]IMG\\0");
     CHECK(panelFields.get("frame").get("resolved").asBool());
-    CHECK(panelFields.get("frame").get("target").asString() == "Interface.prp|[X]IMG\\0");
-    CHECK(panelFields.get("frameName").get("resolved").asBool());
     CHECK_FALSE(panelFields.has("children"));
     REQUIRE(panel.get("children").asArray().size() == 3);
 

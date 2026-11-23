@@ -257,7 +257,18 @@ TEST_CASE("the reading forms of lab take a script key and the writing ones refus
         const Ran refused = dispatched(line);
         CHECK(refused.code == 1);
         CHECK(refused.error.find("script:70/92/1/0 names a script record of the pack") != std::string::npos);
-        CHECK(refused.error.find("lab set <file> --walk 70/92/1/0/<field>") != std::string::npos);
+        CHECK(refused.error.find("lab set <file> --walk 70/92/1/0/<field>:<type>") != std::string::npos);
+        CHECK(refused.error.find("--walk 70/92/#<id>/<field>") != std::string::npos);
+    }
+    // both forms the refusal names go through
+    for (const char* walk : {"70/92/1/0/2:string", "70/92/#1/2"}) {
+        INFO(walk);
+        const std::filesystem::path copy = out / "form.psp";
+        const Ran set = dispatched({"lab", "set", game + "/Resources/System.psp", "--walk", walk, "--value", "x",
+                                    "--out", file::toUtf8(copy)});
+        INFO(set.error);
+        CHECK(set.code == 0);
+        std::filesystem::remove(copy);
     }
     CHECK(std::filesystem::is_empty(out)); // nothing written
 }

@@ -314,8 +314,7 @@ void WindowCanvas::drawText(QPainter& painter, size_t index) const
     if (const auto family = m_families.find(str::toLower(look.font)); family != m_families.end()) {
         font.setFamily(family->second);
     }
-    const int height = look.height > 0 ? look.height : std::max(8, view.rect.height * 6 / 10);
-    font.setPixelSize(std::max(1, height));
+    font.setPixelSize(textEm(look));
     painter.setFont(font);
     painter.setPen(colourOf(look.colour));
     const std::vector<TextRun> runs = textRuns(m_texts[index].toStdString());

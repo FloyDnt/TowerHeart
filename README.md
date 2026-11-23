@@ -434,6 +434,14 @@ $domain = "$game\Maps\domain_01\Main Domain\HalflingMain.omp"
 $tower = "$game\Maps\Tower\Tower.omp"
 ```
 
+The index of the templates of every pack, which `map --root`, `map --stage`, `lab` and an export of a map
+need and a cold pass builds from every pack, is kept between runs in the temporary folder of the user:
+`th_cli\templates.bin` for the commands, `th_export\templates.bin` for an export (about 1 MB each, checked
+against the size and the time of every pack and built again when one changed). The temporary folder is the
+one `TMP` names, so `$env:TMP = "D:\Cache"` in front of a run puts them there; deleting them costs one cold
+pass. `--cache <dir>` of `catalog`, `export` and `lab stats` keeps the catalog of the installation in a
+folder of its own.
+
 A record of a pack is named by its chunk key, `[NAMESPACE]KIND\index`, shown in the *Chunk* column of
 the asset browser and printed by `catalog`. `thcli help` lists every form of every command (see below);
 the output here is cut to its first lines.
@@ -640,6 +648,12 @@ thcli cutscene $map                            # the cutscene bodies of the map
 thcli cutscene $map FATTY --root $game --lang English       # one scene, event by event, lines as text
 ```
 
+The meta ints of `--ints` and `--save-slot` are those of every script of the stage alike: a script that writes one
+does not change what the next script of the stage reads. Inside a script a read the script can write before it
+(`SetMetaInt` or `SetMetaBool` of that name, of a name made at run time, or a call of a function not known at the
+call) is not known, and the sites it decides are listed as undecided; a function the script does not make itself, a
+global another chunk makes, is taken to write nothing.
+
 ```
 map        : SlaveCamp  (D1_SUB1_MAP1)
 size       : 512 x 512  terrain 512 x 512  water level 16
@@ -792,6 +806,11 @@ the other counts and sizes the game keeps beside a field are left as stored, whi
 when it applies. It writes a copy and refuses a path inside the game folder; the copy is carried into
 the game by hand, after a backup of the original.
 
+An empty value for key 20 of a block that holds it alone, or keys 20 and 21 alone, takes the whole block
+out in any file: `lab set <file> --walk <record>/<field>/20 --value ""` leaves the field at the zero byte the
+game writes where a property is not set (a reference of a control of a window keeps no picture), the name
+in 21 going with it.
+
 `lab copy` puts a copy of an entity at the end of the list of its group with the next free id of the map
 (one above the highest id of its records), the position given (the navigation cell follows it) and no
 script name unless `--keep-name` asks for it; a copy of a record of a pack takes the next chunk index of
@@ -822,10 +841,10 @@ file, the rest of the line after the language being the text, `script=<name> @<f
 into its record, `texture=<chunk> @<picture>` or `texture=<chunk> <pack below the game root>|<chunk>` replaces
 the picture of a texture, with the words `size=picture`, `format=<dxt1|dxt3|dxt5|bgr|bgra>`, `levels=whole|top`
 and `normal=turn` in front of the picture asking a texture of another shape and `faces=@<file>|@<file>|...`
-giving a cube map its six faces (the rest of a line is the path of one picture), `copy record=<chunk> chunk=<chunk> name=<name>` adds a record under a name of its own,
-`slot=<material> <field or role> <chunk>` or `... <pack below the game root>|<chunk>` points a slot of a
-material at a texture) and writes the result into the mod folder in the layout of the game, beside it
-`<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order; the
+giving a cube map its six faces (the rest of a line is the path of one picture), `copy record=<chunk>
+chunk=<chunk> name=<name>` adds a record under a name of its own, `slot=<material> <field or role> <chunk>`
+or `... <pack below the game root>|<chunk>` points a slot of a material at a texture) and writes the result
+into the mod folder in the layout of the game, beside it `<file>.recipe.json`: the file, a check of its size and first and last bytes, and the edits in order; the
 picture file of a texture edit goes beside it as `<file>.pictures/<name>`, and the recipe names it by that path.
 With `--batch "<label>"` every `--set` line goes into one batch: one edit of the session, written to the
 recipe as `{"batch": "<label>", "edits": [ ... ]}` and replayed as one; a refused line refuses them all.

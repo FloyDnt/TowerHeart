@@ -19,7 +19,9 @@
 #include "window_document.hpp"
 #include "xml_document.hpp"
 
+#include <th/container/pack.hpp>
 #include <th/core/file.hpp>
+#include <th/lab/script_edit.hpp>
 
 #include <QAction>
 #include <QEvent>
@@ -199,8 +201,12 @@ std::optional<MainWindow::TabTarget> MainWindow::tabTarget(const AssetRef& asked
     TabTarget target;
     target.ref = asked;
     if (AppContext::isScriptRef(asked)) {
+        // a chunk named by a walk goes by what the listing calls it; the walk
+        // stands in the tooltip, which names the key
         target.viewer = Viewer::Script;
-        target.document.name = asked.chunk.substr(AppContext::kScriptChunkPrefix.size());
+        const std::string selector = asked.chunk.substr(AppContext::kScriptChunkPrefix.size());
+        const std::string named = lab::walkName(selector);
+        target.document.name = shortTabName(named.empty() ? selector : named);
     } else if (AppContext::isXmlRef(asked)) {
         target.viewer = Viewer::Xml;
         const size_t colon = asked.chunk.find(':');
@@ -626,7 +632,29 @@ void MainWindow::selectTabAsset(const AssetRef& ref)
     const project::Catalog* catalog = m_context.catalog();
     if (const project::AssetEntry* entry = catalog != nullptr ? catalog->find(ref) : nullptr) {
         m_context.select(entry);
+        return;
     }
+    // a record an edit added is no entry of the catalog: the inspector reads
+    // the one the session of its pack holds
+    const EditSessions::Session session = catalog != nullptr ? m_context.editSession(ref.file) : nullptr;
+    const Result<container::AssetRecord> record =
+        session ? session->record(ref.chunk) : Result<container::AssetRecord>(Error("no session"));
+    if (!record) {
+        return;
+    }
+    project::AssetEntry held;
+    held.kind = ref.kind;
+    held.name = record->name;
+    held.chunk = record->chunk;
+    held.file = ref.file.is_absolute() || !m_context.project() ? ref.file : m_context.project()->gameRoot / ref.file;
+    held.flag = record->record.flag;
+    held.offset = record->span.offset;
+    held.size = record->span.size();
+    for (const project::PackSummary& pack : catalog->packs()) {
+        held.packId = pack.file == held.file ? pack.packId : held.packId;
+    }
+    m_heldEntry = std::move(held);
+    m_context.select(&*m_heldEntry);
 }
 
 QStringList MainWindow::draftTitles(const std::vector<std::uint64_t>& ids) const

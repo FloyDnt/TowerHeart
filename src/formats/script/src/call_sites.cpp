@@ -145,6 +145,7 @@ public:
             }
             branch(in, pc, out.branches);
             step(in, pc, out.calls);
+            pc += closureUpvalues(m_function, in);
         }
     }
 
@@ -340,6 +341,7 @@ private:
         // the first result says which call gave it: GetMetaInt("Buy_Spire")
         CallArgument result = dynamic("CALL");
         result.call = site.function;
+        result.callPc = pc;
         if (!site.arguments.empty() && site.arguments[0].kind == ArgKind::String) {
             result.key = site.arguments[0].text;
         }

@@ -83,6 +83,8 @@ void line(std::string_view pattern, const A&... args)
 
 /// `error: <message>` on stderr; the exit code of a command that failed.
 int fail(const std::string& message);
+/// `warning: <message>` on stderr: the run goes on, with --json or without.
+void warn(const std::string& message);
 /// The JSON document of a command: printed at once, or handed to the reply
 /// of the line when one is open.
 void printJson(const json::Value& value);

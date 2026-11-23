@@ -71,6 +71,11 @@ struct FormChoices
 /// format: the picture looks like one and the format holds the alpha x goes to.
 [[nodiscard]] bool offersTurn(const FormChoices& choices, image::PixelFormat format);
 
+/// Which picture goes to which face, the names given in the order of the
+/// faces (+X, -X, +Y, -Y, +Z, -Z, the order of a DDS cube map): "+X sky_posx.png,
+/// -X sky_negx.png, ...".
+[[nodiscard]] std::string cubeFacesText(const std::vector<std::string>& names);
+
 /// The six faces of a cube map in the order of a DDS cube map, +X, -X, +Y, -Y,
 /// +Z, -Z, told by the end of each file name as the export writes them
 /// (`_posx`, `_negx`, `_posy`, `_negy`, `_posz`, `_negz`, before the

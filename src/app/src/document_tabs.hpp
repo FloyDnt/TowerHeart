@@ -81,6 +81,13 @@ struct TabOpening
     std::optional<std::uint64_t> dropped;
 };
 
+/// The longest name a tab shows; a longer one is cut.
+inline constexpr std::size_t kTabNameLongest = 48;
+
+/// `name` as a tab shows it: whole up to kTabNameLongest bytes, else cut at a
+/// character before that with "..." behind it.
+[[nodiscard]] std::string shortTabName(std::string_view name);
+
 /// The tabs of the centre of the window as a plain list, free of Qt: the order
 /// of the strip, the tab in front, the order the tabs were in front (the tab
 /// used before a closed one comes back), the preview tab and the mark of unsaved

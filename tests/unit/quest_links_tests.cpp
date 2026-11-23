@@ -66,7 +66,9 @@ TEST_CASE("a quest function is told by its name and tied by what it does", "[que
     CHECK(lab::questTieName(lab::QuestTie::Completes) == "completes");
     CHECK(lab::chunkKindName(lab::ChunkKind::CutsceneEvent) == "cutscene event");
     CHECK(lab::chunkKindNamed(lab::ChunkKind::MapScript));
-    CHECK(lab::chunkKindNamed(lab::ChunkKind::MapOther));
+    CHECK(lab::chunkKindNamed(lab::ChunkKind::MapChunk));
+    // the items 45, 122 and 123 are map chunks, as thcli script calls them
+    CHECK(lab::chunkKindName(lab::ChunkKind::MapChunk) == "map chunk");
 }
 
 namespace {
@@ -232,9 +234,8 @@ TEST_CASE("the chunks of the installation by their kind, the copy of the quest f
     CHECK(kinds[lab::ChunkKind::EntityCondition] == 390);
     CHECK(kinds[lab::ChunkKind::QuestCompleted] == 28);
     CHECK(kinds[lab::ChunkKind::MapScript] == 4890);
-    CHECK(kinds[lab::ChunkKind::MapChunk] == 85);
+    CHECK(kinds[lab::ChunkKind::MapChunk] == 85 + 11); // 33, 36, 127 and 45, 122, 123
     CHECK(kinds[lab::ChunkKind::CutsceneEvent] == 1210);
-    CHECK(kinds[lab::ChunkKind::MapOther] == 11);
     CHECK(kinds[lab::ChunkKind::Template] == 1101);
     CHECK(kinds[lab::ChunkKind::Buyable] == 90);
     CHECK(kinds[lab::ChunkKind::DebugCommand] == 62);
@@ -269,7 +270,7 @@ TEST_CASE("the links of the installation: the sites by function and by kind, no 
         INFO(lab::questFunctionName(static_cast<lab::QuestFunction>(i)));
         CHECK(links.sitesOf(static_cast<lab::QuestFunction>(i)) == perFunction[i]);
     }
-    const std::array<size_t, lab::kChunkKindCount> perKind = {6, 436, 62, 14, 22, 128, 0, 18, 154};
+    const std::array<size_t, lab::kChunkKindCount> perKind = {6, 436, 62 + 22, 14, 128, 0, 18, 154};
     size_t named = 0;
     for (size_t i = 0; i < perKind.size(); ++i) {
         const auto kind = static_cast<lab::ChunkKind>(i);

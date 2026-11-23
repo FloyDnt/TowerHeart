@@ -100,6 +100,11 @@ int fail(const std::string& message)
     return 1;
 }
 
+void warn(const std::string& message)
+{
+    std::fprintf(stderr, "warning: %s\n", message.c_str());
+}
+
 void printJson(const json::Value& value)
 {
     if (openReply == nullptr) {

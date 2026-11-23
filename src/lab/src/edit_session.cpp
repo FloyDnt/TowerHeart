@@ -753,24 +753,27 @@ std::set<TextureUse> usesIn(const EditableFile& file, std::string_view chunk)
 
 /// The warning of a picture that looks like a normal map of the blue kind
 /// going into a texture the pack reads as a normal map, unless it is turned.
-std::optional<std::string> blueNormalWarning(const EditableFile& file, const TextureTarget& target,
+/// The format named is the one the levels are written in, the format the form
+/// asked or else the one of the target.
+std::optional<std::string> blueNormalWarning(const EditableFile& file, const TexturePlan& plan,
                                              const image::Image& picture, const EditRequest& request)
 {
     if (request.form.turnNormal) {
         return std::nullopt;
     }
     Result<image::Rgba8Picture> top = image::topPicture(picture);
-    if (!top || !image::looksLikeBlueNormalMap(*top) || !usesIn(file, target.chunk).contains(TextureUse::Normal)) {
+    const std::string& chunk = plan.target.chunk;
+    if (!top || !image::looksLikeBlueNormalMap(*top) || !usesIn(file, chunk).contains(TextureUse::Normal)) {
         return std::nullopt;
     }
     return str::format("{} looks like a normal map of the blue kind (x in red, y in green, z in blue) and the "
                        "materials of the pack read {} as a normal map, which keeps x in the alpha and y in the "
                        "green: normal=turn (thcli texture --turn-normal) turns it into that layout{}",
-                       sourceText(request), target.chunk,
-                       holdsAlpha(target.format) ? std::string()
-                                                 : str::format(", with a format that holds an alpha ({} holds "
-                                                               "none): format=dxt5",
-                                                               image::pixelFormatName(target.format)));
+                       sourceText(request), chunk,
+                       holdsAlpha(plan.format) ? std::string()
+                                               : str::format(", with a format that holds an alpha ({} holds "
+                                                             "none): format=dxt5",
+                                                             image::pixelFormatName(plan.format)));
 }
 
 /// A texture (61,0,65,0): its levels made from the picture in the shape the
@@ -804,7 +807,7 @@ Result<SessionEdit> textureFormRequest(const EditableFile& file, const EditReque
     out.result.newSize = out.result.file.size();
     out.result.oldValue = targetText(*target);
     out.result.newValue = planText(*plan, *request.pictures().front());
-    if (std::optional<std::string> warning = blueNormalWarning(file, *target, picture, request)) {
+    if (std::optional<std::string> warning = blueNormalWarning(file, *plan, picture, request)) {
         out.result.warnings.push_back(std::move(*warning));
     }
     return out;
@@ -1302,16 +1305,29 @@ std::string renamedChunk(const EditRequest& request)
     return request.field == "21" || request.field == "name" ? request.locator.chunk : std::string();
 }
 
-/// A request after `from` that names the record of `chunk`: a picture given
-/// to it, a slot of it or pointed at it, a copy of it.
-bool namedLater(const std::vector<const EditRequest*>& requests, size_t from, const std::string& chunk)
+/// The renames that go along with the pictures: a set of the chunk or the
+/// name of a record whose chunk a picture edit behind it names (a picture
+/// given to it, a slot of it or pointed at it, a copy of it), or a rename
+/// behind it that goes along, so a chain of renames reaches the picture.
+std::vector<bool> renamesAlong(const std::vector<const EditRequest*>& requests)
 {
-    return std::any_of(
-        requests.begin() + static_cast<std::ptrdiff_t>(from) + 1, requests.end(), [&](const EditRequest* later) {
-            const bool picture = later->kind == EditRequest::Kind::Texture || later->kind == EditRequest::Kind::Slot ||
-                                 later->kind == EditRequest::Kind::Copy;
-            return picture && (later->locator.chunk == chunk || later->slotTexture.chunk == chunk);
-        });
+    std::vector<bool> along(requests.size(), false);
+    std::set<std::string> named;
+    for (size_t i = requests.size(); i-- > 0;) {
+        const EditRequest& request = *requests[i];
+        const bool picture = request.kind == EditRequest::Kind::Texture || request.kind == EditRequest::Kind::Slot ||
+                             request.kind == EditRequest::Kind::Copy;
+        if (picture) {
+            named.insert(request.locator.chunk);
+            named.insert(request.slotTexture.chunk);
+        }
+        const std::string renamed = renamedChunk(request);
+        if (!renamed.empty() && named.contains(renamed)) {
+            along[i] = true;
+            named.insert(request.locator.chunk);
+        }
+    }
+    return along;
 }
 
 /// The requests of the session in their order, the parts of a batch taken
@@ -1332,16 +1348,17 @@ std::vector<const EditRequest*> requestsOf(const EditSession& session)
 
 } // namespace
 
-bool holdsTextureEdits(const EditSession& session)
-{
-    // judged on the bytes the session holds, which carry every record its
-    // edits added
-    const std::vector<const EditRequest*> requests = requestsOf(session);
-    return std::any_of(requests.begin(), requests.end(),
-                       [&](const EditRequest* request) { return isPictureEdit(*request, session.file()); });
-}
+namespace {
 
-Result<Bytes> sessionPictures(const EditSession& session)
+/// Tells of a picture edit of the session met in the replay; false stops it.
+using PictureVisit = std::function<bool(const EditRequest& request)>;
+
+/// The picture edits of the session applied again on its original bytes, each
+/// judged on the bytes the ones before it left; a set of the chunk or the name
+/// of a picture or a material goes along when a picture edit behind it names
+/// that record (renamesAlong()). `visit` hears of each picture edit before it
+/// is applied.
+Result<EditableFile> replayPictures(const EditSession& session, const PictureVisit& visit)
 {
     const ByteSpan original = session.original();
     Result<EditableFile> file =
@@ -1349,17 +1366,16 @@ Result<Bytes> sessionPictures(const EditSession& session)
     if (!file) {
         return file.error();
     }
-    // each edit judged on the bytes the picture edits before it left; a set of
-    // the chunk or the name of a picture or a material goes along when a
-    // picture edit behind it names that record
     const std::vector<const EditRequest*> requests = requestsOf(session);
+    const std::vector<bool> along = renamesAlong(requests);
     for (size_t i = 0; i < requests.size(); ++i) {
         const EditRequest* request = requests[i];
-        const std::string renamed = renamedChunk(*request);
-        const bool along =
-            !renamed.empty() && namedLater(requests, i, renamed) && namesPictureOrMaterial(*request, *file);
-        if (!along && !isPictureEdit(*request, *file)) {
+        const bool goes = along[i] && namesPictureOrMaterial(*request, *file);
+        if (!goes && !isPictureEdit(*request, *file)) {
             continue;
+        }
+        if (!goes && !visit(*request)) {
+            break;
         }
         Result<Applied> applied = applyOne(*file, session.relativePath(), *request, session.templateLookup());
         if (!applied) {
@@ -1367,6 +1383,39 @@ Result<Bytes> sessionPictures(const EditSession& session)
                                      applied.error().message));
         }
         file = std::move(applied->file);
+    }
+    return file;
+}
+
+} // namespace
+
+bool holdsTextureEdits(const EditSession& session)
+{
+    // a texture or a slot edit is one on any bytes; a copy is judged on the
+    // bytes it met, as sessionPictures() judges it
+    const std::vector<const EditRequest*> requests = requestsOf(session);
+    const bool direct = std::any_of(requests.begin(), requests.end(), [](const EditRequest* request) {
+        return request->kind == EditRequest::Kind::Texture || request->kind == EditRequest::Kind::Slot;
+    });
+    const bool copies = std::any_of(requests.begin(), requests.end(), [](const EditRequest* request) {
+        return request->kind == EditRequest::Kind::Copy;
+    });
+    if (direct || !copies) {
+        return direct;
+    }
+    bool met = false;
+    const Result<EditableFile> replayed = replayPictures(session, [&met](const EditRequest&) {
+        met = true;
+        return false;
+    });
+    return replayed && met;
+}
+
+Result<Bytes> sessionPictures(const EditSession& session)
+{
+    Result<EditableFile> file = replayPictures(session, [](const EditRequest&) { return true; });
+    if (!file) {
+        return file.error();
     }
     return Bytes(file->bytes().begin(), file->bytes().end());
 }

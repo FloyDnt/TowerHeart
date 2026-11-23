@@ -915,6 +915,31 @@ Result<List> recordList(const EditableFile& file, const RecordPlace& record)
 
 } // namespace
 
+/// The steps of a walk path: split at the slashes outside a quoted name,
+/// which runs from a double or a single quote to the next of the same.
+Result<std::vector<std::string>> walkSegments(std::string_view path)
+{
+    std::vector<std::string> out(1);
+    char quote = 0;
+    for (const char c : path) {
+        if (c == '"' || c == '\'') {
+            quote = quote == 0 ? c : (quote == c ? char{0} : quote);
+        }
+        if (c == '/' && quote == 0) {
+            out.emplace_back();
+            continue;
+        }
+        out.back().push_back(c);
+    }
+    if (quote != 0) {
+        return Error(str::format("{} opens a quoted name it does not close", path));
+    }
+    if (std::any_of(out.begin(), out.end(), [](const std::string& step) { return step.empty(); })) {
+        return Error(str::format("{} holds an empty step", path));
+    }
+    return out;
+}
+
 Result<FieldPlace> placeInRecord(const EditableFile& file, const RecordPlace& record, std::string_view path)
 {
     Result<List> list = recordList(file, record);
@@ -1026,31 +1051,6 @@ constexpr FieldEntry kReferenceKey{"20", "key", FieldType::String,
 Scope scopeOf(const EditableFile& file)
 {
     return file.kind == container::FileKind::MapFile ? Scope::Map : Scope::Pack;
-}
-
-/// The steps of a walk path: split at the slashes outside a quoted name,
-/// which runs from a double or a single quote to the next of the same.
-Result<std::vector<std::string>> walkSegments(std::string_view path)
-{
-    std::vector<std::string> out(1);
-    char quote = 0;
-    for (const char c : path) {
-        if (c == '"' || c == '\'') {
-            quote = quote == 0 ? c : (quote == c ? char{0} : quote);
-        }
-        if (c == '/' && quote == 0) {
-            out.emplace_back();
-            continue;
-        }
-        out.back().push_back(c);
-    }
-    if (quote != 0) {
-        return Error(str::format("{} opens a quoted name it does not close", path));
-    }
-    if (std::any_of(out.begin(), out.end(), [](const std::string& step) { return step.empty(); })) {
-        return Error(str::format("{} holds an empty step", path));
-    }
-    return out;
 }
 
 /// A step `#7`, `#"Banner 02 R 01"`, `#'Banner 02 R 01'` or `#@2`: the id a

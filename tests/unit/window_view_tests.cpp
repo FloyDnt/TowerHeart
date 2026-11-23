@@ -337,6 +337,12 @@ TEST_CASE("the display options drawn as the game showed them at the tenth gate",
     CHECK(named(window, "BrightnessLbl").rect.left + named(window, "BrightnessLbl").rect.width == 872);
     CHECK(named(window, "AcceptBtn").rect.left == 498);
     CHECK(named(window, "BackBtn").rect.left + named(window, "BackBtn").rect.width == 1422);
+    // the ems the frame of the gate fits the fonts of the game at: Brightness
+    // 36 (its height 38), the title 57 (60), Back 27 (no height, 38 high)
+    CHECK(app::textEm(app::textLook(*named(window, "BrightnessLbl").control)) == 36);
+    CHECK(app::textEm(app::textLook(*named(window, "Options").control)) == 57);
+    CHECK(app::textLook(*named(window, "BackBtn").control).height == 0);
+    CHECK(app::textEm(app::textLook(*named(window, "BackBtn").control)) == 27);
 }
 
 TEST_CASE("the fields of a control say where the game places it, the base copy says it is not read", "[window][game]")
@@ -371,7 +377,8 @@ TEST_CASE("the fields of a control say where the game places it, the base copy s
     };
     CHECK(noteOf("Column", "50") == "drawn: the frame");
     CHECK(noteOf("Column", "51") == "drawn: the ground");
-    CHECK(noteOf("AudioBtn", "64") == "not known: the highlighted state");
+    CHECK(noteOf("AudioBtn", "64") ==
+          "not drawn: the highlighted state, which the game shows by the colour of the text");
     CHECK(noteOf("AudioBtn", "78") == "not known: the selected state");
     CHECK(noteOf("BackBtn", "63") == "the text stands right");
     CHECK(noteOf("Options", "53") == "the text stands centred");

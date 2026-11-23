@@ -115,22 +115,28 @@ TEST_CASE("the meta ints of a command line are names and whole numbers", "[map][
         REQUIRE_FALSE(refused);
         CHECK(refused.error().message.find("name=number") != std::string::npos);
     }
+    // a name given twice is refused, not taken at its last value
+    const Result<map::MetaInts> twice = map::parseMetaInts("Buy_Throne=3, Buy_Spire=1, Buy_Throne=4");
+    REQUIRE_FALSE(twice);
+    CHECK(twice.error().message == "the meta int Buy_Throne is given twice");
 }
 
 namespace {
 
-/// A map of one script, kBought, and the four pieces it names.
-map::Map boughtMap()
+/// A map of one script compiled from `source` and an entity for each name.
+map::Map scriptMap(std::string_view source, std::initializer_list<const char*> names)
 {
     map::Map out;
     map::ScriptEntry script;
-    script.name = "Bought";
-    script.bytecode = *script::compile(kBought);
+    script.name = "Built";
+    const script::Compiled bytes = script::compile(source);
+    REQUIRE(bytes);
+    script.bytecode = *bytes;
     out.scripts.push_back(std::move(script));
     map::EntityGroup base;
     base.name = "BASE";
     u32 id = 100;
-    for (const char* name : {"BANNER", "THRONE", "SPIKE", "BASE"}) {
+    for (const char* name : names) {
         map::Entity entity;
         entity.id = id++;
         entity.scriptName = name;
@@ -141,16 +147,24 @@ map::Map boughtMap()
     return out;
 }
 
+/// The one script of `m` as the ints read it.
+map::ScriptStates readWith(const map::Map& m, const map::MetaInts& ints)
+{
+    const std::vector<map::ScriptStates> states = map::scriptStates(m, ints);
+    REQUIRE(states.size() == 1);
+    return states.front();
+}
+
 } // namespace
 
 TEST_CASE("a script left out for its ints is laid as a stage with them", "[map][stage]")
 {
-    const map::Map m = boughtMap();
+    const map::Map m = scriptMap(kBought, {"BANNER", "THRONE", "SPIKE", "BASE"});
     // without ints the banner takes two numbers: no stage
     REQUIRE(map::scriptStates(m).size() == 1);
     CHECK_FALSE(map::scriptStates(m).front().stage());
     CHECK(map::stageScripts(m).empty());
-    CHECK_FALSE(map::stageStates(m, {"Bought"}));
+    CHECK_FALSE(map::stageStates(m, {"Built"}));
 
     const map::MetaInts ints{{"Buy_Throne", 3}};
     const std::vector<map::ScriptStates> laid = map::stageScripts(m, ints);
@@ -159,7 +173,7 @@ TEST_CASE("a script left out for its ints is laid as a stage with them", "[map][
     CHECK(laid.front().ints == std::set<std::string>{"Buy_Spikes", "Buy_Throne"});
     CHECK(laid.front().pieces == std::map<std::string, std::set<int>>{{"BASE", {0}}, {"THRONE", {3}}});
     CHECK(laid.front().undecided == 3); // the two banners, the spike its int is not given for
-    const Result<map::StageStates> stage = map::stageStates(m, {"Bought"}, ints);
+    const Result<map::StageStates> stage = map::stageStates(m, {"Built"}, ints);
     REQUIRE(stage);
     CHECK(stage->stateOf(101, -1) == 3);
     CHECK(stage->stateOf(100, -1) == -1); // the banner stays open
@@ -171,6 +185,136 @@ TEST_CASE("a script left out for its ints is laid as a stage with them", "[map][
     const std::vector<map::ScriptStates> low = map::stageScripts(m, {{"Buy_Throne", -1}, {"Buy_Spikes", -1}});
     REQUIRE(low.size() == 1);
     CHECK(low.front().pieces == std::map<std::string, std::set<int>>{{"BASE", {0}}});
+}
+
+TEST_CASE("an int the script writes before it reads it is not the int given", "[script][stage]")
+{
+    // the throne is read after a write of its int, the spire before one
+    const map::Map written = scriptMap(R"(SetMetaInt("Buy_Throne", 1)
+if GetMetaInt("Buy_Throne") >= 2 then SetState("THRONE", 1) else SetState("THRONE", 2) end
+if GetMetaInt("Buy_Spire") >= 2 then SetState("SPIRE", GetMetaInt("Buy_Spire")) else SetState("SPIRE", 0) end
+SetMetaInt("Buy_Spire", 0)
+)",
+                                       {"THRONE", "SPIRE"});
+    const map::ScriptStates read = readWith(written, {{"Buy_Throne", 3}, {"Buy_Spire", 2}});
+    CHECK(read.byInts);
+    CHECK(read.pieces == std::map<std::string, std::set<int>>{{"SPIRE", {2}}});
+    CHECK(read.undecided == 2); // both throne sites
+
+    // a write behind the read in a loop runs before it on the next round
+    const map::Map looped = scriptMap(R"(repeat
+    if GetMetaInt("Buy_Walk") >= 2 then SetState("WALK", 1) else SetState("WALK", 2) end
+    SetMetaInt("Buy_Walk", 0)
+until Done()
+SetState("BASE", 0)
+)",
+                                      {"WALK", "BASE"});
+    const map::ScriptStates loop = readWith(looped, {{"Buy_Walk", 3}});
+    CHECK(loop.pieces == std::map<std::string, std::set<int>>{{"BASE", {0}}});
+    CHECK(loop.undecided == 2);
+
+    // a write whose name is read at run time may write any int
+    const map::Map named = scriptMap(R"(SetMetaInt(GetName(), 0)
+if GetMetaInt("Buy_Throne") >= 2 then SetState("THRONE", 1) else SetState("THRONE", 2) end
+)",
+                                     {"THRONE"});
+    CHECK(readWith(named, {{"Buy_Throne", 3}}).pieces.empty());
+
+    // a write of another int, or none: the int given decides
+    const map::Map other = scriptMap(R"(SetMetaInt("Buy_Spire", 1)
+if GetMetaInt("Buy_Throne") >= 2 then SetState("THRONE", 1) else SetState("THRONE", 2) end
+)",
+                                     {"THRONE"});
+    CHECK(readWith(other, {{"Buy_Throne", 3}}).pieces == std::map<std::string, std::set<int>>{{"THRONE", {1}}});
+}
+
+TEST_CASE("a call whose function is not known at the call may write any int", "[script][stage]")
+{
+    // the banner makes the script no stage without ints; with Buy_Throne=1 a
+    // run sets THRONE to 5, which the reading may not drop: undecided
+    const std::string banner = "if Banner() then SetState(\"BASE\", 1) else SetState(\"BASE\", 2) end\n";
+    const std::string throne =
+        "if GetMetaInt(\"Buy_Throne\") >= 2 then SetState(\"THRONE\", GetMetaInt(\"Buy_Throne\")) end\n";
+    const map::MetaInts ints{{"Buy_Throne", 1}, {"Buy_Spire", 4}};
+    for (const char* write : {
+             // a jump between the read of the function and the call: the value
+             "SetMetaInt(\"Buy_Throne\", GetMetaInt(\"Buy_Spire\") > 1 and 5 or 6)\n",
+             // the name chosen so
+             "SetMetaInt(GetMetaInt(\"Buy_Spire\") > 1 and \"Buy_Throne\" or \"Buy_Other\", 5)\n",
+             // the function chosen at run time, in a nested function called
+             "local function w() (Pick() and SetMetaInt or Print)(\"Buy_Throne\", 5) end\nw()\n",
+         }) {
+        INFO(write);
+        const map::Map m = scriptMap(banner + write + throne, {"BASE", "THRONE"});
+        const map::ScriptStates read = readWith(m, ints);
+        CHECK(read.byInts);
+        CHECK(read.undecided == 3); // the two banners and the throne
+        CHECK(read.pieces.empty());
+    }
+    // a global function the chunk does not make is taken to write nothing
+    const map::Map plain = scriptMap(banner + "Print(\"x\")\n" + throne, {"BASE", "THRONE"});
+    CHECK(readWith(plain, ints).undecided == 2);
+}
+
+TEST_CASE("a SetMetaBool of a name writes the int of that name", "[script][stage]")
+{
+    // a slot keeps the flags in the table of the ints: GetMetaInt reads what
+    // SetMetaBool wrote
+    const map::Map m = scriptMap(R"(SetMetaBool("Buy_Throne", true)
+if GetMetaInt("Buy_Throne") >= 2 then SetState("THRONE", 1) else SetState("THRONE", 2) end
+)",
+                                 {"THRONE"});
+    const map::ScriptStates read = readWith(m, {{"Buy_Throne", 3}});
+    CHECK(read.pieces.empty());
+    CHECK(read.undecided == 2);
+    // a flag of another name leaves the int given
+    const map::Map other = scriptMap(R"(SetMetaBool("Buy_Spire", true)
+if GetMetaInt("Buy_Throne") >= 2 then SetState("THRONE", 1) else SetState("THRONE", 2) end
+)",
+                                     {"THRONE"});
+    CHECK(readWith(other, {{"Buy_Throne", 3}}).pieces == std::map<std::string, std::set<int>>{{"THRONE", {1}}});
+}
+
+TEST_CASE("the instructions behind a CLOSURE carry its upvalues and write no register", "[script][stage]")
+{
+    // CLOSURE 2 0 is followed by MOVE 0 1, which names the upvalue b and is
+    // never run: the door keeps its name
+    const script::LuaChunk chunk = compiled(R"(local a = "DOOR"
+local b = 2
+local function f() return b end
+SetState(a, 1)
+)");
+    const std::vector<script::CallSite> calls = script::callSites(chunk);
+    REQUIRE(calls.size() == 1);
+    REQUIRE(calls.front().arguments.size() == 2);
+    CHECK(calls.front().arguments[0].kind == script::ArgKind::String);
+    CHECK(calls.front().arguments[0].text == "DOOR");
+    CHECK(script::callText(calls.front()) == R"(SetState("DOOR", 1))");
+}
+
+TEST_CASE("a generic loop tests before its body runs", "[script][stage]")
+{
+    // TFORPREP jumps to TFORLOOP, which may end the loop at once
+    const script::LuaChunk chunk = compiled(R"(for k, v in pairs(t) do SetState("DOOR", 1) end
+SetState("BASE", 0)
+)");
+    CHECK(reachWith(chunk, {}) == std::vector<Reach>{Reach::Maybe, Reach::Always});
+}
+
+TEST_CASE("the sites of a nested function are undecided with ints", "[script][stage]")
+{
+    const map::Map m = scriptMap(R"(local function open() SetState("GATE", 1) end
+if GetMetaInt("Buy_Gate") >= 2 then SetState("DOOR", 1) else SetState("DOOR", 2) end
+)",
+                                 {"GATE", "DOOR"});
+    const map::ScriptStates plain = readWith(m, {});
+    CHECK(plain.sites == 3);
+    CHECK_FALSE(plain.stage());
+    const map::ScriptStates read = readWith(m, {{"Buy_Gate", 3}});
+    CHECK(read.byInts);
+    CHECK(read.sites == 3);
+    CHECK(read.undecided == 1);
+    CHECK(read.pieces == std::map<std::string, std::set<int>>{{"DOOR", {1}}});
 }
 
 namespace {
@@ -279,4 +423,33 @@ TEST_CASE("thcli map and thcli export take the meta ints by hand or from a slot"
     REQUIRE(file::writeAll(scratch / "slot2.osg.tzf", Bytes{1, 2, 3, 4, 5}));
     CHECK(dispatched({"map", map, "--save-slot", file::toUtf8(scratch / "slot2.osg.tzf")}).code == 1);
     CHECK(dispatched({"map", map, "--ints", "Buy_Throne"}).code == 1);
+}
+
+TEST_CASE("thcli export refuses a structure state past the states and says what reads no ints", "[cli][stage][game]")
+{
+    const std::string game = file::toUtf8(gameRootOrSkip());
+    const std::string out = file::toUtf8(scratchFolder("th_export_stage_options"));
+    const std::vector<std::string> line{
+        "export", game, "--out", out, "--kind", "texture", "--search", "Green_Beetle_Color", "--dry-run"};
+    const auto with = [&line](std::initializer_list<std::string> more) {
+        std::vector<std::string> out = line;
+        out.insert(out.end(), more);
+        return dispatched(out);
+    };
+    for (const char* past : {"8", "-1", "99"}) {
+        INFO(past);
+        const Ran refused = with({"--map-structure-state", past});
+        CHECK(refused.code == 1);
+        CHECK(refused.error.find("--map-structure-state takes a state from 0 to 7") != std::string::npos);
+    }
+    CHECK(with({"--map-structure-state", "7"}).code == 0);
+
+    // the ints of no stage: the run goes on and says that nothing reads them
+    const std::string note = "warning: --map-ints and --map-save-slot give the meta ints";
+    const Ran unread = with({"--map-ints", "Buy_Throne=3", "--json"});
+    CHECK(unread.code == 0);
+    CHECK(unread.error.find(note) != std::string::npos);
+    CHECK(json::parse(unread.out));
+    CHECK(with({"--map-ints", "Buy_Throne=3", "--map-stage", "_S03_Fixed"}).error.find(note) == std::string::npos);
+    CHECK(with({"--map-ints", "Buy_Throne=3,Buy_Throne=4", "--map-stage", "_S03_Fixed"}).code == 1);
 }

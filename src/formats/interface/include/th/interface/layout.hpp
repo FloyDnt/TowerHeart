@@ -262,8 +262,9 @@ enum class PictureStanding : u8
 
 /// The same in words, for a reader: "drawn: the frame", "not drawn: a name
 /// alone, the game draws a reference with its chunk", "not drawn: the game
-/// draws 50", "not known: the highlighted state", "no picture" for a field
-/// holding the zero byte the game writes where a control has none.
+/// draws 50", "not drawn: the highlighted state ...", "not known: the selected
+/// state", "no picture" for a field holding the zero byte the game writes
+/// where a control has none.
 [[nodiscard]] std::string pictureDrawnText(const Control& control, u32 fieldId);
 
 struct Layout
@@ -384,8 +385,9 @@ struct ControlPlace
 [[nodiscard]] ControlPlace placeControl(const Control& control, const ControlPlace* parent);
 
 /// What the game is known to draw of a picture field of the control, as one
-/// word: "yes", "no" (a name alone, the zero byte, 54 or 55), "not known"
-/// (the states of a button, the pieces of tabs, gauges and scroll bars).
+/// word: "yes", "no" (a name alone, the zero byte, 54 or 55, 64 and 65 of a
+/// button), "not known" (the selected state of a button, 77 and 78, the pieces
+/// of tabs, gauges and scroll bars).
 [[nodiscard]] const char* pictureDrawnWord(const Control& control, u32 fieldId);
 
 /// Calls `visit` on every control of the layout, parents before children.

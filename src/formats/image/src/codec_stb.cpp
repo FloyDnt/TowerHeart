@@ -80,19 +80,29 @@ Result<Bytes> inflate(ByteSpan stream, size_t size)
     if (stream.size() < 6 || size > stream.size() * kMostPerByte) {
         return Error("the stream cannot hold " + std::to_string(size) + " bytes");
     }
-    // one byte more than asked for, so a stream that holds more is told apart
+    // one byte more than asked for, so a stream that holds more is told apart;
+    // the decoder is driven by its own state, which knows where the deflate
+    // data ended
     Bytes out(size + 1);
-    const int got =
-        stbi_zlib_decode_buffer(reinterpret_cast<char*>(out.data()), static_cast<int>(out.size()),
-                                reinterpret_cast<const char*>(stream.data()), static_cast<int>(stream.size()));
-    if (got < 0) {
+    stbi__zbuf z{};
+    z.zbuffer = const_cast<stbi_uc*>(stream.data());
+    z.zbuffer_end = z.zbuffer + stream.size();
+    if (stbi__do_zlib(&z, reinterpret_cast<char*>(out.data()), static_cast<int>(out.size()), 0, 1) == 0) {
         const char* reason = stbi_failure_reason();
         return Error(std::string("the zlib stream is broken: ") + (reason != nullptr ? reason : "unknown reason"));
     }
-    if (static_cast<size_t>(got) != size) {
+    const auto got = static_cast<size_t>(z.zout - z.zout_start);
+    if (got != size) {
         return Error("the zlib stream holds " + std::to_string(got) + " bytes, not " + std::to_string(size));
     }
     out.resize(size);
+    // the bytes the decoder took ahead of the last bit it used are whole bytes
+    // of its bit buffer; past the end it lends itself zero bits, so the data ran
+    // to the last byte and no checksum follows
+    const size_t end = static_cast<size_t>(z.zbuffer - stream.data()) - static_cast<size_t>(z.num_bits / 8);
+    if (z.hit_zeof_once != 0 || stream.size() - end < 4) {
+        return Error("the zlib stream ends before its Adler-32");
+    }
     // the decoder leaves the checksum alone, so it is read here
     u32 a = 1;
     u32 b = 0;
@@ -100,7 +110,7 @@ Result<Bytes> inflate(ByteSpan stream, size_t size)
         a = (a + byte) % 65521u;
         b = (b + a) % 65521u;
     }
-    const u8* tail = stream.data() + stream.size() - 4;
+    const u8* tail = stream.data() + end;
     const u32 stored = (u32{tail[0]} << 24) | (u32{tail[1]} << 16) | (u32{tail[2]} << 8) | u32{tail[3]};
     if (stored != ((b << 16) | a)) {
         return Error("the Adler-32 of the zlib stream does not match what it holds");

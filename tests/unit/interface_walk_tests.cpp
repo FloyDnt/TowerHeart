@@ -261,7 +261,7 @@ const std::vector<WalkSet>& copyEdits()
         {kOptions + "/20/#\"X360BackGroupPnl\"/20/#\"X360BackTextLbl\"/left", "12"},
         {kOptions + "/20/#\"Options\"/top", "250"},
         {kOptions + "/20/#\"Options\"/text", "SYSTEM_RPK@GENERIC_MENU@BACK"},
-        {kOptions + "/20/#\"DisplayBtn\"/frame", "[PLACEHOLDER]IMG\\100"},
+        {kOptions + "/20/#\"DisplayBtn\"/undrawnFrame", "[PLACEHOLDER]IMG\\100"},
     };
     return edits;
 }
@@ -413,10 +413,14 @@ TEST_CASE("thcli layout gives the place by the rule and what the game draws of e
     CHECK(column->get("screen").get("top").asInt() == -20);
     CHECK(controlNamed(roots, "BackBtn")->get("screen").get("left").asInt() == 1395);
     // the picture fields: drawn where 50 and 51 carry their chunk
-    CHECK(column->get("fields").get("frameName").get("drawn").asString() == "yes");
-    CHECK(column->get("fields").get("background").get("drawn").asString() == "no");
-    CHECK(panel->get("fields").get("frameName").get("drawn").asString() == "no");
-    CHECK(controlNamed(roots, "AudioBtn")->get("fields").get("highlightName").get("drawn").asString() == "not known");
+    CHECK(column->get("fields").get("frame").get("drawn").asString() == "yes");
+    CHECK(column->get("fields").get("undrawnBackground").get("drawn").asString() == "no");
+    CHECK(panel->get("fields").get("frame").get("drawn").asString() == "no");
+    // the highlighted state is not drawn (gate 11), the selected one not known
+    const json::Value* audio = controlNamed(roots, "AudioBtn");
+    CHECK(audio->get("fields").get("highlightName").get("drawn").asString() == "no");
+    CHECK(audio->get("fields").get("highlight").get("drawn").asString() == "no");
+    CHECK(audio->get("fields").get("selectedName").get("drawn").asString() == "not known");
     // the text listing: the place by the rule, the pixel fields beside it
     const Ran text = dispatched({"layout", patch, "Options"});
     REQUIRE(text.code == 0);

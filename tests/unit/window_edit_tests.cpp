@@ -257,7 +257,7 @@ TEST_CASE("a picture edit sets the field chosen alone and writes a reference the
     // 50 names its frame alone: the chunk goes in front of the name, 54 stays
     const Result<app::WindowEdit> frame = app::pictureRequest(*window, pnl, 50, "[X]IMG\\0");
     REQUIRE(frame);
-    CHECK(frame->label == "frameName of Pnl");
+    CHECK(frame->label == "frame of Pnl");
     CHECK(frame->note == "the reference gains its chunk: the game draws a picture so");
     CHECK(walksOf(*frame) == std::vector<std::string>{"39/21/#\"TestWin\"/1/30/#\"Pnl\"/50 = [X]IMG\\0"});
     const Bytes framed = applied(pack, *frame);
@@ -275,7 +275,7 @@ TEST_CASE("a picture edit sets the field chosen alone and writes a reference the
     // 54 taken off: the zero byte; then given a picture again, a chunk and a name
     const Result<app::WindowEdit> off = app::pictureRequest(*after, pnl, 54, "");
     REQUIRE(off);
-    CHECK(off->label == "frame of Pnl taken off");
+    CHECK(off->label == "undrawnFrame of Pnl taken off");
     const Bytes bare = applied(framed, *off);
     CHECK(panelField(bare, 54) == "byte 1 0");
     CHECK(panelField(bare, 50) == panelField(framed, 50));

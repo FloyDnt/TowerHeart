@@ -893,17 +893,21 @@ void addStageRow(const EntityView& view, const render::MapObjects& objects)
 
 /// The states the template of a structure piece or a destructible prop lists,
 /// state n being entry 40 + n of its field 70: the model link of each, the one
-/// the view shows marked.
+/// the view shows marked. A prop whose list links nothing lists none. The row
+/// Stage stands first, for every piece the stage sets whatever its list: the
+/// states below it fill the height of the dock.
 void addStateRows(const EntityView& view)
 {
     const map::ObjectTemplate* tpl = view.tpl;
-    if (tpl == nullptr || !tpl->hasStates()) {
+    const render::MapObjects& objects = view.scene.objects;
+    const bool listed = tpl != nullptr && map::listsStates(*tpl);
+    if (listed || objects.stage.find(view.entity.id) != nullptr) {
+        addStageRow(view, objects);
+    }
+    if (!listed) {
         return;
     }
-    const render::MapObjects& objects = view.scene.objects;
     const std::optional<int> shown = objects.shownState(view.entity);
-    // the stage first: the states below it fill the height of the dock
-    addStageRow(view, objects);
     auto* states = entityRow(view.tree, QStringLiteral("States"),
                              shown ? QStringLiteral("state %1 shown").arg(*shown)
                                    : QStringLiteral("none given: the model of the template"));
@@ -1548,9 +1552,14 @@ void Inspector::show(const project::AssetEntry* asset)
             // the catalog offset holds for the file as installed; the edited
             // bytes keep the record wherever the edits before moved it
             if (const Result<container::AssetRecord> record = session->record(asset->chunk)) {
-                offset->setText(1, QStringLiteral("%1 in the edited file (%2 as installed)")
+                // a record an edit added is not in the file as installed
+                const project::Catalog* catalog = m_context.catalog();
+                const bool installed = catalog != nullptr && catalog->find(catalog->refOf(*asset)) != nullptr;
+                offset->setText(
+                    1, installed ? QStringLiteral("%1 in the edited file (%2 as installed)")
                                        .arg(record->span.offset)
-                                       .arg(asset->offset));
+                                       .arg(asset->offset)
+                                 : QStringLiteral("%1 in the edited file (added by an edit)").arg(record->span.offset));
                 offset->setToolTip(1, offset->text(1));
             }
         }
