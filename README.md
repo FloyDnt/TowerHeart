@@ -649,7 +649,10 @@ thcli cutscene $map FATTY --root $game --lang English       # one scene, event b
 ```
 
 The meta ints of `--ints` and `--save-slot` are those of every script of the stage alike: a script that writes one
-does not change what the next script of the stage reads. Inside a script a read the script can write before it
+does not change what the next script of the stage reads. A slot keeps the flags of `GetMetaBool` in the same table, so
+an int given decides the flag of its name too: 0 is false, any other number true (`--ints Buy_R_PQ01=1` buys the
+botanical garden of the private quarters); a flag whose name is not given stays not known, and its sites are listed
+as undecided. Inside a script a read the script can write before it
 (`SetMetaInt` or `SetMetaBool` of that name, of a name made at run time, or a call of a function not known at the
 call, a global the script itself gives anything but a function it makes, as `Alias = SetMetaInt`) is not known, and
 the sites it decides are listed as undecided; a function the script makes itself writes what its body writes; a

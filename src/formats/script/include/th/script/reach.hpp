@@ -10,7 +10,8 @@
 
 // Which instructions of a function run, read off its byte code alone: a test
 // whose operands are constants, or calls whose answer is given (the number
-// GetMetaInt("Buy_Spire") reads from a profile), takes one way; every other
+// GetMetaInt("Buy_Spire") reads from a profile, the flag of GetMetaBool),
+// takes one way; every other
 // test takes both. No script is run.
 namespace th::script {
 
@@ -22,9 +23,10 @@ enum class Reach : u8
     Always, // every path from the start to an end passes it
 };
 
-/// The number a call answers where it is known: a Dynamic argument of origin
-/// CALL with its call and key (CallArgument::call, key). None for the rest.
-using CallValue = std::function<std::optional<f64>(const CallArgument& argument)>;
+/// What a call answers where it is known, as a constant (a number or a
+/// boolean): a Dynamic argument of origin CALL with its call and key
+/// (CallArgument::call, key). None for the rest.
+using CallValue = std::function<std::optional<CallArgument>(const CallArgument& argument)>;
 
 /// The reach of the instructions at `pcs` of `function`, in their order. The
 /// tests are `branches` (callFlow of the same function); EQ compares two known

@@ -925,8 +925,10 @@ constexpr Option kStage{.name = "stage",
 constexpr Option kInts{.name = "ints",
                        .kind = Kind::Text,
                        .placeholder = "<name>=<n>[,<name>=<n>]",
-                       .meaning = "meta ints GetMetaInt reads, over those of --save-slot: a script that sets a piece "
-                                  "to several numbers without them is read again, its tests decided by them"};
+                       .meaning =
+                           "meta ints GetMetaInt reads, over those of --save-slot (GetMetaBool reads the int of its "
+                           "name, 0 false): a script that sets a piece to several numbers without them is "
+                           "read again, its tests decided by them"};
 constexpr Option kSaveSlot{.name = "save-slot",
                            .kind = Kind::File,
                            .placeholder = "<slot>",

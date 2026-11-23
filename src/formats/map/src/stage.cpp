@@ -50,12 +50,12 @@ bool intSite(const script::CallSite& site, const script::CallValue& value, std::
         site.arguments[1].kind != script::ArgKind::Dynamic) {
         return false;
     }
-    const std::optional<f64> given = value(site.arguments[1]);
-    if (!given) {
+    const std::optional<script::CallArgument> given = value(site.arguments[1]);
+    if (!given || given->kind != script::ArgKind::Number) {
         return false;
     }
     piece = site.arguments[0].text;
-    number = static_cast<int>(*given);
+    number = static_cast<int>(given->number);
     return true;
 }
 
@@ -111,7 +111,14 @@ std::vector<u32> writesOf(const std::vector<script::CallSite>& calls, const std:
     return out;
 }
 
-/// The GetMetaInt calls of the main function that read the int given: no
+/// A call that reads the table by a name: GetMetaInt, or GetMetaBool, which
+/// reads the int of its name as a flag.
+bool metaRead(const script::CallSite& call)
+{
+    return call.function == kGetMetaInt || call.function == kGetMetaBool;
+}
+
+/// The GetMetaInt and GetMetaBool calls of the main function that read the int given: no
 /// write of their name (metaWrite) can run before them, and no nested
 /// function writes their name or any (it may be called anywhere). `nested`
 /// are the calls of the nested functions, `rewritten` the globals of the chunk
@@ -132,7 +139,7 @@ std::set<u32> givenReads(const script::LuaFunction& main, const script::CallFlow
     }
     std::set<u32> out;
     for (const script::CallSite& read : flow.calls) {
-        const std::optional<std::string> key = read.function == kGetMetaInt ? firstName(read) : std::nullopt;
+        const std::optional<std::string> key = metaRead(read) ? firstName(read) : std::nullopt;
         if (!key || nestedNames.count(*key) != 0) {
             continue;
         }
@@ -140,6 +147,27 @@ std::set<u32> givenReads(const script::LuaFunction& main, const script::CallFlow
             out.insert(read.pc);
         }
     }
+    return out;
+}
+
+/// What a read of the table answers: the int given for GetMetaInt, false for
+/// 0 and true for any other int for GetMetaBool; none where the read is not
+/// among `given` (givenReads) or its name not among the ints.
+std::optional<script::CallArgument> givenValue(const script::CallArgument& argument, const MetaInts& ints,
+                                               const std::set<u32>& given)
+{
+    const bool flag = argument.call == kGetMetaBool;
+    if ((argument.call != kGetMetaInt && !flag) || given.count(argument.callPc) == 0) {
+        return std::nullopt;
+    }
+    const auto found = ints.find(argument.key);
+    if (found == ints.end()) {
+        return std::nullopt;
+    }
+    script::CallArgument out;
+    out.kind = flag ? script::ArgKind::Boolean : script::ArgKind::Number;
+    out.number = found->second;
+    out.boolean = found->second != 0;
     return out;
 }
 
@@ -170,13 +198,12 @@ UnfoldedSite unfoldedOf(const std::string& script, const script::CallSite& site)
     return UnfoldedSite{script, site.line, script::callText(site)};
 }
 
-/// The meta ints the calls of a chunk read by a constant name.
+/// The meta ints and flags the calls of a chunk read by a constant name.
 std::set<std::string> intsRead(const std::vector<script::CallSite>& calls)
 {
     std::set<std::string> out;
     for (const script::CallSite& call : calls) {
-        if (call.function == kGetMetaInt && !call.arguments.empty() &&
-            call.arguments[0].kind == script::ArgKind::String) {
+        if (metaRead(call) && !call.arguments.empty() && call.arguments[0].kind == script::ArgKind::String) {
             out.insert(call.arguments[0].text);
         }
     }
@@ -223,12 +250,8 @@ SiteRead intRead(const ScriptEntry& entry, const script::LuaFunction& main, cons
         }
     }
     const std::set<u32> given = givenReads(main, flow, nested, script::rewrittenGlobals(main));
-    const script::CallValue value = [&ints, &given](const script::CallArgument& argument) -> std::optional<f64> {
-        if (argument.call != kGetMetaInt || given.count(argument.callPc) == 0) {
-            return std::nullopt;
-        }
-        const auto found = ints.find(argument.key);
-        return found != ints.end() ? std::optional<f64>(found->second) : std::nullopt;
+    const script::CallValue value = [&ints, &given](const script::CallArgument& argument) {
+        return givenValue(argument, ints, given);
     };
     const std::vector<script::Reach> reach = script::reachOf(main, flow.branches, pcs, value);
     SiteRead out;
@@ -256,7 +279,8 @@ SiteRead intRead(const ScriptEntry& entry, const script::LuaFunction& main, cons
 }
 
 /// The SetState sites of one chunk; with ints, a chunk that is no stage
-/// without them and reads a meta int is read again as they decide its tests.
+/// without them and reads a meta int or flag is read again as they decide its
+/// tests.
 SiteRead readSites(const ScriptEntry& entry, const MetaInts& ints)
 {
     if (entry.bytecode.empty()) {

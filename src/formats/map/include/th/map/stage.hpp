@@ -33,6 +33,11 @@ inline constexpr std::string_view kGetMetaInt = "GetMetaInt";
 /// int given from that read.
 inline constexpr std::string_view kSetMetaInt = "SetMetaInt";
 
+/// The one that reads a flag of the profile by name: false where the int of
+/// that name is 0, true for any other number (a slot keeps the flags in the
+/// table of the ints).
+inline constexpr std::string_view kGetMetaBool = "GetMetaBool";
+
 /// The one that writes a flag of the profile. A slot keeps the flags in the
 /// table of the ints, so it writes the int of its name too.
 inline constexpr std::string_view kSetMetaBool = "SetMetaBool";
@@ -61,7 +66,7 @@ struct ScriptStates
     /// without them): the sites a test the ints do not decide may pass by.
     size_t undecided = 0;
     bool byInts = false;
-    /// The meta ints its calls read by a constant name, sorted.
+    /// The meta ints and flags its calls read by a constant name, sorted.
     std::set<std::string> ints;
     /// The numbers the constant sites set, by the script name of the piece.
     std::map<std::string, std::set<int>> pieces;
@@ -74,11 +79,12 @@ struct ScriptStates
 
 /// Every script of item 25 that calls SetState, in the order of the item; a
 /// script whose byte code does not parse calls nothing. With `ints`, a script
-/// that is no stage without them and reads a meta int is read again: its tests
+/// that is no stage without them and reads a meta int or flag is read again: its tests
 /// are decided where they compare constants and those ints (script::reachOf),
 /// a site no path reaches sets nothing, a site some path passes by is
-/// undecided, and the number GetMetaInt(name) gives at a site is the int. A
-/// read takes the int only where no write of the table can run before it on
+/// undecided, and the number GetMetaInt(name) gives at a site is the int;
+/// GetMetaBool(name) gives false where the int is 0 and true for any other, a
+/// name not given is not known. A read takes the int only where no write of the table can run before it on
 /// any path, nor one in a nested function: a SetMetaInt or SetMetaBool of its
 /// name or of a name read at run time, or a call whose function is not known
 /// at the call (it may be either), a global the chunk itself gives anything but
@@ -138,8 +144,8 @@ struct StageStates
     std::vector<UnfoldedSite> undecided;
     /// Piece names the scripts set that no entity of the map carries, sorted.
     std::vector<std::string> missing;
-    /// The meta ints the stage was laid with, and the ones its scripts read
-    /// that were not given, sorted.
+    /// The meta ints the stage was laid with, and the ints and flags its
+    /// scripts read that were not given, sorted.
     MetaInts ints;
     std::vector<std::string> missingInts;
 

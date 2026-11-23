@@ -20,11 +20,11 @@ struct Known
 std::optional<Known> knownValue(const CallArgument& argument, const CallValue& value)
 {
     if (argument.kind == ArgKind::Dynamic) {
-        const std::optional<f64> answer = value ? value(argument) : std::nullopt;
-        if (!answer) {
+        const std::optional<CallArgument> answer = value ? value(argument) : std::nullopt;
+        if (!answer || answer->kind == ArgKind::Dynamic) {
             return std::nullopt;
         }
-        return Known{ArgKind::Number, *answer, {}, false};
+        return Known{answer->kind, answer->number, answer->text, answer->boolean};
     }
     return Known{argument.kind, argument.number, argument.text, argument.boolean};
 }
