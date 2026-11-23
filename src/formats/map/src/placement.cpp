@@ -34,15 +34,23 @@ EntityPlacement placementOf(const Entity& entity, const ObjectTemplate* tpl, boo
     return EntityPlacement::Model;
 }
 
+std::string standInModel(const ObjectTemplate& tpl, std::optional<int> state)
+{
+    std::string linked = tpl.modelChunk;
+    if (tpl.hasStates() && state) {
+        const bool listed = *state >= 0 && static_cast<size_t>(*state) < tpl.states.size();
+        const std::string& own = listed ? tpl.states[static_cast<size_t>(*state)].chunk : std::string();
+        linked = !listed ? std::string() : own.empty() ? tpl.modelChunk : own;
+    }
+    return linked == kStateStandIn ? linked : std::string();
+}
+
 std::string drawnModel(const ObjectTemplate& tpl, std::optional<int> state)
 {
-    if (!tpl.hasStates()) {
-        return tpl.modelChunk;
+    if (!tpl.hasStates() || !state) {
+        return tpl.modelChunk == kStateStandIn ? std::string() : tpl.modelChunk;
     }
-    if (state) {
-        return stateModel(tpl, *state);
-    }
-    return tpl.modelChunk == kStateStandIn ? std::string() : tpl.modelChunk;
+    return stateModel(tpl, *state);
 }
 
 std::vector<StateCount> structureStateCounts(const Map& map, const TemplateIndex& templates)

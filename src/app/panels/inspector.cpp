@@ -18,6 +18,7 @@
 #include <th/lab/schema.hpp>
 #include <th/lab/slot_edit.hpp>
 #include <th/map/map.hpp>
+#include <th/map/placement.hpp>
 #include <th/map/script_calls.hpp>
 #include <th/map/stage.hpp>
 #include <th/render/map_gizmo.hpp>
@@ -778,6 +779,18 @@ QTreeWidgetItem* entityRow(QTreeWidget* tree, const QString& key, const QString&
     return item;
 }
 
+/// The Model row of a piece that draws nothing: one whose state shown has no
+/// model, a prop whose template names the stand-in while no stage gives it a
+/// state, and any piece that draws the stand-in, a helper box.
+QString undrawnModelText(const map::ObjectTemplate* tpl, std::optional<int> shown)
+{
+    if (tpl != nullptr && !map::standInModel(*tpl, shown).empty()) {
+        return QStringLiteral("none: the stand-in, a helper box (View > Helper Boxes draws it)");
+    }
+    return shown ? QStringLiteral("none in the state shown (%1)").arg(*shown)
+                 : QStringLiteral("none until a stage gives it a state");
+}
+
 /// Who the entity is: the selection it heads, its id, template, model, family,
 /// group and position.
 void addIdentityRows(const EntityView& view, const AppContext& context)
@@ -822,12 +835,8 @@ void addIdentityRows(const EntityView& view, const AppContext& context)
             modelRow->setForeground(1, QBrush(QColor(120, 180, 250)));
         }
     } else {
-        // a piece whose state shown has no model draws nothing at all, nor does
-        // a prop whose template names the stand-in while no stage gives it a state
-        const std::optional<int> shown = scene.objects.shownState(entity);
-        row(QStringLiteral("Model"), pick.undrawn < 0 ? QStringLiteral("marker")
-                                     : shown          ? QStringLiteral("none in the state shown (%1)").arg(*shown)
-                                                      : QStringLiteral("none until a stage gives it a state"));
+        row(QStringLiteral("Model"),
+            pick.undrawn < 0 ? QStringLiteral("marker") : undrawnModelText(tpl, scene.objects.shownState(entity)));
     }
 
     row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity.family())));

@@ -113,7 +113,8 @@ constexpr Option kExportOptions[] = {
                 "name"},
     {.name = "helper-boxes",
      .meaning = "keep the helper boxes of the models (a unit cube about the origin of a model or a bone), which an "
-                "export leaves out of a model that has another mesh"},
+                "export leaves out of a model that has another mesh, and write the stand-in of the Tower where a "
+                "piece names it"},
     {.name = "map-structure-state",
      .kind = Kind::Number,
      .placeholder = "N",

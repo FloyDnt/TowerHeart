@@ -266,11 +266,14 @@ void ObjectWalk::place(const map::Entity& entity, u32 g, u32 e)
         ++stats.unresolvedTemplate;
         return;
     }
-    const std::string chunk = map::drawnModel(*tpl, m_options.stage.shownState(entity, m_options.state));
+    const std::optional<int> shown = m_options.stage.shownState(entity, m_options.state);
+    const std::string standIn = map::standInModel(*tpl, shown);
+    // the stand-in is drawn as the helper boxes are, with or without a list
+    const std::string chunk = m_options.helperBoxes && !standIn.empty() ? standIn : map::drawnModel(*tpl, shown);
     if (chunk.empty()) {
         // a piece whose state shown has no model draws nothing, not even a
         // marker; it keeps a place for its pick
-        if (tpl->hasStates() && entity.hasTransform) {
+        if ((tpl->hasStates() || !standIn.empty()) && entity.hasTransform) {
             m_built.undrawn.push_back({entity.id, entity.templateId, g, e, instanceTransform(entity, 1.0f)});
         } else {
             ++stats.templateWithoutModel;

@@ -642,6 +642,19 @@ int layerNode(GltfScene& scene, int& groupNode, const std::string& name)
     return groupNode;
 }
 
+/// The model an entity goes out with: the one it is drawn with (drawnModel),
+/// the stand-in where it names it and the helper boxes are kept; empty for
+/// none or without a template.
+std::string exportedModel(const EntityReport& report, const map::Entity& entity, const map::ObjectTemplate* tpl,
+                          const ExportOptions& options)
+{
+    if (tpl == nullptr) {
+        return {};
+    }
+    const std::string standIn = options.helperBoxes ? report.standInModel(entity, *tpl) : std::string();
+    return !standIn.empty() ? standIn : report.drawnModel(entity, *tpl);
+}
+
 /// The entity report of a scene: the stage and the structure state it goes out at.
 EntityReport reportOf(const MapGltfScene& built, const map::Map& map, const map::TemplateIndex& templates)
 {
@@ -782,8 +795,7 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
                 entity.templateId != map::kNoTemplateId ? templates.find(entity.templateId) : nullptr;
             // a structure piece goes out with the model of the state the stage
             // gives it, else of the exported state
-            const std::string chunk =
-                tpl != nullptr ? reportOf(built, map, templates).drawnModel(entity, *tpl) : std::string();
+            const std::string chunk = exportedModel(reportOf(built, map, templates), entity, tpl, options);
             if (entity.templateId == map::kNoTemplateId) {
                 ++built.counts.noTemplateId;
             } else if (tpl == nullptr) {

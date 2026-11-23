@@ -1416,9 +1416,9 @@ QAction* MainWindow::addFrameActions(QMenu* view)
     m_helperBoxes->setChecked(false);
     m_helperBoxes->setToolTip(
         QStringLiteral("Draw the helper boxes of the models: the unit cube about the origin of a model or a bone that "
-                       "names collision, a pivot or a dummy. Off, they are left out of a model that draws anything "
-                       "else, in the map and in the model viewer, neither drawn nor picked, and out of an export from "
-                       "the window"));
+                       "names collision, a pivot or a dummy, and the stand-in of the Tower. Off, they are left out of "
+                       "a model that draws anything else, in the map and in the model viewer, neither drawn nor "
+                       "picked, and out of an export from the window"));
     connect(m_helperBoxes, &QAction::toggled, this, [this](bool on) { m_context.setHelperBoxes(on); });
     connect(m_viewport, &ViewportWidget::gizmoDragged, this,
             [this](const QString& text) { statusBar()->showMessage(text, 2000); });
