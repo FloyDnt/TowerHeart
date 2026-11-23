@@ -893,17 +893,21 @@ void addStageRow(const EntityView& view, const render::MapObjects& objects)
 
 /// The states the template of a structure piece or a destructible prop lists,
 /// state n being entry 40 + n of its field 70: the model link of each, the one
-/// the view shows marked. A prop whose list links nothing lists none.
+/// the view shows marked. A prop whose list links nothing lists none. The row
+/// Stage stands first, for every piece the stage sets whatever its list: the
+/// states below it fill the height of the dock.
 void addStateRows(const EntityView& view)
 {
     const map::ObjectTemplate* tpl = view.tpl;
-    if (tpl == nullptr || !map::listsStates(*tpl)) {
+    const render::MapObjects& objects = view.scene.objects;
+    const bool listed = tpl != nullptr && map::listsStates(*tpl);
+    if (listed || objects.stage.find(view.entity.id) != nullptr) {
+        addStageRow(view, objects);
+    }
+    if (!listed) {
         return;
     }
-    const render::MapObjects& objects = view.scene.objects;
     const std::optional<int> shown = objects.shownState(view.entity);
-    // the stage first: the states below it fill the height of the dock
-    addStageRow(view, objects);
     auto* states = entityRow(view.tree, QStringLiteral("States"),
                              shown ? QStringLiteral("state %1 shown").arg(*shown)
                                    : QStringLiteral("none given: the model of the template"));
