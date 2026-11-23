@@ -648,6 +648,12 @@ thcli cutscene $map                            # the cutscene bodies of the map
 thcli cutscene $map FATTY --root $game --lang English       # one scene, event by event, lines as text
 ```
 
+The meta ints of `--ints` and `--save-slot` are those of every script of the stage alike: a script that writes one
+does not change what the next script of the stage reads. Inside a script a read the script can write before it
+(`SetMetaInt` or `SetMetaBool` of that name, of a name made at run time, or a call of a function not known at the
+call) is not known, and the sites it decides are listed as undecided; a function the script does not make itself, a
+global another chunk makes, is taken to write nothing.
+
 ```
 map        : SlaveCamp  (D1_SUB1_MAP1)
 size       : 512 x 512  terrain 512 x 512  water level 16
