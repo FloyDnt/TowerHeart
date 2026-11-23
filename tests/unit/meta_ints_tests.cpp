@@ -228,6 +228,34 @@ if GetMetaInt("Buy_Throne") >= 2 then SetState("THRONE", 1) else SetState("THRON
     CHECK(readWith(other, {{"Buy_Throne", 3}}).pieces == std::map<std::string, std::set<int>>{{"THRONE", {1}}});
 }
 
+TEST_CASE("a call whose function is not known at the call may write any int", "[script][stage]")
+{
+    // the banner makes the script no stage without ints; with Buy_Throne=1 a
+    // run sets THRONE to 5, which the reading may not drop: undecided
+    const std::string banner = "if Banner() then SetState(\"BASE\", 1) else SetState(\"BASE\", 2) end\n";
+    const std::string throne =
+        "if GetMetaInt(\"Buy_Throne\") >= 2 then SetState(\"THRONE\", GetMetaInt(\"Buy_Throne\")) end\n";
+    const map::MetaInts ints{{"Buy_Throne", 1}, {"Buy_Spire", 4}};
+    for (const char* write : {
+             // a jump between the read of the function and the call: the value
+             "SetMetaInt(\"Buy_Throne\", GetMetaInt(\"Buy_Spire\") > 1 and 5 or 6)\n",
+             // the name chosen so
+             "SetMetaInt(GetMetaInt(\"Buy_Spire\") > 1 and \"Buy_Throne\" or \"Buy_Other\", 5)\n",
+             // the function chosen at run time, in a nested function called
+             "local function w() (Pick() and SetMetaInt or Print)(\"Buy_Throne\", 5) end\nw()\n",
+         }) {
+        INFO(write);
+        const map::Map m = scriptMap(banner + write + throne, {"BASE", "THRONE"});
+        const map::ScriptStates read = readWith(m, ints);
+        CHECK(read.byInts);
+        CHECK(read.undecided == 3); // the two banners and the throne
+        CHECK(read.pieces.empty());
+    }
+    // a global function the chunk does not make is taken to write nothing
+    const map::Map plain = scriptMap(banner + "Print(\"x\")\n" + throne, {"BASE", "THRONE"});
+    CHECK(readWith(plain, ints).undecided == 2);
+}
+
 TEST_CASE("the instructions behind a CLOSURE carry its upvalues and write no register", "[script][stage]")
 {
     // CLOSURE 2 0 is followed by MOVE 0 1, which names the upvalue b and is

@@ -69,17 +69,36 @@ std::optional<std::string> firstName(const script::CallSite& call)
     return call.arguments[0].text;
 }
 
-/// The SetMetaInt calls of `calls` that may write `key`: of that name, or of a
-/// name read at run time.
+/// What a call writes of the meta table of the profile.
+enum class MetaWrite : u8
+{
+    Nothing,
+    Named, // the int of the name it gives
+    Any,   // any name: one read at run time, or a function not known
+};
+
+/// SetMetaInt writes the name it gives; a call whose function
+/// is not known at the call (a value joined from two paths, a field, a method)
+/// may be one of them; a global function the chunk does not make is taken to
+/// write nothing, and a function of the chunk (CLOSURE) by its own calls.
+MetaWrite metaWrite(const script::CallSite& call, std::string& name)
+{
+    if (call.function == kSetMetaInt) {
+        const std::optional<std::string> given = firstName(call);
+        name = given.value_or(std::string());
+        return given ? MetaWrite::Named : MetaWrite::Any;
+    }
+    return call.global() || call.origin == "CLOSURE" ? MetaWrite::Nothing : MetaWrite::Any;
+}
+
+/// The calls of `calls` that may write `key`.
 std::vector<u32> writesOf(const std::vector<script::CallSite>& calls, const std::string& key)
 {
     std::vector<u32> out;
     for (const script::CallSite& call : calls) {
-        if (call.function != kSetMetaInt) {
-            continue;
-        }
-        const std::optional<std::string> name = firstName(call);
-        if (!name || *name == key) {
+        std::string name;
+        const MetaWrite write = metaWrite(call, name);
+        if (write == MetaWrite::Any || (write == MetaWrite::Named && name == key)) {
             out.push_back(call.pc);
         }
     }
@@ -87,20 +106,21 @@ std::vector<u32> writesOf(const std::vector<script::CallSite>& calls, const std:
 }
 
 /// The GetMetaInt calls of the main function that read the int given: no
-/// SetMetaInt of their name, nor one of a name read at run time, can run
-/// before them, and no nested function writes their name (it may be called
-/// anywhere). `nested` are the calls of the nested functions.
+/// write of their name (metaWrite) can run before them, and no nested
+/// function writes their name or any (it may be called anywhere). `nested`
+/// are the calls of the nested functions.
 std::set<u32> givenReads(const script::LuaFunction& main, const script::CallFlow& flow,
                          std::span<const script::CallSite> nested)
 {
     std::set<std::string> nestedNames;
     for (const script::CallSite& call : nested) {
-        if (call.function == kSetMetaInt) {
-            const std::optional<std::string> name = firstName(call);
-            if (!name) {
-                return {};
-            }
-            nestedNames.insert(*name);
+        std::string name;
+        const MetaWrite write = metaWrite(call, name);
+        if (write == MetaWrite::Any) {
+            return {};
+        }
+        if (write == MetaWrite::Named) {
+            nestedNames.insert(name);
         }
     }
     std::set<u32> out;
