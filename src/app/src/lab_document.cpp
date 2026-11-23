@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -907,8 +908,22 @@ void LabDocument::widenFieldColumn()
         }
         if (const QModelIndex current = m_tree->currentIndex(); current.isValid()) {
             m_tree->scrollTo(current);
+            showRowText(current);
         }
     });
+}
+
+void LabDocument::showRowText(const QModelIndex& index)
+{
+    // the cell of the Field column starts past the indent of its level; a
+    // deep row in a narrow panel has it beyond the right edge or behind the
+    // left one, so the tree scrolls across to it, a step of indent before it
+    const QRect cell = m_tree->visualRect(index.siblingAtColumn(LabTreeModel::FieldColumn));
+    const int room = m_tree->viewport()->width();
+    if (cell.left() < 0 || cell.left() > room / 2) {
+        QScrollBar* across = m_tree->horizontalScrollBar();
+        across->setValue(across->value() + cell.left() - m_tree->indentation());
+    }
 }
 
 void LabDocument::startStats()

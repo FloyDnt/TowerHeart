@@ -167,6 +167,8 @@ private:
     void setUpTreeColumns();
     /// The Field column wide enough for the names of the rows laid out.
     void widenFieldColumn();
+    /// The tree scrolled across so the name of the row reads, its indent counted.
+    void showRowText(const QModelIndex& index);
     /// The first width of the Field column of the structure tree.
     static constexpr int kFieldColumnWidth = 175;
 
