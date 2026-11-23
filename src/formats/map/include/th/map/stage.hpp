@@ -81,8 +81,11 @@ struct ScriptStates
 /// read takes the int only where no write of the table can run before it on
 /// any path, nor one in a nested function: a SetMetaInt or SetMetaBool of its
 /// name or of a name read at run time, or a call whose function is not known
-/// at the call (it may be either); else it is not known. A global function the
-/// chunk does not make is taken to write nothing, and the ints are those given
+/// at the call (it may be either), a global the chunk itself gives anything but
+/// a function it makes among them (`Alias = SetMetaInt`); else it is not known.
+/// A global function the chunk does not make is taken to write nothing, one
+/// given through the table of globals (_G, setfenv) is not followed, and a
+/// function the chunk makes writes by its own calls. The ints are those given
 /// for every script of a stage: a script that writes one does not change what
 /// the next one reads. The sites of nested functions are undecided. Every other
 /// script reads as it does without ints.

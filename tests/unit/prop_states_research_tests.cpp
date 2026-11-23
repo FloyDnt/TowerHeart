@@ -780,7 +780,10 @@ namespace {
 void countMetaCalls(const Bytes& bytecode, Counts& counts, std::set<std::string>& layers)
 {
     const Result<script::LuaChunk> chunk = script::parseChunk(bytecode);
+    const std::set<std::string> rewritten = chunk ? script::rewrittenGlobals(chunk->main) : std::set<std::string>{};
+    counts["chunks that give a global anything but a function"] += rewritten.empty() ? 0 : 1;
     for (const script::CallSite& site : chunk ? script::callSites(*chunk) : std::vector<script::CallSite>{}) {
+        counts["calls of such a global"] += site.global() && rewritten.count(site.function) != 0 ? 1 : 0;
         if (site.function != "GetMetaInt" && site.function != "SetMetaInt" && site.function != "GetMetaBool") {
             continue;
         }
@@ -826,4 +829,8 @@ TEST_CASE("research: the meta ints the scripts of the maps read and write", "[re
     CHECK(counts["SetMetaInt a layer"] > 0);
     CHECK(counts["GetMetaBool"] == 514);
     CHECK(layers.count("TOWER@TO_MISTRESS1") == 1);
+    // no chunk calls a global it gives anything but a function of its own
+    // (`Alias = SetMetaInt`): the reading of such a call changes no script
+    CHECK(counts["chunks that give a global anything but a function"] == 282);
+    CHECK(counts["calls of such a global"] == 0);
 }

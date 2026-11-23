@@ -256,6 +256,45 @@ TEST_CASE("a call whose function is not known at the call may write any int", "[
     CHECK(readWith(plain, ints).undecided == 2);
 }
 
+TEST_CASE("a global the script gives anything but a function of its own may write any int", "[script][stage]")
+{
+    // with Buy_Throne=1 a run of each sets THRONE to 5 through the alias
+    const std::string banner = "if Banner() then SetState(\"BASE\", 1) else SetState(\"BASE\", 2) end\n";
+    const std::string throne =
+        "if GetMetaInt(\"Buy_Throne\") >= 2 then SetState(\"THRONE\", GetMetaInt(\"Buy_Throne\")) end\n";
+    const map::MetaInts ints{{"Buy_Throne", 1}};
+    for (const char* write : {
+             "Alias = SetMetaInt\nAlias(\"Buy_Throne\", 5)\n",
+             "Alias = Pick() and SetMetaInt or Print\nAlias(\"Buy_Throne\", 5)\n",
+             // given in a nested function, called in the main one
+             "local function give() Alias = SetMetaInt end\ngive()\nAlias(\"Buy_Throne\", 5)\n",
+         }) {
+        INFO(write);
+        const map::Map m = scriptMap(banner + write + throne, {"BASE", "THRONE"});
+        const map::ScriptStates read = readWith(m, ints);
+        CHECK(read.byInts);
+        CHECK(read.undecided == 3); // the two banners and the throne
+        CHECK(read.pieces.empty());
+    }
+
+    // a global the chunk gives a function of its own is read by its body: one
+    // that writes the int hides it, one that writes nothing leaves it given
+    const map::Map writes =
+        scriptMap(banner + "function Give() SetMetaInt(\"Buy_Throne\", 5) end\nGive()\n" + throne, {"BASE", "THRONE"});
+    CHECK(readWith(writes, ints).undecided == 3);
+    const map::Map prints = scriptMap(banner + "function Say() Print(\"x\") end\nSay()\n" + throne, {"BASE", "THRONE"});
+    const map::ScriptStates said = readWith(prints, ints);
+    CHECK(said.undecided == 2); // the throne below 2 is not set
+    CHECK(said.pieces.empty());
+    const map::ScriptStates bought = readWith(prints, {{"Buy_Throne", 3}});
+    CHECK(bought.pieces == std::map<std::string, std::set<int>>{{"THRONE", {3}}});
+
+    // the globals the chunk gives otherwise, the function of its own aside
+    const script::LuaChunk chunk = compiled("c = 0\nAlias = SetMetaInt\nfunction Say() end\nlocal f = function() end\n"
+                                            "Kept = f\nlocal function g() Inner = c end\n");
+    CHECK(script::rewrittenGlobals(chunk.main) == std::set<std::string>{"Alias", "Inner", "c"});
+}
+
 TEST_CASE("a SetMetaBool of a name writes the int of that name", "[script][stage]")
 {
     // a slot keeps the flags in the table of the ints: GetMetaInt reads what

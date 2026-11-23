@@ -651,8 +651,10 @@ thcli cutscene $map FATTY --root $game --lang English       # one scene, event b
 The meta ints of `--ints` and `--save-slot` are those of every script of the stage alike: a script that writes one
 does not change what the next script of the stage reads. Inside a script a read the script can write before it
 (`SetMetaInt` or `SetMetaBool` of that name, of a name made at run time, or a call of a function not known at the
-call) is not known, and the sites it decides are listed as undecided; a function the script does not make itself, a
-global another chunk makes, is taken to write nothing.
+call, a global the script itself gives anything but a function it makes, as `Alias = SetMetaInt`) is not known, and
+the sites it decides are listed as undecided; a function the script makes itself writes what its body writes; a
+function the script does not make, a global another chunk makes, is taken to write nothing, and a global given
+through the table of globals (`_G.Alias = SetMetaInt`, `setfenv`) is not followed.
 
 ```
 map        : SlaveCamp  (D1_SUB1_MAP1)
