@@ -61,22 +61,36 @@ struct KeptSources
 /// document and its packs stamped again, the shape of now.
 using SourcesNow = std::function<KeptSources(const KeptSources& kept)>;
 
+/// The driver of the card keeps a copy of what a scene holds on the card in
+/// the memory of the process: 1.28 to 1.47 times the bytes allocated for it
+/// on a GTX 1060 (HalflingMain and the Tower, kept_memory_tests), counted as
+/// this many hundredths of them.
+inline constexpr u64 kDriverCopyHundredths = 140;
+
+/// What a kept scene holds in the process: its CPU side and the copy the
+/// driver keeps of its video side.
+[[nodiscard]] constexpr u64 processBytesOf(u64 cpuBytes, u64 videoBytes)
+{
+    return cpuBytes + videoBytes * kDriverCopyHundredths / 100;
+}
+
 /// A document offered to the keeper: the key of its tab, what its scene was
 /// built from, the identity of its scene (what its video side is found by)
-/// and the bytes it holds in the process.
+/// and the bytes its CPU side holds in the process.
 struct KeptOffer
 {
     std::string key;
     KeptSources sources;
     const void* scene = nullptr;
-    u64 privateBytes = 0;
+    u64 cpuBytes = 0;
 };
 
-/// The memory the kept scenes may hold, in the process and on the card; zero
-/// in either keeps nothing.
+/// The memory the kept scenes may hold, in the process (their CPU sides and
+/// the copies the driver keeps of their video sides) and on the card; zero in
+/// either keeps nothing.
 struct KeptBudget
 {
-    u64 privateBytes = 0;
+    u64 processBytes = 0;
     u64 videoBytes = 0;
 };
 
@@ -84,7 +98,7 @@ struct KeptBudget
 struct KeptSummary
 {
     std::string key;
-    u64 privateBytes = 0;
+    u64 processBytes = 0;
     u64 videoBytes = 0;
 };
 
@@ -155,7 +169,8 @@ public:
 
     [[nodiscard]] bool holds(const std::string& key) const;
     [[nodiscard]] size_t count() const { return m_entries.size(); }
-    [[nodiscard]] u64 privateBytes() const;
+    /// What the kept scenes hold in the process, by processBytesOf().
+    [[nodiscard]] u64 processBytes() const;
     [[nodiscard]] u64 videoBytes() const;
     /// The kept scenes, the one out of sight longest first.
     [[nodiscard]] std::vector<KeptSummary> summary() const;
@@ -166,7 +181,7 @@ private:
         std::string key;
         KeptSources sources;
         const void* scene = nullptr;
-        u64 privateBytes = 0;
+        u64 cpuBytes = 0;
         u64 videoBytes = 0;
         std::unique_ptr<KeptDocument> document;
         std::unique_ptr<KeptVideo> video;

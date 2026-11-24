@@ -2054,7 +2054,9 @@ void MainWindow::openProjectSettings()
                                        0);
     QSpinBox* keptPrivate =
         megabytesBox(edited.settings.keptScenesPrivateMb,
-                     QStringLiteral("Memory of the process the same scenes may keep; 0 keeps none"), 0);
+                     QStringLiteral("Memory of the process the same scenes may keep, with the copy the driver "
+                                    "keeps of what they hold on the card; 0 keeps none"),
+                     0);
     form->addRow(QStringLiteral("Kept scenes, video card"), keptVideo);
     form->addRow(QStringLiteral("Kept scenes, memory"), keptPrivate);
     form->addRow(QString(), useCache);

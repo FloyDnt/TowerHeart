@@ -66,7 +66,7 @@ TEST_CASE("ProjectFile falls back to default settings when the section is missin
     CHECK(loaded->settings.useCatalogCache == true);
     // the budget of the kept scenes: about seven maps of the size of the Tower
     CHECK(loaded->settings.keptScenesVideoMb == 1024);
-    CHECK(loaded->settings.keptScenesPrivateMb == 2048);
+    CHECK(loaded->settings.keptScenesPrivateMb == 3072);
 
     std::filesystem::remove_all(dir);
 }

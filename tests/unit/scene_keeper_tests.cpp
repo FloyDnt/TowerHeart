@@ -56,7 +56,7 @@ KeptSources same(const KeptSources& kept)
 /// What a scene of a test weighs, in megabytes.
 struct Weight
 {
-    u64 privateMb = 0;
+    u64 cpuMb = 0;
     u64 videoMb = 0;
 };
 
@@ -85,7 +85,7 @@ struct Keeper
         if (sources.document.path.empty()) {
             sources.document = installed(sources.file);
         }
-        keeper.keep(KeptOffer{name, sources, sceneOf(index), weight.privateMb * kMb},
+        keeper.keep(KeptOffer{name, sources, sceneOf(index), weight.cpuMb * kMb},
                     std::make_unique<LoggedDocument>(log, name));
         keeper.keepVideo(sceneOf(index), std::make_unique<LoggedVideo>(log, name), weight.videoMb * kMb);
     }
@@ -120,10 +120,12 @@ TEST_CASE("the budget ends the scene out of sight longest first", "[keep]")
     k.release();
     CHECK(k.log == std::vector<std::string>{"Tower card", "Tower process"});
 
-    // the process passes its budget the same way
-    k.keeper.setBudget(KeptBudget{300 * kMb, 300 * kMb});
+    // the process passes its budget the same way; a scene holds there its CPU
+    // side and the copy the driver keeps of its video side
+    CHECK(k.keeper.processBytes() == (200 + 168 + 200 + 175) * kMb);
+    k.keeper.setBudget(KeptBudget{400 * kMb, 300 * kMb});
     CHECK(keysOf(k.keeper) == std::vector<std::string>{"PaladinMain"});
-    CHECK(k.keeper.privateBytes() == 200 * kMb);
+    CHECK(k.keeper.processBytes() == 375 * kMb);
 }
 
 TEST_CASE("a scene that alone passes the budget is not kept, and a budget of zero keeps nothing", "[keep]")

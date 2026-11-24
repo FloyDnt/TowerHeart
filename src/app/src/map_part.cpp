@@ -539,7 +539,9 @@ void MapPart::keepOpenMap()
         log::info("map", "{} is not kept: what it was built from changed", m_mapRef->name);
         return;
     }
-    const u64 bytes = render::privateBytesOf(*m_mapScene) + m_mapBytes->size();
+    // the file, and the map parsed from it, about as large again (1 to 5 MB
+    // measured against files of 2)
+    const u64 bytes = render::privateBytesOf(*m_mapScene) + 2 * m_mapBytes->size();
     const KeptOffer offer{m_mapRef->toString(), m_sources, m_mapScene.get(), bytes};
     m_project.kept().keep(offer, std::make_unique<KeptMap>(MapDocument{m_map, m_mapBytes, m_mapScene, m_mapScripts,
                                                                        *m_mapRef, m_readTimes, m_sources}));

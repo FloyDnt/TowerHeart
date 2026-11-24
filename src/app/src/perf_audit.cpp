@@ -123,9 +123,9 @@ u64 dedicatedVideoBytes()
 std::string keptText(const SceneKeeper& kept)
 {
     std::string text = str::format("kept {} scenes, {} MB in the process, {} MB on the card", kept.count(),
-                                   kept.privateBytes() >> 20, kept.videoBytes() >> 20);
+                                   kept.processBytes() >> 20, kept.videoBytes() >> 20);
     for (const KeptSummary& scene : kept.summary()) {
-        text += str::format("; {} {} / {} MB", scene.key, scene.privateBytes >> 20, scene.videoBytes >> 20);
+        text += str::format("; {} {} / {} MB", scene.key, scene.processBytes >> 20, scene.videoBytes >> 20);
     }
     return text;
 }

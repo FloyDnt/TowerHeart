@@ -1,15 +1,32 @@
 // What a scene of a document holds: on the card by the objects its items
-// share, in the memory of the process by the meshes, pictures and matrices of
-// its CPU side. A kept scene is weighed by these against a budget.
+// share, in the memory of the process by everything its CPU side allocated
+// (the meshes with their hierarchies and boxes, the pictures, the matrices of
+// the copies, the picks), each vector by what it reserved. A kept scene is
+// weighed by these against a budget.
 
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/scene.hpp>
 
+#include <string>
 #include <unordered_set>
+#include <vector>
 
 namespace th::render {
 namespace {
+
+/// What a vector reserved for its elements.
+template <typename T>
+u64 heldBy(const std::vector<T>& values)
+{
+    return values.capacity() * sizeof(T);
+}
+
+u64 heldBy(const std::string& text)
+{
+    // the characters of a text past the buffer a string holds in itself
+    return text.capacity() > 15 ? text.capacity() + 1 : 0;
+}
 
 /// Counts every object once, whichever items or parts share it.
 class Tally
@@ -45,9 +62,11 @@ public:
         if (mesh == nullptr || !m_seen.insert(mesh).second) {
             return;
         }
-        m_bytes += mesh->vertices.size() * sizeof(geometry::Vertex) + mesh->rawVertices.size() +
-                   mesh->indices.size() * sizeof(u32) + mesh->inverseBind.size() * sizeof(Mat4) +
-                   mesh->skinIds.size() * sizeof(i32);
+        m_bytes += sizeof(geometry::Mesh) + heldBy(mesh->vertices) + heldBy(mesh->rawVertices) + heldBy(mesh->indices) +
+                   heldBy(mesh->inverseBind) + heldBy(mesh->skinIds) + heldBy(mesh->bvh.nodes) +
+                   heldBy(mesh->bvh.order) + heldBy(mesh->boxes) + heldBy(mesh->localNodes) + heldBy(mesh->boneBoxes) +
+                   heldBy(mesh->spriteAnchors) + heldBy(mesh->chunk) + heldBy(mesh->name) +
+                   heldBy(mesh->materialChunk) + heldBy(mesh->materialName) + heldBy(mesh->storedMaterialChunk);
     }
 
     void addImage(const image::Image* picture)
@@ -55,8 +74,9 @@ public:
         if (picture == nullptr || !m_seen.insert(picture).second) {
             return;
         }
+        m_bytes += sizeof(image::Image) + heldBy(picture->levels);
         for (const image::MipLevel& level : picture->levels) {
-            m_bytes += level.data.size();
+            m_bytes += level.data.capacity();
         }
     }
 
@@ -118,13 +138,17 @@ u64 privateBytesOf(const MapScene& scene)
             tally.addMesh(part.mesh.get());
             tally.addImage(part.diffuse.get());
             tally.addLook(part.look);
+            tally.addBytes(heldBy(part.textureChunk));
         }
-        tally.addBytes(model.transforms.size() * (sizeof(glm::mat4) + sizeof(MapInstance) + 2 * sizeof(glm::vec3)));
+        tally.addBytes(heldBy(model.parts) + heldBy(model.transforms) + heldBy(model.instances) +
+                       heldBy(model.instanceMin) + heldBy(model.instanceMax) + heldBy(model.chunk) +
+                       heldBy(model.name));
     }
+    tally.addBytes(heldBy(scene.objects.models) + heldBy(scene.objects.undrawn));
     for (const MapMarkerBatch& batch : scene.markers.batches) {
-        tally.addBytes(batch.transforms.size() * (sizeof(glm::mat4) + sizeof(MapMarker)));
+        tally.addBytes(heldBy(batch.transforms) + heldBy(batch.markers));
     }
-    tally.addBytes(scene.picks.size() * sizeof(MapPick));
+    tally.addBytes(heldBy(scene.picks) + heldBy(scene.tiles));
     return tally.bytes();
 }
 
@@ -135,7 +159,9 @@ u64 privateBytesOf(const ModelScene& scene)
         tally.addMesh(part.mesh.get());
         tally.addImage(part.diffuse.get());
         tally.addLook(part.look);
+        tally.addBytes(heldBy(part.skinMatrices));
     }
+    tally.addBytes(heldBy(scene.parts) + heldBy(scene.worlds));
     return tally.bytes();
 }
 

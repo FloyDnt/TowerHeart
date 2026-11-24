@@ -54,7 +54,7 @@ void SceneKeeper::setBudget(const KeptBudget& budget)
 bool SceneKeeper::keep(KeptOffer offer, std::unique_ptr<KeptDocument> document)
 {
     drop(offer.key);
-    if (!document || (m_wanted && !m_wanted(offer.key)) || offer.privateBytes > m_budget.privateBytes ||
+    if (!document || (m_wanted && !m_wanted(offer.key)) || offer.cpuBytes > m_budget.processBytes ||
         m_budget.videoBytes == 0) {
         return false;
     }
@@ -63,7 +63,7 @@ bool SceneKeeper::keep(KeptOffer offer, std::unique_ptr<KeptDocument> document)
     entry.key = std::move(offer.key);
     entry.sources = std::move(offer.sources);
     entry.scene = offer.scene;
-    entry.privateBytes = offer.privateBytes;
+    entry.cpuBytes = offer.cpuBytes;
     entry.document = std::move(document);
     m_entries.push_back(std::move(entry));
     fit();
@@ -84,7 +84,7 @@ bool SceneKeeper::keepVideo(const void* scene, std::unique_ptr<KeptVideo> video,
     if (scene == nullptr || found == m_entries.end() || !video) {
         return false; // the video side goes with `video` here
     }
-    if (bytes > m_budget.videoBytes) {
+    if (bytes > m_budget.videoBytes || processBytesOf(found->cpuBytes, bytes) > m_budget.processBytes) {
         // the card cannot hold it: the document goes with it, after it
         video.reset();
         erase(static_cast<size_t>(found - m_entries.begin()));
@@ -207,11 +207,11 @@ bool SceneKeeper::holds(const std::string& key) const
     return std::any_of(m_entries.begin(), m_entries.end(), [&key](const Entry& entry) { return entry.key == key; });
 }
 
-u64 SceneKeeper::privateBytes() const
+u64 SceneKeeper::processBytes() const
 {
     u64 total = 0;
     for (const Entry& entry : m_entries) {
-        total += entry.privateBytes;
+        total += processBytesOf(entry.cpuBytes, entry.videoBytes);
     }
     return total;
 }
@@ -229,14 +229,14 @@ std::vector<KeptSummary> SceneKeeper::summary() const
 {
     std::vector<KeptSummary> out;
     for (const Entry& entry : m_entries) {
-        out.push_back(KeptSummary{entry.key, entry.privateBytes, entry.videoBytes});
+        out.push_back(KeptSummary{entry.key, processBytesOf(entry.cpuBytes, entry.videoBytes), entry.videoBytes});
     }
     return out;
 }
 
 bool SceneKeeper::over() const
 {
-    return privateBytes() > m_budget.privateBytes || videoBytes() > m_budget.videoBytes;
+    return processBytes() > m_budget.processBytes || videoBytes() > m_budget.videoBytes;
 }
 
 void SceneKeeper::fit()
