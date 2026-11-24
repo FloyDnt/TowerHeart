@@ -5,6 +5,9 @@
 #include <QObject>
 
 #include <cstddef>
+#include <vector>
+
+class QTimer;
 
 namespace th::app {
 
@@ -74,6 +77,46 @@ private:
     bool m_expectsMap;
     bool m_awaitingFrame = false;
     bool m_finished = false;
+};
+
+/// `--audit tabs`: once the documents of the --open switches have drawn and
+/// the run has settled, brings every tab of the strip to the front once in
+/// its order (the parked ones are read then), then kRounds rounds of the same
+/// walk, each switch timed by the window from the click to the whole frame and
+/// logged there; the memory of the process is logged after the opens, after
+/// the first walk and at the end, and the run quits. The strip is expected to
+/// hold the maps and models of the --open switches alone.
+class TabsAudit : public QObject
+{
+    Q_OBJECT
+public:
+    static constexpr int kRounds = 10;
+    /// Quiet time after the last whole frame before the next click: the jobs a
+    /// document starts after it lands (the shared clips of a model) end first.
+    static constexpr int kQuietMs = 1500;
+
+    TabsAudit(TimedApplication& app, AppContext& context, MainWindow& window);
+
+private:
+    void next();
+    /// The private bytes and the dedicated video memory Windows counts for
+    /// the process, the bytes the scenes hold on the card by what was
+    /// allocated for them, and the scene of the viewport by both counts.
+    void memoryLine(const char* when);
+    /// The same in an event of its own, the clock of the stalls off for it;
+    /// the walk goes on after it.
+    void logMemory(const char* when);
+
+    TimedApplication& m_app;
+    AppContext& m_context;
+    MainWindow& m_window;
+    QTimer* m_quiet = nullptr;
+    /// The places of the strip still to be clicked, and the ones after which
+    /// the memory is logged.
+    std::vector<size_t> m_clicks;
+    size_t m_firstWalk = 0;
+    size_t m_done = 0;
+    bool m_started = false;
 };
 
 } // namespace th::app

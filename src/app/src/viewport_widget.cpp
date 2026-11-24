@@ -44,6 +44,26 @@ constexpr qint64 kRateWindowMs = 500;
 /// while the largest maps come up over a dozen frames.
 constexpr double kUploadBudgetMs = 8.0;
 
+/// Adds the wall time of its scope to the upload a frame report counts, as
+/// one slice.
+class UploadClock
+{
+public:
+    UploadClock(double& ms, unsigned& slices) : m_ms(ms), m_slices(slices) { m_clock.start(); }
+    ~UploadClock()
+    {
+        m_ms += static_cast<double>(m_clock.nsecsElapsed()) / 1.0e6;
+        ++m_slices;
+    }
+    UploadClock(const UploadClock&) = delete;
+    UploadClock& operator=(const UploadClock&) = delete;
+
+private:
+    double& m_ms;
+    unsigned& m_slices;
+    QElapsedTimer m_clock;
+};
+
 /// Overlay colours. Warm bones read against the cool default background and
 /// against the diffuse maps of the game, which are mostly earth and stone; the
 /// box of the record stays green so the two never blend into one drawing.
@@ -247,8 +267,15 @@ void ViewportWidget::applyMapFilter()
     emit mapCountsChanged(*counts);
 }
 
+void ViewportWidget::reportWholeFrame()
+{
+    m_report = FrameReport{true, 0.0, 0};
+    update();
+}
+
 void ViewportWidget::showContent()
 {
+    m_report = FrameReport{true, 0.0, 0};
     m_uploadPending = true;
     m_cullDirty = true;
     // frame times of the document before say nothing about this one
@@ -269,6 +296,7 @@ void ViewportWidget::showContent()
 
 void ViewportWidget::uploadContent()
 {
+    const UploadClock timed(m_report.uploadMs, m_report.slices);
     m_uploadPending = false;
     m_scene.items.clear(); // the GPU objects of the document before go here
     // the map before may have set its environment; a model (or a map whose
@@ -325,6 +353,7 @@ void ViewportWidget::uploadContent()
 
 void ViewportWidget::continueMapUpload()
 {
+    const UploadClock timed(m_report.uploadMs, m_report.slices);
     const Result<size_t> left = m_mapUploader.uploadSome(m_map->objects, m_scene, kUploadBudgetMs);
     if (!left) {
         log::error("viewport", "{}", left.error().message);
@@ -1065,6 +1094,10 @@ void ViewportWidget::paintGL()
     emit statsChanged(stats.drawCalls, stats.triangles, stats.culled);
     measurePaintTime();
     countPaintedFrame();
+    if (m_report.armed && !m_uploadPending && m_mapUploadLeft == 0) {
+        m_report.armed = false;
+        emit wholeFrameDrawn(m_report.uploadMs, m_report.slices);
+    }
 }
 
 void ViewportWidget::cullForFrame(u32 w, u32 h)

@@ -242,6 +242,10 @@ public:
     /// entity... starts its position.
     [[nodiscard]] glm::vec3 viewCentreOnGround();
 
+    /// The next frame that draws the whole of the document shown is reported
+    /// by wholeFrameDrawn(); a document set anew asks for it by itself.
+    void reportWholeFrame();
+
     /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
     /// F5 shortcut); a no-op, with no signal, when the camera is there already.
     void setCameraMode(render::Camera::Mode mode);
@@ -274,6 +278,11 @@ signals:
     /// A right click without a drag landed on an entity of the open map, which
     /// is now selected; the window opens its context menu at `global`.
     void entityMenuAsked(const QPoint& global);
+    /// The first frame that draws the whole of the document shown, no upload
+    /// pending or left, since the document was set or reportWholeFrame()
+    /// asked: the milliseconds the UI thread spent uploading it on the way,
+    /// and in how many slices.
+    void wholeFrameDrawn(double uploadMs, unsigned slices);
     /// A handle of the gizmo is being dragged: what it does to the entity so
     /// far ("Turn 45.0 deg about y, snap 15"), for the status bar.
     void gizmoDragged(const QString& text);
@@ -415,8 +424,17 @@ private:
     /// false when the click met no entity.
     bool askEntityMenu(const QMouseEvent& event);
 
+    /// The frame wholeFrameDrawn() reports, and the upload on its way.
+    struct FrameReport
+    {
+        bool armed = false;
+        double uploadMs = 0.0;
+        unsigned slices = 0;
+    };
+
     AppContext& m_context;
     render::Renderer m_renderer;
+    FrameReport m_report;
     std::shared_ptr<render::ModelScene> m_model;
     std::shared_ptr<render::MapScene> m_map;
     render::MapFilter m_mapFilter;

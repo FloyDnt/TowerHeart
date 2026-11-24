@@ -227,6 +227,11 @@ if(Qt6Multimedia_FOUND)
     target_link_libraries(th_app PRIVATE Qt6::Multimedia)
 endif()
 
+# the counter of the video memory of the process (--audit tabs)
+if(WIN32)
+    target_link_libraries(th_app PRIVATE pdh)
+endif()
+
 target_include_directories(th_app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # keep the Qt runtime next to the executable for local runs

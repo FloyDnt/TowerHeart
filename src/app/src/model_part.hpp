@@ -65,6 +65,8 @@ public:
     /// viewport keeps the items it uploaded from them.
     [[nodiscard]] const std::shared_ptr<render::ModelScene>& scene() const { return m_modelScene; }
     [[nodiscard]] const std::optional<AssetRef>& ref() const { return m_modelRef; }
+    /// How long the open model took to read and to build.
+    [[nodiscard]] const ReadTimes& readTimes() const { return m_readTimes; }
 
     /// Switches one part of the open model on or off.
     void setPartVisible(int index, bool visible);
@@ -152,6 +154,7 @@ private:
         AssetRef ref;
         bool again = false; // the open model read again (readAgain())
         std::vector<std::filesystem::path> pictureFiles;
+        ReadTimes times;
     };
 
     /// Result slot of the material job, and of the second job that decodes the
@@ -227,6 +230,7 @@ private:
     render::AnimationPlayer m_player;
     /// What the next model opened is shown with.
     ModelState m_pending;
+    ReadTimes m_readTimes;
 };
 
 } // namespace th::app

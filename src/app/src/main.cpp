@@ -126,7 +126,7 @@ void runAudit(const QString& audit, bool perf, th::app::AppContext& context, QWi
         th::app::auditTooltips();
     } else if (name.startsWith(QStringLiteral("drop"), Qt::CaseInsensitive)) {
         startDropAudit(name, context, window);
-    } else if (!audit.isEmpty() && !perf) {
+    } else if (!audit.isEmpty() && !perf && name.compare(QStringLiteral("tabs"), Qt::CaseInsensitive) != 0) {
         th::log::error("app", "unknown audit: {}", audit.toStdString());
     }
 }
@@ -165,6 +165,9 @@ int main(int argc, char** argv)
         }
         if (perfAudit != nullptr) {
             perfAudit->attach(*mainWindow);
+        }
+        if (audit.trimmed().compare(QStringLiteral("tabs"), Qt::CaseInsensitive) == 0) {
+            new th::app::TabsAudit(app, context, *mainWindow);
         }
         mainWindow->show();
         mainWindow->openProject(project);

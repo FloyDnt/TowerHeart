@@ -7,6 +7,7 @@
 #include <th/project/installation_packs.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -184,6 +185,10 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
     m_modelJob = m_jobs.runTracked(
         QStringLiteral("Opening %1").arg(QString::fromStdString(entry.name)),
         [this, catalog, packFile, slot](const JobsPart::JobProgress& progress, const CancelToken& cancel) {
+            const auto started = std::chrono::steady_clock::now();
+            const auto msSince = [](std::chrono::steady_clock::time_point from) {
+                return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            };
             progress(0.05f, "reading the pack");
             const Result<std::shared_ptr<const container::Pack>> pack = m_project.packs().open(packFile);
             if (!pack) {
@@ -197,6 +202,7 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
             if (cancel.cancelled()) {
                 return Status(Error(kCancelledMessage));
             }
+            slot->times.readMs = msSince(started);
             progress(0.5f, "reading meshes, materials, textures and clips");
             // built per job, so the packs it opens fall back to the cache and
             // its eviction as soon as the model is read
@@ -214,6 +220,7 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
             }
             slot->scene = std::make_shared<render::ModelScene>(std::move(*built));
             slot->pictureFiles = pictures.files();
+            slot->times.buildMs = msSince(started) - slot->times.readMs;
             progress(1.0f, "done");
             return Status::success();
         });
@@ -280,6 +287,7 @@ void ModelPart::takeScene(const std::shared_ptr<ModelSlot>& slot)
     m_modelScene = slot->scene;
     m_modelRef = slot->ref;
     m_pictureFiles = slot->pictureFiles;
+    m_readTimes = slot->times;
     m_selectedPart = -1;
     // the record's own clips; the shared ones the match job appends carry a share
     m_animationMatch.assign(m_modelScene->animations.size(), -1.0f);

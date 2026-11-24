@@ -103,7 +103,10 @@ namespace th::app {
 /// real tooltip, plus a final count, --audit perf times the run to the
 /// catalog, to the open map and to its first frame, logs every stall of the
 /// UI thread over 100 ms with its receiver, the peak memory, and quits once
-/// the scene has settled, --audit drop=<template id> hands the window the
+/// the scene has settled, --audit tabs brings the tabs of the --open switches
+/// to the front in turn, once and then ten rounds, logs the time of each from
+/// the click to the whole frame and the memory of the process, and quits,
+/// --audit drop=<template id> hands the window the
 /// enter, a move and the drop of a drag of that template from the Assets
 /// panel onto the middle of the viewport once the map is open, logs the
 /// answers and the entity added, and quits with 0 when one was added and 1

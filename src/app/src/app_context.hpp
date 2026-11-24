@@ -139,6 +139,11 @@ public:
     }
     /// A model or a map is on its way to the viewport.
     [[nodiscard]] bool viewportReading() const { return m_model.reading() || m_map.reading(); }
+    /// How long the document the viewport holds took to read and to build.
+    [[nodiscard]] ReadTimes viewportReadTimes() const
+    {
+        return m_map.scene() ? m_map.readTimes() : m_model.readTimes();
+    }
     /// Reads the model or the map the viewport holds again where it stands.
     void readViewportAgain()
     {

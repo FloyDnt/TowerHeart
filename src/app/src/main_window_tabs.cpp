@@ -21,6 +21,7 @@
 
 #include <th/container/pack.hpp>
 #include <th/core/file.hpp>
+#include <th/core/log.hpp>
 #include <th/lab/script_edit.hpp>
 
 #include <QAction>
@@ -36,6 +37,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <cmath>
 #include <functional>
 #include <utility>
 
@@ -170,6 +172,7 @@ void MainWindow::connectTabs()
 {
     m_context.setOpenRouter([this](const AssetRef& ref, TabUse use) { return routeOpen(ref, use); });
     connect(&m_context, &AppContext::documentLeaving, this, &MainWindow::documentLeaving);
+    connect(m_viewport, &ViewportWidget::wholeFrameDrawn, this, &MainWindow::viewportFramed);
     // a document that fails to open again closes its tab; the failure itself
     // was said by the handlers connected before these
     connect(&m_context, &AppContext::modelFailed, this, [this]() { documentFailed(Viewer::Viewport); });
@@ -327,10 +330,46 @@ void MainWindow::activateTab(std::uint64_t id)
         return;
     }
     noteFrontStatus();
+    const auto record = m_tabRecords.find(id);
+    m_switch.tab.reset();
+    if (record != m_tabRecords.end() && record->second.viewer == Viewer::Viewport) {
+        m_switch.clock.start();
+        m_switch.tab = id;
+        m_switch.read = false;
+    }
     if (m_tabs.bringToFront(id)) {
         syncTabStrip();
         showFrontTab();
     }
+}
+
+void MainWindow::clickTab(size_t place)
+{
+    if (place < m_tabs.tabs().size()) {
+        activateTab(m_tabs.tabs()[place].id);
+    }
+}
+
+void MainWindow::viewportFramed(double uploadMs, unsigned slices)
+{
+    const std::optional<std::uint64_t> tab = m_switch.tab;
+    const auto record = tab ? m_tabRecords.find(*tab) : m_tabRecords.end();
+    if (record == m_tabRecords.end() || m_tabs.front() != tab) {
+        m_switch.tab.reset();
+        return;
+    }
+    if (!holdsDocument(record->second)) {
+        return; // the frame of the viewport emptied for the document on its way
+    }
+    m_switch.tab.reset();
+    const double totalMs = static_cast<double>(m_switch.clock.nsecsElapsed()) / 1.0e6;
+    const ReadTimes read = m_switch.read ? m_context.viewportReadTimes() : ReadTimes{};
+    const auto ms = [](double value) { return std::llround(value); };
+    log::info(
+        "tabs", "{} in front in {} ms to the whole frame: read {}, build {}, upload {} in {} slices, the rest {}; {}",
+        record->second.ref.name, ms(totalMs), ms(read.readMs), ms(read.buildMs), ms(uploadMs), slices,
+        ms(totalMs - read.readMs - read.buildMs - uploadMs), m_switch.read ? "read again" : "held by the viewport");
+    emit tabBackDrawn();
 }
 
 void MainWindow::stepTab(int step)
@@ -405,6 +444,9 @@ bool MainWindow::showHeldTab(std::uint64_t id)
     m_centre->setCurrentWidget(pageOf(record.viewer));
     selectTabAsset(record.ref);
     showTabStatus(*m_tabs.find(id));
+    if (record.viewer == Viewer::Viewport && m_switch.tab == id) {
+        m_viewport->reportWholeFrame();
+    }
     // the pictures of a pack it drew changed while its tab stood behind
     if (record.viewer == Viewer::Viewport && m_pictureFollow.fronted(record.ref.toString())) {
         log::info("app", "{}: read again, the pictures of a pack it drew changed behind its tab", record.ref.name);
@@ -442,6 +484,7 @@ bool MainWindow::beginRead(std::uint64_t id)
         dropWishes(record.viewer); // the state of the tab read before is not this one's
     }
     m_reading[record.viewer] = id;
+    m_switch.read = m_switch.read || m_switch.tab == id;
     return true;
 }
 

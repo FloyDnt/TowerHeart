@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document_state.hpp"
 #include "edits_part.hpp"
 #include "map_view_ask.hpp"
 #include "project_part.hpp"
@@ -75,6 +76,8 @@ public:
     /// Which entities of the open map its own scripts name, both ways. Null
     /// until a map is open; rebuilt with every map.
     [[nodiscard]] const std::shared_ptr<const map::MapScriptIndex>& scripts() const { return m_mapScripts; }
+    /// How long the open map took to read and to build.
+    [[nodiscard]] const ReadTimes& readTimes() const { return m_readTimes; }
 
     /// Selects the entity a pick id of the open map names, and it alone; zero
     /// or an id the map does not carry selects nothing: clicking the ground of
@@ -246,6 +249,7 @@ private:
         bool helperBoxes = false;
         /// The reading this is (MapViewAsks::reading).
         u64 ticket = 0;
+        ReadTimes times;
     };
 
     /// The work of one map job, stage by stage (map_part.cpp).
@@ -314,6 +318,7 @@ private:
     map::MetaInts m_openInts;
     bool m_helperBoxes = false;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
+    ReadTimes m_readTimes;
 };
 
 } // namespace th::app

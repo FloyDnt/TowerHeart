@@ -285,6 +285,12 @@ struct PlacedBounds
 
 [[nodiscard]] PlacedBounds placedBounds(const MapScene& scene);
 
+/// Bytes the CPU side of a map holds in the memory of the process: the
+/// meshes and the pictures of its tiles, water and models (each once, however
+/// many parts share it), the matrices of its instances and markers and its
+/// picks. The containers around them and the parsed file are left out.
+[[nodiscard]] u64 privateBytesOf(const MapScene& scene);
+
 /// Turns the height grid of a map into tiles and, when part of the map lies
 /// under the water level, a water quad. A map that carries no water level gets
 /// one quad per inferred basin instead (map::waterBasins). One cell of the

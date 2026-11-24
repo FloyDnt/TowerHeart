@@ -113,6 +113,7 @@ public:
             return Status(Error(kCancelledMessage));
         }
         m_stages.mark("read");
+        slot.times.readMs = static_cast<double>(m_stages.totalMs());
         m_progress(0.08f, "building the terrain");
         auto scene = std::make_shared<render::MapScene>(render::buildMapScene(*parsed));
         if (scene->tiles.empty()) {
@@ -139,6 +140,7 @@ public:
                   packs.totalBytes >> 20, packs.misses);
         slot.scene = std::move(scene);
         slot.map = std::make_shared<const map::Map>(std::move(*parsed));
+        slot.times.buildMs = static_cast<double>(m_stages.totalMs()) - slot.times.readMs;
         m_progress(1.0f, "done");
         return Status::success();
     }
@@ -505,6 +507,7 @@ void MapPart::adoptMap(quint64 id)
     m_mapBytes = slot->bytes;
     m_mapScripts = slot->scripts;
     m_mapRef = slot->ref;
+    m_readTimes = slot->times;
     m_edits.setOpenMap(m_project.editKey(m_mapRef->file));
     m_mapPick = 0; // the ids of the map before name nothing here
     if (slot->reload) {

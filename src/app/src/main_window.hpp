@@ -13,6 +13,7 @@
 #include <th/render/camera.hpp>
 #include <th/render/map_filter.hpp>
 
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QStringList>
 
@@ -104,6 +105,10 @@ public:
 
     /// The one viewport of the window; --audit perf reads its frames.
     [[nodiscard]] ViewportWidget* viewport() const { return m_viewport; }
+    /// The tabs of the strip, and the one at a place of it brought to the front
+    /// as a click on it brings it: --audit tabs walks them.
+    [[nodiscard]] size_t tabCount() const { return m_tabs.tabs().size(); }
+    void clickTab(size_t place);
 
     /// Switches viewer overlays on from a comma separated list, the way the
     /// --overlays switch spells them: "skeleton" (the pose that is playing),
@@ -258,6 +263,11 @@ public:
     /// part, edits and export, then the strings an --edit sets without --open.
     void applySwitches(Switches switches, std::optional<LayoutPreset> preset);
 
+signals:
+    /// A tab of the viewport brought to the front drew the whole frame of its
+    /// document; the time it took is in the log.
+    void tabBackDrawn();
+
 protected:
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -398,6 +408,9 @@ private:
     void documentFailed(Viewer viewer);
     /// The state of a document about to leave its viewer goes to its tab.
     void documentLeaving(Viewer viewer, const AssetRef& ref);
+    /// The whole frame of the document of the viewport: the tab brought to
+    /// the front (switchClock) is logged with the time it took, split.
+    void viewportFramed(double uploadMs, unsigned slices);
     [[nodiscard]] ParkedState captureState(Viewer viewer, const AssetRef& ref) const;
     [[nodiscard]] MapState captureMapState() const;
     /// The state goes to the wishes the viewer takes once the document has
@@ -594,6 +607,16 @@ private:
     int m_pendingTab = 0;
     /// --tab waits for the document of the last --open.
     bool m_tabAfterOpens = false;
+    /// A tab of the viewport brought to the front, timed from the click to the
+    /// whole frame of its document: the clock, the tab, and whether the
+    /// document was read.
+    struct SwitchClock
+    {
+        QElapsedTimer clock;
+        std::optional<std::uint64_t> tab;
+        bool read = false;
+    };
+    SwitchClock m_switch;
     ToastStack* m_toasts = nullptr;
     ViewportWidget* m_viewport = nullptr;
     TextureDocument* m_texture = nullptr;
