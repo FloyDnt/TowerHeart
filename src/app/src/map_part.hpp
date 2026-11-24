@@ -56,9 +56,9 @@ public:
     /// The same, the open map kept with its scene while its tab is out of
     /// sight (SceneKeeper): another document takes the viewport.
     void park();
-    /// The open map is not kept when it leaves: the pictures of a pack it drew
-    /// changed while its tab stood behind.
-    void dontKeep() { m_keepable = false; }
+    /// What the open map was built from stands now: what a read would be
+    /// built from is the same.
+    [[nodiscard]] bool sourcesStandNow() const;
     /// Drops the map on its way, if one is: the open map stays.
     void cancelOpen();
 
@@ -256,6 +256,8 @@ private:
         /// The reading this is (MapViewAsks::reading).
         u64 ticket = 0;
         ReadTimes times;
+        /// What the scene was built from, stamped by the job as it read.
+        KeptSources sources;
     };
 
     /// The work of one map job, stage by stage (map_part.cpp).
@@ -271,6 +273,7 @@ private:
         std::shared_ptr<const map::MapScriptIndex> scripts;
         AssetRef ref;
         ReadTimes times;
+        KeptSources sources;
     };
     /// The same while its tab is out of sight.
     struct KeptMap final : KeptDocument
@@ -284,8 +287,11 @@ private:
     bool openKept(const project::AssetEntry& entry);
     /// Offers the open map to the keeper as it leaves.
     void keepOpenMap();
-    /// What a map of `ref` drawn with `shape` would be built from now.
-    [[nodiscard]] KeptSources sourcesOf(const AssetRef& ref, std::string shape) const;
+    /// What a read of the files the record `kept` names would be built from
+    /// now, drawn with `shape`.
+    [[nodiscard]] KeptSources sourcesNow(const KeptSources& kept, std::string shape) const;
+    /// The shape of the open map under the switches of now.
+    [[nodiscard]] std::string shownShape() const;
     /// The document becomes the open map.
     void takeMap(MapDocument document);
     /// The open map a new one, not one read again: nothing selected, the
@@ -358,8 +364,8 @@ private:
     bool m_helperBoxes = false;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
     ReadTimes m_readTimes;
-    /// The open map may be kept when it leaves.
-    bool m_keepable = true;
+    /// What the open map was built from.
+    KeptSources m_sources;
 };
 
 } // namespace th::app

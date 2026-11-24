@@ -1,10 +1,13 @@
 #include "model_part.hpp"
 
 #include <th/container/pack.hpp>
+#include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/loader.hpp>
 #include <th/project/installation_packs.hpp>
+
+#include <QElapsedTimer>
 
 #include <algorithm>
 #include <chrono>
@@ -193,7 +196,9 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
                 return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
             };
             progress(0.05f, "reading the pack");
-            const Result<std::shared_ptr<const container::Pack>> pack = m_project.packs().open(packFile);
+            // every pack the scene is built from, stamped as it is opened
+            project::SourceStamps stamps;
+            const Result<std::shared_ptr<const container::Pack>> pack = m_project.packs().open(packFile, &stamps);
             if (!pack) {
                 return Status(pack.error());
             }
@@ -209,7 +214,7 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
             progress(0.5f, "reading meshes, materials, textures and clips");
             // built per job, so the packs it opens fall back to the cache and
             // its eviction as soon as the model is read
-            const project::InstallationPacks source(*index, m_project.packs());
+            const project::InstallationPacks source(*index, m_project.packs(), &stamps);
             // through a cache of its own, which keeps the packs the model drew a picture of
             render::PictureCache pictures;
             render::ModelSceneOptions options;
@@ -223,6 +228,7 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
             }
             slot->scene = std::make_shared<render::ModelScene>(std::move(*built));
             slot->pictureFiles = pictures.files();
+            slot->sources.packs = stamps.take();
             slot->times.buildMs = msSince(started) - slot->times.readMs;
             progress(1.0f, "done");
             return Status::success();
@@ -282,31 +288,46 @@ void ModelPart::letGo()
     refreshMaterial();
 }
 
-KeptSources ModelPart::sourcesOf(const AssetRef& ref) const
+namespace {
+
+std::string shapeOf(bool helperBoxes)
 {
-    // a pack is read as installed with the pictures of its session: those
-    // are followed by the packs drawn, so no bytes of a session stand here
-    KeptSources sources;
-    sources.file = m_project.editKey(ref.file);
-    sources.shape = m_helperBoxes ? "helper boxes shown" : "helper boxes hidden";
-    return sources;
+    return helperBoxes ? "helper boxes shown" : "helper boxes hidden";
+}
+
+} // namespace
+
+KeptSources ModelPart::sourcesNow(const KeptSources& kept) const
+{
+    // a model reads its pack as the pack cache hands it out, the pack of its
+    // session in place of the file: the document is its own pack
+    return restamped(kept, m_project.packs(), Restamp{nullptr, true, shapeOf(m_helperBoxes)});
+}
+
+bool ModelPart::sourcesStandNow() const
+{
+    return m_modelScene && sourcesStand(m_sources, sourcesNow(m_sources));
 }
 
 void ModelPart::keepOpenModel()
 {
-    if (!m_modelScene || !m_modelRef || !m_keepable || m_helperBoxes != m_shownHelperBoxes) {
+    if (!m_modelScene || !m_modelRef) {
         return;
     }
-    KeptSources sources = sourcesOf(*m_modelRef);
-    for (const std::filesystem::path& drawn : m_pictureFiles) {
-        sources.pictureFiles.push_back(m_project.editKey(drawn));
+    // a scene already past what it was built from (a read again was on its
+    // way, or the switch of the helper boxes moved) is let go here
+    if (!sourcesStandNow()) {
+        log::info("model", "{} is not kept: what it was built from changed", m_modelRef->name);
+        return;
     }
+    KeptSources sources = m_sources;
     auto kept = std::make_unique<KeptModel>();
     kept->scene = m_modelScene;
     kept->ref = *m_modelRef;
     kept->pictureFiles = m_pictureFiles;
     kept->animationMatch = m_animationMatch;
     kept->matched = m_matched;
+    kept->sources = sources;
     const KeptOffer offer{m_modelRef->toString(), std::move(sources), m_modelScene.get(),
                           render::privateBytesOf(*m_modelScene)};
     m_project.kept().keep(offer, std::move(kept));
@@ -315,7 +336,10 @@ void ModelPart::keepOpenModel()
 bool ModelPart::openKept(const project::AssetEntry& entry)
 {
     const AssetRef ref = m_project.sharedCatalog()->refOf(entry);
-    const std::unique_ptr<KeptDocument> taken = m_project.kept().take(ref.toString(), sourcesOf(ref));
+    QElapsedTimer compared;
+    compared.start();
+    const std::unique_ptr<KeptDocument> taken =
+        m_project.kept().take(ref.toString(), [this](const KeptSources& kept) { return sourcesNow(kept); });
     auto* kept = dynamic_cast<KeptModel*>(taken.get());
     if (kept == nullptr) {
         return false;
@@ -336,10 +360,10 @@ bool ModelPart::openKept(const project::AssetEntry& entry)
     m_pictureFiles = std::move(kept->pictureFiles);
     m_animationMatch = std::move(kept->animationMatch);
     m_matched = kept->matched;
-    m_shownHelperBoxes = m_helperBoxes;
+    m_sources = std::move(kept->sources);
     m_readTimes = ReadTimes{0.0, 0.0, true}; // nothing was read
-    m_keepable = true;
-    log::info("model", "{} back as it was left, without a read", ref.name);
+    log::info("model", "{} back as it was left, without a read; {} sources compared in {} us", ref.name,
+              m_sources.packs.size() + 1, compared.nsecsElapsed() / 1000);
     beginShowing();
     emit modelOpened(QString::fromStdString(m_modelRef->name));
     finishShowing();
@@ -378,8 +402,16 @@ void ModelPart::takeScene(const std::shared_ptr<ModelSlot>& slot)
     m_modelRef = slot->ref;
     m_pictureFiles = slot->pictureFiles;
     m_readTimes = slot->times;
-    m_shownHelperBoxes = slot->helperBoxes;
-    m_keepable = true;
+    m_sources = slot->sources;
+    m_sources.file = m_project.editKey(slot->ref.file);
+    if (!m_sources.packs.empty()) {
+        m_sources.document = m_sources.packs.front(); // the pack of the model, opened first
+    }
+    m_sources.shape = shapeOf(slot->helperBoxes);
+    m_sources.packFiles.clear();
+    for (const project::SourceStamp& pack : m_sources.packs) {
+        m_sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+    }
     m_matched = false;
     // the record's own clips; the shared ones the match job appends carry a share
     m_animationMatch.assign(m_modelScene->animations.size(), -1.0f);

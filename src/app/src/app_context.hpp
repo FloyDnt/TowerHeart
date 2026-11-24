@@ -141,12 +141,14 @@ public:
     [[nodiscard]] bool viewportReading() const { return m_model.reading() || m_map.reading(); }
     /// The scenes of the documents of the viewport whose tabs are out of sight.
     [[nodiscard]] SceneKeeper& keptScenes() { return m_project.kept(); }
-    /// The document the viewport holds is not kept when it leaves: the
-    /// pictures of a pack it drew changed while its tab stood behind.
-    void dontKeepViewport()
+    /// What the document the viewport holds was built from stands now; true
+    /// when it holds none.
+    [[nodiscard]] bool viewportSourcesStand() const
     {
-        m_map.dontKeep();
-        m_model.dontKeep();
+        if (m_map.scene()) {
+            return m_map.sourcesStandNow();
+        }
+        return !m_model.scene() || m_model.sourcesStandNow();
     }
     /// How long the document the viewport holds took to read and to build.
     [[nodiscard]] ReadTimes viewportReadTimes() const

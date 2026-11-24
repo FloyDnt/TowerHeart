@@ -204,6 +204,13 @@ void KeptAudit::checkStep()
 {
     checkKeys();
     checkItems();
+    // the record of the scene in view against what a read would be built from now
+    const std::optional<std::uint64_t> front = m_window.m_tabs.front();
+    const auto record = front ? m_window.m_tabRecords.find(*front) : m_window.m_tabRecords.end();
+    if (record != m_window.m_tabRecords.end() && record->second.viewer == Viewer::Viewport &&
+        !m_context.viewportSourcesStand()) {
+        fault(record->second.ref.name + " in view, built from what a read would no longer be built from");
+    }
     // what the document in front drew, for the cases that look for a pack
     if (const std::shared_ptr<render::MapScene>& scene = m_context.mapScene(); scene && m_context.mapRef()) {
         if (Document* document = documentOf(*m_context.mapRef())) {

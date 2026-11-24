@@ -1,5 +1,5 @@
 // The keeper of the scenes of tabs out of sight: the budget, the order of the
-// scenes that go, the sources that leave a scene stale, the order of the frees.
+// scenes that go, the record that leaves a scene stale, the order of the frees.
 
 #include "scene_keeper.hpp"
 
@@ -40,6 +40,18 @@ private:
     std::string m_name;
 };
 
+/// A file as installed: a size and a time that stand.
+project::SourceStamp installed(const std::string& path)
+{
+    return project::SourceStamp{path, {}, 10, 1};
+}
+
+/// What a read would be built from now when nothing moved: the record itself.
+KeptSources same(const KeptSources& kept)
+{
+    return kept;
+}
+
 /// What a scene of a test weighs, in megabytes.
 struct Weight
 {
@@ -61,6 +73,9 @@ struct Keeper
     {
         if (sources.file.empty()) {
             sources.file = name + ".omp";
+        }
+        if (sources.document.path.empty()) {
+            sources.document = installed(sources.file);
         }
         keeper.keep(KeptOffer{name, sources, sceneOf(index), weight.privateMb * kMb},
                     std::make_unique<LoggedDocument>(log, name));
@@ -136,52 +151,62 @@ TEST_CASE("a kept scene comes back once, its video side to the scene it belongs 
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
     KeptSources sources;
     sources.file = "Maps/Tower/Tower.omp";
+    sources.document = installed(sources.file);
+    sources.packs = {installed("Env Tower.prp")};
     sources.shape = "state 1";
     k.keep(0, "Tower", {200, 130}, sources);
     CHECK_FALSE(k.keeper.waitsForVideo(k.sceneOf(0)));
 
-    std::unique_ptr<KeptDocument> document = k.keeper.take("Tower", sources);
+    std::unique_ptr<KeptDocument> document = k.keeper.take("Tower", same);
     REQUIRE(document);
     CHECK(k.keeper.count() == 0);
     CHECK(k.keeper.takeVideo(k.sceneOf(1)) == nullptr); // another scene asks
     std::unique_ptr<KeptVideo> video = k.keeper.takeVideo(k.sceneOf(0));
     CHECK(video);
     CHECK(k.keeper.takeVideo(k.sceneOf(0)) == nullptr); // once
-    CHECK(k.keeper.take("Tower", sources) == nullptr);
+    CHECK(k.keeper.take("Tower", same) == nullptr);
     CHECK(k.log.empty());
 }
 
-TEST_CASE("a kept scene whose sources moved is dropped, never handed back", "[keep]")
+TEST_CASE("a kept scene whose record no longer stands is dropped, never handed back", "[keep]")
 {
     Keeper k;
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
     const auto session = std::make_shared<const Bytes>(Bytes{1, 2, 3});
+    const auto shown = std::make_shared<const Bytes>(Bytes{4});
     KeptSources sources;
     sources.file = "Maps/Tower/Tower.omp";
-    sources.sessionBytes = session;
+    sources.document = project::bytesStamp("Tower.omp", session);
+    sources.packs = {installed("Env Tower.prp"), project::SourceStamp{"Env Shared.prp", shown, 0, 0}};
     sources.shape = "state 0";
+    k.keep(0, "Tower", {200, 130}, sources);
+    KeptSources now = sources;
 
     SECTION("a step of the session made new bytes")
     {
-        k.keep(0, "Tower", {200, 130}, sources);
-        KeptSources now = sources;
-        now.sessionBytes = std::make_shared<const Bytes>(*session);
-        CHECK(k.keeper.take("Tower", now) == nullptr);
+        now.document = project::bytesStamp("Tower.omp", std::make_shared<const Bytes>(*session));
     }
     SECTION("the session went: the file reads as installed")
     {
-        k.keep(0, "Tower", {200, 130}, sources);
-        KeptSources now = sources;
-        now.sessionBytes.reset();
-        CHECK(k.keeper.take("Tower", now) == nullptr);
+        now.document = installed("Tower.omp");
+    }
+    SECTION("a pack as installed was written again")
+    {
+        now.packs[0].mtime = 2;
+    }
+    SECTION("the pack of a session shows other pictures")
+    {
+        now.packs[1].shown = std::make_shared<const Bytes>(Bytes{4});
+    }
+    SECTION("the session of a pack went")
+    {
+        now.packs[1] = installed("Env Shared.prp");
     }
     SECTION("the helper boxes or the state shape the build otherwise")
     {
-        k.keep(0, "Tower", {200, 130}, sources);
-        KeptSources now = sources;
         now.shape = "state 0, helper boxes";
-        CHECK(k.keeper.take("Tower", now) == nullptr);
     }
+    CHECK(k.keeper.take("Tower", [&now](const KeptSources&) { return now; }) == nullptr);
     CHECK(k.keeper.count() == 0);
     CHECK(k.log == std::vector<std::string>{"Tower card", "Tower process"});
 }
@@ -192,10 +217,10 @@ TEST_CASE("dropFile ends the scenes of a file and those that drew a picture of i
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
     KeptSources tower;
     tower.file = "Maps/Tower/Tower.omp";
-    tower.pictureFiles = {"Resources/Env Tower.prp"};
+    tower.packFiles = {"Resources/Env Tower.prp"};
     KeptSources halfling;
     halfling.file = "Maps/domain_01/Main Domain/HalflingMain.omp";
-    halfling.pictureFiles = {"Resources/Env Halfling.prp", "Resources/Env Tower.prp"};
+    halfling.packFiles = {"Resources/Env Halfling.prp", "Resources/Env Tower.prp"};
     KeptSources beetle;
     beetle.file = "Resources/Character Beetle.prp";
     k.keep(0, "Tower", {100, 100}, tower);
@@ -226,11 +251,10 @@ TEST_CASE("drop and clear end kept scenes, the card first, and a side never take
     // a video side handed over and never taken goes with the next take
     k.log.clear();
     k.keep(2, "PaladinMain", {100, 100});
-    const std::unique_ptr<KeptDocument> paladin =
-        k.keeper.take("PaladinMain", KeptSources{"PaladinMain.omp", {}, {}, {}});
+    const std::unique_ptr<KeptDocument> paladin = k.keeper.take("PaladinMain", same);
     REQUIRE(paladin);
     CHECK(k.log.empty());
-    CHECK(k.keeper.take("Tower", KeptSources{}) == nullptr);
+    CHECK(k.keeper.take("Tower", same) == nullptr);
     CHECK(k.log == std::vector<std::string>{"PaladinMain card"});
 }
 
@@ -254,11 +278,15 @@ TEST_CASE("a scene kept from the bytes of a session is not handed back once no s
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
     KeptSources edited;
     edited.file = "Tower.omp";
-    edited.sessionBytes = std::make_shared<const Bytes>(Bytes{7});
+    edited.document = project::bytesStamp("Tower.omp", std::make_shared<const Bytes>(Bytes{7}));
     k.keep(0, "Tower", {100, 100}, edited);
     CHECK(k.keeper.dropFile("Tower.omp") == 1);
     k.keep(0, "Tower", {100, 100}, edited);
-    CHECK(k.keeper.take("Tower", KeptSources{"Tower.omp", {}, {}, {}}) == nullptr);
+    CHECK(k.keeper.take("Tower", [](const KeptSources& kept) {
+        KeptSources now = kept;
+        now.document = installed("Tower.omp");
+        return now;
+    }) == nullptr);
     CHECK(k.keeper.count() == 0);
 }
 
@@ -268,7 +296,7 @@ TEST_CASE("dropFile of a pack a scene drew a picture of ends it", "[keep]")
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
     KeptSources beetle;
     beetle.file = "Resources/Character Beetle.prp";
-    beetle.pictureFiles = {"Resources/Character Beetle.prp", "Resources/Env Shared.prp"};
+    beetle.packFiles = {"Resources/Character Beetle.prp", "Resources/Env Shared.prp"};
     k.keep(0, "Green_Beetle", {1, 1}, beetle);
     CHECK(k.keeper.dropFile("Resources/Env Shared.prp") == 1);
     CHECK(k.keeper.count() == 0);
@@ -278,10 +306,15 @@ TEST_CASE("a scene kept under another shape is not handed back, and clear ends e
 {
     Keeper k;
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
-    KeptSources hidden{"Tower.omp", {}, {}, "helper boxes hidden"};
+    KeptSources hidden;
+    hidden.shape = "helper boxes hidden";
     k.keep(0, "Tower", {100, 100}, hidden);
     k.keep(1, "Green_Beetle", {1, 1});
-    CHECK(k.keeper.take("Tower", KeptSources{"Tower.omp", {}, {}, "helper boxes shown"}) == nullptr);
+    CHECK(k.keeper.take("Tower", [](const KeptSources& kept) {
+        KeptSources now = kept;
+        now.shape = "helper boxes shown";
+        return now;
+    }) == nullptr);
     k.keeper.clear();
     CHECK(k.keeper.count() == 0);
 }
@@ -296,7 +329,7 @@ TEST_CASE("scenes dropped all at once are freed one at a time", "[keep]")
     k.keeper.dropAllLater();
     CHECK(k.keeper.count() == 0);
     CHECK_FALSE(k.keeper.holds("Tower"));
-    CHECK(k.keeper.take("Tower", KeptSources{"Tower.omp", {}, {}, {}}) == nullptr);
+    CHECK(k.keeper.take("Tower", same) == nullptr);
     CHECK(k.log.empty());
     CHECK(k.keeper.releaseOne());
     CHECK(k.log.size() == 2);

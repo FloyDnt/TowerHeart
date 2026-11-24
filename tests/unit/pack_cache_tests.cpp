@@ -1,3 +1,4 @@
+#include "scene_keeper.hpp"
 #include "test_env.hpp"
 
 #include <th/core/byte_writer.hpp>
@@ -81,7 +82,128 @@ std::vector<std::filesystem::path> gamePacks(const std::filesystem::path& root)
     return packs;
 }
 
+/// The record of a map scene as its job makes it: the bytes it was given (null:
+/// the file read as installed) and every pack as the cache handed it out.
+app::KeptSources recordOf(project::PackCache& cache, const std::filesystem::path& map,
+                          const std::shared_ptr<const Bytes>& session, const std::vector<std::filesystem::path>& packs)
+{
+    app::KeptSources record;
+    record.file = "Tower.omp";
+    record.document = session ? project::bytesStamp(map, session) : project::fileStamp(map);
+    project::SourceStamps stamps;
+    for (const std::filesystem::path& pack : packs) {
+        REQUIRE(cache.open(pack, &stamps));
+    }
+    record.packs = stamps.take();
+    return record;
+}
+
+/// Whether `record` stands against what a read would be built from now, the
+/// session of the map being `session`.
+bool standsNow(const app::KeptSources& record, const project::PackCache& cache,
+               const std::shared_ptr<const Bytes>& session)
+{
+    return app::sourcesStand(record, app::restamped(record, cache, app::Restamp{session, false, {}}));
+}
+
+/// Moves the write time of a file on by two seconds, as a copy over it does.
+void touch(const std::filesystem::path& path)
+{
+    std::error_code ec;
+    const std::filesystem::file_time_type stamp = std::filesystem::last_write_time(path, ec);
+    REQUIRE_FALSE(ec);
+    std::filesystem::last_write_time(path, stamp + std::chrono::seconds(2), ec);
+    REQUIRE_FALSE(ec);
+}
+
 } // namespace
+
+TEST_CASE("the record of a scene read from a session falls when the edits are discarded", "[keep][packs]")
+{
+    const std::filesystem::path folder = scratchFolder("th_kept_record_discard");
+    const std::filesystem::path map = folder / "Tower.omp";
+    REQUIRE(file::writeAll(map, Bytes{1, 2, 3}));
+    const std::filesystem::path pack = writePack(folder, "Env.prp", 1, 2);
+    project::PackCache cache;
+    const auto session = std::make_shared<const Bytes>(Bytes{1, 2, 4});
+    const app::KeptSources record = recordOf(cache, map, session, {pack});
+    CHECK(standsNow(record, cache, session));
+    // discarded while its read again was on its way: no session stands now,
+    // and the scene shows the edits the record says it was built from
+    CHECK_FALSE(standsNow(record, cache, nullptr));
+    // a record made when the tab leaves, from the state of that moment, would
+    // stand: the moment it is made is what tells
+    const app::KeptSources atLeave = recordOf(cache, map, nullptr, {pack});
+    CHECK(standsNow(atLeave, cache, nullptr));
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("the record of a scene falls when the pictures of a pack it drew change", "[keep][packs]")
+{
+    const std::filesystem::path folder = scratchFolder("th_kept_record_pictures");
+    const std::filesystem::path map = folder / "Tower.omp";
+    REQUIRE(file::writeAll(map, Bytes{1, 2, 3}));
+    const std::filesystem::path pack = writePack(folder, "Env.prp", 1, 2);
+    project::PackCache cache;
+    const app::KeptSources installed = recordOf(cache, map, nullptr, {pack});
+    CHECK(standsNow(installed, cache, nullptr));
+
+    // a session of the pack shows new pictures in place of the file
+    Result<container::Pack> first = container::Pack::fromMemory(buildPack(1, "Env", 2), pack);
+    REQUIRE(first);
+    auto shown = std::make_shared<const container::Pack>(std::move(*first));
+    cache.show(pack, shown);
+    CHECK_FALSE(standsNow(installed, cache, nullptr));
+    const app::KeptSources drawnShown = recordOf(cache, map, nullptr, {pack});
+    CHECK(standsNow(drawnShown, cache, nullptr));
+
+    // a second step of that session, and the session gone
+    Result<container::Pack> second = container::Pack::fromMemory(buildPack(1, "Env", 2), pack);
+    REQUIRE(second);
+    cache.show(pack, std::make_shared<const container::Pack>(std::move(*second)));
+    CHECK_FALSE(standsNow(drawnShown, cache, nullptr));
+    cache.show(pack, nullptr);
+    CHECK_FALSE(standsNow(drawnShown, cache, nullptr));
+    CHECK(standsNow(installed, cache, nullptr));
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("the record of a scene a read again was to replace falls with the step that called the read", "[keep][packs]")
+{
+    const std::filesystem::path folder = scratchFolder("th_kept_record_step");
+    const std::filesystem::path map = folder / "Tower.omp";
+    REQUIRE(file::writeAll(map, Bytes{1, 2, 3}));
+    project::PackCache cache;
+    const auto before = std::make_shared<const Bytes>(Bytes{1, 2, 4});
+    const auto after = std::make_shared<const Bytes>(Bytes{1, 2, 4});
+    const app::KeptSources record = recordOf(cache, map, before, {});
+    CHECK(standsNow(record, cache, before));
+    // the same bytes made again by a step are other bytes
+    CHECK_FALSE(standsNow(record, cache, after));
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("the record of a scene of files as installed falls when a file is written under it", "[keep][packs]")
+{
+    const std::filesystem::path folder = scratchFolder("th_kept_record_installed");
+    const std::filesystem::path map = folder / "Tower.omp";
+    REQUIRE(file::writeAll(map, Bytes{1, 2, 3}));
+    const std::filesystem::path pack = writePack(folder, "Env.prp", 1, 2);
+    project::PackCache cache;
+    const app::KeptSources record = recordOf(cache, map, nullptr, {pack});
+    CHECK(standsNow(record, cache, nullptr));
+
+    SECTION("the map carried in by hand")
+    {
+        REQUIRE(file::writeAll(map, Bytes{1, 2, 3, 4}));
+    }
+    SECTION("a pack copied over its file")
+    {
+        touch(pack);
+    }
+    CHECK_FALSE(standsNow(record, cache, nullptr));
+    std::filesystem::remove_all(folder);
+}
 
 TEST_CASE("PackCache hands the same pack to every caller", "[packs]")
 {

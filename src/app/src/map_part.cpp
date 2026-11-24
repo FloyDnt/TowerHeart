@@ -58,15 +58,16 @@ private:
 class CachePacks final : public render::PackOpener
 {
 public:
-    explicit CachePacks(project::PackCache& cache) : m_cache(cache) {}
+    CachePacks(project::PackCache& cache, project::SourceStamps& stamps) : m_cache(cache), m_stamps(stamps) {}
 
     [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& file) override
     {
-        return m_cache.open(file);
+        return m_cache.open(file, &m_stamps);
     }
 
 private:
     project::PackCache& m_cache;
+    project::SourceStamps& m_stamps;
 };
 
 /// "x,y,z" with nine significant digits, the form valueText() gives a float
@@ -139,6 +140,7 @@ public:
         if (Status placed = placeObjects(catalog, *parsed, *scene); !placed) {
             return placed;
         }
+        slot.sources.packs = m_stamps.take(); // every pack the scene was built from, as it was opened
         m_progress(0.98f, "reading the scripts of the map");
         slot.scripts = std::make_shared<const map::MapScriptIndex>(map::MapScriptIndex::build(*parsed));
         scene->calls = map::buildScriptCalls(*parsed, *slot.scripts);
@@ -162,8 +164,10 @@ private:
     Result<map::Map> read(const std::filesystem::path& path, const std::shared_ptr<const Bytes>& bytes, MapSlot& slot)
     {
         // an edited map is read from the bytes of its session, the file
-        // on disk is the original
+        // on disk is the original; the stamp of the file is taken before it
+        // is read
         std::shared_ptr<const Bytes> data = bytes;
+        slot.sources.document = data ? project::bytesStamp(path, data) : project::fileStamp(path);
         if (!data) {
             Result<Bytes> read = file::readAll(path);
             if (!read) {
@@ -199,8 +203,8 @@ private:
         m_stages.mark("chunk index");
         // built per job, so the packs it opens fall back to the cache and
         // its eviction as soon as the map is read
-        const project::InstallationPacks source(*chunks, m_project.packs());
-        CachePacks opener(m_project.packs());
+        const project::InstallationPacks source(*chunks, m_project.packs(), &m_stamps);
+        CachePacks opener(m_project.packs(), m_stamps);
         render::MapObjectOptions options;
         options.source = &source;
         options.progress = [this](size_t done, size_t total) {
@@ -287,6 +291,7 @@ private:
     const JobsPart::JobProgress& m_progress;
     const CancelToken& m_cancel;
     StageClock m_stages;
+    project::SourceStamps m_stamps;
 };
 
 MapPart::MapPart(JobsPart& jobs, ProjectPart& project, EditsPart& edits, QObject* parent)
@@ -505,46 +510,49 @@ void MapPart::letGo()
     emit mapClosed();
 }
 
-KeptSources MapPart::sourcesOf(const AssetRef& ref, std::string shape) const
+KeptSources MapPart::sourcesNow(const KeptSources& kept, std::string shape) const
 {
-    KeptSources sources;
-    sources.file = m_project.editKey(ref.file);
-    const EditSessions::Session session = m_edits.sessions().find(sources.file);
-    if (session) {
-        sources.sessionBytes = session->sharedBytes();
-    }
-    sources.shape = std::move(shape);
-    return sources;
+    const EditSessions::Session session = m_edits.sessions().find(kept.file);
+    return restamped(kept, m_project.packs(),
+                     Restamp{session ? session->sharedBytes() : nullptr, false, std::move(shape)});
+}
+
+std::string MapPart::shownShape() const
+{
+    const render::MapObjects& objects = m_mapScene->objects;
+    return shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, m_helperBoxes);
+}
+
+bool MapPart::sourcesStandNow() const
+{
+    return m_mapScene && sourcesStand(m_sources, sourcesNow(m_sources, shownShape()));
 }
 
 void MapPart::keepOpenMap()
 {
-    if (!m_mapScene || !m_mapRef || !m_mapBytes || !m_keepable) {
+    if (!m_mapScene || !m_mapRef || !m_mapBytes) {
         return;
     }
-    const render::MapObjects& objects = m_mapScene->objects;
-    KeptSources sources = sourcesOf(
-        *m_mapRef, shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, objects.helperBoxes));
-    if (sources.sessionBytes && sources.sessionBytes != m_mapBytes) {
-        return; // the session went past what the scene shows
-    }
-    for (const std::filesystem::path& drawn : objects.pictureFiles) {
-        sources.pictureFiles.push_back(m_project.editKey(drawn));
-    }
-    if (!m_mapScene->terrain.pack.empty()) {
-        sources.pictureFiles.push_back(m_project.editKey(m_mapScene->terrain.pack));
+    // a scene already past what it was built from (a read again was on its
+    // way) is let go here rather than kept to be refused
+    if (!sourcesStandNow()) {
+        log::info("map", "{} is not kept: what it was built from changed", m_mapRef->name);
+        return;
     }
     const u64 bytes = render::privateBytesOf(*m_mapScene) + m_mapBytes->size();
-    const KeptOffer offer{m_mapRef->toString(), std::move(sources), m_mapScene.get(), bytes};
-    m_project.kept().keep(offer, std::make_unique<KeptMap>(
-                                     MapDocument{m_map, m_mapBytes, m_mapScene, m_mapScripts, *m_mapRef, m_readTimes}));
+    const KeptOffer offer{m_mapRef->toString(), m_sources, m_mapScene.get(), bytes};
+    m_project.kept().keep(offer, std::make_unique<KeptMap>(MapDocument{m_map, m_mapBytes, m_mapScene, m_mapScripts,
+                                                                       *m_mapRef, m_readTimes, m_sources}));
 }
 
 bool MapPart::openKept(const project::AssetEntry& entry)
 {
     const AssetRef ref = m_project.sharedCatalog()->refOf(entry);
     const std::string shape = shapeOf(MapView{m_openState, m_openStage, m_openInts}, m_helperBoxes);
-    const std::unique_ptr<KeptDocument> taken = m_project.kept().take(ref.toString(), sourcesOf(ref, shape));
+    QElapsedTimer compared;
+    compared.start();
+    const std::unique_ptr<KeptDocument> taken = m_project.kept().take(
+        ref.toString(), [this, &shape](const KeptSources& kept) { return sourcesNow(kept, shape); });
     auto* kept = dynamic_cast<KeptMap*>(taken.get());
     if (kept == nullptr) {
         return false;
@@ -561,9 +569,12 @@ bool MapPart::openKept(const project::AssetEntry& entry)
         emit mapLeaving();
         keepOpenMap();
     }
+    const size_t sources = kept->document.sources.packs.size() + 1;
+    const qint64 comparedUs = compared.nsecsElapsed() / 1000;
     takeMap(std::move(kept->document));
     m_readTimes = ReadTimes{0.0, 0.0, true}; // nothing was read
-    log::info("map", "{} back as it was left, without a read", ref.name);
+    log::info("map", "{} back as it was left, without a read; {} sources compared in {} us", ref.name, sources,
+              comparedUs);
     showOpened();
     if (pendingScript) {
         emit scriptDue(*pendingScript);
@@ -580,7 +591,7 @@ void MapPart::takeMap(MapDocument document)
     m_mapScripts = std::move(document.scripts);
     m_mapRef = std::move(document.ref);
     m_readTimes = document.times;
-    m_keepable = true;
+    m_sources = std::move(document.sources);
     m_edits.setOpenMap(m_project.editKey(m_mapRef->file));
     m_mapPick = 0; // the ids of the map before name nothing here
 }
@@ -624,7 +635,15 @@ void MapPart::adoptMap(quint64 id)
         emit mapLeaving();
         keepOpenMap();
     }
-    takeMap(MapDocument{slot->map, slot->bytes, slot->scene, slot->scripts, slot->ref, slot->times});
+    KeptSources sources = std::move(slot->sources);
+    sources.file = m_project.editKey(slot->ref.file);
+    const render::MapObjects& objects = slot->scene->objects;
+    sources.shape = shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, objects.helperBoxes);
+    for (const project::SourceStamp& pack : sources.packs) {
+        sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+    }
+    takeMap(
+        MapDocument{slot->map, slot->bytes, slot->scene, slot->scripts, slot->ref, slot->times, std::move(sources)});
     if (slot->reload) {
         // the same file read again after an edit: the entities selected before
         // are found by their ids, which the edit left where they were
@@ -1131,6 +1150,8 @@ bool MapPart::patchMap(EditsPart::StepMap& parsed, const std::vector<EditSession
     m_map = std::move(parsed.map);
     m_mapBytes = std::move(parsed.bytes);
     m_mapScripts = std::move(parsed.scripts);
+    // the scene is now built from the bytes of the session after the step
+    m_sources.document = project::bytesStamp(file::fromUtf8(m_sources.document.path), m_mapBytes);
     log::info("edit", "scene updated in place in {} ms ({} {})", clock.elapsed(), updates.size(),
               updates.size() == 1 ? "change" : "changes");
     m_mapPick = 0; // the pick ids were numbered again

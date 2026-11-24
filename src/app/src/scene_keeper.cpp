@@ -1,5 +1,7 @@
 #include "scene_keeper.hpp"
 
+#include <th/core/file.hpp>
+
 #include <algorithm>
 #include <utility>
 
@@ -7,7 +9,35 @@ namespace th::app {
 
 bool sourcesStand(const KeptSources& kept, const KeptSources& current)
 {
-    return kept.file == current.file && kept.sessionBytes == current.sessionBytes && kept.shape == current.shape;
+    if (kept.file != current.file || kept.shape != current.shape || !sameSource(kept.document, current.document) ||
+        kept.packs.size() != current.packs.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < kept.packs.size(); ++i) {
+        if (!sameSource(kept.packs[i], current.packs[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+KeptSources restamped(const KeptSources& kept, const project::PackCache& packs, Restamp now)
+{
+    KeptSources out;
+    out.file = kept.file;
+    const std::filesystem::path document = file::fromUtf8(kept.document.path);
+    if (now.documentIsPack) {
+        out.document = packs.stamp(document);
+    } else {
+        out.document = now.session ? project::bytesStamp(document, now.session) : project::fileStamp(document);
+    }
+    out.packs.reserve(kept.packs.size());
+    for (const project::SourceStamp& pack : kept.packs) {
+        out.packs.push_back(packs.stamp(file::fromUtf8(pack.path)));
+    }
+    out.packFiles = kept.packFiles;
+    out.shape = std::move(now.shape);
+    return out;
 }
 
 SceneKeeper::~SceneKeeper()
@@ -67,7 +97,7 @@ bool SceneKeeper::keepVideo(const void* scene, std::unique_ptr<KeptVideo> video,
     return holds(key);
 }
 
-std::unique_ptr<KeptDocument> SceneKeeper::take(const std::string& key, const KeptSources& current)
+std::unique_ptr<KeptDocument> SceneKeeper::take(const std::string& key, const SourcesNow& now)
 {
     m_handover.reset();
     m_handoverScene = nullptr;
@@ -76,7 +106,7 @@ std::unique_ptr<KeptDocument> SceneKeeper::take(const std::string& key, const Ke
     if (found == m_entries.end()) {
         return nullptr;
     }
-    if (!sourcesStand(found->sources, current)) {
+    if (!now || !sourcesStand(found->sources, now(found->sources))) {
         erase(static_cast<size_t>(found - m_entries.begin()));
         return nullptr;
     }
@@ -102,7 +132,7 @@ size_t SceneKeeper::dropFile(const std::string& file)
     for (size_t i = m_entries.size(); i-- > 0;) {
         const KeptSources& sources = m_entries[i].sources;
         const bool drew =
-            std::find(sources.pictureFiles.begin(), sources.pictureFiles.end(), file) != sources.pictureFiles.end();
+            std::find(sources.packFiles.begin(), sources.packFiles.end(), file) != sources.packFiles.end();
         if (sources.file == file || drew) {
             erase(i);
             ++dropped;

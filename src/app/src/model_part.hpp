@@ -50,9 +50,9 @@ public:
     /// sight (SceneKeeper): another document takes the viewport. Its clock
     /// stands until it is back.
     void park();
-    /// The open model is not kept when it leaves: the pictures of a pack it
-    /// drew changed while its tab stood behind.
-    void dontKeep() { m_keepable = false; }
+    /// What the open model was built from stands now: what a read would be
+    /// built from is the same.
+    [[nodiscard]] bool sourcesStandNow() const;
     /// Reads the open model again where it stands: the clip, its time and the
     /// part stay, and modelReread() replaces the scene (the viewport keeps its
     /// camera). The pictures of a pack it drew may have changed.
@@ -162,6 +162,8 @@ private:
         bool again = false; // the open model read again (readAgain())
         std::vector<std::filesystem::path> pictureFiles;
         ReadTimes times;
+        /// What the scene was built from, stamped by the job as it read.
+        KeptSources sources;
     };
 
     /// Result slot of the material job, and of the second job that decodes the
@@ -198,6 +200,7 @@ private:
         std::vector<std::filesystem::path> pictureFiles;
         std::vector<float> animationMatch;
         bool matched = false;
+        KeptSources sources;
     };
 
     /// The model of `entry` as it was left, when the keeper holds it and what
@@ -205,8 +208,8 @@ private:
     bool openKept(const project::AssetEntry& entry);
     /// Offers the open model to the keeper as it leaves.
     void keepOpenModel();
-    /// What a model of `ref` would be built from now.
-    [[nodiscard]] KeptSources sourcesOf(const AssetRef& ref) const;
+    /// What a read of the files the record `kept` names would be built from now.
+    [[nodiscard]] KeptSources sourcesNow(const KeptSources& kept) const;
     /// The open model goes; modelClosed().
     void letGo();
     /// Around the signal that names a model taken: the part and the player
@@ -265,9 +268,8 @@ private:
     /// The shared clips of the open model are matched; the open model may be
     /// kept when it leaves.
     bool m_matched = false;
-    bool m_keepable = true;
-    /// The switch of the helper boxes the open model was built under.
-    bool m_shownHelperBoxes = false;
+    /// What the open model was built from.
+    KeptSources m_sources;
 };
 
 } // namespace th::app

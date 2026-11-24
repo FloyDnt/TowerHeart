@@ -1,6 +1,7 @@
 #pragma once
 
 #include <th/core/types.hpp>
+#include <th/project/pack_cache.hpp>
 
 #include <functional>
 #include <memory>
@@ -33,22 +34,32 @@ public:
     virtual ~KeptVideo() = default;
 };
 
-/// What a kept scene was built from besides the state of its tab: it stands
-/// only while all of this stands.
+/// The record of what a scene was built from besides the state of its tab,
+/// made where the scene is built and written again by a step that patches it
+/// in place: the scene stands only while all of this stands.
 struct KeptSources
 {
     /// The edit key of the file of the document.
     std::string file;
-    /// The bytes of the edit session the document was read from; null when it
-    /// was read from the file as installed. Compared by identity: a step of
-    /// the session makes new bytes.
-    std::shared_ptr<const void> sessionBytes;
-    /// The edit keys of the packs whose pictures the scene drew.
-    std::vector<std::string> pictureFiles;
+    /// What the document was read from: the bytes of its session, by identity,
+    /// or the file as installed, by its size and time (a map); a model reads
+    /// its pack, which `packs` holds.
+    project::SourceStamp document;
+    /// Every pack the build opened (its models, its pictures, a model's own
+    /// pack), as the pack cache handed it out: the pack of a session by
+    /// identity, else the size and the time of the file.
+    std::vector<project::SourceStamp> packs;
+    /// The edit keys of those packs: a step or new pictures in one of them
+    /// end the scene at once (dropFile), before any comparison.
+    std::vector<std::string> packFiles;
     /// The switches that shaped the build (the helper boxes, the structure
     /// state, the stage and its ints of a map), as one text.
     std::string shape;
 };
+
+/// What a read would be built from now, for the files `kept` names: its
+/// document and its packs stamped again, the shape of now.
+using SourcesNow = std::function<KeptSources(const KeptSources& kept)>;
 
 /// A document offered to the keeper: the key of its tab, what its scene was
 /// built from, the identity of its scene (what its video side is found by)
@@ -109,9 +120,10 @@ public:
     /// budget cannot hold it.
     bool keepVideo(const void* scene, std::unique_ptr<KeptVideo> video, u64 bytes);
 
-    /// The document of `key` when it is kept and its sources are `current`;
-    /// a stale one is dropped. Its video side waits for takeVideo().
-    [[nodiscard]] std::unique_ptr<KeptDocument> take(const std::string& key, const KeptSources& current);
+    /// The document of `key` when it is kept and its record stands against
+    /// what `now` stamps for it; a stale one is dropped. Its video side waits
+    /// for takeVideo().
+    [[nodiscard]] std::unique_ptr<KeptDocument> take(const std::string& key, const SourcesNow& now);
     /// The video side of the document take() gave last, when its scene is
     /// `scene`; null otherwise. A side left untaken goes with the next take().
     [[nodiscard]] std::unique_ptr<KeptVideo> takeVideo(const void* scene);
@@ -165,9 +177,21 @@ private:
     std::vector<Entry> m_leaving;
 };
 
-/// Whether `kept` still describes what a document would be built from now,
-/// `current`: the same session bytes, the same shape. The pictures are
-/// followed by dropFile(), as they change.
+/// Whether the record `kept` still describes what a document would be built
+/// from now, `current`: the same file, the same document and packs stamp for
+/// stamp, the same shape.
 [[nodiscard]] bool sourcesStand(const KeptSources& kept, const KeptSources& current);
+
+/// The record `kept` stamped again for now: the document by the bytes of its
+/// session now (`session`; null: the file as installed), or as `packs` hands
+/// it out when the document is a pack (a model), every pack as `packs` hands
+/// it out now, the shape of now.
+struct Restamp
+{
+    std::shared_ptr<const void> session;
+    bool documentIsPack = false;
+    std::string shape;
+};
+[[nodiscard]] KeptSources restamped(const KeptSources& kept, const project::PackCache& packs, Restamp now);
 
 } // namespace th::app
