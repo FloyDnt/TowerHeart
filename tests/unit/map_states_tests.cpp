@@ -33,6 +33,7 @@ namespace {
 
 constexpr u32 kThroneEntity = 33'554'446; // BLOCK_025, template 163578639
 constexpr u32 kHullEntity = 33'554'468;   // Tower_Exterior_HullArea1Broken_004, model OBJ\23
+constexpr u32 kVisionBlock = 33'554'648;  // VISIONBLOCK, template Vision Block, the stand-in alone
 const std::string kStandIn{map::kStateStandIn};
 
 /// The objects of the tower drawn as `options` say, with their markers and picks.
@@ -132,10 +133,8 @@ void checkThrone(const render::MapScene& built, const Vec3& place, const std::st
     const geometry::Obb box = render::mapPickBounds(built, *pick);
     const glm::vec3 half(box.halfSize.x, box.halfSize.y, box.halfSize.z);
     CHECK(half == (model.boundsMax - model.boundsMin) * 0.5f);
-    // the invisible walk planes of the tower still draw the stand-in
-    const render::MapModel* standIn = modelNamed(built, kStandIn);
-    REQUIRE(standIn != nullptr);
-    CHECK(half != (standIn->boundsMax - standIn->boundsMin) * 0.5f);
+    // the stand-in, which only the helper boxes shown draw, is nowhere
+    CHECK(modelNamed(built, kStandIn) == nullptr);
     // the box of the throne mesh alone: the helper box at the origin of the
     // piece stays out of it (it read 28.95, 28.93 and 29.46 with the box)
     const float pivot = pivotOf(built, *pick, place);
@@ -168,12 +167,18 @@ TEST_CASE("a piece draws the model of the state shown, a piece without states it
     CHECK(map::drawnModel(throne, 0) == "[TEST]OBJ\\10");
     CHECK(map::drawnModel(throne, 1) == "[TEST]OBJ\\11");
     CHECK(map::drawnModel(throne, 2).empty()); // nothing but the stand-in
+    CHECK(map::standInModel(throne, 2) == kStandIn);
+    CHECK(map::standInModel(throne, 1).empty());
+    CHECK(map::standInModel(throne, 9).empty()); // outside the list: no model at all
 
-    // a stand-in without states (the invisible walk planes) draws it as before
+    // the stand-in without states (the invisible walk planes) draws nothing
+    // either: the helper boxes shown draw it
     map::ObjectTemplate walkPlane = throne;
     walkPlane.states.clear();
-    CHECK(map::drawnModel(walkPlane, 0) == kStandIn);
-    CHECK(map::drawnModel(walkPlane, 5) == kStandIn);
+    CHECK(map::drawnModel(walkPlane, 0).empty());
+    CHECK(map::drawnModel(walkPlane, std::nullopt).empty());
+    CHECK(map::standInModel(walkPlane, 5) == kStandIn);
+    CHECK(map::standInModel(walkPlane, std::nullopt) == kStandIn);
 
     map::ObjectTemplate pine;
     pine.modelChunk = "[TEST]OBJ\\3";
@@ -243,14 +248,14 @@ TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]"
     // model whose mesh no pack holds (they stand as markers)
     CHECK(drawnPieces(broken, index) == 122);
     // and the cage of the jewel, a prop whose field 31 is the stand-in, while
-    // no stage gives it a state
-    CHECK(broken.objects.undrawn.size() == 152 - 127 + 1);
+    // no stage gives it a state, and the 58 pieces of the stand-in alone
+    CHECK(broken.objects.undrawn.size() == 152 - 127 + 1 + 58);
     checkThrone(broken, throne->position, "[OVERLORDTOWER_BROKEN_OPTIMIZED]OBJ\\140");
     checkUndrawn(broken);
 
     const render::MapScene fixed = towerIn(*tower, index, *installation, 1);
     CHECK(drawnPieces(fixed, index) == 56);
-    CHECK(fixed.objects.undrawn.size() == 152 - 56 + 1);
+    CHECK(fixed.objects.undrawn.size() == 152 - 56 + 1 + 58);
     checkThrone(fixed, throne->position, "[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\141");
     checkUndrawn(fixed);
 
@@ -279,6 +284,50 @@ std::string drawnChunk(const render::MapScene& built, u32 entityId)
 }
 
 } // namespace
+
+TEST_CASE("the stand-in of the tower draws nothing unless the helper boxes are shown", "[render][map][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const TemplateFixture& templates = TemplateFixture::instance();
+    REQUIRE(templates.index() != nullptr);
+    const map::TemplateIndex& index = *templates.index();
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    const Result<map::Map> tower = map::loadMap(mapFile(root, "Tower", "Tower.omp"));
+    REQUIRE(tower);
+
+    // the 58 pieces whose template lists no states and names the stand-in: 55
+    // invisible walk planes, 2 skewed ones and the vision block by the Heart
+    size_t without = 0;
+    for (const map::EntityGroup& group : tower->groups) {
+        for (const map::Entity& entity : group.entities) {
+            const map::ObjectTemplate* tpl = index.find(entity.templateId);
+            without += tpl != nullptr && !tpl->hasStates() && tpl->modelChunk == kStandIn ? 1 : 0;
+        }
+    }
+    CHECK(without == 58);
+
+    // hidden: none drawn, each held by a pick no click names, no marker
+    const render::MapScene hidden = towerIn(*tower, index, *installation, 0);
+    CHECK(modelNamed(hidden, kStandIn) == nullptr);
+    CHECK(hidden.objects.undrawn.size() == 152 - 127 + 1 + 58);
+    const render::MapPick* vision = pickOf(hidden, kVisionBlock);
+    REQUIRE(vision != nullptr);
+    CHECK(vision->undrawn >= 0);
+    checkUndrawn(hidden);
+
+    // shown: the stand-in drawn and picked wherever a piece names it
+    render::MapObjectOptions options;
+    options.helperBoxes = true;
+    const render::MapScene shown = towerWith(*tower, index, *installation, std::move(options));
+    const render::MapModel* standIn = modelNamed(shown, kStandIn);
+    REQUIRE(standIn != nullptr);
+    // the 58, the 23 pieces whose state 0 falls back to it and the cage of the
+    // jewel; the two whose template names no model at all stay undrawn
+    CHECK(standIn->instances.size() == 58 + 23 + 1);
+    CHECK(shown.objects.undrawn.size() == 2);
+    CHECK(drawnChunk(shown, kVisionBlock) == kStandIn);
+}
 
 TEST_CASE("the props of a map take the states a stage gives them", "[render][map][stage][game]")
 {

@@ -629,3 +629,124 @@ TEST_CASE("census of the helper boxes of the models", "[.sweep][model][game]")
     }
     CHECK(towerBoxes == 16);
 }
+
+namespace {
+
+/// A model record of helper boxes alone: the packs that hold it, its name, the
+/// names of its meshes and the materials its slots name.
+struct AloneModel
+{
+    std::set<std::string> packs;
+    std::string name;
+    std::set<std::string> meshes;
+    std::set<std::string> materials;
+    bool volumes = false;
+};
+
+void collectAlone(std::map<std::string, AloneModel>& out, const geometry::GeometryLoader& loader,
+                  const std::string& pack, const geometry::Model& model)
+{
+    AloneModel found;
+    for (const geometry::ModelMesh& slot : model.meshes) {
+        if (!slot.mesh) {
+            continue;
+        }
+        if (!render::isHelperBox(*slot.mesh)) {
+            return;
+        }
+        found.meshes.insert(slot.mesh->name);
+        found.materials.insert(
+            materialName(loader, slot.materialChunk.empty() ? slot.mesh->materialChunk : slot.materialChunk));
+        found.volumes = found.volumes || !slot.mesh->boxes.empty();
+    }
+    if (!found.meshes.empty()) {
+        AloneModel& kept = out.emplace(model.chunk, std::move(found)).first->second;
+        kept.packs.insert(pack);
+        kept.name = model.name;
+    }
+}
+
+/// Every place a map names a model of helper boxes alone: the model of the
+/// template, or the link of a state.
+std::vector<std::string> alonePlaces(const std::map<std::string, AloneModel>& alone, const map::Map& m,
+                                     const std::string& name)
+{
+    const map::TemplateIndex& index = *TemplateFixture::instance().index();
+    std::vector<std::string> out;
+    for (const map::EntityGroup& group : m.groups) {
+        for (const map::Entity& entity : group.entities) {
+            const map::ObjectTemplate* tpl = index.find(entity.templateId);
+            for (size_t n = 0; tpl != nullptr && n <= tpl->states.size(); ++n) {
+                const std::string& chunk = n == 0 ? tpl->modelChunk : tpl->states[n - 1].chunk;
+                const auto found = alone.find(chunk);
+                if (found == alone.end()) {
+                    continue;
+                }
+                const AloneModel& model = found->second;
+                out.push_back(name + "\t" + group.name + "\t" + std::to_string(entity.id) + "\t" + entity.scriptName +
+                              "\t" + tpl->name + "\t" + (n == 0 ? "template" : "state " + std::to_string(n - 1)) +
+                              "\t" + chunk + "\t" + model.name + "\t" + *model.meshes.begin() + "\t" +
+                              *model.materials.begin() + "\t" + (model.volumes ? "volumes" : "-") + "\t" +
+                              std::to_string(entity.position.x) + "," + std::to_string(entity.position.y) + "," +
+                              std::to_string(entity.position.z));
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("research: the models of helper boxes alone the maps place", "[research][.sweep]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    REQUIRE(TemplateFixture::instance().index() != nullptr);
+    std::map<std::string, AloneModel> alone;
+    std::vector<std::string> lines;
+    std::vector<ContentFile> maps;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind == ContentKind::Map) {
+            maps.push_back(f);
+        } else if (f.kind == ContentKind::ResourcePack) {
+            const Result<std::shared_ptr<const container::Pack>> pack = installation->packs.open(f.path);
+            REQUIRE(pack);
+            const geometry::GeometryLoader loader(**pack, installation->source.get());
+            for (const container::AssetRecord* record : loader.models()) {
+                if (const Result<geometry::Model> model = loader.loadModel(record->chunk); model) {
+                    collectAlone(alone, loader, file::toUtf8(f.relative.filename()), *model);
+                }
+            }
+        }
+    }
+    for (const auto& [chunk, model] : alone) {
+        lines.push_back("model\t" + chunk + "\t" + model.name + "\t" + std::to_string(model.packs.size()) + "\t" +
+                        *model.meshes.begin() + "\t" + *model.materials.begin());
+    }
+    size_t places = 0;
+    for (const ContentFile& f : maps) {
+        const Result<map::Map> m = map::loadMap(f.path);
+        REQUIRE(m);
+        for (std::string& line : alonePlaces(alone, *m, file::toUtf8(f.relative.filename()))) {
+            lines.push_back("place\t" + std::move(line));
+            ++places;
+        }
+    }
+    std::string text;
+    for (const std::string& line : lines) {
+        text += line + "\n";
+    }
+    REQUIRE(file::writeAll(scratchFolder("th_helper_alone") / "alone.tsv", asBytes(text)));
+    // 136 records, 92 chunks, of which the maps place four through the model
+    // of a template (field 50): Forge Walkplanes and Armory_Interface on the
+    // Tower, Dungeon Balustrade Walkplane on Tower_Dungeon, FLOOR_ARENA on
+    // Tower_Spawnpit; no state links one
+    size_t records = 0;
+    for (const auto& entry : alone) {
+        records += entry.second.packs.size();
+    }
+    CHECK(alone.size() == 92);
+    CHECK(records == 136);
+    CHECK(places == 4);
+}

@@ -39,9 +39,15 @@ enum class EntityPlacement : u8
 /// state for a template whose field 70 lists states (stateModel), the model of
 /// the template for every other one. With no state (a destructible prop no
 /// stage gives one: 143 of the props a map opens with list the states of a
-/// barrel beside a pumpkin or a sign of their own) the model of the template,
-/// the stand-in of a template with states being none. Empty for none.
+/// barrel beside a pumpkin or a sign of their own) the model of the template.
+/// The stand-in (kStateStandIn) is none, with a list or without one: no grey
+/// box of it stands anywhere in the game. Empty for none.
 [[nodiscard]] std::string drawnModel(const ObjectTemplate& tpl, std::optional<int> state);
+
+/// The stand-in where drawnModel draws nothing because the piece links it in
+/// `state` (field 50 or 31, or the link of the state): what the helper boxes
+/// shown draw in its place. Empty for every other piece.
+[[nodiscard]] std::string standInModel(const ObjectTemplate& tpl, std::optional<int> state);
 
 /// One state the structure pieces of a map are shown in, and how many of the
 /// placed pieces whose template lists states have a model in it.

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <iterator>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -149,6 +150,9 @@ public:
         }
     }
 
+    /// The globals the function writes with anything but a function it makes.
+    [[nodiscard]] const std::set<std::string>& rewritten() const { return m_rewritten; }
+
 private:
     /// The value of a register as the instruction at `pc` reads it: unknown
     /// when nothing wrote it, a join when a jump target lies between the
@@ -222,15 +226,19 @@ private:
         }
     }
 
-    /// SETGLOBAL: a literal the chunk writes to that global and nothing else.
+    /// SETGLOBAL: a literal the chunk writes to that global and nothing else;
+    /// a global given anything but a function the chunk makes is noted.
     void setGlobal(const Instruction& in, u32 pc)
     {
         std::string name = globalName(in.bx);
+        CallArgument value = read(in.a, pc);
+        if (value.kind != ArgKind::Dynamic || value.origin != opCodeName(static_cast<u8>(OpCode::Closure))) {
+            m_rewritten.insert(name);
+        }
         const auto writes = m_writes.find(name);
         if (writes == m_writes.end() || writes->second != 1) {
             return;
         }
-        CallArgument value = read(in.a, pc);
         if (value.kind != ArgKind::Dynamic && value.origin.empty()) {
             m_literals[std::move(name)] = GlobalLiteral{std::move(value), pc};
         }
@@ -359,6 +367,7 @@ private:
     const LuaFunction& m_function;
     const GlobalWrites& m_writes;
     std::unordered_map<std::string, GlobalLiteral> m_literals;
+    std::set<std::string> m_rewritten;
     std::vector<u32> m_targets;
     std::array<Slot, kRegisters> m_slots{};
 };
@@ -386,6 +395,17 @@ void collectSites(const LuaFunction& function, const GlobalWrites& writes, std::
     }
 }
 
+void collectRewritten(const LuaFunction& function, const GlobalWrites& writes, std::set<std::string>& out)
+{
+    CallFlow flow;
+    Pass pass(function, writes);
+    pass.run(flow);
+    out.insert(pass.rewritten().begin(), pass.rewritten().end());
+    for (const LuaFunction& child : function.children) {
+        collectRewritten(child, writes, out);
+    }
+}
+
 } // namespace
 
 std::vector<CallSite> callSites(const LuaFunction& function)
@@ -409,6 +429,15 @@ CallFlow callFlow(const LuaFunction& function)
     CallFlow flow;
     Pass(function, writes).run(flow);
     return flow;
+}
+
+std::set<std::string> rewrittenGlobals(const LuaFunction& function)
+{
+    GlobalWrites writes;
+    countGlobalWrites(function, writes);
+    std::set<std::string> out;
+    collectRewritten(function, writes, out);
+    return out;
 }
 
 std::string argumentText(const CallArgument& argument)

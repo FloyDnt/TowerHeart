@@ -3,6 +3,7 @@
 #include <th/core/types.hpp>
 #include <th/script/lua50.hpp>
 
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -109,6 +110,13 @@ struct CallFlow
 };
 
 [[nodiscard]] CallFlow callFlow(const LuaFunction& function);
+
+/// The globals a function and its nested ones write (SETGLOBAL) with anything
+/// but a function they make there (CLOSURE): `Alias = SetMetaInt`, a value
+/// joined from two paths, a literal. A call of one of them by its name may
+/// call anything. A write through the table of globals (_G, setfenv) is no
+/// SETGLOBAL and is not among them.
+[[nodiscard]] std::set<std::string> rewrittenGlobals(const LuaFunction& function);
 
 /// The argument as source text: "C_GATE", 0.5, true, nil, <Candidate> for a
 /// global read, ? for anything else dynamic.

@@ -324,8 +324,9 @@ void MapPanel::addMetaInts(QVBoxLayout* switches)
         QStringLiteral("The meta ints of a profile the scripts read by GetMetaInt, as name=number pairs. A script "
                        "that sets a piece to several numbers without them (the bought blocks of the Tower) is read "
                        "again: its tests that compare an int given are decided, a site no path reaches sets "
-                       "nothing, and the number GetMetaInt gives is the int. Sites a test the ints do not decide "
-                       "may pass by set nothing either. Enter lays the stage with them"));
+                       "nothing, and the number GetMetaInt gives is the int; GetMetaBool reads the int of its name, "
+                       "0 false and any other number true. Sites a test the ints do not decide may pass by set "
+                       "nothing either. Enter lays the stage with them"));
     auto* slot = new QPushButton(QStringLiteral("Slot..."));
     slot->setToolTip(QStringLiteral("Read the meta ints of a save slot of a profile (slotN.osg.tzf); the file is "
                                     "read and never written"));
