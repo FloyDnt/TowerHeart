@@ -197,6 +197,7 @@ void MainWindow::connectTabs()
         m_tabRecords.clear();
         m_reading.clear();
         m_restoring.clear();
+        syncReadingView();
         syncTabStrip();
         m_centre->setCurrentWidget(m_viewport);
     });
@@ -344,6 +345,17 @@ void MainWindow::activateTab(std::uint64_t id)
         syncTabStrip();
         showFrontTab();
     }
+    syncReadingView();
+}
+
+void MainWindow::syncReadingView()
+{
+    const auto reading = m_reading.find(Viewer::Viewport);
+    const bool waits = reading != m_reading.end() && m_tabs.front() == reading->second;
+    m_viewport->showReading(waits ? QString::fromStdString(m_tabs.title(reading->second)) : QString());
+    if (waits) {
+        m_centre->setCurrentWidget(m_viewport); // not the page of the tab before under this title
+    }
 }
 
 void MainWindow::clickTab(size_t place)
@@ -447,6 +459,7 @@ bool MainWindow::showHeldTab(std::uint64_t id)
             dropWishes(record.viewer);
         }
     }
+    syncReadingView();
     m_centre->setCurrentWidget(pageOf(record.viewer));
     selectTabAsset(record.ref);
     showTabStatus(*m_tabs.find(id));
@@ -491,6 +504,7 @@ bool MainWindow::beginRead(std::uint64_t id)
     }
     m_reading[record.viewer] = id;
     m_switch.read = m_switch.read || m_switch.tab == id;
+    syncReadingView();
     return true;
 }
 
@@ -520,6 +534,7 @@ void MainWindow::documentArrived(Viewer viewer, const AssetRef& ref)
         id = tab->id;
     }
     m_tabRecords[*id].parked.reset();
+    syncReadingView();
     if (m_tabs.front() == id) {
         m_centre->setCurrentWidget(pageOf(viewer));
         selectTabAsset(ref);
@@ -540,6 +555,7 @@ void MainWindow::documentFailed(Viewer viewer)
     if (m_restoring.erase(viewer) > 0) {
         dropWishes(viewer);
     }
+    syncReadingView();
     closeTab(id);
 }
 
@@ -835,6 +851,7 @@ void MainWindow::closeTabDocument(std::uint64_t id)
         if (m_restoring.erase(record.viewer) > 0) {
             dropWishes(record.viewer);
         }
+        syncReadingView();
     }
     if (record.viewer == Viewer::Viewport) {
         m_context.keptScenes().drop(record.ref.toString());

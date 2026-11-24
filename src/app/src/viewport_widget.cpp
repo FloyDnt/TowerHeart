@@ -18,6 +18,7 @@
 #include <QElapsedTimer>
 #include <QFocusEvent>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QTimer>
@@ -149,6 +150,10 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
     m_paintClock.start();
 
     m_cutsceneOverlay = new CutsceneOverlay(this);
+    m_readingLabel = new QLabel(this);
+    m_readingLabel->setAlignment(Qt::AlignCenter);
+    m_readingLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_readingLabel->hide();
     MapInteraction::Host& host = *this;
     m_interaction = std::make_unique<MapInteraction>(m_context, host, *this);
 
@@ -1146,8 +1151,18 @@ void ViewportWidget::syncParts(int selectedPart)
     update();
 }
 
+void ViewportWidget::showReading(const QString& name)
+{
+    m_readingShown = !name.isEmpty();
+    m_readingLabel->setText(QStringLiteral("Reading %1...").arg(name));
+    m_readingLabel->setGeometry(rect());
+    m_readingLabel->setVisible(m_readingShown);
+    update();
+}
+
 void ViewportWidget::resizeGL(int, int)
 {
+    m_readingLabel->setGeometry(rect());
     m_cutsceneOverlay->setGeometry(rect());
     m_interaction->fitOverlay(rect());
     update();
@@ -1168,6 +1183,15 @@ void ViewportWidget::paintGL()
         }
     } else if (m_map && m_mapUploadLeft > 0) {
         continueMapUpload();
+    }
+    if (m_readingShown) {
+        // the background alone: the document held is not the one of the tab
+        render::Scene blank;
+        blank.showGrid = false;
+        blank.background = m_backgroundWanted;
+        render::RenderTarget::bindDefault(defaultFramebufferObject());
+        m_renderer.render(blank, m_camera, w, h);
+        return;
     }
     cullForFrame(w, h);
     // the handles keep their size on screen, so they follow every frame
@@ -1413,6 +1437,9 @@ void ViewportWidget::applyDocumentCamera()
 
 void ViewportWidget::mousePressEvent(QMouseEvent* event)
 {
+    if (m_readingShown) {
+        return; // nothing of the document held is to be picked
+    }
     m_lastMouse = event->pos();
     m_pressMouse = event->pos();
     m_buttons = event->buttons();

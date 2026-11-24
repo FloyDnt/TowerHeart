@@ -23,6 +23,7 @@
 #include <vector>
 
 class QColor;
+class QLabel;
 class QString;
 class QTimer;
 class QKeyEvent;
@@ -241,6 +242,11 @@ public:
     /// down to the terrain when the centre meets none: where Edit > Add
     /// entity... starts its position.
     [[nodiscard]] glm::vec3 viewCentreOnGround();
+
+    /// While `name` is read for the viewport the frame shows the background and
+    /// a line that says so, and the document held is neither drawn nor
+    /// picked; empty draws the document held again.
+    void showReading(const QString& name);
 
     /// The next frame that draws the whole of the document shown is reported
     /// by wholeFrameDrawn(); a document set anew asks for it by itself.
@@ -522,6 +528,10 @@ private:
     std::vector<u32> m_cutsceneCameras;
     /// The fade and the subtitle of a playing cutscene, over the picture.
     CutsceneOverlay* m_cutsceneOverlay = nullptr;
+    /// The line of showReading() and whether a reading stands in for the
+    /// document held.
+    QLabel* m_readingLabel = nullptr;
+    bool m_readingShown = false;
     /// The camera of item 102 the viewport is standing in.
     StandingCamera m_standing;
     /// Bone the tool tip is showing, -1 when none is.

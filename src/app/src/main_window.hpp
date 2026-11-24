@@ -408,6 +408,10 @@ private:
     void documentFailed(Viewer viewer);
     /// The state of a document about to leave its viewer goes to its tab.
     void documentLeaving(Viewer viewer, const AssetRef& ref);
+    /// The viewport says which document it reads while the tab in front waits
+    /// for it, and its page is in front then; it draws the document it holds
+    /// again otherwise.
+    void syncReadingView();
     /// The whole frame of the document of the viewport: the tab brought to
     /// the front (switchClock) is logged with the time it took, split.
     void viewportFramed(double uploadMs, unsigned slices);
