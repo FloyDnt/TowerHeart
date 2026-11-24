@@ -75,9 +75,10 @@ AppContext::~AppContext()
 
 void AppContext::wireParts()
 {
-    // one viewport, one document: a model and a map each let the other go
-    connect(&m_model, &ModelPart::viewportWanted, &m_map, &MapPart::close);
-    connect(&m_map, &MapPart::viewportWanted, &m_model, &ModelPart::close);
+    // one viewport, one document: a model and a map each let the other go,
+    // kept while its tab is out of sight
+    connect(&m_model, &ModelPart::viewportWanted, &m_map, &MapPart::park);
+    connect(&m_map, &MapPart::viewportWanted, &m_model, &ModelPart::park);
     // the pick of a cutscene goes with its map, before the panels hear that
     // the map closed
     connect(&m_map, &MapPart::mapClosed, &m_cutscenes, [this]() { m_cutscenes.select({}); });

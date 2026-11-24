@@ -321,6 +321,8 @@ void MainWindow::followPictures(const QString& file)
     if (step == PictureFollow::Step::ReadNow) {
         log::info("app", "{}: read again, the pictures of {} changed", held->name, file.toStdString());
         m_context.readViewportAgain();
+    } else if (step == PictureFollow::Step::ReadWhenFront) {
+        m_context.dontKeepViewport(); // read again when its tab comes back, never kept as it is
     }
 }
 

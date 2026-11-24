@@ -46,6 +46,13 @@ public:
     /// uploads it from there. A second call replaces the model that is open.
     void open(const AssetRef& ref);
     void close();
+    /// The same, the open model kept with its scene while its tab is out of
+    /// sight (SceneKeeper): another document takes the viewport. Its clock
+    /// stands until it is back.
+    void park();
+    /// The open model is not kept when it leaves: the pictures of a pack it
+    /// drew changed while its tab stood behind.
+    void dontKeep() { m_keepable = false; }
     /// Reads the open model again where it stands: the clip, its time and the
     /// part stay, and modelReread() replaces the scene (the viewport keeps its
     /// camera). The pictures of a pack it drew may have changed.
@@ -182,6 +189,30 @@ private:
         std::vector<float> share; // aligned with clips
     };
 
+    /// The open model while its tab is out of sight: its scene with the shared
+    /// clips matched to it, the packs it drew pictures of.
+    struct KeptModel final : KeptDocument
+    {
+        std::shared_ptr<render::ModelScene> scene;
+        AssetRef ref;
+        std::vector<std::filesystem::path> pictureFiles;
+        std::vector<float> animationMatch;
+        bool matched = false;
+    };
+
+    /// The model of `entry` as it was left, when the keeper holds it and what
+    /// it was built from stands; false when it is to be read.
+    bool openKept(const project::AssetEntry& entry);
+    /// Offers the open model to the keeper as it leaves.
+    void keepOpenModel();
+    /// What a model of `ref` would be built from now.
+    [[nodiscard]] KeptSources sourcesOf(const AssetRef& ref) const;
+    /// The open model goes; modelClosed().
+    void letGo();
+    /// Around the signal that names a model taken: the part and the player
+    /// before it, the clips, the part and the clip asked for after it.
+    void beginShowing();
+    void finishShowing();
     void onJobFinished(quint64 id);
     /// The job that reads the model of that entry of the catalog.
     void startModelJob(const std::shared_ptr<const project::Catalog>& catalog, const project::AssetEntry& entry,
@@ -231,6 +262,12 @@ private:
     /// What the next model opened is shown with.
     ModelState m_pending;
     ReadTimes m_readTimes;
+    /// The shared clips of the open model are matched; the open model may be
+    /// kept when it leaves.
+    bool m_matched = false;
+    bool m_keepable = true;
+    /// The switch of the helper boxes the open model was built under.
+    bool m_shownHelperBoxes = false;
 };
 
 } // namespace th::app

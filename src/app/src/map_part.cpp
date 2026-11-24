@@ -85,6 +85,18 @@ std::string entityCount(size_t count)
     return count == 1 ? std::string("1 entity") : str::format("{} entities", count);
 }
 
+/// The switches a map scene was built under, as the text a kept one is
+/// compared by.
+std::string shapeOf(const MapView& view, bool helperBoxes)
+{
+    std::string stage;
+    for (const std::string& script : view.stage) {
+        stage += (stage.empty() ? "" : ",") + script;
+    }
+    return str::format("state {}; stage {}; ints {}; helper boxes {}", view.state, stage, map::metaIntsText(view.ints),
+                       helperBoxes ? "shown" : "hidden");
+}
+
 } // namespace
 
 /// The work of one map job on the worker: the file (or the bytes of its
@@ -321,6 +333,9 @@ void MapPart::open(const AssetRef& ref)
                            .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
         return;
     }
+    if (openKept(*entry)) {
+        return;
+    }
     // the session of the map that is open stays when another map takes its
     // place, and an edited map opens again from the bytes of its session
     const EditSessions::Session session = m_edits.sessions().find(m_project.editKey(entry->file));
@@ -462,6 +477,22 @@ void MapPart::close()
         return;
     }
     emit mapLeaving();
+    letGo();
+}
+
+void MapPart::park()
+{
+    cancelOpen();
+    if (!m_mapScene) {
+        return;
+    }
+    emit mapLeaving();
+    keepOpenMap();
+    letGo();
+}
+
+void MapPart::letGo()
+{
     m_mapScene.reset();
     m_map.reset();
     m_mapBytes.reset();
@@ -472,6 +503,97 @@ void MapPart::close()
     // the Cutscenes part takes its selection down on this signal, before the
     // panels hear it
     emit mapClosed();
+}
+
+KeptSources MapPart::sourcesOf(const AssetRef& ref, std::string shape) const
+{
+    KeptSources sources;
+    sources.file = m_project.editKey(ref.file);
+    const EditSessions::Session session = m_edits.sessions().find(sources.file);
+    if (session) {
+        sources.sessionBytes = session->sharedBytes();
+    }
+    sources.shape = std::move(shape);
+    return sources;
+}
+
+void MapPart::keepOpenMap()
+{
+    if (!m_mapScene || !m_mapRef || !m_mapBytes || !m_keepable) {
+        return;
+    }
+    const render::MapObjects& objects = m_mapScene->objects;
+    KeptSources sources = sourcesOf(
+        *m_mapRef, shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, objects.helperBoxes));
+    if (sources.sessionBytes && sources.sessionBytes != m_mapBytes) {
+        return; // the session went past what the scene shows
+    }
+    for (const std::filesystem::path& drawn : objects.pictureFiles) {
+        sources.pictureFiles.push_back(m_project.editKey(drawn));
+    }
+    if (!m_mapScene->terrain.pack.empty()) {
+        sources.pictureFiles.push_back(m_project.editKey(m_mapScene->terrain.pack));
+    }
+    const u64 bytes = render::privateBytesOf(*m_mapScene) + m_mapBytes->size();
+    const KeptOffer offer{m_mapRef->toString(), std::move(sources), m_mapScene.get(), bytes};
+    m_project.kept().keep(offer, std::make_unique<KeptMap>(
+                                     MapDocument{m_map, m_mapBytes, m_mapScene, m_mapScripts, *m_mapRef, m_readTimes}));
+}
+
+bool MapPart::openKept(const project::AssetEntry& entry)
+{
+    const AssetRef ref = m_project.sharedCatalog()->refOf(entry);
+    const std::string shape = shapeOf(MapView{m_openState, m_openStage, m_openInts}, m_helperBoxes);
+    const std::unique_ptr<KeptDocument> taken = m_project.kept().take(ref.toString(), sourcesOf(ref, shape));
+    auto* kept = dynamic_cast<KeptMap*>(taken.get());
+    if (kept == nullptr) {
+        return false;
+    }
+    emit viewportWanted(); // the model that was open lets go
+    m_jobs.cancel(m_mapJob);
+    m_mapJob = 0;
+    m_mapSlot.reset();
+    m_openState = 0;
+    m_openStage.clear();
+    m_openInts.clear();
+    const std::optional<AssetRef> pendingScript = std::exchange(m_pendingScriptRef, std::nullopt);
+    if (m_mapScene) {
+        emit mapLeaving();
+        keepOpenMap();
+    }
+    takeMap(std::move(kept->document));
+    m_readTimes = ReadTimes{0.0, 0.0, true}; // nothing was read
+    log::info("map", "{} back as it was left, without a read", ref.name);
+    showOpened();
+    if (pendingScript) {
+        emit scriptDue(*pendingScript);
+    }
+    return true;
+}
+
+void MapPart::takeMap(MapDocument document)
+{
+    m_mapScene = std::move(document.scene);
+    resetAsks(); // what it draws is what was asked last
+    m_map = std::move(document.map);
+    m_mapBytes = std::move(document.bytes);
+    m_mapScripts = std::move(document.scripts);
+    m_mapRef = std::move(document.ref);
+    m_readTimes = document.times;
+    m_keepable = true;
+    m_edits.setOpenMap(m_project.editKey(m_mapRef->file));
+    m_mapPick = 0; // the ids of the map before name nothing here
+}
+
+void MapPart::showOpened()
+{
+    m_selection.clear();
+    // the group switches and the hidden ids belong to the map before; the
+    // Map panel hands over the ones of this map when it has read them
+    m_mapFilter.groups.clear();
+    m_mapFilter.hiddenEntities.clear();
+    emit mapOpened(QString::fromStdString(m_mapRef->name));
+    emit mapEntitySelected(0);
 }
 
 void MapPart::adoptMap(quint64 id)
@@ -500,29 +622,16 @@ void MapPart::adoptMap(quint64 id)
     }
     if (!slot->reload && m_mapScene) {
         emit mapLeaving();
+        keepOpenMap();
     }
-    m_mapScene = slot->scene;
-    resetAsks(); // what it draws is what was asked last
-    m_map = slot->map;
-    m_mapBytes = slot->bytes;
-    m_mapScripts = slot->scripts;
-    m_mapRef = slot->ref;
-    m_readTimes = slot->times;
-    m_edits.setOpenMap(m_project.editKey(m_mapRef->file));
-    m_mapPick = 0; // the ids of the map before name nothing here
+    takeMap(MapDocument{slot->map, slot->bytes, slot->scene, slot->scripts, slot->ref, slot->times});
     if (slot->reload) {
         // the same file read again after an edit: the entities selected before
         // are found by their ids, which the edit left where they were
         emit mapReloaded();
         restoreSelection(slot->selection);
     } else {
-        m_selection.clear();
-        // the group switches and the hidden ids belong to the map before; the
-        // Map panel hands over the ones of this map when it has read them
-        m_mapFilter.groups.clear();
-        m_mapFilter.hiddenEntities.clear();
-        emit mapOpened(QString::fromStdString(m_mapRef->name));
-        emit mapEntitySelected(0);
+        showOpened();
     }
     if (pendingScript) {
         emit scriptDue(*pendingScript);

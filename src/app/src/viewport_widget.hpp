@@ -306,8 +306,21 @@ private:
     /// reports the counts. Needs a current context.
     void applyMapFilter();
     /// Needs a current context: it drops the GPU objects of the document
-    /// before and creates the ones of the document now.
+    /// before and creates the ones of the document now, or takes back the
+    /// ones the keeper held for it.
     void uploadContent();
+    /// The terrain, the first slice of the models and the markers of the open
+    /// map, the filter over them.
+    void uploadMap();
+    /// The scene of the document shown, as the keeper knows it: the map or
+    /// the model, null for none.
+    [[nodiscard]] const void* shownScene() const;
+    /// The document shown makes way for `next`: its draw items go to the
+    /// keeper when it keeps the document, else they stay to be dropped.
+    void parkContent(const void* next);
+    /// The draw items the keeper held for the document shown put back, the
+    /// look and the filter over them; false when it held none.
+    bool restoreKept();
     /// The next slice of the models of the open map, called from paintGL()
     /// while m_mapUploadLeft says some are waiting.
     void continueMapUpload();
@@ -423,6 +436,9 @@ private:
     /// one of the selection keeps the selection) and its menu asked for;
     /// false when the click met no entity.
     bool askEntityMenu(const QMouseEvent& event);
+
+    /// The draw items of a document whose tab is out of sight (viewport_widget.cpp).
+    class ParkedScene;
 
     /// The frame wholeFrameDrawn() reports, and the upload on its way.
     struct FrameReport

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "jobs_part.hpp"
+#include "scene_keeper.hpp"
 
 #include <th/core/asset.hpp>
 #include <th/core/result.hpp>
@@ -40,6 +41,9 @@ public:
     /// Resource packs opened by the panels. Shared so that stepping through the
     /// records of one pack reads the file once.
     [[nodiscard]] project::PackCache& packs() { return m_packs; }
+    /// The scenes of the documents of the viewport whose tabs are out of
+    /// sight, within the budget of the project; emptied with the project.
+    [[nodiscard]] SceneKeeper& kept() { return m_kept; }
     /// The project file while a project is open.
     [[nodiscard]] const std::optional<project::ProjectFile>& file() const { return m_project; }
     [[nodiscard]] const project::Catalog* catalog() const { return m_catalog.get(); }
@@ -128,6 +132,7 @@ private:
 
     JobsPart& m_jobs;
     project::PackCache m_packs;
+    SceneKeeper m_kept;
     std::optional<project::ProjectFile> m_project;
     std::shared_ptr<project::Catalog> m_catalog;
     std::optional<th::AssetRef> m_selectedRef;

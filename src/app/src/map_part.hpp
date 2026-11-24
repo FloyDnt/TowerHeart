@@ -53,6 +53,12 @@ public:
     /// landed (scriptDue()), whether the map came up or not.
     void openForScript(const AssetRef& ref, const AssetRef& script);
     void close();
+    /// The same, the open map kept with its scene while its tab is out of
+    /// sight (SceneKeeper): another document takes the viewport.
+    void park();
+    /// The open map is not kept when it leaves: the pictures of a pack it drew
+    /// changed while its tab stood behind.
+    void dontKeep() { m_keepable = false; }
     /// Drops the map on its way, if one is: the open map stays.
     void cancelOpen();
 
@@ -255,6 +261,39 @@ private:
     /// The work of one map job, stage by stage (map_part.cpp).
     class SceneBuild;
 
+    /// What the open map is: the parsed file, the bytes it was parsed from,
+    /// its scene and scripts, its key and how long it took to read.
+    struct MapDocument
+    {
+        std::shared_ptr<const map::Map> map;
+        std::shared_ptr<const Bytes> bytes;
+        std::shared_ptr<render::MapScene> scene;
+        std::shared_ptr<const map::MapScriptIndex> scripts;
+        AssetRef ref;
+        ReadTimes times;
+    };
+    /// The same while its tab is out of sight.
+    struct KeptMap final : KeptDocument
+    {
+        explicit KeptMap(MapDocument kept) : document(std::move(kept)) {}
+        MapDocument document;
+    };
+
+    /// The map of `entry` as it was left, when the keeper holds it and what it
+    /// was built from stands; false when it is to be read.
+    bool openKept(const project::AssetEntry& entry);
+    /// Offers the open map to the keeper as it leaves.
+    void keepOpenMap();
+    /// What a map of `ref` drawn with `shape` would be built from now.
+    [[nodiscard]] KeptSources sourcesOf(const AssetRef& ref, std::string shape) const;
+    /// The document becomes the open map.
+    void takeMap(MapDocument document);
+    /// The open map a new one, not one read again: nothing selected, the
+    /// group switches of the map before gone, mapOpened().
+    void showOpened();
+    /// The open map goes; mapClosed().
+    void letGo();
+
     void onJobFinished(quint64 id);
     void adoptMap(quint64 id);
     /// Reads the open map again from the bytes of its session; `selection` is
@@ -319,6 +358,8 @@ private:
     bool m_helperBoxes = false;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
     ReadTimes m_readTimes;
+    /// The open map may be kept when it leaves.
+    bool m_keepable = true;
 };
 
 } // namespace th::app

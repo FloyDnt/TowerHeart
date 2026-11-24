@@ -173,6 +173,9 @@ void MainWindow::connectTabs()
     m_context.setOpenRouter([this](const AssetRef& ref, TabUse use) { return routeOpen(ref, use); });
     connect(&m_context, &AppContext::documentLeaving, this, &MainWindow::documentLeaving);
     connect(m_viewport, &ViewportWidget::wholeFrameDrawn, this, &MainWindow::viewportFramed);
+    // a scene is kept for a tab of the strip alone
+    m_context.keptScenes().setWanted(
+        [this](const std::string& key) { return m_tabs.find(TabKind::Asset, key) != nullptr; });
     // a document that fails to open again closes its tab; the failure itself
     // was said by the handlers connected before these
     connect(&m_context, &AppContext::modelFailed, this, [this]() { documentFailed(Viewer::Viewport); });
@@ -365,10 +368,13 @@ void MainWindow::viewportFramed(double uploadMs, unsigned slices)
     const double totalMs = static_cast<double>(m_switch.clock.nsecsElapsed()) / 1.0e6;
     const ReadTimes read = m_switch.read ? m_context.viewportReadTimes() : ReadTimes{};
     const auto ms = [](double value) { return std::llround(value); };
-    log::info(
-        "tabs", "{} in front in {} ms to the whole frame: read {}, build {}, upload {} in {} slices, the rest {}; {}",
-        record->second.ref.name, ms(totalMs), ms(read.readMs), ms(read.buildMs), ms(uploadMs), slices,
-        ms(totalMs - read.readMs - read.buildMs - uploadMs), m_switch.read ? "read again" : "held by the viewport");
+    log::info("tabs",
+              "{} in front in {} ms to the whole frame: read {}, build {}, upload {} in {} slices, the rest {}; {}",
+              record->second.ref.name, ms(totalMs), ms(read.readMs), ms(read.buildMs), ms(uploadMs), slices,
+              ms(totalMs - read.readMs - read.buildMs - uploadMs),
+              !m_switch.read ? "held by the viewport"
+              : read.kept    ? "kept"
+                             : "read again");
     emit tabBackDrawn();
 }
 
@@ -829,6 +835,9 @@ void MainWindow::closeTabDocument(std::uint64_t id)
         if (m_restoring.erase(record.viewer) > 0) {
             dropWishes(record.viewer);
         }
+    }
+    if (record.viewer == Viewer::Viewport) {
+        m_context.keptScenes().drop(record.ref.toString());
     }
     if (!holdsDocument(record)) {
         return;

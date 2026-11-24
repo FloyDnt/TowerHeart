@@ -98,6 +98,39 @@ float longestSide(const glm::vec3& min, const glm::vec3& max)
 
 } // namespace
 
+/// The draw items of a document whose tab went out of sight as the viewport
+/// uploaded them, with the upload of a map still on its way: held by the
+/// keeper of the context and freed with the context of the viewport current,
+/// whoever lets them go.
+class ViewportWidget::ParkedScene final : public KeptVideo
+{
+public:
+    explicit ParkedScene(ViewportWidget& owner) : m_owner(owner) {}
+    ParkedScene(const ParkedScene&) = delete;
+    ParkedScene& operator=(const ParkedScene&) = delete;
+
+    ~ParkedScene() override
+    {
+        // the members would go after this body, past the context: here
+        const bool current = QOpenGLContext::currentContext() == m_owner.context();
+        if (!current) {
+            m_owner.makeCurrent();
+        }
+        items.clear();
+        uploader = render::MapObjectUploader{};
+        if (!current) {
+            m_owner.doneCurrent();
+        }
+    }
+
+    std::vector<render::DrawItem> items;
+    render::MapObjectUploader uploader;
+    size_t uploadLeft = 0;
+
+private:
+    ViewportWidget& m_owner;
+};
+
 // the settings carry the same two numbers and write them back through
 // setFlySpeed(), so the spellings have to agree
 static_assert(ViewportWidget::kDefaultFlySpeed == kFlySpeedDefault,
@@ -132,6 +165,8 @@ ViewportWidget::ViewportWidget(AppContext& context, QWidget* parent) : QOpenGLWi
 ViewportWidget::~ViewportWidget()
 {
     m_frameTimer->stop();
+    // the kept scenes hold objects of this context, which goes with the widget
+    m_context.keptScenes().clear();
     makeCurrent();
     m_scene.clear();
     m_model.reset();
@@ -154,6 +189,7 @@ void ViewportWidget::initializeGL()
 
 void ViewportWidget::setModel(std::shared_ptr<render::ModelScene> model)
 {
+    parkContent(model.get());
     m_model = std::move(model);
     if (m_model) {
         m_map.reset();
@@ -163,6 +199,7 @@ void ViewportWidget::setModel(std::shared_ptr<render::ModelScene> model)
 
 void ViewportWidget::setMap(std::shared_ptr<render::MapScene> map)
 {
+    parkContent(map.get());
     m_map = std::move(map);
     if (m_map) {
         m_model.reset();
@@ -298,7 +335,8 @@ void ViewportWidget::uploadContent()
 {
     const UploadClock timed(m_report.uploadMs, m_report.slices);
     m_uploadPending = false;
-    m_scene.items.clear(); // the GPU objects of the document before go here
+    // the GPU objects of the document before go here, unless the keeper took them
+    m_scene.items.clear();
     // the map before may have set its environment; a model (or a map whose
     // preset did not resolve) gets the default lighting back, no sky and the
     // background the settings ask for
@@ -307,39 +345,11 @@ void ViewportWidget::uploadContent()
     m_mapUploader.reset();
     m_mapUploadLeft = 0;
     m_mapUploadSlices = 0;
+    if (restoreKept()) {
+        return;
+    }
     if (m_map) {
-        // the upload runs on the UI thread with the context current, so its
-        // length is a freeze of the interface and goes to the log; the models
-        // go up a slice per paint (see continueMapUpload()), the terrain and
-        // the first slice with this one
-        QElapsedTimer clock;
-        clock.start();
-        m_mapUploadClock.start();
-        if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {
-            log::error("viewport", "{}", status.error().message);
-        }
-        const qint64 terrainMs = clock.restart();
-        const Result<size_t> left = m_mapUploader.uploadSome(m_map->objects, m_scene, kUploadBudgetMs);
-        if (!left) {
-            log::error("viewport", "{}", left.error().message);
-        }
-        m_mapUploadLeft = left ? *left : 0;
-        m_mapUploadSlices = 1;
-        const qint64 objectsMs = clock.restart();
-        if (Status status = render::uploadMapMarkers(m_map->markers, m_scene); !status) {
-            log::error("viewport", "{}", status.error().message);
-        }
-        const qint64 markersMs = clock.restart();
-        // the marker batches come up empty and the model batches hold
-        // everything, so the filter has to run before the first frame
-        applyMapFilter();
-        log::info("viewport",
-                  "map uploaded in {} ms: terrain {}, objects {} ({} of {} models), markers {}, filter {} ({} items)",
-                  terrainMs + objectsMs + markersMs + clock.elapsed(), terrainMs, objectsMs, m_mapUploader.uploaded(),
-                  m_map->objects.models.size(), markersMs, clock.elapsed(), m_scene.items.size());
-        if (m_mapUploadLeft > 0) {
-            update();
-        }
+        uploadMap();
         return;
     }
     if (!m_model) {
@@ -349,6 +359,88 @@ void ViewportWidget::uploadContent()
         log::error("viewport", "{}", status.error().message);
     }
     copyPose(); // a model uploaded while a clip is running goes up in its pose
+}
+
+void ViewportWidget::uploadMap()
+{
+    // the upload runs on the UI thread with the context current, so its
+    // length is a freeze of the interface and goes to the log; the models
+    // go up a slice per paint (see continueMapUpload()), the terrain and
+    // the first slice with this one
+    QElapsedTimer clock;
+    clock.start();
+    m_mapUploadClock.start();
+    if (Status status = render::uploadMapScene(*m_map, m_scene); !status) {
+        log::error("viewport", "{}", status.error().message);
+    }
+    const qint64 terrainMs = clock.restart();
+    const Result<size_t> left = m_mapUploader.uploadSome(m_map->objects, m_scene, kUploadBudgetMs);
+    if (!left) {
+        log::error("viewport", "{}", left.error().message);
+    }
+    m_mapUploadLeft = left ? *left : 0;
+    m_mapUploadSlices = 1;
+    const qint64 objectsMs = clock.restart();
+    if (Status status = render::uploadMapMarkers(m_map->markers, m_scene); !status) {
+        log::error("viewport", "{}", status.error().message);
+    }
+    const qint64 markersMs = clock.restart();
+    // the marker batches come up empty and the model batches hold
+    // everything, so the filter has to run before the first frame
+    applyMapFilter();
+    log::info("viewport",
+              "map uploaded in {} ms: terrain {}, objects {} ({} of {} models), markers {}, filter {} ({} items)",
+              terrainMs + objectsMs + markersMs + clock.elapsed(), terrainMs, objectsMs, m_mapUploader.uploaded(),
+              m_map->objects.models.size(), markersMs, clock.elapsed(), m_scene.items.size());
+    if (m_mapUploadLeft > 0) {
+        update();
+    }
+}
+
+const void* ViewportWidget::shownScene() const
+{
+    if (m_map) {
+        return m_map.get();
+    }
+    return m_model.get();
+}
+
+void ViewportWidget::parkContent(const void* next)
+{
+    const void* shown = shownScene();
+    if (shown == nullptr || shown == next || !m_context.keptScenes().waitsForVideo(shown)) {
+        return;
+    }
+    auto parked = std::make_unique<ParkedScene>(*this);
+    const u64 bytes = render::videoBytesOf(m_scene);
+    parked->items = std::exchange(m_scene.items, {});
+    parked->uploader = std::exchange(m_mapUploader, render::MapObjectUploader{});
+    parked->uploadLeft = std::exchange(m_mapUploadLeft, 0);
+    m_context.keptScenes().keepVideo(shown, std::move(parked), bytes);
+}
+
+bool ViewportWidget::restoreKept()
+{
+    const std::unique_ptr<KeptVideo> kept = m_context.keptScenes().takeVideo(shownScene());
+    auto* parked = dynamic_cast<ParkedScene*>(kept.get());
+    if (parked == nullptr) {
+        return false;
+    }
+    m_scene.items = std::move(parked->items);
+    m_mapUploader = std::move(parked->uploader);
+    m_mapUploadLeft = parked->uploadLeft;
+    if (m_map) {
+        render::applyEnvironmentLook(m_map->environment, *m_map, m_scene);
+        applyMapFilter();
+        if (m_mapUploadLeft > 0) {
+            update();
+        }
+    } else {
+        copyPose();
+    }
+    log::info("viewport", "{} draw items back on the card as they were left, {} models still to upload",
+              m_scene.items.size(), m_mapUploadLeft);
+    return true;
 }
 
 void ViewportWidget::continueMapUpload()

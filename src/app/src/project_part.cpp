@@ -19,6 +19,7 @@ void ProjectPart::open(const project::ProjectFile& project)
     m_project = project;
     project::touchRecentProject(project);
     m_packs.setLimitBytes(static_cast<u64>(project.settings.packCacheLimitMb) * 1024 * 1024);
+    m_kept.setBudget(KeptBudget{u64{kKeptPrivateMb} << 20, u64{kKeptVideoMb} << 20});
     emit projectOpened(QString::fromStdString(project.name));
 
     const ContentRoot root = project.contentRoot();
@@ -62,6 +63,7 @@ void ProjectPart::dropCatalog()
 
 void ProjectPart::close()
 {
+    m_kept.clear();
     {
         const std::lock_guard lock(m_indexMutex);
         m_indexCatalog.reset();
