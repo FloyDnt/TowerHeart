@@ -129,6 +129,29 @@ void SceneKeeper::clear()
     while (!m_entries.empty()) {
         erase(m_entries.size() - 1);
     }
+    while (releaseOne()) {
+    }
+}
+
+void SceneKeeper::dropAllLater()
+{
+    m_handover.reset();
+    m_handoverScene = nullptr;
+    for (Entry& entry : m_entries) {
+        m_leaving.push_back(std::move(entry));
+    }
+    m_entries.clear();
+}
+
+bool SceneKeeper::releaseOne()
+{
+    if (!m_leaving.empty()) {
+        Entry entry = std::move(m_leaving.back());
+        m_leaving.pop_back();
+        entry.video.reset(); // the card first, as erase()
+        entry.document.reset();
+    }
+    return !m_leaving.empty();
 }
 
 bool SceneKeeper::holds(const std::string& key) const

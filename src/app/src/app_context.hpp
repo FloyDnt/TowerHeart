@@ -209,7 +209,7 @@ public:
     void setHelperBoxes(bool shown)
     {
         if (shown != m_helperBoxes) {
-            m_project.kept().clear(); // every kept scene was built under the other switch
+            m_project.dropKept(); // every kept scene was built under the other switch
         }
         m_helperBoxes = shown;
         m_map.setHelperBoxes(shown);

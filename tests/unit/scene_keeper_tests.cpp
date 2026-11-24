@@ -293,3 +293,23 @@ TEST_CASE("a switch that shapes a build ends every kept scene", "[keep]")
     k.keeper.clear();
     CHECK(k.keeper.count() == 0);
 }
+
+TEST_CASE("scenes dropped all at once are freed one at a time", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
+    k.keep(0, "Tower", {100, 100});
+    k.keep(1, "HalflingMain", {100, 100});
+    k.keep(2, "PaladinMain", {100, 100});
+    k.keeper.dropAllLater();
+    CHECK(k.keeper.count() == 0);
+    CHECK_FALSE(k.keeper.holds("Tower"));
+    CHECK(k.keeper.take("Tower", KeptSources{"Tower.omp", {}, {}, {}}) == nullptr);
+    CHECK(k.log.empty());
+    CHECK(k.keeper.releaseOne());
+    CHECK(k.log.size() == 2);
+    CHECK(k.keeper.releaseOne());
+    CHECK_FALSE(k.keeper.releaseOne());
+    CHECK(k.log.size() == 6);
+    CHECK_FALSE(k.keeper.releaseOne());
+}

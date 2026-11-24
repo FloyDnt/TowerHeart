@@ -44,6 +44,8 @@ public:
     /// The scenes of the documents of the viewport whose tabs are out of
     /// sight, within the budget of the project; emptied with the project.
     [[nodiscard]] SceneKeeper& kept() { return m_kept; }
+    /// Drops every kept scene; they are freed one an event (releaseKept()).
+    void dropKept();
     /// The project file while a project is open.
     [[nodiscard]] const std::optional<project::ProjectFile>& file() const { return m_project; }
     [[nodiscard]] const project::Catalog* catalog() const { return m_catalog.get(); }
@@ -119,6 +121,9 @@ signals:
     void catalogAdopted();
 
 private:
+    /// Frees one kept scene the close left and comes back for the next in
+    /// an event of its own.
+    void releaseKept();
     /// Result slot of the catalog job: written by the worker before it reports
     /// the job finished, read on the UI thread after that report arrives.
     struct CatalogSlot

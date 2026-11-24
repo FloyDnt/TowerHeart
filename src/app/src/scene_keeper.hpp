@@ -123,6 +123,12 @@ public:
     bool drop(const std::string& key);
     /// Drops every scene; the video sides go first, then the documents.
     void clear();
+    /// Drops every scene as clear() does, but frees none yet: releaseOne()
+    /// frees them one at a time, so that no single event frees them all (a
+    /// map takes 10 to 50 ms).
+    void dropAllLater();
+    /// Frees one scene dropAllLater() left; whether any is left after it.
+    bool releaseOne();
 
     [[nodiscard]] bool holds(const std::string& key) const;
     [[nodiscard]] size_t count() const { return m_entries.size(); }
@@ -155,6 +161,8 @@ private:
     std::vector<Entry> m_entries;
     std::unique_ptr<KeptVideo> m_handover;
     const void* m_handoverScene = nullptr;
+    /// Dropped by dropAllLater(), not freed yet.
+    std::vector<Entry> m_leaving;
 };
 
 /// Whether `kept` still describes what a document would be built from now,

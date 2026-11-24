@@ -4,6 +4,8 @@
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 
+#include <QTimer>
+
 #include <vector>
 
 namespace th::app {
@@ -53,6 +55,20 @@ void ProjectPart::open(const project::ProjectFile& project)
         });
 }
 
+void ProjectPart::dropKept()
+{
+    // a few milliseconds an event, not all of them in this one
+    m_kept.dropAllLater();
+    releaseKept();
+}
+
+void ProjectPart::releaseKept()
+{
+    if (m_kept.releaseOne()) {
+        QTimer::singleShot(0, this, &ProjectPart::releaseKept);
+    }
+}
+
 void ProjectPart::applySettings(const project::ProjectFile& project)
 {
     if (!m_project) {
@@ -74,7 +90,7 @@ void ProjectPart::dropCatalog()
 
 void ProjectPart::close()
 {
-    m_kept.clear();
+    dropKept();
     {
         const std::lock_guard lock(m_indexMutex);
         m_indexCatalog.reset();
