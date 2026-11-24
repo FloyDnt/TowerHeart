@@ -186,7 +186,7 @@ TEST_CASE("a kept scene whose sources moved is dropped, never handed back", "[ke
     CHECK(k.log == std::vector<std::string>{"Tower card", "Tower process"});
 }
 
-TEST_CASE("an edit of a file ends the scenes of the file and those that drew its pictures", "[keep]")
+TEST_CASE("dropFile ends the scenes of a file and those that drew a picture of it", "[keep]")
 {
     Keeper k;
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
@@ -210,7 +210,7 @@ TEST_CASE("an edit of a file ends the scenes of the file and those that drew its
     CHECK(k.keeper.count() == 0);
 }
 
-TEST_CASE("a closed tab and a closed project end their kept scenes", "[keep]")
+TEST_CASE("drop and clear end kept scenes, the card first, and a side never taken goes with the next take", "[keep]")
 {
     Keeper k;
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
@@ -234,23 +234,21 @@ TEST_CASE("a closed tab and a closed project end their kept scenes", "[keep]")
     CHECK(k.log == std::vector<std::string>{"PaladinMain card"});
 }
 
-TEST_CASE("a step, an undo across files and a refusal of its file end a kept scene", "[keep]")
+TEST_CASE("dropFile of the file of a scene ends it and no other, as often as it is kept again", "[keep]")
 {
-    // the window hands the keeper the file of every step, undo, redo and
-    // refusal (EditsPart::bytesChanged, stepRefused): dropFile
     Keeper k;
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
     k.keep(0, "Tower", {100, 100});
     k.keep(1, "HalflingMain", {100, 100});
-    for (const char* step : {"a step", "an undo", "a refusal"}) {
-        INFO(step);
+    for (int round = 0; round < 3; ++round) {
+        INFO(round);
         k.keep(0, "Tower", {100, 100});
         CHECK(k.keeper.dropFile("Tower.omp") == 1);
         CHECK(keysOf(k.keeper) == std::vector<std::string>{"HalflingMain"});
     }
 }
 
-TEST_CASE("a discard of its file ends a kept scene read from its session", "[keep]")
+TEST_CASE("a scene kept from the bytes of a session is not handed back once no session stands", "[keep]")
 {
     Keeper k;
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
@@ -258,15 +256,13 @@ TEST_CASE("a discard of its file ends a kept scene read from its session", "[kee
     edited.file = "Tower.omp";
     edited.sessionBytes = std::make_shared<const Bytes>(Bytes{7});
     k.keep(0, "Tower", {100, 100}, edited);
-    // the signal of the discard (sessionDropped) drops it at once
     CHECK(k.keeper.dropFile("Tower.omp") == 1);
-    // and a scene kept while the signal is still to come is stale by its bytes
     k.keep(0, "Tower", {100, 100}, edited);
     CHECK(k.keeper.take("Tower", KeptSources{"Tower.omp", {}, {}, {}}) == nullptr);
     CHECK(k.keeper.count() == 0);
 }
 
-TEST_CASE("a script or a picture edited in a pack a scene drew ends it", "[keep]")
+TEST_CASE("dropFile of a pack a scene drew a picture of ends it", "[keep]")
 {
     Keeper k;
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
@@ -274,16 +270,12 @@ TEST_CASE("a script or a picture edited in a pack a scene drew ends it", "[keep]
     beetle.file = "Resources/Character Beetle.prp";
     beetle.pictureFiles = {"Resources/Character Beetle.prp", "Resources/Env Shared.prp"};
     k.keep(0, "Green_Beetle", {1, 1}, beetle);
-    // a step of a script in the shared pack (bytesChanged) or new pictures of
-    // it (picturesChanged): the same file
     CHECK(k.keeper.dropFile("Resources/Env Shared.prp") == 1);
     CHECK(k.keeper.count() == 0);
 }
 
-TEST_CASE("a switch that shapes a build ends every kept scene", "[keep]")
+TEST_CASE("a scene kept under another shape is not handed back, and clear ends every scene", "[keep]")
 {
-    // View > Helper Boxes clears the keeper (AppContext::setHelperBoxes); a
-    // scene kept under the other switch would be refused by its shape anyway
     Keeper k;
     k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
     KeptSources hidden{"Tower.omp", {}, {}, "helper boxes hidden"};

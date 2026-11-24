@@ -33,6 +33,12 @@ public:
     /// from inside another handler are logged but not counted twice.
     [[nodiscard]] size_t stallCount() const { return m_stallCount; }
     [[nodiscard]] double longestStallMs() const { return m_longestStallMs; }
+    /// Counts the stalls from naught again.
+    void resetStalls()
+    {
+        m_stallCount = 0;
+        m_longestStallMs = 0.0;
+    }
 
 private:
     int m_thresholdMs = 0;

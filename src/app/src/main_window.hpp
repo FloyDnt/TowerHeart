@@ -275,6 +275,9 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    /// --audit kept plays its cases through the handlers of the window.
+    friend class KeptAudit;
+
     /// The groups of applySwitches(), in its order; each takes the switches it
     /// spends out of `switches`.
     void applyWindowSwitches(const Switches& switches, std::optional<LayoutPreset> preset);

@@ -106,6 +106,9 @@ namespace th::app {
 /// scenes with their bytes, and quits once the scene has settled, --audit tabs brings the tabs of the --open switches
 /// to the front in turn, once and then ten rounds, logs the time of each from
 /// the click to the whole frame and the memory of the process, and quits,
+/// --audit kept plays the cases that keep or end the scene of a tab (two maps
+/// and two models of the --open switches) through the handlers of the window,
+/// logs one line a case and quits with 0 when none failed,
 /// --audit drop=<template id> hands the window the
 /// enter, a move and the drop of a drag of that template from the Assets
 /// panel onto the middle of the viewport once the map is open, logs the

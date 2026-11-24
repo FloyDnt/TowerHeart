@@ -72,6 +72,8 @@ public:
     };
 
     [[nodiscard]] render::Scene& scene() { return m_scene; }
+    /// The document held is on the card whole: no upload waits and no slice of a map is left.
+    [[nodiscard]] bool uploadDone() const { return !m_uploadPending && m_mapUploadLeft == 0; }
     [[nodiscard]] render::Camera& camera() { return m_camera; }
     /// Puts the camera where a view of the open document left it: its mode,
     /// eye, angles and frustum, kept over an upload still due.

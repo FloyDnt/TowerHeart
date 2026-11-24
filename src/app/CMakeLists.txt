@@ -117,6 +117,8 @@ th_add_executable(th_app
         src/shortcuts_dialog.cpp
         src/tooltip_audit.hpp
         src/tooltip_audit.cpp
+        src/kept_audit.hpp
+        src/kept_audit.cpp
         src/perf_audit.hpp
         src/perf_audit.cpp
         src/drop_audit.hpp

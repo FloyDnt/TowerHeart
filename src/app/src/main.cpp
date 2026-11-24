@@ -1,5 +1,6 @@
 #include "app_context.hpp"
 #include "drop_audit.hpp"
+#include "kept_audit.hpp"
 #include "launcher_window.hpp"
 #include "layout_state.hpp"
 #include "main_window.hpp"
@@ -126,7 +127,8 @@ void runAudit(const QString& audit, bool perf, th::app::AppContext& context, QWi
         th::app::auditTooltips();
     } else if (name.startsWith(QStringLiteral("drop"), Qt::CaseInsensitive)) {
         startDropAudit(name, context, window);
-    } else if (!audit.isEmpty() && !perf && name.compare(QStringLiteral("tabs"), Qt::CaseInsensitive) != 0) {
+    } else if (!audit.isEmpty() && !perf && name.compare(QStringLiteral("tabs"), Qt::CaseInsensitive) != 0 &&
+               name.compare(QStringLiteral("kept"), Qt::CaseInsensitive) != 0) {
         th::log::error("app", "unknown audit: {}", audit.toStdString());
     }
 }
@@ -168,6 +170,9 @@ int main(int argc, char** argv)
         }
         if (audit.trimmed().compare(QStringLiteral("tabs"), Qt::CaseInsensitive) == 0) {
             new th::app::TabsAudit(app, context, *mainWindow);
+        }
+        if (audit.trimmed().compare(QStringLiteral("kept"), Qt::CaseInsensitive) == 0) {
+            new th::app::KeptAudit(app, context, *mainWindow);
         }
         mainWindow->show();
         mainWindow->openProject(project);
