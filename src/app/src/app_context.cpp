@@ -101,6 +101,15 @@ void AppContext::wireParts()
     connect(&m_edits, &EditsPart::bytesChanged, &m_media, &MediaPart::followFile);
     connect(&m_edits, &EditsPart::bytesChanged, &m_model, &ModelPart::followFile);
     connect(&m_project, &ProjectPart::catalogAdopted, this, &AppContext::openWhatWaited);
+    // a kept scene stands only while what it was built from stands: a step of
+    // its file or of a pack it drew (an undo across files too), a refusal, a
+    // discard and a change of the pictures of such a pack end it
+    const auto endKept = [this](const std::string& file) { m_project.kept().dropFile(file); };
+    connect(&m_edits, &EditsPart::bytesChanged, this, endKept);
+    connect(&m_edits, &EditsPart::sessionDropped, this, endKept);
+    connect(&m_edits, &EditsPart::picturesChanged, this, endKept);
+    connect(&m_edits, &EditsPart::stepRefused, this,
+            [endKept](const std::string& file, const std::vector<lab::EditRequest>&) { endKept(file); });
 }
 
 void AppContext::forwardProjectSignals()
