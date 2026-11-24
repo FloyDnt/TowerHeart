@@ -1,0 +1,235 @@
+// The keeper of the scenes of tabs out of sight: the budget, the order of the
+// scenes that go, the sources that leave a scene stale, the order of the frees.
+
+#include "scene_keeper.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace th;
+using namespace th::app;
+
+namespace {
+
+constexpr u64 kMb = 1024 * 1024;
+
+/// Notes in `log` when a side of a scene is freed, "<name> card" or
+/// "<name> process".
+class LoggedDocument : public KeptDocument
+{
+public:
+    LoggedDocument(std::vector<std::string>& log, std::string name) : m_log(log), m_name(std::move(name)) {}
+    ~LoggedDocument() override { m_log.push_back(m_name + " process"); }
+
+private:
+    std::vector<std::string>& m_log;
+    std::string m_name;
+};
+
+class LoggedVideo : public KeptVideo
+{
+public:
+    LoggedVideo(std::vector<std::string>& log, std::string name) : m_log(log), m_name(std::move(name)) {}
+    ~LoggedVideo() override { m_log.push_back(m_name + " card"); }
+
+private:
+    std::vector<std::string>& m_log;
+    std::string m_name;
+};
+
+/// What a scene of a test weighs, in megabytes.
+struct Weight
+{
+    u64 privateMb = 0;
+    u64 videoMb = 0;
+};
+
+/// A keeper holding the scenes named, the first out of sight longest; the
+/// scene of a name is the address of its place in `scenes`.
+struct Keeper
+{
+    std::vector<std::string> log;
+    std::vector<int> scenes = std::vector<int>(8);
+    SceneKeeper keeper;
+
+    const void* sceneOf(size_t index) const { return &scenes[index]; }
+
+    void keep(size_t index, const std::string& name, Weight weight, KeptSources sources = {})
+    {
+        if (sources.file.empty()) {
+            sources.file = name + ".omp";
+        }
+        keeper.keep(KeptOffer{name, sources, sceneOf(index), weight.privateMb * kMb},
+                    std::make_unique<LoggedDocument>(log, name));
+        keeper.keepVideo(sceneOf(index), std::make_unique<LoggedVideo>(log, name), weight.videoMb * kMb);
+    }
+};
+
+std::vector<std::string> keysOf(const SceneKeeper& keeper)
+{
+    std::vector<std::string> keys;
+    for (const KeptSummary& kept : keeper.summary()) {
+        keys.push_back(kept.key);
+    }
+    return keys;
+}
+
+} // namespace
+
+TEST_CASE("the scene out of sight longest goes first once the budget is passed", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 300 * kMb});
+    k.keep(0, "Tower", {200, 130});
+    k.keep(1, "HalflingMain", {200, 120});
+    CHECK(keysOf(k.keeper) == std::vector<std::string>{"Tower", "HalflingMain"});
+    CHECK(k.keeper.videoBytes() == 250 * kMb);
+    CHECK(k.log.empty());
+
+    // the card passes its budget: the Tower, out of sight longest, goes whole
+    k.keep(2, "PaladinMain", {200, 125});
+    CHECK(keysOf(k.keeper) == std::vector<std::string>{"HalflingMain", "PaladinMain"});
+    CHECK(k.log == std::vector<std::string>{"Tower card", "Tower process"});
+
+    // the process passes its budget the same way
+    k.keeper.setBudget(KeptBudget{300 * kMb, 300 * kMb});
+    CHECK(keysOf(k.keeper) == std::vector<std::string>{"PaladinMain"});
+    CHECK(k.keeper.privateBytes() == 200 * kMb);
+}
+
+TEST_CASE("a scene that alone passes the budget is not kept, and a budget of zero keeps nothing", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{500 * kMb, 100 * kMb});
+    k.keep(0, "Tower", {600, 50});
+    CHECK_FALSE(k.keeper.holds("Tower"));
+    k.keep(1, "HalflingMain", {200, 120});
+    CHECK_FALSE(k.keeper.holds("HalflingMain"));
+    CHECK(k.log ==
+          std::vector<std::string>{"Tower process", "Tower card", "HalflingMain card", "HalflingMain process"});
+
+    k.keeper.setBudget(KeptBudget{500 * kMb, 0});
+    k.keep(2, "PaladinMain", {1, 1});
+    CHECK(k.keeper.count() == 0);
+}
+
+TEST_CASE("only the keys of tabs are kept, and a video side no document waits for is let go", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
+    k.keeper.setWanted([](const std::string& key) { return key != "closed"; });
+    k.keep(0, "closed", {10, 10});
+    CHECK(k.keeper.count() == 0);
+    CHECK(k.log == std::vector<std::string>{"closed process", "closed card"});
+
+    k.log.clear();
+    CHECK_FALSE(k.keeper.keepVideo(k.sceneOf(3), std::make_unique<LoggedVideo>(k.log, "stray"), kMb));
+    CHECK(k.log == std::vector<std::string>{"stray card"});
+}
+
+TEST_CASE("a kept scene comes back once, its video side to the scene it belongs to", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
+    KeptSources sources;
+    sources.file = "Maps/Tower/Tower.omp";
+    sources.shape = "state 1";
+    k.keep(0, "Tower", {200, 130}, sources);
+    CHECK_FALSE(k.keeper.waitsForVideo(k.sceneOf(0)));
+
+    std::unique_ptr<KeptDocument> document = k.keeper.take("Tower", sources);
+    REQUIRE(document);
+    CHECK(k.keeper.count() == 0);
+    CHECK(k.keeper.takeVideo(k.sceneOf(1)) == nullptr); // another scene asks
+    std::unique_ptr<KeptVideo> video = k.keeper.takeVideo(k.sceneOf(0));
+    CHECK(video);
+    CHECK(k.keeper.takeVideo(k.sceneOf(0)) == nullptr); // once
+    CHECK(k.keeper.take("Tower", sources) == nullptr);
+    CHECK(k.log.empty());
+}
+
+TEST_CASE("a kept scene whose sources moved is dropped, never handed back", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
+    const auto session = std::make_shared<const Bytes>(Bytes{1, 2, 3});
+    KeptSources sources;
+    sources.file = "Maps/Tower/Tower.omp";
+    sources.sessionBytes = session;
+    sources.shape = "state 0";
+
+    SECTION("a step of the session made new bytes")
+    {
+        k.keep(0, "Tower", {200, 130}, sources);
+        KeptSources now = sources;
+        now.sessionBytes = std::make_shared<const Bytes>(*session);
+        CHECK(k.keeper.take("Tower", now) == nullptr);
+    }
+    SECTION("the session went: the file reads as installed")
+    {
+        k.keep(0, "Tower", {200, 130}, sources);
+        KeptSources now = sources;
+        now.sessionBytes.reset();
+        CHECK(k.keeper.take("Tower", now) == nullptr);
+    }
+    SECTION("the helper boxes or the state shape the build otherwise")
+    {
+        k.keep(0, "Tower", {200, 130}, sources);
+        KeptSources now = sources;
+        now.shape = "state 0, helper boxes";
+        CHECK(k.keeper.take("Tower", now) == nullptr);
+    }
+    CHECK(k.keeper.count() == 0);
+    CHECK(k.log == std::vector<std::string>{"Tower card", "Tower process"});
+}
+
+TEST_CASE("an edit of a file drops the scenes of the file and those that drew its pictures", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
+    KeptSources tower;
+    tower.file = "Maps/Tower/Tower.omp";
+    tower.pictureFiles = {"Resources/Env Tower.prp"};
+    KeptSources halfling;
+    halfling.file = "Maps/domain_01/Main Domain/HalflingMain.omp";
+    halfling.pictureFiles = {"Resources/Env Halfling.prp", "Resources/Env Tower.prp"};
+    KeptSources beetle;
+    beetle.file = "Resources/Character Beetle.prp";
+    k.keep(0, "Tower", {100, 100}, tower);
+    k.keep(1, "HalflingMain", {100, 100}, halfling);
+    k.keep(2, "Green_Beetle", {1, 1}, beetle);
+
+    CHECK(k.keeper.dropFile("Resources/Env Elf.prp") == 0);
+    CHECK(k.keeper.dropFile("Maps/Tower/Tower.omp") == 1);
+    CHECK(keysOf(k.keeper) == std::vector<std::string>{"HalflingMain", "Green_Beetle"});
+    CHECK(k.keeper.dropFile("Resources/Env Tower.prp") == 1);
+    CHECK(k.keeper.dropFile("Resources/Character Beetle.prp") == 1);
+    CHECK(k.keeper.count() == 0);
+}
+
+TEST_CASE("a closed tab and a closed project end their kept scenes", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
+    k.keep(0, "Tower", {100, 100});
+    k.keep(1, "HalflingMain", {100, 100});
+    CHECK(k.keeper.drop("Tower"));
+    CHECK_FALSE(k.keeper.drop("Tower"));
+    k.keeper.clear();
+    CHECK(k.keeper.count() == 0);
+    CHECK(k.log ==
+          std::vector<std::string>{"Tower card", "Tower process", "HalflingMain card", "HalflingMain process"});
+
+    // a video side handed over and never taken goes with the next take
+    k.log.clear();
+    k.keep(2, "PaladinMain", {100, 100});
+    const std::unique_ptr<KeptDocument> paladin =
+        k.keeper.take("PaladinMain", KeptSources{"PaladinMain.omp", {}, {}, {}});
+    REQUIRE(paladin);
+    CHECK(k.log.empty());
+    CHECK(k.keeper.take("Tower", KeptSources{}) == nullptr);
+    CHECK(k.log == std::vector<std::string>{"PaladinMain card"});
+}

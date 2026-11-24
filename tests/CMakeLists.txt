@@ -36,6 +36,8 @@ add_executable(th_tests
     unit/toast_queue_tests.cpp
     unit/window_title_tests.cpp
     unit/document_tabs_tests.cpp
+    unit/scene_keeper_tests.cpp
+    unit/kept_scene_tests.cpp
     unit/document_state_tests.cpp
     unit/template_drop_tests.cpp
     unit/camera_marks_tests.cpp
@@ -165,6 +167,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_replace.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/slot_choice.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/picture_follow.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/scene_keeper.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/waveform.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/video_stream.cpp

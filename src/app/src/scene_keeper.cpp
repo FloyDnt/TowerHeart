@@ -1,0 +1,187 @@
+#include "scene_keeper.hpp"
+
+#include <algorithm>
+#include <utility>
+
+namespace th::app {
+
+bool sourcesStand(const KeptSources& kept, const KeptSources& current)
+{
+    return kept.file == current.file && kept.sessionBytes == current.sessionBytes && kept.shape == current.shape;
+}
+
+SceneKeeper::~SceneKeeper()
+{
+    clear();
+}
+
+void SceneKeeper::setBudget(const KeptBudget& budget)
+{
+    m_budget = budget;
+    fit();
+}
+
+bool SceneKeeper::keep(KeptOffer offer, std::unique_ptr<KeptDocument> document)
+{
+    drop(offer.key);
+    if (!document || (m_wanted && !m_wanted(offer.key)) || offer.privateBytes > m_budget.privateBytes ||
+        m_budget.videoBytes == 0) {
+        return false;
+    }
+    const std::string key = offer.key;
+    Entry entry;
+    entry.key = std::move(offer.key);
+    entry.sources = std::move(offer.sources);
+    entry.scene = offer.scene;
+    entry.privateBytes = offer.privateBytes;
+    entry.document = std::move(document);
+    m_entries.push_back(std::move(entry));
+    fit();
+    return holds(key);
+}
+
+bool SceneKeeper::waitsForVideo(const void* scene) const
+{
+    return scene != nullptr && std::any_of(m_entries.begin(), m_entries.end(), [scene](const Entry& entry) {
+               return entry.scene == scene && !entry.video;
+           });
+}
+
+bool SceneKeeper::keepVideo(const void* scene, std::unique_ptr<KeptVideo> video, u64 bytes)
+{
+    const auto found = std::find_if(m_entries.begin(), m_entries.end(),
+                                    [scene](const Entry& entry) { return entry.scene == scene && !entry.video; });
+    if (scene == nullptr || found == m_entries.end() || !video) {
+        return false; // the video side goes with `video` here
+    }
+    if (bytes > m_budget.videoBytes) {
+        // the card cannot hold it: the document goes with it, after it
+        video.reset();
+        erase(static_cast<size_t>(found - m_entries.begin()));
+        return false;
+    }
+    const std::string key = found->key;
+    found->video = std::move(video);
+    found->videoBytes = bytes;
+    fit();
+    return holds(key);
+}
+
+std::unique_ptr<KeptDocument> SceneKeeper::take(const std::string& key, const KeptSources& current)
+{
+    m_handover.reset();
+    m_handoverScene = nullptr;
+    const auto found =
+        std::find_if(m_entries.begin(), m_entries.end(), [&key](const Entry& entry) { return entry.key == key; });
+    if (found == m_entries.end()) {
+        return nullptr;
+    }
+    if (!sourcesStand(found->sources, current)) {
+        erase(static_cast<size_t>(found - m_entries.begin()));
+        return nullptr;
+    }
+    std::unique_ptr<KeptDocument> document = std::move(found->document);
+    m_handover = std::move(found->video);
+    m_handoverScene = found->scene;
+    m_entries.erase(found);
+    return document;
+}
+
+std::unique_ptr<KeptVideo> SceneKeeper::takeVideo(const void* scene)
+{
+    if (scene == nullptr || scene != m_handoverScene) {
+        return nullptr;
+    }
+    m_handoverScene = nullptr;
+    return std::move(m_handover);
+}
+
+size_t SceneKeeper::dropFile(const std::string& file)
+{
+    size_t dropped = 0;
+    for (size_t i = m_entries.size(); i-- > 0;) {
+        const KeptSources& sources = m_entries[i].sources;
+        const bool drew =
+            std::find(sources.pictureFiles.begin(), sources.pictureFiles.end(), file) != sources.pictureFiles.end();
+        if (sources.file == file || drew) {
+            erase(i);
+            ++dropped;
+        }
+    }
+    return dropped;
+}
+
+bool SceneKeeper::drop(const std::string& key)
+{
+    for (size_t i = 0; i < m_entries.size(); ++i) {
+        if (m_entries[i].key == key) {
+            erase(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+void SceneKeeper::clear()
+{
+    m_handover.reset();
+    m_handoverScene = nullptr;
+    while (!m_entries.empty()) {
+        erase(m_entries.size() - 1);
+    }
+}
+
+bool SceneKeeper::holds(const std::string& key) const
+{
+    return std::any_of(m_entries.begin(), m_entries.end(), [&key](const Entry& entry) { return entry.key == key; });
+}
+
+u64 SceneKeeper::privateBytes() const
+{
+    u64 total = 0;
+    for (const Entry& entry : m_entries) {
+        total += entry.privateBytes;
+    }
+    return total;
+}
+
+u64 SceneKeeper::videoBytes() const
+{
+    u64 total = 0;
+    for (const Entry& entry : m_entries) {
+        total += entry.videoBytes;
+    }
+    return total;
+}
+
+std::vector<KeptSummary> SceneKeeper::summary() const
+{
+    std::vector<KeptSummary> out;
+    for (const Entry& entry : m_entries) {
+        out.push_back(KeptSummary{entry.key, entry.privateBytes, entry.videoBytes});
+    }
+    return out;
+}
+
+bool SceneKeeper::over() const
+{
+    return privateBytes() > m_budget.privateBytes || videoBytes() > m_budget.videoBytes;
+}
+
+void SceneKeeper::fit()
+{
+    while (!m_entries.empty() && over()) {
+        erase(0);
+    }
+}
+
+void SceneKeeper::erase(size_t index)
+{
+    Entry entry = std::move(m_entries[index]);
+    m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(index));
+    // the card first: the video side may name objects the document's scene describes
+    entry.video.reset();
+    entry.document.reset();
+}
+
+} // namespace th::app

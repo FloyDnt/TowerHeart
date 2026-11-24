@@ -192,32 +192,6 @@ image::Image quadrantTexture()
     return texture;
 }
 
-/// Unit quad in the XY plane facing +Z, declared the way a mesh record is:
-/// position, normal and one uv layer, elements in declaration order. Triangles
-/// are wound clockwise seen from +Z, as the files wind them.
-geometry::Mesh quadMesh(float half)
-{
-    geometry::Mesh mesh;
-    mesh.name = "quad";
-    mesh.layout.stride = 32;
-    mesh.layout.attributes = {
-        {0, 0, geometry::AttributeUsage::Position, 2, 0, 12},
-        {0, 0, geometry::AttributeUsage::Normal, 2, 12, 12},
-        {0, 0, geometry::AttributeUsage::TexCoord, 1, 24, 8},
-    };
-    const f32 corners[4][2] = {{-half, -half}, {-half, half}, {half, half}, {half, -half}};
-    const f32 uvs[4][2] = {{0, 1}, {0, 0}, {1, 0}, {1, 1}}; // v grows downwards
-    for (int i = 0; i < 4; ++i) {
-        geometry::Vertex v;
-        v.position = {corners[i][0], corners[i][1], 0.0f};
-        v.normal = {0.0f, 0.0f, 1.0f};
-        v.uv = {uvs[i][0], uvs[i][1]};
-        mesh.vertices.push_back(v);
-    }
-    mesh.indices = {0, 1, 2, 0, 2, 3};
-    return mesh;
-}
-
 Rgb pixelAt(const Bytes& rgba, u32 size, u32 x, u32 y)
 {
     const size_t i = (static_cast<size_t>(y) * size + x) * 4;
