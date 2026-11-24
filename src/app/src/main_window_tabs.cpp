@@ -355,7 +355,9 @@ void MainWindow::syncReadingView()
     m_viewport->showReading(waits ? QString::fromStdString(m_tabs.title(reading->second)) : QString());
     if (waits) {
         m_centre->setCurrentWidget(m_viewport); // not the page of the tab before under this title
+        m_status->clear();                      // nor the line of the document before
     }
+    syncEntityActions();
 }
 
 void MainWindow::clickTab(size_t place)

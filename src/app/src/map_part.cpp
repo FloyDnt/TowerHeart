@@ -426,6 +426,9 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     }
     if (!reload) {
         emit viewportWanted(); // the viewport is shared, so the model that was open lets go
+        // the map in view goes now, kept, rather than when the new one lands:
+        // nothing of it is shown, picked or edited under the line of the read
+        leaveForRead();
     }
     m_jobs.cancel(m_mapJob);
     auto slot = std::make_shared<MapSlot>();
@@ -494,6 +497,20 @@ void MapPart::park()
     emit mapLeaving();
     keepOpenMap();
     letGo();
+}
+
+void MapPart::leaveForRead()
+{
+    if (!m_mapScene) {
+        return;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    const std::string name = m_mapRef ? m_mapRef->name : std::string();
+    emit mapLeaving();
+    keepOpenMap();
+    letGo(); // the panels let it go with it
+    log::info("map", "{} let go for a read in {} ms", name, clock.elapsed());
 }
 
 void MapPart::letGo()

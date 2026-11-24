@@ -74,6 +74,8 @@ public:
     [[nodiscard]] render::Scene& scene() { return m_scene; }
     /// The document held is on the card whole: no upload waits and no slice of a map is left.
     [[nodiscard]] bool uploadDone() const { return !m_uploadPending && m_mapUploadLeft == 0; }
+    /// The line of a tab being read stands over the viewport.
+    [[nodiscard]] bool readingShown() const { return m_readingShown; }
     [[nodiscard]] render::Camera& camera() { return m_camera; }
     /// Puts the camera where a view of the open document left it: its mode,
     /// eye, angles and frustum, kept over an upload still due.
@@ -304,6 +306,10 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    /// The clocks of the frame timer (a clip, a flight) stand while the
+    /// viewport is out of sight, behind the page of another viewer.
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
 

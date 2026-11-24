@@ -174,6 +174,13 @@ void ModelPart::open(const AssetRef& ref)
         return;
     }
     emit viewportWanted(); // one viewport, one document: the map that was open lets go
+    // the model in view goes now, kept, rather than when the new one lands:
+    // nothing of it is shown, picked or edited under the line of the read
+    if (m_modelScene) {
+        emit modelLeaving();
+        keepOpenModel();
+        letGo();
+    }
     startModelJob(catalog, *entry);
 }
 

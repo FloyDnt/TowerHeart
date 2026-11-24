@@ -297,6 +297,8 @@ private:
     /// The open map a new one, not one read again: nothing selected, the
     /// group switches of the map before gone, mapOpened().
     void showOpened();
+    /// The open map goes, offered to the keeper, as another one is read.
+    void leaveForRead();
     /// The open map goes; mapClosed().
     void letGo();
 

@@ -17,6 +17,7 @@
 
 #include <QElapsedTimer>
 #include <QFocusEvent>
+#include <QHideEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
@@ -1052,11 +1053,25 @@ void ViewportWidget::showBoneName(const QPointF& local, const QPoint& global)
     QToolTip::showText(global, QString::fromStdString(skeleton->bones[static_cast<size_t>(bone)].name), this);
 }
 
+void ViewportWidget::showEvent(QShowEvent* event)
+{
+    QOpenGLWidget::showEvent(event);
+    syncFrameTimer(); // a clip goes on from where its clock stood
+}
+
+void ViewportWidget::hideEvent(QHideEvent* event)
+{
+    m_frameTimer->stop();
+    m_paintedFrames = 0;
+    QOpenGLWidget::hideEvent(event);
+}
+
 void ViewportWidget::syncFrameTimer()
 {
     // the timer serves two clocks now: a playing clip and a held fly key,
-    // either one enough to keep it running the way playback alone used to
-    if (m_context.player().playing() || flying()) {
+    // either one enough to keep it running the way playback alone used to;
+    // out of sight neither goes on
+    if ((m_context.player().playing() || flying()) && isVisible()) {
         if (!m_frameTimer->isActive()) {
             m_frameClock.start();
             m_frameTimer->start();
@@ -1153,6 +1168,13 @@ void ViewportWidget::syncParts(int selectedPart)
 
 void ViewportWidget::showReading(const QString& name)
 {
+    if (!name.isEmpty() && !m_readingShown) {
+        // what was held down when the line came lets go of the document
+        m_buttons = Qt::NoButton;
+        m_flyInput = render::FlyInput{};
+        m_interaction->endNudge();
+        syncFrameTimer();
+    }
     m_readingShown = !name.isEmpty();
     m_readingLabel->setText(QStringLiteral("Reading %1...").arg(name));
     m_readingLabel->setGeometry(rect());
@@ -1450,6 +1472,9 @@ void ViewportWidget::mousePressEvent(QMouseEvent* event)
 
 void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 {
+    if (m_readingShown) {
+        return; // no hover, no drag over what is held under the line
+    }
     if (m_buttons == Qt::NoButton) {
         showBoneName(event->position(), event->globalPosition().toPoint());
         m_interaction->hoverGizmo(event->position());
@@ -1489,6 +1514,10 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
 
 void ViewportWidget::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_readingShown) {
+        m_buttons.setFlag(event->button(), false);
+        return; // no pick and no menu of an entity under the line
+    }
     // the button let go of, and no other: one held with it goes on
     if (event->button() == Qt::LeftButton && m_interaction->releaseLeft(event->position(), m_dragged)) {
         m_buttons.setFlag(event->button(), false);
@@ -1527,6 +1556,9 @@ bool ViewportWidget::askEntityMenu(const QMouseEvent& event)
 
 void ViewportWidget::wheelEvent(QWheelEvent* event)
 {
+    if (m_readingShown) {
+        return;
+    }
     const int notch = event->angleDelta().y();
     if (notch == 0) {
         return; // a horizontal-only wheel (trackpad) says nothing to either mode
@@ -1545,6 +1577,10 @@ void ViewportWidget::wheelEvent(QWheelEvent* event)
 
 void ViewportWidget::keyPressEvent(QKeyEvent* event)
 {
+    if (m_readingShown) {
+        QOpenGLWidget::keyPressEvent(event); // no nudge, no flight, no selection under the line
+        return;
+    }
     if (event->key() == Qt::Key_Escape && m_interaction->cancel()) {
         return;
     }
@@ -1566,6 +1602,10 @@ void ViewportWidget::keyPressEvent(QKeyEvent* event)
 
 void ViewportWidget::keyReleaseEvent(QKeyEvent* event)
 {
+    if (m_readingShown) {
+        QOpenGLWidget::keyReleaseEvent(event);
+        return;
+    }
     if (!event->isAutoRepeat() && m_interaction->nudgeKey(*event, false)) {
         return;
     }

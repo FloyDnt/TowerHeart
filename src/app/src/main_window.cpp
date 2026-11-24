@@ -2196,10 +2196,12 @@ void MainWindow::syncEntityActions()
     if (m_copyEntity == nullptr) {
         return;
     }
+    // nothing edits a document under the line of a tab being read
+    const bool reading = m_viewport->readingShown();
     const map::Entity* entity = m_context.mapEntity();
-    const bool placed = entity != nullptr && entity->hasTransform;
+    const bool placed = entity != nullptr && entity->hasTransform && !reading;
     m_copyEntity->setEnabled(placed);
-    m_deleteEntity->setEnabled(!m_context.mapSelection().empty());
+    m_deleteEntity->setEnabled(!m_context.mapSelection().empty() && !reading);
     m_moveEntity->setEnabled(placed);
     if (m_addEntity != nullptr) {
         m_addEntity->setEnabled(m_context.mapFile() != nullptr);
