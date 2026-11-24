@@ -69,12 +69,6 @@ struct KeptBudget
     u64 videoBytes = 0;
 };
 
-/// The budget of a project until its settings say otherwise: a sixth of the
-/// card of 6 GB the tool is measured on, about seven maps of the size of the
-/// Tower (130 MB there), and twice that in the process.
-inline constexpr u32 kKeptVideoMb = 1024;
-inline constexpr u32 kKeptPrivateMb = 2048;
-
 /// One kept scene as the audit names it.
 struct KeptSummary
 {

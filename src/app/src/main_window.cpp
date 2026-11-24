@@ -97,6 +97,45 @@
 namespace th::app {
 namespace {
 
+/// The field of a folder with a button beside it that picks one.
+QHBoxLayout* folderRow(QDialog& dialog, QLineEdit* field)
+{
+    auto* browse = new QPushButton(QStringLiteral("..."));
+    browse->setToolTip(QStringLiteral("Pick a folder"));
+    QObject::connect(browse, &QPushButton::clicked, &dialog, [&dialog, field]() {
+        const QString dir = QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Output folder"), field->text());
+        if (!dir.isEmpty()) {
+            field->setText(dir);
+        }
+    });
+    auto* row = new QHBoxLayout;
+    row->addWidget(field, 1);
+    row->addWidget(browse);
+    return row;
+}
+
+/// OK saves what the dialog holds, Cancel closes it.
+QDialogButtonBox* saveOrCancel(QDialog& dialog)
+{
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setToolTip(QStringLiteral("Save these settings"));
+    box->button(QDialogButtonBox::Cancel)->setToolTip(QStringLiteral("Close without saving"));
+    QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    return box;
+}
+
+/// A spin box of megabytes for a setting of the project, from `minimum` to 8 GB.
+QSpinBox* megabytesBox(u32 value, const QString& tip, int minimum)
+{
+    auto* box = new QSpinBox;
+    box->setRange(minimum, 8192);
+    box->setSuffix(QStringLiteral(" MB"));
+    box->setValue(static_cast<int>(value));
+    box->setToolTip(tip);
+    return box;
+}
+
 /// The clear colour is a screen colour already (see spaceToGame/sRGB in
 /// th_render), so the digits of "#rrggbb" map straight onto it.
 glm::vec4 colorFromHex(const std::string& hex)
@@ -1996,24 +2035,11 @@ void MainWindow::openProjectSettings()
 
     auto* outputDir = new QLineEdit(QString::fromStdWString(edited.outputDir.wstring()));
     outputDir->setToolTip(QStringLiteral("Folder an export writes into by default"));
-    auto* outputBrowse = new QPushButton(QStringLiteral("..."));
-    outputBrowse->setToolTip(QStringLiteral("Pick a folder"));
-    connect(outputBrowse, &QPushButton::clicked, &dialog, [&]() {
-        const QString dir =
-            QFileDialog::getExistingDirectory(&dialog, QStringLiteral("Output folder"), outputDir->text());
-        if (!dir.isEmpty()) {
-            outputDir->setText(dir);
-        }
-    });
-    auto* outputRow = new QHBoxLayout;
-    outputRow->addWidget(outputDir, 1);
-    outputRow->addWidget(outputBrowse);
+    QHBoxLayout* outputRow = folderRow(dialog, outputDir);
 
-    auto* cacheLimit = new QSpinBox;
-    cacheLimit->setRange(64, 8192);
-    cacheLimit->setSuffix(QStringLiteral(" MB"));
-    cacheLimit->setValue(static_cast<int>(edited.settings.packCacheLimitMb));
-    cacheLimit->setToolTip(QStringLiteral("Resource packs kept decoded in memory before the oldest is evicted"));
+    QSpinBox* cacheLimit =
+        megabytesBox(edited.settings.packCacheLimitMb,
+                     QStringLiteral("Resource packs kept decoded in memory before the oldest is evicted"), 64);
 
     auto* useCache = new QCheckBox(QStringLiteral("Cache the catalog on disk"));
     useCache->setChecked(edited.settings.useCatalogCache);
@@ -2022,17 +2048,20 @@ void MainWindow::openProjectSettings()
     auto* form = new QFormLayout;
     form->addRow(QStringLiteral("Output folder"), outputRow);
     form->addRow(QStringLiteral("Pack cache limit"), cacheLimit);
+    QSpinBox* keptVideo = megabytesBox(edited.settings.keptScenesVideoMb,
+                                       QStringLiteral("Video memory the maps and models of tabs out of sight may "
+                                                      "keep, so that they come back without a read; 0 keeps none"),
+                                       0);
+    QSpinBox* keptPrivate =
+        megabytesBox(edited.settings.keptScenesPrivateMb,
+                     QStringLiteral("Memory of the process the same scenes may keep; 0 keeps none"), 0);
+    form->addRow(QStringLiteral("Kept scenes, video card"), keptVideo);
+    form->addRow(QStringLiteral("Kept scenes, memory"), keptPrivate);
     form->addRow(QString(), useCache);
-
-    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    box->button(QDialogButtonBox::Ok)->setToolTip(QStringLiteral("Save these settings"));
-    box->button(QDialogButtonBox::Cancel)->setToolTip(QStringLiteral("Close without saving"));
-    connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     auto* layout = new QVBoxLayout(&dialog);
     layout->addLayout(form);
-    layout->addWidget(box);
+    layout->addWidget(saveOrCancel(dialog));
 
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -2041,6 +2070,8 @@ void MainWindow::openProjectSettings()
     edited.outputDir = std::filesystem::path(outputDir->text().toStdWString());
     edited.settings.packCacheLimitMb = static_cast<u32>(cacheLimit->value());
     edited.settings.useCatalogCache = useCache->isChecked();
+    edited.settings.keptScenesVideoMb = static_cast<u32>(keptVideo->value());
+    edited.settings.keptScenesPrivateMb = static_cast<u32>(keptPrivate->value());
 
     if (Status s = edited.save(); !s) {
         QMessageBox::warning(this, QStringLiteral("Project Settings"), QString::fromStdString(s.error().message));

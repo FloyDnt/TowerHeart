@@ -5,6 +5,7 @@
 #include "viewport_widget.hpp"
 
 #include <th/core/log.hpp>
+#include <th/core/strings.hpp>
 #include <th/core/types.hpp>
 #include <th/render/gpu_resources.hpp>
 
@@ -117,6 +118,18 @@ u64 dedicatedVideoBytes()
     return total;
 }
 
+/// The kept scenes, the one out of sight longest first, each with what it
+/// holds in the process and on the card.
+std::string keptText(const SceneKeeper& kept)
+{
+    std::string text = str::format("kept {} scenes, {} MB in the process, {} MB on the card", kept.count(),
+                                   kept.privateBytes() >> 20, kept.videoBytes() >> 20);
+    for (const KeptSummary& scene : kept.summary()) {
+        text += str::format("; {} {} / {} MB", scene.key, scene.privateBytes >> 20, scene.videoBytes >> 20);
+    }
+    return text;
+}
+
 } // namespace
 
 bool TimedApplication::notify(QObject* receiver, QEvent* event)
@@ -195,6 +208,7 @@ void PerfAudit::finish(const char* reason)
     log::info(kLog, "{}: {} ms, peak working set {} MB, private {} MB, {} stalls over {} ms, longest {} ms", reason,
               m_sinceStart.elapsed(), use.peakWorkingSetMb, use.privateMb, m_app.stallCount(), kStallThresholdMs,
               static_cast<int>(m_app.longestStallMs()));
+    log::info(kLog, "{}", keptText(m_context.keptScenes()));
     QCoreApplication::quit();
 }
 
@@ -273,9 +287,9 @@ void TabsAudit::memoryLine(const char* when)
     }
     log::info(kLog,
               "memory {}: private {} MB, dedicated video {} MB (Windows); scenes on the card {} MB allocated; the "
-              "scene in view {} KB on the card, {} KB in the process",
+              "scene in view {} KB on the card, {} KB in the process; {}",
               when, use.privateMb, dedicatedVideoBytes() >> 20, render::videoBytesAllocated() >> 20,
-              render::videoBytesOf(viewport.scene()) >> 10, scenePrivate >> 10);
+              render::videoBytesOf(viewport.scene()) >> 10, scenePrivate >> 10, keptText(m_context.keptScenes()));
 }
 
 } // namespace th::app

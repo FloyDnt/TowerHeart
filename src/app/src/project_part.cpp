@@ -14,12 +14,22 @@ ProjectPart::ProjectPart(JobsPart& jobs, QObject* parent) : QObject(parent), m_j
     connect(&m_jobs, &JobsPart::jobFinished, this, &ProjectPart::onJobFinished);
 }
 
+namespace {
+
+/// The budget of the kept scenes a project sets.
+KeptBudget keptBudgetOf(const project::ProjectSettings& settings)
+{
+    return KeptBudget{u64{settings.keptScenesPrivateMb} << 20, u64{settings.keptScenesVideoMb} << 20};
+}
+
+} // namespace
+
 void ProjectPart::open(const project::ProjectFile& project)
 {
     m_project = project;
     project::touchRecentProject(project);
     m_packs.setLimitBytes(static_cast<u64>(project.settings.packCacheLimitMb) * 1024 * 1024);
-    m_kept.setBudget(KeptBudget{u64{kKeptPrivateMb} << 20, u64{kKeptVideoMb} << 20});
+    m_kept.setBudget(keptBudgetOf(project.settings));
     emit projectOpened(QString::fromStdString(project.name));
 
     const ContentRoot root = project.contentRoot();
@@ -50,6 +60,7 @@ void ProjectPart::applySettings(const project::ProjectFile& project)
     }
     m_project = project;
     m_packs.setLimitBytes(static_cast<u64>(project.settings.packCacheLimitMb) * 1024 * 1024);
+    m_kept.setBudget(keptBudgetOf(project.settings));
 }
 
 void ProjectPart::dropCatalog()

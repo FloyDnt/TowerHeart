@@ -74,6 +74,10 @@ Result<ProjectFile> ProjectFile::load(const std::filesystem::path& projectFile)
     const ProjectSettings defaults;
     p.settings.packCacheLimitMb = static_cast<u32>(settings.get("packCacheLimitMb").asInt(defaults.packCacheLimitMb));
     p.settings.useCatalogCache = settings.get("useCatalogCache").asBool(defaults.useCatalogCache);
+    p.settings.keptScenesVideoMb =
+        static_cast<u32>(settings.get("keptScenesVideoMb").asInt(defaults.keptScenesVideoMb));
+    p.settings.keptScenesPrivateMb =
+        static_cast<u32>(settings.get("keptScenesPrivateMb").asInt(defaults.keptScenesPrivateMb));
 
     // kept so save() can round-trip keys this version does not know about
     p.m_raw = root;
@@ -96,6 +100,8 @@ Status ProjectFile::save() const
     }
     settingsDoc.set("packCacheLimitMb", static_cast<long long>(settings.packCacheLimitMb));
     settingsDoc.set("useCatalogCache", settings.useCatalogCache);
+    settingsDoc.set("keptScenesVideoMb", static_cast<long long>(settings.keptScenesVideoMb));
+    settingsDoc.set("keptScenesPrivateMb", static_cast<long long>(settings.keptScenesPrivateMb));
     doc.set("settings", std::move(settingsDoc));
 
     if (Status s = file::ensureDirectory(path.parent_path()); !s) {
