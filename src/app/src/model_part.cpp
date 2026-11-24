@@ -391,7 +391,9 @@ void ModelPart::adoptModel(quint64 id)
         return;
     }
     if (m_modelScene) {
+        // a model that makes way for a model read is offered as a map is
         emit modelLeaving();
+        keepOpenModel();
     }
     takeScene(slot);
 }
