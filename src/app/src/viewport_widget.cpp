@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QOpenGLContext>
+#include <QSurface>
 #include <QTimer>
 #include <QToolTip>
 #include <QWheelEvent>
@@ -113,8 +114,11 @@ public:
 
     ~ParkedScene() override
     {
-        // the members would go after this body, past the context: here
-        const bool current = QOpenGLContext::currentContext() == m_owner.context();
+        // the members would go after this body, past the context: here, and
+        // the context that was current before is current again after
+        QOpenGLContext* before = QOpenGLContext::currentContext();
+        QSurface* surface = before != nullptr ? before->surface() : nullptr;
+        const bool current = before == m_owner.context();
         if (!current) {
             m_owner.makeCurrent();
         }
@@ -122,6 +126,9 @@ public:
         uploader = render::MapObjectUploader{};
         if (!current) {
             m_owner.doneCurrent();
+            if (before != nullptr && surface != nullptr) {
+                before->makeCurrent(surface);
+            }
         }
     }
 

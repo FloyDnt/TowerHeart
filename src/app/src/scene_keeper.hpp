@@ -198,6 +198,10 @@ private:
     std::function<void()> m_release;
     /// The oldest out of sight first.
     std::vector<Entry> m_entries;
+    /// The video side take() handed over, until takeVideo(). Outside the
+    /// budget: the viewport takes it in the call that took the document (the
+    /// signal that names the document uploads it, and a video side exists only
+    /// once the viewport has uploaded, its renderer ready).
     std::unique_ptr<KeptVideo> m_handover;
     const void* m_handoverScene = nullptr;
     /// Gone, not freed yet, the first that went first.
