@@ -4,6 +4,7 @@
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 
+#include <QElapsedTimer>
 #include <QTimer>
 
 #include <vector>
@@ -14,6 +15,8 @@ ProjectPart::ProjectPart(JobsPart& jobs, QObject* parent) : QObject(parent), m_j
 {
     connect(&m_jobs, &JobsPart::jobUpdated, this, &ProjectPart::onJobUpdated);
     connect(&m_jobs, &JobsPart::jobFinished, this, &ProjectPart::onJobFinished);
+    // a kept scene that goes is freed in an event of its own, one an event
+    m_kept.setRelease([this]() { QTimer::singleShot(0, this, &ProjectPart::releaseKept); });
 }
 
 namespace {
@@ -57,15 +60,41 @@ void ProjectPart::open(const project::ProjectFile& project)
 
 void ProjectPart::dropKept()
 {
-    // a few milliseconds an event, not all of them in this one
     m_kept.dropAllLater();
-    releaseKept();
 }
 
 void ProjectPart::releaseKept()
 {
-    if (m_kept.releaseOne()) {
+    QElapsedTimer clock;
+    clock.start();
+    const bool more = m_kept.releaseOne();
+    if (const qint64 ms = clock.elapsed(); ms >= 50) {
+        log::info("kept", "a side of a kept scene freed in {} ms", ms);
+    }
+    if (more) {
         QTimer::singleShot(0, this, &ProjectPart::releaseKept);
+    }
+}
+
+void ProjectPart::freeLater(std::shared_ptr<const void> held)
+{
+    if (!held) {
+        return;
+    }
+    m_later.push_back(std::move(held));
+    if (m_later.size() == 1) {
+        QTimer::singleShot(0, this, &ProjectPart::releaseLater);
+    }
+}
+
+void ProjectPart::releaseLater()
+{
+    if (m_later.empty()) {
+        return;
+    }
+    m_later.erase(m_later.begin());
+    if (!m_later.empty()) {
+        QTimer::singleShot(0, this, &ProjectPart::releaseLater);
     }
 }
 
@@ -91,22 +120,24 @@ void ProjectPart::dropCatalog()
 void ProjectPart::close()
 {
     dropKept();
+    // the indexes and the packs go in events of their own, the close of the
+    // window holds none of them
     {
         const std::lock_guard lock(m_indexMutex);
-        m_indexCatalog.reset();
-        m_chunkIndex.reset();
+        freeLater(std::move(m_indexCatalog));
+        freeLater(std::move(m_chunkIndex));
     }
     {
         const std::lock_guard lock(m_animationIndexMutex);
-        m_animationIndexCatalog.reset();
-        m_animationIndex.reset();
+        freeLater(std::move(m_animationIndexCatalog));
+        freeLater(std::move(m_animationIndex));
     }
     {
         const std::lock_guard lock(m_templateIndexMutex);
-        m_templateIndexCatalog.reset();
-        m_templateIndex.reset();
+        freeLater(std::move(m_templateIndexCatalog));
+        freeLater(std::move(m_templateIndex));
     }
-    m_packs.clear();
+    freeLater(std::make_shared<const std::vector<std::shared_ptr<const container::Pack>>>(m_packs.release()));
     if (m_project) {
         m_project.reset();
         emit projectClosed();

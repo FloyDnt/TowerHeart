@@ -179,20 +179,26 @@ void SceneKeeper::dropAllLater()
 {
     m_handover.reset();
     m_handoverScene = nullptr;
-    for (Entry& entry : m_entries) {
-        m_leaving.push_back(std::move(entry));
+    while (!m_entries.empty()) {
+        erase(0);
     }
-    m_entries.clear();
 }
 
 bool SceneKeeper::releaseOne()
 {
-    if (!m_leaving.empty()) {
-        Entry entry = std::move(m_leaving.back());
-        m_leaving.pop_back();
-        entry.video.reset(); // the card first, as erase()
-        entry.document.reset();
+    if (m_leaving.empty()) {
+        return false;
     }
+    // a side a call: the card first, as the video side may name objects the
+    // document's scene describes; each side of a map takes up to 50 ms
+    Entry& first = m_leaving.front();
+    if (first.video) {
+        first.video.reset();
+        return true;
+    }
+    Entry entry = std::move(first);
+    m_leaving.erase(m_leaving.begin());
+    entry.document.reset();
     return !m_leaving.empty();
 }
 
@@ -242,11 +248,13 @@ void SceneKeeper::fit()
 
 void SceneKeeper::erase(size_t index)
 {
-    Entry entry = std::move(m_entries[index]);
+    // freed by releaseOne(), one scene an event: a map takes 10 to 50 ms, and
+    // a step in a pack every kept map drew ends them all at once
+    m_leaving.push_back(std::move(m_entries[index]));
     m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(index));
-    // the card first: the video side may name objects the document's scene describes
-    entry.video.reset();
-    entry.document.reset();
+    if (m_leaving.size() == 1 && m_release) {
+        m_release();
+    }
 }
 
 } // namespace th::app

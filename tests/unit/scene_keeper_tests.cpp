@@ -70,6 +70,13 @@ struct Keeper
 
     const void* sceneOf(size_t index) const { return &scenes[index]; }
 
+    /// Frees every scene that went, as the events after this one do.
+    void release()
+    {
+        while (keeper.releaseOne()) {
+        }
+    }
+
     void keep(size_t index, const std::string& name, Weight weight, KeptSources sources = {})
     {
         if (sources.file.empty()) {
@@ -108,6 +115,9 @@ TEST_CASE("the budget ends the scene out of sight longest first", "[keep]")
     // the card passes its budget: the Tower, out of sight longest, goes whole
     k.keep(2, "PaladinMain", {200, 125});
     CHECK(keysOf(k.keeper) == std::vector<std::string>{"HalflingMain", "PaladinMain"});
+    CHECK(k.log.empty());
+    CHECK(k.keeper.leaving() == 1);
+    k.release();
     CHECK(k.log == std::vector<std::string>{"Tower card", "Tower process"});
 
     // the process passes its budget the same way
@@ -124,6 +134,7 @@ TEST_CASE("a scene that alone passes the budget is not kept, and a budget of zer
     CHECK_FALSE(k.keeper.holds("Tower"));
     k.keep(1, "HalflingMain", {200, 120});
     CHECK_FALSE(k.keeper.holds("HalflingMain"));
+    k.release();
     CHECK(k.log ==
           std::vector<std::string>{"Tower process", "Tower card", "HalflingMain card", "HalflingMain process"});
 
@@ -209,6 +220,7 @@ TEST_CASE("a kept scene whose record no longer stands is dropped, never handed b
     }
     CHECK(k.keeper.take("Tower", [&now](const KeptSources&) { return now; }) == nullptr);
     CHECK(k.keeper.count() == 0);
+    k.release();
     CHECK(k.log == std::vector<std::string>{"Tower card", "Tower process"});
 }
 
@@ -332,9 +344,14 @@ TEST_CASE("scenes dropped all at once are freed one at a time", "[keep]")
     CHECK_FALSE(k.keeper.holds("Tower"));
     CHECK(k.keeper.take("Tower", same) == nullptr);
     CHECK(k.log.empty());
+    // a side a call, the card first
+    CHECK(k.keeper.releaseOne());
+    CHECK(k.log.size() == 1);
     CHECK(k.keeper.releaseOne());
     CHECK(k.log.size() == 2);
-    CHECK(k.keeper.releaseOne());
+    for (int side = 0; side < 3; ++side) {
+        CHECK(k.keeper.releaseOne());
+    }
     CHECK_FALSE(k.keeper.releaseOne());
     CHECK(k.log.size() == 6);
     CHECK_FALSE(k.keeper.releaseOne());
@@ -354,5 +371,46 @@ TEST_CASE("a scene whose key is no tab any more goes, the others stay", "[keep]"
     tabs = {"Tower", "Red_Beetle"};
     CHECK(k.keeper.dropUnwanted() == 1);
     CHECK(keysOf(k.keeper) == std::vector<std::string>{"Tower"});
+    k.release();
     CHECK(k.log == std::vector<std::string>{"Green_Beetle card", "Green_Beetle process"});
+}
+
+TEST_CASE("scenes that go together are freed one a call, the first that went first", "[keep]")
+{
+    Keeper k;
+    size_t asked = 0;
+    k.keeper.setRelease([&asked]() { ++asked; });
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
+    KeptSources drew;
+    drew.packFiles = {"Resources/Env Shared.prp"};
+    k.keep(0, "Tower", {100, 100}, drew);
+    k.keep(1, "HalflingMain", {100, 100}, drew);
+    k.keep(2, "PaladinMain", {100, 100}, drew);
+    // a step in a pack every kept map drew: all three go, none is freed yet
+    CHECK(k.keeper.dropFile("Resources/Env Shared.prp") == 3);
+    CHECK(k.keeper.count() == 0);
+    CHECK(k.log.empty());
+    CHECK(asked == 1);
+    // a side a call, the card first; dropFile walks the scenes from the one in
+    // sight last
+    CHECK(k.keeper.releaseOne());
+    CHECK(k.log == std::vector<std::string>{"PaladinMain card"});
+    CHECK(k.keeper.releaseOne());
+    CHECK(k.log == std::vector<std::string>{"PaladinMain card", "PaladinMain process"});
+    for (int side = 0; side < 3; ++side) {
+        CHECK(k.keeper.releaseOne());
+    }
+    CHECK_FALSE(k.keeper.releaseOne());
+    CHECK(k.log.size() == 6);
+
+    // a budget lowered to zero: the same
+    k.keep(0, "Tower", {100, 100});
+    k.keep(1, "HalflingMain", {100, 100});
+    k.keeper.setBudget(KeptBudget{});
+    CHECK(k.keeper.count() == 0);
+    CHECK(k.keeper.leaving() == 2);
+    CHECK(asked == 2);
+    CHECK(k.log.size() == 6);
+    k.release();
+    CHECK(k.log.size() == 10);
 }

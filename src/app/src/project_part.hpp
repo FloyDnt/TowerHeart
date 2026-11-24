@@ -121,9 +121,13 @@ signals:
     void catalogAdopted();
 
 private:
-    /// Frees one kept scene the close left and comes back for the next in
-    /// an event of its own.
+    /// Frees one kept scene that went and comes back for the next in an
+    /// event of its own.
     void releaseKept();
+    /// Frees what the close of the project left, one piece an event: the
+    /// indexes and the packs take 15 to 30 ms each.
+    void freeLater(std::shared_ptr<const void> held);
+    void releaseLater();
     /// Result slot of the catalog job: written by the worker before it reports
     /// the job finished, read on the UI thread after that report arrives.
     struct CatalogSlot
@@ -153,6 +157,8 @@ private:
     mutable std::mutex m_templateIndexMutex;
     std::shared_ptr<const project::Catalog> m_templateIndexCatalog;
     std::shared_ptr<const map::TemplateIndex> m_templateIndex;
+    /// What the close of the project left to be freed (freeLater()).
+    std::vector<std::shared_ptr<const void>> m_later;
 };
 
 } // namespace th::app

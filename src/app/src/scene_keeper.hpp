@@ -109,6 +109,9 @@ public:
     [[nodiscard]] const KeptBudget& budget() const { return m_budget; }
     /// Which keys may be kept (the tabs of the window); every key when unset.
     void setWanted(std::function<bool(const std::string&)> wanted) { m_wanted = std::move(wanted); }
+    /// Called when a scene that went waits to be freed and none waited
+    /// before: the owner calls releaseOne() an event until none is left.
+    void setRelease(std::function<void()> release) { m_release = std::move(release); }
 
     /// Keeps the document offered. A key not wanted, or a document that alone
     /// passes the budget, is let go at once; false then.
@@ -136,14 +139,19 @@ public:
     /// Drops the scenes whose keys are no longer wanted (a tab that went
     /// without its document closed: a preview taken over); how many went.
     size_t dropUnwanted();
-    /// Drops every scene; the video sides go first, then the documents.
+    /// Drops every scene and frees it now, those waiting to be freed too; the
+    /// video sides go first, then the documents. The viewport calls it as its
+    /// context goes.
     void clear();
-    /// Drops every scene as clear() does, but frees none yet: releaseOne()
-    /// frees them one at a time, so that no single event frees them all (a
-    /// map takes 10 to 50 ms).
+    /// Drops every scene, to be freed by releaseOne().
     void dropAllLater();
-    /// Frees one scene dropAllLater() left; whether any is left after it.
+    /// Frees one side of the scene that went first, its video side, then its
+    /// document; whether anything is left after it. Every scene that goes (a budget passed,
+    /// a file that changed, a tab closed, a stale record, dropAllLater())
+    /// waits for it: no single event frees several.
     bool releaseOne();
+    /// The scenes that went and wait to be freed.
+    [[nodiscard]] size_t leaving() const { return m_leaving.size(); }
 
     [[nodiscard]] bool holds(const std::string& key) const;
     [[nodiscard]] size_t count() const { return m_entries.size(); }
@@ -167,16 +175,17 @@ private:
     /// Drops the oldest scenes while the budget is passed.
     void fit();
     [[nodiscard]] bool over() const;
-    /// Erases entry `index`, the video side before the document.
+    /// Takes entry `index` out, to be freed by releaseOne().
     void erase(size_t index);
 
     KeptBudget m_budget;
     std::function<bool(const std::string&)> m_wanted;
+    std::function<void()> m_release;
     /// The oldest out of sight first.
     std::vector<Entry> m_entries;
     std::unique_ptr<KeptVideo> m_handover;
     const void* m_handoverScene = nullptr;
-    /// Dropped by dropAllLater(), not freed yet.
+    /// Gone, not freed yet, the first that went first.
     std::vector<Entry> m_leaving;
 };
 

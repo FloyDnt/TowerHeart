@@ -16,6 +16,7 @@
 
 #include <QAction>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QTimer>
 #include <QWheelEvent>
@@ -153,11 +154,34 @@ void KeptAudit::start()
     planBudget();
     planWalk("the walk before the helper boxes");
     planHelperBoxes();
+    planWalk("the walk before the close");
+}
+
+void KeptAudit::closeWindow()
+{
+    m_case = "the close of the window with scenes kept";
+    m_cases.push_back(m_case);
+    discardOwnEdits(); // no question about unsaved edits
+    const size_t kept = m_context.keptScenes().count();
+    if (kept == 0) {
+        fault("no scene kept to close the window with");
+    }
+    QElapsedTimer clock;
+    clock.start();
+    m_window.close();
+    const qint64 ms = clock.elapsed();
+    log::info(kLog, "{} kept scenes, the window closed in {} ms", kept, ms);
+    if (ms >= PerfAudit::kStallThresholdMs) {
+        fault(str::format("the close took {} ms", ms));
+    }
 }
 
 void KeptAudit::finish()
 {
     m_quiet->stop();
+    if (m_window.isVisible()) {
+        closeWindow();
+    }
     size_t failed = 0;
     for (const std::string& kase : m_cases) {
         const std::vector<std::string>& faults = m_faults[kase];
@@ -174,7 +198,6 @@ void KeptAudit::finish()
     }
     log::info(kLog, "kept audit: {} cases, {} failed", m_cases.size(), failed);
     m_app.setStallThresholdMs(0);
-    discardOwnEdits();
     QCoreApplication::exit(failed == 0 ? 0 : 1);
 }
 

@@ -85,6 +85,8 @@ private:
     /// Brings `ref` to the front read afresh: `other` first, then `ref` with
     /// no scene kept for it.
     void planFresh(const std::string& kase, const AssetRef& ref, const AssetRef& other);
+    /// Closes the window with the scenes kept, timed.
+    void closeWindow();
     void finish();
 
     void add(const std::string& kase, std::function<void()> act);

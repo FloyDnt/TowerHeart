@@ -425,3 +425,19 @@ TEST_CASE("PackCache stays under its limit over the packs of the installation", 
     CHECK(stats.evictions > 0);
     CHECK(stats.totalBytes <= kLimit);
 }
+
+TEST_CASE("PackCache hands the packs it held to whoever releases it, and keeps none", "[packs]")
+{
+    const std::filesystem::path folder = scratchFolder("th_pack_cache_release");
+    const std::filesystem::path beetle = writePack(folder, "Beetle.prp", 1, 3);
+    const std::filesystem::path tower = writePack(folder, "Tower.prp", 2, 2);
+    project::PackCache cache;
+    REQUIRE(cache.open(beetle));
+    REQUIRE(cache.open(tower));
+    std::vector<std::shared_ptr<const container::Pack>> held = cache.release();
+    CHECK(held.size() == 2);
+    CHECK(cache.stats().totalBytes == 0);
+    CHECK(cache.stats().misses == 0);
+    held.clear();
+    std::filesystem::remove_all(folder);
+}

@@ -254,8 +254,10 @@ void AppContext::applySettings(const AppSettings& settings, bool persist)
 
 void AppContext::closeProject()
 {
-    m_model.close();
-    m_map.close();
+    // parked rather than closed: their scenes go with the kept ones, a side an
+    // event, not in the event that closes the window
+    m_model.park();
+    m_map.park();
     // the window has asked about unsaved edits before it comes here; the map
     // is closed first, so nothing reads it again from the original
     m_edits.discardAll();

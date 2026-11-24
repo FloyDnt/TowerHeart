@@ -217,6 +217,22 @@ bool PackCache::shows(const std::filesystem::path& path) const
     return m_shown.contains(keyOf(path));
 }
 
+std::vector<std::shared_ptr<const container::Pack>> PackCache::release()
+{
+    std::vector<std::shared_ptr<const container::Pack>> held;
+    {
+        std::lock_guard lock(m_mutex);
+        for (auto& [key, entry] : m_entries) {
+            held.push_back(std::move(entry.pack));
+        }
+        for (auto& [key, pack] : m_shown) {
+            held.push_back(std::move(pack));
+        }
+    }
+    clear();
+    return held;
+}
+
 void PackCache::clear()
 {
     std::lock_guard lock(m_mutex);

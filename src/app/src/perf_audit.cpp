@@ -254,9 +254,24 @@ void TabsAudit::next()
     if (m_done == m_clicks.size()) {
         log::info(kLog, "tabs audit: {} switches, {} stalls over {} ms, longest {} ms", m_clicks.size(),
                   m_app.stallCount(), PerfAudit::kStallThresholdMs, static_cast<int>(m_app.longestStallMs()));
+        // the counter of Windows takes up to 260 ms to read: in an event that
+        // starts with the clock off, so that no event the audit times holds
+        // it; the close of the window (which quit() asks for) in one of its
+        // own, timed
         m_app.setStallThresholdMs(0);
-        memoryLine("at the end");
-        QCoreApplication::quit();
+        QTimer::singleShot(0, this, [this]() {
+            memoryLine("at the end");
+            m_app.setStallThresholdMs(PerfAudit::kStallThresholdMs);
+            QTimer::singleShot(0, this, [this]() {
+                const size_t kept = m_context.keptScenes().count();
+                QElapsedTimer clock;
+                clock.start();
+                m_window.close();
+                log::info(kLog, "the window closed in {} ms with {} scenes kept", clock.elapsed(), kept);
+                m_app.setStallThresholdMs(0);
+                QCoreApplication::quit();
+            });
+        });
         return;
     }
     m_window.clickTab(m_clicks[m_done++]);
@@ -285,11 +300,16 @@ void TabsAudit::memoryLine(const char* when)
     } else if (const std::shared_ptr<render::ModelScene>& model = m_context.modelScene()) {
         scenePrivate = render::privateBytesOf(*model);
     }
+    QElapsedTimer counter;
+    counter.start();
+    const u64 dedicated = dedicatedVideoBytes();
+    const qint64 counterMs = counter.elapsed();
     log::info(kLog,
               "memory {}: private {} MB, dedicated video {} MB (Windows); scenes on the card {} MB allocated; the "
-              "scene in view {} KB on the card, {} KB in the process; {}",
-              when, use.privateMb, dedicatedVideoBytes() >> 20, render::videoBytesAllocated() >> 20,
-              render::videoBytesOf(viewport.scene()) >> 10, scenePrivate >> 10, keptText(m_context.keptScenes()));
+              "scene in view {} KB on the card, {} KB in the process; {}; the counter of Windows read in {} ms",
+              when, use.privateMb, dedicated >> 20, render::videoBytesAllocated() >> 20,
+              render::videoBytesOf(viewport.scene()) >> 10, scenePrivate >> 10, keptText(m_context.keptScenes()),
+              counterMs);
 }
 
 } // namespace th::app

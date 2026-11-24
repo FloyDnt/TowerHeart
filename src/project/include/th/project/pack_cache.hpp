@@ -100,6 +100,10 @@ public:
     /// Drops every entry, the shown packs and the counters. Holders keep their
     /// packs.
     void clear();
+    /// The same, the packs the cache held handed to the caller, which frees
+    /// them when it lets them go (a window that closes, in an event of their
+    /// own).
+    [[nodiscard]] std::vector<std::shared_ptr<const container::Pack>> release();
 
 private:
     struct Entry
