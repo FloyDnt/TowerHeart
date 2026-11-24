@@ -133,6 +133,9 @@ public:
     size_t dropFile(const std::string& file);
     /// Drops the scene of `key`; whether there was one.
     bool drop(const std::string& key);
+    /// Drops the scenes whose keys are no longer wanted (a tab that went
+    /// without its document closed: a preview taken over); how many went.
+    size_t dropUnwanted();
     /// Drops every scene; the video sides go first, then the documents.
     void clear();
     /// Drops every scene as clear() does, but frees none yet: releaseOne()

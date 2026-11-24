@@ -925,6 +925,9 @@ void MainWindow::discardEditsAsked(const std::string& file)
 
 void MainWindow::syncTabStrip()
 {
+    // a tab that went without its document closing (a preview taken over)
+    // leaves no scene kept behind it
+    m_context.keptScenes().dropUnwanted();
     const QSignalBlocker blocker(m_tabBar);
     while (m_tabBar->count() > 0) {
         m_tabBar->removeTab(m_tabBar->count() - 1);

@@ -152,6 +152,18 @@ bool SceneKeeper::drop(const std::string& key)
     return false;
 }
 
+size_t SceneKeeper::dropUnwanted()
+{
+    size_t dropped = 0;
+    for (size_t i = m_entries.size(); m_wanted && i-- > 0;) {
+        if (!m_wanted(m_entries[i].key)) {
+            erase(i);
+            ++dropped;
+        }
+    }
+    return dropped;
+}
+
 void SceneKeeper::clear()
 {
     m_handover.reset();

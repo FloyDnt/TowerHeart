@@ -3,6 +3,7 @@
 
 #include "scene_keeper.hpp"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
 #include <string>
@@ -337,4 +338,21 @@ TEST_CASE("scenes dropped all at once are freed one at a time", "[keep]")
     CHECK_FALSE(k.keeper.releaseOne());
     CHECK(k.log.size() == 6);
     CHECK_FALSE(k.keeper.releaseOne());
+}
+
+TEST_CASE("a scene whose key is no tab any more goes, the others stay", "[keep]")
+{
+    Keeper k;
+    k.keeper.setBudget(KeptBudget{1000 * kMb, 1000 * kMb});
+    std::vector<std::string> tabs{"Tower", "Green_Beetle", "Red_Beetle"};
+    k.keeper.setWanted(
+        [&tabs](const std::string& key) { return std::find(tabs.begin(), tabs.end(), key) != tabs.end(); });
+    k.keep(0, "Tower", {100, 100});
+    k.keep(1, "Green_Beetle", {1, 1});
+    CHECK(k.keeper.dropUnwanted() == 0);
+    // the preview tab of the beetle taken over by another model: its key is no tab
+    tabs = {"Tower", "Red_Beetle"};
+    CHECK(k.keeper.dropUnwanted() == 1);
+    CHECK(keysOf(k.keeper) == std::vector<std::string>{"Tower"});
+    CHECK(k.log == std::vector<std::string>{"Green_Beetle card", "Green_Beetle process"});
 }
