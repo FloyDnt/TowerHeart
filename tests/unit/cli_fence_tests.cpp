@@ -133,6 +133,19 @@ json::Value initialize()
     return *request;
 }
 
+/// The reply with that id; a refusal of the server comes back before the calls
+/// that wait in the queue.
+json::Value replyTo(const std::vector<json::Value>& replies, int id)
+{
+    for (const json::Value& reply : replies) {
+        if (reply.get("id").isNumber() && reply.get("id").asInt() == id) {
+            return reply;
+        }
+    }
+    FAIL("no reply to " << id);
+    return {};
+}
+
 /// The error document in the text of the reply to a call.
 json::Value errorOf(const json::Value& reply)
 {
@@ -207,21 +220,30 @@ TEST_CASE("thcli serve tells the line of every call its fence", "[cli][game]")
     recipe.set("out", "work:mod");
     json::Value tree = json::Value::object();
     tree.set("record", file::toUtf8(scratch.outside / "o.prp") + "|" + kMaterial);
+    // a copy one call writes, named by the next as work:
+    json::Value rewrite = json::Value::object();
+    rewrite.set("file", "game:Resources/Character Beetle.prp");
+    rewrite.set("out", "work:w.prp");
+    json::Value copy = json::Value::object();
+    copy.set("record", std::string("work:w.prp|") + kMaterial);
     const std::vector<json::Value> replies =
         servedReplies(thcli, {game.wstring(), L"--work", scratch.work.wstring()},
                       {initialize(), toolCall(1, "extract_one", extract), toolCall(2, "mod_recipe", recipe),
-                       toolCall(3, "lab_tree_record", tree)},
+                       toolCall(3, "lab_tree_record", tree), toolCall(4, "lab_rewrite", rewrite),
+                       toolCall(5, "lab_tree_record", copy)},
                       scratch.stand);
-    REQUIRE(replies.size() == 4);
+    REQUIRE(replies.size() == 6);
     // out is required of a tool: no default place is written
-    CHECK(errorOf(replies[1]).get("kind").asString() == "arguments");
-    CHECK(errorOf(replies[1]).get("message").asString() == "the call needs out");
-    const std::string read = errorOf(replies[2]).get("message").asString();
+    CHECK(errorOf(replyTo(replies, 1)).get("kind").asString() == "arguments");
+    CHECK(errorOf(replyTo(replies, 1)).get("message").asString() == "the call needs out");
+    const std::string read = errorOf(replyTo(replies, 2)).get("message").asString();
     CHECK(read.find("TH_READ_FOLDERS") != std::string::npos);
-    CHECK(json::stringify(replies[2]).find("a text outside") == std::string::npos);
-    CHECK(errorOf(replies[3]).get("message").asString().find("outside") != std::string::npos);
+    CHECK(json::stringify(replyTo(replies, 2)).find("a text outside") == std::string::npos);
+    CHECK(errorOf(replyTo(replies, 3)).get("kind").asString() == "path");
+    CHECK_FALSE(replyTo(replies, 4).get("result").get("isError").asBool());
+    CHECK_FALSE(replyTo(replies, 5).get("result").get("isError").asBool());
     CHECK(std::filesystem::is_empty(scratch.stand));
-    CHECK(std::filesystem::is_empty(scratch.work));
+    CHECK(std::filesystem::exists(scratch.work / "w.prp"));
 }
 
 #endif

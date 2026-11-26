@@ -145,6 +145,21 @@ std::string lineText(const std::filesystem::path& path)
     const std::u8string text = path.u8string();
     return std::string(text.begin(), text.end());
 }
+/// A file and a chunk behind a bar: the file part resolved as a path read (no
+/// file name holds a bar, so the first one ends it); a chunk alone as given.
+Result<std::string> fileChunkText(const std::string& name, const std::string& value, const ServeFolders& folders)
+{
+    const size_t bar = value.find('|');
+    if (bar == std::string::npos) {
+        return value;
+    }
+    Result<std::filesystem::path> path = resolvedPath(std::string_view(value).substr(0, bar), Access::Read, folders);
+    if (!path) {
+        return Error(name + ": " + path.error().message, path.error().code);
+    }
+    return lineText(*path) + value.substr(bar);
+}
+
 /// One value of the kind as a word of the line: a number, a text or a choice
 /// (which the command line reads as it reads any), or a path resolved and held
 /// to the folders.
@@ -158,6 +173,9 @@ Result<std::string> valueText(const std::string& name, const json::Value& value,
     }
     if (value.asString().find('\0') != std::string::npos) {
         return refusal(CallFault::Arguments, name + " holds a NUL character, which no line carries");
+    }
+    if (kind == Kind::FileChunk) {
+        return fileChunkText(name, value.asString(), folders);
     }
     if (kind == Kind::Text || kind == Kind::Choice) {
         return value.asString();

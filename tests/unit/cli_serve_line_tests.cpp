@@ -204,6 +204,38 @@ TEST_CASE("a call becomes the words of a line that fits the form of its tool", "
             .get("chunk") == "U");
 }
 
+TEST_CASE("the file of <file>|<chunk> is a path read, resolved and held like any other", "[cli]")
+{
+    const Folders scratch = scratchFolders("records");
+    const cli::ServeFolders& folders = scratch.folders;
+    const std::vector<cli::Tool> tools = cli::toolsFor(folders);
+    const std::string chunk = "|[FIRE_BEETLE]MAT\\0";
+    const auto recordOf = [&](std::string_view arguments) {
+        return argsOf(lineOf(toolNamed(tools, "lab_tree_record"), arguments, folders)).positional.back();
+    };
+    CHECK(recordOf(R"({"record": "work:w.prp|[FIRE_BEETLE]MAT\\0"})") == pathText(*folders.work / "w.prp") + chunk);
+    CHECK(recordOf(R"({"record": "game:Resources/a.prp|[FIRE_BEETLE]MAT\\0"})") ==
+          pathText(folders.gameRoot / "Resources" / "a.prp") + chunk);
+    CHECK(recordOf(R"({"record": "Resources/a.prp|[FIRE_BEETLE]MAT\\0"})") ==
+          pathText(folders.gameRoot / "Resources" / "a.prp") + chunk);
+    // a chunk alone, where the form takes one, goes as it is
+    CHECK(argsOf(lineOf(toolNamed(tools, "material_slot"),
+                        R"({"pack": "a.prp", "chunk": "M", "slot": "44", "texture": "[A]TX\\1", "out": "o.prp"})",
+                        folders))
+              .get("texture") == "[A]TX\\1");
+    // outside the folders by the full path and by dots from the game root; both keys of lab diff
+    json::Value outside = json::Value::object();
+    outside.set("record", pathText(scratch.outside / "o.prp") + chunk);
+    CHECK(cli::lineOfCall(toolNamed(tools, "lab_tree_record"), outside, folders).error().code ==
+          static_cast<int>(cli::CallFault::Path));
+    refused(toolNamed(tools, "lab_hex_record"), R"({"record": "..\\..\\..\\x\\o.prp|C"})", folders,
+            cli::CallFault::Path);
+    refused(toolNamed(tools, "lab_diff"), R"({"key_A": "Resources/a.prp|C", "key_B": "work:..\\..\\o.prp|C"})", folders,
+            cli::CallFault::Path);
+    refused(toolNamed(tools, "texture_from"),
+            R"({"pack": "a.prp", "chunk": "T", "from": "Q:\\o.prp|C", "out": "o.prp"})", folders, cli::CallFault::Path);
+}
+
 TEST_CASE("a call the line cannot carry is refused for its arguments", "[cli]")
 {
     const Folders scratch = scratchFolders("arguments");

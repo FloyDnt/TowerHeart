@@ -112,8 +112,8 @@ TEST_CASE("the manifest names the tool, its contract and every command of the ta
     }
     CHECK(codes == std::vector<long long>{0, 1, 2});
     CHECK(names(manifest.get("kinds"), "name") == std::vector<std::string>{"flag", "game-root", "file", "file-or-root",
-                                                                           "folder", "cache", "out-file", "out-folder",
-                                                                           "number", "text", "choice"});
+                                                                           "folder", "file-chunk", "cache", "out-file",
+                                                                           "out-folder", "number", "text", "choice"});
     CHECK(names(manifest.get("commonOptions"), "name") == std::vector<std::string>{"verbose", "quiet", "log", "help"});
 
     const json::Value::Array& commands = manifest.get("commands").asArray();

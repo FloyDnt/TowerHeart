@@ -22,6 +22,7 @@ enum class Kind : u8
     File,       ///< a file the command reads
     FileOrRoot, ///< a file the command reads, or a game root standing for a file of it
     Folder,     ///< a folder the command reads files under; never written
+    FileChunk,  ///< a file the command reads and a chunk in it, <file>|<chunk>; a chunk alone where allowed
     Cache,      ///< a folder the command keeps an index in: read when it is fresh, written when not
     OutFile,    ///< a file the command writes
     OutFolder,  ///< a folder the command writes files into

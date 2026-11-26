@@ -27,7 +27,7 @@ constexpr Option kMaterialSlotOptions[] = {
      .required = true,
      .meaning = "the slot: its field (30) or its role (colour, normal, mask, specular, reflection)"},
     {.name = "texture",
-     .kind = Kind::Text,
+     .kind = Kind::FileChunk,
      .placeholder = "<chunk|pack|chunk>",
      .required = true,
      .meaning = "a texture of the pack by its chunk, or of a system pack (Resources/System.psp, System Content1, "
@@ -130,6 +130,17 @@ int showMaterial(const Args& args)
     return 0;
 }
 
+/// The pack of --texture as a path below the game root, the way a recipe keeps
+/// it: one given by its full path inside the installation is spelled from it.
+std::string packBelowRoot(const std::string& pack, const std::filesystem::path& gameRoot)
+{
+    const std::filesystem::path path = file::fromUtf8(pack);
+    std::error_code error;
+    const std::filesystem::path relative =
+        path.is_absolute() && file::liesUnder(path, gameRoot) ? std::filesystem::relative(path, gameRoot, error) : path;
+    return error || relative.empty() ? pack : file::toUtf8(relative);
+}
+
 /// The slot request of the line: a texture of the pack, or of a system pack
 /// whose name is read from the installation.
 Result<lab::EditRequest> slotRequestOf(const Args& args, const std::filesystem::path& gameRoot)
@@ -144,11 +155,11 @@ Result<lab::EditRequest> slotRequestOf(const Args& args, const std::filesystem::
         request.slotTexture.chunk = texture;
         return request;
     }
-    request.slotTexture.pack = texture.substr(0, bar);
     request.slotTexture.chunk = texture.substr(bar + 1);
     if (gameRoot.empty()) {
         return Error("the pack lies in no installation, so the system pack of --texture is not found");
     }
+    request.slotTexture.pack = packBelowRoot(texture.substr(0, bar), gameRoot);
     if (Status status = lab::loadSlotTexture(request, gameRoot); !status) {
         return status.error();
     }

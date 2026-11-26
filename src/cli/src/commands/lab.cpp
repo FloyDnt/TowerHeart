@@ -644,8 +644,8 @@ constexpr Description kUnknownDescription{.summary = "the fields no class of the
 
 constexpr Argument kDiffArguments[] = {
     kLabRoot,
-    {.name = "key A", .meaning = "the first record: <file>|<chunk> under the root"},
-    {.name = "key B", .meaning = "the second record: <file>|<chunk> under the root"},
+    {.name = "key A", .kind = Kind::FileChunk, .meaning = "the first record: <file>|<chunk> under the root"},
+    {.name = "key B", .kind = Kind::FileChunk, .meaning = "the second record: <file>|<chunk> under the root"},
 };
 constexpr Option kDiffOptions[] = {kJsonOption};
 constexpr Form kDiffForms[] = {
@@ -694,7 +694,7 @@ constexpr Option kFindRecordOptions[] = {kF32,     kI32,        kBytes, kText,  
 constexpr Argument kFindFileArguments[] = {{.name = "file", .kind = Kind::File, .meaning = "any file"}};
 constexpr Argument kFindRecordArguments[] = {
     kLabRoot,
-    {.name = "key", .meaning = "a record: <file>|<chunk> under the root"},
+    {.name = "key", .kind = Kind::FileChunk, .meaning = "a record: <file>|<chunk> under the root"},
 };
 constexpr Form kFindForms[] = {
     {.id = "lab.find.file",

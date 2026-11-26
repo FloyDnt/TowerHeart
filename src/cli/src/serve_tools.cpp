@@ -59,6 +59,9 @@ json::Value valueSchema(Kind kind, std::span<const std::string_view> choices, st
         schema.set("enum", std::move(values));
     }
     said += isRead(kind) ? kReadPath : isWritten(kind) ? kWrittenPath : std::string_view();
+    if (kind == Kind::FileChunk) {
+        said += std::string(" <file>|<chunk>: the file part is") + std::string(kReadPath).substr(1, 12) + ".";
+    }
     return schema;
 }
 
