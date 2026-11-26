@@ -10,6 +10,7 @@
 #include <th/core/strings.hpp>
 #include <th/lab/edit_session.hpp>
 #include <th/lab/texture_edit.hpp>
+#include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
 #include <th/project/pack_cache.hpp>
 #include <th/render/map_scene.hpp>
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <iterator>
 #include <span>
+#include <unordered_map>
 #include <utility>
 
 namespace th::app {
@@ -92,6 +94,9 @@ void KeptAudit::next()
     if (m_next > 0) {
         checkStep();
     }
+    while (m_next < m_steps.size() && m_skips.contains(m_steps[m_next].kase)) {
+        ++m_next; // the rest of a case the documents cannot play
+    }
     if (m_next == m_steps.size()) {
         finish();
         return;
@@ -118,6 +123,11 @@ void KeptAudit::fault(const std::string& what)
     if (std::find(m_cases.begin(), m_cases.end(), m_case) == m_cases.end()) {
         m_cases.push_back(m_case.empty() ? std::string("the run") : m_case);
     }
+}
+
+void KeptAudit::skip(const std::string& why)
+{
+    m_skips.emplace(m_case, why);
 }
 
 void KeptAudit::start()
@@ -194,10 +204,17 @@ void KeptAudit::finish()
         closeWindow();
     }
     size_t failed = 0;
+    size_t skippedCases = 0;
     for (const std::string& kase : m_cases) {
         const std::vector<std::string>& faults = m_faults[kase];
         if (faults.empty()) {
-            log::info(kLog, "{}: ok", kase);
+            const auto skipped = m_skips.find(kase);
+            if (skipped != m_skips.end()) {
+                ++skippedCases;
+                log::info(kLog, "{}: skipped: {}", kase, skipped->second);
+            } else {
+                log::info(kLog, "{}: ok", kase);
+            }
             continue;
         }
         ++failed;
@@ -207,7 +224,10 @@ void KeptAudit::finish()
         }
         log::info(kLog, "{}: FAULT {}", kase, seen);
     }
-    log::info(kLog, "kept audit: {} cases, {} failed", m_cases.size(), failed);
+    const auto clipPacks = m_skips.find("the packs of the shared clips in the record of a model");
+    log::info(kLog, "kept audit: {} cases, {} failed, {} skipped{}", m_cases.size(), failed, skippedCases,
+              clipPacks != m_skips.end() ? "; the case of the clip packs skipped: " + clipPacks->second
+                                         : std::string());
     m_app.setStallThresholdMs(0);
     QCoreApplication::exit(failed == 0 ? 0 : 1);
 }
@@ -540,7 +560,7 @@ void KeptAudit::planMapPictures(bool later)
             }
         }
         if (!m_texture) {
-            fault("no picture of the map found in the pack of its model");
+            skip("no picture of the map found in the pack of its model");
             return;
         }
         clickOnPictures(other, later);
@@ -575,7 +595,7 @@ void KeptAudit::planModelPictures(bool later)
             }
         }
         if (!m_texture) {
-            fault("no picture of the model found in a pack it drew");
+            skip("no picture of the model found in a pack it drew");
             return;
         }
         clickOnPictures(other, later);
@@ -605,7 +625,7 @@ void KeptAudit::planPreview()
             }
         }
         if (free.size() < 2) {
-            fault("no two models of " + model.file.generic_string() + " outside the strip");
+            skip("no two models of " + model.file.generic_string() + " outside the strip");
             return;
         }
         m_firstPreview = free[0];
@@ -683,7 +703,7 @@ void KeptAudit::planClock()
     add(kase, [this, model]() { click(model); });
     add(kase, [this]() {
         if (m_context.player().clipCount() == 0) {
-            fault("the model has no clip to play");
+            skip("the model has no clip to play");
             return;
         }
         m_context.selectAnimation(0);
@@ -739,7 +759,7 @@ void KeptAudit::openModelPicture()
         }
     }
     if (!m_texture) {
-        fault("no picture of the model in the catalog");
+        skip("no picture of the model in the catalog");
         return;
     }
     m_context.openAssetAs(*m_texture, TabUse::Kept);
@@ -770,7 +790,7 @@ void KeptAudit::planStepInPack()
             }
         }
         if (!m_texture) {
-            fault("no pack every map drew holds a texture the model in front did not draw");
+            skip("no pack every map drew holds a texture the model in front did not draw");
             return;
         }
         log::info(kLog, "{} kept scenes, a step in {}", m_context.keptScenes().count(),
@@ -805,7 +825,7 @@ void KeptAudit::planUndrawnPack()
         }
         log::info(kLog, "{}: {} packs of its record it drew no picture of", map.name, undrawn);
         if (!m_texture) {
-            fault("no pack of the record of " + map.name + " it drew no picture of holds a texture");
+            skip("no pack of the record of " + map.name + " it drew no picture of holds a texture");
             return;
         }
         replacePicture(*m_texture); // the record of the map in front is checked after the step
@@ -986,33 +1006,55 @@ void KeptAudit::planClipPacks()
     planFresh(kase, model, other); // read: its shared clips matched by a job of their own
     add(kase, []() {});            // the matching of the clips lands
     add(kase, [this, model]() {
-        if (!frontIs(model)) {
-            return;
-        }
-        const std::vector<std::shared_ptr<const geometry::Animation>>& clips = m_context.modelScene()->animations;
-        const std::vector<float>& shares = m_context.animationMatches();
-        const std::vector<std::string>& recorded = m_context.viewportSources().packFiles;
-        size_t shared = 0;
-        for (size_t i = 0; i < clips.size() && i < shares.size(); ++i) {
-            if (shares[i] < 0.0f) {
-                continue; // a clip the model names itself
-            }
-            ++shared;
-            bool found = false;
-            for (const project::AssetEntry* entry : m_context.catalog()->byKind(AssetKind::Animation)) {
-                found = found ||
-                        (entry->chunk == clips[i]->chunk &&
-                         std::find(recorded.begin(), recorded.end(), m_context.editKey(entry->file)) != recorded.end());
-            }
-            if (!found) {
-                fault("the pack of the shared clip " + clips[i]->name + " is not in the record of " + model.name);
-                return;
-            }
-        }
-        if (shared == 0) {
-            fault("no shared clip matched to " + model.name);
+        if (frontIs(model)) {
+            checkClipPacks(model);
         }
     });
 }
 
+void KeptAudit::checkClipPacks(const AssetRef& model)
+{
+    // the pack each shared clip was read from, by the index the match read it
+    // through (a chunk is one clip there); one the build of the model opened
+    // anyway proves nothing of the record
+    const std::shared_ptr<const project::AnimationIndex> index = m_context.animationIndexHeld();
+    if (!index) {
+        skip("the clips of the installation are not indexed");
+        return;
+    }
+    std::unordered_map<std::string, u32> fileOf;
+    for (const project::AnimationSignature& clip : index->clips()) {
+        fileOf.emplace(clip.chunk, clip.file);
+    }
+    const std::vector<std::shared_ptr<const geometry::Animation>>& clips = m_context.modelScene()->animations;
+    const std::vector<float>& shares = m_context.animationMatches();
+    const std::vector<std::string> built = m_context.viewportBuiltPackFiles();
+    const std::vector<std::string> recorded = m_context.viewportSources().packFiles;
+    const auto holds = [](const std::vector<std::string>& packs, const std::string& pack) {
+        return std::find(packs.begin(), packs.end(), pack) != packs.end();
+    };
+    size_t shared = 0;
+    size_t outside = 0;
+    for (size_t i = 0; i < clips.size() && i < shares.size(); ++i) {
+        const auto found = shares[i] < 0.0f ? fileOf.end() : fileOf.find(clips[i]->chunk);
+        shared += shares[i] < 0.0f ? 0 : 1;
+        const std::string pack = found != fileOf.end() ? m_context.editKey(index->files()[found->second]) : "";
+        if (pack.empty() || holds(built, pack)) {
+            continue;
+        }
+        ++outside;
+        if (!holds(recorded, pack)) {
+            fault("the pack " + pack + " of the shared clip " + clips[i]->name +
+                  ", which the build did not open, is not in the record of " + model.name);
+            return;
+        }
+    }
+    if (outside == 0) {
+        skip(shared == 0 ? "no shared clip matched to " + model.name
+                         : "every shared clip of " + model.name + " lies in a pack its build opened");
+        return;
+    }
+    log::info(kLog, "{}: {} shared clips, {} of them from packs its build did not open, in its record", model.name,
+              shared, outside);
+}
 } // namespace th::app

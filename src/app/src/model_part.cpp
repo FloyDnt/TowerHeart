@@ -347,6 +347,7 @@ void ModelPart::keepOpenModel()
     kept->animationMatch = m_animationMatch;
     kept->matched = m_matched;
     kept->sources = sources;
+    kept->builtPacks = m_builtPacks;
     const KeptOffer offer{m_modelRef->toString(), std::move(sources), m_modelScene.get(),
                           render::privateBytesOf(*m_modelScene)};
     m_project.kept().keep(offer, std::move(kept));
@@ -380,6 +381,7 @@ bool ModelPart::openKept(const project::AssetEntry& entry)
     m_animationMatch = std::move(kept->animationMatch);
     m_matched = kept->matched;
     m_sources = std::move(kept->sources);
+    m_builtPacks = kept->builtPacks;
     m_readTimes = ReadTimes{0.0, 0.0, true}; // nothing was read
     log::info("model", "{} back as it was left, without a read; {} sources compared in {} us", ref.name,
               m_sources.packs.size() + 1, compared.nsecsElapsed() / 1000);
@@ -467,6 +469,7 @@ void ModelPart::takeScene(const std::shared_ptr<ModelSlot>& slot)
     m_pictureFiles = slot->pictureFiles;
     m_readTimes = slot->times;
     m_sources = recordOf(*slot);
+    m_builtPacks = m_sources.packs.size();
     m_matched = false;
     // the record's own clips; the shared ones the match job appends carry a share
     m_animationMatch.assign(m_modelScene->animations.size(), -1.0f);
@@ -783,6 +786,13 @@ bool ModelPart::drewPicturesOf(const std::string& file) const
     return m_modelScene &&
            std::any_of(m_pictureFiles.begin(), m_pictureFiles.end(),
                        [&](const std::filesystem::path& drawn) { return m_project.editKey(drawn) == file; });
+}
+
+std::vector<std::string> ModelPart::builtPackFiles() const
+{
+    const std::vector<std::string>& packs = m_sources.packFiles;
+    return std::vector<std::string>(packs.begin(),
+                                    packs.begin() + static_cast<std::ptrdiff_t>(std::min(m_builtPacks, packs.size())));
 }
 
 bool ModelPart::readsPack(const std::string& file) const

@@ -157,6 +157,17 @@ public:
         }
         return !m_model.scene() || m_model.sourcesStandNow();
     }
+    /// The packs the build of the model in view opened itself, before the
+    /// packs of its shared clips joined its record; empty for a map.
+    [[nodiscard]] std::vector<std::string> viewportBuiltPackFiles() const
+    {
+        return m_model.scene() && !m_map.scene() ? m_model.builtPackFiles() : std::vector<std::string>{};
+    }
+    /// The index of the clips of the installation, once a match built it.
+    [[nodiscard]] std::shared_ptr<const project::AnimationIndex> animationIndexHeld()
+    {
+        return m_project.heldAnimationIndex();
+    }
     /// The record of the document the viewport holds; empty when it holds none.
     [[nodiscard]] KeptSources viewportSources() const
     {

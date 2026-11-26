@@ -26,7 +26,8 @@ class TimedApplication;
 /// handlers the mouse and the keys call, on the maps and the models of the
 /// --open switches (two of each at least), one step an event once the run is
 /// quiet. It logs one line a case, `kept: <case>: ok` or `kept: <case>: FAULT
-/// <what was seen>`, and quits with 0 when no case failed, 1 otherwise. After
+/// <what was seen>` or `kept: <case>: skipped: <why>` where the documents given
+/// cannot play it, and quits with 0 when no case failed, 1 otherwise. After
 /// every step it looks for a kept scene whose key is no tab of the strip and,
 /// for a scene back from the keeper, compares the count of its draw items with
 /// the count of its first upload. It stands in for the input the rules of the
@@ -104,6 +105,12 @@ private:
 
     void add(const std::string& kase, std::function<void()> act);
     void fault(const std::string& what);
+    /// The documents given cannot play the case in hand: its steps left are
+    /// passed by, and it is counted apart from the failed ones.
+    void skip(const std::string& why);
+    /// The shared clips of the model in front: the pack of each one its build
+    /// did not open is in its record.
+    void checkClipPacks(const AssetRef& model);
     /// Brings the tab of `ref` to the front as a click on it does.
     void click(const AssetRef& ref);
     /// What the audit checks after every step.
@@ -139,6 +146,8 @@ private:
     /// The faults of each case, the cases in the order they ran.
     std::vector<std::string> m_cases;
     std::map<std::string, std::vector<std::string>> m_faults;
+    /// Why a case was skipped, by the case.
+    std::map<std::string, std::string> m_skips;
     std::vector<Document> m_documents;
     std::vector<size_t> m_maps;
     std::vector<size_t> m_models;

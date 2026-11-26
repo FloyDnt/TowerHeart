@@ -71,6 +71,9 @@ public:
     /// The open model was built from `file` (an edit key): a picture it drew,
     /// or any pack of its record (its own, its meshes, its shared clips).
     [[nodiscard]] bool readsPack(const std::string& file) const;
+    /// The packs the build of the open model opened itself, before the packs
+    /// of its shared clips joined its record (edit keys).
+    [[nodiscard]] std::vector<std::string> builtPackFiles() const;
     /// A model is being read.
     [[nodiscard]] bool reading() const { return m_modelJob != 0; }
     /// Drops the model on its way, if one is: the open model stays.
@@ -217,6 +220,7 @@ private:
         std::vector<float> animationMatch;
         bool matched = false;
         KeptSources sources;
+        size_t builtPacks = 0;
     };
 
     /// The model of `entry` as it was left, when the keeper holds it and what
@@ -294,6 +298,8 @@ private:
     /// kept when it leaves.
     bool m_matched = false;
     /// What the open model was built from.
+    /// How many packs of m_sources the build of the open model stamped itself.
+    size_t m_builtPacks = 0;
     KeptSources m_sources;
 };
 
