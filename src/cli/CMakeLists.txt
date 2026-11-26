@@ -16,6 +16,8 @@ add_library(th_cli_commands STATIC
     src/reply.cpp
     src/serve_tools.hpp
     src/serve_tools.cpp
+    src/serve_line.hpp
+    src/serve_line.cpp
     src/commands/action.cpp
     src/commands/catalog.cpp
     src/commands/cutscene.cpp
