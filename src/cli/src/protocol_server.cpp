@@ -109,13 +109,17 @@ std::string withoutCarriageReturns(std::string text)
 
 std::string instructionsText(bool work)
 {
+    // each rule once: a property says in a few words which applies to it
     std::string text =
         "Each tool runs one form of the thcli command line against the installation this server was started with "
-        "and answers with the JSON document of that line, isError true when the line did not end with 0. A path is "
-        "game:<path> below the game root, work:<path> below the work folder, or relative: below the game root when "
-        "read, below the work folder when written; a path outside the game root, the work folder and the folders "
-        "given to read is refused, as {\"error\": {\"kind\", \"message\"}} with isError true.";
-    text += work ? " Calls run one at a time." : " This server has no work folder: the forms that write are no tools.";
+        "and answers with the JSON document of that line, isError true when the line did not end with 0. A path read "
+        "is game:<path> or a path relative to the game root, work:<path> below the work folder, or an absolute path "
+        "under the game root, the work folder or a folder given to read; a path written is work:<path>, a path "
+        "relative to the work folder or an absolute path under it; <file>|<chunk> names a file as a path read and a "
+        "chunk in it. A number is an integer or a string such as \"0x10\"; a game root or a cache given true is the "
+        "game root of the server or the folder cache below its work folder. What the server refuses comes back as "
+        "{\"error\": {\"kind\", \"message\"}} with isError true; calls run one at a time.";
+    text += work ? "" : " This server has no work folder: the forms that write are no tools.";
     return text;
 }
 

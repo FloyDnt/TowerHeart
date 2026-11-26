@@ -28,14 +28,11 @@ bool isWritten(Kind kind)
     return kind == Kind::OutFile || kind == Kind::OutFolder;
 }
 
-constexpr std::string_view kReadPath =
-    " A path read: game:<path> or a path relative to the game root, work:<path> below the work folder, or an "
-    "absolute path under the game root, the work folder or a folder the server was given to read.";
-constexpr std::string_view kWrittenPath =
-    " A path written: work:<path> or a path relative to the work folder, or an absolute path under it.";
-constexpr std::string_view kNumber =
-    " A whole number; a string is read as the command line reads one (a sign, decimal digits, or 0x and "
-    "hexadecimal digits).";
+// the rules of a path and of a number are said once, in the instructions of
+// the server; a property names which applies in a few words
+constexpr std::string_view kReadPath = " Path read.";
+constexpr std::string_view kWrittenPath = " Path written.";
+constexpr std::string_view kFileChunk = " <file>|<chunk>, the file a path read.";
 
 /// What a value of the kind is in the schema, and what its description adds to
 /// the meaning.
@@ -47,7 +44,6 @@ json::Value valueSchema(Kind kind, std::span<const std::string_view> choices, st
         types.push("integer");
         types.push("string");
         schema.set("type", std::move(types));
-        said += kNumber;
         return schema;
     }
     schema.set("type", "string");
@@ -58,16 +54,16 @@ json::Value valueSchema(Kind kind, std::span<const std::string_view> choices, st
         }
         schema.set("enum", std::move(values));
     }
-    said += isRead(kind) ? kReadPath : isWritten(kind) ? kWrittenPath : std::string_view();
-    if (kind == Kind::FileChunk) {
-        said += std::string(" <file>|<chunk>: the file part is") + std::string(kReadPath).substr(1, 12) + ".";
-    }
+    said += isRead(kind)              ? kReadPath
+            : isWritten(kind)         ? kWrittenPath
+            : kind == Kind::FileChunk ? kFileChunk
+                                      : std::string_view();
     return schema;
 }
 
 json::Value argumentSchema(const Argument& argument)
 {
-    std::string said = spellingOf(argument) + ": " + std::string(argument.meaning) + ".";
+    std::string said = std::string(argument.meaning) + ".";
     json::Value schema = valueSchema(argument.kind, {}, said);
     if (argument.kind == Kind::FileOrRoot) {
         said += " Left out: the game root.";
@@ -80,11 +76,11 @@ json::Value argumentSchema(const Argument& argument)
 /// root the form may be given, or a cache folder.
 json::Value switchSchema(const Option& option)
 {
-    std::string said = "--" + std::string(option.name) + ": ";
+    std::string said;
     if (option.kind == Kind::GameRoot) {
-        said += "true gives it the game root the server was started with: ";
+        said += "True: the game root. ";
     } else if (option.kind == Kind::Cache) {
-        said += "true gives it the folder cache below the work folder, refused without one: ";
+        said += "True: cache below the work folder. ";
     }
     said += std::string(option.meaning) + ".";
     json::Value schema = json::Value::object();
@@ -94,7 +90,7 @@ json::Value switchSchema(const Option& option)
         json::Value only = json::Value::array();
         only.push(true);
         schema.set("enum", std::move(only));
-        said += " It has to be true.";
+        said += " Has to be true.";
     }
     schema.set("description", said);
     return schema;
@@ -105,8 +101,7 @@ json::Value optionSchema(const Option& option)
     if (option.kind == Kind::Flag || option.kind == Kind::GameRoot || option.kind == Kind::Cache) {
         return switchSchema(option);
     }
-    std::string said = "--" + std::string(option.name) + " " + std::string(option.placeholder) + ": " +
-                       std::string(option.meaning) + ".";
+    std::string said = std::string(option.meaning) + ".";
     json::Value value = valueSchema(option.kind, option.choices, said);
     if (!option.repeatable) {
         value.set("description", said);
@@ -116,7 +111,7 @@ json::Value optionSchema(const Option& option)
     schema.set("type", "array");
     schema.set("items", std::move(value));
     schema.set("minItems", 1);
-    schema.set("description", said + " Given once for each item.");
+    schema.set("description", said + " Once per item.");
     return schema;
 }
 
@@ -145,10 +140,9 @@ std::string groupsText(const Form& form)
 std::string toolDescription(const Form& form)
 {
     std::string text(form.description);
-    text += ". The command line: " + std::string(form.usage) + ".";
-    text += groupsText(form);
+    text += "." + groupsText(form);
     if (form.writes) {
-        text += " It writes below the work folder.";
+        text += " Writes below the work folder.";
     }
     return text;
 }
