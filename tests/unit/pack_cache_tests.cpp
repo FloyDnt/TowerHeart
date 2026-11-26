@@ -6,6 +6,7 @@
 #include <th/core/file.hpp>
 #include <th/project/pack_cache.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -475,27 +476,50 @@ TEST_CASE("PackCache never hands out the empty place a release leaves", "[packs]
 {
     // a release that moved the packs out under one lock and cleared under a
     // second left the entries between the two with their stamps and no pack:
-    // an open there was handed a null pack as a success
+    // an open there was handed a null pack as a success. Several threads open
+    // the packs of a full cache while the main one releases it; no assertion
+    // runs while they do, as one that throws would leave them joinable. On the
+    // two locks the first null came after 0.01 to 5.4 s in 20 runs of 20 given
+    // six seconds (one of twelve given four passed): eight seconds without one
+    // is the pass
     const std::filesystem::path folder = scratchFolder("th_pack_cache_release_race");
-    const std::filesystem::path beetle = writePack(folder, "Beetle.prp", 1, 3);
+    constexpr size_t kPacks = 16;
+    std::vector<std::filesystem::path> packs;
+    for (size_t i = 0; i < kPacks; ++i) {
+        packs.push_back(writePack(folder, "Pack" + std::to_string(i) + ".prp", static_cast<u32>(i + 1), 2));
+    }
     project::PackCache cache;
     std::atomic<bool> done{false};
     std::atomic<int> nulls{0};
+    std::atomic<int> failures{0};
     std::atomic<int> opens{0};
-    std::thread worker([&]() {
-        while (!done.load()) {
-            Result<std::shared_ptr<const container::Pack>> pack = cache.open(beetle);
-            nulls += pack && *pack == nullptr ? 1 : 0;
-            ++opens;
+    const unsigned workers = std::clamp(std::thread::hardware_concurrency(), 2u, 8u) - 1;
+    std::vector<std::thread> threads;
+    for (unsigned w = 0; w < workers; ++w) {
+        threads.emplace_back([&, w]() {
+            for (size_t i = w; !done.load(); ++i) {
+                const Result<std::shared_ptr<const container::Pack>> pack = cache.open(packs[i % kPacks]);
+                failures += pack ? 0 : 1;
+                nulls += pack && *pack == nullptr ? 1 : 0;
+                ++opens;
+            }
+        });
+    }
+    int rounds = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while (std::chrono::steady_clock::now() < until && nulls.load() == 0) {
+        for (const std::filesystem::path& pack : packs) {
+            failures += cache.open(pack) ? 0 : 1;
         }
-    });
-    for (int round = 0; round < 20'000; ++round) {
-        REQUIRE(cache.open(beetle));
-        std::vector<std::shared_ptr<const container::Pack>> held = cache.release();
+        const std::vector<std::shared_ptr<const container::Pack>> held = cache.release();
+        ++rounds;
     }
     done = true;
-    worker.join();
-    INFO("opens of the worker " << opens.load());
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    INFO("threads " << workers << ", releases " << rounds << ", opens " << opens.load());
+    CHECK(failures.load() == 0);
     CHECK(nulls.load() == 0);
     std::filesystem::remove_all(folder);
 }
