@@ -73,17 +73,17 @@ constexpr Form kServeForms[] = {
      .writes = true},
 };
 
-/// The next line of stdin without its line end; none at its end.
+/// The next line of stdin without its line feed, whatever bytes it holds (a
+/// NUL byte too); none at its end. A byte at a time, so that a line is handled
+/// as soon as it has come, with no wait for more.
 std::optional<std::string> stdinLine()
 {
     std::string line;
-    char chunk[65536];
-    while (std::fgets(chunk, sizeof chunk, stdin) != nullptr) {
-        line += chunk;
-        if (line.ends_with('\n')) {
-            line.pop_back();
+    for (int c = std::getc(stdin); c != EOF; c = std::getc(stdin)) {
+        if (c == '\n') {
             return line;
         }
+        line.push_back(static_cast<char>(c));
     }
     return line.empty() ? std::nullopt : std::optional<std::string>(line);
 }

@@ -637,6 +637,21 @@ TEST_CASE("thcli serve answers a file of requests on stdin and ends with 0", "[c
     CHECK(errorCode(sink.replyTo("5")) == -32602);
 }
 
+TEST_CASE("thcli serve ends a line at its line feed whatever bytes it holds", "[cli]")
+{
+    const std::vector<std::string> lines =
+        servedByExecutable({std::string("garbage\0more", 12), request("1", "ping"),
+                            std::string("{\"jsonrpc\":\"2.0\",\0", 18), request("2", "ping")});
+    if (lines.empty()) {
+        SKIP("no thcli.exe beside the tests");
+    }
+    REQUIRE(lines.size() == 4);
+    CHECK(errorCode(Sink::parsed(lines[0])) == -32700);
+    CHECK(lines[1].starts_with(R"({"jsonrpc":"2.0","id":1,"result":)"));
+    CHECK(errorCode(Sink::parsed(lines[2])) == -32700);
+    CHECK(lines[3].starts_with(R"({"jsonrpc":"2.0","id":2,"result":)"));
+}
+
 TEST_CASE("thcli serve carries a pair of \\u halves in a path and in a text, and lives past a half alone", "[cli]")
 {
     const std::vector<std::string> lines =
