@@ -7,11 +7,14 @@
 #include <th/export/model_exporter.hpp>
 #include <th/image/loader.hpp>
 #include <th/image/png.hpp>
+#include <th/project/installation_packs.hpp>
+#include <th/project/pack_cache.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -626,7 +629,8 @@ namespace {
 /// The entity CSV beside a scene, its pieces at the stage the scene went out at.
 std::string csvOf(const map::Map& map, const map::TemplateIndex& templates, const MapGltfScene& built)
 {
-    return buildEntityCsv(EntityReport{map, templates, &built.stage, built.structureState, built.helperBoxes});
+    return buildEntityCsv(
+        EntityReport{map, templates, &built.stage, built.structureState, built.helperBoxes, &built.leftOut});
 }
 
 /// The node of the layer the entities of a group hang under, made with the
@@ -650,10 +654,39 @@ std::string exportedModel(const EntityReport& report, const map::Entity& entity,
 }
 
 /// The entity report of a scene: the stage, the structure state and the
-/// helper boxes it goes out with.
+/// helper boxes it goes out with, the models of helper boxes alone it leaves out.
 EntityReport reportOf(const MapGltfScene& built, const map::Map& map, const map::TemplateIndex& templates)
 {
-    return EntityReport{map, templates, &built.stage, built.structureState, built.helperBoxes};
+    return EntityReport{map, templates, &built.stage, built.structureState, built.helperBoxes, &built.leftOut};
+}
+
+/// The reader of the models of `map`, its environment pack named.
+ModelReader readerOf(const map::Map& map, const map::TemplateIndex& templates, const ExportContext& context,
+                     bool helperBoxes)
+{
+    ModelReader reader{templates, context, {}, {}, {}, helperBoxes};
+    if (const auto found = templates.packFiles().find(map.environmentPackId()); found != templates.packFiles().end()) {
+        reader.environmentPack = found->second;
+    }
+    return reader;
+}
+
+/// The models of helper boxes alone the entities of `map` are drawn with,
+/// left out of the scene while the helper boxes are hidden (helperBoxModels,
+/// the meshes of other packs through the chunk index of the context).
+void leaveOutHelperBoxModels(const ModelReader& reader, const map::Map& map, MapGltfScene& built)
+{
+    if (reader.helperBoxes) {
+        return;
+    }
+    project::PackCache own;
+    project::PackCache& packs = reader.context.packs != nullptr ? *reader.context.packs : own;
+    std::unique_ptr<project::InstallationPacks> source;
+    if (const project::ChunkIndex* index = reader.context.chunkIndex(); index != nullptr) {
+        source = std::make_unique<project::InstallationPacks>(*index, packs);
+    }
+    const PackOpen open = [&reader](const std::filesystem::path& file) { return reader.context.openPack(file); };
+    built.leftOut = helperBoxModels(reportOf(built, map, reader.templates), open, source.get());
 }
 
 /// The structure state and the states ExportOptions::mapStage gives the
@@ -757,10 +790,8 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
         return Error(kCancelledMessage);
     }
 
-    ModelReader reader{templates, context, {}, {}, {}, options.helperBoxes};
-    if (const auto found = templates.packFiles().find(map.environmentPackId()); found != templates.packFiles().end()) {
-        reader.environmentPack = found->second;
-    }
+    ModelReader reader = readerOf(map, templates, context, options.helperBoxes);
+    leaveOutHelperBoxModels(reader, map, built);
 
     size_t total = 0;
     for (const map::EntityGroup& group : map.groups) {

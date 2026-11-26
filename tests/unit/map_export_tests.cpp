@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1060,9 +1061,12 @@ void checkDrawnModels(const std::filesystem::path& folder, const map::Map& tower
     REQUIRE(entities.count(33'554'648) == 1); // VISIONBLOCK, the stand-in without states
     CHECK(entities.at(33'554'648)->get("modelChunk").asString() == std::string(map::kStateStandIn));
     CHECK(entities.at(33'554'648)->get("drawnModel").asString().empty());
+    REQUIRE(entities.count(33'554'664) == 1); // Forge Walkplanes, a model of helper boxes alone
+    CHECK(entities.at(33'554'664)->get("drawnModel").asString().empty());
     const Result<Bytes> csv = file::readAll(folder / "Tower.entities.csv");
     REQUIRE(csv);
-    CHECK(std::string(asText(*csv)) == buildEntityCsv(EntityReport{tower, index}));
+    const std::set<std::string> leftOut{"[OVERLORD_TOWER]OBJ\\96", "[OVERLORD_TOWER]OBJ\\69"};
+    CHECK(std::string(asText(*csv)) == buildEntityCsv(EntityReport{tower, index, nullptr, 0, false, &leftOut}));
 }
 
 } // namespace
@@ -1095,12 +1099,13 @@ TEST_CASE("the tower goes out with the models of its pieces in state 0", "[map][
     const render::MapObjects objects = render::buildMapObjects(*parsed, *index, packs, {installation->source.get()});
     CHECK(built->counts.placed == objects.stats.placed);
     CHECK(built->counts.models == objects.models.size());
-    // the stand-in goes out with the helper boxes alone, where 82 pieces name it
+    // the stand-in goes out with the helper boxes alone, where 82 pieces name
+    // it, and the two models of helper boxes alone (the forge, the armory)
     ExportOptions boxes = options;
     boxes.helperBoxes = true;
     const Result<MapGltfScene> withBoxes = buildMapGltfScene(*parsed, *index, context, boxes, warnings);
     REQUIRE(withBoxes);
-    CHECK(withBoxes->counts.placed == built->counts.placed + 82);
+    CHECK(withBoxes->counts.placed == built->counts.placed + 82 + 2);
 
     // the written document names the state in its extras
     const std::filesystem::path out = scratchFolder("th_map_export_tower_states");

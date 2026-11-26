@@ -781,9 +781,14 @@ QTreeWidgetItem* entityRow(QTreeWidget* tree, const QString& key, const QString&
 
 /// The Model row of a piece that draws nothing: one whose state shown has no
 /// model, a prop whose template names the stand-in while no stage gives it a
-/// state, and any piece that draws the stand-in, a helper box.
-QString undrawnModelText(const map::ObjectTemplate* tpl, std::optional<int> shown)
+/// state, any piece that draws the stand-in, a helper box, and one whose model
+/// holds helper boxes alone (`helperBoxModel`).
+QString undrawnModelText(const map::ObjectTemplate* tpl, std::optional<int> shown, const std::string& helperBoxModel)
 {
+    if (!helperBoxModel.empty()) {
+        return QStringLiteral("none: %1 holds helper boxes alone (View > Helper Boxes draws it)")
+            .arg(QString::fromStdString(helperBoxModel));
+    }
     if (tpl != nullptr && !map::standInModel(*tpl, shown).empty()) {
         return QStringLiteral("none: the stand-in, a helper box (View > Helper Boxes draws it)");
     }
@@ -835,8 +840,11 @@ void addIdentityRows(const EntityView& view, const AppContext& context)
             modelRow->setForeground(1, QBrush(QColor(120, 180, 250)));
         }
     } else {
-        row(QStringLiteral("Model"),
-            pick.undrawn < 0 ? QStringLiteral("marker") : undrawnModelText(tpl, scene.objects.shownState(entity)));
+        const size_t undrawn = static_cast<size_t>(std::max(pick.undrawn, 0));
+        row(QStringLiteral("Model"), pick.undrawn < 0 || undrawn >= scene.objects.undrawn.size()
+                                         ? QStringLiteral("marker")
+                                         : undrawnModelText(tpl, scene.objects.shownState(entity),
+                                                            scene.objects.undrawn[undrawn].helperBoxModel));
     }
 
     row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity.family())));

@@ -113,7 +113,8 @@ on the command line.
    model viewer, neither drawn nor picked; *View → Helper Boxes* (`--helper-boxes show`) draws them. So is the stand-in
    of the Tower, "Dummy Model [DO NOT REMOVE]" (`[OVERLORDTOWER_STATIC_OPTIMIZED]OBJ\0`), the model its invisible walk
    planes and vision block name and the one many of its pieces fall back to in a state: it draws nothing, a selection
-   still holds the piece, and the switch draws it. The inspector takes the
+   still holds the piece, and the switch draws it. So are the four models of helper boxes alone the maps place (two walk
+   planes and the hit volume of the armory on the Tower, the floor of the arena of the Spawning Pit). The inspector takes the
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation
@@ -1034,8 +1035,8 @@ panel draws; a map that lacks one of them fails by its name), with the meta ints
 and `--map-ints "<name>=<n>[,...]"` its scripts read; `--map-structure-state N` gives the pieces no script
 sets state N. The window exports a map that is open as its tab shows it: its Structure state, its stage and
 the meta ints of it (`--export` with `--open` takes the ones the switches give). A model, and every model of a
-map, goes out without its helper boxes where it has another mesh, and a piece that draws the stand-in of the Tower
-goes out without a model (`drawnModel` empty); `--helper-boxes` keeps both, as an export from the window does while
+map, goes out without its helper boxes where it has another mesh, and a piece that draws the stand-in of the Tower, or a
+model of helper boxes alone, goes out without a model (`drawnModel` empty); `--helper-boxes` keeps both, as an export from the window does while
 *View → Helper Boxes* is on, and the table beside the scene then names the stand-in in `drawnModel`. Beside the scene lie the
 entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
 map, its water and the counts of the run; the water of a map that stores no level is marked as the
