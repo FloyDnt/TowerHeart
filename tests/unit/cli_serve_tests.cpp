@@ -396,7 +396,8 @@ void checkRequests(const std::vector<std::string>& raw)
     // a revision answered by name, another with the latest; an id as it was written
     CHECK(raw[8].starts_with(R"({"jsonrpc":"2.0","id":"a\u0062","result":)"));
     const json::Value first = at(8).get("result");
-    CHECK(first.get("protocolVersion").asString() == "2025-03-26");
+    // the revision that obliges a batch is answered with the one before it
+    CHECK(first.get("protocolVersion").asString() == "2024-11-05");
     CHECK(first.get("serverInfo").get("name").asString() == "towerheart");
     CHECK(first.get("capabilities").size() == 1);
     CHECK(first.get("capabilities").has("tools"));
@@ -446,6 +447,27 @@ TEST_CASE("the server answers each message or its error, an id as it was sent", 
     checkMalformed(raw);
     checkRequests(raw);
     CHECK(served.runner.lines.empty());
+}
+
+TEST_CASE("the revisions answered by name, the one with batches and server/discover before initialize", "[cli]")
+{
+    Served served("revisions", false);
+    const auto asking = [](const std::string& id, const std::string& revision) {
+        return request(id, "initialize", R"({"protocolVersion":")" + revision + R"("})");
+    };
+    served.serveAll({request("1", "server/discover"), asking("2", "2025-11-25"), asking("3", "2025-06-18"),
+                     asking("4", "2025-03-26"), asking("5", "2024-11-05"), asking("6", "2026-07-28")});
+    // a client that speaks the stateless revision too asks server/discover first and falls back on the error
+    CHECK(errorCode(served.sink.replyTo("1")) == -32600);
+    CHECK(served.sink.indexOf("1") == 0);
+    const auto answered = [&](const std::string& id) {
+        return served.sink.replyTo(id).get("result").get("protocolVersion").asString();
+    };
+    CHECK(answered("2") == "2025-11-25");
+    CHECK(answered("3") == "2025-06-18");
+    CHECK(answered("4") == "2024-11-05");
+    CHECK(answered("5") == "2024-11-05");
+    CHECK(answered("6") == "2025-11-25");
 }
 
 TEST_CASE("the result of a call is the document of its line, or what the server refuses or finds", "[cli]")

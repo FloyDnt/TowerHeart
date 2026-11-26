@@ -126,6 +126,9 @@ json::Value initializeResult(const json::Value& params, bool work)
     for (const std::string_view known : kProtocolRevisions) {
         revision = asked.isString() && asked.asString() == known ? known : revision;
     }
+    if (asked.isString() && asked.asString() == kRevisionWithBatches) {
+        revision = kRevisionBeforeBatches;
+    }
     json::Value info = json::Value::object();
     info.set("name", "towerheart");
     info.set("version", kVersionString);

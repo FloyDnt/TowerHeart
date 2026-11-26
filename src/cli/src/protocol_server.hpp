@@ -22,8 +22,12 @@
 namespace th::cli {
 
 /// The revisions of the protocol the server answers by name, the latest
-/// first; a client that asks for another gets the first.
-inline constexpr std::string_view kProtocolRevisions[] = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
+/// first; a client that asks for another gets the first. 2025-03-26 obliges a
+/// server to take a batch, which this one refuses: a client that asks for it
+/// gets the revision before it, which it speaks too and which has no batch.
+inline constexpr std::string_view kProtocolRevisions[] = {"2025-11-25", "2025-06-18", "2024-11-05"};
+inline constexpr std::string_view kRevisionWithBatches = "2025-03-26";
+inline constexpr std::string_view kRevisionBeforeBatches = "2024-11-05";
 
 /// How much a call may take: the bytes of the document of its line and the
 /// time it runs.
