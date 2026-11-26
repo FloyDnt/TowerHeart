@@ -190,20 +190,49 @@ private:
             case 'n': out.push_back('\n'); break;
             case 'r': out.push_back('\r'); break;
             case 't': out.push_back('\t'); break;
-            case 'u': {
-                if (m_pos + 4 > m_text.size()) {
-                    fail("bad unicode escape");
-                }
-                const unsigned code =
-                    static_cast<unsigned>(std::strtoul(std::string(m_text.substr(m_pos, 4)).c_str(), nullptr, 16));
-                m_pos += 4;
-                appendUtf8(out, code);
-                break;
-            }
+            case 'u': appendUtf8(out, escapedCode()); break;
             default: fail("bad escape");
             }
         }
         fail("unterminated string");
+    }
+
+    /// The four hexadecimal digits behind \u.
+    unsigned hexDigits()
+    {
+        unsigned code = 0;
+        for (int i = 0; i < 4; ++i) {
+            const char c = m_pos < m_text.size() ? m_text[m_pos] : '\0';
+            if (!std::isxdigit(static_cast<unsigned char>(c))) {
+                fail("bad unicode escape: \\u takes four hexadecimal digits");
+            }
+            code = code * 16 + static_cast<unsigned>(
+                                   std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : std::tolower(c) - 'a' + 10);
+            ++m_pos;
+        }
+        return code;
+    }
+
+    /// The character of a \u escape: a character past the basic plane is a
+    /// pair, a high half then \u and a low half; a half alone is no character.
+    unsigned escapedCode()
+    {
+        const unsigned first = hexDigits();
+        if (first >= 0xDC00 && first <= 0xDFFF) {
+            fail("bad unicode escape: a low half of a pair alone");
+        }
+        if (first < 0xD800 || first > 0xDBFF) {
+            return first;
+        }
+        if (m_text.substr(m_pos, 2) != "\\u") {
+            fail("bad unicode escape: a high half of a pair alone");
+        }
+        m_pos += 2;
+        const unsigned second = hexDigits();
+        if (second < 0xDC00 || second > 0xDFFF) {
+            fail("bad unicode escape: a high half followed by no low half");
+        }
+        return 0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00);
     }
 
     static void appendUtf8(std::string& out, unsigned code)
@@ -213,8 +242,13 @@ private:
         } else if (code < 0x800) {
             out.push_back(static_cast<char>(0xC0 | (code >> 6)));
             out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
-        } else {
+        } else if (code < 0x10000) {
             out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (code >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
             out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
             out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
         }

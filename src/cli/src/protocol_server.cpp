@@ -18,6 +18,7 @@ constexpr int kParseError = -32700;
 constexpr int kInvalidRequest = -32600;
 constexpr int kMethodNotFound = -32601;
 constexpr int kInvalidParams = -32602;
+constexpr int kInternalError = -32603;
 
 constexpr std::string_view kNullId = "null";
 
@@ -189,6 +190,28 @@ int ProtocolServer::serve(const LineReader& read)
 
 void ProtocolServer::handleLine(std::string_view line)
 {
+    try {
+        handleMessage(line);
+    } catch (const std::exception& e) {
+        answerFault(line, e.what());
+    } catch (...) {
+        answerFault(line, "an exception of no known type");
+    }
+}
+
+void ProtocolServer::answerFault(std::string_view line, const std::string& what)
+{
+    // the id of the message when it can still be had, else null; a reply that
+    // cannot be written either is let go, and the next line is read
+    try {
+        const std::optional<std::string> raw = rawMember(line, "id");
+        sendError(raw.value_or(std::string(kNullId)), kInternalError, "Internal error: " + what);
+    } catch (...) {
+    }
+}
+
+void ProtocolServer::handleMessage(std::string_view line)
+{
     if (line.ends_with('\r')) {
         line.remove_suffix(1);
     }
@@ -322,17 +345,39 @@ void ProtocolServer::work()
             m_running = call.id;
             m_stop = false;
         }
+        runCall(call);
+    }
+}
+
+void ProtocolServer::runCall(const Call& call)
+{
+    std::optional<Result<ChildRun>> run;
+    std::string fault;
+    try {
         const ChildLimits limits{m_limits.timeout, m_limits.maxResult + 1, 4096};
-        const Result<ChildRun> run = m_run(call.words, limits, m_stop);
-        bool cancelled = false;
-        {
-            const std::lock_guard lock(m_mutex);
-            cancelled = m_stop.load();
-            m_running.reset();
-        }
-        if (const std::optional<json::Value> result = resultOf(run); result && !cancelled) {
+        run = m_run(call.words, limits, m_stop);
+    } catch (const std::exception& e) {
+        fault = e.what();
+    } catch (...) {
+        fault = "an exception of no known type";
+    }
+    bool cancelled = false;
+    {
+        const std::lock_guard lock(m_mutex);
+        cancelled = m_stop.load();
+        m_running.reset();
+    }
+    if (cancelled) {
+        return;
+    }
+    try {
+        if (!run) {
+            sendError(call.rawId, kInternalError, "Internal error: the call stopped: " + fault);
+        } else if (const std::optional<json::Value> result = resultOf(*run)) {
             sendResult(call.rawId, *result);
         }
+    } catch (...) {
+        // a reply that cannot be written is let go; the next call runs
     }
 }
 

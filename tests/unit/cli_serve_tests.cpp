@@ -20,6 +20,7 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -73,6 +74,10 @@ public:
     {
         // the threads of the server write here: no assertion, which only the thread of the case may make
         const std::lock_guard lock(m_mutex);
+        if (!throwOnce.empty() && message.find(throwOnce) != std::string::npos) {
+            throwOnce.clear();
+            throw std::runtime_error("the output is gone");
+        }
         m_raw.push_back(message);
         m_ready.notify_all();
     }
@@ -85,6 +90,9 @@ public:
         REQUIRE(there);
         return parsed(m_raw[static_cast<size_t>(indexOf(rawId))]);
     }
+    /// A message that holds this throws from the writer, once.
+    std::string throwOnce;
+
     std::vector<std::string> raw()
     {
         const std::lock_guard lock(m_mutex);
@@ -144,6 +152,9 @@ struct FakeRunner
             hanging = false;
             run.stopped = stop.load();
             return run;
+        }
+        if (holds("--class=throw")) {
+            throw std::runtime_error("the runner broke");
         }
         if (holds("--class=start")) {
             return Error("CreateProcess failed (Windows error 2)");
@@ -354,6 +365,23 @@ TEST_CASE("the result of a call is the document of its line, or what the server 
     CHECK(served.runner.lines.size() == 6);
 }
 
+TEST_CASE("whatever is thrown while a message is answered or a call runs is answered, and the next line is read",
+          "[cli]")
+{
+    Served served("thrown");
+    served.sink.throwOnce = R"("id":77,)";
+    served.serveAll({kInitialize, call("70", "lab_schema", R"({"class":"throw"})"), request("77", "ping"),
+                     request("78", "ping"), call("79", "lab_schema", R"({"class":"after"})")});
+    const json::Value thrown = served.sink.replyTo("70");
+    CHECK(errorCode(thrown) == -32603);
+    CHECK(thrown.get("error").get("message").asString().find("the runner broke") != std::string::npos);
+    const json::Value written = served.sink.replyTo("77");
+    CHECK(errorCode(written) == -32603);
+    CHECK(written.get("error").get("message").asString().find("the output is gone") != std::string::npos);
+    CHECK(served.sink.replyTo("78").get("result").size() == 0);
+    CHECK_FALSE(served.sink.replyTo("79").get("result").get("isError").asBool());
+}
+
 TEST_CASE("a ping and a cancellation are answered while a call hangs, and the calls run in their order", "[cli]")
 {
     Served served("queue");
@@ -391,40 +419,57 @@ TEST_CASE("a ping and a cancellation are answered while a call hangs, and the ca
 
 #if defined(_WIN32)
 
-TEST_CASE("thcli serve answers a file of requests on stdin and ends with 0", "[cli]")
+namespace {
+
+/// The lines thcli serve answers a file of `requests` with (each ended by CR LF),
+/// on a scratch installation with a work folder; it has to end with 0. Empty
+/// when there is no thcli.exe beside the tests.
+std::vector<std::string> servedByExecutable(const std::vector<std::string>& requests)
 {
-    const std::filesystem::path own = *cli::ownExecutable();
-    const std::filesystem::path thcli = own.parent_path() / "thcli.exe";
+    const std::filesystem::path thcli = cli::ownExecutable()->parent_path() / "thcli.exe";
     if (!std::filesystem::exists(thcli)) {
-        SKIP("no thcli.exe beside the tests");
+        return {};
     }
     const std::filesystem::path game = th::test::scratchInstallation("th_serve_exe_game");
     const std::filesystem::path work = th::test::scratchFolder("th_serve_exe_work");
-    const std::filesystem::path in = work / "requests.txt";
-    const std::filesystem::path out = work / "replies.txt";
     {
-        std::ofstream requests(in, std::ios::binary);
-        for (const std::string& line :
-             {kInitialize, std::string(R"({"jsonrpc":"2.0","method":"notifications/initialized"})"),
-              request("1", "tools/list"), call("2", "lab_schema", R"({"class":"nosuch"})"),
-              call("3", "dump", R"({"file":"C:/Windows/win.ini"})"), request("4", "ping"), call("5", "nosuch", "{}"),
-              call("6", "lab_schema", R"({"class":"nosuch"})")}) {
-            requests << line << "\r\n";
+        std::ofstream file(work / "requests.txt", std::ios::binary);
+        for (const std::string& line : requests) {
+            file << line << "\r\n";
         }
     }
-    const std::wstring command = L"\"\"" + thcli.wstring() + L"\" serve \"" + game.wstring() + L"\" --work \"" +
-                                 (work / "w").wstring() + L"\" < \"" + in.wstring() + L"\" > \"" + out.wstring() +
-                                 L"\" 2> \"" + (work / "stderr.txt").wstring() + L"\"\"";
     std::filesystem::create_directories(work / "w");
+    const std::wstring command = L"\"\"" + thcli.wstring() + L"\" serve \"" + game.wstring() + L"\" --work \"" +
+                                 (work / "w").wstring() + L"\" < \"" + (work / "requests.txt").wstring() + L"\" > \"" +
+                                 (work / "replies.txt").wstring() + L"\" 2> \"" + (work / "stderr.txt").wstring() +
+                                 L"\"\"";
     CHECK(_wsystem(command.c_str()) == 0);
-    std::ifstream replies(out, std::ios::binary);
+    std::ifstream replies(work / "replies.txt", std::ios::binary);
     std::stringstream text;
     text << replies.rdbuf();
-    const std::string written = text.str();
-    CHECK(written.find('\r') == std::string::npos);
+    CHECK(text.str().find('\r') == std::string::npos);
+    std::vector<std::string> lines;
+    std::istringstream split(text.str());
+    for (std::string line; std::getline(split, line);) {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+} // namespace
+
+TEST_CASE("thcli serve answers a file of requests on stdin and ends with 0", "[cli]")
+{
+    const std::vector<std::string> lines =
+        servedByExecutable({kInitialize, std::string(R"({"jsonrpc":"2.0","method":"notifications/initialized"})"),
+                            request("1", "tools/list"), call("2", "lab_schema", R"({"class":"nosuch"})"),
+                            call("3", "dump", R"({"file":"C:/Windows/win.ini"})"), request("4", "ping"),
+                            call("5", "nosuch", "{}"), call("6", "lab_schema", R"({"class":"nosuch"})")});
+    if (lines.empty()) {
+        SKIP("no thcli.exe beside the tests");
+    }
     Sink sink;
-    std::istringstream lines(written);
-    for (std::string line; std::getline(lines, line);) {
+    for (const std::string& line : lines) {
         sink.write(line);
     }
     CHECK(sink.raw().size() == 7);
@@ -440,4 +485,28 @@ TEST_CASE("thcli serve answers a file of requests on stdin and ends with 0", "[c
     CHECK(errorCode(sink.replyTo("5")) == -32602);
 }
 
+TEST_CASE("thcli serve carries a pair of \\u halves in a path and in a text, and lives past a half alone", "[cli]")
+{
+    const std::vector<std::string> lines =
+        servedByExecutable({kInitialize, call("1", "info", R"({"file":"game:Resources/\ud83d\ude00.prp"})"),
+                            call("2", "sound_record", R"({"pack":"game:Resources/x.prp","chunk_name":"\ud83d\ude00"})"),
+                            request("3", "ping", R"({"x":"\ud83d"})"), request("4", "ping")});
+    if (lines.empty()) {
+        SKIP("no thcli.exe beside the tests");
+    }
+    Sink sink;
+    for (const std::string& line : lines) {
+        sink.write(line);
+    }
+    CHECK(sink.raw().size() == 5);
+    // the character reached the line: the file it names is not there
+    const json::Value info = sink.replyTo("1");
+    CHECK(textOf(info).get("error").get("kind").asString() == "failed");
+    CHECK(textOf(info).get("error").get("message").asString().find("\xF0\x9F\x98\x80.prp") != std::string::npos);
+    CHECK(textOf(sink.replyTo("2")).get("error").get("kind").asString() == "failed");
+    CHECK(std::count_if(lines.begin(), lines.end(), [](const std::string& line) {
+              return line.find("-32700") != std::string::npos && line.find(R"("id":null)") != std::string::npos;
+          }) == 1);
+    CHECK(sink.replyTo("4").get("result").size() == 0);
+}
 #endif

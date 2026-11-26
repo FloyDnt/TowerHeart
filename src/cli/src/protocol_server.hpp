@@ -72,12 +72,19 @@ private:
         std::vector<std::string> words;
     };
 
+    /// One line: its message handled, or whatever was thrown while it was
+    /// answered as an internal error (-32603).
     void handleLine(std::string_view line);
+    void handleMessage(std::string_view line);
+    void answerFault(std::string_view line, const std::string& what);
     void handleRequest(const std::string& rawId, const json::Value& id, const json::Value& message);
     void handleNotification(const json::Value& message);
     void handleCall(const std::string& rawId, const json::Value& id, const json::Value& params);
     void cancel(const json::Value& id);
     void work();
+    /// Runs one call and answers it, -32603 when its run threw; nothing when
+    /// it was cancelled.
+    void runCall(const Call& call);
     /// The result of a call from the run of its line; none when it was cancelled.
     [[nodiscard]] std::optional<json::Value> resultOf(const Result<ChildRun>& run) const;
     void sendResult(const std::string& rawId, const json::Value& result);
