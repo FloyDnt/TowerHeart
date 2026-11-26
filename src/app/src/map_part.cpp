@@ -58,15 +58,16 @@ private:
 class CachePacks final : public render::PackOpener
 {
 public:
-    explicit CachePacks(project::PackCache& cache) : m_cache(cache) {}
+    CachePacks(project::PackCache& cache, project::SourceStamps& stamps) : m_cache(cache), m_stamps(stamps) {}
 
     [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& file) override
     {
-        return m_cache.open(file);
+        return m_cache.open(file, &m_stamps);
     }
 
 private:
     project::PackCache& m_cache;
+    project::SourceStamps& m_stamps;
 };
 
 /// "x,y,z" with nine significant digits, the form valueText() gives a float
@@ -83,6 +84,18 @@ std::string positionText(const Vec3& position)
 std::string entityCount(size_t count)
 {
     return count == 1 ? std::string("1 entity") : str::format("{} entities", count);
+}
+
+/// The switches a map scene was built under, as the text a kept one is
+/// compared by.
+std::string shapeOf(const MapView& view, bool helperBoxes)
+{
+    std::string stage;
+    for (const std::string& script : view.stage) {
+        stage += (stage.empty() ? "" : ",") + script;
+    }
+    return str::format("state {}; stage {}; ints {}; helper boxes {}", view.state, stage, map::metaIntsText(view.ints),
+                       helperBoxes ? "shown" : "hidden");
 }
 
 } // namespace
@@ -113,6 +126,7 @@ public:
             return Status(Error(kCancelledMessage));
         }
         m_stages.mark("read");
+        slot.times.readMs = static_cast<double>(m_stages.totalMs());
         m_progress(0.08f, "building the terrain");
         auto scene = std::make_shared<render::MapScene>(render::buildMapScene(*parsed));
         if (scene->tiles.empty()) {
@@ -126,6 +140,7 @@ public:
         if (Status placed = placeObjects(catalog, *parsed, *scene); !placed) {
             return placed;
         }
+        slot.sources.packs = m_stamps.take(); // every pack the scene was built from, as it was opened
         m_progress(0.98f, "reading the scripts of the map");
         slot.scripts = std::make_shared<const map::MapScriptIndex>(map::MapScriptIndex::build(*parsed));
         scene->calls = map::buildScriptCalls(*parsed, *slot.scripts);
@@ -139,6 +154,7 @@ public:
                   packs.totalBytes >> 20, packs.misses);
         slot.scene = std::move(scene);
         slot.map = std::make_shared<const map::Map>(std::move(*parsed));
+        slot.times.buildMs = static_cast<double>(m_stages.totalMs()) - slot.times.readMs;
         m_progress(1.0f, "done");
         return Status::success();
     }
@@ -148,8 +164,10 @@ private:
     Result<map::Map> read(const std::filesystem::path& path, const std::shared_ptr<const Bytes>& bytes, MapSlot& slot)
     {
         // an edited map is read from the bytes of its session, the file
-        // on disk is the original
+        // on disk is the original; the stamp of the file is taken before it
+        // is read
         std::shared_ptr<const Bytes> data = bytes;
+        slot.sources.document = data ? project::bytesStamp(path, data) : project::fileStamp(path);
         if (!data) {
             Result<Bytes> read = file::readAll(path);
             if (!read) {
@@ -185,8 +203,8 @@ private:
         m_stages.mark("chunk index");
         // built per job, so the packs it opens fall back to the cache and
         // its eviction as soon as the map is read
-        const project::InstallationPacks source(*chunks, m_project.packs());
-        CachePacks opener(m_project.packs());
+        const project::InstallationPacks source(*chunks, m_project.packs(), &m_stamps);
+        CachePacks opener(m_project.packs(), m_stamps);
         render::MapObjectOptions options;
         options.source = &source;
         options.progress = [this](size_t done, size_t total) {
@@ -273,6 +291,7 @@ private:
     const JobsPart::JobProgress& m_progress;
     const CancelToken& m_cancel;
     StageClock m_stages;
+    project::SourceStamps m_stamps;
 };
 
 MapPart::MapPart(JobsPart& jobs, ProjectPart& project, EditsPart& edits, QObject* parent)
@@ -317,6 +336,9 @@ void MapPart::open(const AssetRef& ref)
     if (entry->kind != AssetKind::Map) {
         emit mapFailed(QStringLiteral("%1 is a %2, not a map")
                            .arg(QString::fromStdString(entry->name), QString::fromLatin1(assetKindName(entry->kind))));
+        return;
+    }
+    if (openKept(*entry)) {
         return;
     }
     // the session of the map that is open stays when another map takes its
@@ -404,6 +426,9 @@ void MapPart::startMapJob(const project::AssetEntry& entry, std::shared_ptr<cons
     }
     if (!reload) {
         emit viewportWanted(); // the viewport is shared, so the model that was open lets go
+        // the map in view goes now, kept, rather than when the new one lands:
+        // nothing of it is shown, picked or edited under the line of the read
+        leaveForRead();
     }
     m_jobs.cancel(m_mapJob);
     auto slot = std::make_shared<MapSlot>();
@@ -460,6 +485,36 @@ void MapPart::close()
         return;
     }
     emit mapLeaving();
+    letGo();
+}
+
+void MapPart::park()
+{
+    cancelOpen();
+    if (!m_mapScene) {
+        return;
+    }
+    emit mapLeaving();
+    keepOpenMap();
+    letGo();
+}
+
+void MapPart::leaveForRead()
+{
+    if (!m_mapScene) {
+        return;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    const std::string name = m_mapRef ? m_mapRef->name : std::string();
+    emit mapLeaving();
+    keepOpenMap();
+    letGo(); // the panels let it go with it
+    log::info("map", "{} let go for a read in {} ms", name, clock.elapsed());
+}
+
+void MapPart::letGo()
+{
     m_mapScene.reset();
     m_map.reset();
     m_mapBytes.reset();
@@ -470,6 +525,105 @@ void MapPart::close()
     // the Cutscenes part takes its selection down on this signal, before the
     // panels hear it
     emit mapClosed();
+}
+
+KeptSources MapPart::sourcesNow(const KeptSources& kept, std::string shape) const
+{
+    const EditSessions::Session session = m_edits.sessions().find(kept.file);
+    return restamped(kept, m_project.packs(),
+                     Restamp{session ? session->sharedBytes() : nullptr, false, std::move(shape)});
+}
+
+std::string MapPart::shownShape() const
+{
+    const render::MapObjects& objects = m_mapScene->objects;
+    return shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, m_helperBoxes);
+}
+
+bool MapPart::sourcesStandNow() const
+{
+    return m_mapScene && sourcesStand(m_sources, sourcesNow(m_sources, shownShape()));
+}
+
+void MapPart::keepOpenMap()
+{
+    if (!m_mapScene || !m_mapRef || !m_mapBytes) {
+        return;
+    }
+    // a scene already past what it was built from (a read again was on its
+    // way) is let go here rather than kept to be refused
+    if (!sourcesStandNow()) {
+        log::info("map", "{} is not kept: what it was built from changed", m_mapRef->name);
+        return;
+    }
+    // the file, and the map parsed from it, about as large again (1 to 5 MB
+    // measured against files of 2)
+    const u64 bytes = render::privateBytesOf(*m_mapScene) + 2 * m_mapBytes->size();
+    const KeptOffer offer{m_mapRef->toString(), m_sources, m_mapScene.get(), bytes};
+    m_project.kept().keep(offer, std::make_unique<KeptMap>(MapDocument{m_map, m_mapBytes, m_mapScene, m_mapScripts,
+                                                                       *m_mapRef, m_readTimes, m_sources}));
+}
+
+bool MapPart::openKept(const project::AssetEntry& entry)
+{
+    const AssetRef ref = m_project.sharedCatalog()->refOf(entry);
+    const std::string shape = shapeOf(MapView{m_openState, m_openStage, m_openInts}, m_helperBoxes);
+    QElapsedTimer compared;
+    compared.start();
+    const std::unique_ptr<KeptDocument> taken = m_project.kept().take(
+        ref.toString(), [this, &shape](const KeptSources& kept) { return sourcesNow(kept, shape); });
+    auto* kept = dynamic_cast<KeptMap*>(taken.get());
+    if (kept == nullptr) {
+        return false;
+    }
+    emit viewportWanted(); // the model that was open lets go
+    m_jobs.cancel(m_mapJob);
+    m_mapJob = 0;
+    m_mapSlot.reset();
+    m_openState = 0;
+    m_openStage.clear();
+    m_openInts.clear();
+    const std::optional<AssetRef> pendingScript = std::exchange(m_pendingScriptRef, std::nullopt);
+    if (m_mapScene) {
+        emit mapLeaving();
+        keepOpenMap();
+    }
+    const size_t sources = kept->document.sources.packs.size() + 1;
+    const qint64 comparedUs = compared.nsecsElapsed() / 1000;
+    takeMap(std::move(kept->document));
+    m_readTimes = ReadTimes{0.0, 0.0, true}; // nothing was read
+    log::info("map", "{} back as it was left, without a read; {} sources compared in {} us", ref.name, sources,
+              comparedUs);
+    showOpened();
+    if (pendingScript) {
+        emit scriptDue(*pendingScript);
+    }
+    return true;
+}
+
+void MapPart::takeMap(MapDocument document)
+{
+    m_mapScene = std::move(document.scene);
+    resetAsks(); // what it draws is what was asked last
+    m_map = std::move(document.map);
+    m_mapBytes = std::move(document.bytes);
+    m_mapScripts = std::move(document.scripts);
+    m_mapRef = std::move(document.ref);
+    m_readTimes = document.times;
+    m_sources = std::move(document.sources);
+    m_edits.setOpenMap(m_project.editKey(m_mapRef->file));
+    m_mapPick = 0; // the ids of the map before name nothing here
+}
+
+void MapPart::showOpened()
+{
+    m_selection.clear();
+    // the group switches and the hidden ids belong to the map before; the
+    // Map panel hands over the ones of this map when it has read them
+    m_mapFilter.groups.clear();
+    m_mapFilter.hiddenEntities.clear();
+    emit mapOpened(QString::fromStdString(m_mapRef->name));
+    emit mapEntitySelected(0);
 }
 
 void MapPart::adoptMap(quint64 id)
@@ -498,28 +652,24 @@ void MapPart::adoptMap(quint64 id)
     }
     if (!slot->reload && m_mapScene) {
         emit mapLeaving();
+        keepOpenMap();
     }
-    m_mapScene = slot->scene;
-    resetAsks(); // what it draws is what was asked last
-    m_map = slot->map;
-    m_mapBytes = slot->bytes;
-    m_mapScripts = slot->scripts;
-    m_mapRef = slot->ref;
-    m_edits.setOpenMap(m_project.editKey(m_mapRef->file));
-    m_mapPick = 0; // the ids of the map before name nothing here
+    KeptSources sources = std::move(slot->sources);
+    sources.file = m_project.editKey(slot->ref.file);
+    const render::MapObjects& objects = slot->scene->objects;
+    sources.shape = shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, objects.helperBoxes);
+    for (const project::SourceStamp& pack : sources.packs) {
+        sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+    }
+    takeMap(
+        MapDocument{slot->map, slot->bytes, slot->scene, slot->scripts, slot->ref, slot->times, std::move(sources)});
     if (slot->reload) {
         // the same file read again after an edit: the entities selected before
         // are found by their ids, which the edit left where they were
         emit mapReloaded();
         restoreSelection(slot->selection);
     } else {
-        m_selection.clear();
-        // the group switches and the hidden ids belong to the map before; the
-        // Map panel hands over the ones of this map when it has read them
-        m_mapFilter.groups.clear();
-        m_mapFilter.hiddenEntities.clear();
-        emit mapOpened(QString::fromStdString(m_mapRef->name));
-        emit mapEntitySelected(0);
+        showOpened();
     }
     if (pendingScript) {
         emit scriptDue(*pendingScript);
@@ -1019,6 +1169,8 @@ bool MapPart::patchMap(EditsPart::StepMap& parsed, const std::vector<EditSession
     m_map = std::move(parsed.map);
     m_mapBytes = std::move(parsed.bytes);
     m_mapScripts = std::move(parsed.scripts);
+    // the scene is now built from the bytes of the session after the step
+    m_sources.document = project::bytesStamp(file::fromUtf8(m_sources.document.path), m_mapBytes);
     log::info("edit", "scene updated in place in {} ms ({} {})", clock.elapsed(), updates.size(),
               updates.size() == 1 ? "change" : "changes");
     m_mapPick = 0; // the pick ids were numbered again

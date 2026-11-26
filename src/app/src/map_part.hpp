@@ -1,5 +1,6 @@
 #pragma once
 
+#include "document_state.hpp"
 #include "edits_part.hpp"
 #include "map_view_ask.hpp"
 #include "project_part.hpp"
@@ -52,6 +53,12 @@ public:
     /// landed (scriptDue()), whether the map came up or not.
     void openForScript(const AssetRef& ref, const AssetRef& script);
     void close();
+    /// The same, the open map kept with its scene while its tab is out of
+    /// sight (SceneKeeper): another document takes the viewport.
+    void park();
+    /// What the open map was built from stands now: what a read would be
+    /// built from is the same.
+    [[nodiscard]] bool sourcesStandNow() const;
     /// Drops the map on its way, if one is: the open map stays.
     void cancelOpen();
 
@@ -75,6 +82,8 @@ public:
     /// Which entities of the open map its own scripts name, both ways. Null
     /// until a map is open; rebuilt with every map.
     [[nodiscard]] const std::shared_ptr<const map::MapScriptIndex>& scripts() const { return m_mapScripts; }
+    /// How long the open map took to read and to build.
+    [[nodiscard]] const ReadTimes& readTimes() const { return m_readTimes; }
 
     /// Selects the entity a pick id of the open map names, and it alone; zero
     /// or an id the map does not carry selects nothing: clicking the ground of
@@ -246,10 +255,52 @@ private:
         bool helperBoxes = false;
         /// The reading this is (MapViewAsks::reading).
         u64 ticket = 0;
+        ReadTimes times;
+        /// What the scene was built from, stamped by the job as it read.
+        KeptSources sources;
     };
 
     /// The work of one map job, stage by stage (map_part.cpp).
     class SceneBuild;
+
+    /// What the open map is: the parsed file, the bytes it was parsed from,
+    /// its scene and scripts, its key and how long it took to read.
+    struct MapDocument
+    {
+        std::shared_ptr<const map::Map> map;
+        std::shared_ptr<const Bytes> bytes;
+        std::shared_ptr<render::MapScene> scene;
+        std::shared_ptr<const map::MapScriptIndex> scripts;
+        AssetRef ref;
+        ReadTimes times;
+        KeptSources sources;
+    };
+    /// The same while its tab is out of sight.
+    struct KeptMap final : KeptDocument
+    {
+        explicit KeptMap(MapDocument kept) : document(std::move(kept)) {}
+        MapDocument document;
+    };
+
+    /// The map of `entry` as it was left, when the keeper holds it and what it
+    /// was built from stands; false when it is to be read.
+    bool openKept(const project::AssetEntry& entry);
+    /// Offers the open map to the keeper as it leaves.
+    void keepOpenMap();
+    /// What a read of the files the record `kept` names would be built from
+    /// now, drawn with `shape`.
+    [[nodiscard]] KeptSources sourcesNow(const KeptSources& kept, std::string shape) const;
+    /// The shape of the open map under the switches of now.
+    [[nodiscard]] std::string shownShape() const;
+    /// The document becomes the open map.
+    void takeMap(MapDocument document);
+    /// The open map a new one, not one read again: nothing selected, the
+    /// group switches of the map before gone, mapOpened().
+    void showOpened();
+    /// The open map goes, offered to the keeper, as another one is read.
+    void leaveForRead();
+    /// The open map goes; mapClosed().
+    void letGo();
 
     void onJobFinished(quint64 id);
     void adoptMap(quint64 id);
@@ -314,6 +365,9 @@ private:
     map::MetaInts m_openInts;
     bool m_helperBoxes = false;
     std::shared_ptr<const map::MapScriptIndex> m_mapScripts;
+    ReadTimes m_readTimes;
+    /// What the open map was built from.
+    KeptSources m_sources;
 };
 
 } // namespace th::app

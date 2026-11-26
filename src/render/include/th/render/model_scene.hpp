@@ -213,4 +213,9 @@ void hideHelperBoxes(ModelScene& scene);
 /// items of a previous model first, or those ids collide.
 [[nodiscard]] Status uploadModelScene(ModelScene& built, Scene& scene);
 
+/// Bytes the CPU side of a model holds in the memory of the process: the
+/// meshes and the pictures of its parts, each once however many parts share
+/// it. The record, the skeleton and the clips are left out.
+[[nodiscard]] u64 privateBytesOf(const ModelScene& scene);
+
 } // namespace th::render

@@ -1,12 +1,16 @@
 #include "model_part.hpp"
 
 #include <th/container/pack.hpp>
+#include <th/core/file.hpp>
 #include <th/core/log.hpp>
 #include <th/geometry/loader.hpp>
 #include <th/image/loader.hpp>
 #include <th/project/installation_packs.hpp>
 
+#include <QElapsedTimer>
+
 #include <algorithm>
+#include <chrono>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -166,7 +170,17 @@ void ModelPart::open(const AssetRef& ref)
         return;
     }
 
+    if (openKept(*entry)) {
+        return;
+    }
     emit viewportWanted(); // one viewport, one document: the map that was open lets go
+    // the model in view goes now, kept, rather than when the new one lands:
+    // nothing of it is shown, picked or edited under the line of the read
+    if (m_modelScene) {
+        emit modelLeaving();
+        keepOpenModel();
+        letGo();
+    }
     startModelJob(catalog, *entry);
 }
 
@@ -184,8 +198,14 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
     m_modelJob = m_jobs.runTracked(
         QStringLiteral("Opening %1").arg(QString::fromStdString(entry.name)),
         [this, catalog, packFile, slot](const JobsPart::JobProgress& progress, const CancelToken& cancel) {
+            const auto started = std::chrono::steady_clock::now();
+            const auto msSince = [](std::chrono::steady_clock::time_point from) {
+                return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            };
             progress(0.05f, "reading the pack");
-            const Result<std::shared_ptr<const container::Pack>> pack = m_project.packs().open(packFile);
+            // every pack the scene is built from, stamped as it is opened
+            project::SourceStamps stamps;
+            const Result<std::shared_ptr<const container::Pack>> pack = m_project.packs().open(packFile, &stamps);
             if (!pack) {
                 return Status(pack.error());
             }
@@ -197,10 +217,11 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
             if (cancel.cancelled()) {
                 return Status(Error(kCancelledMessage));
             }
+            slot->times.readMs = msSince(started);
             progress(0.5f, "reading meshes, materials, textures and clips");
             // built per job, so the packs it opens fall back to the cache and
             // its eviction as soon as the model is read
-            const project::InstallationPacks source(*index, m_project.packs());
+            const project::InstallationPacks source(*index, m_project.packs(), &stamps);
             // through a cache of its own, which keeps the packs the model drew a picture of
             render::PictureCache pictures;
             render::ModelSceneOptions options;
@@ -214,6 +235,8 @@ void ModelPart::startModelJob(const std::shared_ptr<const project::Catalog>& cat
             }
             slot->scene = std::make_shared<render::ModelScene>(std::move(*built));
             slot->pictureFiles = pictures.files();
+            slot->sources.packs = stamps.take();
+            slot->times.buildMs = msSince(started) - slot->times.readMs;
             progress(1.0f, "done");
             return Status::success();
         });
@@ -233,13 +256,36 @@ void ModelPart::close()
     m_jobs.cancel(m_matchJob);
     m_matchJob = 0;
     m_matchSlot.reset();
-    m_animationMatch.clear();
     m_project.dropHeldAsset();
     if (!m_modelScene) {
+        m_animationMatch.clear();
         m_selectedPart = -1;
         return;
     }
     emit modelLeaving();
+    letGo();
+}
+
+void ModelPart::park()
+{
+    cancelOpen();
+    m_jobs.cancel(m_matchJob);
+    m_matchJob = 0;
+    m_matchSlot.reset();
+    m_project.dropHeldAsset();
+    if (!m_modelScene) {
+        m_animationMatch.clear();
+        m_selectedPart = -1;
+        return;
+    }
+    emit modelLeaving();
+    keepOpenModel();
+    letGo();
+}
+
+void ModelPart::letGo()
+{
+    m_animationMatch.clear();
     m_selectedPart = -1;
     m_player.setModel(nullptr);
     m_modelScene.reset();
@@ -247,6 +293,88 @@ void ModelPart::close()
     emit modelClosed();
     emit playbackChanged(); // the frame timer of the viewport stops with it
     refreshMaterial();
+}
+
+namespace {
+
+std::string shapeOf(bool helperBoxes)
+{
+    return helperBoxes ? "helper boxes shown" : "helper boxes hidden";
+}
+
+} // namespace
+
+KeptSources ModelPart::sourcesNow(const KeptSources& kept) const
+{
+    // a model reads its pack as the pack cache hands it out, the pack of its
+    // session in place of the file: the document is its own pack
+    return restamped(kept, m_project.packs(), Restamp{nullptr, true, shapeOf(m_helperBoxes)});
+}
+
+bool ModelPart::sourcesStandNow() const
+{
+    return m_modelScene && sourcesStand(m_sources, sourcesNow(m_sources));
+}
+
+void ModelPart::keepOpenModel()
+{
+    if (!m_modelScene || !m_modelRef) {
+        return;
+    }
+    // a scene already past what it was built from (a read again was on its
+    // way, or the switch of the helper boxes moved) is let go here
+    if (!sourcesStandNow()) {
+        log::info("model", "{} is not kept: what it was built from changed", m_modelRef->name);
+        return;
+    }
+    KeptSources sources = m_sources;
+    auto kept = std::make_unique<KeptModel>();
+    kept->scene = m_modelScene;
+    kept->ref = *m_modelRef;
+    kept->pictureFiles = m_pictureFiles;
+    kept->animationMatch = m_animationMatch;
+    kept->matched = m_matched;
+    kept->sources = sources;
+    const KeptOffer offer{m_modelRef->toString(), std::move(sources), m_modelScene.get(),
+                          render::privateBytesOf(*m_modelScene)};
+    m_project.kept().keep(offer, std::move(kept));
+}
+
+bool ModelPart::openKept(const project::AssetEntry& entry)
+{
+    const AssetRef ref = m_project.sharedCatalog()->refOf(entry);
+    QElapsedTimer compared;
+    compared.start();
+    const std::unique_ptr<KeptDocument> taken =
+        m_project.kept().take(ref.toString(), [this](const KeptSources& kept) { return sourcesNow(kept); });
+    auto* kept = dynamic_cast<KeptModel*>(taken.get());
+    if (kept == nullptr) {
+        return false;
+    }
+    emit viewportWanted(); // the map that was open lets go
+    // the wishes of the tab (m_pending) stay: the model takes them below
+    m_jobs.cancel(m_modelJob);
+    m_modelJob = 0;
+    m_modelSlot.reset();
+    if (m_modelScene) {
+        emit modelLeaving();
+        keepOpenModel();
+    }
+    m_jobs.cancel(m_matchJob);
+    m_matchJob = 0;
+    m_modelScene = kept->scene;
+    m_modelRef = kept->ref;
+    m_pictureFiles = std::move(kept->pictureFiles);
+    m_animationMatch = std::move(kept->animationMatch);
+    m_matched = kept->matched;
+    m_sources = std::move(kept->sources);
+    m_readTimes = ReadTimes{0.0, 0.0, true}; // nothing was read
+    log::info("model", "{} back as it was left, without a read; {} sources compared in {} us", ref.name,
+              m_sources.packs.size() + 1, compared.nsecsElapsed() / 1000);
+    beginShowing();
+    emit modelOpened(QString::fromStdString(m_modelRef->name));
+    finishShowing();
+    return true;
 }
 
 void ModelPart::adoptModel(quint64 id)
@@ -270,7 +398,9 @@ void ModelPart::adoptModel(quint64 id)
         return;
     }
     if (m_modelScene) {
+        // a model that makes way for a model read is offered as a map is
         emit modelLeaving();
+        keepOpenModel();
     }
     takeScene(slot);
 }
@@ -280,17 +410,41 @@ void ModelPart::takeScene(const std::shared_ptr<ModelSlot>& slot)
     m_modelScene = slot->scene;
     m_modelRef = slot->ref;
     m_pictureFiles = slot->pictureFiles;
-    m_selectedPart = -1;
+    m_readTimes = slot->times;
+    m_sources = slot->sources;
+    m_sources.file = m_project.editKey(slot->ref.file);
+    if (!m_sources.packs.empty()) {
+        m_sources.document = m_sources.packs.front(); // the pack of the model, opened first
+    }
+    m_sources.shape = shapeOf(slot->helperBoxes);
+    m_sources.packFiles.clear();
+    for (const project::SourceStamp& pack : m_sources.packs) {
+        m_sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+    }
+    m_matched = false;
     // the record's own clips; the shared ones the match job appends carry a share
     m_animationMatch.assign(m_modelScene->animations.size(), -1.0f);
-    m_player.setModel(m_modelScene);
+    beginShowing();
     if (slot->again) {
         emit modelReread();
     } else {
         emit modelOpened(QString::fromStdString(m_modelRef->name));
     }
+    finishShowing();
+}
+
+void ModelPart::beginShowing()
+{
+    m_selectedPart = -1;
+    m_player.setModel(m_modelScene);
+}
+
+void ModelPart::finishShowing()
+{
     emit playbackChanged();
-    matchSharedAnimations();
+    if (!m_matched) {
+        matchSharedAnimations();
+    }
     if (m_pending.part) {
         selectPart(*std::exchange(m_pending.part, std::nullopt));
     } else {
@@ -403,6 +557,7 @@ ModelState ModelPart::view() const
     if (const geometry::Animation* clip = m_player.current(); clip != nullptr) {
         state.clip = clip->name;
         state.time = m_player.timeUs();
+        state.play = m_player.playing();
     }
     if (m_selectedPart >= 0) {
         state.part = m_selectedPart;
@@ -725,6 +880,7 @@ void ModelPart::adoptSharedAnimations(quint64 id)
         }
         emit sharedAnimationsAdded();
     }
+    m_matched = info->state != JobState::Failed;
 
     // a clip asked for waited for the shared list; the name either landed on
     // a row now or is in no clip this model can play

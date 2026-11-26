@@ -67,6 +67,7 @@ th_add_library(th_render
         src/playback.cpp
         src/point_lights.cpp
         src/scene.cpp
+        src/scene_bytes.cpp
         src/renderer.cpp
         src/thumbnail.cpp
     PUBLIC_DEPS th::geometry th::image th::map glm::glm

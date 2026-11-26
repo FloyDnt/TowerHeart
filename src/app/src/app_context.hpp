@@ -139,6 +139,22 @@ public:
     }
     /// A model or a map is on its way to the viewport.
     [[nodiscard]] bool viewportReading() const { return m_model.reading() || m_map.reading(); }
+    /// The scenes of the documents of the viewport whose tabs are out of sight.
+    [[nodiscard]] SceneKeeper& keptScenes() { return m_project.kept(); }
+    /// What the document the viewport holds was built from stands now; true
+    /// when it holds none.
+    [[nodiscard]] bool viewportSourcesStand() const
+    {
+        if (m_map.scene()) {
+            return m_map.sourcesStandNow();
+        }
+        return !m_model.scene() || m_model.sourcesStandNow();
+    }
+    /// How long the document the viewport holds took to read and to build.
+    [[nodiscard]] ReadTimes viewportReadTimes() const
+    {
+        return m_map.scene() ? m_map.readTimes() : m_model.readTimes();
+    }
     /// Reads the model or the map the viewport holds again where it stands.
     void readViewportAgain()
     {
@@ -194,6 +210,9 @@ public:
     /// (View > Helper Boxes), and kept in an export from the window.
     void setHelperBoxes(bool shown)
     {
+        if (shown != m_helperBoxes) {
+            m_project.dropKept(); // every kept scene was built under the other switch
+        }
         m_helperBoxes = shown;
         m_map.setHelperBoxes(shown);
         m_model.setHelperBoxes(shown);

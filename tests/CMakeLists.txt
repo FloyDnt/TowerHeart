@@ -36,6 +36,8 @@ add_executable(th_tests
     unit/toast_queue_tests.cpp
     unit/window_title_tests.cpp
     unit/document_tabs_tests.cpp
+    unit/scene_keeper_tests.cpp
+    unit/kept_scene_tests.cpp
     unit/document_state_tests.cpp
     unit/template_drop_tests.cpp
     unit/camera_marks_tests.cpp
@@ -165,6 +167,7 @@ add_executable(th_tests
     ${CMAKE_SOURCE_DIR}/src/app/src/texture_replace.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/slot_choice.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/picture_follow.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/src/scene_keeper.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/material_view.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/waveform.cpp
     ${CMAKE_SOURCE_DIR}/src/app/src/video_stream.cpp
@@ -189,7 +192,7 @@ target_include_directories(th_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/app/src)
 # context at all. glad comes along so a test can read pipeline state back; it is
 # one static copy in the executable, loaded by the renderer.
 if(TH_HAVE_RENDER)
-    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/sprite_render_tests.cpp unit/material_shots_tests.cpp unit/mesh_volumes_tests.cpp unit/helper_box_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_links_tests.cpp unit/map_calls_tests.cpp unit/map_pick_tests.cpp unit/map_drag_tests.cpp unit/map_gizmo_tests.cpp unit/gizmo_anchor_tests.cpp unit/map_select_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
+    target_sources(th_tests PRIVATE unit/render_tests.cpp unit/kept_memory_tests.cpp unit/sprite_render_tests.cpp unit/material_shots_tests.cpp unit/mesh_volumes_tests.cpp unit/helper_box_tests.cpp unit/map_export_tests.cpp unit/map_scene_tests.cpp unit/map_objects_tests.cpp unit/map_markers_tests.cpp unit/map_links_tests.cpp unit/map_calls_tests.cpp unit/map_pick_tests.cpp unit/map_drag_tests.cpp unit/map_gizmo_tests.cpp unit/gizmo_anchor_tests.cpp unit/map_select_tests.cpp unit/map_perf_tests.cpp unit/environment_tests.cpp unit/playback_tests.cpp)
     target_link_libraries(th_tests PRIVATE th::render glad::glad)
 endif()
 # The reader the written pictures are checked with; the writer under test is a

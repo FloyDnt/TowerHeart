@@ -172,9 +172,14 @@ on the command line.
     its document as it was left: a map its camera, selection, group switches, lighting, structure state,
     stage and cutscene, a model its camera, part, clip and time, a picture its level, face, channel, zoom and
     scroll, a sound or a video its place, paused, a script or an XML block its view, search and scroll.
-    One viewer of each kind stands behind the tabs, so a tab whose document another one of its kind took
-    in between reads it again (an edited map from its session); one whose document is still in its
-    viewer comes back at once. One sound plays at a time: it goes on under another tab until another
+    One viewer of each kind stands behind the tabs. A map or a model whose tab goes out of sight keeps
+    its scene, in memory and on the video card, so its tab comes back at once; a model stands still
+    until then. The scenes kept are held within a budget of the project (*Project Settings*: *Kept
+    scenes, video card* 1024 MB and *Kept scenes, memory* 2048 MB by default, 0 keeps none), the one
+    out of sight longest going first; a scene whose file or a pack it drew pictures from was edited
+    since is not kept. Any other tab whose document another one of its kind took in between reads it
+    again (an edited map from its session), the viewport saying *Reading <name>...* meanwhile; one whose
+    document is still in its viewer comes back at once. One sound plays at a time: it goes on under another tab until another
     sound opens or its tab is closed. The cross of a tab, the middle button, `Ctrl+W` and *Close*,
     *Close others*, *Close all* of the menu of a tab close it, after which the tab used before it comes
     back; `Ctrl+Tab` and `Ctrl+Shift+Tab` walk the strip, a tab can be dragged along it. Closing never

@@ -21,6 +21,7 @@
 
 #include <th/container/pack.hpp>
 #include <th/core/file.hpp>
+#include <th/core/log.hpp>
 #include <th/lab/script_edit.hpp>
 
 #include <QAction>
@@ -36,6 +37,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <cmath>
 #include <functional>
 #include <utility>
 
@@ -170,6 +172,10 @@ void MainWindow::connectTabs()
 {
     m_context.setOpenRouter([this](const AssetRef& ref, TabUse use) { return routeOpen(ref, use); });
     connect(&m_context, &AppContext::documentLeaving, this, &MainWindow::documentLeaving);
+    connect(m_viewport, &ViewportWidget::wholeFrameDrawn, this, &MainWindow::viewportFramed);
+    // a scene is kept for a tab of the strip alone
+    m_context.keptScenes().setWanted(
+        [this](const std::string& key) { return m_tabs.find(TabKind::Asset, key) != nullptr; });
     // a document that fails to open again closes its tab; the failure itself
     // was said by the handlers connected before these
     connect(&m_context, &AppContext::modelFailed, this, [this]() { documentFailed(Viewer::Viewport); });
@@ -191,6 +197,7 @@ void MainWindow::connectTabs()
         m_tabRecords.clear();
         m_reading.clear();
         m_restoring.clear();
+        syncReadingView();
         syncTabStrip();
         m_centre->setCurrentWidget(m_viewport);
     });
@@ -327,10 +334,62 @@ void MainWindow::activateTab(std::uint64_t id)
         return;
     }
     noteFrontStatus();
+    const auto record = m_tabRecords.find(id);
+    m_switch.tab.reset();
+    if (record != m_tabRecords.end() && record->second.viewer == Viewer::Viewport) {
+        m_switch.clock.start();
+        m_switch.tab = id;
+        m_switch.read = false;
+    }
     if (m_tabs.bringToFront(id)) {
         syncTabStrip();
         showFrontTab();
     }
+    syncReadingView();
+}
+
+void MainWindow::syncReadingView()
+{
+    const auto reading = m_reading.find(Viewer::Viewport);
+    const bool waits = reading != m_reading.end() && m_tabs.front() == reading->second;
+    m_viewport->showReading(waits ? QString::fromStdString(m_tabs.title(reading->second)) : QString());
+    if (waits) {
+        m_centre->setCurrentWidget(m_viewport); // not the page of the tab before under this title
+        m_status->clear();                      // nor the line of the document before
+    }
+    syncEntityActions();
+}
+
+void MainWindow::clickTab(size_t place)
+{
+    if (place < m_tabs.tabs().size()) {
+        activateTab(m_tabs.tabs()[place].id);
+    }
+}
+
+void MainWindow::viewportFramed(double uploadMs, unsigned slices)
+{
+    const std::optional<std::uint64_t> tab = m_switch.tab;
+    const auto record = tab ? m_tabRecords.find(*tab) : m_tabRecords.end();
+    if (record == m_tabRecords.end() || m_tabs.front() != tab) {
+        m_switch.tab.reset();
+        return;
+    }
+    if (!holdsDocument(record->second)) {
+        return; // the frame of the viewport emptied for the document on its way
+    }
+    m_switch.tab.reset();
+    const double totalMs = static_cast<double>(m_switch.clock.nsecsElapsed()) / 1.0e6;
+    const ReadTimes read = m_switch.read ? m_context.viewportReadTimes() : ReadTimes{};
+    const auto ms = [](double value) { return std::llround(value); };
+    log::info("tabs",
+              "{} in front in {} ms to the whole frame: read {}, build {}, upload {} in {} slices, the rest {}; {}",
+              record->second.ref.name, ms(totalMs), ms(read.readMs), ms(read.buildMs), ms(uploadMs), slices,
+              ms(totalMs - read.readMs - read.buildMs - uploadMs),
+              !m_switch.read ? "held by the viewport"
+              : read.kept    ? "kept"
+                             : "read again");
+    emit tabBackDrawn();
 }
 
 void MainWindow::stepTab(int step)
@@ -402,9 +461,13 @@ bool MainWindow::showHeldTab(std::uint64_t id)
             dropWishes(record.viewer);
         }
     }
+    syncReadingView();
     m_centre->setCurrentWidget(pageOf(record.viewer));
     selectTabAsset(record.ref);
     showTabStatus(*m_tabs.find(id));
+    if (record.viewer == Viewer::Viewport && m_switch.tab == id) {
+        m_viewport->reportWholeFrame();
+    }
     // the pictures of a pack it drew changed while its tab stood behind
     if (record.viewer == Viewer::Viewport && m_pictureFollow.fronted(record.ref.toString())) {
         log::info("app", "{}: read again, the pictures of a pack it drew changed behind its tab", record.ref.name);
@@ -442,6 +505,8 @@ bool MainWindow::beginRead(std::uint64_t id)
         dropWishes(record.viewer); // the state of the tab read before is not this one's
     }
     m_reading[record.viewer] = id;
+    m_switch.read = m_switch.read || m_switch.tab == id;
+    syncReadingView();
     return true;
 }
 
@@ -471,6 +536,7 @@ void MainWindow::documentArrived(Viewer viewer, const AssetRef& ref)
         id = tab->id;
     }
     m_tabRecords[*id].parked.reset();
+    syncReadingView();
     if (m_tabs.front() == id) {
         m_centre->setCurrentWidget(pageOf(viewer));
         selectTabAsset(ref);
@@ -491,6 +557,7 @@ void MainWindow::documentFailed(Viewer viewer)
     if (m_restoring.erase(viewer) > 0) {
         dropWishes(viewer);
     }
+    syncReadingView();
     closeTab(id);
 }
 
@@ -786,6 +853,10 @@ void MainWindow::closeTabDocument(std::uint64_t id)
         if (m_restoring.erase(record.viewer) > 0) {
             dropWishes(record.viewer);
         }
+        syncReadingView();
+    }
+    if (record.viewer == Viewer::Viewport) {
+        m_context.keptScenes().drop(record.ref.toString());
     }
     if (!holdsDocument(record)) {
         return;
@@ -856,6 +927,9 @@ void MainWindow::discardEditsAsked(const std::string& file)
 
 void MainWindow::syncTabStrip()
 {
+    // a tab that went without its document closing (a preview taken over)
+    // leaves no scene kept behind it
+    m_context.keptScenes().dropUnwanted();
     const QSignalBlocker blocker(m_tabBar);
     while (m_tabBar->count() > 0) {
         m_tabBar->removeTab(m_tabBar->count() - 1);

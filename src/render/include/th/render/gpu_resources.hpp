@@ -81,11 +81,14 @@ public:
     [[nodiscard]] bool skinned() const { return m_influences != 0; }
     /// The declaration carries the colour element, bound at attribute::kColor.
     [[nodiscard]] bool hasColor() const { return m_hasColor; }
+    /// Bytes of the vertex and index buffers handed to the driver.
+    [[nodiscard]] u64 bytes() const { return m_bytes; }
 
 private:
     unsigned m_vao = 0;
     unsigned m_vbo = 0;
     unsigned m_ibo = 0;
+    u64 m_bytes = 0;
     u32 m_indexCount = 0;
     u32 m_vertexCount = 0;
     u32 m_influences = 0;
@@ -117,10 +120,13 @@ public:
     [[nodiscard]] unsigned idBuffer() const { return m_ids; }
     [[nodiscard]] bool hasIds() const { return m_ids != 0; }
     [[nodiscard]] u32 count() const { return m_count; }
+    /// Bytes of the matrices and the pick ids handed to the driver.
+    [[nodiscard]] u64 bytes() const { return m_bytes; }
 
 private:
     unsigned m_vbo = 0;
     unsigned m_ids = 0;
+    u64 m_bytes = 0;
     u32 m_count = 0;
 };
 
@@ -147,9 +153,12 @@ public:
     [[nodiscard]] u32 width() const { return m_width; }
     [[nodiscard]] u32 height() const { return m_height; }
     [[nodiscard]] u32 levels() const { return m_levels; }
+    /// Bytes of the levels handed to the driver.
+    [[nodiscard]] u64 bytes() const { return m_bytes; }
 
 private:
     unsigned m_id = 0;
+    u64 m_bytes = 0;
     u32 m_width = 0;
     u32 m_height = 0;
     u32 m_levels = 0;
@@ -234,6 +243,11 @@ private:
 /// stored in game space, the quarter turn of spaceToGame for one in skin
 /// space, the world matrix of its local node otherwise.
 [[nodiscard]] glm::mat4 placementOf(const geometry::Mesh& mesh);
+
+/// Bytes every GpuMesh, GpuInstances and GpuTexture alive holds on the card,
+/// as handed to the driver: what the scenes of documents cost there, the
+/// objects of the renderer itself (programs, targets) aside.
+[[nodiscard]] u64 videoBytesAllocated();
 
 /// Axis aligned box of an oriented box, corners included.
 void obbBounds(const geometry::Obb& box, glm::vec3& outMin, glm::vec3& outMax);

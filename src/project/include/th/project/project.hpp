@@ -16,6 +16,14 @@ namespace th::project {
 struct ProjectSettings
 {
     u32 packCacheLimitMb = 1024; // applied to PackCache::setLimitBytes on open
+    /// What the scenes of the maps and models whose tabs are out of sight may
+    /// hold, on the video card and in the memory of the process (their CPU
+    /// sides and the copies the driver keeps of their card sides); zero keeps
+    /// none. A map of the size of the Tower holds 132 MB on the card and about
+    /// 430 in the process, so the defaults keep about seven on either count:
+    /// a sixth of a card of 6 GB, a tenth of 32 GB of memory.
+    u32 keptScenesVideoMb = 1024;
+    u32 keptScenesPrivateMb = 3072;
     bool useCatalogCache = true; // false: build the catalog fresh and skip catalog.bin
 };
 

@@ -9,8 +9,44 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace th::project {
+
+/// One file a build read, as the pack cache tells files apart: the pack shown
+/// in its place (an edit session's) or the bytes it was given, by identity;
+/// else the size and the write time of the file. A write time of zero cannot
+/// tell and stands for no file twice.
+struct SourceStamp
+{
+    /// The path, in UTF-8, as the pack cache keys it.
+    std::string path;
+    std::weak_ptr<const void> shown;
+    u64 size = 0;
+    u64 mtime = 0;
+};
+
+/// Whether `a` and `b` stamp the same bytes of the same file.
+[[nodiscard]] bool sameSource(const SourceStamp& a, const SourceStamp& b);
+
+/// The stamp of a file on the disk now: its size and its write time.
+[[nodiscard]] SourceStamp fileStamp(const std::filesystem::path& path);
+
+/// The stamp of `bytes` read in place of the file at `path`, by identity.
+[[nodiscard]] SourceStamp bytesStamp(const std::filesystem::path& path, const std::shared_ptr<const void>& bytes);
+
+/// The stamps of the files one build opened, each file once, in the order
+/// first opened. Safe to add to from several threads.
+class SourceStamps
+{
+public:
+    void add(SourceStamp stamp);
+    [[nodiscard]] std::vector<SourceStamp> take();
+
+private:
+    std::mutex m_mutex;
+    std::vector<SourceStamp> m_stamps;
+};
 
 /// Registry of the resource packs that are currently open. A pack is read from
 /// disk once and handed out as a shared pointer, so every panel showing records
@@ -39,7 +75,14 @@ public:
     /// Opens `path`, or returns the pack already in the cache. The cached pack
     /// is reused only while the file's size and write time still match the ones
     /// seen when it was read; otherwise the file is read again.
-    [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& path);
+    /// `stamps`, when given, gets the stamp the pack handed out was taken by:
+    /// the pack shown, or the size and the time of the file compared.
+    [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& path,
+                                                                      SourceStamps* stamps = nullptr);
+
+    /// What open() would hand out for `path` now: the pack shown, else the
+    /// size and the time of the file.
+    [[nodiscard]] SourceStamp stamp(const std::filesystem::path& path) const;
 
     /// Hands out pack for path from now on in place of the file, until it
     /// is shown no more (a null pack) or the cache is cleared: the window shows
@@ -57,6 +100,10 @@ public:
     /// Drops every entry, the shown packs and the counters. Holders keep their
     /// packs.
     void clear();
+    /// The same, the packs the cache held handed to the caller, which frees
+    /// them when it lets them go (a window that closes, in an event of their
+    /// own).
+    [[nodiscard]] std::vector<std::shared_ptr<const container::Pack>> release();
 
 private:
     struct Entry
@@ -68,6 +115,8 @@ private:
     };
 
     void evictLocked();
+    /// The pack shown for the path key, null when none is.
+    [[nodiscard]] std::shared_ptr<const container::Pack> shownPack(const std::string& key) const;
 
     mutable std::mutex m_mutex;
     std::unordered_map<std::string, Entry> m_entries; // key: the path in UTF-8

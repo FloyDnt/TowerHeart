@@ -4,6 +4,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -218,7 +219,87 @@ Status checkBoneColumns(const geometry::VertexLayout& layout, geometry::Attribut
     return Status::success();
 }
 
+/// Bones blended into one vertex of `mesh` (0 for a rigid one), or why the
+/// skin shader cannot hold its bone columns or its palette.
+Result<u32> skinInfluencesOf(const geometry::Mesh& mesh)
+{
+    u32 indexColumns = 0;
+    u32 weightColumns = 0;
+    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneIndices, "bone index", indexColumns);
+        !s) {
+        return s.error();
+    }
+    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneWeights, "bone weight", weightColumns);
+        !s) {
+        return s.error();
+    }
+    // A vertex carries one weight column fewer than it has bones: the last
+    // weight completes the sum to one and is not stored. The installation
+    // writes two shapes, 3 + 2 on 1332 skinned meshes and 2 + 1 on the other 62.
+    if (indexColumns + weightColumns != 0 && (indexColumns != weightColumns + 1 || indexColumns > 3)) {
+        return Error("bone columns the skin shader cannot hold: " + std::to_string(indexColumns) + " index and " +
+                     std::to_string(weightColumns) + " weight");
+    }
+    const size_t palette = std::max(mesh.skinIds.size(), mesh.inverseBind.size());
+    if (palette > kMaxPalette) {
+        return Error("bone palette of " + std::to_string(palette) + " entries exceeds the limit of " +
+                     std::to_string(kMaxPalette) + " (the game never goes past 59)");
+    }
+    return indexColumns;
+}
+
+/// Writes the levels of the first face of `image` into the bound texture,
+/// into the storage glTexStorage2D allocated when `immutable`, and gives
+/// the bytes handed to the driver.
+u64 writeLevels(const image::Image& image, GLenum internalFormat, bool compressed, bool immutable)
+{
+    const u32 levels = image.mipCount();
+    u64 bytes = 0;
+    for (u32 level = 0; level < levels; ++level) {
+        const image::MipLevel& mip = image.levels[level];
+        const auto width = static_cast<GLsizei>(mip.width);
+        const auto height = static_cast<GLsizei>(mip.height);
+        const auto index = static_cast<GLint>(level);
+        if (compressed && immutable) {
+            glCompressedTexSubImage2D(GL_TEXTURE_2D, index, 0, 0, width, height, internalFormat,
+                                      static_cast<GLsizei>(mip.data.size()), mip.data.data());
+        } else if (compressed) {
+            glCompressedTexImage2D(GL_TEXTURE_2D, index, internalFormat, width, height, 0,
+                                   static_cast<GLsizei>(mip.data.size()), mip.data.data());
+        } else if (immutable) {
+            glTexSubImage2D(GL_TEXTURE_2D, index, 0, 0, width, height, uploadFormatOf(image.format), GL_UNSIGNED_BYTE,
+                            mip.data.data());
+        } else {
+            glTexImage2D(GL_TEXTURE_2D, index, static_cast<GLint>(internalFormat), width, height, 0,
+                         uploadFormatOf(image.format), GL_UNSIGNED_BYTE, mip.data.data());
+        }
+        bytes += mip.data.size();
+    }
+    return bytes;
+}
+
+/// What the objects of scenes hold on the card, kept as they are made and
+/// freed; read by videoBytesAllocated().
+std::atomic<u64> g_videoBytes{0};
+
+void addVideoBytes(u64& held, u64 bytes)
+{
+    held += bytes;
+    g_videoBytes += bytes;
+}
+
+void dropVideoBytes(u64& held)
+{
+    g_videoBytes -= held;
+    held = 0;
+}
+
 } // namespace
+
+u64 videoBytesAllocated()
+{
+    return g_videoBytes.load();
+}
 
 // ---------------------------------------------------------------- GpuMesh
 
@@ -239,6 +320,7 @@ GpuMesh& GpuMesh::operator=(GpuMesh&& other) noexcept
         m_vao = std::exchange(other.m_vao, 0u);
         m_vbo = std::exchange(other.m_vbo, 0u);
         m_ibo = std::exchange(other.m_ibo, 0u);
+        m_bytes = std::exchange(other.m_bytes, u64{0});
         m_indexCount = std::exchange(other.m_indexCount, 0u);
         m_vertexCount = std::exchange(other.m_vertexCount, 0u);
         m_influences = std::exchange(other.m_influences, 0u);
@@ -256,28 +338,9 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
     if (mesh.layout.stride == 0) {
         return Error("mesh without a vertex declaration");
     }
-    u32 indexColumns = 0;
-    u32 weightColumns = 0;
-    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneIndices, "bone index", indexColumns);
-        !s) {
-        return s;
-    }
-    if (Status s = checkBoneColumns(mesh.layout, geometry::AttributeUsage::BoneWeights, "bone weight", weightColumns);
-        !s) {
-        return s;
-    }
-    // A vertex carries one weight column fewer than it has bones: the last
-    // weight completes the sum to one and is not stored. The installation
-    // writes two shapes, 3 + 2 on 1332 skinned meshes and 2 + 1 on the other 62.
-    if (indexColumns + weightColumns != 0 && (indexColumns != weightColumns + 1 || indexColumns > 3)) {
-        return Error("bone columns the skin shader cannot hold: " + std::to_string(indexColumns) + " index and " +
-                     std::to_string(weightColumns) + " weight");
-    }
-    const u32 influences = indexColumns;
-    const size_t palette = std::max(mesh.skinIds.size(), mesh.inverseBind.size());
-    if (palette > kMaxPalette) {
-        return Error("bone palette of " + std::to_string(palette) + " entries exceeds the limit of " +
-                     std::to_string(kMaxPalette) + " (the game never goes past 59)");
+    const Result<u32> influences = skinInfluencesOf(mesh);
+    if (!influences) {
+        return influences.error();
     }
     // the block of a record goes up as it lies; only a mesh built in memory
     // has to be written out first
@@ -295,7 +358,8 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
     glBindVertexArray(m_vao);
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(buffer.size()), buffer.data(), GL_STATIC_DRAW);
-    bindAttributes(mesh.layout, influences);
+    addVideoBytes(m_bytes, buffer.size());
+    bindAttributes(mesh.layout, *influences);
 
     // the triangle list goes up in file order: triangle n of the buffer stays
     // triangle n of the record, which is what picking and the stored per
@@ -305,13 +369,14 @@ Status GpuMesh::upload(const geometry::Mesh& mesh)
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_ibo);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(u32)),
                      mesh.indices.data(), GL_STATIC_DRAW);
+        addVideoBytes(m_bytes, mesh.indices.size() * sizeof(u32));
     }
     glBindVertexArray(static_cast<GLuint>(previousVao));
     glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previousBuffer));
 
     m_indexCount = static_cast<u32>(mesh.indices.size());
     m_vertexCount = static_cast<u32>(mesh.vertices.size());
-    m_influences = influences;
+    m_influences = *influences;
     m_hasColor = mesh.layout.hasColor();
     return Status::success();
 }
@@ -328,6 +393,7 @@ void GpuMesh::destroy()
         glDeleteVertexArrays(1, &m_vao);
     }
     m_vao = m_vbo = m_ibo = 0;
+    dropVideoBytes(m_bytes);
     m_indexCount = m_vertexCount = 0;
     m_influences = 0;
     m_hasColor = false;
@@ -351,6 +417,7 @@ GpuInstances& GpuInstances::operator=(GpuInstances&& other) noexcept
         destroy();
         m_vbo = std::exchange(other.m_vbo, 0u);
         m_ids = std::exchange(other.m_ids, 0u);
+        m_bytes = std::exchange(other.m_bytes, u64{0});
         m_count = std::exchange(other.m_count, 0u);
     }
     return *this;
@@ -368,6 +435,7 @@ Status GpuInstances::upload(const std::vector<glm::mat4>& transforms, const std:
     }
     GLint previousBuffer = 0;
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousBuffer);
+    dropVideoBytes(m_bytes); // a refill replaces the storage of both buffers
     // the buffer objects survive a refill: the culling of a map fills these
     // once per frame in flight, and glBufferData already orphans the storage
     if (!m_vbo) {
@@ -376,12 +444,14 @@ Status GpuInstances::upload(const std::vector<glm::mat4>& transforms, const std:
     glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(transforms.size() * sizeof(glm::mat4)), transforms.data(),
                  GL_STREAM_DRAW);
+    addVideoBytes(m_bytes, transforms.size() * sizeof(glm::mat4));
     if (!ids.empty()) {
         if (!m_ids) {
             glGenBuffers(1, &m_ids);
         }
         glBindBuffer(GL_ARRAY_BUFFER, m_ids);
         glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(ids.size() * sizeof(u32)), ids.data(), GL_STREAM_DRAW);
+        addVideoBytes(m_bytes, ids.size() * sizeof(u32));
     } else if (m_ids) {
         glDeleteBuffers(1, &m_ids);
         m_ids = 0;
@@ -401,6 +471,7 @@ void GpuInstances::destroy()
     }
     m_vbo = 0;
     m_ids = 0;
+    dropVideoBytes(m_bytes);
     m_count = 0;
 }
 
@@ -421,6 +492,7 @@ GpuTexture& GpuTexture::operator=(GpuTexture&& other) noexcept
     if (this != &other) {
         destroy();
         m_id = std::exchange(other.m_id, 0u);
+        m_bytes = std::exchange(other.m_bytes, u64{0});
         m_width = std::exchange(other.m_width, 0u);
         m_height = std::exchange(other.m_height, 0u);
         m_levels = std::exchange(other.m_levels, 0u);
@@ -462,25 +534,7 @@ Status GpuTexture::upload(const image::Image& image, bool srgb)
         glTexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(levels), internalFormat, static_cast<GLsizei>(image.width),
                        static_cast<GLsizei>(image.height));
     }
-    for (u32 level = 0; level < levels; ++level) {
-        const image::MipLevel& mip = image.levels[level];
-        const auto width = static_cast<GLsizei>(mip.width);
-        const auto height = static_cast<GLsizei>(mip.height);
-        const auto index = static_cast<GLint>(level);
-        if (compressed && immutable) {
-            glCompressedTexSubImage2D(GL_TEXTURE_2D, index, 0, 0, width, height, internalFormat,
-                                      static_cast<GLsizei>(mip.data.size()), mip.data.data());
-        } else if (compressed) {
-            glCompressedTexImage2D(GL_TEXTURE_2D, index, internalFormat, width, height, 0,
-                                   static_cast<GLsizei>(mip.data.size()), mip.data.data());
-        } else if (immutable) {
-            glTexSubImage2D(GL_TEXTURE_2D, index, 0, 0, width, height, uploadFormatOf(image.format), GL_UNSIGNED_BYTE,
-                            mip.data.data());
-        } else {
-            glTexImage2D(GL_TEXTURE_2D, index, static_cast<GLint>(internalFormat), width, height, 0,
-                         uploadFormatOf(image.format), GL_UNSIGNED_BYTE, mip.data.data());
-        }
-    }
+    addVideoBytes(m_bytes, writeLevels(image, internalFormat, compressed, immutable));
     applySampling(levels);
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
@@ -509,6 +563,7 @@ void GpuTexture::destroy()
         glDeleteTextures(1, &m_id);
     }
     m_id = 0;
+    dropVideoBytes(m_bytes);
     m_width = m_height = m_levels = 0;
 }
 

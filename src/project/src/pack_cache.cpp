@@ -39,20 +39,87 @@ std::string keyOf(const std::filesystem::path& path)
     return file::toUtf8(path.lexically_normal());
 }
 
+void noteStamp(SourceStamps* stamps, SourceStamp stamp)
+{
+    if (stamps != nullptr) {
+        stamps->add(std::move(stamp));
+    }
+}
+
 } // namespace
+
+bool sameSource(const SourceStamp& a, const SourceStamp& b)
+{
+    if (a.path != b.path || a.shown.owner_before(b.shown) || b.shown.owner_before(a.shown)) {
+        return false;
+    }
+    // a shown pack or bytes given stand by identity alone; an expired one
+    // stands for nothing that is still there
+    const std::weak_ptr<const void> none;
+    if (a.shown.owner_before(none) || none.owner_before(a.shown)) {
+        return !a.shown.expired();
+    }
+    return a.size == b.size && a.mtime == b.mtime && a.mtime != 0;
+}
+
+SourceStamp fileStamp(const std::filesystem::path& path)
+{
+    const Stamp stamp = stampOf(path);
+    return SourceStamp{keyOf(path), {}, stamp.size, stamp.mtime};
+}
+
+SourceStamp bytesStamp(const std::filesystem::path& path, const std::shared_ptr<const void>& bytes)
+{
+    return SourceStamp{keyOf(path), bytes, 0, 0};
+}
+
+void SourceStamps::add(SourceStamp stamp)
+{
+    const std::lock_guard lock(m_mutex);
+    for (const SourceStamp& known : m_stamps) {
+        if (known.path == stamp.path) {
+            return;
+        }
+    }
+    m_stamps.push_back(std::move(stamp));
+}
+
+std::vector<SourceStamp> SourceStamps::take()
+{
+    const std::lock_guard lock(m_mutex);
+    return std::exchange(m_stamps, {});
+}
 
 PackCache::PackCache(u64 limitBytes) : m_limitBytes(limitBytes) {}
 
-Result<std::shared_ptr<const container::Pack>> PackCache::open(const std::filesystem::path& path)
+std::shared_ptr<const container::Pack> PackCache::shownPack(const std::string& key) const
+{
+    std::lock_guard lock(m_mutex);
+    const auto shown = m_shown.find(key);
+    return shown != m_shown.end() ? shown->second : nullptr;
+}
+
+SourceStamp PackCache::stamp(const std::filesystem::path& path) const
 {
     const std::string key = keyOf(path);
-    {
-        std::lock_guard lock(m_mutex);
-        if (const auto shown = m_shown.find(key); shown != m_shown.end()) {
-            return shown->second;
-        }
+    if (std::shared_ptr<const container::Pack> shown = shownPack(key)) {
+        return SourceStamp{key, shown, 0, 0};
     }
     const Stamp stamp = stampOf(path);
+    return SourceStamp{key, {}, stamp.size, stamp.mtime};
+}
+
+Result<std::shared_ptr<const container::Pack>> PackCache::open(const std::filesystem::path& path, SourceStamps* stamps)
+{
+    const std::string key = keyOf(path);
+    if (std::shared_ptr<const container::Pack> shown = shownPack(key)) {
+        noteStamp(stamps, SourceStamp{key, shown, 0, 0});
+        return shown;
+    }
+    // taken before the read: a file written meanwhile stamps older than what
+    // was read, which only reads it again later
+    const Stamp stamp = stampOf(path);
+    noteStamp(stamps, SourceStamp{key, {}, stamp.size, stamp.mtime});
 
     {
         std::lock_guard lock(m_mutex);
@@ -148,6 +215,22 @@ bool PackCache::shows(const std::filesystem::path& path) const
 {
     std::lock_guard lock(m_mutex);
     return m_shown.contains(keyOf(path));
+}
+
+std::vector<std::shared_ptr<const container::Pack>> PackCache::release()
+{
+    std::vector<std::shared_ptr<const container::Pack>> held;
+    {
+        std::lock_guard lock(m_mutex);
+        for (auto& [key, entry] : m_entries) {
+            held.push_back(std::move(entry.pack));
+        }
+        for (auto& [key, pack] : m_shown) {
+            held.push_back(std::move(pack));
+        }
+    }
+    clear();
+    return held;
 }
 
 void PackCache::clear()

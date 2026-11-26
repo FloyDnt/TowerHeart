@@ -17,12 +17,16 @@ TEST_CASE("ProjectFile settings round-trip through save/load", "[project]")
     project::ProjectFile project = project::ProjectFile::create("Test", dir / "Test.thproj", dir / "game");
     project.settings.packCacheLimitMb = 256;
     project.settings.useCatalogCache = false;
+    project.settings.keptScenesVideoMb = 300;
+    project.settings.keptScenesPrivateMb = 0;
     REQUIRE(project.save());
 
     Result<project::ProjectFile> loaded = project::ProjectFile::load(project.path);
     REQUIRE(loaded);
     CHECK(loaded->settings.packCacheLimitMb == 256);
     CHECK(loaded->settings.useCatalogCache == false);
+    CHECK(loaded->settings.keptScenesVideoMb == 300);
+    CHECK(loaded->settings.keptScenesPrivateMb == 0);
 
     std::filesystem::remove_all(dir);
 }
@@ -60,6 +64,9 @@ TEST_CASE("ProjectFile falls back to default settings when the section is missin
     REQUIRE(loaded);
     CHECK(loaded->settings.packCacheLimitMb == 1024);
     CHECK(loaded->settings.useCatalogCache == true);
+    // the budget of the kept scenes: about seven maps of the size of the Tower
+    CHECK(loaded->settings.keptScenesVideoMb == 1024);
+    CHECK(loaded->settings.keptScenesPrivateMb == 3072);
 
     std::filesystem::remove_all(dir);
 }

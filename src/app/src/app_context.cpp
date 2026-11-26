@@ -75,9 +75,10 @@ AppContext::~AppContext()
 
 void AppContext::wireParts()
 {
-    // one viewport, one document: a model and a map each let the other go
-    connect(&m_model, &ModelPart::viewportWanted, &m_map, &MapPart::close);
-    connect(&m_map, &MapPart::viewportWanted, &m_model, &ModelPart::close);
+    // one viewport, one document: a model and a map each let the other go,
+    // kept while its tab is out of sight
+    connect(&m_model, &ModelPart::viewportWanted, &m_map, &MapPart::park);
+    connect(&m_map, &MapPart::viewportWanted, &m_model, &ModelPart::park);
     // the pick of a cutscene goes with its map, before the panels hear that
     // the map closed
     connect(&m_map, &MapPart::mapClosed, &m_cutscenes, [this]() { m_cutscenes.select({}); });
@@ -100,6 +101,15 @@ void AppContext::wireParts()
     connect(&m_edits, &EditsPart::bytesChanged, &m_media, &MediaPart::followFile);
     connect(&m_edits, &EditsPart::bytesChanged, &m_model, &ModelPart::followFile);
     connect(&m_project, &ProjectPart::catalogAdopted, this, &AppContext::openWhatWaited);
+    // a kept scene stands only while what it was built from stands: a step of
+    // its file or of a pack it drew (an undo across files too), a refusal, a
+    // discard and a change of the pictures of such a pack end it
+    const auto endKept = [this](const std::string& file) { m_project.kept().dropFile(file); };
+    connect(&m_edits, &EditsPart::bytesChanged, this, endKept);
+    connect(&m_edits, &EditsPart::sessionDropped, this, endKept);
+    connect(&m_edits, &EditsPart::picturesChanged, this, endKept);
+    connect(&m_edits, &EditsPart::stepRefused, this,
+            [endKept](const std::string& file, const std::vector<lab::EditRequest>&) { endKept(file); });
 }
 
 void AppContext::forwardProjectSignals()
@@ -244,8 +254,10 @@ void AppContext::applySettings(const AppSettings& settings, bool persist)
 
 void AppContext::closeProject()
 {
-    m_model.close();
-    m_map.close();
+    // parked rather than closed: their scenes go with the kept ones, a side an
+    // event, not in the event that closes the window
+    m_model.park();
+    m_map.park();
     // the window has asked about unsaved edits before it comes here; the map
     // is closed first, so nothing reads it again from the original
     m_edits.discardAll();

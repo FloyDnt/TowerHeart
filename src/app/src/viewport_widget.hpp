@@ -23,6 +23,7 @@
 #include <vector>
 
 class QColor;
+class QLabel;
 class QString;
 class QTimer;
 class QKeyEvent;
@@ -71,6 +72,10 @@ public:
     };
 
     [[nodiscard]] render::Scene& scene() { return m_scene; }
+    /// The document held is on the card whole: no upload waits and no slice of a map is left.
+    [[nodiscard]] bool uploadDone() const { return !m_uploadPending && m_mapUploadLeft == 0; }
+    /// The line of a tab being read stands over the viewport.
+    [[nodiscard]] bool readingShown() const { return m_readingShown; }
     [[nodiscard]] render::Camera& camera() { return m_camera; }
     /// Puts the camera where a view of the open document left it: its mode,
     /// eye, angles and frustum, kept over an upload still due.
@@ -242,6 +247,15 @@ public:
     /// entity... starts its position.
     [[nodiscard]] glm::vec3 viewCentreOnGround();
 
+    /// While `name` is read for the viewport the frame shows the background and
+    /// a line that says so, and the document held is neither drawn nor
+    /// picked; empty draws the document held again.
+    void showReading(const QString& name);
+
+    /// The next frame that draws the whole of the document shown is reported
+    /// by wholeFrameDrawn(); a document set anew asks for it by itself.
+    void reportWholeFrame();
+
     /// Switches Orbit and Fly directly (the Camera menu's checkbox and its
     /// F5 shortcut); a no-op, with no signal, when the camera is there already.
     void setCameraMode(render::Camera::Mode mode);
@@ -274,6 +288,11 @@ signals:
     /// A right click without a drag landed on an entity of the open map, which
     /// is now selected; the window opens its context menu at `global`.
     void entityMenuAsked(const QPoint& global);
+    /// The first frame that draws the whole of the document shown, no upload
+    /// pending or left, since the document was set or reportWholeFrame()
+    /// asked: the milliseconds the UI thread spent uploading it on the way,
+    /// and in how many slices.
+    void wholeFrameDrawn(double uploadMs, unsigned slices);
     /// A handle of the gizmo is being dragged: what it does to the entity so
     /// far ("Turn 45.0 deg about y, snap 15"), for the status bar.
     void gizmoDragged(const QString& text);
@@ -287,6 +306,10 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    /// The clocks of the frame timer (a clip, a flight) stand while the
+    /// viewport is out of sight, behind the page of another viewer.
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
 
@@ -297,8 +320,21 @@ private:
     /// reports the counts. Needs a current context.
     void applyMapFilter();
     /// Needs a current context: it drops the GPU objects of the document
-    /// before and creates the ones of the document now.
+    /// before and creates the ones of the document now, or takes back the
+    /// ones the keeper held for it.
     void uploadContent();
+    /// The terrain, the first slice of the models and the markers of the open
+    /// map, the filter over them.
+    void uploadMap();
+    /// The scene of the document shown, as the keeper knows it: the map or
+    /// the model, null for none.
+    [[nodiscard]] const void* shownScene() const;
+    /// The document shown makes way for `next`: its draw items go to the
+    /// keeper when it keeps the document, else they stay to be dropped.
+    void parkContent(const void* next);
+    /// The draw items the keeper held for the document shown put back, the
+    /// look and the filter over them; false when it held none.
+    bool restoreKept();
     /// The next slice of the models of the open map, called from paintGL()
     /// while m_mapUploadLeft says some are waiting.
     void continueMapUpload();
@@ -415,8 +451,20 @@ private:
     /// false when the click met no entity.
     bool askEntityMenu(const QMouseEvent& event);
 
+    /// The draw items of a document whose tab is out of sight (viewport_widget.cpp).
+    class ParkedScene;
+
+    /// The frame wholeFrameDrawn() reports, and the upload on its way.
+    struct FrameReport
+    {
+        bool armed = false;
+        double uploadMs = 0.0;
+        unsigned slices = 0;
+    };
+
     AppContext& m_context;
     render::Renderer m_renderer;
+    FrameReport m_report;
     std::shared_ptr<render::ModelScene> m_model;
     std::shared_ptr<render::MapScene> m_map;
     render::MapFilter m_mapFilter;
@@ -488,6 +536,10 @@ private:
     std::vector<u32> m_cutsceneCameras;
     /// The fade and the subtitle of a playing cutscene, over the picture.
     CutsceneOverlay* m_cutsceneOverlay = nullptr;
+    /// The line of showReading() and whether a reading stands in for the
+    /// document held.
+    QLabel* m_readingLabel = nullptr;
+    bool m_readingShown = false;
     /// The camera of item 102 the viewport is standing in.
     StandingCamera m_standing;
     /// Bone the tool tip is showing, -1 when none is.

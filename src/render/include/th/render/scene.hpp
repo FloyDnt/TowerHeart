@@ -197,6 +197,11 @@ struct Scene
     [[nodiscard]] bool bounds(glm::vec3& outMin, glm::vec3& outMax) const;
 };
 
+/// Bytes the items of `scene` hold on the card: every mesh, instance batch,
+/// texture and terrain map counted once, however many items share it, as
+/// GpuMesh::bytes() and its kin give them.
+[[nodiscard]] u64 videoBytesOf(const Scene& scene);
+
 /// The six clip planes of a view projection matrix in world space, each as
 /// (nx, ny, nz, d) with the inside on the positive side.
 struct Frustum

@@ -25,7 +25,8 @@ namespace th::project {
 class InstallationPacks final : public geometry::PackSource
 {
 public:
-    InstallationPacks(const ChunkIndex& index, PackCache& cache);
+    /// `stamps`, when given, gets the stamp of every pack opened.
+    InstallationPacks(const ChunkIndex& index, PackCache& cache, SourceStamps* stamps = nullptr);
 
     [[nodiscard]] const container::Pack* packFor(const std::string& chunk) const override;
 
@@ -34,6 +35,7 @@ private:
 
     const ChunkIndex& m_index;
     PackCache& m_cache;
+    SourceStamps* m_stamps = nullptr;
     mutable std::mutex m_mutex;
     mutable std::unordered_map<std::string, std::shared_ptr<const container::Pack>> m_open;
 };

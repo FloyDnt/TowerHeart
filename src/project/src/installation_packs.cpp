@@ -3,7 +3,9 @@
 
 namespace th::project {
 
-InstallationPacks::InstallationPacks(const ChunkIndex& index, PackCache& cache) : m_index(index), m_cache(cache) {}
+InstallationPacks::InstallationPacks(const ChunkIndex& index, PackCache& cache, SourceStamps* stamps)
+    : m_index(index), m_cache(cache), m_stamps(stamps)
+{}
 
 const container::Pack* InstallationPacks::packFor(const std::string& chunk) const
 {
@@ -26,7 +28,7 @@ std::shared_ptr<const container::Pack> InstallationPacks::open(const std::filesy
     }
     // a pack that cannot be read is remembered as null: the next chunk of the
     // same file does not try the disk again
-    Result<std::shared_ptr<const container::Pack>> pack = m_cache.open(file);
+    Result<std::shared_ptr<const container::Pack>> pack = m_cache.open(file, m_stamps);
     return m_open.emplace(key, pack ? *pack : nullptr).first->second;
 }
 

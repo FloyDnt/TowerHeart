@@ -200,6 +200,16 @@ struct ModelState
     std::optional<int> part;
 };
 
+/// How a document of the viewport came to it: the wall time of the reading
+/// of its file and of the building of its scene on the worker, milliseconds;
+/// none for one the keeper of scenes gave back.
+struct ReadTimes
+{
+    double readMs = 0.0;
+    double buildMs = 0.0;
+    bool kept = false;
+};
+
 /// A body, track and event of the cutscenes of a map, by their places in the
 /// file; -1 where none is picked.
 struct CutscenePick

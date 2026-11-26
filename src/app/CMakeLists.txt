@@ -41,6 +41,8 @@ th_add_executable(th_app
         src/map_part.hpp
         src/map_part.cpp
         src/map_view_ask.hpp
+        src/scene_keeper.hpp
+        src/scene_keeper.cpp
         src/map_interaction.hpp
         src/map_interaction.cpp
         src/cutscene_part.hpp
@@ -115,6 +117,8 @@ th_add_executable(th_app
         src/shortcuts_dialog.cpp
         src/tooltip_audit.hpp
         src/tooltip_audit.cpp
+        src/kept_audit.hpp
+        src/kept_audit.cpp
         src/perf_audit.hpp
         src/perf_audit.cpp
         src/drop_audit.hpp
@@ -225,6 +229,11 @@ th_add_executable(th_app
 
 if(Qt6Multimedia_FOUND)
     target_link_libraries(th_app PRIVATE Qt6::Multimedia)
+endif()
+
+# the counter of the video memory of the process (--audit tabs)
+if(WIN32)
+    target_link_libraries(th_app PRIVATE pdh)
 endif()
 
 target_include_directories(th_app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
