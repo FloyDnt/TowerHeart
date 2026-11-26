@@ -6,8 +6,12 @@
 #include "map_fixture.hpp"
 #include "test_env.hpp"
 
+#include <th/core/content_root.hpp>
+#include <th/core/file.hpp>
 #include <th/geometry/model.hpp>
 #include <th/map/map.hpp>
+#include <th/project/installation_packs.hpp>
+#include <th/project/pack_cache.hpp>
 #include <th/render/map_objects.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/renderer.hpp>
@@ -19,6 +23,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -711,4 +716,70 @@ TEST_CASE("the models of SlaveCamp go up the same in slices as in one call", "[r
         }
     }
     CHECK(numbered == built.objects.models.front().parts.size());
+}
+
+namespace {
+
+/// The opener of a map job: the pack cache, every pack stamped as it is handed out.
+class StampingPacks final : public render::PackOpener
+{
+public:
+    StampingPacks(project::PackCache& cache, project::SourceStamps& stamps) : m_cache(cache), m_stamps(stamps) {}
+
+    [[nodiscard]] Result<std::shared_ptr<const container::Pack>> open(const std::filesystem::path& file) override
+    {
+        return m_cache.open(file, &m_stamps);
+    }
+
+private:
+    project::PackCache& m_cache;
+    project::SourceStamps& m_stamps;
+};
+
+} // namespace
+
+TEST_CASE("research: the packs of the record of a map it drew no picture of", "[research][.sweep]")
+{
+    // what the job of a map stamps (the objects, the terrain textures, the
+    // lighting, the meshes of other packs) against what it drew pictures of
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    const map::TemplateIndex& index = *TemplateFixture::instance().index();
+    size_t maps = 0;
+    size_t withUndrawn = 0;
+    size_t undrawn = 0;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::Map) {
+            continue;
+        }
+        const Result<map::Map> m = map::loadMap(f.path);
+        REQUIRE(m);
+        project::SourceStamps stamps;
+        StampingPacks opener(installation->packs, stamps);
+        const project::InstallationPacks source(*installation->chunks, installation->packs, &stamps);
+        render::MapScene scene = render::buildMapScene(*m);
+        render::MapObjectOptions options;
+        options.source = &source;
+        scene.objects = render::buildMapObjects(*m, index, opener, options);
+        (void)render::buildTerrainTextures(*m, index, opener, scene);
+        (void)render::buildMapEnvironment(*m, index, opener, scene);
+        std::set<std::string> drawn;
+        for (const std::filesystem::path& file : scene.objects.pictureFiles) {
+            drawn.insert(file::toUtf8(file.lexically_normal()));
+        }
+        if (!scene.terrain.pack.empty()) {
+            drawn.insert(file::toUtf8(scene.terrain.pack.lexically_normal()));
+        }
+        size_t own = 0;
+        for (const project::SourceStamp& stamp : stamps.take()) {
+            own += drawn.count(stamp.path) == 0 ? 1 : 0;
+        }
+        ++maps;
+        withUndrawn += own != 0 ? 1 : 0;
+        undrawn += own;
+        WARN(file::toUtf8(f.relative) << ": " << own << " packs of its record drew no picture");
+    }
+    CHECK(maps == 37);
+    WARN("maps whose record holds a pack they drew no picture of: " << withUndrawn << ", packs " << undrawn);
 }

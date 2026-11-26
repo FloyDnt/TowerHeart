@@ -78,6 +78,10 @@ public:
     /// The open map drew a picture of `file` (a path below the game root): a
     /// model it places or its terrain.
     [[nodiscard]] bool drewPicturesOf(const std::string& file) const;
+    /// The open map was built from `file` (an edit key): a picture it drew,
+    /// or any pack of its record (the packs of its models and their meshes,
+    /// of its terrain and its lighting).
+    [[nodiscard]] bool readsPack(const std::string& file) const;
     /// A map is being read.
     [[nodiscard]] bool reading() const { return m_mapJob != 0; }
     [[nodiscard]] const std::optional<AssetRef>& ref() const { return m_mapRef; }

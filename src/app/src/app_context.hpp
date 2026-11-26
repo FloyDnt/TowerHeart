@@ -137,6 +137,13 @@ public:
     {
         return m_model.drewPicturesOf(file) || m_map.drewPicturesOf(file);
     }
+    /// The model or the map the viewport holds was built from `file`: a
+    /// picture it drew or a pack of its record. New pictures there read it
+    /// again, so that what is in view stands for every pack of its record.
+    [[nodiscard]] bool viewportReadsPack(const std::string& file) const
+    {
+        return m_model.readsPack(file) || m_map.readsPack(file);
+    }
     /// A model or a map is on its way to the viewport.
     [[nodiscard]] bool viewportReading() const { return m_model.reading() || m_map.reading(); }
     /// The scenes of the documents of the viewport whose tabs are out of sight.

@@ -382,6 +382,12 @@ bool MapPart::drewPicturesOf(const std::string& file) const
     return models || (!m_mapScene->terrain.pack.empty() && m_project.editKey(m_mapScene->terrain.pack) == file);
 }
 
+bool MapPart::readsPack(const std::string& file) const
+{
+    const std::vector<std::string>& packs = m_sources.packFiles;
+    return drewPicturesOf(file) || (m_mapScene && std::find(packs.begin(), packs.end(), file) != packs.end());
+}
+
 void MapPart::setViewState(int state)
 {
     if (m_mapScene && m_view.askState(state)) {

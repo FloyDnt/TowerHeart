@@ -68,6 +68,9 @@ public:
     /// The open model drew a picture of `file` (a path below the game root),
     /// out of its own pack or another one.
     [[nodiscard]] bool drewPicturesOf(const std::string& file) const;
+    /// The open model was built from `file` (an edit key): a picture it drew,
+    /// or any pack of its record (its own, its meshes, its shared clips).
+    [[nodiscard]] bool readsPack(const std::string& file) const;
     /// A model is being read.
     [[nodiscard]] bool reading() const { return m_modelJob != 0; }
     /// Drops the model on its way, if one is: the open model stays.

@@ -330,7 +330,7 @@ void MainWindow::connectPictureFollow()
         }
         m_pictureFollow.forget(ref->toString());
         for (const std::string& file : m_pictureFollow.takeChangedWhileReading()) {
-            if (m_context.viewportDrewPicturesOf(file)) {
+            if (m_context.viewportReadsPack(file)) {
                 log::info("app", "{}: read again, the pictures of {} changed while it was read", ref->name, file);
                 // once the document has taken the part and the clip it opened with
                 QTimer::singleShot(0, this, [this]() { m_context.readViewportAgain(); });
@@ -356,9 +356,10 @@ void MainWindow::followPictures(const QString& file)
     const bool inFront =
         record != m_tabRecords.end() && record->second.viewer == Viewer::Viewport && record->second.ref == *held;
     const PictureFollow::Step step =
-        m_pictureFollow.changed(held->toString(), m_context.viewportDrewPicturesOf(file.toStdString()), inFront);
+        m_pictureFollow.changed(held->toString(), m_context.viewportReadsPack(file.toStdString()), inFront);
     if (step == PictureFollow::Step::ReadNow) {
-        log::info("app", "{}: read again, the pictures of {} changed", held->name, file.toStdString());
+        log::info("app", "{}: read again, the pictures of {} changed (a pack of its record)", held->name,
+                  file.toStdString());
         m_context.readViewportAgain();
     }
     // ReadWhenFront: read again when its tab comes back; a keeper compares

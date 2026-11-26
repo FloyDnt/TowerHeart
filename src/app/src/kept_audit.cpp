@@ -154,6 +154,7 @@ void KeptAudit::start()
     planClock();
     planWalk("the walk before the step in a pack");
     planStepInPack();
+    planUndrawnPack();
     planWalk("the walk before the budget");
     planBudget();
     planWalk("the walk before the helper boxes");
@@ -784,6 +785,32 @@ void KeptAudit::planStepInPack()
         }
         discardOwnEdits();
     });
+}
+
+void KeptAudit::planUndrawnPack()
+{
+    const std::string kase = "a step in a pack the map in front holds in its record and drew no picture of";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    const AssetRef other = m_documents[m_maps[1]].ref;
+    planFresh(kase, map, other);
+    add(kase, [this, map]() {
+        m_texture.reset();
+        size_t undrawn = 0;
+        for (const std::string& pack : m_context.viewportSources().packFiles) {
+            if (m_context.viewportDrewPicturesOf(pack)) {
+                continue;
+            }
+            ++undrawn;
+            m_texture = m_texture ? m_texture : textureIn(pack);
+        }
+        log::info(kLog, "{}: {} packs of its record it drew no picture of", map.name, undrawn);
+        if (!m_texture) {
+            fault("no pack of the record of " + map.name + " it drew no picture of holds a texture");
+            return;
+        }
+        replacePicture(*m_texture); // the record of the map in front is checked after the step
+    });
+    add(kase, [this]() { discardOwnEdits(); });
 }
 
 void KeptAudit::planBudget()

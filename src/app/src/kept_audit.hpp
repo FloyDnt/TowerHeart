@@ -78,6 +78,9 @@ private:
     void clickOnPictures(const AssetRef& other, bool later);
     void planPreview();
     void planStepInPack();
+    /// A step in a pack of the record of the map in front that it drew no
+    /// picture of (the pack of a model whose pictures lie elsewhere).
+    void planUndrawnPack();
     void planBudget();
     void planHelperBoxes();
     /// The helper boxes switched in the event the read of a map (`map`) or of a

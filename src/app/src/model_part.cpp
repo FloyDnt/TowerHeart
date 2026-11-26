@@ -785,6 +785,12 @@ bool ModelPart::drewPicturesOf(const std::string& file) const
                        [&](const std::filesystem::path& drawn) { return m_project.editKey(drawn) == file; });
 }
 
+bool ModelPart::readsPack(const std::string& file) const
+{
+    const std::vector<std::string>& packs = m_sources.packFiles;
+    return drewPicturesOf(file) || (m_modelScene && std::find(packs.begin(), packs.end(), file) != packs.end());
+}
+
 void ModelPart::followFile(const std::string& file)
 {
     // a slot of the material set in a session: the record is read again
