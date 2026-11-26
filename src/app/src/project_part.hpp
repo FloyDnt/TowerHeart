@@ -96,6 +96,13 @@ public:
     [[nodiscard]] Result<std::shared_ptr<const project::AnimationIndex>>
     animationIndexFor(const std::shared_ptr<const project::Catalog>& catalog, const std::filesystem::path& cacheFile,
                       const JobsPart::JobProgress& progress, const CancelToken& cancel);
+    /// The index of the clips as the last animationIndexFor() left it; null
+    /// before one was built.
+    [[nodiscard]] std::shared_ptr<const project::AnimationIndex> heldAnimationIndex()
+    {
+        const std::lock_guard lock(m_animationIndexMutex);
+        return m_animationIndex;
+    }
 
     /// Template index of that catalog, built (through its disk cache) once and
     /// kept until the catalog is replaced. Its own lock, for the same reason

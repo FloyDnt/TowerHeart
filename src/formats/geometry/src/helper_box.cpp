@@ -41,4 +41,11 @@ bool isHelperBox(const Mesh& mesh)
            std::all_of(above.begin(), above.end(), [](bool b) { return b; });
 }
 
+bool helperBoxesAlone(const Model& model)
+{
+    return !model.meshes.empty() && std::all_of(model.meshes.begin(), model.meshes.end(), [](const ModelMesh& slot) {
+        return slot.mesh != nullptr && isHelperBox(*slot.mesh);
+    });
+}
+
 } // namespace th::geometry

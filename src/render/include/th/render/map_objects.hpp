@@ -144,9 +144,11 @@ struct MapObjectStats
 };
 
 /// A structure piece whose template lists states and whose state shown has no
-/// model: nothing is drawn for it, neither a model nor a marker, so the
-/// viewport cannot pick it, but it keeps a pick id, so a selection made
-/// elsewhere (the Outliner) holds it and the gizmo stands at its place.
+/// model, a piece that names the stand-in, or one whose model holds helper
+/// boxes alone while they are hidden: nothing is drawn for it, neither a model
+/// nor a marker, so the viewport cannot pick it, but it keeps a pick id, so a
+/// selection made elsewhere (the Outliner) holds it and the gizmo stands at
+/// its place.
 struct MapUndrawnPiece
 {
     u32 entityId = 0;
@@ -154,6 +156,9 @@ struct MapUndrawnPiece
     u32 group = 0;             // index into map.groups
     u32 entity = 0;            // index into the entities of that group
     glm::mat4 transform{1.0f}; // its instance matrix at the plain scale
+    /// The model of helper boxes alone left out (geometry::helperBoxesAlone);
+    /// empty for any other piece.
+    std::string helperBoxModel;
 };
 
 /// Every model a map places, with the instance matrices behind it. Built off
@@ -222,7 +227,8 @@ struct MapObjectOptions
     /// over `state` (map::stageStates); empty when a map opens.
     map::StageStates stage;
     /// Draw the helper boxes of the models; off (the default) they are left
-    /// out of a model that draws anything else (hideHelperBoxes).
+    /// out of a model that draws anything else (hideHelperBoxes), and a model
+    /// of helper boxes alone is not drawn at all (MapUndrawnPiece).
     bool helperBoxes = false;
 };
 

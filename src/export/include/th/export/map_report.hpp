@@ -4,7 +4,9 @@
 // the command line tool prints and the map exporter writes beside its scene,
 // so that the two answer the same numbers.
 
+#include <th/container/pack.hpp>
 #include <th/core/json.hpp>
+#include <th/core/result.hpp>
 #include <th/core/types.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
@@ -12,7 +14,15 @@
 #include <th/map/stage.hpp>
 #include <th/map/template_index.hpp>
 
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <set>
 #include <string>
+
+namespace th::geometry {
+class PackSource;
+}
 
 namespace th::exporter {
 
@@ -31,15 +41,34 @@ struct EntityReport
     const map::StageStates* stage = nullptr;
     /// The state of the structure pieces no stage sets (ExportOptions::mapStructureState).
     int structureState = kExportedState;
+    /// The helper boxes are drawn and kept (ExportOptions::helperBoxes): the
+    /// stand-in where a piece names it.
+    bool helperBoxes = false;
+    /// The models of helper boxes alone (helperBoxModels): without helperBoxes
+    /// they are drawn and written for no entity. Null for none.
+    const std::set<std::string>* leftOut = nullptr;
 
     /// The model an entity of `tpl` is drawn and exported with: map::drawnModel
     /// in the state the stage gives it, else in structureState (a destructible
-    /// prop in none: the model of its template).
+    /// prop in none: the model of its template); with helperBoxes, the stand-in
+    /// where the piece names it (map::standInModel); without, none for a model
+    /// of `leftOut`.
     [[nodiscard]] std::string drawnModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const;
-    /// The stand-in where drawnModel draws nothing for it (map::standInModel):
-    /// what an export that keeps the helper boxes writes in its place.
-    [[nodiscard]] std::string standInModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const;
 };
+
+/// Opens a pack of the installation: through a pack cache, or the context of
+/// an export.
+using PackOpen = std::function<Result<std::shared_ptr<const container::Pack>>(const std::filesystem::path&)>;
+
+/// The models the entities of `report` are drawn with that hold helper boxes
+/// alone (geometry::helperBoxesAlone), each read once from the pack that holds
+/// it (map::modelPackFor), the meshes it names in other packs through `source`
+/// (null: those of its own pack alone): what the view and an export leave out
+/// while the helper boxes are hidden. The four the maps place: Forge
+/// Walkplanes and Armory_Interface on the Tower, Dungeon Balustrade Walkplane
+/// on Tower_Dungeon, FLOOR_ARENA on Tower_Spawnpit.
+[[nodiscard]] std::set<std::string> helperBoxModels(const EntityReport& report, const PackOpen& open,
+                                                    const geometry::PackSource* source);
 
 /// Lower case, singular name of an entity family, in the style
 /// asset_kind_name() uses for machine readable output.

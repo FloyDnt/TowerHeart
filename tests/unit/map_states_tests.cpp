@@ -248,14 +248,15 @@ TEST_CASE("the tower draws its pieces in the state shown", "[render][map][game]"
     // model whose mesh no pack holds (they stand as markers)
     CHECK(drawnPieces(broken, index) == 122);
     // and the cage of the jewel, a prop whose field 31 is the stand-in, while
-    // no stage gives it a state, and the 58 pieces of the stand-in alone
-    CHECK(broken.objects.undrawn.size() == 152 - 127 + 1 + 58);
+    // no stage gives it a state, the 58 pieces of the stand-in alone and the
+    // two of models of helper boxes alone (the forge walk planes, the armory)
+    CHECK(broken.objects.undrawn.size() == 152 - 127 + 1 + 58 + 2);
     checkThrone(broken, throne->position, "[OVERLORDTOWER_BROKEN_OPTIMIZED]OBJ\\140");
     checkUndrawn(broken);
 
     const render::MapScene fixed = towerIn(*tower, index, *installation, 1);
     CHECK(drawnPieces(fixed, index) == 56);
-    CHECK(fixed.objects.undrawn.size() == 152 - 56 + 1 + 58);
+    CHECK(fixed.objects.undrawn.size() == 152 - 56 + 1 + 58 + 2);
     checkThrone(fixed, throne->position, "[OVERLORDTOWER_STATES_OPTIMIZED]OBJ\\141");
     checkUndrawn(fixed);
 
@@ -310,7 +311,7 @@ TEST_CASE("the stand-in of the tower draws nothing unless the helper boxes are s
     // hidden: none drawn, each held by a pick no click names, no marker
     const render::MapScene hidden = towerIn(*tower, index, *installation, 0);
     CHECK(modelNamed(hidden, kStandIn) == nullptr);
-    CHECK(hidden.objects.undrawn.size() == 152 - 127 + 1 + 58);
+    CHECK(hidden.objects.undrawn.size() == 152 - 127 + 1 + 58 + 2);
     const render::MapPick* vision = pickOf(hidden, kVisionBlock);
     REQUIRE(vision != nullptr);
     CHECK(vision->undrawn >= 0);

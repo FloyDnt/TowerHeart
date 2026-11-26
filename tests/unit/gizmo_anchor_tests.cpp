@@ -209,6 +209,6 @@ TEST_CASE("a turn about the middle of the throne and of a hull piece is one step
         const glm::vec3 position(entity->position.x, entity->position.y, entity->position.z);
         far += render::gizmoAnchor(position, render::mapPickBounds(tower, pick)) != position ? 1 : 0;
     }
-    CHECK(pieces == 943 - 58); // the 58 pieces of the stand-in alone draw nothing
-    CHECK(far == 131);         // the count of the research: the Tower keeps one origin for the building
+    CHECK(pieces == 943 - 58 - 2); // the 58 pieces of the stand-in alone and the 2 of helper boxes draw nothing
+    CHECK(far == 131);             // the count of the research: the Tower keeps one origin for the building
 }

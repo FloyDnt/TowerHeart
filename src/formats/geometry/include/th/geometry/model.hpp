@@ -443,4 +443,11 @@ struct Model
 /// name no material of their own and 328 carry the volumes of their model.
 [[nodiscard]] bool isHelperBox(const Mesh& mesh);
 
+/// A model of helper boxes alone: it has a mesh slot, and the mesh of every
+/// slot is in reach and a helper box. 136 model records of the game are (92
+/// chunks); the maps place four of them, each the model of its template (two
+/// walk planes, a hit volume of the armory, the floor of an arena). A slot out
+/// of reach leaves the answer unknown: false.
+[[nodiscard]] bool helperBoxesAlone(const Model& model);
+
 } // namespace th::geometry

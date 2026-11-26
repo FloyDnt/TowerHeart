@@ -53,6 +53,11 @@ public:
     /// What the open model was built from stands now: what a read would be
     /// built from is the same.
     [[nodiscard]] bool sourcesStandNow() const;
+    /// The record of the open model: what it was built from.
+    [[nodiscard]] const KeptSources& sources() const { return m_sources; }
+    /// Whether `record` stands against what a read of the open model would be
+    /// built from now.
+    [[nodiscard]] bool standsNow(const KeptSources& record) const;
     /// Reads the open model again where it stands: the clip, its time and the
     /// part stay, and modelReread() replaces the scene (the viewport keeps its
     /// camera). The pictures of a pack it drew may have changed.
@@ -63,6 +68,12 @@ public:
     /// The open model drew a picture of `file` (a path below the game root),
     /// out of its own pack or another one.
     [[nodiscard]] bool drewPicturesOf(const std::string& file) const;
+    /// The open model was built from `file` (an edit key): a picture it drew,
+    /// or any pack of its record (its own, its meshes, its shared clips).
+    [[nodiscard]] bool readsPack(const std::string& file) const;
+    /// The packs the build of the open model opened itself, before the packs
+    /// of its shared clips joined its record (edit keys).
+    [[nodiscard]] std::vector<std::string> builtPackFiles() const;
     /// A model is being read.
     [[nodiscard]] bool reading() const { return m_modelJob != 0; }
     /// Drops the model on its way, if one is: the open model stays.
@@ -138,6 +149,8 @@ signals:
     void modelLeaving();
     void modelClosed();
     void modelFailed(const QString& message);
+    /// The read of a model that was to be opened was cancelled.
+    void modelCancelled(const QString& name);
     void modelPartVisibilityChanged(int index, bool visible);
     void modelPartSelected(int index);
     void materialChanged();
@@ -164,6 +177,9 @@ private:
         ReadTimes times;
         /// What the scene was built from, stamped by the job as it read.
         KeptSources sources;
+        /// How many reads in a row this one follows that landed past what
+        /// they were built from (readAgainIfPast).
+        int rereads = 0;
     };
 
     /// Result slot of the material job, and of the second job that decodes the
@@ -189,6 +205,9 @@ private:
         std::shared_ptr<render::ModelScene> scene;
         std::vector<std::shared_ptr<const geometry::Animation>> clips;
         std::vector<float> share; // aligned with clips
+        /// The packs the clips were read from, as the pack cache handed them
+        /// out: the record of the model takes them.
+        std::vector<project::SourceStamp> packs;
     };
 
     /// The open model while its tab is out of sight: its scene with the shared
@@ -201,6 +220,7 @@ private:
         std::vector<float> animationMatch;
         bool matched = false;
         KeptSources sources;
+        size_t builtPacks = 0;
     };
 
     /// The model of `entry` as it was left, when the keeper holds it and what
@@ -224,6 +244,15 @@ private:
     /// part the pending view names.
     void takeScene(const std::shared_ptr<ModelSlot>& slot);
     void adoptModel(quint64 id);
+    /// The packs of the shared clips matched to the open model join its
+    /// record (those it holds already aside).
+    void recordClipPacks(const std::vector<project::SourceStamp>& packs);
+    /// The record of the scene of `slot`.
+    [[nodiscard]] KeptSources recordOf(const ModelSlot& slot) const;
+    /// A model that lands already past what it was built from (the helper
+    /// boxes switched, new pictures of its pack while it was read) is read
+    /// again in place of being shown; true when it is.
+    bool readAgainIfPast(const std::shared_ptr<ModelSlot>& slot);
     /// Reads that material record in the background. `packFile` may be empty,
     /// and the chunk index then says which pack holds the chunk.
     void openMaterial(const std::string& chunk, const std::filesystem::path& packFile);
@@ -269,6 +298,8 @@ private:
     /// kept when it leaves.
     bool m_matched = false;
     /// What the open model was built from.
+    /// How many packs of m_sources the build of the open model stamped itself.
+    size_t m_builtPacks = 0;
     KeptSources m_sources;
 };
 

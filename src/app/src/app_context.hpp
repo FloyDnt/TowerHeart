@@ -137,6 +137,13 @@ public:
     {
         return m_model.drewPicturesOf(file) || m_map.drewPicturesOf(file);
     }
+    /// The model or the map the viewport holds was built from `file`: a
+    /// picture it drew or a pack of its record. New pictures there read it
+    /// again, so that what is in view stands for every pack of its record.
+    [[nodiscard]] bool viewportReadsPack(const std::string& file) const
+    {
+        return m_model.readsPack(file) || m_map.readsPack(file);
+    }
     /// A model or a map is on its way to the viewport.
     [[nodiscard]] bool viewportReading() const { return m_model.reading() || m_map.reading(); }
     /// The scenes of the documents of the viewport whose tabs are out of sight.
@@ -149,6 +156,31 @@ public:
             return m_map.sourcesStandNow();
         }
         return !m_model.scene() || m_model.sourcesStandNow();
+    }
+    /// The packs the build of the model in view opened itself, before the
+    /// packs of its shared clips joined its record; empty for a map.
+    [[nodiscard]] std::vector<std::string> viewportBuiltPackFiles() const
+    {
+        return m_model.scene() && !m_map.scene() ? m_model.builtPackFiles() : std::vector<std::string>{};
+    }
+    /// The index of the clips of the installation, once a match built it.
+    [[nodiscard]] std::shared_ptr<const project::AnimationIndex> animationIndexHeld()
+    {
+        return m_project.heldAnimationIndex();
+    }
+    /// The record of the document the viewport holds; empty when it holds none.
+    [[nodiscard]] KeptSources viewportSources() const
+    {
+        if (m_map.scene()) {
+            return m_map.sources();
+        }
+        return m_model.scene() ? m_model.sources() : KeptSources{};
+    }
+    /// Whether `record` stands now for the document the viewport holds, as
+    /// viewportSourcesStand() asks of its own record.
+    [[nodiscard]] bool viewportRecordStands(const KeptSources& record) const
+    {
+        return m_map.scene() ? m_map.standsNow(record) : m_model.standsNow(record);
     }
     /// How long the document the viewport holds took to read and to build.
     [[nodiscard]] ReadTimes viewportReadTimes() const
@@ -438,6 +470,8 @@ signals:
     void mapOpened(const QString& name);
     void mapClosed();
     void mapFailed(const QString& message);
+    /// The read of a map or a model that was to be opened was cancelled.
+    void viewportReadCancelled(const QString& name);
     /// The document `ref` names is about to leave `viewer`: it closes, or
     /// another document of that viewer replaces it. What the viewer shows is
     /// still that document.

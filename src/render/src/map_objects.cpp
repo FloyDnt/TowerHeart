@@ -168,8 +168,10 @@ public:
 private:
     PackReader* readerFor(const std::filesystem::path& file);
     /// The entry of the models for `chunk`: -2 when no pack holds it, -1 when
-    /// the record could not be read.
+    /// the record could not be read, kHelperBoxesAlone when it holds helper
+    /// boxes alone and they are hidden.
     int modelFor(const std::string& chunk);
+    static constexpr int kHelperBoxesAlone = -3;
     void addInstance(MapModel& model, const MapInstance& instance, const map::Entity& entity, bool ranged);
 
     const map::TemplateIndex& m_templates;
@@ -237,6 +239,11 @@ int ObjectWalk::modelFor(const std::string& chunk)
         m_known.emplace(chunk, -1);
         return -1;
     }
+    if (!m_options.helperBoxes && geometry::helperBoxesAlone(scene->model)) {
+        // drawn as the helper boxes are: a piece that names it draws nothing
+        m_known.emplace(chunk, kHelperBoxesAlone);
+        return kHelperBoxesAlone;
+    }
     if (!m_options.helperBoxes) {
         hideHelperBoxes(*scene); // the helper boxes left out of a model that draws anything else
     }
@@ -285,6 +292,10 @@ void ObjectWalk::place(const map::Entity& entity, u32 g, u32 e)
         return;
     }
     const int index = modelFor(chunk);
+    if (index == kHelperBoxesAlone) {
+        m_built.undrawn.push_back({entity.id, entity.templateId, g, e, instanceTransform(entity, 1.0f), chunk});
+        return;
+    }
     if (index < 0) {
         ++(index == -2 ? stats.modelMissing : stats.modelFailed);
         return;

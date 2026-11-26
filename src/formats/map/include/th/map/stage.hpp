@@ -84,17 +84,21 @@ struct ScriptStates
 /// a site no path reaches sets nothing, a site some path passes by is
 /// undecided, and the number GetMetaInt(name) gives at a site is the int;
 /// GetMetaBool(name) gives false where the int is 0 and true for any other, a
-/// name not given is not known. A read takes the int only where no write of the table can run before it on
-/// any path, nor one in a nested function: a SetMetaInt or SetMetaBool of its
-/// name or of a name read at run time, or a call whose function is not known
-/// at the call (it may be either), a global the chunk itself gives anything but
-/// a function it makes among them (`Alias = SetMetaInt`); else it is not known.
-/// A global function the chunk does not make is taken to write nothing, one
-/// given through the table of globals (_G, setfenv) is not followed, and a
-/// function the chunk makes writes by its own calls. The ints are those given
-/// for every script of a stage: a script that writes one does not change what
-/// the next one reads. The sites of nested functions are undecided. Every other
-/// script reads as it does without ints.
+/// name not given is not known. Where every site that names a piece runs on
+/// every path and one follows the other on every path, the last number stands,
+/// as a run leaves it; a piece a site that may run or not names, or any piece
+/// where a site names its piece at run time, keeps every number. A read
+/// through a name the chunk itself writes (`function GetMetaInt(n) return 5
+/// end`) is no read of the engine and is not known. A read takes the int only where no write of the table can run
+/// before it on any path, nor one in a nested function: a SetMetaInt or SetMetaBool of its name or of a name read at
+/// run time, or a call whose function is not known at the call (it may be either), a global the chunk itself gives
+/// anything but a function it makes among them (`Alias = SetMetaInt`); else it is not known. A global function the
+/// chunk does not make is taken to write nothing, one given through the table of globals (_G, setfenv) is not followed,
+/// and a function the chunk makes writes by its own calls. The ints are those given for every script of a stage: a
+/// script that writes one does not change what the next one reads. The sites of nested functions are undecided. Every
+/// other script reads as it does without ints. SetState taken as a value (given to a global or a local, handed to a
+/// call, a table or a return: script::globalValueReads) may set any piece anywhere: each such read is a site whose
+/// piece and number are read at run time, and no piece of that chunk takes the last of its numbers.
 [[nodiscard]] std::vector<ScriptStates> scriptStates(const Map& map, const MetaInts& ints = {});
 
 /// The scripts of scriptStates that a stage is made of, in the order a stage

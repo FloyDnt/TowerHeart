@@ -4,6 +4,7 @@
 #include <th/core/types.hpp>
 
 #include <QObject>
+#include <glm/vec3.hpp>
 
 #include <functional>
 #include <map>
@@ -25,7 +26,8 @@ class TimedApplication;
 /// handlers the mouse and the keys call, on the maps and the models of the
 /// --open switches (two of each at least), one step an event once the run is
 /// quiet. It logs one line a case, `kept: <case>: ok` or `kept: <case>: FAULT
-/// <what was seen>`, and quits with 0 when no case failed, 1 otherwise. After
+/// <what was seen>` or `kept: <case>: skipped: <why>` where the documents given
+/// cannot play it, and quits with 0 when no case failed, 1 otherwise. After
 /// every step it looks for a kept scene whose key is no tab of the strip and,
 /// for a scene back from the keeper, compares the count of its draw items with
 /// the count of its first upload. It stands in for the input the rules of the
@@ -77,9 +79,21 @@ private:
     void clickOnPictures(const AssetRef& other, bool later);
     void planPreview();
     void planStepInPack();
+    /// A step in a pack of the record of the map in front that it drew no
+    /// picture of (the pack of a model whose pictures lie elsewhere).
+    void planUndrawnPack();
     void planBudget();
     void planHelperBoxes();
+    /// The helper boxes switched in the event the read of a map (`map`) or of a
+    /// model begins.
+    void planBoxesWhileRead(bool map);
+    void planStepWhileRead();
+    void planAbsentPack();
+    void planCancelledRead();
+    void planClipPacks();
     void planClock();
+    /// Opens a picture of the model in front in a tab of its own (m_texture).
+    void openModelPicture();
     void planKeysWhileRead();
     void planWalk(const std::string& kase);
     /// Brings `ref` to the front read afresh: `other` first, then `ref` with
@@ -91,6 +105,12 @@ private:
 
     void add(const std::string& kase, std::function<void()> act);
     void fault(const std::string& what);
+    /// The documents given cannot play the case in hand: its steps left are
+    /// passed by, and it is counted apart from the failed ones.
+    void skip(const std::string& why);
+    /// The shared clips of the model in front: the pack of each one its build
+    /// did not open is in its record.
+    void checkClipPacks(const AssetRef& model);
     /// Brings the tab of `ref` to the front as a click on it does.
     void click(const AssetRef& ref);
     /// What the audit checks after every step.
@@ -126,6 +146,8 @@ private:
     /// The faults of each case, the cases in the order they ran.
     std::vector<std::string> m_cases;
     std::map<std::string, std::vector<std::string>> m_faults;
+    /// Why a case was skipped, by the case.
+    std::map<std::string, std::string> m_skips;
     std::vector<Document> m_documents;
     std::vector<size_t> m_maps;
     std::vector<size_t> m_models;
@@ -144,6 +166,11 @@ private:
     std::string m_pack;
     std::optional<AssetRef> m_texture;
     std::optional<AssetRef> m_preview;
+    std::optional<AssetRef> m_firstPreview;
+    /// The frame rate the viewport said last (frameRateChanged).
+    double m_rate = 0.0;
+    /// The camera of the viewport before an input that must not reach it.
+    glm::vec3 m_eye{0.0f};
     u64 m_budgetVideoMb = 0;
     u64 m_budgetPrivateMb = 0;
 };

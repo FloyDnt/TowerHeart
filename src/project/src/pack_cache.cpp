@@ -9,19 +9,24 @@ namespace th::project {
 
 namespace {
 
-/// Size and write time of a file as plain numbers. A zero write time means
-/// "cannot tell" and never matches a stamp taken earlier, so such a file is
-/// read again on every open.
+/// Size and write time of a file as plain numbers, or that no file is there.
+/// A zero write time of a file that is there means "cannot tell" and never
+/// matches a stamp taken earlier, so such a file is read again on every open.
 struct Stamp
 {
     u64 size = 0;
     u64 mtime = 0;
+    bool absent = false;
 };
 
 Stamp stampOf(const std::filesystem::path& path)
 {
     Stamp stamp;
     std::error_code ec;
+    if (!std::filesystem::exists(path, ec) && !ec) {
+        stamp.absent = true;
+        return stamp;
+    }
     const std::filesystem::file_time_type time = std::filesystem::last_write_time(path, ec);
     if (!ec) {
         const auto ticks = time.time_since_epoch().count();
@@ -59,13 +64,16 @@ bool sameSource(const SourceStamp& a, const SourceStamp& b)
     if (a.shown.owner_before(none) || none.owner_before(a.shown)) {
         return !a.shown.expired();
     }
+    if (a.absent || b.absent) {
+        return a.absent && b.absent; // no file then and none now
+    }
     return a.size == b.size && a.mtime == b.mtime && a.mtime != 0;
 }
 
 SourceStamp fileStamp(const std::filesystem::path& path)
 {
     const Stamp stamp = stampOf(path);
-    return SourceStamp{keyOf(path), {}, stamp.size, stamp.mtime};
+    return SourceStamp{keyOf(path), {}, stamp.size, stamp.mtime, stamp.absent};
 }
 
 SourceStamp bytesStamp(const std::filesystem::path& path, const std::shared_ptr<const void>& bytes)
@@ -106,7 +114,7 @@ SourceStamp PackCache::stamp(const std::filesystem::path& path) const
         return SourceStamp{key, shown, 0, 0};
     }
     const Stamp stamp = stampOf(path);
-    return SourceStamp{key, {}, stamp.size, stamp.mtime};
+    return SourceStamp{key, {}, stamp.size, stamp.mtime, stamp.absent};
 }
 
 Result<std::shared_ptr<const container::Pack>> PackCache::open(const std::filesystem::path& path, SourceStamps* stamps)
@@ -119,7 +127,7 @@ Result<std::shared_ptr<const container::Pack>> PackCache::open(const std::filesy
     // taken before the read: a file written meanwhile stamps older than what
     // was read, which only reads it again later
     const Stamp stamp = stampOf(path);
-    noteStamp(stamps, SourceStamp{key, {}, stamp.size, stamp.mtime});
+    noteStamp(stamps, SourceStamp{key, {}, stamp.size, stamp.mtime, stamp.absent});
 
     {
         std::lock_guard lock(m_mutex);
@@ -219,23 +227,28 @@ bool PackCache::shows(const std::filesystem::path& path) const
 
 std::vector<std::shared_ptr<const container::Pack>> PackCache::release()
 {
+    // one lock: an open between taking the packs and dropping the entries
+    // would find an entry whose stamp matches and no pack in it
     std::vector<std::shared_ptr<const container::Pack>> held;
-    {
-        std::lock_guard lock(m_mutex);
-        for (auto& [key, entry] : m_entries) {
-            held.push_back(std::move(entry.pack));
-        }
-        for (auto& [key, pack] : m_shown) {
-            held.push_back(std::move(pack));
-        }
+    std::lock_guard lock(m_mutex);
+    for (auto& [key, entry] : m_entries) {
+        held.push_back(std::move(entry.pack));
     }
-    clear();
+    for (auto& [key, pack] : m_shown) {
+        held.push_back(std::move(pack));
+    }
+    clearLocked();
     return held;
 }
 
 void PackCache::clear()
 {
     std::lock_guard lock(m_mutex);
+    clearLocked();
+}
+
+void PackCache::clearLocked()
+{
     m_entries.clear();
     m_shown.clear();
     m_totalBytes = 0;

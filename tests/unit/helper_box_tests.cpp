@@ -8,6 +8,8 @@
 
 #include <th/core/content_root.hpp>
 #include <th/export/gltf_writer.hpp>
+#include <th/export/map_exporter.hpp>
+#include <th/export/map_report.hpp>
 #include <th/export/model_exporter.hpp>
 #include <th/map/map.hpp>
 #include <th/map/placement.hpp>
@@ -749,4 +751,112 @@ TEST_CASE("research: the models of helper boxes alone the maps place", "[researc
     CHECK(alone.size() == 92);
     CHECK(records == 136);
     CHECK(places == 4);
+}
+
+namespace {
+
+/// The four models of helper boxes alone the maps place, by map, and the
+/// entity that names each.
+struct PlacedAlone
+{
+    const char* folder;
+    const char* file;
+    std::set<std::string> models;
+    std::vector<u32> entities;
+};
+
+const std::vector<PlacedAlone>& placedAlone()
+{
+    static const std::vector<PlacedAlone> placed{
+        {"Tower", "Tower.omp", {"[OVERLORD_TOWER]OBJ\\96", "[OVERLORD_TOWER]OBJ\\69"}, {33'554'664, 33'554'670}},
+        {"Tower", "Tower_Dungeon.omp", {"[STRUCTURE_DUNGEON_TOWER]OBJ\\49"}, {33'554'455}},
+        {"Tower", "Tower_Spawnpit.omp", {"[STRUCTURE_LAVASET]OBJ\\134"}, {33'556'300}},
+    };
+    return placed;
+}
+
+/// The undrawn piece of `objects` that holds entity `id`; null for none.
+const render::MapUndrawnPiece* undrawnOf(const render::MapObjects& objects, u32 id)
+{
+    for (const render::MapUndrawnPiece& piece : objects.undrawn) {
+        if (piece.entityId == id) {
+            return &piece;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("the models of helper boxes alone the maps place leave the listings as the helper boxes do",
+          "[model][map][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    const map::TemplateIndex& index = *TemplateFixture::instance().index();
+    const exporter::PackOpen open = [&installation](const std::filesystem::path& file) {
+        return installation->packs.open(file);
+    };
+    for (const PlacedAlone& placed : placedAlone()) {
+        INFO(placed.file);
+        const Result<map::Map> m = map::loadMap(mapFile(root, placed.folder, placed.file));
+        REQUIRE(m);
+        // the report of thcli map and of an export: drawnModel names none of them,
+        // read from their own packs or through the installation alike
+        const std::set<std::string> own = exporter::helperBoxModels(exporter::EntityReport{*m, index}, open, nullptr);
+        CHECK(own == placed.models);
+        CHECK(exporter::helperBoxModels(exporter::EntityReport{*m, index}, open, installation->source.get()) == own);
+        const exporter::EntityReport report{*m, index, nullptr, 0, false, &own};
+        for (const u32 id : placed.entities) {
+            const map::Entity* entity = exporter::findMapEntity(*m, id);
+            REQUIRE(entity != nullptr);
+            const map::ObjectTemplate* tpl = index.find(entity->templateId);
+            REQUIRE(tpl != nullptr);
+            CHECK(report.drawnModel(*entity, *tpl).empty());
+            CHECK(placed.models.count(
+                      exporter::EntityReport{*m, index, nullptr, 0, true, &own}.drawnModel(*entity, *tpl)) == 1);
+        }
+    }
+}
+
+TEST_CASE("the floor of the arena of the Spawning Pit is drawn and written as the helper boxes are",
+          "[model][map][export][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::unique_ptr<Installation> installation = openInstallation(root);
+    REQUIRE(installation);
+    const map::TemplateIndex& index = *TemplateFixture::instance().index();
+    const Result<map::Map> m = map::loadMap(mapFile(root, "Tower", "Tower_Spawnpit.omp"));
+    REQUIRE(m);
+    constexpr u32 kArena = 33'556'300;
+    // the view: undrawn, held by a pick, named in the Inspector; drawn with the boxes
+    CachePacks opener(installation->packs);
+    render::MapObjectOptions options;
+    options.source = installation->source.get();
+    const render::MapObjects hidden = render::buildMapObjects(*m, index, opener, options);
+    const render::MapUndrawnPiece* arena = undrawnOf(hidden, kArena);
+    REQUIRE(arena != nullptr);
+    CHECK(arena->helperBoxModel == "[STRUCTURE_LAVASET]OBJ\\134");
+    options.helperBoxes = true;
+    const render::MapObjects shown = render::buildMapObjects(*m, index, opener, options);
+    CHECK(undrawnOf(shown, kArena) == nullptr);
+    CHECK(shown.stats.placed == hidden.stats.placed + 1);
+    // the export: left out, and kept with --helper-boxes
+    exporter::ExportContext context;
+    context.gameRoot = root;
+    context.packs = &installation->packs;
+    context.catalog = installation->catalog.get();
+    exporter::ExportOptions exported;
+    exported.mapTerrainTexture = 0;
+    std::vector<std::string> warnings;
+    const Result<exporter::MapGltfScene> left = exporter::buildMapGltfScene(*m, index, context, exported, warnings);
+    REQUIRE(left);
+    CHECK(left->leftOut == std::set<std::string>{"[STRUCTURE_LAVASET]OBJ\\134"});
+    CHECK(left->counts.placed == hidden.stats.placed);
+    exported.helperBoxes = true;
+    const Result<exporter::MapGltfScene> kept = exporter::buildMapGltfScene(*m, index, context, exported, warnings);
+    REQUIRE(kept);
+    CHECK(kept->leftOut.empty());
+    CHECK(kept->counts.placed == left->counts.placed + 1);
 }

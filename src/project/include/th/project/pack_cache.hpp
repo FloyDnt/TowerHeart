@@ -15,8 +15,9 @@ namespace th::project {
 
 /// One file a build read, as the pack cache tells files apart: the pack shown
 /// in its place (an edit session's) or the bytes it was given, by identity;
-/// else the size and the write time of the file. A write time of zero cannot
-/// tell and stands for no file twice.
+/// else the size and the write time of the file, or that no file stood there.
+/// A file that is there whose write time cannot be read stamps a time of zero,
+/// which stands for nothing twice.
 struct SourceStamp
 {
     /// The path, in UTF-8, as the pack cache keys it.
@@ -24,6 +25,8 @@ struct SourceStamp
     std::weak_ptr<const void> shown;
     u64 size = 0;
     u64 mtime = 0;
+    /// No file stood at the path: the same absence each time it is stamped.
+    bool absent = false;
 };
 
 /// Whether `a` and `b` stamp the same bytes of the same file.
@@ -115,6 +118,7 @@ private:
     };
 
     void evictLocked();
+    void clearLocked();
     /// The pack shown for the path key, null when none is.
     [[nodiscard]] std::shared_ptr<const container::Pack> shownPack(const std::string& key) const;
 

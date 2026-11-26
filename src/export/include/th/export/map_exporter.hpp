@@ -12,6 +12,7 @@
 #include <th/map/texture_set.hpp>
 
 #include <array>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -135,6 +136,13 @@ struct MapGltfScene
     int structureState = kExportedState;
     /// The states ExportOptions::mapStage gives the pieces; empty for none.
     map::StageStates stage;
+    /// The helper boxes kept (ExportOptions::helperBoxes): the stand-in goes
+    /// out where a piece names it, and the report names it.
+    bool helperBoxes = false;
+    /// Without them, the models of helper boxes alone the entities name
+    /// (helperBoxModels): no entity goes out with one, and the report names
+    /// none.
+    std::set<std::string> leftOut;
 };
 
 /// Builds the scene of one map: the landscape as one mesh with its baked

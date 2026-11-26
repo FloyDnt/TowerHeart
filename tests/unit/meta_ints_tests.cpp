@@ -7,6 +7,7 @@
 #include "save_builders.hpp"
 #include "test_env.hpp"
 
+#include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/map/map.hpp>
@@ -300,6 +301,137 @@ TEST_CASE("a global the script gives anything but a function of its own may writ
     CHECK(script::rewrittenGlobals(chunk.main) == std::set<std::string>{"Alias", "Inner", "c"});
 }
 
+TEST_CASE("a reader the script gives a body or a value of its own is not the engine's", "[script][stage]")
+{
+    // a run reads 5 from both, so it sets THRONE and SPIRE to 5: neither the
+    // test nor the number is the int given
+    const std::string sites =
+        "if GetMetaInt(\"Buy_Throne\") >= 2 then SetState(\"THRONE\", GetMetaInt(\"Buy_Throne\")) end\n"
+        "if GetMetaInt(\"Buy_Spire\") >= 2 then SetState(\"SPIRE\", GetMetaInt(\"Buy_Spire\")) end\n";
+    const map::MetaInts ints{{"Buy_Throne", 1}, {"Buy_Spire", 4}};
+    for (const char* reader : {"function GetMetaInt(n) return 5 end\n", "GetMetaInt = function(n) return 5 end\n"}) {
+        INFO(reader);
+        const map::Map m = scriptMap(reader + sites, {"THRONE", "SPIRE"});
+        const map::ScriptStates read = readWith(m, ints);
+        CHECK(read.byInts);
+        CHECK(read.pieces.empty()); // before: SPIRE set to 4, THRONE dropped
+        CHECK(read.undecided == 2);
+    }
+    // the same for the flags: a run reads true where the int given is 0
+    const map::Map flags = scriptMap("function GetMetaBool(n) return true end\n"
+                                     "if Banner() then SetState(\"BASE\", 1) else SetState(\"BASE\", 2) end\n"
+                                     "if GetMetaBool(\"Buy_R_PQ01\") then SetState(\"ROSE\", 0) end\n",
+                                     {"BASE", "ROSE"});
+    for (const i32 given : {0, 1}) {
+        INFO(given);
+        const map::ScriptStates read = readWith(flags, {{"Buy_R_PQ01", given}});
+        CHECK(read.pieces.empty());
+        CHECK(read.undecided == 3); // the banners and the rose
+    }
+    // the writes of globals, the functions of the chunk among them
+    const script::LuaChunk chunk = compiled("function GetMetaInt(n) return 5 end\nc = 0\nlocal d = 1\n");
+    CHECK(script::writtenGlobals(chunk.main) == std::set<std::string>{"GetMetaInt", "c"});
+}
+
+TEST_CASE("a piece that sites which all run set to two numbers takes the last", "[script][stage]")
+{
+    using Pieces = std::map<std::string, std::set<int>>;
+    // the banner makes the script no stage without ints
+    const std::string banner = "if Banner() then SetState(\"BASE\", 1) else SetState(\"BASE\", 2) end\n";
+    const std::string pair = "if GetMetaBool(\"FA\") then SetState(\"WALK\", 1) end\n"
+                             "if GetMetaBool(\"FB\") then SetState(\"WALK\", 2) end\n";
+    const map::Map m = scriptMap(banner + pair, {"BASE", "WALK"});
+    const map::ScriptStates both = readWith(m, {{"FA", 1}, {"FB", 1}});
+    CHECK(both.pieces == Pieces{{"WALK", {2}}}); // before: {1, 2}, no stage
+    CHECK(readWith(m, {{"FA", 1}, {"FB", 0}}).pieces == Pieces{{"WALK", {1}}});
+    // a flag not given leaves its site undecided beside the one that runs
+    const map::ScriptStates one = readWith(m, {{"FA", 1}});
+    CHECK(one.pieces == Pieces{{"WALK", {1}}});
+    CHECK(one.undecided == 3);
+    // a site that may run or not beside two that run keeps both numbers: it chooses
+    const map::Map maybe = scriptMap(banner + pair + "if Banner() then SetState(\"WALK\", 3) end\n", {"BASE", "WALK"});
+    CHECK(readWith(maybe, {{"FA", 1}, {"FB", 1}}).pieces == Pieces{{"WALK", {1, 2}}});
+    // a loop brings the earlier site after the later one
+    const map::Map looped = scriptMap(banner + "repeat\n" + pair + "until Done()\n", {"BASE", "WALK"});
+    CHECK(readWith(looped, {{"FA", 1}, {"FB", 1}}).pieces == Pieces{{"WALK", {1, 2}}});
+    // a last site whose number is read at run time, or one whose piece is
+    const map::Map late = scriptMap(banner + pair + "SetState(\"WALK\", Pick())\n", {"BASE", "WALK"});
+    CHECK(readWith(late, {{"FA", 1}, {"FB", 1}}).pieces == Pieces{{"WALK", {1, 2}}});
+    const map::Map named = scriptMap(banner + pair + "SetState(Pick(), 0)\n", {"BASE", "WALK"});
+    CHECK(readWith(named, {{"FA", 1}, {"FB", 1}}).pieces == Pieces{{"WALK", {1, 2}}});
+    // the stage lays the last number
+    const Result<map::StageStates> stage = map::stageStates(m, {"Built"}, {{"FA", 1}, {"FB", 1}});
+    REQUIRE(stage);
+    CHECK(stage->stateOf(101, -1) == 2);
+}
+
+TEST_CASE("SetState taken as a value is a site read at run time", "[script][stage]")
+{
+    // two sites that run set THRONE to 1 and 3; a third through a value of
+    // SetState sets 2 in a run, which the reading cannot name
+    const std::string two = "if GetMetaBool(\"FA\") then SetState(\"THRONE\", 1) end\n"
+                            "if GetMetaBool(\"FB\") then SetState(\"THRONE\", 3) end\n";
+    const map::MetaInts ints{{"FA", 1}, {"FB", 1}};
+    for (const char* third : {"Alias = SetState\nAlias(\"THRONE\", 2)\n", "local S = SetState\nS(\"THRONE\", 2)\n",
+                              "pcall(SetState, \"THRONE\", 2)\n"}) {
+        INFO(third);
+        const map::Map m = scriptMap(two + third, {"THRONE"});
+        const map::ScriptStates read = readWith(m, ints);
+        CHECK(read.byInts);
+        CHECK(read.pieces.at("THRONE").size() >= 2); // it chooses: no stage, as before item 2 of fixes-2g
+        CHECK_FALSE(read.stage());
+        CHECK(read.unfolded >= 1);
+        // after one site: the call through a local is named (THRONE to 1 and
+        // to 2: it chooses); through a global or pcall the piece is laid, with
+        // the word of doubt beside it
+        const map::Map one = scriptMap(std::string("SetState(\"THRONE\", 1)\n") + third, {"THRONE"});
+        const Result<map::StageStates> stage = map::stageStates(one, {"Built"});
+        if (std::string_view(third).starts_with("local")) {
+            CHECK_FALSE(stage);
+            continue;
+        }
+        REQUIRE(stage);
+        CHECK(stage->stateOf(100, -1) == 1);
+        const auto said = std::find_if(stage->unfolded.begin(), stage->unfolded.end(), [](const map::UnfoldedSite& s) {
+            return s.call == "SetState taken as a value, which may set any piece (laid here: THRONE)";
+        });
+        CHECK(said != stage->unfolded.end());
+    }
+    // a chunk that only calls SetState takes it as no value
+    const script::LuaChunk plain = compiled("SetState(\"A\", 1)\nif X() then SetState(\"B\", 2) end\n");
+    CHECK(script::globalValueReads(plain.main, "SetState").empty());
+    const script::LuaChunk valued = compiled("SetState(\"A\", 1)\nlocal t = {SetState}\nreturn SetState\n");
+    CHECK(script::globalValueReads(valued.main, "SetState").size() == 2);
+}
+
+TEST_CASE("research: the scripts of the maps that take SetState as a value", "[research][.sweep]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    size_t scripts = 0;
+    size_t valued = 0;
+    for (const ContentFile& f : ContentRoot(root).scan()) {
+        if (f.kind != ContentKind::Map) {
+            continue;
+        }
+        const Result<map::Map> m = map::loadMap(f.path);
+        REQUIRE(m);
+        for (const map::ScriptEntry& entry : m->scripts) {
+            const Result<script::LuaChunk> chunk =
+                entry.bytecode.empty() ? Result<script::LuaChunk>(Error("none")) : script::parseChunk(entry.bytecode);
+            if (!chunk) {
+                continue;
+            }
+            ++scripts;
+            if (!script::globalValueReads(chunk->main, "SetState").empty()) {
+                ++valued;
+                WARN(file::toUtf8(f.relative) << ": " << entry.name);
+            }
+        }
+    }
+    WARN("scripts of item 25 read: " << scripts << ", taking SetState as a value: " << valued);
+    CHECK(valued == 0);
+}
+
 TEST_CASE("a SetMetaBool of a name writes the int of that name", "[script][stage]")
 {
     // a slot keeps the flags in the table of the ints: GetMetaInt reads what
@@ -477,6 +609,23 @@ TEST_CASE("the Tower lays the bought blocks by the ints given", "[map][stage][ga
     REQUIRE(garden != nullptr);
     CHECK(garden->pieces == std::map<std::string, std::set<int>>{{"PQ_MISTRESS_CHAMBER_WP", {1}}, {"PQ_R1_01", {0}}});
     CHECK(named(map::scriptStates(m, {{"Buy_R_PQ01", 0}}), kBuyable)->pieces.empty());
+}
+
+TEST_CASE("the Tower with two flags that both set the walk planes lays the later", "[map][stage][game]")
+{
+    gameRootOrSkip();
+    const map::Map& m = tower();
+    // the garden (Buy_R_PQ01) sets the walk planes of the mistress chamber to
+    // 1, the fifth room of the velvet quarters (Buy_V_PQ05) after it to 2
+    const map::MetaInts ints{{"Buy_R_PQ01", 1}, {"Buy_V_PQ05", 1}};
+    const std::vector<map::ScriptStates> laid = map::stageScripts(m, ints);
+    const map::ScriptStates* both = named(laid, kBuyable);
+    REQUIRE(both != nullptr);
+    CHECK(both->pieces ==
+          std::map<std::string, std::set<int>>{{"PQ_MISTRESS_CHAMBER_WP", {2}}, {"PQ_R1_01", {0}}, {"PQ_V5_01", {0}}});
+    const Result<map::StageStates> stage = map::stageStates(m, {std::string(kBuyable)}, ints);
+    REQUIRE(stage);
+    CHECK(stage->undecided.size() == both->undecided);
 }
 
 TEST_CASE("thcli map and thcli export take the meta ints by hand or from a slot", "[cli][stage][game]")

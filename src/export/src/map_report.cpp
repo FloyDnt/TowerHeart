@@ -1,7 +1,9 @@
 #include <th/core/strings.hpp>
 #include <th/export/map_report.hpp>
+#include <th/geometry/loader.hpp>
 
 #include <cmath>
+#include <map>
 #include <set>
 
 namespace th::exporter {
@@ -81,13 +83,92 @@ const map::Entity* findMapEntity(const map::Map& map, u32 id)
 std::string EntityReport::drawnModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const
 {
     const map::StageStates none;
-    return map::drawnModel(tpl, (stage != nullptr ? *stage : none).shownState(entity, structureState));
+    const std::optional<int> shown = (stage != nullptr ? *stage : none).shownState(entity, structureState);
+    const std::string standIn = helperBoxes ? map::standInModel(tpl, shown) : std::string();
+    if (!standIn.empty()) {
+        return standIn;
+    }
+    std::string drawn = map::drawnModel(tpl, shown);
+    return !helperBoxes && leftOut != nullptr && leftOut->count(drawn) != 0 ? std::string() : drawn;
 }
 
-std::string EntityReport::standInModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const
+namespace {
+
+/// The models of one map read once each, for helperBoxModels: one loader per
+/// pack, which keeps its pack alive beside it.
+class AloneModels
 {
-    const map::StageStates none;
-    return map::standInModel(tpl, (stage != nullptr ? *stage : none).shownState(entity, structureState));
+public:
+    AloneModels(const EntityReport& report, const PackOpen& open, const geometry::PackSource* source)
+        : m_templates(report.templates), m_open(open), m_source(source)
+    {
+        const auto found = report.templates.packFiles().find(report.map.environmentPackId());
+        m_environment = found != report.templates.packFiles().end() ? found->second : std::filesystem::path();
+    }
+
+    /// Whether `chunk` holds helper boxes alone; false for a model no pack
+    /// holds or that does not read.
+    bool alone(const std::string& chunk)
+    {
+        const std::filesystem::path* holder = map::modelPackFor(m_templates, m_environment, chunk);
+        const geometry::GeometryLoader* loader = holder != nullptr ? loaderOf(*holder) : nullptr;
+        if (loader == nullptr) {
+            return false;
+        }
+        const Result<geometry::Model> model = loader->loadModel(chunk);
+        return model && geometry::helperBoxesAlone(*model);
+    }
+
+private:
+    struct Opened
+    {
+        std::shared_ptr<const container::Pack> pack;
+        std::unique_ptr<geometry::GeometryLoader> loader;
+    };
+
+    const geometry::GeometryLoader* loaderOf(const std::filesystem::path& file)
+    {
+        auto opened = m_opened.find(file);
+        if (opened == m_opened.end()) {
+            Opened entry;
+            if (Result<std::shared_ptr<const container::Pack>> pack = m_open(file); pack && *pack) {
+                entry.pack = *pack;
+                entry.loader = std::make_unique<geometry::GeometryLoader>(*entry.pack, m_source);
+            }
+            opened = m_opened.emplace(file, std::move(entry)).first;
+        }
+        return opened->second.loader.get();
+    }
+
+    const map::TemplateIndex& m_templates;
+    const PackOpen& m_open;
+    const geometry::PackSource* m_source;
+    std::filesystem::path m_environment;
+    std::map<std::filesystem::path, Opened> m_opened;
+};
+
+} // namespace
+
+std::set<std::string> helperBoxModels(const EntityReport& report, const PackOpen& open,
+                                      const geometry::PackSource* source)
+{
+    EntityReport drawn = report;
+    drawn.helperBoxes = false;
+    drawn.leftOut = nullptr;
+    AloneModels models(drawn, open, source);
+    std::set<std::string> seen;
+    std::set<std::string> out;
+    for (const map::EntityGroup& group : report.map.groups) {
+        for (const map::Entity& entity : group.entities) {
+            const map::ObjectTemplate* tpl =
+                entity.templateId != map::kNoTemplateId ? report.templates.find(entity.templateId) : nullptr;
+            const std::string chunk = tpl != nullptr ? drawn.drawnModel(entity, *tpl) : std::string();
+            if (!chunk.empty() && seen.insert(chunk).second && models.alone(chunk)) {
+                out.insert(chunk);
+            }
+        }
+    }
+    return out;
 }
 
 void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity, const EntityReport& report)

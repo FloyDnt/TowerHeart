@@ -330,7 +330,7 @@ void MainWindow::connectPictureFollow()
         }
         m_pictureFollow.forget(ref->toString());
         for (const std::string& file : m_pictureFollow.takeChangedWhileReading()) {
-            if (m_context.viewportDrewPicturesOf(file)) {
+            if (m_context.viewportReadsPack(file)) {
                 log::info("app", "{}: read again, the pictures of {} changed while it was read", ref->name, file);
                 // once the document has taken the part and the clip it opened with
                 QTimer::singleShot(0, this, [this]() { m_context.readViewportAgain(); });
@@ -356,9 +356,10 @@ void MainWindow::followPictures(const QString& file)
     const bool inFront =
         record != m_tabRecords.end() && record->second.viewer == Viewer::Viewport && record->second.ref == *held;
     const PictureFollow::Step step =
-        m_pictureFollow.changed(held->toString(), m_context.viewportDrewPicturesOf(file.toStdString()), inFront);
+        m_pictureFollow.changed(held->toString(), m_context.viewportReadsPack(file.toStdString()), inFront);
     if (step == PictureFollow::Step::ReadNow) {
-        log::info("app", "{}: read again, the pictures of {} changed", held->name, file.toStdString());
+        log::info("app", "{}: read again, the pictures of {} changed (a pack of its record)", held->name,
+                  file.toStdString());
         m_context.readViewportAgain();
     }
     // ReadWhenFront: read again when its tab comes back; a keeper compares
@@ -1457,9 +1458,9 @@ QAction* MainWindow::addFrameActions(QMenu* view)
     m_helperBoxes->setChecked(false);
     m_helperBoxes->setToolTip(
         QStringLiteral("Draw the helper boxes of the models: the unit cube about the origin of a model or a bone that "
-                       "names collision, a pivot or a dummy, and the stand-in of the Tower. Off, they are left out of "
-                       "a model that draws anything else, in the map and in the model viewer, neither drawn nor "
-                       "picked, and out of an export from the window"));
+                       "names collision, a pivot or a dummy, the stand-in of the Tower and the models of helper boxes "
+                       "alone a map places. Off, they are left out of a model that draws anything else, in the map "
+                       "and in the model viewer, neither drawn nor picked, and out of an export from the window"));
     connect(m_helperBoxes, &QAction::toggled, this, [this](bool on) { m_context.setHelperBoxes(on); });
     connect(m_viewport, &ViewportWidget::gizmoDragged, this,
             [this](const QString& text) { statusBar()->showMessage(text, 2000); });

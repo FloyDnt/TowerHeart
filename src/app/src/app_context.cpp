@@ -139,6 +139,7 @@ void AppContext::forwardDocumentSignals()
             [this](const std::string& file) { emit picturesChanged(QString::fromStdString(file)); });
     connect(&m_model, &ModelPart::modelClosed, this, &AppContext::modelClosed);
     connect(&m_model, &ModelPart::modelFailed, this, &AppContext::modelFailed);
+    connect(&m_model, &ModelPart::modelCancelled, this, &AppContext::viewportReadCancelled);
     connect(&m_model, &ModelPart::modelPartVisibilityChanged, this, &AppContext::modelPartVisibilityChanged);
     connect(&m_model, &ModelPart::modelPartSelected, this, &AppContext::modelPartSelected);
     connect(&m_model, &ModelPart::materialChanged, this, &AppContext::materialChanged);
@@ -211,6 +212,7 @@ void AppContext::forwardMapSignals()
     connect(&m_map, &MapPart::mapOpened, this, &AppContext::mapOpened);
     connect(&m_map, &MapPart::mapClosed, this, &AppContext::mapClosed);
     connect(&m_map, &MapPart::mapFailed, this, &AppContext::mapFailed);
+    connect(&m_map, &MapPart::mapCancelled, this, &AppContext::viewportReadCancelled);
     connect(&m_map, &MapPart::mapEntitySelected, this, &AppContext::mapEntitySelected);
     connect(&m_map, &MapPart::mapReloaded, this, &AppContext::mapReloaded);
     connect(&m_map, &MapPart::mapPatched, this, &AppContext::mapPatched);

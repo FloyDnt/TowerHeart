@@ -89,11 +89,15 @@ struct MapRun
     map::MetaInts ints;
     /// The scripts a stage can be made of, in the order a stage is laid in.
     std::vector<map::ScriptStates> stageScripts;
+    /// The models of helper boxes alone the entities are drawn with, which the
+    /// view and an export leave out (exporter::helperBoxModels).
+    std::set<std::string> leftOut;
 
     /// What the entity report reads; needs the templates of --root.
     [[nodiscard]] exporter::EntityReport report() const
     {
-        return exporter::EntityReport{m, *templates, stage ? &*stage : nullptr};
+        return exporter::EntityReport{m,     *templates, stage ? &*stage : nullptr, exporter::kExportedState,
+                                      false, &leftOut};
     }
 };
 
@@ -129,6 +133,10 @@ std::optional<int> loadTemplates(MapRun& run)
         return fail(built.error().message);
     }
     run.templates = std::make_unique<map::TemplateIndex>(std::move(*built));
+    // the models of helper boxes alone, each read from the pack that holds it
+    project::PackCache packCache;
+    run.leftOut = exporter::helperBoxModels(
+        run.report(), [&packCache](const std::filesystem::path& file) { return packCache.open(file); }, nullptr);
     return std::nullopt;
 }
 

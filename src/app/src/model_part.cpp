@@ -20,6 +20,10 @@ namespace {
 
 constexpr const char* kCancelledMessage = JobsPart::kCancelledMessage;
 
+/// A model that lands past what it was built from is read again at most this
+/// many times in a row: a source whose stamp cannot be read never stands.
+constexpr int kReadsAgain = 2;
+
 /// The key of every texture slot of the material a pack of the installation
 /// holds, aligned with its slots; an empty key where a slot names no asset of
 /// the catalog.
@@ -80,10 +84,12 @@ std::optional<TextureFrame> slotThumbnail(project::PackCache& packs, const proje
 
 /// Reads the shared clips the match names: one loader per pack the candidates
 /// come from; the pack pointer a loader keeps has to stay alive alongside it.
+/// Each pack is stamped into `stamps` as the cache hands it out.
 class SharedClipReader
 {
 public:
-    SharedClipReader(project::PackCache& packs, const project::AnimationIndex& index) : m_packs(packs), m_index(index)
+    SharedClipReader(project::PackCache& packs, const project::AnimationIndex& index, project::SourceStamps& stamps)
+        : m_packs(packs), m_index(index), m_stamps(stamps)
     {}
 
     /// The clip of that signature, or null when its pack or its record does
@@ -94,7 +100,7 @@ public:
         if (opened == m_loaders.end()) {
             OpenPack entry;
             const std::filesystem::path& file = m_index.files()[sig.file];
-            Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(file);
+            Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(file, &m_stamps);
             if (pack) {
                 entry.pack = *pack;
                 entry.loader = std::make_unique<geometry::GeometryLoader>(*entry.pack);
@@ -123,6 +129,7 @@ private:
 
     project::PackCache& m_packs;
     const project::AnimationIndex& m_index;
+    project::SourceStamps& m_stamps;
     std::unordered_map<u32, OpenPack> m_loaders;
 };
 
@@ -313,7 +320,12 @@ KeptSources ModelPart::sourcesNow(const KeptSources& kept) const
 
 bool ModelPart::sourcesStandNow() const
 {
-    return m_modelScene && sourcesStand(m_sources, sourcesNow(m_sources));
+    return m_modelScene && standsNow(m_sources);
+}
+
+bool ModelPart::standsNow(const KeptSources& record) const
+{
+    return m_modelScene && sourcesStand(record, sourcesNow(record));
 }
 
 void ModelPart::keepOpenModel()
@@ -335,6 +347,7 @@ void ModelPart::keepOpenModel()
     kept->animationMatch = m_animationMatch;
     kept->matched = m_matched;
     kept->sources = sources;
+    kept->builtPacks = m_builtPacks;
     const KeptOffer offer{m_modelRef->toString(), std::move(sources), m_modelScene.get(),
                           render::privateBytesOf(*m_modelScene)};
     m_project.kept().keep(offer, std::move(kept));
@@ -368,6 +381,7 @@ bool ModelPart::openKept(const project::AssetEntry& entry)
     m_animationMatch = std::move(kept->animationMatch);
     m_matched = kept->matched;
     m_sources = std::move(kept->sources);
+    m_builtPacks = kept->builtPacks;
     m_readTimes = ReadTimes{0.0, 0.0, true}; // nothing was read
     log::info("model", "{} back as it was left, without a read; {} sources compared in {} us", ref.name,
               m_sources.packs.size() + 1, compared.nsecsElapsed() / 1000);
@@ -383,11 +397,17 @@ void ModelPart::adoptModel(quint64 id)
     const std::shared_ptr<ModelSlot> slot = std::move(m_modelSlot);
     const std::optional<JobInfo> info = m_jobs.registry().find(id);
     if (!info || info->state == JobState::Cancelled) {
+        if (slot && !slot->again) {
+            emit modelCancelled(QString::fromStdString(slot->ref.name)); // its tab waits for nothing now
+        }
         return;
     }
     if (info->state == JobState::Failed || !slot || !slot->scene) {
         emit modelFailed(info->message.empty() ? QStringLiteral("the model produced nothing")
                                                : QString::fromStdString(info->message));
+        return;
+    }
+    if (readAgainIfPast(slot)) {
         return;
     }
     if (slot->again) {
@@ -405,22 +425,51 @@ void ModelPart::adoptModel(quint64 id)
     takeScene(slot);
 }
 
+KeptSources ModelPart::recordOf(const ModelSlot& slot) const
+{
+    KeptSources sources = slot.sources;
+    sources.file = m_project.editKey(slot.ref.file);
+    if (!sources.packs.empty()) {
+        sources.document = sources.packs.front(); // the pack of the model, opened first
+    }
+    sources.shape = shapeOf(slot.helperBoxes);
+    sources.packFiles.clear();
+    for (const project::SourceStamp& pack : sources.packs) {
+        sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+    }
+    return sources;
+}
+
+bool ModelPart::readAgainIfPast(const std::shared_ptr<ModelSlot>& slot)
+{
+    if (slot->again && !(m_modelScene && m_modelRef == slot->ref)) {
+        return false; // a read again of a model no longer open is not published
+    }
+    const KeptSources record = recordOf(*slot);
+    if (slot->rereads >= kReadsAgain || sourcesStand(record, sourcesNow(record))) {
+        return false;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_project.sharedCatalog();
+    const project::AssetEntry* entry = catalog ? catalog->find(slot->ref) : nullptr;
+    if (entry == nullptr) {
+        return false;
+    }
+    log::info("model", "{} landed past what it was built from: read again", slot->ref.name);
+    startModelJob(catalog, *entry, slot->again);
+    if (m_modelSlot) {
+        m_modelSlot->rereads = slot->rereads + 1;
+    }
+    return true;
+}
+
 void ModelPart::takeScene(const std::shared_ptr<ModelSlot>& slot)
 {
     m_modelScene = slot->scene;
     m_modelRef = slot->ref;
     m_pictureFiles = slot->pictureFiles;
     m_readTimes = slot->times;
-    m_sources = slot->sources;
-    m_sources.file = m_project.editKey(slot->ref.file);
-    if (!m_sources.packs.empty()) {
-        m_sources.document = m_sources.packs.front(); // the pack of the model, opened first
-    }
-    m_sources.shape = shapeOf(slot->helperBoxes);
-    m_sources.packFiles.clear();
-    for (const project::SourceStamp& pack : m_sources.packs) {
-        m_sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
-    }
+    m_sources = recordOf(*slot);
+    m_builtPacks = m_sources.packs.size();
     m_matched = false;
     // the record's own clips; the shared ones the match job appends carry a share
     m_animationMatch.assign(m_modelScene->animations.size(), -1.0f);
@@ -739,6 +788,19 @@ bool ModelPart::drewPicturesOf(const std::string& file) const
                        [&](const std::filesystem::path& drawn) { return m_project.editKey(drawn) == file; });
 }
 
+std::vector<std::string> ModelPart::builtPackFiles() const
+{
+    const std::vector<std::string>& packs = m_sources.packFiles;
+    return std::vector<std::string>(packs.begin(),
+                                    packs.begin() + static_cast<std::ptrdiff_t>(std::min(m_builtPacks, packs.size())));
+}
+
+bool ModelPart::readsPack(const std::string& file) const
+{
+    const std::vector<std::string>& packs = m_sources.packFiles;
+    return drewPicturesOf(file) || (m_modelScene && std::find(packs.begin(), packs.end(), file) != packs.end());
+}
+
 void ModelPart::followFile(const std::string& file)
 {
     // a slot of the material set in a session: the record is read again
@@ -838,7 +900,8 @@ void ModelPart::matchSharedAnimations()
             for (const std::shared_ptr<const geometry::Animation>& clip : slot->scene->animations) {
                 own.insert(clip->chunk);
             }
-            SharedClipReader reader(m_project.packs(), **index);
+            project::SourceStamps stamps;
+            SharedClipReader reader(m_project.packs(), **index, stamps);
             size_t done = 0;
             for (const project::AnimationMatch& matched : matches) {
                 if (cancel.cancelled()) {
@@ -857,9 +920,24 @@ void ModelPart::matchSharedAnimations()
                 slot->share.push_back(matched.share);
                 progress(0.7f + 0.3f * static_cast<float>(done) / static_cast<float>(matches.size()), sig.name);
             }
+            slot->packs = stamps.take();
             progress(1.0f, "done");
             return Status::success();
         });
+}
+
+void ModelPart::recordClipPacks(const std::vector<project::SourceStamp>& packs)
+{
+    // the kept model comes back with these clips: a clip of a pack that
+    // changed since ends it, as a picture of a pack it drew does
+    for (const project::SourceStamp& pack : packs) {
+        const bool known = std::any_of(m_sources.packs.begin(), m_sources.packs.end(),
+                                       [&pack](const project::SourceStamp& held) { return held.path == pack.path; });
+        if (!known) {
+            m_sources.packs.push_back(pack);
+            m_sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+        }
+    }
 }
 
 void ModelPart::adoptSharedAnimations(quint64 id)
@@ -878,6 +956,7 @@ void ModelPart::adoptSharedAnimations(quint64 id)
             m_modelScene->animations.push_back(slot->clips[i]);
             m_animationMatch.push_back(slot->share[i]);
         }
+        recordClipPacks(slot->packs);
         emit sharedAnimationsAdded();
     }
     m_matched = info->state != JobState::Failed;

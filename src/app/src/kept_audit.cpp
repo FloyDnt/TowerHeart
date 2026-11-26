@@ -1,6 +1,7 @@
 #include "kept_audit.hpp"
 
 #include "app_context.hpp"
+#include "edit_history.hpp"
 #include "main_window.hpp"
 #include "perf_audit.hpp"
 #include "viewport_widget.hpp"
@@ -9,7 +10,9 @@
 #include <th/core/strings.hpp>
 #include <th/lab/edit_session.hpp>
 #include <th/lab/texture_edit.hpp>
+#include <th/project/animation_index.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/pack_cache.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/playback.hpp>
@@ -18,6 +21,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QKeyEvent>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -25,6 +29,7 @@
 #include <cmath>
 #include <iterator>
 #include <span>
+#include <unordered_map>
 #include <utility>
 
 namespace th::app {
@@ -68,6 +73,7 @@ KeptAudit::KeptAudit(TimedApplication& app, AppContext& context, MainWindow& win
     connect(m_quiet, &QTimer::timeout, this, &KeptAudit::next);
     connect(window.viewport(), &ViewportWidget::wholeFrameDrawn, m_quiet, qOverload<>(&QTimer::start));
     connect(&m_context, &AppContext::jobFinished, m_quiet, qOverload<>(&QTimer::start));
+    connect(window.viewport(), &ViewportWidget::frameRateChanged, this, [this](double fps) { m_rate = fps; });
     QTimer::singleShot(kDeadlineMs, this, [this]() {
         fault("the run never went quiet");
         finish();
@@ -87,6 +93,9 @@ void KeptAudit::next()
     }
     if (m_next > 0) {
         checkStep();
+    }
+    while (m_next < m_steps.size() && m_skips.contains(m_steps[m_next].kase)) {
+        ++m_next; // the rest of a case the documents cannot play
     }
     if (m_next == m_steps.size()) {
         finish();
@@ -114,6 +123,11 @@ void KeptAudit::fault(const std::string& what)
     if (std::find(m_cases.begin(), m_cases.end(), m_case) == m_cases.end()) {
         m_cases.push_back(m_case.empty() ? std::string("the run") : m_case);
     }
+}
+
+void KeptAudit::skip(const std::string& why)
+{
+    m_skips.emplace(m_case, why);
 }
 
 void KeptAudit::start()
@@ -150,10 +164,17 @@ void KeptAudit::start()
     planClock();
     planWalk("the walk before the step in a pack");
     planStepInPack();
+    planUndrawnPack();
     planWalk("the walk before the budget");
     planBudget();
     planWalk("the walk before the helper boxes");
     planHelperBoxes();
+    planBoxesWhileRead(true);
+    planBoxesWhileRead(false);
+    planStepWhileRead();
+    planAbsentPack();
+    planCancelledRead();
+    planClipPacks();
     planWalk("the walk before the close");
 }
 
@@ -183,10 +204,17 @@ void KeptAudit::finish()
         closeWindow();
     }
     size_t failed = 0;
+    size_t skippedCases = 0;
     for (const std::string& kase : m_cases) {
         const std::vector<std::string>& faults = m_faults[kase];
         if (faults.empty()) {
-            log::info(kLog, "{}: ok", kase);
+            const auto skipped = m_skips.find(kase);
+            if (skipped != m_skips.end()) {
+                ++skippedCases;
+                log::info(kLog, "{}: skipped: {}", kase, skipped->second);
+            } else {
+                log::info(kLog, "{}: ok", kase);
+            }
             continue;
         }
         ++failed;
@@ -196,7 +224,10 @@ void KeptAudit::finish()
         }
         log::info(kLog, "{}: FAULT {}", kase, seen);
     }
-    log::info(kLog, "kept audit: {} cases, {} failed", m_cases.size(), failed);
+    const auto clipPacks = m_skips.find("the packs of the shared clips in the record of a model");
+    log::info(kLog, "kept audit: {} cases, {} failed, {} skipped{}", m_cases.size(), failed, skippedCases,
+              clipPacks != m_skips.end() ? "; the case of the clip packs skipped: " + clipPacks->second
+                                         : std::string());
     m_app.setStallThresholdMs(0);
     QCoreApplication::exit(failed == 0 ? 0 : 1);
 }
@@ -529,7 +560,7 @@ void KeptAudit::planMapPictures(bool later)
             }
         }
         if (!m_texture) {
-            fault("no picture of the map found in the pack of its model");
+            skip("no picture of the map found in the pack of its model");
             return;
         }
         clickOnPictures(other, later);
@@ -564,7 +595,7 @@ void KeptAudit::planModelPictures(bool later)
             }
         }
         if (!m_texture) {
-            fault("no picture of the model found in a pack it drew");
+            skip("no picture of the model found in a pack it drew");
             return;
         }
         clickOnPictures(other, later);
@@ -594,19 +625,29 @@ void KeptAudit::planPreview()
             }
         }
         if (free.size() < 2) {
-            fault("no two models of " + model.file.generic_string() + " outside the strip");
+            skip("no two models of " + model.file.generic_string() + " outside the strip");
             return;
         }
+        m_firstPreview = free[0];
         m_preview = free[1];
         m_context.openAssetAs(free[0], TabUse::Preview);
     });
     add(kase, [this, map]() { click(map); });
     add(kase, [this]() {
+        // the take-over has a scene to drop only when the first preview was kept
+        if (m_firstPreview && !m_context.keptScenes().holds(m_firstPreview->toString())) {
+            fault("the scene of the first preview was not kept: its take-over drops nothing");
+        }
         if (m_preview) {
             m_context.openAssetAs(*m_preview, TabUse::Preview); // the preview taken over by browsing
         }
     });
-    add(kase, [this, map]() { click(map); });
+    add(kase, [this, map]() {
+        if (m_firstPreview && m_context.keptScenes().holds(m_firstPreview->toString())) {
+            fault("the scene of the preview taken over is still kept");
+        }
+        click(map);
+    });
 }
 
 void KeptAudit::planKeysWhileRead()
@@ -623,6 +664,7 @@ void KeptAudit::planKeysWhileRead()
         m_context.keptScenes().drop(other.toString()); // read, so that a line stands over the map
         click(other);
         ViewportWidget* viewport = m_window.viewport();
+        m_eye = viewport->camera().position();
         const QPointF centre(viewport->width() / 2.0, viewport->height() / 2.0);
         QWheelEvent wheel(centre, viewport->mapToGlobal(centre), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
                           Qt::NoScrollPhase, false);
@@ -632,6 +674,9 @@ void KeptAudit::planKeysWhileRead()
         QCoreApplication::sendEvent(viewport, &press);
         QCoreApplication::sendEvent(viewport, &release);
         m_window.m_copyEntity->trigger();
+        if (viewport->camera().position() != m_eye) {
+            fault("the wheel moved the camera of the viewport behind the line of a read");
+        }
         if (!m_context.viewportReading()) {
             fault("the tab of " + std::string(m_window.m_tabs.title(*m_window.m_tabs.front())) + " was not read");
         }
@@ -658,28 +703,22 @@ void KeptAudit::planClock()
     add(kase, [this, model]() { click(model); });
     add(kase, [this]() {
         if (m_context.player().clipCount() == 0) {
-            fault("the model has no clip to play");
+            skip("the model has no clip to play");
             return;
         }
         m_context.selectAnimation(0);
         m_context.setLooping(true);
         m_context.setPlaying(true);
     });
+    add(kase, [this]() { openModelPicture(); });
     add(kase, [this]() {
-        const std::shared_ptr<render::ModelScene>& scene = m_context.modelScene();
-        m_texture.reset();
-        for (const render::ModelPart& part : scene ? scene->parts : std::vector<render::ModelPart>{}) {
-            for (const project::AssetEntry* entry : m_context.catalog()->byKind(AssetKind::Texture)) {
-                if (!m_texture && !part.textureChunk.empty() && entry->chunk == part.textureChunk) {
-                    m_texture = m_context.catalog()->refOf(*entry);
-                }
-            }
+        // the picture is read by a job: the clock is read once it is in front
+        if (m_window.m_centre->currentWidget() == m_window.viewport() || m_window.viewport()->isVisible()) {
+            fault("the picture is not in front of the viewport");
         }
-        if (!m_texture) {
-            fault("no picture of the model in the catalog");
-            return;
+        if (m_rate != 0.0) {
+            fault(str::format("the frame rate of a clock that stands stays at {} fps", static_cast<int>(m_rate)));
         }
-        m_context.openAssetAs(*m_texture, TabUse::Kept);
         m_clock = m_context.player().timeUs();
     });
     add(kase, [this]() {
@@ -708,6 +747,24 @@ void KeptAudit::planClock()
     });
 }
 
+void KeptAudit::openModelPicture()
+{
+    const std::shared_ptr<render::ModelScene>& scene = m_context.modelScene();
+    m_texture.reset();
+    for (const render::ModelPart& part : scene ? scene->parts : std::vector<render::ModelPart>{}) {
+        for (const project::AssetEntry* entry : m_context.catalog()->byKind(AssetKind::Texture)) {
+            if (!m_texture && !part.textureChunk.empty() && entry->chunk == part.textureChunk) {
+                m_texture = m_context.catalog()->refOf(*entry);
+            }
+        }
+    }
+    if (!m_texture) {
+        skip("no picture of the model in the catalog");
+        return;
+    }
+    m_context.openAssetAs(*m_texture, TabUse::Kept);
+}
+
 void KeptAudit::planStepInPack()
 {
     const std::string kase = "a step in a pack every kept map drew";
@@ -733,7 +790,7 @@ void KeptAudit::planStepInPack()
             }
         }
         if (!m_texture) {
-            fault("no pack every map drew holds a texture the model in front did not draw");
+            skip("no pack every map drew holds a texture the model in front did not draw");
             return;
         }
         log::info(kLog, "{} kept scenes, a step in {}", m_context.keptScenes().count(),
@@ -748,6 +805,32 @@ void KeptAudit::planStepInPack()
         }
         discardOwnEdits();
     });
+}
+
+void KeptAudit::planUndrawnPack()
+{
+    const std::string kase = "a step in a pack the map in front holds in its record and drew no picture of";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    const AssetRef other = m_documents[m_maps[1]].ref;
+    planFresh(kase, map, other);
+    add(kase, [this, map]() {
+        m_texture.reset();
+        size_t undrawn = 0;
+        for (const std::string& pack : m_context.viewportSources().packFiles) {
+            if (m_context.viewportDrewPicturesOf(pack)) {
+                continue;
+            }
+            ++undrawn;
+            m_texture = m_texture ? m_texture : textureIn(pack);
+        }
+        log::info(kLog, "{}: {} packs of its record it drew no picture of", map.name, undrawn);
+        if (!m_texture) {
+            skip("no pack of the record of " + map.name + " it drew no picture of holds a texture");
+            return;
+        }
+        replacePicture(*m_texture); // the record of the map in front is checked after the step
+    });
+    add(kase, [this]() { discardOwnEdits(); });
 }
 
 void KeptAudit::planBudget()
@@ -812,4 +895,166 @@ void KeptAudit::planHelperBoxes()
     add(kase, [this]() { m_window.m_helperBoxes->trigger(); });
 }
 
+void KeptAudit::planBoxesWhileRead(bool map)
+{
+    const std::string kase =
+        map ? "the helper boxes switched while a map is read" : "the helper boxes switched while a model is read";
+    const AssetRef ref = m_documents[map ? m_maps[0] : m_models[0]].ref;
+    const AssetRef other = m_documents[map ? m_maps[1] : m_models[1]].ref;
+    add(kase, [this, other]() { click(other); });
+    add(kase, [this, ref]() {
+        m_context.keptScenes().drop(ref.toString());
+        click(ref);
+        m_window.m_helperBoxes->trigger(); // in the event its read begins
+    });
+    add(kase, [this, ref]() {
+        if (frontIs(ref) && !m_context.viewportSourcesStand()) {
+            fault(ref.name + str::format(" landed built with the helper boxes {} under the switch {}",
+                                         m_window.m_helperBoxes->isChecked() ? "hidden" : "shown",
+                                         m_window.m_helperBoxes->isChecked() ? "on" : "off"));
+        }
+        m_window.m_helperBoxes->trigger(); // back: the document in front is read again
+    });
+}
+
+void KeptAudit::planStepWhileRead()
+{
+    const std::string kase = "a step of a map undone while its tab is read";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    const AssetRef other = m_documents[m_maps[1]].ref;
+    planFresh(kase, map, other);
+    add(kase, [this]() { moveAside(); });
+    add(kase, [this, other]() { click(other); });
+    add(kase, [this, map]() {
+        m_context.keptScenes().drop(map.toString());
+        click(map);                 // read from the bytes of its session
+        m_window.m_history->undo(); // the step goes in the event the read begins
+    });
+    add(kase, [this, map]() {
+        expectStood(map, "the undo put it back");
+        discardOwnEdits();
+    });
+}
+
+void KeptAudit::planAbsentPack()
+{
+    const std::string kase = "a pack absent when the scene was built and absent now";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    add(kase, [this, map]() { click(map); });
+    add(kase, [this, map]() {
+        if (!frontIs(map)) {
+            return;
+        }
+        // no map or model of the installation asks for a pack that is not
+        // there: the record of the map in view takes the stamp the pack cache
+        // takes of one, as a build that asked for it would
+        const std::filesystem::path absent = std::filesystem::temp_directory_path() / "th_kept_audit_absent.prp";
+        std::error_code ec;
+        std::filesystem::remove(absent, ec);
+        project::SourceStamps stamps;
+        if (m_context.packs().open(absent, &stamps)) {
+            fault("a pack opened where no file is");
+            return;
+        }
+        KeptSources record = m_context.viewportSources();
+        for (project::SourceStamp& stamp : stamps.take()) {
+            record.packs.push_back(std::move(stamp));
+        }
+        if (!m_context.viewportRecordStands(record)) {
+            fault("a record that holds a pack absent then and absent now does not stand: such a scene is never kept");
+        }
+    });
+}
+
+void KeptAudit::planCancelledRead()
+{
+    const std::string kase = "a read cancelled";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    const AssetRef other = m_documents[m_maps[1]].ref;
+    add(kase, [this, other]() { click(other); });
+    add(kase, [this, map]() {
+        m_context.keptScenes().drop(map.toString());
+        click(map);
+        // as the button of the Jobs panel cancels it
+        for (const JobInfo& job : m_context.jobRegistry().snapshot()) {
+            if (!job.done() && job.title == "Opening " + map.name) {
+                m_context.cancelJob(job.id);
+            }
+        }
+    });
+    add(kase, [this, map]() {
+        if (m_window.viewport()->readingShown()) {
+            fault("a reading line stands over the viewport after the read was cancelled");
+        }
+        if (m_window.m_tabs.find(TabKind::Asset, map.toString()) != nullptr) {
+            fault("the tab of the read cancelled stays, its document nowhere");
+        }
+        const std::optional<std::uint64_t> front = m_window.m_tabs.front();
+        const auto record = front ? m_window.m_tabRecords.find(*front) : m_window.m_tabRecords.end();
+        if (record == m_window.m_tabRecords.end() || !m_window.holdsDocument(record->second)) {
+            fault("the tab in front after the cancel shows no document of its own");
+        }
+        m_context.openAssetAs(map, TabUse::Kept); // its tab back for the cases after
+    });
+}
+
+void KeptAudit::planClipPacks()
+{
+    const std::string kase = "the packs of the shared clips in the record of a model";
+    const AssetRef model = m_documents[m_models[0]].ref;
+    const AssetRef other = m_documents[m_models[1]].ref;
+    planFresh(kase, model, other); // read: its shared clips matched by a job of their own
+    add(kase, []() {});            // the matching of the clips lands
+    add(kase, [this, model]() {
+        if (frontIs(model)) {
+            checkClipPacks(model);
+        }
+    });
+}
+
+void KeptAudit::checkClipPacks(const AssetRef& model)
+{
+    // the pack each shared clip was read from, by the index the match read it
+    // through (a chunk is one clip there); one the build of the model opened
+    // anyway proves nothing of the record
+    const std::shared_ptr<const project::AnimationIndex> index = m_context.animationIndexHeld();
+    if (!index) {
+        skip("the clips of the installation are not indexed");
+        return;
+    }
+    std::unordered_map<std::string, u32> fileOf;
+    for (const project::AnimationSignature& clip : index->clips()) {
+        fileOf.emplace(clip.chunk, clip.file);
+    }
+    const std::vector<std::shared_ptr<const geometry::Animation>>& clips = m_context.modelScene()->animations;
+    const std::vector<float>& shares = m_context.animationMatches();
+    const std::vector<std::string> built = m_context.viewportBuiltPackFiles();
+    const std::vector<std::string> recorded = m_context.viewportSources().packFiles;
+    const auto holds = [](const std::vector<std::string>& packs, const std::string& pack) {
+        return std::find(packs.begin(), packs.end(), pack) != packs.end();
+    };
+    size_t shared = 0;
+    size_t outside = 0;
+    for (size_t i = 0; i < clips.size() && i < shares.size(); ++i) {
+        const auto found = shares[i] < 0.0f ? fileOf.end() : fileOf.find(clips[i]->chunk);
+        shared += shares[i] < 0.0f ? 0 : 1;
+        const std::string pack = found != fileOf.end() ? m_context.editKey(index->files()[found->second]) : "";
+        if (pack.empty() || holds(built, pack)) {
+            continue;
+        }
+        ++outside;
+        if (!holds(recorded, pack)) {
+            fault("the pack " + pack + " of the shared clip " + clips[i]->name +
+                  ", which the build did not open, is not in the record of " + model.name);
+            return;
+        }
+    }
+    if (outside == 0) {
+        skip(shared == 0 ? "no shared clip matched to " + model.name
+                         : "every shared clip of " + model.name + " lies in a pack its build opened");
+        return;
+    }
+    log::info(kLog, "{}: {} shared clips, {} of them from packs its build did not open, in its record", model.name,
+              shared, outside);
+}
 } // namespace th::app
