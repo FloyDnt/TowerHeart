@@ -473,7 +473,9 @@ std::optional<json::Value> ProtocolServer::resultOf(const Result<ChildRun>& run)
     }
     if (run->outBytes > m_limits.maxResult) {
         return serverError("too-large", str::format("the document of the line is {} bytes, over the {} of "
-                                                    "--max-result; what it wrote is written",
+                                                    "--max-result, which only the one who starts the server sets; "
+                                                    "what it wrote is written. Ask for a narrower line: a filter, "
+                                                    "fewer flags, or a form that writes into the work folder",
                                                     run->outBytes, m_limits.maxResult));
     }
     std::string text = withoutCarriageReturns(run->out);

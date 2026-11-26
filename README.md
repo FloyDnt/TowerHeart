@@ -550,11 +550,12 @@ a flag), `choices` (the values of a choice), `required`, `repeatable`, `group` (
 exactly one is given share a group, empty for the others) and `meaning`.
 
 The kinds: `flag` (an option without a value), `game-root` (the folder of an installation, read only), `file`
-(a file the command reads), `file-or-root` (a file, or a game root that stands for a file of it), `folder` (a folder the command reads
-files under, the `--read` of `serve`), `cache` (a
-folder the command keeps an index in and writes it to when it is stale), `out-file` and `out-folder` (what the
-command writes), `number` (a whole number: decimal, or hexadecimal behind `0x`, with a sign in front if any; a
-leading zero does not make it octal, `010` is ten and `08` eight), `text` and `choice`. Every value of the kind
+(a file the command reads), `file-or-root` (a file, or a game root that stands for a file of it), `folder` (a
+folder the command reads files under, the `--read` of `serve`), `file-chunk` (a file the command reads and a
+chunk in it, `<file>|<chunk>`: the record of `lab`, `texture --from`), `cache` (a folder the command keeps an
+index in and writes it to when it is stale), `out-file` and `out-folder` (what the command writes), `number` (a
+whole number: decimal, or hexadecimal behind `0x`, with a sign in front if any; a leading zero does not make it
+octal, `010` is ten and `08` eight), `text` and `choice`. Every value of the kind
 `number` is read by that one rule; an option that takes a range (`--seed` 0 to 255, `--id` above zero) says so
 when the value lies outside it.
 
@@ -926,8 +927,14 @@ description of the form, and a call runs the line of that form with `--json` as 
 and answers with its JSON document. The server is bound to one installation; without `--work` only the forms
 that only read are tools, with it the forms that write are tools too and write below that folder. A path a call
 reads has to lie under the game root, the work folder or a folder of `--read`, one it writes under the work
-folder; anything else is refused before a line runs. One call runs at a time, within `--max-result` bytes
-(262 144 unless given) and `--timeout` seconds (600).
+folder: the server refuses any other path value before a line runs, and the line itself is fenced to those
+folders wherever it opens a file (a picture named by `@<file>` in a line of `--set` too). One call runs at a
+time, within `--max-result` bytes (262 144 unless given) and `--timeout` seconds (600).
+
+Any run of `thcli` may be fenced the same way: `TH_READ_FOLDERS` names the folders it may read files under,
+separated by `;`, and `TH_WRITE_FOLDER` the one folder it may write under; a file opened outside them is
+refused and the run ends with 1. A fenced run keeps the index of the templates in `cache` below its folder to
+write instead of the temporary folder of the user.
 
 ```powershell
 thcli help serve
@@ -935,8 +942,8 @@ thcli serve <game root> --work <folder> [--read <folder>]... [--max-result <byte
 ```
 
 The page [guide/server.md](guide/server.md) says how a client starts it, how the tools and their inputs are
-made, how a path is written, the result of a call and the kinds of its errors, the limits and what the server
-does not do.
+made, how a path is written, how the folders are held, the result of a call and the kinds of its errors, the
+limits and what the server does not do.
 
 ### Options
 
