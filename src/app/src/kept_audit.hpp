@@ -84,6 +84,7 @@ private:
     void planBoxesWhileRead(bool map);
     void planStepWhileRead();
     void planAbsentPack();
+    void planCancelledRead();
     void planClock();
     void planKeysWhileRead();
     void planWalk(const std::string& kase);

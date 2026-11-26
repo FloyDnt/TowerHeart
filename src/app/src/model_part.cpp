@@ -392,6 +392,9 @@ void ModelPart::adoptModel(quint64 id)
     const std::shared_ptr<ModelSlot> slot = std::move(m_modelSlot);
     const std::optional<JobInfo> info = m_jobs.registry().find(id);
     if (!info || info->state == JobState::Cancelled) {
+        if (slot && !slot->again) {
+            emit modelCancelled(QString::fromStdString(slot->ref.name)); // its tab waits for nothing now
+        }
         return;
     }
     if (info->state == JobState::Failed || !slot || !slot->scene) {

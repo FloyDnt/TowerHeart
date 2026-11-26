@@ -649,6 +649,9 @@ void MapPart::adoptMap(quint64 id)
     const std::optional<JobInfo> info = m_jobs.registry().find(id);
     if (!info || info->state == JobState::Cancelled) {
         resetAsks();
+        if (slot && !slot->reload) {
+            emit mapCancelled(QString::fromStdString(slot->ref.name)); // its tab waits for nothing now
+        }
         return;
     }
     if (info->state == JobState::Failed || !slot || !slot->scene) {

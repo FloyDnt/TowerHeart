@@ -452,6 +452,8 @@ signals:
     void mapOpened(const QString& name);
     void mapClosed();
     void mapFailed(const QString& message);
+    /// The read of a map or a model that was to be opened was cancelled.
+    void viewportReadCancelled(const QString& name);
     /// The document `ref` names is about to leave `viewer`: it closes, or
     /// another document of that viewer replaces it. What the viewer shows is
     /// still that document.

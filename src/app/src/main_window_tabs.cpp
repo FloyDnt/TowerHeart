@@ -180,6 +180,12 @@ void MainWindow::connectTabs()
     // was said by the handlers connected before these
     connect(&m_context, &AppContext::modelFailed, this, [this]() { documentFailed(Viewer::Viewport); });
     connect(&m_context, &AppContext::mapFailed, this, [this]() { documentFailed(Viewer::Viewport); });
+    // a read cancelled closes its tab as one that failed: no reading line stays
+    // over the viewport, and the tab beside it, or the empty centre, comes up
+    connect(&m_context, &AppContext::viewportReadCancelled, this, [this](const QString& name) {
+        documentFailed(Viewer::Viewport);
+        statusBar()->showMessage(QStringLiteral("The read of %1 was cancelled; its tab closed").arg(name), 8000);
+    });
     connect(&m_context, &AppContext::textureFailed, this, [this]() { documentFailed(Viewer::Texture); });
     connect(&m_context, &AppContext::soundFailed, this, [this]() { documentFailed(Viewer::Sound); });
     connect(&m_context, &AppContext::actionFailed, this, [this]() { documentFailed(Viewer::Sound); });

@@ -228,6 +228,9 @@ signals:
     void mapLeaving();
     void mapClosed();
     void mapFailed(const QString& message);
+    /// The read of a map that was to be opened was cancelled (the Jobs panel):
+    /// no document comes for its tab.
+    void mapCancelled(const QString& name);
     void mapEntitySelected(unsigned pickId);
     void mapReloaded();
     void mapPatched();

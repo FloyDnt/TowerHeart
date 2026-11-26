@@ -143,6 +143,8 @@ signals:
     void modelLeaving();
     void modelClosed();
     void modelFailed(const QString& message);
+    /// The read of a model that was to be opened was cancelled.
+    void modelCancelled(const QString& name);
     void modelPartVisibilityChanged(int index, bool visible);
     void modelPartSelected(int index);
     void materialChanged();

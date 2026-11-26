@@ -160,6 +160,7 @@ void KeptAudit::start()
     planBoxesWhileRead(false);
     planStepWhileRead();
     planAbsentPack();
+    planCancelledRead();
     planWalk("the walk before the close");
 }
 
@@ -886,6 +887,38 @@ void KeptAudit::planAbsentPack()
         if (!m_context.viewportRecordStands(record)) {
             fault("a record that holds a pack absent then and absent now does not stand: such a scene is never kept");
         }
+    });
+}
+
+void KeptAudit::planCancelledRead()
+{
+    const std::string kase = "a read cancelled";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    const AssetRef other = m_documents[m_maps[1]].ref;
+    add(kase, [this, other]() { click(other); });
+    add(kase, [this, map]() {
+        m_context.keptScenes().drop(map.toString());
+        click(map);
+        // as the button of the Jobs panel cancels it
+        for (const JobInfo& job : m_context.jobRegistry().snapshot()) {
+            if (!job.done() && job.title == "Opening " + map.name) {
+                m_context.cancelJob(job.id);
+            }
+        }
+    });
+    add(kase, [this, map]() {
+        if (m_window.viewport()->readingShown()) {
+            fault("a reading line stands over the viewport after the read was cancelled");
+        }
+        if (m_window.m_tabs.find(TabKind::Asset, map.toString()) != nullptr) {
+            fault("the tab of the read cancelled stays, its document nowhere");
+        }
+        const std::optional<std::uint64_t> front = m_window.m_tabs.front();
+        const auto record = front ? m_window.m_tabRecords.find(*front) : m_window.m_tabRecords.end();
+        if (record == m_window.m_tabRecords.end() || !m_window.holdsDocument(record->second)) {
+            fault("the tab in front after the cancel shows no document of its own");
+        }
+        m_context.openAssetAs(map, TabUse::Kept); // its tab back for the cases after
     });
 }
 
