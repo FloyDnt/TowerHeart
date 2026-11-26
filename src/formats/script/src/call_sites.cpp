@@ -440,6 +440,59 @@ std::set<std::string> rewrittenGlobals(const LuaFunction& function)
     return out;
 }
 
+namespace {
+
+void collectValueReads(const LuaFunction& function, const GlobalWrites& writes, std::string_view name,
+                       std::vector<i32>& out)
+{
+    // the GETGLOBALs of the name, by pc, with the register each one writes
+    std::vector<std::pair<u32, u32>> reads;
+    for (u32 pc = 0; pc < function.code.size(); ++pc) {
+        const Instruction in = decodeInstruction(function.code[pc]);
+        if (in.known() && in.op() == OpCode::GetGlobal && in.bx < function.constants.size() &&
+            function.constants[in.bx].string == name) {
+            reads.emplace_back(pc, in.a);
+        }
+    }
+    CallFlow flow;
+    Pass(function, writes).run(flow);
+    std::vector<bool> called(reads.size(), false);
+    for (const CallSite& call : flow.calls) {
+        if (call.function != name) {
+            continue;
+        }
+        // the read that fed the function register of the call: the last one
+        // in front of it into that register
+        const u32 callee = decodeInstruction(function.code[call.pc]).a;
+        for (size_t i = reads.size(); i-- > 0;) {
+            if (reads[i].first < call.pc && reads[i].second == callee) {
+                called[i] = true;
+                break;
+            }
+        }
+    }
+    for (size_t i = 0; i < reads.size(); ++i) {
+        if (!called[i]) {
+            const u32 pc = reads[i].first;
+            out.push_back(pc < function.lineInfo.size() ? function.lineInfo[pc] : 0);
+        }
+    }
+    for (const LuaFunction& child : function.children) {
+        collectValueReads(child, writes, name, out);
+    }
+}
+
+} // namespace
+
+std::vector<i32> globalValueReads(const LuaFunction& function, std::string_view name)
+{
+    GlobalWrites writes;
+    countGlobalWrites(function, writes);
+    std::vector<i32> out;
+    collectValueReads(function, writes, name, out);
+    return out;
+}
+
 std::set<std::string> writtenGlobals(const LuaFunction& function)
 {
     GlobalWrites writes;

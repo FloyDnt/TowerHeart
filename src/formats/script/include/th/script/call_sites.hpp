@@ -123,6 +123,13 @@ struct CallFlow
 /// name calls what the chunk gave it, not the function of the engine.
 [[nodiscard]] std::set<std::string> writtenGlobals(const LuaFunction& function);
 
+/// Where a function and its nested ones read the global `name` as a value
+/// rather than to call it there: a GETGLOBAL whose register no call by that
+/// name takes as its function (`Alias = SetState`, `local S = SetState`,
+/// `pcall(SetState, ...)`, a table or a return of it). The source lines, in
+/// code order, the main function first; 0 where the chunk keeps none.
+[[nodiscard]] std::vector<i32> globalValueReads(const LuaFunction& function, std::string_view name);
+
 /// The argument as source text: "C_GATE", 0.5, true, nil, <Candidate> for a
 /// global read, ? for anything else dynamic.
 [[nodiscard]] std::string argumentText(const CallArgument& argument);

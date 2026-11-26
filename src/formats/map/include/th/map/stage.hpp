@@ -96,7 +96,9 @@ struct ScriptStates
 /// chunk does not make is taken to write nothing, one given through the table of globals (_G, setfenv) is not followed,
 /// and a function the chunk makes writes by its own calls. The ints are those given for every script of a stage: a
 /// script that writes one does not change what the next one reads. The sites of nested functions are undecided. Every
-/// other script reads as it does without ints.
+/// other script reads as it does without ints. SetState taken as a value (given to a global or a local, handed to a
+/// call, a table or a return: script::globalValueReads) may set any piece anywhere: each such read is a site whose
+/// piece and number are read at run time, and no piece of that chunk takes the last of its numbers.
 [[nodiscard]] std::vector<ScriptStates> scriptStates(const Map& map, const MetaInts& ints = {});
 
 /// The scripts of scriptStates that a stage is made of, in the order a stage

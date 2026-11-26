@@ -666,7 +666,10 @@ as undecided. Inside a script a read the script can write before it
 call, a global the script itself gives anything but a function it makes, as `Alias = SetMetaInt`) is not known, and
 the sites it decides are listed as undecided; a function the script makes itself writes what its body writes; a
 function the script does not make, a global another chunk makes, is taken to write nothing, and a global given
-through the table of globals (`_G.Alias = SetMetaInt`, `setfenv`) is not followed.
+through the table of globals (`_G.Alias = SetMetaInt`, `setfenv`) is not followed. A script that takes `SetState` as a
+value (`Alias = SetState`, `local S = SetState`, `pcall(SetState, ...)`) may set any piece anywhere: each such read is
+listed among the sites read at run time (`SetState taken as a value, which may set any piece`, with the pieces the script lays), and no piece of that script is laid as the
+last of two numbers; one reached through `_G` or `setfenv` is not seen.
 
 ```
 map        : SlaveCamp  (D1_SUB1_MAP1)

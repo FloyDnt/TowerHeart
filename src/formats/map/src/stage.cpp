@@ -280,7 +280,8 @@ bool runInOrder(const script::LuaFunction& main, const script::CallFlow& flow, c
 void keepLastNumbers(const script::LuaFunction& main, const script::CallFlow& flow, std::vector<SureSite>& sure,
                      const std::set<std::string>& open)
 {
-    if (open.count(std::string()) != 0) {
+    // SetState taken as a value may set any piece anywhere
+    if (open.count(std::string()) != 0 || !script::globalValueReads(main, kSetState).empty()) {
         return;
     }
     std::map<std::string, std::vector<size_t>> byPiece;
@@ -374,6 +375,29 @@ SiteRead intRead(const ScriptEntry& entry, const script::LuaFunction& main, cons
     return out;
 }
 
+/// SetState taken as a value (script::globalValueReads), at `lines`: given to
+/// a global or a local, handed to a call, a table or a return, it may set any
+/// piece anywhere, so each one is a site whose piece and number are read at
+/// run time.
+void addValueSites(const ScriptEntry& entry, const std::vector<i32>& lines, SiteRead& read)
+{
+    // the word of doubt names the pieces the chunk lays, each of which it may
+    // set again through the value
+    std::set<std::string> laid;
+    for (const auto& [piece, number] : read.set) {
+        laid.insert(piece);
+    }
+    std::string text = std::string(kSetState) + " taken as a value, which may set any piece";
+    for (const std::string& piece : laid) {
+        text += (piece == *laid.begin() ? " (laid here: " : ", ") + piece;
+    }
+    text += laid.empty() ? "" : ")";
+    for (const i32 line : lines) {
+        ++read.sites;
+        read.unfolded.push_back(UnfoldedSite{entry.name, line, text});
+    }
+}
+
 /// The SetState sites of one chunk; with ints, a chunk that is no stage
 /// without them and reads a meta int or flag is read again as they decide its
 /// tests.
@@ -387,11 +411,15 @@ SiteRead readSites(const ScriptEntry& entry, const MetaInts& ints)
         return {};
     }
     const std::vector<script::CallSite> calls = script::callSites(*chunk);
+    const std::vector<i32> asValue = script::globalValueReads(chunk->main, kSetState);
     SiteRead plain = plainRead(entry, calls);
+    addValueSites(entry, asValue, plain);
     if (ints.empty() || plain.sites == 0 || plain.stage() || plain.ints.empty()) {
         return plain;
     }
-    return intRead(entry, chunk->main, calls, ints);
+    SiteRead read = intRead(entry, chunk->main, calls, ints);
+    addValueSites(entry, asValue, read);
+    return read;
 }
 
 ScriptStates statesOf(const Map& map, size_t index, const MetaInts& ints)
