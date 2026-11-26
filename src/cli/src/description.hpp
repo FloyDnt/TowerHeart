@@ -21,6 +21,7 @@ enum class Kind : u8
     GameRoot,   ///< the folder of an installation, Resources/ and Maps/ under it; read only
     File,       ///< a file the command reads
     FileOrRoot, ///< a file the command reads, or a game root standing for a file of it
+    Folder,     ///< a folder the command reads files under; never written
     Cache,      ///< a folder the command keeps an index in: read when it is fresh, written when not
     OutFile,    ///< a file the command writes
     OutFolder,  ///< a folder the command writes files into
@@ -113,7 +114,7 @@ inline constexpr std::string_view kAssetKindNames[] = {
 /// The number of the contract between the tool and a script or a program
 /// that drives it: it goes up whenever the command line or an output changes
 /// in a way such a program would notice.
-inline constexpr int kContract = 16;
+inline constexpr int kContract = 17;
 
 /// An exit code of the tool and what it means.
 struct ExitCode

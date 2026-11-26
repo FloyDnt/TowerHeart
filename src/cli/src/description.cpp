@@ -14,11 +14,12 @@ struct KindText
 };
 
 /// In the order of the enum.
-constexpr std::array<KindText, 10> kKinds{{
+constexpr std::array<KindText, 11> kKinds{{
     {"flag", "an option that takes no value"},
     {"game-root", "the folder of an installation, Resources/ and Maps/ under it; read, never written"},
     {"file", "a file the command reads"},
     {"file-or-root", "a file the command reads, or a game root that stands for a file of it"},
+    {"folder", "a folder the command reads files under; read, never written"},
     {"cache", "a folder the command keeps an index in: read when the index is fresh, written when it is not, also by "
               "a form that writes nothing else"},
     {"out-file", "a file the command writes"},
@@ -39,8 +40,9 @@ constexpr Option kCommonOptions[] = {
     {.name = "help", .meaning = "print the help of the command instead of running it"},
 };
 
-constexpr Kind kKindOrder[] = {Kind::Flag,    Kind::GameRoot,  Kind::File,   Kind::FileOrRoot, Kind::Cache,
-                               Kind::OutFile, Kind::OutFolder, Kind::Number, Kind::Text,       Kind::Choice};
+constexpr Kind kKindOrder[] = {Kind::Flag,   Kind::GameRoot, Kind::File,    Kind::FileOrRoot,
+                               Kind::Folder, Kind::Cache,    Kind::OutFile, Kind::OutFolder,
+                               Kind::Number, Kind::Text,     Kind::Choice};
 
 constexpr ExitCode kExitCodes[] = {
     {0, "the command did what it was asked"},

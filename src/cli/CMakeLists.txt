@@ -18,6 +18,8 @@ add_library(th_cli_commands STATIC
     src/serve_tools.cpp
     src/serve_line.hpp
     src/serve_line.cpp
+    src/protocol_server.hpp
+    src/protocol_server.cpp
     src/commands/action.cpp
     src/commands/catalog.cpp
     src/commands/cutscene.cpp
@@ -35,6 +37,7 @@ add_library(th_cli_commands STATIC
     src/commands/model.cpp
     src/commands/quests.cpp
     src/commands/scan.cpp
+    src/commands/serve.cpp
     src/commands/script.cpp
     src/commands/shader.cpp
     src/commands/sound.cpp

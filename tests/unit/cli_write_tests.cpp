@@ -194,7 +194,8 @@ TEST_CASE("every form that writes names with --json each file it wrote, and writ
     }
     std::set<std::string_view> writing;
     for (const th::test::cli::NamedForm& named : everyForm()) {
-        if (named.form->writes) {
+        // the server with a work folder writes through the lines of its calls, which are covered here
+        if (named.form->writes && named.form->id != "serve.work") {
             writing.insert(named.form->id);
         }
     }
