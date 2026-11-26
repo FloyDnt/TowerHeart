@@ -1539,6 +1539,11 @@ void Inspector::showEmptyTitle()
     m_title->setText(other ? QStringLiteral("No asset selected") : QStringLiteral("Nothing selected"));
 }
 
+QString Inspector::title() const
+{
+    return m_title->text();
+}
+
 void Inspector::show(const project::AssetEntry* asset)
 {
     m_tree->clear();

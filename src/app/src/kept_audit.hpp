@@ -90,6 +90,12 @@ private:
     void planStepWhileRead();
     void planAbsentPack();
     void planCancelledRead();
+    /// Every tab closed, then the read of the only tab cancelled: the
+    /// Inspector names nothing either time.
+    void planNoTabLeft();
+    /// No tab is left and the Inspector names nothing; a fault naming `what`
+    /// otherwise.
+    void expectNothingInspected(const char* what);
     void planClipPacks();
     void planClock();
     /// Opens a picture of the model in front in a tab of its own (m_texture).
