@@ -150,6 +150,20 @@ public:
         }
         return !m_model.scene() || m_model.sourcesStandNow();
     }
+    /// The record of the document the viewport holds; empty when it holds none.
+    [[nodiscard]] KeptSources viewportSources() const
+    {
+        if (m_map.scene()) {
+            return m_map.sources();
+        }
+        return m_model.scene() ? m_model.sources() : KeptSources{};
+    }
+    /// Whether `record` stands now for the document the viewport holds, as
+    /// viewportSourcesStand() asks of its own record.
+    [[nodiscard]] bool viewportRecordStands(const KeptSources& record) const
+    {
+        return m_map.scene() ? m_map.standsNow(record) : m_model.standsNow(record);
+    }
     /// How long the document the viewport holds took to read and to build.
     [[nodiscard]] ReadTimes viewportReadTimes() const
     {

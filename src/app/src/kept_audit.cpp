@@ -11,6 +11,7 @@
 #include <th/lab/edit_session.hpp>
 #include <th/lab/texture_edit.hpp>
 #include <th/project/catalog.hpp>
+#include <th/project/pack_cache.hpp>
 #include <th/render/map_scene.hpp>
 #include <th/render/model_scene.hpp>
 #include <th/render/playback.hpp>
@@ -158,6 +159,7 @@ void KeptAudit::start()
     planBoxesWhileRead(true);
     planBoxesWhileRead(false);
     planStepWhileRead();
+    planAbsentPack();
     planWalk("the walk before the close");
 }
 
@@ -854,6 +856,36 @@ void KeptAudit::planStepWhileRead()
     add(kase, [this, map]() {
         expectStood(map, "the undo put it back");
         discardOwnEdits();
+    });
+}
+
+void KeptAudit::planAbsentPack()
+{
+    const std::string kase = "a pack absent when the scene was built and absent now";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    add(kase, [this, map]() { click(map); });
+    add(kase, [this, map]() {
+        if (!frontIs(map)) {
+            return;
+        }
+        // no map or model of the installation asks for a pack that is not
+        // there: the record of the map in view takes the stamp the pack cache
+        // takes of one, as a build that asked for it would
+        const std::filesystem::path absent = std::filesystem::temp_directory_path() / "th_kept_audit_absent.prp";
+        std::error_code ec;
+        std::filesystem::remove(absent, ec);
+        project::SourceStamps stamps;
+        if (m_context.packs().open(absent, &stamps)) {
+            fault("a pack opened where no file is");
+            return;
+        }
+        KeptSources record = m_context.viewportSources();
+        for (project::SourceStamp& stamp : stamps.take()) {
+            record.packs.push_back(std::move(stamp));
+        }
+        if (!m_context.viewportRecordStands(record)) {
+            fault("a record that holds a pack absent then and absent now does not stand: such a scene is never kept");
+        }
     });
 }
 

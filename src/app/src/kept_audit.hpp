@@ -83,6 +83,7 @@ private:
     /// model begins.
     void planBoxesWhileRead(bool map);
     void planStepWhileRead();
+    void planAbsentPack();
     void planClock();
     void planKeysWhileRead();
     void planWalk(const std::string& kase);

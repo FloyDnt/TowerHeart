@@ -206,6 +206,34 @@ TEST_CASE("the record of a scene of files as installed falls when a file is writ
     std::filesystem::remove_all(folder);
 }
 
+TEST_CASE("a file absent when a scene was built and absent now is the same source", "[keep][packs]")
+{
+    const std::filesystem::path folder = scratchFolder("th_kept_record_absent");
+    const std::filesystem::path map = folder / "Tower.omp";
+    REQUIRE(file::writeAll(map, Bytes{1, 2, 3}));
+    const std::filesystem::path gone = folder / "Gone.prp";
+    project::PackCache cache;
+    project::SourceStamps stamps;
+    CHECK_FALSE(cache.open(gone, &stamps));
+    const std::vector<project::SourceStamp> taken = stamps.take();
+    REQUIRE(taken.size() == 1);
+    CHECK(taken.front().absent);
+    // before: a time of 0, which no stamp equals, so such a scene was never kept
+    CHECK(project::sameSource(taken.front(), cache.stamp(gone)));
+    CHECK(project::sameSource(project::fileStamp(gone), project::fileStamp(gone)));
+    app::KeptSources record = recordOf(cache, map, nullptr, {});
+    record.packs = taken;
+    CHECK(standsNow(record, cache, nullptr));
+    // the file come since is another source
+    writePack(folder, "Gone.prp", 1, 2);
+    CHECK_FALSE(project::sameSource(taken.front(), cache.stamp(gone)));
+    CHECK_FALSE(standsNow(record, cache, nullptr));
+    // a file that is there whose time cannot be read stands for nothing
+    const project::SourceStamp unknown{"Tower.omp", {}, 5, 0, false};
+    CHECK_FALSE(project::sameSource(unknown, unknown));
+    std::filesystem::remove_all(folder);
+}
+
 TEST_CASE("PackCache hands the same pack to every caller", "[packs]")
 {
     const std::filesystem::path folder = scratchFolder("th_pack_cache_share");
