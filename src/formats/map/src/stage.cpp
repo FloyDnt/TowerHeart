@@ -241,6 +241,77 @@ SiteRead plainRead(const ScriptEntry& entry, const std::vector<script::CallSite>
     return out;
 }
 
+/// A SetState site that runs on every path the ints leave, its piece a
+/// constant: the number it sets where that is known.
+struct SureSite
+{
+    std::string piece;
+    int number = 0;
+    u32 pc = 0;
+    bool known = false; // the number is a constant or an int given
+};
+
+/// Whether the sites `at` of `sure` (one piece, in code order) run one after
+/// the other on every path: no path leads from a later one back to an earlier
+/// one (script::writtenBefore, the tests of constants alone decided).
+bool runInOrder(const script::LuaFunction& main, const script::CallFlow& flow, const std::vector<SureSite>& sure,
+                const std::vector<size_t>& at)
+{
+    for (size_t j = 1; j < at.size(); ++j) {
+        std::vector<u32> earlier;
+        for (size_t i = 0; i < j; ++i) {
+            earlier.push_back(sure[at[i]].pc);
+        }
+        const std::vector<bool> before = script::writtenBefore(main, flow.branches, earlier, {sure[at[j]].pc});
+        if (std::find(before.begin(), before.end(), true) != before.end()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A run leaves the last number a piece is set to: where every site of the
+/// chunk that names a piece runs on every path (none of `open`, the pieces of
+/// the sites that may run or not), they set it to two numbers or more, and one
+/// follows the other on every path, the earlier ones are dropped from `sure`.
+/// A last site whose number is read at run time drops nothing, and a site
+/// whose piece is read at run time (an empty name in `open`) may name any, so
+/// nothing is dropped.
+void keepLastNumbers(const script::LuaFunction& main, const script::CallFlow& flow, std::vector<SureSite>& sure,
+                     const std::set<std::string>& open)
+{
+    if (open.count(std::string()) != 0) {
+        return;
+    }
+    std::map<std::string, std::vector<size_t>> byPiece;
+    for (size_t i = 0; i < sure.size(); ++i) {
+        byPiece[sure[i].piece].push_back(i);
+    }
+    std::vector<bool> dropped(sure.size(), false);
+    for (const auto& [piece, at] : byPiece) {
+        std::set<int> numbers;
+        for (const size_t i : at) {
+            if (sure[i].known) {
+                numbers.insert(sure[i].number);
+            }
+        }
+        if (numbers.size() < 2 || open.count(piece) != 0 || !sure[at.back()].known ||
+            !runInOrder(main, flow, sure, at)) {
+            continue;
+        }
+        for (size_t k = 0; k + 1 < at.size(); ++k) {
+            dropped[at[k]] = true;
+        }
+    }
+    std::vector<SureSite> kept;
+    for (size_t i = 0; i < sure.size(); ++i) {
+        if (!dropped[i]) {
+            kept.push_back(std::move(sure[i]));
+        }
+    }
+    sure = std::move(kept);
+}
+
 /// The sites of the main function as the ints decide its tests; those of its
 /// nested functions, which run where they are called, undecided. `calls` are
 /// those of callSites: the main function's, then the nested ones'.
@@ -268,21 +339,36 @@ SiteRead intRead(const ScriptEntry& entry, const script::LuaFunction& main, cons
     out.byInts = true;
     out.ints = intsRead(calls);
     out.sites = sites.size();
+    std::vector<SureSite> sure;
+    std::set<std::string> open; // the pieces of the sites that may run or not
     for (size_t i = 0; i < sites.size(); ++i) {
         std::string piece;
         int number = 0;
         if (reach[i] == script::Reach::Maybe) {
             out.undecided.push_back(unfoldedOf(entry.name, *sites[i]));
+            open.insert(firstName(*sites[i]).value_or(std::string()));
         } else if (reach[i] == script::Reach::Always && intSite(*sites[i], value, piece, number)) {
-            out.set.emplace_back(std::move(piece), number);
+            sure.push_back(SureSite{std::move(piece), number, sites[i]->pc, true});
         } else if (reach[i] == script::Reach::Always) {
             out.unfolded.push_back(unfoldedOf(entry.name, *sites[i]));
+            if (std::optional<std::string> named = firstName(*sites[i])) {
+                sure.push_back(SureSite{std::move(*named), 0, sites[i]->pc, false});
+            } else {
+                open.insert(std::string());
+            }
         }
     }
     for (const script::CallSite& call : nested) {
         if (call.function == kSetState) {
             ++out.sites;
             out.undecided.push_back(unfoldedOf(entry.name, call));
+            open.insert(firstName(call).value_or(std::string()));
+        }
+    }
+    keepLastNumbers(main, flow, sure, open);
+    for (SureSite& site : sure) {
+        if (site.known) {
+            out.set.emplace_back(std::move(site.piece), site.number);
         }
     }
     return out;
