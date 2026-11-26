@@ -213,9 +213,10 @@ public:
     {
         std::unique_lock lock(m_mutex);
         const bool there = m_ready.wait_for(lock, 20s, [&]() { return indexOf(rawId) >= 0; });
+        // no REQUIRE here or below: a case may wait on a reply while the thread of its server runs
         INFO("a reply to " << rawId);
-        REQUIRE(there);
-        return parsed(m_raw[static_cast<size_t>(indexOf(rawId))]);
+        CHECK(there);
+        return there ? parsed(m_raw[static_cast<size_t>(indexOf(rawId))]) : json::Value();
     }
     /// A message that holds this throws from the writer, once.
     std::string throwOnce;
@@ -243,8 +244,8 @@ public:
         INFO(message);
         CHECK(StrictJson::valid(message));
         Result<json::Value> value = json::parse(message);
-        REQUIRE(value);
-        return *value;
+        CHECK(value);
+        return value ? *value : json::Value();
     }
 
 private:
@@ -307,6 +308,39 @@ struct FakeRunner
         run.out = crlf;
         return run;
     }
+};
+
+/// A server serving `feed` on a thread of its own for a case: the input is
+/// closed and the thread joined when it goes, also when an assertion ends the
+/// case early, so no failure leaves a thread to end the test executable.
+class Serving
+{
+public:
+    Serving(cli::ProtocolServer& server, Feed& feed)
+        : m_feed(feed), m_thread([&server, &feed, this]() { m_code = server.serve([&feed]() { return feed.read(); }); })
+    {}
+    ~Serving()
+    {
+        m_feed.close();
+        if (m_thread.joinable()) {
+            m_thread.join();
+        }
+    }
+    Serving(const Serving&) = delete;
+    Serving& operator=(const Serving&) = delete;
+
+    /// The input ended and the calls taken finished: the exit code.
+    int finish()
+    {
+        m_feed.close();
+        m_thread.join();
+        return m_code;
+    }
+
+private:
+    Feed& m_feed;
+    int m_code = -1;
+    std::thread m_thread;
 };
 
 /// A server over a scratch installation with a work folder, a result limit
@@ -573,8 +607,7 @@ TEST_CASE("a ping and a cancellation are answered while a call hangs, and the ca
 {
     Served served("queue");
     Feed feed;
-    int code = -1;
-    std::thread serving([&]() { code = served.server->serve([&feed]() { return feed.read(); }); });
+    Serving serving(*served.server, feed);
     feed.push(kInitialize);
     feed.push(call("10", "lab_schema", R"({"class":"hang"})"));
     for (int i = 0; i < 2000 && !served.runner.hanging; ++i) {
@@ -591,9 +624,7 @@ TEST_CASE("a ping and a cancellation are answered while a call hangs, and the ca
     feed.push(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":12,"reason":"x"}})");
     feed.push(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":10}})");
     served.sink.replyTo("14");
-    feed.close();
-    serving.join();
-    CHECK(code == 0);
+    CHECK(serving.finish() == 0);
     CHECK(served.sink.indexOf("10") < 0);
     CHECK(served.sink.indexOf("12") < 0);
     CHECK(served.sink.indexOf("13") < served.sink.indexOf("14"));
