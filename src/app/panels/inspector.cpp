@@ -779,21 +779,25 @@ QTreeWidgetItem* entityRow(QTreeWidget* tree, const QString& key, const QString&
     return item;
 }
 
-/// The Model row of a piece that draws nothing: one whose state shown has no
-/// model, a prop whose template names the stand-in while no stage gives it a
-/// state, any piece that draws the stand-in, a helper box, and one whose model
-/// holds helper boxes alone (`helperBoxModel`).
-QString undrawnModelText(const map::ObjectTemplate* tpl, std::optional<int> shown, const std::string& helperBoxModel)
+/// Why a piece draws nothing (pick.undrawn), as the Model and the Pivot rows
+/// both say it: its model holds helper boxes alone, it draws the stand-in, a
+/// helper box, its state shown has no model, or it is a prop whose template
+/// names the stand-in while no stage gives it a state.
+QString undrawnReason(const EntityView& view)
 {
+    const render::MapObjects& objects = view.scene.objects;
+    const size_t undrawn = static_cast<size_t>(std::max(view.pick.undrawn, 0));
+    const std::string helperBoxModel = undrawn < objects.undrawn.size() ? objects.undrawn[undrawn].helperBoxModel : "";
+    const std::optional<int> shown = objects.shownState(view.entity);
     if (!helperBoxModel.empty()) {
-        return QStringLiteral("none: %1 holds helper boxes alone (View > Helper Boxes draws it)")
+        return QStringLiteral("%1 holds helper boxes alone (View > Helper Boxes draws it)")
             .arg(QString::fromStdString(helperBoxModel));
     }
-    if (tpl != nullptr && !map::standInModel(*tpl, shown).empty()) {
-        return QStringLiteral("none: the stand-in, a helper box (View > Helper Boxes draws it)");
+    if (view.tpl != nullptr && !map::standInModel(*view.tpl, shown).empty()) {
+        return QStringLiteral("the stand-in, a helper box (View > Helper Boxes draws it)");
     }
-    return shown ? QStringLiteral("none in the state shown (%1)").arg(*shown)
-                 : QStringLiteral("none until a stage gives it a state");
+    return shown ? QStringLiteral("no model in the state shown (%1)").arg(*shown)
+                 : QStringLiteral("no model until a stage gives it a state");
 }
 
 /// Who the entity is: the selection it heads, its id, template, model, family,
@@ -840,11 +844,8 @@ void addIdentityRows(const EntityView& view, const AppContext& context)
             modelRow->setForeground(1, QBrush(QColor(120, 180, 250)));
         }
     } else {
-        const size_t undrawn = static_cast<size_t>(std::max(pick.undrawn, 0));
-        row(QStringLiteral("Model"), pick.undrawn < 0 || undrawn >= scene.objects.undrawn.size()
-                                         ? QStringLiteral("marker")
-                                         : undrawnModelText(tpl, scene.objects.shownState(entity),
-                                                            scene.objects.undrawn[undrawn].helperBoxModel));
+        row(QStringLiteral("Model"),
+            pick.undrawn < 0 ? QStringLiteral("marker") : QStringLiteral("none: %1").arg(undrawnReason(view)));
     }
 
     row(QStringLiteral("Family"), QString::fromLatin1(render::familyLabel(entity.family())));
@@ -861,7 +862,7 @@ void addPivotRow(const EntityView& view)
     const render::MapPick& pick = view.pick;
     const auto row = [&view](const QString& key, const QString& value) { return entityRow(view.tree, key, value); };
     if (pick.undrawn >= 0) {
-        row(QStringLiteral("Pivot"), QStringLiteral("its position; the state shown draws no model"));
+        row(QStringLiteral("Pivot"), QStringLiteral("its position; it draws nothing: %1").arg(undrawnReason(view)));
         return;
     }
     // an entity turns about its position: how far that lies from the middle

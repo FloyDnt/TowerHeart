@@ -113,8 +113,8 @@ on the command line.
    model viewer, neither drawn nor picked; *View → Helper Boxes* (`--helper-boxes show`) draws them. So is the stand-in
    of the Tower, "Dummy Model [DO NOT REMOVE]" (`[OVERLORDTOWER_STATIC_OPTIMIZED]OBJ\0`), the model its invisible walk
    planes and vision block name and the one many of its pieces fall back to in a state: it draws nothing, a selection
-   still holds the piece, and the switch draws it. So are the four models of helper boxes alone the maps place (two walk
-   planes and the hit volume of the armory on the Tower, the floor of the arena of the Spawning Pit). The inspector takes the
+   still holds the piece, and the switch draws it. So are the four models of helper boxes alone the maps place (a walk plane
+   and the hit volume of the armory on the Tower, a walk plane on Tower_Dungeon, the floor of the arena of the Spawning Pit). The inspector takes the
    rotation as yaw, pitch and roll in degrees (a double click on *Rotation* or *Angles*) and the seed of
    the object (*Seed*, 0 to 255); the scale an object has is not stored in the map, and *Scale* shows the
    one the template's range and the seed are thought to give. An object whose record stores no rotation
