@@ -534,6 +534,19 @@ TEST_CASE("whatever is thrown while a message is answered or a call runs is answ
     CHECK_FALSE(served.sink.replyTo("79").get("result").get("isError").asBool());
 }
 
+TEST_CASE("a call whose line is longer than a command line is refused for its arguments", "[cli]")
+{
+    Served served("long");
+    served.serveAll({kInitialize, call("1", "lab_schema", R"({"class":")" + std::string(33000, 'x') + R"("})"),
+                     call("2", "lab_schema", R"({"class":")" + std::string(30000, 'y') + R"("})")});
+    const json::Value error = textOf(served.sink.replyTo("1")).get("error");
+    CHECK(error.get("kind").asString() == "arguments");
+    CHECK(error.get("message").asString().find("--value-file") != std::string::npos);
+    // one a little shorter runs (its document of the words is then over the limit of size of this server)
+    CHECK(textOf(served.sink.replyTo("2")).get("error").get("kind").asString() == "too-large");
+    CHECK(served.runner.lines.size() == 1);
+}
+
 TEST_CASE("a ping and a cancellation are answered while a call hangs, and the calls run in their order", "[cli]")
 {
     Served served("queue");
@@ -644,7 +657,8 @@ TEST_CASE("thcli serve carries a line feed, a carriage return and a tab in a tex
     const std::string breaks = "x" + slash + "ny" + slash + "rz" + slash + "tw";
     const std::vector<std::string> lines =
         servedByExecutable({kInitialize, call("1", "lab_schema", R"({"class":")" + breaks + R"("})"),
-                            call("2", "sound_record", R"({"pack":"game:x.prp","chunk_name":")" + breaks + R"("})")});
+                            call("2", "sound_record", R"({"pack":"game:x.prp","chunk_name":")" + breaks + R"("})"),
+                            call("3", "lab_schema", R"({"class":")" + std::string(33000, 'x') + R"("})")});
     if (lines.empty()) {
         SKIP("no thcli.exe beside the tests");
     }
@@ -655,6 +669,8 @@ TEST_CASE("thcli serve carries a line feed, a carriage return and a tab in a tex
     // the command line took both lines: they ran and failed for their data, no usage
     CHECK(textOf(sink.replyTo("1")).get("error").get("kind").asString() == "failed");
     CHECK(textOf(sink.replyTo("2")).get("error").get("kind").asString() == "failed");
+    // a text longer than a command line is refused before anything starts
+    CHECK(textOf(sink.replyTo("3")).get("error").get("kind").asString() == "arguments");
 }
 
 TEST_CASE("thcli serve ends a line at its line feed whatever bytes it holds", "[cli]")

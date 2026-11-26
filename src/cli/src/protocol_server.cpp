@@ -90,6 +90,15 @@ json::Value serverError(std::string_view kind, const std::string& message)
     return textResult(json::stringify(errorJson(kind, message)), true);
 }
 
+/// Why the line of a call is too long, and what to do instead.
+std::string tooLongText(size_t length, size_t longest)
+{
+    return str::format("the line of this call takes {} characters, more than the {} a command line leaves it; give a "
+                       "long value through a file: --value-file of lab set, @<file> in a line of --set of mod "
+                       "recipe, --source-file of script set",
+                       length, longest);
+}
+
 std::string withoutCarriageReturns(std::string text)
 {
     // a JSON document holds no carriage return of its own: each is the line end
@@ -367,6 +376,10 @@ void ProtocolServer::handleCall(const std::string& rawId, const json::Value& id,
     if (!line) {
         const auto fault = static_cast<CallFault>(line.error().code);
         sendResult(rawId, serverError(callFaultName(fault), line.error().message));
+        return;
+    }
+    if (const size_t length = wordsLength(*line); length > m_limits.longestWords) {
+        sendResult(rawId, serverError("arguments", tooLongText(length, m_limits.longestWords)));
         return;
     }
     {

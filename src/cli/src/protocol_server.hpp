@@ -31,6 +31,9 @@ struct ServeLimits
 {
     size_t maxResult = 262144;
     std::chrono::milliseconds timeout{600000};
+    /// The most characters the words of a line may take on the command line of
+    /// a child, what the program leaves of kLongestCommandLine.
+    size_t longestWords = kLongestCommandLine - 300;
 };
 
 /// What runs the line of a call: the words behind the executable, as

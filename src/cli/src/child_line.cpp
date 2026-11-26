@@ -250,6 +250,11 @@ std::wstring childCommandLine(const std::filesystem::path& program, const std::v
     return line;
 }
 
+size_t wordsLength(const std::vector<std::string>& words)
+{
+    return childCommandLine(std::filesystem::path(), words).size() - 2; // the quotes of no program
+}
+
 Result<ChildRun> runChild(const std::filesystem::path& program, const std::vector<std::string>& words,
                           const ChildLimits& limits, const std::atomic<bool>& stop)
 {
@@ -274,6 +279,15 @@ Result<ChildRun> runChild(const std::filesystem::path& program, const std::vecto
 }
 
 #else
+
+size_t wordsLength(const std::vector<std::string>& words)
+{
+    size_t length = 0;
+    for (const std::string& word : words) {
+        length += word.size() + 1;
+    }
+    return length;
+}
 
 Result<std::filesystem::path> ownExecutable()
 {

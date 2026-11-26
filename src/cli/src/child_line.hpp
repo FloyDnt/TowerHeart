@@ -26,6 +26,14 @@ namespace th::cli {
                                             const std::vector<std::string>& words);
 #endif
 
+/// The most characters a command line holds, the program and its words, on
+/// Windows (the end of the text aside).
+inline constexpr size_t kLongestCommandLine = 32766;
+
+/// The characters the words take on the command line of a child, each behind
+/// a blank and quoted as childCommandLine() quotes them; the program aside.
+[[nodiscard]] size_t wordsLength(const std::vector<std::string>& words);
+
 /// What a child may take: its time, and the bytes of each stream kept.
 struct ChildLimits
 {

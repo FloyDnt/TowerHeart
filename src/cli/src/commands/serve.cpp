@@ -155,7 +155,10 @@ int runServe(const Args& args)
         inFolder.folder = start;
         return runChild(executable, words, inFolder, stop);
     };
-    const ServeLimits limits{static_cast<size_t>(maxResult), std::chrono::seconds(timeout)};
+    // the program is quoted in front of the words, a blank behind it
+    const size_t quoted = executable.wstring().size() + 3;
+    const ServeLimits limits{static_cast<size_t>(maxResult), std::chrono::seconds(timeout),
+                             kLongestCommandLine - std::min(quoted, kLongestCommandLine)};
     ProtocolServer server(std::move(*folders), limits, std::move(run), stdoutMessage);
     return server.serve(stdinLine);
 }
