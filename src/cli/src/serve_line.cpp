@@ -152,40 +152,20 @@ Result<std::string> numberText(const std::string& name, const json::Value& value
                                value.isString() ? "\"" + value.asString() + "\"" : typeName(value)));
 }
 
-Result<std::string> choiceText(const std::string& name, const json::Value& value,
-                               std::span<const std::string_view> choices)
+/// A path as a word of the line: UTF-8 in the spelling of the system, as a
+/// command prints back a path it was given.
+std::string lineText(const std::filesystem::path& path)
 {
-    if (!value.isString()) {
-        return wrongType(name, "a string", value);
-    }
-    if (std::find(choices.begin(), choices.end(), value.asString()) == choices.end()) {
-        std::string listed;
-        for (const std::string_view choice : choices) {
-            listed += (listed.empty() ? "" : ", ") + std::string(choice);
-        }
-        return refusal(CallFault::Arguments, name + " takes one of " + listed + ", not \"" + value.asString() + "\"");
-    }
-    return value.asString();
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
 }
-
-/// What a value is: its kind and, for a choice, the values it takes.
-struct ValueKind
+/// One value of the kind as a word of the line: a number, a text or a choice
+/// (which the command line reads as it reads any), or a path resolved and held
+/// to the folders.
+Result<std::string> valueText(const std::string& name, const json::Value& value, Kind kind, const ServeFolders& folders)
 {
-    Kind kind = Kind::Text;
-    std::span<const std::string_view> choices = {};
-};
-
-/// One value of the kind as a word of the line: a number, a choice, a text or
-/// a path resolved and held to the folders.
-Result<std::string> valueText(const std::string& name, const json::Value& value, ValueKind what,
-                              const ServeFolders& folders)
-{
-    const Kind kind = what.kind;
     if (kind == Kind::Number) {
         return numberText(name, value);
-    }
-    if (kind == Kind::Choice) {
-        return choiceText(name, value, what.choices);
     }
     if (!value.isString()) {
         return wrongType(name, "a string", value);
@@ -193,7 +173,7 @@ Result<std::string> valueText(const std::string& name, const json::Value& value,
     if (value.asString().find('\0') != std::string::npos) {
         return refusal(CallFault::Arguments, name + " holds a NUL character, which no line carries");
     }
-    if (kind == Kind::Text) {
+    if (kind == Kind::Text || kind == Kind::Choice) {
         return value.asString();
     }
     const Access access = kind == Kind::OutFile || kind == Kind::OutFolder ? Access::Write : Access::Read;
@@ -201,7 +181,7 @@ Result<std::string> valueText(const std::string& name, const json::Value& value,
     if (!path) {
         return Error(name + ": " + path.error().message, path.error().code);
     }
-    return file::toUtf8(*path);
+    return lineText(*path);
 }
 
 /// The words of the line being made: the arguments and the options apart, so
@@ -213,14 +193,14 @@ struct LineWords
     std::vector<std::string> options;
 };
 
-Status addArguments(const Form& form, const json::Value& given, LineWords& line)
+Status addArgumentWords(const Form& form, const json::Value& given, LineWords& line)
 {
     const ServeFolders& folders = line.folders;
     std::string skipped;
     for (const Argument& argument : form.arguments) {
         const std::optional<std::string> name = propertyOf(argument);
         if (!name || (argument.kind == Kind::FileOrRoot && !given.has(*name))) {
-            line.arguments.push_back(file::toUtf8(folders.gameRoot));
+            line.arguments.push_back(lineText(folders.gameRoot));
             continue;
         }
         if (!given.has(*name)) {
@@ -233,7 +213,7 @@ Status addArguments(const Form& form, const json::Value& given, LineWords& line)
         if (!skipped.empty()) {
             return refusal(CallFault::Arguments, *name + " is given and " + skipped + " in front of it is not");
         }
-        Result<std::string> word = valueText(*name, given.get(*name), {argument.kind}, folders);
+        Result<std::string> word = valueText(*name, given.get(*name), argument.kind, folders);
         if (!word) {
             return word.error();
         }
@@ -243,7 +223,7 @@ Status addArguments(const Form& form, const json::Value& given, LineWords& line)
 }
 
 /// A flag, or an option the server gives when its property is true.
-Status addSwitch(const Option& option, const std::string& name, const json::Value& value, LineWords& line)
+Status addSwitchWords(const Option& option, const std::string& name, const json::Value& value, LineWords& line)
 {
     const ServeFolders& folders = line.folders;
     if (!value.isBool()) {
@@ -256,16 +236,16 @@ Status addSwitch(const Option& option, const std::string& name, const json::Valu
     if (option.kind == Kind::Flag) {
         line.options.push_back(dashed);
     } else if (option.kind == Kind::GameRoot) {
-        line.options.push_back(dashed + "=" + file::toUtf8(folders.gameRoot));
+        line.options.push_back(dashed + "=" + lineText(folders.gameRoot));
     } else if (!folders.work) {
         return refusal(CallFault::Path, name + " keeps its index below the work folder, and the server has none");
     } else {
-        line.options.push_back(dashed + "=" + file::toUtf8(*folders.work / kCacheFolder));
+        line.options.push_back(dashed + "=" + lineText(*folders.work / kCacheFolder));
     }
     return {};
 }
 
-Status addValues(const Option& option, const std::string& name, const json::Value& value, LineWords& line)
+Status addValueWords(const Option& option, const std::string& name, const json::Value& value, LineWords& line)
 {
     std::vector<json::Value> items{value};
     if (option.repeatable) {
@@ -276,7 +256,7 @@ Status addValues(const Option& option, const std::string& name, const json::Valu
         items = value.asArray();
     }
     for (const json::Value& item : items) {
-        Result<std::string> word = valueText(name, item, {option.kind, option.choices}, line.folders);
+        Result<std::string> word = valueText(name, item, option.kind, line.folders);
         if (!word) {
             return word.error();
         }
@@ -285,14 +265,14 @@ Status addValues(const Option& option, const std::string& name, const json::Valu
     return {};
 }
 
-Status addOptions(const Form& form, const json::Value& given, LineWords& line)
+Status addOptionWords(const Form& form, const json::Value& given, LineWords& line)
 {
     const ServeFolders& folders = line.folders;
     for (const Option& option : form.options) {
         const std::optional<std::string> name = propertyOf(form, option);
         if (!name) {
             if (option.kind == Kind::GameRoot) {
-                line.options.push_back("--" + std::string(option.name) + "=" + file::toUtf8(folders.gameRoot));
+                line.options.push_back("--" + std::string(option.name) + "=" + lineText(folders.gameRoot));
             }
             continue;
         }
@@ -304,7 +284,8 @@ Status addOptions(const Form& form, const json::Value& given, LineWords& line)
         }
         const json::Value& value = given.get(*name);
         const bool switched = option.kind == Kind::Flag || option.kind == Kind::GameRoot || option.kind == Kind::Cache;
-        const Status added = switched ? addSwitch(option, *name, value, line) : addValues(option, *name, value, line);
+        const Status added =
+            switched ? addSwitchWords(option, *name, value, line) : addValueWords(option, *name, value, line);
         if (!added) {
             return added;
         }
@@ -404,10 +385,10 @@ Result<std::vector<std::string>> lineOfCall(const Tool& tool, const json::Value&
         return known.error();
     }
     LineWords line{folders, {}, {}};
-    if (const Status added = addArguments(*tool.form, given, line); !added) {
+    if (const Status added = addArgumentWords(*tool.form, given, line); !added) {
         return added.error();
     }
-    if (const Status added = addOptions(*tool.form, given, line); !added) {
+    if (const Status added = addOptionWords(*tool.form, given, line); !added) {
         return added.error();
     }
     std::vector<std::string> words = tool.words;

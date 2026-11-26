@@ -92,9 +92,11 @@ std::string refused(const cli::Tool& tool, std::string_view arguments, const cli
     return line.error().message;
 }
 
+/// A path as the line spells it: UTF-8, the separators of the system.
 std::string pathText(const std::filesystem::path& path)
 {
-    return file::toUtf8(path);
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
 }
 
 #if defined(_WIN32)
@@ -150,13 +152,12 @@ TEST_CASE("a call becomes the words of a line that fits the form of its tool", "
     const cli::ServeFolders& folders = scratch.folders;
     const std::vector<cli::Tool> tools = cli::toolsFor(folders);
     const std::string root = pathText(folders.gameRoot);
-    const std::string work = pathText(*folders.work);
 
     // a value that starts with dashes goes behind =; a path read below the game root, one written below the work
     CHECK(lineOf(toolNamed(tools, "lab_set_walk"),
-                 R"({"file": "game:Resources/a.prp", "walk": "21/1", "value": "--x", "out": "copy.prp"})",
-                 folders) == std::vector<std::string>{"lab", "set", root + "/Resources/a.prp", "--walk=21/1",
-                                                      "--value=--x", "--out=" + work + "/copy.prp", "--json"});
+                 R"({"file": "game:Resources/a.prp", "walk": "21/1", "value": "--x", "out": "copy.prp"})", folders) ==
+          std::vector<std::string>{"lab", "set", pathText(folders.gameRoot / "Resources" / "a.prp"), "--walk=21/1",
+                                   "--value=--x", "--out=" + pathText(*folders.work / "copy.prp"), "--json"});
     const cli::Args walk =
         argsOf(lineOf(toolNamed(tools, "lab_set_walk"),
                       R"({"file": "Resources/a.prp", "walk": "1", "value": "--x", "out": "c"})", folders));
@@ -174,20 +175,24 @@ TEST_CASE("a call becomes the words of a line that fits the form of its tool", "
 
     // a flag that is false is left out; a cache below the work folder
     CHECK(lineOf(toolNamed(tools, "catalog"), R"({"unknown": false, "expansion": true, "cache": true})", folders) ==
-          std::vector<std::string>{"catalog", root, "--expansion", "--cache=" + work + "/cache", "--json"});
+          std::vector<std::string>{"catalog", root, "--expansion", "--cache=" + pathText(*folders.work / "cache"),
+                                   "--json"});
 
     // a repeatable option once for each item
     const cli::Args faces = argsOf(lineOf(
         toolNamed(tools, "texture_faces"),
         R"({"pack": "Resources/a.prp", "chunk": "T", "cube-face": ["f1.png", "work:f2.png"], "out": "x"})", folders));
-    CHECK(faces.getAll("cube-face") == std::vector<std::string>{root + "/f1.png", work + "/f2.png"});
+    CHECK(faces.getAll("cube-face") ==
+          std::vector<std::string>{pathText(folders.gameRoot / "f1.png"), pathText(*folders.work / "f2.png")});
 
     // an argument that starts with a dash goes behind --
     const std::vector<std::string> body =
         lineOf(toolNamed(tools, "cutscene"), R"({"file_omp": "a.omp", "body": "-x"})", folders);
-    CHECK(body == std::vector<std::string>{"cutscene", "--json", "--", root + "/a.omp", "-x"});
-    CHECK(argsOf(body).positional == std::vector<std::string>{root + "/a.omp", "-x"});
+    CHECK(body == std::vector<std::string>{"cutscene", "--json", "--", pathText(folders.gameRoot / "a.omp"), "-x"});
+    CHECK(argsOf(body).positional == std::vector<std::string>{pathText(folders.gameRoot / "a.omp"), "-x"});
 
+    // a choice as given: the command line reads it, case aside
+    CHECK(argsOf(lineOf(toolNamed(tools, "quests"), R"({"lang": "English"})", folders)).get("lang") == "English");
     // a number as an integer or a string the command line reads; the option that shares a name with an argument
     CHECK(
         argsOf(lineOf(toolNamed(tools, "dump"), R"({"file": "a", "offset": 16, "end": "0x20"})", folders)).get("end") ==
@@ -211,7 +216,6 @@ TEST_CASE("a call the line cannot carry is refused for its arguments", "[cli]")
     refused(toolNamed(tools, "dump"), R"({"file": "a", "offset": 1.5})", folders, CallFault::Arguments);
     refused(toolNamed(tools, "dump"), R"({"file": "a", "offset": "ten"})", folders, CallFault::Arguments);
     refused(toolNamed(tools, "dump"), R"({"file": 3})", folders, CallFault::Arguments);
-    refused(toolNamed(tools, "quests"), R"({"lang": "klingon"})", folders, CallFault::Arguments);
     refused(toolNamed(tools, "quests_links"), R"({"links": false})", folders, CallFault::Arguments);
     refused(toolNamed(tools, "catalog"), R"({"unknown": "yes"})", folders, CallFault::Arguments);
     refused(toolNamed(tools, "texture_faces"), R"({"pack": "a", "chunk": "T", "cube-face": [], "out": "x"})", folders,

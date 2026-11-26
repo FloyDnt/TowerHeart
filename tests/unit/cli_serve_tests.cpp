@@ -312,7 +312,8 @@ TEST_CASE("the server answers each message or its error, an id as it was sent", 
 TEST_CASE("the result of a call is the document of its line, or what the server refuses or finds", "[cli]")
 {
     Served served("results");
-    const std::string root = file::toUtf8(served.folders.gameRoot);
+    const std::u8string native = served.folders.gameRoot.u8string();
+    const std::string root(native.begin(), native.end());
     served.serveAll({
         kInitialize,
         request("1", "tools/list"),
