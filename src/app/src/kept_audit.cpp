@@ -1,6 +1,7 @@
 #include "kept_audit.hpp"
 
 #include "app_context.hpp"
+#include "edit_history.hpp"
 #include "main_window.hpp"
 #include "perf_audit.hpp"
 #include "viewport_widget.hpp"
@@ -154,6 +155,9 @@ void KeptAudit::start()
     planBudget();
     planWalk("the walk before the helper boxes");
     planHelperBoxes();
+    planBoxesWhileRead(true);
+    planBoxesWhileRead(false);
+    planStepWhileRead();
     planWalk("the walk before the close");
 }
 
@@ -810,6 +814,47 @@ void KeptAudit::planHelperBoxes()
         });
     }
     add(kase, [this]() { m_window.m_helperBoxes->trigger(); });
+}
+
+void KeptAudit::planBoxesWhileRead(bool map)
+{
+    const std::string kase =
+        map ? "the helper boxes switched while a map is read" : "the helper boxes switched while a model is read";
+    const AssetRef ref = m_documents[map ? m_maps[0] : m_models[0]].ref;
+    const AssetRef other = m_documents[map ? m_maps[1] : m_models[1]].ref;
+    add(kase, [this, other]() { click(other); });
+    add(kase, [this, ref]() {
+        m_context.keptScenes().drop(ref.toString());
+        click(ref);
+        m_window.m_helperBoxes->trigger(); // in the event its read begins
+    });
+    add(kase, [this, ref]() {
+        if (frontIs(ref) && !m_context.viewportSourcesStand()) {
+            fault(ref.name + str::format(" landed built with the helper boxes {} under the switch {}",
+                                         m_window.m_helperBoxes->isChecked() ? "hidden" : "shown",
+                                         m_window.m_helperBoxes->isChecked() ? "on" : "off"));
+        }
+        m_window.m_helperBoxes->trigger(); // back: the document in front is read again
+    });
+}
+
+void KeptAudit::planStepWhileRead()
+{
+    const std::string kase = "a step of a map undone while its tab is read";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    const AssetRef other = m_documents[m_maps[1]].ref;
+    planFresh(kase, map, other);
+    add(kase, [this]() { moveAside(); });
+    add(kase, [this, other]() { click(other); });
+    add(kase, [this, map]() {
+        m_context.keptScenes().drop(map.toString());
+        click(map);                 // read from the bytes of its session
+        m_window.m_history->undo(); // the step goes in the event the read begins
+    });
+    add(kase, [this, map]() {
+        expectStood(map, "the undo put it back");
+        discardOwnEdits();
+    });
 }
 
 } // namespace th::app

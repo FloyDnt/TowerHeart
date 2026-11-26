@@ -79,6 +79,10 @@ private:
     void planStepInPack();
     void planBudget();
     void planHelperBoxes();
+    /// The helper boxes switched in the event the read of a map (`map`) or of a
+    /// model begins.
+    void planBoxesWhileRead(bool map);
+    void planStepWhileRead();
     void planClock();
     void planKeysWhileRead();
     void planWalk(const std::string& kase);

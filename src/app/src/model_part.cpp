@@ -20,6 +20,10 @@ namespace {
 
 constexpr const char* kCancelledMessage = JobsPart::kCancelledMessage;
 
+/// A model that lands past what it was built from is read again at most this
+/// many times in a row: a source whose stamp cannot be read never stands.
+constexpr int kReadsAgain = 2;
+
 /// The key of every texture slot of the material a pack of the installation
 /// holds, aligned with its slots; an empty key where a slot names no asset of
 /// the catalog.
@@ -313,7 +317,12 @@ KeptSources ModelPart::sourcesNow(const KeptSources& kept) const
 
 bool ModelPart::sourcesStandNow() const
 {
-    return m_modelScene && sourcesStand(m_sources, sourcesNow(m_sources));
+    return m_modelScene && standsNow(m_sources);
+}
+
+bool ModelPart::standsNow(const KeptSources& record) const
+{
+    return m_modelScene && sourcesStand(record, sourcesNow(record));
 }
 
 void ModelPart::keepOpenModel()
@@ -390,6 +399,9 @@ void ModelPart::adoptModel(quint64 id)
                                                : QString::fromStdString(info->message));
         return;
     }
+    if (readAgainIfPast(slot)) {
+        return;
+    }
     if (slot->again) {
         // published only while it is still the open model
         if (m_modelScene && m_modelRef == slot->ref) {
@@ -405,22 +417,50 @@ void ModelPart::adoptModel(quint64 id)
     takeScene(slot);
 }
 
+KeptSources ModelPart::recordOf(const ModelSlot& slot) const
+{
+    KeptSources sources = slot.sources;
+    sources.file = m_project.editKey(slot.ref.file);
+    if (!sources.packs.empty()) {
+        sources.document = sources.packs.front(); // the pack of the model, opened first
+    }
+    sources.shape = shapeOf(slot.helperBoxes);
+    sources.packFiles.clear();
+    for (const project::SourceStamp& pack : sources.packs) {
+        sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+    }
+    return sources;
+}
+
+bool ModelPart::readAgainIfPast(const std::shared_ptr<ModelSlot>& slot)
+{
+    if (slot->again && !(m_modelScene && m_modelRef == slot->ref)) {
+        return false; // a read again of a model no longer open is not published
+    }
+    const KeptSources record = recordOf(*slot);
+    if (slot->rereads >= kReadsAgain || sourcesStand(record, sourcesNow(record))) {
+        return false;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_project.sharedCatalog();
+    const project::AssetEntry* entry = catalog ? catalog->find(slot->ref) : nullptr;
+    if (entry == nullptr) {
+        return false;
+    }
+    log::info("model", "{} landed past what it was built from: read again", slot->ref.name);
+    startModelJob(catalog, *entry, slot->again);
+    if (m_modelSlot) {
+        m_modelSlot->rereads = slot->rereads + 1;
+    }
+    return true;
+}
+
 void ModelPart::takeScene(const std::shared_ptr<ModelSlot>& slot)
 {
     m_modelScene = slot->scene;
     m_modelRef = slot->ref;
     m_pictureFiles = slot->pictureFiles;
     m_readTimes = slot->times;
-    m_sources = slot->sources;
-    m_sources.file = m_project.editKey(slot->ref.file);
-    if (!m_sources.packs.empty()) {
-        m_sources.document = m_sources.packs.front(); // the pack of the model, opened first
-    }
-    m_sources.shape = shapeOf(slot->helperBoxes);
-    m_sources.packFiles.clear();
-    for (const project::SourceStamp& pack : m_sources.packs) {
-        m_sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
-    }
+    m_sources = recordOf(*slot);
     m_matched = false;
     // the record's own clips; the shared ones the match job appends carry a share
     m_animationMatch.assign(m_modelScene->animations.size(), -1.0f);

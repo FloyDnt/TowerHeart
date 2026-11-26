@@ -98,6 +98,11 @@ std::string shapeOf(const MapView& view, bool helperBoxes)
                        helperBoxes ? "shown" : "hidden");
 }
 
+/// A document that lands past what it was built from is read again at most
+/// this many times in a row: a source whose stamp cannot be read (a file that
+/// is there, its time unknown) never stands, and would read it for good.
+constexpr int kReadsAgain = 2;
+
 } // namespace
 
 /// The work of one map job on the worker: the file (or the bytes of its
@@ -542,7 +547,12 @@ std::string MapPart::shownShape() const
 
 bool MapPart::sourcesStandNow() const
 {
-    return m_mapScene && sourcesStand(m_sources, sourcesNow(m_sources, shownShape()));
+    return m_mapScene && standsNow(m_sources);
+}
+
+bool MapPart::standsNow(const KeptSources& record) const
+{
+    return m_mapScene && sourcesStand(record, sourcesNow(record, shownShape()));
 }
 
 void MapPart::keepOpenMap()
@@ -650,16 +660,13 @@ void MapPart::adoptMap(quint64 id)
         }
         return;
     }
+    KeptSources sources = recordOf(*slot);
+    if (readAgainIfPast(slot, sources, pendingScript)) {
+        return;
+    }
     if (!slot->reload && m_mapScene) {
         emit mapLeaving();
         keepOpenMap();
-    }
-    KeptSources sources = std::move(slot->sources);
-    sources.file = m_project.editKey(slot->ref.file);
-    const render::MapObjects& objects = slot->scene->objects;
-    sources.shape = shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, objects.helperBoxes);
-    for (const project::SourceStamp& pack : sources.packs) {
-        sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
     }
     takeMap(
         MapDocument{slot->map, slot->bytes, slot->scene, slot->scripts, slot->ref, slot->times, std::move(sources)});
@@ -674,6 +681,49 @@ void MapPart::adoptMap(quint64 id)
     if (pendingScript) {
         emit scriptDue(*pendingScript);
     }
+}
+
+KeptSources MapPart::recordOf(MapSlot& slot) const
+{
+    KeptSources sources = std::move(slot.sources);
+    sources.file = m_project.editKey(slot.ref.file);
+    const render::MapObjects& objects = slot.scene->objects;
+    sources.shape = shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, objects.helperBoxes);
+    for (const project::SourceStamp& pack : sources.packs) {
+        sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+    }
+    return sources;
+}
+
+bool MapPart::readAgainIfPast(const std::shared_ptr<MapSlot>& slot, const KeptSources& record,
+                              const std::optional<AssetRef>& pendingScript)
+{
+    // what a read would be built from now: the session of now, the packs as
+    // the cache hands them out, the switches of now over the view it was asked
+    const render::MapObjects& objects = slot->scene->objects;
+    const std::string shape = shapeOf(MapView{objects.state, objects.stage.scripts, objects.stage.ints}, m_helperBoxes);
+    if (slot->rereads >= kReadsAgain || sourcesStand(record, sourcesNow(record, shape))) {
+        return false;
+    }
+    const std::shared_ptr<const project::Catalog> catalog = m_project.sharedCatalog();
+    const project::AssetEntry* entry = catalog ? catalog->find(slot->ref) : nullptr;
+    if (entry == nullptr) {
+        return false;
+    }
+    log::info("map", "{} landed past what it was built from: read again", slot->ref.name);
+    m_pendingScriptRef = pendingScript;
+    if (!slot->reload) {
+        m_openState = slot->state;
+        m_openStage = slot->stage;
+        m_openInts = slot->ints;
+    }
+    const EditSessions::Session session = m_edits.sessions().find(record.file);
+    startMapJob(*entry, session ? session->sharedBytes() : nullptr, slot->reload,
+                slot->reload ? std::optional(slot->selection) : std::nullopt);
+    if (m_mapSlot) {
+        m_mapSlot->rereads = slot->rereads + 1;
+    }
+    return true;
 }
 
 void MapPart::selectEntity(u32 pickId)

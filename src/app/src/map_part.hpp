@@ -59,6 +59,11 @@ public:
     /// What the open map was built from stands now: what a read would be
     /// built from is the same.
     [[nodiscard]] bool sourcesStandNow() const;
+    /// The record of the open map: what it was built from.
+    [[nodiscard]] const KeptSources& sources() const { return m_sources; }
+    /// Whether `record` stands against what a read of the open map would be
+    /// built from now, drawn as it is.
+    [[nodiscard]] bool standsNow(const KeptSources& record) const;
     /// Drops the map on its way, if one is: the open map stays.
     void cancelOpen();
 
@@ -258,6 +263,9 @@ private:
         ReadTimes times;
         /// What the scene was built from, stamped by the job as it read.
         KeptSources sources;
+        /// How many reads in a row this one follows that landed past what
+        /// they were built from (readAgainIfPast).
+        int rereads = 0;
     };
 
     /// The work of one map job, stage by stage (map_part.cpp).
@@ -299,6 +307,13 @@ private:
     void showOpened();
     /// The open map goes, offered to the keeper, as another one is read.
     void leaveForRead();
+    /// The record of the scene of `slot`, its stamps moved out of it.
+    [[nodiscard]] KeptSources recordOf(MapSlot& slot) const;
+    /// A map that lands already past what it was built from (the helper boxes
+    /// switched, a step of its file while it was read) is read again in place
+    /// of being shown, as it was asked; true when it is.
+    bool readAgainIfPast(const std::shared_ptr<MapSlot>& slot, const KeptSources& record,
+                         const std::optional<AssetRef>& pendingScript);
     /// The open map goes; mapClosed().
     void letGo();
 

@@ -53,6 +53,11 @@ public:
     /// What the open model was built from stands now: what a read would be
     /// built from is the same.
     [[nodiscard]] bool sourcesStandNow() const;
+    /// The record of the open model: what it was built from.
+    [[nodiscard]] const KeptSources& sources() const { return m_sources; }
+    /// Whether `record` stands against what a read of the open model would be
+    /// built from now.
+    [[nodiscard]] bool standsNow(const KeptSources& record) const;
     /// Reads the open model again where it stands: the clip, its time and the
     /// part stay, and modelReread() replaces the scene (the viewport keeps its
     /// camera). The pictures of a pack it drew may have changed.
@@ -164,6 +169,9 @@ private:
         ReadTimes times;
         /// What the scene was built from, stamped by the job as it read.
         KeptSources sources;
+        /// How many reads in a row this one follows that landed past what
+        /// they were built from (readAgainIfPast).
+        int rereads = 0;
     };
 
     /// Result slot of the material job, and of the second job that decodes the
@@ -224,6 +232,12 @@ private:
     /// part the pending view names.
     void takeScene(const std::shared_ptr<ModelSlot>& slot);
     void adoptModel(quint64 id);
+    /// The record of the scene of `slot`.
+    [[nodiscard]] KeptSources recordOf(const ModelSlot& slot) const;
+    /// A model that lands already past what it was built from (the helper
+    /// boxes switched, new pictures of its pack while it was read) is read
+    /// again in place of being shown; true when it is.
+    bool readAgainIfPast(const std::shared_ptr<ModelSlot>& slot);
     /// Reads that material record in the background. `packFile` may be empty,
     /// and the chunk index then says which pack holds the chunk.
     void openMaterial(const std::string& chunk, const std::filesystem::path& packFile);
