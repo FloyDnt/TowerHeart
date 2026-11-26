@@ -118,6 +118,11 @@ struct CallFlow
 /// SETGLOBAL and is not among them.
 [[nodiscard]] std::set<std::string> rewrittenGlobals(const LuaFunction& function);
 
+/// Every global a function and its nested ones write (SETGLOBAL), whatever the
+/// value: `function GetMetaInt(n) return 5 end` names one. A call by such a
+/// name calls what the chunk gave it, not the function of the engine.
+[[nodiscard]] std::set<std::string> writtenGlobals(const LuaFunction& function);
+
 /// The argument as source text: "C_GATE", 0.5, true, nil, <Candidate> for a
 /// global read, ? for anything else dynamic.
 [[nodiscard]] std::string argumentText(const CallArgument& argument);

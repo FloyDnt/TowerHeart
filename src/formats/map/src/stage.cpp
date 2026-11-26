@@ -118,14 +118,23 @@ bool metaRead(const script::CallSite& call)
     return call.function == kGetMetaInt || call.function == kGetMetaBool;
 }
 
-/// The GetMetaInt and GetMetaBool calls of the main function that read the int given: no
-/// write of their name (metaWrite) can run before them, and no nested
-/// function writes their name or any (it may be called anywhere). `nested`
-/// are the calls of the nested functions, `rewritten` the globals of the chunk
-/// (script::rewrittenGlobals).
-std::set<u32> givenReads(const script::LuaFunction& main, const script::CallFlow& flow,
-                         std::span<const script::CallSite> nested, const std::set<std::string>& rewritten)
+/// The globals a chunk writes: those given anything but a function it makes
+/// (script::rewrittenGlobals), and every one (script::writtenGlobals).
+struct ChunkGlobals
 {
+    std::set<std::string> rewritten;
+    std::set<std::string> written;
+};
+
+/// The GetMetaInt and GetMetaBool calls of the main function that read the int given: the
+/// reader is the engine's (the chunk writes no global of its name), no write
+/// of their name (metaWrite) can run before them, and no nested function
+/// writes their name or any (it may be called anywhere). `nested` are the
+/// calls of the nested functions.
+std::set<u32> givenReads(const script::LuaFunction& main, const script::CallFlow& flow,
+                         std::span<const script::CallSite> nested, const ChunkGlobals& globals)
+{
+    const std::set<std::string>& rewritten = globals.rewritten;
     std::set<std::string> nestedNames;
     for (const script::CallSite& call : nested) {
         std::string name;
@@ -140,7 +149,7 @@ std::set<u32> givenReads(const script::LuaFunction& main, const script::CallFlow
     std::set<u32> out;
     for (const script::CallSite& read : flow.calls) {
         const std::optional<std::string> key = metaRead(read) ? firstName(read) : std::nullopt;
-        if (!key || nestedNames.count(*key) != 0) {
+        if (!key || nestedNames.count(*key) != 0 || globals.written.count(read.function) != 0) {
             continue;
         }
         if (!script::writtenBefore(main, flow.branches, {read.pc}, writesOf(flow.calls, rewritten, *key)).front()) {
@@ -249,7 +258,8 @@ SiteRead intRead(const ScriptEntry& entry, const script::LuaFunction& main, cons
             pcs.push_back(call.pc);
         }
     }
-    const std::set<u32> given = givenReads(main, flow, nested, script::rewrittenGlobals(main));
+    const std::set<u32> given =
+        givenReads(main, flow, nested, ChunkGlobals{script::rewrittenGlobals(main), script::writtenGlobals(main)});
     const script::CallValue value = [&ints, &given](const script::CallArgument& argument) {
         return givenValue(argument, ints, given);
     };

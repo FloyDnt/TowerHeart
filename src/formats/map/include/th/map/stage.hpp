@@ -84,7 +84,9 @@ struct ScriptStates
 /// a site no path reaches sets nothing, a site some path passes by is
 /// undecided, and the number GetMetaInt(name) gives at a site is the int;
 /// GetMetaBool(name) gives false where the int is 0 and true for any other, a
-/// name not given is not known. A read takes the int only where no write of the table can run before it on
+/// name not given is not known. A read through a name the chunk itself writes
+/// (`function GetMetaInt(n) return 5 end`) is no read of the engine and is not
+/// known. A read takes the int only where no write of the table can run before it on
 /// any path, nor one in a nested function: a SetMetaInt or SetMetaBool of its
 /// name or of a name read at run time, or a call whose function is not known
 /// at the call (it may be either), a global the chunk itself gives anything but

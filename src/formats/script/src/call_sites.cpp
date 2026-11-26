@@ -440,6 +440,17 @@ std::set<std::string> rewrittenGlobals(const LuaFunction& function)
     return out;
 }
 
+std::set<std::string> writtenGlobals(const LuaFunction& function)
+{
+    GlobalWrites writes;
+    countGlobalWrites(function, writes);
+    std::set<std::string> out;
+    for (const auto& [name, count] : writes) {
+        out.insert(name);
+    }
+    return out;
+}
+
 std::string argumentText(const CallArgument& argument)
 {
     switch (argument.kind) {

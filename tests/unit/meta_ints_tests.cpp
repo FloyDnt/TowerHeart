@@ -300,6 +300,38 @@ TEST_CASE("a global the script gives anything but a function of its own may writ
     CHECK(script::rewrittenGlobals(chunk.main) == std::set<std::string>{"Alias", "Inner", "c"});
 }
 
+TEST_CASE("a reader the script gives a body or a value of its own is not the engine's", "[script][stage]")
+{
+    // a run reads 5 from both, so it sets THRONE and SPIRE to 5: neither the
+    // test nor the number is the int given
+    const std::string sites =
+        "if GetMetaInt(\"Buy_Throne\") >= 2 then SetState(\"THRONE\", GetMetaInt(\"Buy_Throne\")) end\n"
+        "if GetMetaInt(\"Buy_Spire\") >= 2 then SetState(\"SPIRE\", GetMetaInt(\"Buy_Spire\")) end\n";
+    const map::MetaInts ints{{"Buy_Throne", 1}, {"Buy_Spire", 4}};
+    for (const char* reader : {"function GetMetaInt(n) return 5 end\n", "GetMetaInt = function(n) return 5 end\n"}) {
+        INFO(reader);
+        const map::Map m = scriptMap(reader + sites, {"THRONE", "SPIRE"});
+        const map::ScriptStates read = readWith(m, ints);
+        CHECK(read.byInts);
+        CHECK(read.pieces.empty()); // before: SPIRE set to 4, THRONE dropped
+        CHECK(read.undecided == 2);
+    }
+    // the same for the flags: a run reads true where the int given is 0
+    const map::Map flags = scriptMap("function GetMetaBool(n) return true end\n"
+                                     "if Banner() then SetState(\"BASE\", 1) else SetState(\"BASE\", 2) end\n"
+                                     "if GetMetaBool(\"Buy_R_PQ01\") then SetState(\"ROSE\", 0) end\n",
+                                     {"BASE", "ROSE"});
+    for (const i32 given : {0, 1}) {
+        INFO(given);
+        const map::ScriptStates read = readWith(flags, {{"Buy_R_PQ01", given}});
+        CHECK(read.pieces.empty());
+        CHECK(read.undecided == 3); // the banners and the rose
+    }
+    // the writes of globals, the functions of the chunk among them
+    const script::LuaChunk chunk = compiled("function GetMetaInt(n) return 5 end\nc = 0\nlocal d = 1\n");
+    CHECK(script::writtenGlobals(chunk.main) == std::set<std::string>{"GetMetaInt", "c"});
+}
+
 TEST_CASE("a SetMetaBool of a name writes the int of that name", "[script][stage]")
 {
     // a slot keeps the flags in the table of the ints: GetMetaInt reads what
