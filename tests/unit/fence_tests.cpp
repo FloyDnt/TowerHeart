@@ -12,8 +12,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
+#include <cwctype>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace th;
 
@@ -87,6 +89,30 @@ TEST_CASE("a fence refuses a file outside its folders to read and to write", "[c
     CHECK(file::readAll(outside / "b.bin"));
     CHECK(file::indexFile("th_cli", "templates.bin") ==
           std::filesystem::temp_directory_path() / "th_cli" / "templates.bin");
+}
+
+TEST_CASE("a path of another machine or another drive is answered by its spelling alone", "[core]")
+{
+    const std::filesystem::path folder = th::test::scratchFolder("th_fence_spelling");
+    const std::vector<file::FencedFolder> folders{file::fencedFolder(folder)};
+    // spelledWithin() calls no function of the file system: these two are never asked of the disk or the network
+    for (const std::filesystem::path& path :
+         {std::filesystem::path(L"\\\\th-absent-host.invalid\\share\\x.prp"),
+          std::filesystem::path(L"//th-absent-host.invalid/share/x.prp"),
+          std::filesystem::path(folder.root_name() == L"Q:" ? L"R:\\x.prp" : L"Q:\\x.prp"),
+          std::filesystem::path(L"\\\\?\\" + folder.wstring() + L"\\x.prp"),
+          folder / ".." / "th_fence_other" / "x.prp"}) {
+        INFO(path.string());
+        CHECK_FALSE(file::spelledWithin(path, folders));
+    }
+    // inside, a file that is not there, in another case and with dots that stay inside
+    CHECK(file::spelledWithin(folder / "a" / ".." / "x.prp", folders));
+    CHECK(file::liesWithin(folder / "missing" / "x.prp", folders));
+    std::wstring upper = folder.wstring();
+    for (wchar_t& c : upper) {
+        c = static_cast<wchar_t>(std::towupper(c));
+    }
+    CHECK(file::spelledWithin(std::filesystem::path(upper) / "X.PRP", folders));
 }
 
 #if defined(_WIN32)

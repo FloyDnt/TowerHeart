@@ -96,20 +96,6 @@ Result<std::filesystem::path> fullPath(std::string_view value, Access access, co
     return *base / path;
 }
 
-/// The folders a path of that use may lie under.
-std::vector<std::filesystem::path> allowedFolders(Access access, const ServeFolders& folders)
-{
-    std::vector<std::filesystem::path> allowed;
-    if (folders.work) {
-        allowed.push_back(*folders.work);
-    }
-    if (access == Access::Read) {
-        allowed.push_back(folders.gameRoot);
-        allowed.insert(allowed.end(), folders.reads.begin(), folders.reads.end());
-    }
-    return allowed;
-}
-
 /// The path made absolute and its links followed as far as it exists.
 std::filesystem::path followed(const std::filesystem::path& path)
 {
@@ -390,16 +376,20 @@ Result<std::filesystem::path> resolvedPath(std::string_view value, Access access
     if (const Status named = checkNames(std::string(value), full->lexically_normal()); !named) {
         return named.error();
     }
-    const std::filesystem::path resolved = followed(*full);
-    for (const std::filesystem::path& folder : allowedFolders(access, folders)) {
-        if (file::liesUnder(resolved, folder)) {
+    // by its spelling first: a path of another machine or drive is refused
+    // before the file system or the network is asked for it
+    const std::vector<file::FencedFolder>& allowed =
+        access == Access::Read ? folders.fence.reads : folders.fence.writes;
+    if (file::spelledWithin(*full, allowed)) {
+        const std::filesystem::path resolved = followed(*full);
+        if (file::liesWithin(resolved, allowed)) {
             return resolved;
         }
     }
     const std::string_view where = access == Access::Read
                                        ? "a path read lies under the game root, the work folder or a folder to read"
                                        : "a path written lies under the work folder";
-    return refusal(CallFault::Path, str::format("{} is refused: {}", value, where));
+    return refusal(CallFault::Path, str::format("{} is refused, outside the folders: {}", value, where));
 }
 
 Result<std::vector<std::string>> lineOfCall(const Tool& tool, const json::Value& arguments, const ServeFolders& folders)
