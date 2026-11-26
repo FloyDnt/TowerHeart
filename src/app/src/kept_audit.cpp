@@ -161,6 +161,7 @@ void KeptAudit::start()
     planStepWhileRead();
     planAbsentPack();
     planCancelledRead();
+    planClipPacks();
     planWalk("the walk before the close");
 }
 
@@ -919,6 +920,43 @@ void KeptAudit::planCancelledRead()
             fault("the tab in front after the cancel shows no document of its own");
         }
         m_context.openAssetAs(map, TabUse::Kept); // its tab back for the cases after
+    });
+}
+
+void KeptAudit::planClipPacks()
+{
+    const std::string kase = "the packs of the shared clips in the record of a model";
+    const AssetRef model = m_documents[m_models[0]].ref;
+    const AssetRef other = m_documents[m_models[1]].ref;
+    planFresh(kase, model, other); // read: its shared clips matched by a job of their own
+    add(kase, []() {});            // the matching of the clips lands
+    add(kase, [this, model]() {
+        if (!frontIs(model)) {
+            return;
+        }
+        const std::vector<std::shared_ptr<const geometry::Animation>>& clips = m_context.modelScene()->animations;
+        const std::vector<float>& shares = m_context.animationMatches();
+        const std::vector<std::string>& recorded = m_context.viewportSources().packFiles;
+        size_t shared = 0;
+        for (size_t i = 0; i < clips.size() && i < shares.size(); ++i) {
+            if (shares[i] < 0.0f) {
+                continue; // a clip the model names itself
+            }
+            ++shared;
+            bool found = false;
+            for (const project::AssetEntry* entry : m_context.catalog()->byKind(AssetKind::Animation)) {
+                found = found ||
+                        (entry->chunk == clips[i]->chunk &&
+                         std::find(recorded.begin(), recorded.end(), m_context.editKey(entry->file)) != recorded.end());
+            }
+            if (!found) {
+                fault("the pack of the shared clip " + clips[i]->name + " is not in the record of " + model.name);
+                return;
+            }
+        }
+        if (shared == 0) {
+            fault("no shared clip matched to " + model.name);
+        }
     });
 }
 

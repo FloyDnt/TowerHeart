@@ -199,6 +199,9 @@ private:
         std::shared_ptr<render::ModelScene> scene;
         std::vector<std::shared_ptr<const geometry::Animation>> clips;
         std::vector<float> share; // aligned with clips
+        /// The packs the clips were read from, as the pack cache handed them
+        /// out: the record of the model takes them.
+        std::vector<project::SourceStamp> packs;
     };
 
     /// The open model while its tab is out of sight: its scene with the shared
@@ -234,6 +237,9 @@ private:
     /// part the pending view names.
     void takeScene(const std::shared_ptr<ModelSlot>& slot);
     void adoptModel(quint64 id);
+    /// The packs of the shared clips matched to the open model join its
+    /// record (those it holds already aside).
+    void recordClipPacks(const std::vector<project::SourceStamp>& packs);
     /// The record of the scene of `slot`.
     [[nodiscard]] KeptSources recordOf(const ModelSlot& slot) const;
     /// A model that lands already past what it was built from (the helper

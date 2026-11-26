@@ -84,10 +84,12 @@ std::optional<TextureFrame> slotThumbnail(project::PackCache& packs, const proje
 
 /// Reads the shared clips the match names: one loader per pack the candidates
 /// come from; the pack pointer a loader keeps has to stay alive alongside it.
+/// Each pack is stamped into `stamps` as the cache hands it out.
 class SharedClipReader
 {
 public:
-    SharedClipReader(project::PackCache& packs, const project::AnimationIndex& index) : m_packs(packs), m_index(index)
+    SharedClipReader(project::PackCache& packs, const project::AnimationIndex& index, project::SourceStamps& stamps)
+        : m_packs(packs), m_index(index), m_stamps(stamps)
     {}
 
     /// The clip of that signature, or null when its pack or its record does
@@ -98,7 +100,7 @@ public:
         if (opened == m_loaders.end()) {
             OpenPack entry;
             const std::filesystem::path& file = m_index.files()[sig.file];
-            Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(file);
+            Result<std::shared_ptr<const container::Pack>> pack = m_packs.open(file, &m_stamps);
             if (pack) {
                 entry.pack = *pack;
                 entry.loader = std::make_unique<geometry::GeometryLoader>(*entry.pack);
@@ -127,6 +129,7 @@ private:
 
     project::PackCache& m_packs;
     const project::AnimationIndex& m_index;
+    project::SourceStamps& m_stamps;
     std::unordered_map<u32, OpenPack> m_loaders;
 };
 
@@ -881,7 +884,8 @@ void ModelPart::matchSharedAnimations()
             for (const std::shared_ptr<const geometry::Animation>& clip : slot->scene->animations) {
                 own.insert(clip->chunk);
             }
-            SharedClipReader reader(m_project.packs(), **index);
+            project::SourceStamps stamps;
+            SharedClipReader reader(m_project.packs(), **index, stamps);
             size_t done = 0;
             for (const project::AnimationMatch& matched : matches) {
                 if (cancel.cancelled()) {
@@ -900,9 +904,24 @@ void ModelPart::matchSharedAnimations()
                 slot->share.push_back(matched.share);
                 progress(0.7f + 0.3f * static_cast<float>(done) / static_cast<float>(matches.size()), sig.name);
             }
+            slot->packs = stamps.take();
             progress(1.0f, "done");
             return Status::success();
         });
+}
+
+void ModelPart::recordClipPacks(const std::vector<project::SourceStamp>& packs)
+{
+    // the kept model comes back with these clips: a clip of a pack that
+    // changed since ends it, as a picture of a pack it drew does
+    for (const project::SourceStamp& pack : packs) {
+        const bool known = std::any_of(m_sources.packs.begin(), m_sources.packs.end(),
+                                       [&pack](const project::SourceStamp& held) { return held.path == pack.path; });
+        if (!known) {
+            m_sources.packs.push_back(pack);
+            m_sources.packFiles.push_back(m_project.editKey(file::fromUtf8(pack.path)));
+        }
+    }
 }
 
 void ModelPart::adoptSharedAnimations(quint64 id)
@@ -921,6 +940,7 @@ void ModelPart::adoptSharedAnimations(quint64 id)
             m_modelScene->animations.push_back(slot->clips[i]);
             m_animationMatch.push_back(slot->share[i]);
         }
+        recordClipPacks(slot->packs);
         emit sharedAnimationsAdded();
     }
     m_matched = info->state != JobState::Failed;
