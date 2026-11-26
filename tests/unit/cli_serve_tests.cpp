@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -66,6 +67,132 @@ private:
     bool m_closed = false;
 };
 
+/// A reader that takes JSON as the standard spells it and nothing else: the
+/// reader of the tool takes more (a sign in front of a number, a leading zero,
+/// a control character in a string), so a reply is checked by this one first.
+class StrictJson
+{
+public:
+    static bool valid(std::string_view text)
+    {
+        StrictJson reader(text);
+        return reader.value() && reader.space() == text.size();
+    }
+
+private:
+    explicit StrictJson(std::string_view text) : m_text(text) {}
+
+    char peek() const { return m_at < m_text.size() ? m_text[m_at] : '\0'; }
+    bool take(char c) { return peek() == c ? (++m_at, true) : false; }
+    size_t space()
+    {
+        while (peek() == ' ' || peek() == '\t' || peek() == '\n' || peek() == '\r') {
+            ++m_at;
+        }
+        return m_at;
+    }
+    bool word(std::string_view expected)
+    {
+        if (m_text.substr(m_at, expected.size()) != expected) {
+            return false;
+        }
+        m_at += expected.size();
+        return true;
+    }
+    bool digits()
+    {
+        const size_t start = m_at;
+        while (std::isdigit(static_cast<unsigned char>(peek()))) {
+            ++m_at;
+        }
+        return m_at > start;
+    }
+    bool number()
+    {
+        take('-');
+        if (!take('0') && !(std::isdigit(static_cast<unsigned char>(peek())) && digits())) {
+            return false;
+        }
+        if (take('.') && !digits()) {
+            return false;
+        }
+        if (take('e') || take('E')) {
+            if (!take('+')) {
+                take('-');
+            }
+            return digits();
+        }
+        return true;
+    }
+    bool string()
+    {
+        if (!take('"')) {
+            return false;
+        }
+        for (char c = peek(); m_at < m_text.size(); c = peek()) {
+            ++m_at;
+            if (c == '"') {
+                return true;
+            }
+            if (static_cast<unsigned char>(c) < 0x20) {
+                return false;
+            }
+            if (c == '\\' && !escape()) {
+                return false;
+            }
+        }
+        return false;
+    }
+    bool escape()
+    {
+        const char c = peek();
+        ++m_at;
+        if (std::string_view("\"\\/bfnrt").find(c) != std::string_view::npos) {
+            return true;
+        }
+        for (int i = 0; c == 'u' && i < 4; ++i, ++m_at) {
+            if (!std::isxdigit(static_cast<unsigned char>(peek()))) {
+                return false;
+            }
+        }
+        return c == 'u';
+    }
+    bool members(char close, bool keyed)
+    {
+        space();
+        if (take(close)) {
+            return true;
+        }
+        do {
+            space();
+            if (keyed && !(string() && (space(), take(':')))) {
+                return false;
+            }
+            if (!value()) {
+                return false;
+            }
+            space();
+        } while (take(','));
+        return take(close);
+    }
+    bool value()
+    {
+        space();
+        switch (peek()) {
+        case '{': ++m_at; return members('}', true);
+        case '[': ++m_at; return members(']', false);
+        case '"': return string();
+        case 't': return word("true");
+        case 'f': return word("false");
+        case 'n': return word("null");
+        default: return number();
+        }
+    }
+
+    std::string_view m_text;
+    size_t m_at = 0;
+};
+
 /// What a server wrote, each message parsed.
 class Sink
 {
@@ -113,8 +240,9 @@ public:
     }
     static json::Value parsed(const std::string& message)
     {
-        Result<json::Value> value = json::parse(message);
         INFO(message);
+        CHECK(StrictJson::valid(message));
+        Result<json::Value> value = json::parse(message);
         REQUIRE(value);
         return *value;
     }
@@ -363,6 +491,30 @@ TEST_CASE("the result of a call is the document of its line, or what the server 
     CHECK(kindOf("9") == "child");
     // the end of the input waited for the calls taken; the refused ones never ran
     CHECK(served.runner.lines.size() == 6);
+}
+
+TEST_CASE("a byte order mark in front of the input is passed by, and an id JSON does not spell is refused", "[cli]")
+{
+    Served served("ids", false);
+    served.serveAll({"\xEF\xBB\xBF" + request("1", "ping"), request("+5", "ping"), request("05", "ping"),
+                     request(".5", "ping"), request("\"a\rb\"", "ping"), request("\"a\tb\"", "ping"),
+                     "\xEF\xBB\xBF" + request("2", "ping"), request("-0.5e+3", "ping"), request("\"ok\"", "ping")});
+    const std::vector<std::string> raw = served.sink.raw();
+    REQUIRE(raw.size() == 9);
+    // every line written is JSON as the standard spells it
+    for (const std::string& line : raw) {
+        INFO(line);
+        CHECK(StrictJson::valid(line));
+    }
+    CHECK(served.sink.replyTo("1").get("result").size() == 0);
+    for (size_t i = 1; i <= 5; ++i) {
+        CHECK(raw[i].find(R"("id":null)") != std::string::npos);
+        CHECK(errorCode(Sink::parsed(raw[i])) == -32600);
+    }
+    // a mark is passed by at the very start of the input alone
+    CHECK(errorCode(Sink::parsed(raw[6])) == -32700);
+    CHECK(raw[7].starts_with(R"({"jsonrpc":"2.0","id":-0.5e+3,"result":)"));
+    CHECK(raw[8].starts_with(R"({"jsonrpc":"2.0","id":"ok","result":)"));
 }
 
 TEST_CASE("whatever is thrown while a message is answered or a call runs is answered, and the next line is read",

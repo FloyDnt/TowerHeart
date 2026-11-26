@@ -108,8 +108,4 @@ private:
     std::mutex m_writing; // one message at a time on the output
 };
 
-/// The raw text of the member `key` of the JSON object `text`, a valid
-/// document, as it stands there; none when the object has no such member.
-[[nodiscard]] std::optional<std::string> rawMember(std::string_view text, std::string_view key);
-
 } // namespace th::cli

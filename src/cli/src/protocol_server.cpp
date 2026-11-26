@@ -130,8 +130,8 @@ json::Value initializeResult(const json::Value& params, bool work)
     return out;
 }
 
-} // namespace
-
+/// The raw text of the member `key` of the JSON object `text`, a valid
+/// document, as it stands there; none when the object has no such member.
 std::optional<std::string> rawMember(std::string_view text, std::string_view key)
 {
     size_t at = skipSpace(text, 0);
@@ -153,6 +153,49 @@ std::optional<std::string> rawMember(std::string_view text, std::string_view key
     }
     return std::nullopt;
 }
+
+size_t digitsFrom(std::string_view text, size_t at)
+{
+    while (at < text.size() && text[at] >= '0' && text[at] <= '9') {
+        ++at;
+    }
+    return at;
+}
+
+/// Whether the raw id is a string or a number as JSON spells one: a string
+/// with no control character in it, a number with no sign but a minus, no
+/// leading zero, digits on both sides of a point. The reader of the tool takes
+/// more; an id is written back as it came, so it has to be JSON itself.
+bool strictId(std::string_view raw)
+{
+    if (raw.starts_with('"')) {
+        return std::none_of(raw.begin(), raw.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; });
+    }
+    size_t at = raw.starts_with('-') ? 1 : 0;
+    const size_t whole = digitsFrom(raw, at);
+    if (whole == at || (raw[at] == '0' && whole > at + 1)) {
+        return false;
+    }
+    at = whole;
+    if (at < raw.size() && raw[at] == '.') {
+        const size_t fraction = digitsFrom(raw, at + 1);
+        if (fraction == at + 1) {
+            return false;
+        }
+        at = fraction;
+    }
+    if (at < raw.size() && (raw[at] == 'e' || raw[at] == 'E')) {
+        at += at + 1 < raw.size() && (raw[at + 1] == '+' || raw[at + 1] == '-') ? 2 : 1;
+        const size_t exponent = digitsFrom(raw, at);
+        if (exponent == at) {
+            return false;
+        }
+        at = exponent;
+    }
+    return at == raw.size();
+}
+
+} // namespace
 
 ProtocolServer::ProtocolServer(ServeFolders folders, ServeLimits limits, LineRunner run, MessageWriter write)
     : m_folders(std::move(folders)), m_limits(limits), m_run(std::move(run)), m_write(std::move(write)),
@@ -176,7 +219,13 @@ ProtocolServer::~ProtocolServer()
 int ProtocolServer::serve(const LineReader& read)
 {
     m_worker = std::thread([this]() { work(); });
-    while (const std::optional<std::string> line = read()) {
+    bool first = true;
+    for (std::optional<std::string> line = read(); line; line = read()) {
+        // a byte order mark in front of the input, as an editor or a shell may write one
+        if (constexpr std::string_view kMark = "\xEF\xBB\xBF"; first && line->starts_with(kMark)) {
+            line->erase(0, kMark.size());
+        }
+        first = false;
         handleLine(*line);
     }
     {
@@ -205,7 +254,7 @@ void ProtocolServer::answerFault(std::string_view line, const std::string& what)
     // cannot be written either is let go, and the next line is read
     try {
         const std::optional<std::string> raw = rawMember(line, "id");
-        sendError(raw.value_or(std::string(kNullId)), kInternalError, "Internal error: " + what);
+        sendError(raw && strictId(*raw) ? *raw : std::string(kNullId), kInternalError, "Internal error: " + what);
     } catch (...) {
     }
 }
@@ -218,8 +267,9 @@ void ProtocolServer::handleMessage(std::string_view line)
     if (line.find_first_not_of(" \t") == std::string_view::npos) {
         return; // no message
     }
-    if (!str::isUtf8(line)) {
-        sendError(std::string(kNullId), kParseError, "Parse error: the line is not UTF-8");
+    if (!str::isUtf8(line) || line.starts_with("\xEF\xBB\xBF")) {
+        // a byte order mark is passed by in front of the input alone (serve)
+        sendError(std::string(kNullId), kParseError, "Parse error: the line is not UTF-8 text of JSON");
         return;
     }
     const Result<json::Value> message = json::parse(line);
@@ -239,7 +289,13 @@ void ProtocolServer::handleMessage(std::string_view line)
         sendError(std::string(kNullId), kInvalidRequest, "Invalid Request: an id is a string or a number");
         return;
     }
-    const std::string rawId = hasId ? *rawMember(line, "id") : std::string(kNullId);
+    const std::optional<std::string> raw = hasId ? rawMember(line, "id") : std::optional<std::string>(kNullId);
+    if (!raw || (hasId && !strictId(*raw))) {
+        sendError(std::string(kNullId), kInvalidRequest,
+                  "Invalid Request: an id is a string or a number as JSON spells one, written back as it came");
+        return;
+    }
+    const std::string& rawId = *raw;
     if (message->get("jsonrpc").asString("") != "2.0" || !message->get("method").isString()) {
         sendError(rawId, kInvalidRequest, "Invalid Request: a request has jsonrpc 2.0 and a method");
         return;
