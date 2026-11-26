@@ -4,6 +4,7 @@
 #include <th/core/types.hpp>
 
 #include <QObject>
+#include <glm/vec3.hpp>
 
 #include <functional>
 #include <map>
@@ -87,6 +88,8 @@ private:
     void planCancelledRead();
     void planClipPacks();
     void planClock();
+    /// Opens a picture of the model in front in a tab of its own (m_texture).
+    void openModelPicture();
     void planKeysWhileRead();
     void planWalk(const std::string& kase);
     /// Brings `ref` to the front read afresh: `other` first, then `ref` with
@@ -151,6 +154,11 @@ private:
     std::string m_pack;
     std::optional<AssetRef> m_texture;
     std::optional<AssetRef> m_preview;
+    std::optional<AssetRef> m_firstPreview;
+    /// The frame rate the viewport said last (frameRateChanged).
+    double m_rate = 0.0;
+    /// The camera of the viewport before an input that must not reach it.
+    glm::vec3 m_eye{0.0f};
     u64 m_budgetVideoMb = 0;
     u64 m_budgetPrivateMb = 0;
 };

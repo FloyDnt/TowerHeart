@@ -20,6 +20,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QKeyEvent>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -70,6 +71,7 @@ KeptAudit::KeptAudit(TimedApplication& app, AppContext& context, MainWindow& win
     connect(m_quiet, &QTimer::timeout, this, &KeptAudit::next);
     connect(window.viewport(), &ViewportWidget::wholeFrameDrawn, m_quiet, qOverload<>(&QTimer::start));
     connect(&m_context, &AppContext::jobFinished, m_quiet, qOverload<>(&QTimer::start));
+    connect(window.viewport(), &ViewportWidget::frameRateChanged, this, [this](double fps) { m_rate = fps; });
     QTimer::singleShot(kDeadlineMs, this, [this]() {
         fault("the run never went quiet");
         finish();
@@ -605,16 +607,26 @@ void KeptAudit::planPreview()
             fault("no two models of " + model.file.generic_string() + " outside the strip");
             return;
         }
+        m_firstPreview = free[0];
         m_preview = free[1];
         m_context.openAssetAs(free[0], TabUse::Preview);
     });
     add(kase, [this, map]() { click(map); });
     add(kase, [this]() {
+        // the take-over has a scene to drop only when the first preview was kept
+        if (m_firstPreview && !m_context.keptScenes().holds(m_firstPreview->toString())) {
+            fault("the scene of the first preview was not kept: its take-over drops nothing");
+        }
         if (m_preview) {
             m_context.openAssetAs(*m_preview, TabUse::Preview); // the preview taken over by browsing
         }
     });
-    add(kase, [this, map]() { click(map); });
+    add(kase, [this, map]() {
+        if (m_firstPreview && m_context.keptScenes().holds(m_firstPreview->toString())) {
+            fault("the scene of the preview taken over is still kept");
+        }
+        click(map);
+    });
 }
 
 void KeptAudit::planKeysWhileRead()
@@ -631,6 +643,7 @@ void KeptAudit::planKeysWhileRead()
         m_context.keptScenes().drop(other.toString()); // read, so that a line stands over the map
         click(other);
         ViewportWidget* viewport = m_window.viewport();
+        m_eye = viewport->camera().position();
         const QPointF centre(viewport->width() / 2.0, viewport->height() / 2.0);
         QWheelEvent wheel(centre, viewport->mapToGlobal(centre), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
                           Qt::NoScrollPhase, false);
@@ -640,6 +653,9 @@ void KeptAudit::planKeysWhileRead()
         QCoreApplication::sendEvent(viewport, &press);
         QCoreApplication::sendEvent(viewport, &release);
         m_window.m_copyEntity->trigger();
+        if (viewport->camera().position() != m_eye) {
+            fault("the wheel moved the camera of the viewport behind the line of a read");
+        }
         if (!m_context.viewportReading()) {
             fault("the tab of " + std::string(m_window.m_tabs.title(*m_window.m_tabs.front())) + " was not read");
         }
@@ -673,21 +689,15 @@ void KeptAudit::planClock()
         m_context.setLooping(true);
         m_context.setPlaying(true);
     });
+    add(kase, [this]() { openModelPicture(); });
     add(kase, [this]() {
-        const std::shared_ptr<render::ModelScene>& scene = m_context.modelScene();
-        m_texture.reset();
-        for (const render::ModelPart& part : scene ? scene->parts : std::vector<render::ModelPart>{}) {
-            for (const project::AssetEntry* entry : m_context.catalog()->byKind(AssetKind::Texture)) {
-                if (!m_texture && !part.textureChunk.empty() && entry->chunk == part.textureChunk) {
-                    m_texture = m_context.catalog()->refOf(*entry);
-                }
-            }
+        // the picture is read by a job: the clock is read once it is in front
+        if (m_window.m_centre->currentWidget() == m_window.viewport() || m_window.viewport()->isVisible()) {
+            fault("the picture is not in front of the viewport");
         }
-        if (!m_texture) {
-            fault("no picture of the model in the catalog");
-            return;
+        if (m_rate != 0.0) {
+            fault(str::format("the frame rate of a clock that stands stays at {} fps", static_cast<int>(m_rate)));
         }
-        m_context.openAssetAs(*m_texture, TabUse::Kept);
         m_clock = m_context.player().timeUs();
     });
     add(kase, [this]() {
@@ -714,6 +724,24 @@ void KeptAudit::planClock()
             }
         }
     });
+}
+
+void KeptAudit::openModelPicture()
+{
+    const std::shared_ptr<render::ModelScene>& scene = m_context.modelScene();
+    m_texture.reset();
+    for (const render::ModelPart& part : scene ? scene->parts : std::vector<render::ModelPart>{}) {
+        for (const project::AssetEntry* entry : m_context.catalog()->byKind(AssetKind::Texture)) {
+            if (!m_texture && !part.textureChunk.empty() && entry->chunk == part.textureChunk) {
+                m_texture = m_context.catalog()->refOf(*entry);
+            }
+        }
+    }
+    if (!m_texture) {
+        fault("no picture of the model in the catalog");
+        return;
+    }
+    m_context.openAssetAs(*m_texture, TabUse::Kept);
 }
 
 void KeptAudit::planStepInPack()

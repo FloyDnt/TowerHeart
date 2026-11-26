@@ -1070,6 +1070,7 @@ void ViewportWidget::hideEvent(QHideEvent* event)
 {
     m_frameTimer->stop();
     m_paintedFrames = 0;
+    emit frameRateChanged(0.0); // no rate stays of a clock that stands, as syncFrameTimer() says it
     QOpenGLWidget::hideEvent(event);
 }
 
