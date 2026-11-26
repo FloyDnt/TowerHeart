@@ -297,9 +297,9 @@ private:
     /// The shared clips of the open model are matched; the open model may be
     /// kept when it leaves.
     bool m_matched = false;
-    /// What the open model was built from.
     /// How many packs of m_sources the build of the open model stamped itself.
     size_t m_builtPacks = 0;
+    /// What the open model was built from.
     KeptSources m_sources;
 };
 
