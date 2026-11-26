@@ -31,14 +31,15 @@ struct EntityReport
     const map::StageStates* stage = nullptr;
     /// The state of the structure pieces no stage sets (ExportOptions::mapStructureState).
     int structureState = kExportedState;
+    /// The helper boxes are drawn and kept (ExportOptions::helperBoxes): the
+    /// stand-in where a piece names it.
+    bool helperBoxes = false;
 
     /// The model an entity of `tpl` is drawn and exported with: map::drawnModel
     /// in the state the stage gives it, else in structureState (a destructible
-    /// prop in none: the model of its template).
+    /// prop in none: the model of its template); with helperBoxes, the stand-in
+    /// where the piece names it (map::standInModel).
     [[nodiscard]] std::string drawnModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const;
-    /// The stand-in where drawnModel draws nothing for it (map::standInModel):
-    /// what an export that keeps the helper boxes writes in its place.
-    [[nodiscard]] std::string standInModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const;
 };
 
 /// Lower case, singular name of an entity family, in the style

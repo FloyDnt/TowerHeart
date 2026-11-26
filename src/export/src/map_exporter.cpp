@@ -626,7 +626,7 @@ namespace {
 /// The entity CSV beside a scene, its pieces at the stage the scene went out at.
 std::string csvOf(const map::Map& map, const map::TemplateIndex& templates, const MapGltfScene& built)
 {
-    return buildEntityCsv(EntityReport{map, templates, &built.stage, built.structureState});
+    return buildEntityCsv(EntityReport{map, templates, &built.stage, built.structureState, built.helperBoxes});
 }
 
 /// The node of the layer the entities of a group hang under, made with the
@@ -642,23 +642,18 @@ int layerNode(GltfScene& scene, int& groupNode, const std::string& name)
     return groupNode;
 }
 
-/// The model an entity goes out with: the one it is drawn with (drawnModel),
-/// the stand-in where it names it and the helper boxes are kept; empty for
-/// none or without a template.
-std::string exportedModel(const EntityReport& report, const map::Entity& entity, const map::ObjectTemplate* tpl,
-                          const ExportOptions& options)
+/// The model an entity goes out with: the one the report names (drawnModel,
+/// the stand-in with the helper boxes kept); empty without a template.
+std::string exportedModel(const EntityReport& report, const map::Entity& entity, const map::ObjectTemplate* tpl)
 {
-    if (tpl == nullptr) {
-        return {};
-    }
-    const std::string standIn = options.helperBoxes ? report.standInModel(entity, *tpl) : std::string();
-    return !standIn.empty() ? standIn : report.drawnModel(entity, *tpl);
+    return tpl != nullptr ? report.drawnModel(entity, *tpl) : std::string();
 }
 
-/// The entity report of a scene: the stage and the structure state it goes out at.
+/// The entity report of a scene: the stage, the structure state and the
+/// helper boxes it goes out with.
 EntityReport reportOf(const MapGltfScene& built, const map::Map& map, const map::TemplateIndex& templates)
 {
-    return EntityReport{map, templates, &built.stage, built.structureState};
+    return EntityReport{map, templates, &built.stage, built.structureState, built.helperBoxes};
 }
 
 /// The structure state and the states ExportOptions::mapStage gives the
@@ -667,6 +662,7 @@ EntityReport reportOf(const MapGltfScene& built, const map::Map& map, const map:
 Status applyStage(const map::Map& map, const ExportOptions& options, MapGltfScene& built)
 {
     built.structureState = options.mapStructureState;
+    built.helperBoxes = options.helperBoxes;
     built.scene.extras.set("structureState", built.structureState);
     if (options.mapStage.empty()) {
         return Status::success();
@@ -795,7 +791,7 @@ Result<MapGltfScene> buildMapGltfScene(const map::Map& map, const map::TemplateI
                 entity.templateId != map::kNoTemplateId ? templates.find(entity.templateId) : nullptr;
             // a structure piece goes out with the model of the state the stage
             // gives it, else of the exported state
-            const std::string chunk = exportedModel(reportOf(built, map, templates), entity, tpl, options);
+            const std::string chunk = exportedModel(reportOf(built, map, templates), entity, tpl);
             if (entity.templateId == map::kNoTemplateId) {
                 ++built.counts.noTemplateId;
             } else if (tpl == nullptr) {
@@ -1125,7 +1121,7 @@ json::Value mapSceneToJson(const map::Map& map, const map::TemplateIndex& templa
             value.set("target", entity.targetId);
             value.set("link", entity.linkId);
             value.set("script", entity.scriptName);
-            addResolvedEntityFields(value, entity, EntityReport{map, templates, &built.stage, built.structureState});
+            addResolvedEntityFields(value, entity, reportOf(built, map, templates));
             if (flat < built.placements.size()) {
                 const MapEntityPlacement& placement = built.placements[flat];
                 value.set("placement", placementName(placement.kind));

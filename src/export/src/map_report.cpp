@@ -81,13 +81,9 @@ const map::Entity* findMapEntity(const map::Map& map, u32 id)
 std::string EntityReport::drawnModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const
 {
     const map::StageStates none;
-    return map::drawnModel(tpl, (stage != nullptr ? *stage : none).shownState(entity, structureState));
-}
-
-std::string EntityReport::standInModel(const map::Entity& entity, const map::ObjectTemplate& tpl) const
-{
-    const map::StageStates none;
-    return map::standInModel(tpl, (stage != nullptr ? *stage : none).shownState(entity, structureState));
+    const std::optional<int> shown = (stage != nullptr ? *stage : none).shownState(entity, structureState);
+    const std::string standIn = helperBoxes ? map::standInModel(tpl, shown) : std::string();
+    return !standIn.empty() ? standIn : map::drawnModel(tpl, shown);
 }
 
 void addResolvedEntityFields(json::Value& entityJson, const map::Entity& entity, const EntityReport& report)

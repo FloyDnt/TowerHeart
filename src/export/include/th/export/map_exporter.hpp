@@ -135,6 +135,9 @@ struct MapGltfScene
     int structureState = kExportedState;
     /// The states ExportOptions::mapStage gives the pieces; empty for none.
     map::StageStates stage;
+    /// The helper boxes kept (ExportOptions::helperBoxes): the stand-in goes
+    /// out where a piece names it, and the report names it.
+    bool helperBoxes = false;
 };
 
 /// Builds the scene of one map: the landscape as one mesh with its baked

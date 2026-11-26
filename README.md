@@ -1036,7 +1036,7 @@ sets state N. The window exports a map that is open as its tab shows it: its Str
 the meta ints of it (`--export` with `--open` takes the ones the switches give). A model, and every model of a
 map, goes out without its helper boxes where it has another mesh, and a piece that draws the stand-in of the Tower
 goes out without a model (`drawnModel` empty); `--helper-boxes` keeps both, as an export from the window does while
-*View → Helper Boxes* is on. Beside the scene lie the
+*View → Helper Boxes* is on, and the table beside the scene then names the stand-in in `drawnModel`. Beside the scene lie the
 entities of the map as CSV and JSON - the same table `map --csv` prints - with the lighting of the
 map, its water and the counts of the run; the water of a map that stores no level is marked as the
 inference it is. Anything no format exporter reads is written as the bytes of its record, exactly

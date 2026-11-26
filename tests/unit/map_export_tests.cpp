@@ -1125,6 +1125,59 @@ TEST_CASE("the tower goes out with the models of its pieces in state 0", "[map][
     checkDrawnModels(out / "Maps" / "Tower" / "map", *parsed, *index);
 }
 
+TEST_CASE("the report of the tower exported with the helper boxes names the stand-in it wrote", "[map][export][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const map::TemplateIndex* index = th::test::TemplateFixture::instance().index();
+    REQUIRE(index != nullptr);
+    const Result<map::Map> parsed = map::loadMap(th::test::mapFile(root, "Tower", "Tower.omp"));
+    REQUIRE(parsed);
+    std::unique_ptr<th::test::Installation> installation = th::test::openInstallation(root);
+    REQUIRE(installation);
+    ExportContext context;
+    context.gameRoot = root;
+    context.packs = &installation->packs;
+    context.catalog = installation->catalog.get();
+    context.templates = sharedIndex(index);
+    ExportOptions options;
+    options.mapTerrainTexture = 0;
+    options.helperBoxes = true;
+    std::vector<std::string> warnings;
+    const Result<MapGltfScene> built = buildMapGltfScene(*parsed, *index, context, options, warnings);
+    REQUIRE(built);
+    // VISIONBLOCK went out with the stand-in, and its report says so (it named
+    // nothing before); the report of an export without the boxes names nothing
+    const json::Value scene = mapSceneToJson(*parsed, *index, *built, context);
+    size_t named = 0;
+    for (const json::Value& group : scene.get("groups").asArray()) {
+        for (const json::Value& entity : group.get("entities").asArray()) {
+            named += entity.get("drawnModel").asString() == map::kStateStandIn ? 1 : 0;
+            if (entity.get("id").asInt() == 33'554'648) {
+                CHECK(entity.get("drawnModel").asString() == std::string(map::kStateStandIn));
+            }
+        }
+    }
+    CHECK(named == 82); // the pieces it went out at
+    // the table beside the scene, drawnModel the last column
+    const std::string csv = buildEntityCsv(EntityReport{*parsed, *index, &built->stage, built->structureState, true});
+    const size_t row = csv.find("\n33554648,");
+    REQUIRE(row != std::string::npos);
+    const std::string line = csv.substr(row + 1, csv.find('\n', row + 1) - row - 1);
+    CHECK(line.ends_with("," + std::string(map::kStateStandIn)));
+    const map::ObjectTemplate* vision = nullptr;
+    for (const map::EntityGroup& group : parsed->groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (entity.id == 33'554'648) {
+                vision = index->find(entity.templateId);
+                CHECK(EntityReport{*parsed, *index}.drawnModel(entity, *vision).empty());
+                CHECK(EntityReport{*parsed, *index, nullptr, 0, true}.drawnModel(entity, *vision) ==
+                      std::string(map::kStateStandIn));
+            }
+        }
+    }
+    CHECK(vision != nullptr);
+}
+
 TEST_CASE("the tower goes out at the structure state and the meta ints of its tab", "[map][export][stage][game]")
 {
     const std::filesystem::path root = th::test::gameRootOrSkip();
