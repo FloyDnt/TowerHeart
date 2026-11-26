@@ -31,6 +31,7 @@ add_executable(th_tests
     unit/cli_commands_tests.cpp
     unit/cli_quests_tests.cpp
     unit/cli_child_tests.cpp
+    unit/cli_serve_tools_tests.cpp
     unit/shortcut_table_tests.cpp
     unit/console_log_tests.cpp
     unit/app_settings_tests.cpp
