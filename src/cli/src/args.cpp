@@ -350,10 +350,55 @@ void fillArgs(const cxxopts::ParseResult& result, const Command* running, Args& 
     }
 }
 
+/// The line with every value behind `--name=` that holds a line break held
+/// aside: the reader of cxxopts takes no line break there, as two words it
+/// does. The token keeps its place with a mark and the number of the value,
+/// so the order of the options and the last value of one given twice stand.
+struct HeldValues
+{
+    std::vector<std::string> words;
+    std::vector<char*> argv;
+    std::vector<std::string> held;
+};
+
+constexpr std::string_view kHeldMark = "\x1F";
+
+HeldValues holdLineBreaks(int argc, char** argv)
+{
+    HeldValues line;
+    for (int i = 0; i < argc; ++i) {
+        std::string word(argv[i]);
+        const size_t equals = word.find('=');
+        if (i > 0 && word.starts_with("--") && equals != std::string::npos &&
+            word.find_first_of("\r\n", equals) != std::string::npos) {
+            line.held.push_back(word.substr(equals + 1));
+            word = word.substr(0, equals + 1) + std::string(kHeldMark) + std::to_string(line.held.size() - 1);
+        }
+        line.words.push_back(std::move(word));
+    }
+    for (std::string& word : line.words) {
+        line.argv.push_back(word.data());
+    }
+    return line;
+}
+
+void restoreHeld(Args& args, const std::vector<std::string>& held)
+{
+    for (auto& [name, value] : args.options) {
+        if (value.starts_with(kHeldMark)) {
+            const std::optional<long long> index = readNumber(std::string_view(value).substr(kHeldMark.size()));
+            value = index && *index >= 0 && static_cast<size_t>(*index) < held.size() ? held[*index] : value;
+        }
+    }
+}
+
 } // namespace
 
 Args parseArgs(int argc, char** argv)
 {
+    HeldValues held = holdLineBreaks(argc, argv);
+    argc = static_cast<int>(held.argv.size());
+    argv = held.argv.data();
     const LineShape shape = lineShape(argc, argv);
     const Command* running = findDescribed(shape.words.empty() ? std::string() : shape.words[0],
                                            shape.words.size() > 1 ? shape.words[1] : std::string());
@@ -370,6 +415,7 @@ Args parseArgs(int argc, char** argv)
     if (args.exitCode >= 0) {
         return args;
     }
+    restoreHeld(args, held.held); // the repeatable ones taken out already
     cxxopts::ParseResult result;
     try {
         result = opts.parse(static_cast<int>(rest.size()), rest.data());
@@ -378,6 +424,7 @@ Args parseArgs(int argc, char** argv)
         return args;
     }
     fillArgs(result, running, args);
+    restoreHeld(args, held.held);
     args.described = running;
     return args;
 }

@@ -235,3 +235,22 @@ TEST_CASE("an option a command asks for that its description does not list is a 
     CHECK(captured(stderr, "drift_failed.txt", [&] { code = cli::reportUndeclared(args, 2); }) == error);
     CHECK(code == 2);
 }
+
+TEST_CASE("a value behind = may hold a line break, and the last value of an option given twice counts", "[cli]")
+{
+    const std::string lf(1, static_cast<char>(10));
+    const std::string cr(1, static_cast<char>(13));
+    const std::string tab(1, static_cast<char>(9));
+    const std::string text = "a" + lf + "b" + cr + "c" + tab + "d";
+    const cli::Args set = argsOf({"lab", "set", "f.psp", "--walk=1" + lf + "2", "--value=" + text, "--out", "o"});
+    CHECK(set.get("walk") == "1" + lf + "2");
+    CHECK(set.get("value") == text);
+    CHECK(argsOf({"lab", "set", "f.psp", "--walk", "1", "--value=--x" + lf, "--out", "o"}).get("value") == "--x" + lf);
+    CHECK(argsOf({"lab", "schema", "--class=a" + lf, "--class", "b"}).get("class") == "b");
+    CHECK(argsOf({"lab", "schema", "--class", "b", "--class=a" + lf}).get("class") == "a" + lf);
+    // a repeatable option keeps each value in order
+    CHECK(argsOf({"mod", "recipe", "f", "--game", "g", "--set=x" + cr + lf + "y", "--set", "z", "--out", "o"})
+              .getAll("set") == std::vector<std::string>{"x" + cr + lf + "y", "z"});
+    // an argument holds one as it is
+    CHECK(argsOf({"sound", "p.prp", "a" + lf + "b"}).positional.back() == "a" + lf + "b");
+}

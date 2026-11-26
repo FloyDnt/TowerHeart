@@ -637,6 +637,26 @@ TEST_CASE("thcli serve answers a file of requests on stdin and ends with 0", "[c
     CHECK(errorCode(sink.replyTo("5")) == -32602);
 }
 
+TEST_CASE("thcli serve carries a line feed, a carriage return and a tab in a text and in an argument", "[cli]")
+{
+    // the escapes of JSON, made here so that no control character stands in the source
+    const std::string slash(1, static_cast<char>(92));
+    const std::string breaks = "x" + slash + "ny" + slash + "rz" + slash + "tw";
+    const std::vector<std::string> lines =
+        servedByExecutable({kInitialize, call("1", "lab_schema", R"({"class":")" + breaks + R"("})"),
+                            call("2", "sound_record", R"({"pack":"game:x.prp","chunk_name":")" + breaks + R"("})")});
+    if (lines.empty()) {
+        SKIP("no thcli.exe beside the tests");
+    }
+    Sink sink;
+    for (const std::string& line : lines) {
+        sink.write(line);
+    }
+    // the command line took both lines: they ran and failed for their data, no usage
+    CHECK(textOf(sink.replyTo("1")).get("error").get("kind").asString() == "failed");
+    CHECK(textOf(sink.replyTo("2")).get("error").get("kind").asString() == "failed");
+}
+
 TEST_CASE("thcli serve ends a line at its line feed whatever bytes it holds", "[cli]")
 {
     const std::vector<std::string> lines =
