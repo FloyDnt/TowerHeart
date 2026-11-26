@@ -541,7 +541,8 @@ command) prints the part of one command, equal to its place in the whole. The me
   same members; a command with subcommands has no forms of its own).
 
 A form has `id` (stable: `lab.set.walk`), `usage` (one line), `description`, `arguments`, `options`, `json`
-(whether it takes `--json`), `writes` (whether it writes a file or a folder) and `written` (the arguments and
+(whether it takes `--json`: every form does but those of `serve`, whose stdout carries the messages of the
+protocol), `writes` (whether it writes a file or a folder) and `written` (the arguments and
 options that name what it writes, as the usage spells them: `<out.tga>`, `--out`). An argument has `name`,
 `spelling` (as the usage spells it), `kind`, `required` and `meaning`, in the order the command takes them.
 An option has `name` (without the dashes), `kind`, `placeholder` (its value as the usage spells it, empty for
@@ -549,7 +550,8 @@ a flag), `choices` (the values of a choice), `required`, `repeatable`, `group` (
 exactly one is given share a group, empty for the others) and `meaning`.
 
 The kinds: `flag` (an option without a value), `game-root` (the folder of an installation, read only), `file`
-(a file the command reads), `file-or-root` (a file, or a game root that stands for a file of it), `cache` (a
+(a file the command reads), `file-or-root` (a file, or a game root that stands for a file of it), `folder` (a folder the command reads
+files under, the `--read` of `serve`), `cache` (a
 folder the command keeps an index in and writes it to when it is stale), `out-file` and `out-folder` (what the
 command writes), `number` (a whole number: decimal, or hexadecimal behind `0x`, with a sign in front if any; a
 leading zero does not make it octal, `010` is ten and `08` eight), `text` and `choice`. Every value of the kind
@@ -915,6 +917,26 @@ Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record
   [20] chunk @1946818 +23  "[FIRE_BEETLE]OBJ\10"
   [21] name @1946841 +16  "Green_Beetle"
 ```
+
+### Serve the tool to a client program
+
+`thcli serve` speaks the Model Context Protocol on its standard streams, so that a client program can drive the
+tool: every form of every command but `help` and `serve` is a tool whose input schema is made from the
+description of the form, and a call runs the line of that form with `--json` as a child process of the server
+and answers with its JSON document. The server is bound to one installation; without `--work` only the forms
+that only read are tools, with it the forms that write are tools too and write below that folder. A path a call
+reads has to lie under the game root, the work folder or a folder of `--read`, one it writes under the work
+folder; anything else is refused before a line runs. One call runs at a time, within `--max-result` bytes
+(262 144 unless given) and `--timeout` seconds (600).
+
+```powershell
+thcli help serve
+thcli serve <game root> --work <folder> [--read <folder>]... [--max-result <bytes>] [--timeout <seconds>]
+```
+
+The page [guide/server.md](guide/server.md) says how a client starts it, how the tools and their inputs are
+made, how a path is written, the result of a call and the kinds of its errors, the limits and what the server
+does not do.
 
 ### Options
 
