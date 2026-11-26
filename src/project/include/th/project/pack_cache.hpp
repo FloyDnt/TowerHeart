@@ -115,6 +115,7 @@ private:
     };
 
     void evictLocked();
+    void clearLocked();
     /// The pack shown for the path key, null when none is.
     [[nodiscard]] std::shared_ptr<const container::Pack> shownPack(const std::string& key) const;
 

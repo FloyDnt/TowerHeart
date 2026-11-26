@@ -219,23 +219,28 @@ bool PackCache::shows(const std::filesystem::path& path) const
 
 std::vector<std::shared_ptr<const container::Pack>> PackCache::release()
 {
+    // one lock: an open between taking the packs and dropping the entries
+    // would find an entry whose stamp matches and no pack in it
     std::vector<std::shared_ptr<const container::Pack>> held;
-    {
-        std::lock_guard lock(m_mutex);
-        for (auto& [key, entry] : m_entries) {
-            held.push_back(std::move(entry.pack));
-        }
-        for (auto& [key, pack] : m_shown) {
-            held.push_back(std::move(pack));
-        }
+    std::lock_guard lock(m_mutex);
+    for (auto& [key, entry] : m_entries) {
+        held.push_back(std::move(entry.pack));
     }
-    clear();
+    for (auto& [key, pack] : m_shown) {
+        held.push_back(std::move(pack));
+    }
+    clearLocked();
     return held;
 }
 
 void PackCache::clear()
 {
     std::lock_guard lock(m_mutex);
+    clearLocked();
+}
+
+void PackCache::clearLocked()
+{
     m_entries.clear();
     m_shown.clear();
     m_totalBytes = 0;

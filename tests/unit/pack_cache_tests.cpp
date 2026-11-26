@@ -7,6 +7,7 @@
 #include <th/project/pack_cache.hpp>
 
 #include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cstdlib>
@@ -439,5 +440,34 @@ TEST_CASE("PackCache hands the packs it held to whoever releases it, and keeps n
     CHECK(cache.stats().totalBytes == 0);
     CHECK(cache.stats().misses == 0);
     held.clear();
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("PackCache never hands out the empty place a release leaves", "[packs]")
+{
+    // a release that moved the packs out under one lock and cleared under a
+    // second left the entries between the two with their stamps and no pack:
+    // an open there was handed a null pack as a success
+    const std::filesystem::path folder = scratchFolder("th_pack_cache_release_race");
+    const std::filesystem::path beetle = writePack(folder, "Beetle.prp", 1, 3);
+    project::PackCache cache;
+    std::atomic<bool> done{false};
+    std::atomic<int> nulls{0};
+    std::atomic<int> opens{0};
+    std::thread worker([&]() {
+        while (!done.load()) {
+            Result<std::shared_ptr<const container::Pack>> pack = cache.open(beetle);
+            nulls += pack && *pack == nullptr ? 1 : 0;
+            ++opens;
+        }
+    });
+    for (int round = 0; round < 20'000; ++round) {
+        REQUIRE(cache.open(beetle));
+        std::vector<std::shared_ptr<const container::Pack>> held = cache.release();
+    }
+    done = true;
+    worker.join();
+    INFO("opens of the worker " << opens.load());
+    CHECK(nulls.load() == 0);
     std::filesystem::remove_all(folder);
 }
