@@ -1,3 +1,4 @@
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 
@@ -40,6 +41,9 @@ bool isReservedDeviceName(std::string_view stem)
 
 Result<Bytes> readAll(const std::filesystem::path& path)
 {
+    if (Status fenced = mayRead(path); !fenced) {
+        return fenced.error();
+    }
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
     if (ec) {
@@ -58,6 +62,9 @@ Result<Bytes> readAll(const std::filesystem::path& path)
 
 Result<Bytes> readHead(const std::filesystem::path& path, u64 count)
 {
+    if (Status fenced = mayRead(path); !fenced) {
+        return fenced.error();
+    }
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
         return Error("cannot open " + pathText(path));
@@ -70,6 +77,9 @@ Result<Bytes> readHead(const std::filesystem::path& path, u64 count)
 
 Status writeAll(const std::filesystem::path& path, ByteSpan data)
 {
+    if (Status fenced = mayWrite(path); !fenced) {
+        return fenced;
+    }
     std::ofstream stream(path, std::ios::binary | std::ios::trunc);
     if (!stream) {
         return Error("cannot create " + pathText(path));
@@ -88,6 +98,9 @@ Status writeText(const std::filesystem::path& path, std::string_view text)
 
 Status ensureDirectory(const std::filesystem::path& path)
 {
+    if (Status fenced = mayWrite(path); !fenced) {
+        return fenced;
+    }
     std::error_code ec;
     std::filesystem::create_directories(path, ec);
     if (ec) {

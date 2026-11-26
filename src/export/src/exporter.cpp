@@ -1,4 +1,5 @@
 #include <th/core/content_root.hpp>
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/export/action_exporter.hpp>
 #include <th/export/exporter.hpp>
@@ -116,8 +117,9 @@ Result<std::shared_ptr<const map::TemplateIndex>> ExportContext::templateIndex()
         // a cold pass reads every pack of the installation, so the index is
         // kept between runs the way the map command of the command line tool
         // keeps its own, checked against the size and the time of every pack
-        const std::filesystem::path cacheFile = std::filesystem::temp_directory_path() / "th_export" / "templates.bin";
-        Result<map::TemplateIndex> built = map::TemplateIndex::buildCached(files, cacheFile);
+        const std::optional<std::filesystem::path> cacheFile = file::indexFile("th_export", "templates.bin");
+        Result<map::TemplateIndex> built =
+            cacheFile ? map::TemplateIndex::buildCached(files, *cacheFile) : map::TemplateIndex::build(files);
         if (!built) {
             return built.error();
         }

@@ -1,4 +1,5 @@
 #include <th/core/content_root.hpp>
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 
@@ -54,7 +55,10 @@ const char* contentKindName(ContentKind kind)
     return "?";
 }
 
-ContentRoot::ContentRoot(std::filesystem::path root) : m_root(std::move(root)), m_valid(looksLikeGameRoot(m_root)) {}
+// a fenced run takes no root outside its folders to read: it would list it
+ContentRoot::ContentRoot(std::filesystem::path root)
+    : m_root(std::move(root)), m_valid(file::mayRead(m_root) && looksLikeGameRoot(m_root))
+{}
 
 bool ContentRoot::looksLikeGameRoot(const std::filesystem::path& path)
 {

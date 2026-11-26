@@ -117,7 +117,7 @@ TEST_CASE("a tool has a property per argument and option, none for the game root
                 continue;
             }
             expected.push_back(*cli::propertyOf(argument));
-            if (argument.required && argument.kind != Kind::FileOrRoot) {
+            if (cli::requiredInTool(argument)) {
                 needed.push_back(expected.back());
             }
         }
@@ -143,6 +143,10 @@ TEST_CASE("a tool has a property per argument and option, none for the game root
         CHECK(std::set<std::string>(expected.begin(), expected.end()).size() == expected.size());
         CHECK(stringsOf(schema.get("required")) == needed);
     }
+    // a path written is never left to a default of the form
+    CHECK(stringsOf(
+              cli::toolJson(toolNamed(cli::toolsFor(withWork()), "extract_one")).get("inputSchema").get("required")) ==
+          std::vector<std::string>{"pack", "chunk", "out"});
     CHECK(rootArguments == 19);
     CHECK(rootNeeded == 3);
     CHECK(rootSwitches == 6);

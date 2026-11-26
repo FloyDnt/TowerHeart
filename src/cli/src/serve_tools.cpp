@@ -157,7 +157,7 @@ json::Value inputSchema(const Form& form)
     for (const Argument& argument : form.arguments) {
         if (const std::optional<std::string> name = propertyOf(argument)) {
             properties.set(*name, argumentSchema(argument));
-            if (argument.required && argument.kind != Kind::FileOrRoot) {
+            if (requiredInTool(argument)) {
                 required.push(*name);
             }
         }
@@ -215,6 +215,11 @@ std::vector<Tool> toolsFor(const ServeFolders& folders)
         }
     }
     return tools;
+}
+
+bool requiredInTool(const Argument& argument)
+{
+    return argument.kind != Kind::FileOrRoot && (argument.required || isWritten(argument.kind));
 }
 
 std::optional<std::string> propertyOf(const Argument& argument)

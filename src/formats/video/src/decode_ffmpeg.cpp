@@ -5,6 +5,7 @@
 
 #include "ffmpeg.hpp"
 
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/video/video.hpp>
 
@@ -353,6 +354,9 @@ bool videoSupportAvailable()
 
 Result<std::unique_ptr<VideoDecoder>> open(const std::filesystem::path& path)
 {
+    if (Status fenced = file::mayRead(path); !fenced) {
+        return fenced.error();
+    }
     return FFmpegDecoder::make(path);
 }
 

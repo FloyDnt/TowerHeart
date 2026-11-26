@@ -13,8 +13,11 @@
 #include <vector>
 
 #if defined(_WIN32)
+// clang-format off
+#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
+// clang-format on
 #endif
 
 namespace th::cli {
@@ -92,6 +95,25 @@ void stdoutMessage(const std::string& message)
     std::fflush(stdout);
 }
 
+/// The fence of the server told to the line of every call through the
+/// environment the children inherit: the folders to read, the folder to write
+/// (none without a work folder, so a line writes nothing).
+void tellFence(const file::Fence& fence)
+{
+#if defined(_WIN32)
+    std::wstring reads;
+    for (const file::FencedFolder& folder : fence.reads) {
+        reads += (reads.empty() ? L"" : L";") + folder.resolved.wstring();
+    }
+    const std::wstring readName(file::kReadFoldersVariable.begin(), file::kReadFoldersVariable.end());
+    const std::wstring writeName(file::kWriteFolderVariable.begin(), file::kWriteFolderVariable.end());
+    SetEnvironmentVariableW(readName.c_str(), reads.c_str());
+    SetEnvironmentVariableW(writeName.c_str(), fence.writes.empty() ? nullptr : fence.writes.front().resolved.c_str());
+#else
+    (void)fence;
+#endif
+}
+
 } // namespace
 
 const Description kServeDescription{
@@ -123,9 +145,16 @@ int runServe(const Args& args)
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+    tellFence(folders->fence);
+    // a line starts in the work folder, else in the game root, which it may not write
     const std::filesystem::path executable = *program;
-    LineRunner run = [executable](const std::vector<std::string>& words, const ChildLimits& limits,
-                                  const std::atomic<bool>& stop) { return runChild(executable, words, limits, stop); };
+    const std::filesystem::path start = folders->work.value_or(folders->gameRoot);
+    LineRunner run = [executable, start](const std::vector<std::string>& words, const ChildLimits& limits,
+                                         const std::atomic<bool>& stop) {
+        ChildLimits inFolder = limits;
+        inFolder.folder = start;
+        return runChild(executable, words, inFolder, stop);
+    };
     const ServeLimits limits{static_cast<size_t>(maxResult), std::chrono::seconds(timeout)};
     ProtocolServer server(std::move(*folders), limits, std::move(run), stdoutMessage);
     return server.serve(stdinLine);

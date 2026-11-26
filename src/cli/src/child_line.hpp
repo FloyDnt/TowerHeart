@@ -34,6 +34,8 @@ struct ChildLimits
     size_t keptOut = std::numeric_limits<size_t>::max();
     /// The last bytes of stderr kept.
     size_t keptErrorTail = 16384;
+    /// The current folder of the child; that of this process when empty.
+    std::filesystem::path folder = {};
 };
 
 /// How a child ended and what it printed.

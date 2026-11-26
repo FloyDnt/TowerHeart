@@ -121,7 +121,8 @@ Status openStreams(ChildHandles& handles)
 /// The child created suspended with exactly the three handles of its streams
 /// to inherit, put into the job, then let run. The ends of its streams this
 /// process held are closed, so the pipes end when the child does.
-Status startChild(ChildHandles& handles, const std::filesystem::path& program, const std::vector<std::string>& words)
+Status startChild(ChildHandles& handles, const std::filesystem::path& program, const std::vector<std::string>& words,
+                  const std::filesystem::path& folder)
 {
     std::wstring line = childCommandLine(program, words);
     SIZE_T size = 0;
@@ -142,9 +143,10 @@ Status startChild(ChildHandles& handles, const std::filesystem::path& program, c
     PROCESS_INFORMATION process{};
     const BOOL listed = UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
                                                   sizeof inherited, nullptr, nullptr);
-    const BOOL created = listed && CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE,
-                                                  CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-                                                  nullptr, nullptr, &info.StartupInfo, &process);
+    const BOOL created =
+        listed && CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE,
+                                 CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                                 folder.empty() ? nullptr : folder.c_str(), &info.StartupInfo, &process);
     const Error failure = windowsError(listed ? "CreateProcess" : "UpdateProcThreadAttribute");
     DeleteProcThreadAttributeList(attributes);
     ChildHandles::close(handles.outWrite);
@@ -255,7 +257,7 @@ Result<ChildRun> runChild(const std::filesystem::path& program, const std::vecto
     if (const Status opened = openStreams(handles); !opened) {
         return opened.error();
     }
-    if (const Status started = startChild(handles, program, words); !started) {
+    if (const Status started = startChild(handles, program, words, limits.folder); !started) {
         return started.error();
     }
     StreamSink out{handles.outRead, limits.keptOut, false};

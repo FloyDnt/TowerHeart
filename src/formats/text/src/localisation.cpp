@@ -1,6 +1,7 @@
 #include <th/container/list.hpp>
 #include <th/container/pack.hpp>
 #include <th/core/content_root.hpp>
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
 #include <th/text/localisation.hpp>
@@ -44,7 +45,7 @@ std::vector<std::filesystem::path> encryptedTextFiles(const std::filesystem::pat
     std::vector<std::filesystem::path> files;
     std::error_code error;
     for (const std::filesystem::path& dir : {root / "Language", root / "Language" / "Apps"}) {
-        if (!std::filesystem::is_directory(dir, error)) {
+        if (!file::mayRead(dir) || !std::filesystem::is_directory(dir, error)) {
             continue;
         }
         for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(dir, error)) {

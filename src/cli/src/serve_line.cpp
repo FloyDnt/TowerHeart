@@ -204,7 +204,7 @@ Status addArgumentWords(const Form& form, const json::Value& given, LineWords& l
             continue;
         }
         if (!given.has(*name)) {
-            if (argument.required) {
+            if (requiredInTool(argument)) {
                 return refusal(CallFault::Arguments, "the call needs " + *name);
             }
             skipped = skipped.empty() ? *name : skipped;
@@ -320,6 +320,30 @@ Status checkProperties(const Form& form, const json::Value& given)
     return {};
 }
 
+/// The folders as the fence of the line of a call: to read the game root, the
+/// work folder and each folder to read, to write the work folder; each as given
+/// and as resolved. A folder whose path holds `;` cannot be told to a line.
+Result<ServeFolders> fencedFolders(ServeFolders folders, const std::filesystem::path& gameRoot,
+                                   const std::optional<std::filesystem::path>& work,
+                                   const std::vector<std::filesystem::path>& reads)
+{
+    std::vector<std::filesystem::path> given{gameRoot};
+    if (work) {
+        given.push_back(*work);
+    }
+    given.insert(given.end(), reads.begin(), reads.end());
+    for (const std::filesystem::path& folder : given) {
+        if (folder.wstring().find(L';') != std::wstring::npos) {
+            return Error("a folder whose path holds ; cannot be named to the line of a call: " + file::toUtf8(folder));
+        }
+        folders.fence.reads.push_back(file::fencedFolder(folder));
+    }
+    if (work) {
+        folders.fence.writes.push_back(file::fencedFolder(*work));
+    }
+    return folders;
+}
+
 } // namespace
 
 std::string_view callFaultName(CallFault fault)
@@ -351,7 +375,7 @@ Result<ServeFolders> serveFolders(const std::filesystem::path& gameRoot,
         }
         folders.reads.push_back(followed(std::filesystem::absolute(read, error)));
     }
-    return folders;
+    return fencedFolders(std::move(folders), gameRoot, work, reads);
 }
 
 Result<std::filesystem::path> resolvedPath(std::string_view value, Access access, const ServeFolders& folders)
