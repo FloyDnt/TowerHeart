@@ -52,6 +52,9 @@ public:
     /// with "confirm=1" for the step without the question; it lands on the
     /// material the Inspector shows, or the next one it shows.
     void applyMaterialSwitch(const QString& settings);
+    /// The title over the asset part: the name of the asset shown, or what
+    /// stands there while none is.
+    [[nodiscard]] QString title() const;
 
 private:
     void show(const project::AssetEntry* asset);

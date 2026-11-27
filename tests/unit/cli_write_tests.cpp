@@ -10,6 +10,7 @@
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/image/png.hpp>
+#include <th/video/video.hpp>
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -167,8 +168,17 @@ TEST_CASE("every form that writes names with --json each file it wrote, and writ
         REQUIRE(file::writeAll(folder / "gate.lua", asBytes("OpenGate(\"GATE_01\")\n")));
         REQUIRE(file::writeAll(folder / "brick.png", brickPng()));
     }
+    // a form whose decoder this binary was built without is left out, and the case says which
+    std::set<std::string_view> notHeld;
+    if (!video::videoSupportAvailable()) {
+        notHeld.insert("video.frame");
+        WARN("left out, this binary decodes no video: video.frame");
+    }
     std::set<std::string_view> covered;
     for (const WritingLine& writing : kLines) {
+        if (notHeld.contains(writing.form)) {
+            continue;
+        }
         INFO(writing.form);
         std::vector<std::string> line = lineOf(writing, game, asJson);
         cli::Args fitted = argsOf(line);
@@ -194,7 +204,8 @@ TEST_CASE("every form that writes names with --json each file it wrote, and writ
     }
     std::set<std::string_view> writing;
     for (const th::test::cli::NamedForm& named : everyForm()) {
-        if (named.form->writes) {
+        // the server with a work folder writes through the lines of its calls, which are covered here
+        if (named.form->writes && named.form->id != "serve.work" && !notHeld.contains(named.form->id)) {
             writing.insert(named.form->id);
         }
     }

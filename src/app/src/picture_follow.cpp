@@ -2,9 +2,9 @@
 
 namespace th::app {
 
-PictureFollow::Step PictureFollow::changed(const std::string& key, bool drew, bool front)
+PictureFollow::Step PictureFollow::changed(const std::string& key, bool reads, bool front)
 {
-    if (!drew) {
+    if (!reads) {
         return Step::None;
     }
     if (front) {

@@ -104,7 +104,7 @@ TEST_CASE("the manifest names the tool, its contract and every command of the ta
     CHECK(manifest.get("tool").asString() == "thcli");
     CHECK(manifest.get("version").asString() == kVersionString);
     CHECK(manifest.get("contract").asInt() == cli::kContract);
-    CHECK(manifest.get("contract").asInt() == 16);
+    CHECK(manifest.get("contract").asInt() == 17);
     std::vector<long long> codes;
     for (const json::Value& code : manifest.get("exitCodes").asArray()) {
         codes.push_back(code.get("code").asInt());
@@ -112,8 +112,8 @@ TEST_CASE("the manifest names the tool, its contract and every command of the ta
     }
     CHECK(codes == std::vector<long long>{0, 1, 2});
     CHECK(names(manifest.get("kinds"), "name") == std::vector<std::string>{"flag", "game-root", "file", "file-or-root",
-                                                                           "cache", "out-file", "out-folder", "number",
-                                                                           "text", "choice"});
+                                                                           "folder", "file-chunk", "cache", "out-file",
+                                                                           "out-folder", "number", "text", "choice"});
     CHECK(names(manifest.get("commonOptions"), "name") == std::vector<std::string>{"verbose", "quiet", "log", "help"});
 
     const json::Value::Array& commands = manifest.get("commands").asArray();
@@ -167,9 +167,9 @@ TEST_CASE("json is true for exactly the forms whose options hold it, writes for 
             }
         }
     }
-    CHECK(forms == 61);
-    // every form takes --json
-    CHECK(withJson == forms);
+    CHECK(forms == 63);
+    // every form takes --json but the two of serve, whose stdout carries the messages of the protocol
+    CHECK(withJson == forms - 2);
 }
 
 TEST_CASE("the manifest of one command or subcommand equals its part of the whole", "[cli]")

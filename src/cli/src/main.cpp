@@ -1,5 +1,6 @@
 #include "commands.hpp"
 
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 
@@ -52,6 +53,9 @@ std::vector<std::string> utf8CommandLineArgs()
 int main(int argc, char** argv)
 {
     using namespace th::cli;
+    // the folders a run may read and write, when the environment names them (a
+    // child of thcli serve always is told them): every file opened holds to them
+    th::file::setFence(th::file::fenceFromEnvironment());
 #if defined(_WIN32)
     SetConsoleOutputCP(CP_UTF8);
     std::vector<std::string> owned = utf8CommandLineArgs();

@@ -1,3 +1,4 @@
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/core/log.hpp>
 
@@ -91,6 +92,9 @@ private:
 
     void open()
     {
+        if (!file::mayWrite(logPath(0))) {
+            return; // a fenced run writes no log outside its folder; the stream stays closed
+        }
         m_stream.open(logPath(0), std::ios::binary | std::ios::app);
         std::error_code ec;
         const auto size = std::filesystem::file_size(logPath(0), ec);
@@ -99,6 +103,9 @@ private:
 
     void rotate()
     {
+        if (!m_stream.is_open()) {
+            return;
+        }
         m_stream.close();
         std::error_code ec;
         std::filesystem::remove(logPath(m_keepFiles), ec);

@@ -3,6 +3,8 @@
 add_library(th_cli_commands STATIC
     src/cli_common.hpp
     src/cli_common.cpp
+    src/child_line.hpp
+    src/child_line.cpp
     src/args.cpp
     src/commands.hpp
     src/commands.cpp
@@ -12,6 +14,12 @@ add_library(th_cli_commands STATIC
     src/help.cpp
     src/manifest.cpp
     src/reply.cpp
+    src/serve_tools.hpp
+    src/serve_tools.cpp
+    src/serve_line.hpp
+    src/serve_line.cpp
+    src/protocol_server.hpp
+    src/protocol_server.cpp
     src/commands/action.cpp
     src/commands/catalog.cpp
     src/commands/cutscene.cpp
@@ -29,6 +37,7 @@ add_library(th_cli_commands STATIC
     src/commands/model.cpp
     src/commands/quests.cpp
     src/commands/scan.cpp
+    src/commands/serve.cpp
     src/commands/script.cpp
     src/commands/shader.cpp
     src/commands/sound.cpp

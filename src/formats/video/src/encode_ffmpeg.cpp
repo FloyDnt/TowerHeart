@@ -10,6 +10,7 @@
 
 #include "ffmpeg.hpp"
 
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/video/video.hpp>
 
@@ -434,6 +435,9 @@ MediaSupport mediaSupport()
 
 Result<std::unique_ptr<MediaWriter>> createMp4(const std::filesystem::path& path, const MediaSettings& settings)
 {
+    if (Status fenced = file::mayWrite(path); !fenced) {
+        return fenced.error();
+    }
     return Mp4Writer::make(path, settings);
 }
 

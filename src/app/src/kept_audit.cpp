@@ -3,6 +3,7 @@
 #include "app_context.hpp"
 #include "edit_history.hpp"
 #include "main_window.hpp"
+#include "panels/inspector.hpp"
 #include "perf_audit.hpp"
 #include "viewport_widget.hpp"
 
@@ -175,6 +176,7 @@ void KeptAudit::start()
     planAbsentPack();
     planCancelledRead();
     planClipPacks();
+    planNoTabLeft();
     planWalk("the walk before the close");
 }
 
@@ -996,6 +998,45 @@ void KeptAudit::planCancelledRead()
         }
         m_context.openAssetAs(map, TabUse::Kept); // its tab back for the cases after
     });
+}
+
+void KeptAudit::expectNothingInspected(const char* what)
+{
+    if (!m_window.m_tabs.tabs().empty()) {
+        fault(str::format("{}: {} tabs left", what, m_window.m_tabs.tabs().size()));
+    }
+    const QString title = m_window.m_inspector->title();
+    if (title != QStringLiteral("Nothing selected")) {
+        fault(str::format("{}: the Inspector names {}", what, title.toStdString()));
+    }
+}
+
+void KeptAudit::planNoTabLeft()
+{
+    const std::string kase = "no tab left, the Inspector names nothing";
+    const AssetRef map = m_documents[m_maps[0]].ref;
+    add(kase, [this]() {
+        discardOwnEdits(); // no question about unsaved edits
+        m_window.closeTabsBut(std::nullopt);
+    });
+    add(kase, [this, map]() {
+        expectNothingInspected("every tab closed");
+        // picked in the Assets list, then opened alone and its read cancelled
+        // as the button of the Jobs panel cancels it
+        m_context.select(m_context.catalog()->find(map));
+        m_context.keptScenes().drop(map.toString());
+        m_context.openAssetAs(map, TabUse::Kept);
+        for (const JobInfo& job : m_context.jobRegistry().snapshot()) {
+            if (!job.done() && job.title == "Opening " + map.name) {
+                m_context.cancelJob(job.id);
+            }
+        }
+    });
+    add(kase, [this]() { expectNothingInspected("the read of the only tab cancelled"); });
+    // the tabs back for the walk and the close after
+    for (const Document& document : m_documents) {
+        add(kase, [this, ref = document.ref]() { m_context.openAssetAs(ref, TabUse::Kept); });
+    }
 }
 
 void KeptAudit::planClipPacks()

@@ -25,6 +25,7 @@ inline constexpr Argument kLabRoot{.name = "root", .kind = Kind::GameRoot, .mean
 /// A record of lab: a file and a chunk of it.
 inline constexpr Argument kLabRecord{
     .name = "record",
+    .kind = Kind::FileChunk,
     .spelling = "<file>|<chunk>",
     .meaning = "a record: a file below the root, or a copy given by its full path, and the chunk of a record in it"};
 

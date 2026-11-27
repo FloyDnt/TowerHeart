@@ -1,5 +1,6 @@
 #include <th/container/pack.hpp>
 #include <th/container/packed_pack.hpp>
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 
 #include <algorithm>
@@ -27,6 +28,10 @@ u64 listsEnd(ByteSpan file)
 
 Result<Pack> Pack::open(const std::filesystem::path& path)
 {
+    // the one place a file is mapped; a fenced run maps none outside its folders
+    if (Status fenced = file::mayRead(path); !fenced) {
+        return fenced.error();
+    }
     Result<file::MappedFile> mapped = file::MappedFile::open(path);
     if (!mapped) {
         return mapped.error();

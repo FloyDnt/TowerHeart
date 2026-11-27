@@ -40,6 +40,21 @@ TEST_CASE("json rejects malformed text", "[core]")
     CHECK(json::parse("  {\"unicode\": \"\\u0041\"}  ")->get("unicode").asString() == "A");
 }
 
+TEST_CASE("json joins the two halves of a \\u pair into one character and refuses a half alone", "[core]")
+{
+    // U+1F600 as the pair many writers escape it as, and as UTF-8 bytes
+    const auto parsed = json::parse(R"(["\ud83d\ude00", "\uD83D\uDE00x", "\u00e9\u20ac"])");
+    REQUIRE(parsed);
+    CHECK(parsed->asArray()[0].asString() == "\xF0\x9F\x98\x80");
+    CHECK(parsed->asArray()[1].asString() == "\xF0\x9F\x98\x80x");
+    CHECK(parsed->asArray()[2].asString() == "\xC3\xA9\xE2\x82\xAC");
+    for (const char* text : {R"("\ud83d")", R"("\ud83dx")", R"("\ude00")", R"("\ud83d\u0041")", R"("\ud83d\ud83d")",
+                             R"("\uZZZZ")", R"("\u12")", R"("\u12G4")", R"("\ud83d\u")"}) {
+        INFO(text);
+        CHECK_FALSE(json::parse(text));
+    }
+}
+
 TEST_CASE("json takes one byte order mark at the very start of a text and nowhere else", "[core]")
 {
     const std::string mark = "\xEF\xBB\xBF";

@@ -6,6 +6,7 @@
 #include <th/container/tree.hpp>
 #include <th/container/writer.hpp>
 #include <th/core/content_root.hpp>
+#include <th/core/fence.hpp>
 #include <th/core/file.hpp>
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
@@ -574,8 +575,10 @@ std::shared_ptr<map::TemplateIndex> templateIndexOf(const std::filesystem::path&
             packs.push_back(cf);
         }
     }
-    const std::filesystem::path cacheFile = std::filesystem::temp_directory_path() / "th_cli" / "templates.bin";
-    Result<map::TemplateIndex> index = map::TemplateIndex::buildCached(packs, cacheFile);
+    // kept between runs where the run may write; built afresh where it may not
+    const std::optional<std::filesystem::path> cacheFile = file::indexFile("th_cli", "templates.bin");
+    Result<map::TemplateIndex> index =
+        cacheFile ? map::TemplateIndex::buildCached(packs, *cacheFile) : map::TemplateIndex::build(packs);
     if (!index) {
         failure = index.error().message;
         return nullptr;
