@@ -90,9 +90,14 @@ const GuidePage* findGuidePage(std::string_view id)
 
 GuideSearch searchGuide(std::string_view text, size_t limit)
 {
+    return searchGuidePages(guidePages(), text, limit);
+}
+
+GuideSearch searchGuidePages(std::span<const GuidePage> pages, std::string_view text, size_t limit)
+{
     GuideSearch out;
     const std::string wanted = str::toLower(text);
-    for (const GuidePage& page : guidePages()) {
+    for (const GuidePage& page : pages) {
         std::string heading = page.title;
         bool inCode = false;
         const std::vector<std::string_view> lines = linesOf(page.text);

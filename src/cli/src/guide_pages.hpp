@@ -51,5 +51,7 @@ struct GuideSearch
 };
 
 [[nodiscard]] GuideSearch searchGuide(std::string_view text, size_t limit);
+/// The same over the pages given.
+[[nodiscard]] GuideSearch searchGuidePages(std::span<const GuidePage> pages, std::string_view text, size_t limit);
 
 } // namespace th::cli

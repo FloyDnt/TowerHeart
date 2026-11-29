@@ -4,6 +4,7 @@
 #include <th/core/json.hpp>
 #include <th/core/strings.hpp>
 
+#include <algorithm>
 #include <string>
 
 namespace th::cli {
@@ -47,10 +48,15 @@ constexpr Form kGuideForms[] = {
 int listPages(bool asJson)
 {
     json::Value pages = json::Value::array();
+    // the column of the ids as wide as the longest of them and two blanks
+    size_t width = 0;
+    for (const GuidePage& page : guidePages()) {
+        width = std::max(width, page.id.size() + 2);
+    }
     for (const GuidePage& page : guidePages()) {
         if (!asJson) {
-            line("{}{} bytes  {}", padRight(std::string(page.id), 18), page.text.size(), page.title);
-            line("{}{}", padRight("", 18), page.summary);
+            line("{}{} bytes  {}", padRight(std::string(page.id), width), page.text.size(), page.title);
+            line("{}{}", padRight("", width), page.summary);
             continue;
         }
         json::Value row = json::Value::object();

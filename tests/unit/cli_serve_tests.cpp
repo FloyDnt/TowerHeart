@@ -510,6 +510,7 @@ TEST_CASE("the revisions answered by name, the one with batches and server/disco
 TEST_CASE("the pages of the guide are resources: listed in one page, read by their uri", "[cli]")
 {
     Served served("resources", false);
+    REQUIRE_FALSE(cli::guidePages().empty());
     const cli::GuidePage& first = cli::guidePages().front();
     const std::string uri = std::string(cli::kGuideUriPrefix) + std::string(first.id);
     served.serveAll({request("1", "resources/list"), kInitialize, request("2", "resources/list"),
@@ -518,7 +519,8 @@ TEST_CASE("the pages of the guide are resources: listed in one page, read by the
                      request("5", "resources/read", R"({"uri":"file:///C:/Windows/win.ini"})"),
                      request("6", "resources/read", "{}"), request("7", "resources/list", R"({"cursor":"x"})"),
                      request("8", "resources/templates/list"),
-                     request("9", "resources/subscribe", R"({"uri":")" + uri + R"("})")});
+                     request("9", "resources/subscribe", R"({"uri":")" + uri + R"("})"),
+                     request("10", "resources/read", R"({"uri":")" + std::string(first.id) + R"("})")});
     // before initialize as any request but ping
     CHECK(errorCode(served.sink.replyTo("1")) == -32600);
     const json::Value listed = served.sink.replyTo("2");
@@ -539,7 +541,8 @@ TEST_CASE("the pages of the guide are resources: listed in one page, read by the
     CHECK(contents.asArray().front().get("mimeType").asString() == "text/markdown");
     CHECK(contents.asArray().front().get("text").asString() == first.text);
     // a uri the server has no resource of: the error every revision names, the uri beside it
-    for (const std::string id : {"4", "5"}) {
+    // the id of a page alone is no uri of it
+    for (const std::string id : {"4", "5", "10"}) {
         CHECK(errorCode(served.sink.replyTo(id)) == -32002);
         CHECK(served.sink.replyTo(id).get("error").get("message").asString() == "Resource not found");
         CHECK(served.sink.replyTo(id).get("error").get("data").get("uri").isString());
@@ -782,7 +785,9 @@ TEST_CASE("thcli serve lists the pages of the guide and reads one, and its tools
     }
     CHECK(sink.replyTo("0").get("result").get("capabilities").has("resources"));
     CHECK(sink.replyTo("1").get("result").get("resources").size() == cli::guidePages().size());
-    CHECK(sink.replyTo("2").get("result").get("contents").asArray().front().get("text").asString() == server->text);
+    const json::Value read = sink.replyTo("2");
+    REQUIRE(read.get("result").get("contents").size() == 1);
+    CHECK(read.get("result").get("contents").asArray().front().get("text").asString() == server->text);
     CHECK(textOf(sink.replyTo("3")).get("text").asString() == server->text);
     CHECK(textOf(sink.replyTo("4")).get("found").asInt() > 0);
 }

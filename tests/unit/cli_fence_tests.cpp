@@ -272,6 +272,7 @@ TEST_CASE("thcli serve starts the line of a call in its work folder", "[cli][gam
     REQUIRE(kept);
     const Result<json::Value> edits = json::parse(asText(*kept));
     REQUIRE(edits);
+    REQUIRE(edits->get("edits").size() == 1);
     CHECK(edits->get("edits").asArray().front().get("value").asString() == "Blue");
 }
 
