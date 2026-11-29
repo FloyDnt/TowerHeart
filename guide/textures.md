@@ -86,9 +86,7 @@ level says its own size and format. All 6 906 textures and cube maps parse and d
 ## Cube maps
 
 The 13 cube maps differ from a texture in the class number alone: six chains of one shape, all of face 0 first,
-then face 1 and so on, in the order +X, -X, +Y, -Y, +Z, -Z. All are DXT1, 8 to 128 texels a side. They are the
-reflections of the `[REFLECTIONMAPS]` namespace of `System Content1.prp`, which the reflection slots of the
-materials name from every pack.
+then face 1 and so on, in the order +X, -X, +Y, -Y, +Z, -Z. All are DXT1, 8 to 128 texels a side.
 
 ## Interface pictures
 

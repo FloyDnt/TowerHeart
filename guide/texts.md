@@ -31,8 +31,8 @@ TEMPLATE"); the seven that hold strings:
 | `FE_CREDITS` | `System.psp` item 90: the credits, 348 rows with no `TEXT ID` | none |
 
 The `.8ld` files are the 39 tables of the scenes of the story (`D1_MAIN` 199 rows, `D2_MAIN` 127, `D3_MAIN` 91,
-`D4_MAIN` 72, `D5_MAIN` 51, `End_Tower_Battle_Narrative` 105, `Tower_Titles` 87, and tables of the sub maps of 3 to 93
-rows), `Tower_GeneralMessages`, `Minion - General Speech` (143 rows, the lines of the minions and of Gnarl, each
+`D4_MAIN` 72, `D5_MAIN` 51, `End_Tower_Battle_Narrative` 105, `Tower_Titles` 87, `Tower_GeneralMessages`, and tables
+of the sub maps of 3 to 93 rows), `Minion - General Speech` (143 rows, the lines of the minions and of Gnarl, each
 `TEXT ID` the name of a voice record of a `MinionVoiceData_*.pvp` pack) and the two tables of `Language/Apps`,
 the strings of `Config.exe` (196) and `launcher.exe` (7).
 

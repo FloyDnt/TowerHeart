@@ -37,7 +37,8 @@ A window both packs carry is read from `Interface Patch.prp`; `thcli layout` nam
 The game places a control by its alignment fields, not by its pixel fields. The mode of each axis (140
 `alignWidth` across, 141 `alignHeight` down) says what the control keeps: 1 the near edge, 2 the far edge, 3
 both, 4 centred. The percent of that edge, a share of the parent (148 left, 149 right, 146 top, 147 bottom),
-plus its offset (144, 145, 142, 143) gives the edge, and the pixel fields 23 to 26 (left, top, width, height)
+plus its offset gives the edge (142 for the top, shown by gate 8; not proven: 144, 145 and 143 for the left,
+the right and the bottom), and the pixel fields 23 to 26 (left, top, width, height)
 follow what the rule gives. To move a control, set the percent its mode keeps, and the pixel field beside it:
 
 ```powershell

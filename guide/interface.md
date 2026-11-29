@@ -81,7 +81,7 @@ calls it a hypothesis.
 | 23, 24 | `left`, `top` | the edge in pixels inside the parent, as the editor last saved it; absent is 0 | fact |
 | 25, 26 | `width`, `height` | the size in pixels; absent only on 3D models and two panels | fact |
 | 140, 141 | `alignWidth`, `alignHeight` | the mode 1 to 4 by which the game places the control across and down | fact |
-| 142 to 145 | `topOffset`, `bottomOffset`, `leftOffset`, `rightOffset` | pixels added to the edge a percent places | 142 fact; the others by the census |
+| 142 to 145 | `topOffset`, `bottomOffset`, `leftOffset`, `rightOffset` | pixels added to the edge a percent places | 142 fact (gate 8); 143 to 145 not proven |
 | 146 to 149 | `topPercent`, `bottomPercent`, `leftPercent`, `rightPercent` | the edge (146, 148) or the gap to the far edge (147, 149), in percent of the parent | fact |
 | 150, 151 | `widthPercent`, `heightPercent` | the size in percent of the parent | the bytes, not what the game sizes by |
 | 27 | `visible` | the byte 1 on 92 %; missing on controls shown on an event (`SecretsBtn`, `PCBack_Btn`) | hypothesis |

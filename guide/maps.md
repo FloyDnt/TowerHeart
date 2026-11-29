@@ -94,7 +94,7 @@ The main list:
 | 26 | the terrain texture set, by global id and name |
 | 27 / 28 | environment presets by global id: 28 the one the map is lit by, 27 the one picked when the map was saved. The name beside an id is an old copy; the id holds |
 | 30 | timers |
-| 31 | the start state: one record `DEFAULT` on every map, with two hook slots (filled on `ArcaniumMine` alone), on 12 maps a music track |
+| 31 | the start state: a record `DEFAULT` on every map (`HalflingHomes1of2` has a second one; the loader takes `DEFAULT`), with two hook slots (filled on `ArcaniumMine` alone), on 12 maps a music track |
 | 32 | the resource table: pack id, name, file |
 | 33 / 36 / 127 | the scripts of the map itself, one Lua chunk each with no record and no name; by their sources the pre load (33), post load (36) and start simulation (127) scripts |
 | 45 / 122 / 123 | the same on a few maps: the resource pack load script (6 maps), the title window scripts (`Tower`, `Tower_Spawnpit`, 123 on `GoldMine` too) |
@@ -117,7 +117,7 @@ horizontal axes.
 | `b0` and the low 4 bits of `b1` | the height, 12 bits; the world height is height / 32 (0 to 127.97) |
 | high 4 bits of `b1` | flags; bit 1 marks level ground and is clear on cliffs |
 | low 4 bits of `b2` | the tile of the atlas, 0 to 15: the paint of roads, forests, clearings |
-| high 4 bits of `b2` | the cover variant, 0, 1 or 2; 1 switches the soil cover of the tile on |
+| high 4 bits of `b2` | the cover variant, 0, 1 or 2, and 8 on two cells; 1 switches the soil cover of the tile on |
 | `b3` | four 2-bit weights of the side textures B1 to B4; exactly one is set |
 
 Beside the grid: the names `IndoorSet` and `OutdoorSet`, the water level (field 36, on 20 maps), a mask of one
@@ -215,7 +215,7 @@ field 70. On the Slave Camp only `A_SPWN_BACKUP` of its four groups has spawn po
 A spawner (kind 64) keeps in field 49 the lines it can say: 994 entries on 298 spawners of 17 maps. An entry
 holds the number of the line (0 to 459), the key of the line, three hook slots, and on 390 entries a condition:
 Lua source with no byte code, mostly five or six lines, such as `return GetQuestCompleted("TOWER_WIZARD2")`.
-The game compiles it; when is not known. [scripts](scripts.md) shows how the conditions are named and read.
+Nothing compiled stands beside it; not proven: that the game compiles it, and when is not known. [scripts](scripts.md) shows how the conditions are named and read.
 
 ## Structure pieces
 

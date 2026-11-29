@@ -226,8 +226,8 @@ takes longer.
 
 A reference is the block `{20 chunk, 21 name}`. Over all packs 2 336 references, to 816 distinct chunks, find
 their chunk in no pack: 673 mesh slots of models, 86 animation references, 220 texture slots of materials and
-1 357 materials of meshes. Most name a namespace the pack holds with an index it does not; the rest name a
-namespace no pack holds. The name beside the chunk is a copy that lags behind renames: inside one pack it matches
+1 357 materials of meshes. Most name a namespace the pack holds with an index it does not; of the rest, which name
+a namespace their own pack lacks, all but six name one no pack holds (814, of which 808). The name beside the chunk is a copy that lags behind renames: inside one pack it matches
 the record of the chunk on more than 99.5 % of the references, across packs it is unreliable.
 
 The tool resolves a reference by its chunk. When no pack holds the chunk, it takes the record of the needed class

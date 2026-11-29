@@ -47,7 +47,7 @@ turn into a format without an alpha (DXT1, BGR) is refused.
 a picture file of magenta and yellow squares, 600 x 400: scaled, halved and encoded by the tool. The colour map
 of the brown minions (`[MINION]TX\46` of `System Content2.prp`, 1024 x 512 DXT1, 11 levels) given that of the
 blue ones by `--from`, copied level by level. With the four packs carried in, the armour wore the squares from
-the first frame of a save in the Tower and the brown minions were blue; the game ran to the hills.
+the first frame of a save in the Tower and the brown minions were blue.
 
 ## Another shape: `--picture-size`, `--format`, `--levels`
 
@@ -69,7 +69,8 @@ holds such a texture for every use its pack gives it (a colour map, a normal map
 terrain picture) and refused otherwise with the reason; a texture its pack names nowhere takes what any texture
 holds. A form asked of a cube map or an interface picture is refused.
 
-**Seen in the game, gate 12 (2026-11-21):** on each armour, with a set made by the lines of a recipe: the torso
+**Seen in the game, gate 12 (2026-11-21):** one set made by the lines of a recipe, on the three armours, read
+on one Overlord, back and front: the torso
 colour map at half its size (512 to 256, 9 levels) showed red and white squares; the legs colour map written as
 BGRA showed blue and white bands; the gauntlet colour map with its top level alone showed green and black
 squares.
@@ -138,8 +139,8 @@ thcli material "$game\Resources\Overlord - Armor - 01.prp" "[OVERLORD_MINION]MAT
 
 It writes a copy of the pack with the slot, the block `{20 chunk, 21 name}`, set to the texture. The slot is its
 field (30) or its role (`colour`, `normal`, `mask`, `specular`, `reflection`); the texture is a chunk of the
-pack, or a texture of a system pack (`Resources/System.psp`, `System Content1`, `System Content2`, which the
-game holds on every map) as `<path below the game root>|<chunk>`. A cube map goes only into a reflection.
+pack, or a texture of a system pack (`Resources/System.psp`, `System Content1`, `System Content2`; not proven:
+that the game holds them on every map) as `<path below the game root>|<chunk>`. A cube map goes only into a reflection.
 
 **Seen in the game, gate 12 (2026-11-21):** on each armour a texture added (`Gate12_Hip_Added.dds`, a copy of
 the hip colour map, given orange and purple bands) with the colour slot of the hip armour material (`MAT\7`)

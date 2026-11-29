@@ -147,8 +147,8 @@ Anything below may work; no gate has shown it.
 - A script of a template, of a buyable or a debug command of `System.psp`, a script event of a cutscene, the
   items 33, 45, 122, 123 and 127 of a map.
 - DXT3, DXT5 and BGR pictures, a cube map, a normal map turned, a slot pointed at a texture of a system pack.
-- The pictures of the highlighted and selected states of a button (64, 65, 77, 78); field 63 of a panel, a list
-  or a memo; a window at another resolution than 1920 x 1080.
+- The pictures of the selected state of a button (77, 78; gate 11 saw the highlighted state, 64 and 65, not
+  drawn); field 63 of a panel, a list or a memo; a window at another resolution than 1920 x 1080.
 - `lab rewrite` writes no edit; every gate file passed through the same writer.
 
 ## The application

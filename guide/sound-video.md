@@ -16,8 +16,9 @@ them. Nothing of the audio has to be deciphered: the work is in finding it and i
 The catalog names them by kind: `sound` (5 788), `voice` (727), `speech` (the loose MP3 lines) and `video`.
 `thcli catalog $game --kind sound --search <text>` finds a sound and its pack.
 
-How loud a sound plays, how far it carries and which of several takes plays is not in the sound record: it is in
-the sound actions that name it (see [effects-actions](effects-actions.md)).
+How loud a sound plays and how far it carries are not in the sound record; the sound actions that name it hold
+fields the executable labels so, which is not proven to be what the game uses (see
+[effects-actions](effects-actions.md)). How the game picks among several takes is not known.
 
 ## Looking at a sound
 

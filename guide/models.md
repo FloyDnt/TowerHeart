@@ -133,8 +133,8 @@ of 0 or 1 whose meaning is not known.
 
 ### Boxes and volumes
 
-The tree of item 15 is a full binary tree of boxes over the triangles of the mesh; every mesh has one, the leaves
-cover all triangles without overlap. Its purpose is not known (picking or hits are guesses).
+The tree of item 15 is a full binary tree of boxes over the triangles of the mesh, the leaves covering all
+triangles without overlap; it is empty in one mesh, `[STRUCTURE_ANCIENTRUINS]MESH\453`. Its purpose is not known (picking or hits are guesses).
 
 Field 50 of a mesh is a list of up to 132 boxes, carried by one mesh of a model (3 832 meshes, 11 272 boxes). They
 are tight volumes around parts of the model (the legs of a ramp, a chest), not boxes of the carrier mesh. Not
@@ -212,8 +212,7 @@ planks of a broken cart, coffins, crates). A model of one box, such as `WallFall
 Seen in the game (2026-11-23): where 320 placed pieces of 25 maps carry a helper box that reaches out of their
 body, no grey cube shows. The files do not say whether the game draws it; not proven: it carries the collision of
 its model. The tool leaves the helper boxes out of a model that has another mesh, in the viewer (*View > Helper
-Boxes* draws them), in its boxes and in an export (`--helper-boxes` keeps them). The `Waterwell` above shows one,
-`Waterwell_lambert1`, beside seven meshes it draws.
+Boxes* draws them), in its boxes and in an export (`--helper-boxes` keeps them).
 
 ## Materials
 
@@ -240,7 +239,9 @@ slot 43    : reflection
 ```
 
 `thcli material` lists the slots of the class, each with the texture it names and whether the pack holds it;
-`lab tree` shows the numbers and the blend byte as well. The names of the classes are those of the game's editor.
+`lab tree` shows the numbers and the blend byte as well. The type names below are matched from the data (the
+slots, the numbers, the names of the textures, the samplers of the shaders), not read from the engine; the name
+of class 32 (Default or Glow) and of class 55 is not known.
 
 | class | records | type | slots |
 |---|---|---|---|
@@ -250,7 +251,7 @@ slot 43    : reflection
 | 18 | 48 | Reflective Per Pixel Lighting | 30, 42 reflection, 43 reflection mask, 50 normal |
 | 22 | 35 | Fill | 30 (empty on 30 of 35); 42/43/44 the fill colour red/green/blue |
 | 27 | 56 | Wind Vertex Lighting | 30 |
-| 32 | 28 | Default (unlit) | 30 |
+| 32 | 28 | not known (Default or Glow; unlit) | 30 |
 | 36 | 904 | Metal | 30, 42 normal, 43 reflection, 44 mask, 49 specular colour |
 | 38 | 421 | Relief | 30, 42 normal, 43 always empty, 44 mask, 49 specular colour |
 | 40 | 57 | Tree | 30 |
@@ -268,7 +269,8 @@ missing number 0.
 A slot is a block of a chunk and a name. It is looked up in the pack of the material, an empty namespace taking
 the material's own, and then in the other packs: 7 031 of the 8 661 slots resolve in their own pack, 1 409 in
 another (1 374 of them in a system pack: `System.psp`, `System Content1.prp`, `System Content2.prp`), 220 in no
-pack. A slot names a texture `(61,0,65,0)`; only the reflection slot 43 also takes a cube map `(153,0,65,0)`. A
+pack. A slot names a texture `(61,0,65,0)` or a cube map `(153,0,65,0)`: the cube map stands in slot 43, and the
+classes 15 and 18 keep their `[REFLECTIONMAPS]` cube map in field 42. A
 slot is set to another texture with `thcli material --slot`; see [edit-textures](edit-textures.md).
 
 The mask (slot 44) holds three channels: red the alpha, green the strength of the specular, blue the reflection
@@ -375,7 +377,7 @@ thcli export $game --out "$work\well" --kind model --search Waterwell --helper-b
 
 | option | what it does to a model |
 |---|---|
-| `--model-format gltf\|glb\|obj` | the file: a document with a `.bin` and pictures, one binary file, or an OBJ (rest pose, no skin) |
+| `--model-format gltf\|glb\|obj` | the file: a document with a `.bin` and pictures, one binary file, or an OBJ |
 | `--embed-textures` | the pictures inside the model file |
 | `--animations own\|all\|none` | the clips the model links (the default), those and every clip of the installation that fits its skeleton, or none |
 | `--helper-boxes` | keep the helper boxes |

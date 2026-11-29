@@ -81,8 +81,7 @@ of the pair is the hit points and which the mana is not known (see [system-pack]
 ## How the tool uses a slot
 
 The tool reads the meta table and gives it to a stage of a map: the numbers `GetMetaInt` reads at a site, and the
-flags `GetMetaBool` reads (0 false, any other number true). A flag whose name the table lacks stays not known, and
-the sites it decides are listed as undecided. On the command line:
+flags `GetMetaBool` reads (0 false, any other number true). A name the table lacks stays not known. On the command line:
 
 - `thcli map <file.omp> --stage <script>[,<script>] --save-slot <slot>`: the map laid at that stage with the meta
   ints of the slot; the summary prints them in a line `meta ints`;

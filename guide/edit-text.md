@@ -66,9 +66,11 @@ the file back byte for byte on a plain cell.
 ## A table that lives twice
 
 `Tower_GeneralMessages` lives in item 83 of `System.psp` and in `Language\Tower_GeneralMessages.8ld`, the same
-201 rows. `thcli text $game --key` answers with the copy of the pack; the game builds the table from the `.8ld`:
+201 rows. `thcli text $game --key` answers with the copy of the pack (its `source` says so); the game builds the
+table from the `.8ld`:
 
 ```powershell
+thcli text $game --key Tower_GeneralMessages@1401@10 --json
 thcli text "$game\Language\Tower_GeneralMessages.8ld" --key Tower_GeneralMessages@1400@10
 ```
 

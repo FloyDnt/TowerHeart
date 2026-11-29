@@ -150,8 +150,8 @@ thcli script "$game\Resources\System.psp" D1_FOOD --source
 ```
 
 The quest file lists its 28 chunks by number, from 0; the copy in `System.psp` lists the same chunks by the name of
-their quest with their stored source. An OnCompleted script awards an achievement and, on the 20 quests with
-ShowCorruption, activates a corruption title (`ActivateCorruptionTitle("PLAYER1", "D1_FOOD_EVIL")`, or the `_GOOD`
+their quest with their stored source. On the 20 quests with ShowCorruption an OnCompleted script
+activates a corruption title (`ActivateCorruptionTitle("PLAYER1", "D1_FOOD_EVIL")`, or the `_GOOD`
 title in the redeeming branch). Writing a quest script is refused while the copy the game reads is not known.
 
 ## Changing a quest

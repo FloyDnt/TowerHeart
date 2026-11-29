@@ -53,7 +53,7 @@ along x into the walkway in front of the throne: on a new game the rubble stood 
 without a fault. That file left the navigation cell as it was (the game did not object; 137 entities of the
 installed maps carry a stale pair); the tool now sets the cell with the position, as it did for the copy of gate
 2 and the torch of gate 3. The post load script of the Tower destroys `PQ_BLOCKER_01` once a mistress is in the
-Tower, so a later save shows no rubble with either file.
+Tower; a later save was not played with either file.
 
 **Not played in the game:** a rotation of an object or a prop, a seed, any field put into an entity but the turn
 of a structure piece below.
@@ -101,8 +101,7 @@ It writes a copy of the map with the entity copied at the end of the list of its
 - every other field as stored.
 
 **Seen in the game, gate 2 (2026-10-25):** the rubble copied two units along x (2 165 278 to 2 165 359 bytes,
-the list of `BASE` 563 to 564 entities): on a new game two piles of rubble stood by the fire statues,
-overlapping in part. **Not played in the game:** a copy that keeps its script name, a copy of a structure piece.
+the list of `BASE` 563 to 564 entities): on a new game two piles of rubble stood by the fire statues. **Not played in the game:** a copy that keeps its script name, a copy of a structure piece.
 
 ## An entity taken out: `lab remove <root> <map.omp> --entity`
 
