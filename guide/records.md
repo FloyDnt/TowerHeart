@@ -52,7 +52,7 @@ Fields every record of a pack carries:
 | 19 | the int32 -1, second to last, on all 54 081 records of the main lists and all 10 930 records of the namespaces |
 | 1 | always the last field: a nested list, the payload; empty (the byte `00`) on many records |
 
-The editor folder records `(87,0,0,4)` carry neither 19 nor 1.
+The editor folder records `(87,0,0,4)` carry none of these four: their fields are 10 and 11 (below).
 
 The values of the fields:
 
@@ -98,9 +98,9 @@ with the chunk: the length `12 00 00 00` (18) and `[FIRE_BEETLE]MAT\0` with its 
 | the main list of a pack | `[NAMESPACE]KIND\index` | `[FIRE_BEETLE]TX\1` |
 | a namespace of a pack | `[number]group\index` | `[3729]0\0` |
 
-The kinds of the main list are `MESH`, `OBJ`, `TX`, `SFX`, `ANIM`, `MAT`, `IMG`, `VS`, `PS`, `IS`. The namespace of a
-main list chunk is the file name of the editor library `.CLB` the record was built from. A chunk is unique inside
-its pack. The same chunk in several packs (8 790 chunks are) always has the same class.
+The kinds of the main list are `MESH`, `OBJ`, `TX`, `SFX`, `ANIM`, `MAT`, `IMG`, `VS`, `PS`, `IS`. The namespace
+of a main list chunk is the file name of the editor library `.CLB` the record was built from. A chunk is unique
+inside its pack. The same chunk in several packs (8 790 chunks are) always has the same class.
 
 The index is not dense: 1 142 of the 2 302 pairs of namespace and kind in the main lists have gaps, where records
 were deleted.
@@ -117,7 +117,7 @@ in all, empty in most namespaces. The middle part of a namespace chunk is the fo
 `Env Dwarf - Arcadium Mine.prp`, namespace 3092, `[3092]1\0` is "Point Light - Latern 1" in folder 1 and
 `[3092]9\0` "Smoke_1" in folder 9. 10 709 of the 10 930 records carry the number of their own namespace; 194
 carry a foreign one, templates copied between packs with their chunk kept; 27 are the terrain texture sets
-`[number]TS\0` of the environment packs.
+`[number]TS\0` of the environment packs, whose middle part `TS` is no folder id.
 
 ```powershell
 thcli dump "$game\Resources\Character Beetle.prp" --offset 6439596 --end 6547749 --depth 3 --children 3
@@ -219,16 +219,17 @@ prints a whole file, as `dump` does. With `--json`, a node of the tree has `id`,
 `entries`, a record its `class`, then `children` and `cut`.
 
 `lab stats` and `lab unknown` take `--class` as class bytes (`3,64,70,0`), a schema class name (`model`) or an
-asset kind (`mesh`, `material`). They read the index the catalog keeps, so the run that first builds that index
-takes longer.
+asset kind (`mesh`, `material`). They go through the catalog of the installation, which each run builds anew
+unless `--cache <dir>` keeps it in a folder.
 
 ## References that point nowhere
 
 A reference is the block `{20 chunk, 21 name}`. Over all packs 2 336 references, to 816 distinct chunks, find
 their chunk in no pack: 673 mesh slots of models, 86 animation references, 220 texture slots of materials and
-1 357 materials of meshes. Most name a namespace the pack holds with an index it does not; of the rest, which name
-a namespace their own pack lacks, all but six name one no pack holds (814, of which 808). The name beside the chunk is a copy that lags behind renames: inside one pack it matches
-the record of the chunk on more than 99.5 % of the references, across packs it is unreliable.
+1 357 materials of meshes. Most name a namespace the pack holds with an index it does not; of the rest, which
+name a namespace their own pack lacks, all but six name one no pack holds (814, of which 808). The name beside
+the chunk is a copy that lags behind renames: inside one pack it matches the record of the chunk on more than
+99.5 % of the references, across packs it is unreliable.
 
 The tool resolves a reference by its chunk. When no pack holds the chunk, it takes the record of the needed class
 in the reference's own pack whose name is exactly the stored name, when there is exactly one (a mesh only when it
@@ -283,7 +284,7 @@ How to read a line:
 | name | the name `lab tree` prints and `lab get`, `lab set` and a walk accept in place of the path |
 | type | how the bytes are read (below) |
 | confidence | `fact`: the meaning is proven over the installation, or in the game; `hypothesis`: the meaning is a reading not proven, and the meaning column says what it rests on |
-| always | `always` when every record of the class carries the field; empty when some leave it out (a field a record lacks takes its default, 0 for a number) |
+| always | `always` when every record of the class carries the field; empty when some leave it out (in the tables of `System.psp` a field left out takes the default of its property, 0 for a number; for other classes what the game takes is not proven) |
 | meaning | what the field holds, often with its range or its count over the installation |
 
 A class that lives inside another says so in a line `nested in <class> at <path>`: `storyInt` is nested in
@@ -300,6 +301,7 @@ The types of the schema:
 | `id` | an id, four bytes: a global id, the id of an entity inside a map, the id of a template |
 | `color` | a packed colour, four bytes; `colors` several |
 | `vec3`, `quaternion` | three and four float32 |
+| `box`, `sphere` | an oriented box of 60 bytes; a centre and a radius, 16 bytes |
 | `ints` | several int32 |
 | `string`, `strings` | a counted string; a count and several strings |
 | `bytes` | bytes the schema does not split further, such as a bone table |
@@ -317,7 +319,8 @@ structure; on the spawner "Fire Beetle" above it holds something else, and the m
 
 Settled: the list and its two sections; the record and its class bytes; the chunk, the name and the global id;
 the namespaces and their folders; the model field of each kind of template; every field marked `fact` in the
-schema. Every list based file of the installation is written back byte for byte from what the tool parses.
+schema. Every list based file of the installation is written back byte for byte from what the tool parses (the
+seven console packs as the pack inside).
 
 Not known:
 

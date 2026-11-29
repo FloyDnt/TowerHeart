@@ -2,8 +2,8 @@
 
 How `lab set`, `lab copy`, `lab remove` and `lab add` change the entities of a map, what each writes, and what
 the game was seen to take. The edits: a field, a position, a turn, a copy, a removal, a new entity from a
-template. Every gate of a map was played on the Tower, `Maps/Tower/Tower.omp`. The scripts of a map have a page of their own
-([edit-scripts](edit-scripts.md)); what a map holds is told in [maps](maps.md).
+template. Every gate of a map was played on the Tower, `Maps/Tower/Tower.omp`. The scripts of a map have a page
+of their own ([edit-scripts](edit-scripts.md)); what a map holds is told in [maps](maps.md).
 
 ## An entity and how it is named
 
@@ -25,7 +25,7 @@ The fields the edits touch:
 | 20 | the position | `x,y,z` |
 | 21 | the rotation, a quaternion | `x,y,z,w` |
 | 22, 23 | the navigation cell: twice x and twice z, rounded down | follows the position |
-| 41 | the seed byte of an object or a prop | 0 to 255 |
+| 41 | the seed byte; no structure piece or item carries one | 0 to 255 |
 | 60 | the cell of a structure piece: x / 4, z / 4, y / 3, rounded down | follows the position |
 | 61 | the quarter turns of a structure piece about y, 0 to 3 | a number |
 
@@ -44,16 +44,16 @@ thcli lab set $game Maps/Tower/Tower.omp --entity PQ_BLOCKER_01 --field 41 --val
 
 It writes a copy of the map. A new position sets the navigation cell 22 / 23 where the record carries it
 (`recomputed : 22 609 -> 617`), and the cell 60 of a structure piece. A field the record lacks is put in at the
-place every record of its family stores it (the fourth line above prints "put in : the record lacked the
-field; it went in at place 10, behind field 40" for the seed of the rubble); a field the family never carries is refused (a seed on a structure
-piece or an item). A list typed field is refused.
+place every record of its family stores it (the fourth line above prints "put in : the record lacked the field;
+it went in at place 10, behind field 40" for the seed of the rubble); a field the family never carries is
+refused (a seed on a structure piece or an item). A list typed field is refused.
 
 **Seen in the game, gate 1 (2026-10-08):** the stair rubble `PQ_BLOCKER_01` (entity 33554756) moved 4 units
 along x into the walkway in front of the throne: on a new game the rubble stood moved, and the Tower loaded
 without a fault. That file left the navigation cell as it was (the game did not object; 137 entities of the
 installed maps carry a stale pair); the tool now sets the cell with the position, as it did for the copy of gate
-2 and the torch of gate 3. The post load script of the Tower destroys `PQ_BLOCKER_01` once a mistress is in the
-Tower; a later save was not played with either file.
+2 and the torch of gate 3. The post load script of the Tower (item 36) holds `Destroy("PQ_BLOCKER_01")` behind the
+flags of the mistresses; a later save was not played with either file.
 
 **Not played in the game:** a rotation of an object or a prop, a seed, any field put into an entity but the turn
 of a structure piece below.
@@ -101,7 +101,8 @@ It writes a copy of the map with the entity copied at the end of the list of its
 - every other field as stored.
 
 **Seen in the game, gate 2 (2026-10-25):** the rubble copied two units along x (2 165 278 to 2 165 359 bytes,
-the list of `BASE` 563 to 564 entities): on a new game two piles of rubble stood by the fire statues. **Not played in the game:** a copy that keeps its script name, a copy of a structure piece.
+the list of `BASE` 563 to 564 entities): on a new game two piles of rubble stood by the fire statues. **Not
+played in the game:** a copy that keeps its script name, a copy of a structure piece.
 
 ## An entity taken out: `lab remove <root> <map.omp> --entity`
 
@@ -155,9 +156,9 @@ rule.
 
 **Seen in the game, gate 3 (2026-10-29):** the `Forge Torch` (template 163579186 of `Structures Tower -
 Rooms.prp`) placed at (310.5, 168, 262), entity 33560316, the map 2 165 278 to 2 165 359 bytes: on a new game
-the torch stood on the walkway floor between the fire statues, where none stood before, and the map played as
-before. **Not played in the game:** another family than objects (a structure piece, a prop, an item, a zone), a
-rotation or a seed given, a group other than `BASE`, a map other than the Tower.
+the torch stood on the walkway, and the game loaded and played. **Not played in the game:** another family
+than objects (a structure piece, a prop, an item, a zone), a rotation or a seed given, a group other than `BASE`,
+a map other than the Tower.
 
 ## Stages, structure states and meta ints
 

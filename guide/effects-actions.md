@@ -1,8 +1,9 @@
 # Effects and actions
 
 An effect is a record of particle types that spawn each other and play sounds; a sound action is a record of
-events that each play one sound record with its volume and distances. This page says how both are stored, how the
-templates of the game name them and how `thcli effect` and `thcli action` show them.
+events that each name one sound record. Numbers beside the sound are read as its volume and distances (a guess).
+This page says how both are stored, how the templates of the game name them and how `thcli effect` and
+`thcli action` show them.
 
 ## Where they lie
 
@@ -15,15 +16,16 @@ templates of the game name them and how `thcli effect` and `thcli action` show t
 | effect link | `(86,7,70,0)` | in the fields of templates | 11 652 |
 | sound action link | `(88,7,70,0)` | in the fields of templates | 3 074 |
 | the particle map | item 86 of `System.psp` | the cells of the one particle sheet | 95 cells |
-| target priority sets | item 71 of `System.psp` | which foe a character picks | 7 sets |
-| action slots | item 78 of `System.psp` | the engine's own events bound to actions | 57 slots |
+| target priority sets | item 71 of `System.psp` | a priority per kind of target | 7 sets |
+| action slots | item 78 of `System.psp` | actions and effects of the system pack, by id | 57 slots |
 
 The packs with the most effects are `FXlibrary.prp` (692), `ParticlePack.prp` (681) and `System.psp` (596). The
 system pack holds 311 sound actions; a character pack holds its own (`Character Beetle.prp`: 41).
 
 The chunk of both is `[<namespace number>]<group>\<index>`, such as `[15]0\5`. Field 22 is a global id,
-`(pack id << 22) | index`; the templates and the scripts name an effect or an action by that id, never by its
-chunk or name. Field 23 is the byte 1 on every effect and action; not proven: it means "enabled".
+`(pack id << 22) | index`; the templates name an effect or an action by that id with a copy of its name, the
+scripts an action by the id alone; nothing names one by its chunk. Field 23 is the byte 1 on every effect and
+action; not proven: it means "enabled".
 
 ## Looking at effects
 
@@ -55,7 +57,9 @@ types      : 9, next id 12; events 10
 ```
 
 A field shows its id, its name and its value; a name followed by `?` is a guess (the JSON says `confidence`), a
-field without a name is not known. A line of the list gives the chunk, the name, the global id and the counts.
+field without a name is not known. `imageMin` and `imageMax` carry no `?`: that the field is a cell is a fact,
+which of the two is the minimum is a guess (see the table below). A line of the list gives the chunk, the name,
+the global id and the counts.
 
 ## The effect record
 
@@ -64,7 +68,7 @@ field without a name is not known. A line of the list gives the chunk, the name,
 | 20 / 21 / 22 | chunk / name (1 528 distinct names) / global id |
 | 1 | a list: the next free id of a type, then the particle types; 182 effects hold none |
 
-An effect holds 1 to 37 particle types. The next id is above every id in use (the editor counts on, holes are
+The others hold 1 to 37 particle types. The next id is above every id in use (the editor counts on, holes are
 types deleted).
 
 ### Particle types
@@ -96,7 +100,8 @@ not play an effect.
 ### Events
 
 An event of a particle type spawns another type of the same effect (field 50, its id; -1 for none) or plays a
-sound. 714 of the ids point at no type, left behind by types deleted in the editor; the tool shows them as they are.
+sound. 714 of the ids point at no type, left behind by types deleted in the editor; the tool shows them as they
+are.
 
 | field | holds | status |
 |---|---|---|
@@ -117,15 +122,16 @@ Every sprite of the game is cut from one sheet: `[PARTICLES]TX\0` "particle_shee
 `System Content1.prp`, 512 x 1024, BGRA, 11 levels. Item 86 of `System.psp` holds its cells: the magic `CPT_`,
 then 95 cells of 16 bytes, each the left u, the lower v, the right u, the upper v (v grows downwards), half a texel
 inside the edges. 32 cells are 32 texels, 56 are 64, 4 are 128 and 3 are a quarter of the sheet. Item 87, `CPTX`,
-holds 88 cells of another layout, for the console build. All 21 406 cell numbers of the particle types but six
-lie in 0 to 94.
+holds 88 cells of another layout, for the console build. All 21 406 cell numbers of the particle types that are
+not -1 but six lie in 0 to 94.
 
 ```powershell
 thcli texture "$game\Resources\System Content1.prp" "[PARTICLES]TX\0" "$work\particle-sheet.tga"
 ```
 
 The particles are drawn by the programs `ParticleT` and `Particle`: the picture of the cell times the colour of
-the vertex, the size, turn and colour worked out by the engine before it draws. A heat haze (`HeatDistortion`) uses `[SYSTEM]TX\17`.
+the vertex, the size, turn and colour worked out by the engine before it draws. A heat haze (`HeatDistortion`)
+uses `[SYSTEM]TX\17`.
 
 The crowns of trees are not effects: they are meshes of leaf cards (see [models](models.md)). No effect record
 describes a crown.
@@ -150,10 +156,11 @@ events     : 3, next id 4; max simultaneous 8; next delay 0.1 s +- 0.05
            66 soundMaxDistance?            40
 ```
 
-Each event names the sound record it plays and the pack that holds it. The sound is looked up in the pack of the
-action, then in the installation (found above the pack, or given by `--root`): 4 451 of the 8 561 action events play
-a sound of another pack. `Send Minion Voice` of `System.psp` plays 34 lines of `MinionVoiceData_ENGLISH.pvp` and 8
-cries of `System Content2.prp`, none of its own pack. A sound no pack holds is said so.
+Each event line gives its sound record and the pack that holds it. The sound is looked up in the pack of the
+action, then in the installation (found above the pack, or given by `--root`): 4 451 of the 8 561 action events
+name a sound of another pack. `Send Minion Voice` of `System.psp` names 34 lines of
+`MinionVoiceData_ENGLISH.pvp` and 8 cries of `System Content2.prp`, none of its own pack. A sound no pack holds
+is said so.
 
 | field | holds | status |
 |---|---|---|
@@ -173,20 +180,21 @@ both rules are the tool's, and volume and pitch are shown, not applied.
 | link | holds | where |
 |---|---|---|
 | effect link `(86,7,70,0)` | the global id and name of an effect, a bone name (4 334 links), an offset | characters (field 117, 10 402 links), objects, destructibles, items, lights |
-| sound action link `(88,7,70,0)` | the global id and name of an action | the same fields; 3 066 of 3 074 find their action, 8 point at actions deleted |
+| sound action link `(88,7,70,0)` | the global id and name of an action | template fields such as 117, 203, 202, 41; 3 066 of 3 074 find their action, 8 point at actions deleted |
 | camera shake link `(94,7,70,0)` | `Cam Shake` and seven numbers, no record | 22 links |
 | weapon level effect link `(110,7,70,0)` | an effect by id and name, a level name (`Green Lev1`) | field 96 of templates of kind 33 in `System.psp`, 144 links |
 
-The name in a link is a copy; the id decides. No map, script or template names an effect or an action by its
-chunk or its name. The scripts play an action by its id with `PlaySound2D(<global id>)`: 60 calls, 7 ids (1553
+The name in a link is a copy: 2 892 of the 3 066 action links that find their record carry its name, and the tool
+finds a record by the id. Outside the links, no map, script or template names an effect or an action by its
+chunk or its name. The scripts name an action by its id in `PlaySound2D(<global id>)`: 60 calls, 7 ids (1553
 "Bought Interface SFX" 45 times in the scripts of `Tower.omp`); see [functions](functions.md).
 
 ### The action slots
 
-Item 78 of `System.psp` binds the engine's own events to actions and effects: 57 slots, each the global id and
-name of a record of the system pack (54 actions such as 279 `Recall Minion`, 300 `Set Rally Flag`, the minion and
-spell selections, the speech of the minions; 3 effects, `Fire_Small_Outside` and `Cursor` twice), and 12 numbers.
-Which event of the engine each slot stands for is not known: the executable names none.
+Item 78 of `System.psp` holds 57 slots, each the global id and name of a record of the system pack (54 actions
+such as 279 `Recall Minion`, 300 `Set Rally Flag`, the minion and spell selections, the speech of the minions; 3
+effects, `Fire_Small_Outside` and `Cursor` twice), and 12 numbers. Not proven: each slot binds an event of the
+engine to its record; which event a slot stands for is not known, the executable names none.
 
 ```powershell
 thcli action $game --slots
@@ -195,7 +203,7 @@ thcli action $game --slots
 ## Target priorities
 
 Item 71 of `System.psp` holds 7 target priority sets: for each colour of minion, the Overlord and the others, a
-number by which a character picks its foe; a column left out means "never".
+number, its priority as a target by the names of the executable; a column left out means "never".
 
 ```powershell
 thcli action $game --priorities
@@ -233,4 +241,4 @@ and its fields. An effect goes out as the bytes of its record, as the pack store
   number could settle them.
 - The byte 23 of effects and actions; the numbers of item 71 (fields 40 and 46, maybe distances) and of item 78.
 - How the game picks among the events of an action, and how `MaxSimultaneous` and `NextDelay` work.
-- Which engine event each action slot stands for.
+- Whether each action slot stands for an event of the engine, and which.

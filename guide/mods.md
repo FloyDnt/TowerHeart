@@ -122,8 +122,8 @@ The tool writes nothing into the installation; you copy the files. With the game
 1. Keep a copy of every original the mod replaces, outside the game folder: for each game file of the mod
    folder, the file of the same path below the installation.
 2. Copy each game file of the mod folder over the file of the same path below the installation: `Maps\...`,
-   `Resources\...`, `Language\...`. Leave out the `.recipe.json` files and the `.pictures` folders; the game has
-   no use for them.
+   `Resources\...`, `Language\...`. Leave out the `.recipe.json` files and the `.pictures` folders: they are for
+   the tool, and whether the game passes by files it does not know is not known.
 3. Start the game and look where the edit shows.
 4. To take the mod out, close the game and copy the originals back.
 
@@ -140,8 +140,9 @@ Copy-Item "$work\mod\Language\D1_MAIN.8ld" "$game\Language\D1_MAIN.8ld"
 
 What the gates taught about where an edit shows:
 
-- Each edit was seen where its file is used: the title screen of `Interface.prp` at the start, the oaks of `Env
-  Halfling.prp` on entering the Mellow Hills, the Tower on a new game or on a save loaded in it.
+- Each edit seen on the screen was seen where its file is used: the title screen of `Interface.prp` at the
+  start, the oaks of `Env Halfling.prp` on entering the Mellow Hills, the Tower on a new game or on a save loaded
+  in it.
 - A save keeps some values of its own: a new game took the hit points of `defaultHitPoints` from the table, a
   save made earlier kept its own (gate 4). The map edits of gates 1 to 3 were seen on a new game; the scripts of
   gates 5 and 9 on a save loaded in the Tower.
@@ -152,8 +153,8 @@ What the gates taught about where an edit shows:
 
 ## What the gates carried
 
-Every gate was a set of files the tool wrote, carried in by hand with the game closed, the originals put back
-after. Gate 2 removed three entities by the `remove` lines of one recipe; gate 4 was made by `mod recipe`
+Every gate played was a set of files the tool wrote, carried in by hand with the game closed, the originals put
+back after. Gate 2 removed three entities by the `remove` lines of one recipe; gate 4 was made by `mod recipe`
 (`text=` lines, a batch of 44 walks, a walk) and its sets built again by `mod apply` from copies of the
 originals; gate 12 by `mod recipe` with texture, copy and slot lines; gates 10 and 11 were mod folders saved by
 the window document of the application. Each is told on the page of its kind: [edits](edits.md) has the list.

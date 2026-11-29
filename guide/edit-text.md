@@ -3,8 +3,8 @@
 How `lab set --text` and the `text=` line of a recipe change one string of the string tables, what they write,
 and what the game was seen to take. The text of the game lives in spreadsheet XML tables, one column per
 language, in item 28 of a pack, in the items 82 to 85 and 90 of `System.psp`, and in the ciphered
-`Language\*.8ld` files; a string is named by its key `TAG@SCENE ID@TEXT ID`. The tables themselves are told in
-[texts](texts.md).
+`Language\*.8ld` files; a string is named by its key `TAG@SCENE ID@TEXT ID` (the 348 rows of the credits,
+`FE_CREDITS`, carry no text id). The tables themselves are told in [texts](texts.md).
 
 ## Finding the string
 
@@ -15,7 +15,7 @@ thcli text "$game\Language\D1_MAIN.8ld" --key D1_MAIN@100@10
 thcli text $game --key SYSTEM_RPK@MAINMENU@NEW_GAME
 ```
 
-The first line of the answer names the table and the file it lives in (`D1_MAIN (D1_MAIN.8ld)`, `SYSTEM_RPK
+The line `table` of the answer names the table and the file it lives in (`D1_MAIN (D1_MAIN.8ld)`, `SYSTEM_RPK
 (Resources/Interface.prp item 28)`): that file is the one to edit.
 
 ## One string: `lab set <pack|file.8ld> --text`
@@ -57,7 +57,7 @@ the file back byte for byte on a plain cell.
 - Gate 4 (2026-11-14): `D1_MAIN@100@10` and `D1_MAIN@603@10` of `Language\D1_MAIN.8ld` began with `(TowerHeart)`
   (304 063 to 303 918 bytes, the seed kept; made by `text=` lines of a recipe, the same request). With subtitles
   on and a new game, the first subtitle of the intro of the halfling lands read "(TowerHeart) Ah, you made it
-  through the Gate, Sire!", spoken with the old voice. The second line, of Melvin's party, was not reached.
+  through the Gate, Sire!". The second line, of Melvin's party, was not reached.
 - Gate 1 (2026-10-08): the label `SYSTEM_RPK@MAINMENU@NEW_GAME` of the table of `Interface.prp` made "New Game
   (TowerHeart)", by setting the whole table 28/12 from a file ([edit-records](edit-records.md)): the first
   button of the title screen read so and a new game started. `lab set --text` writes the same field with one

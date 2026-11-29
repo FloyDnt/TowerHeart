@@ -17,8 +17,9 @@ The catalog names them by kind: `sound` (5 788), `voice` (727), `speech` (the lo
 `thcli catalog $game --kind sound --search <text>` finds a sound and its pack.
 
 How loud a sound plays and how far it carries are not in the sound record; the sound actions that name it hold
-fields the executable labels so, which is not proven to be what the game uses (see
-[effects-actions](effects-actions.md)). How the game picks among several takes is not known.
+numbers matched by their values alone to the labels `SFX Volume` and `SFX Min Distance` / `SFX Max Distance` the
+executable keeps, a guess (see [effects-actions](effects-actions.md)). How the game picks among the events of an
+action is not known.
 
 ## Looking at a sound
 
@@ -92,7 +93,7 @@ application fades the seam over about 6 ms with the frames after the end; the da
 The five `.pvp` packs hold the voices of the minions, one pack per language: 163 records in `ENGLISH`, 141 each in
 `FRENCH`, `GERMAN`, `ITALIAN` and `SPANISH`, all PCM 16 bit, mono, 24 kHz. Every one keeps the namespace
 `[MINIONVOICE_BASIC_ENG]`, also the translated ones; 186 names of lines in all, 118 of them in all five packs. The
-minion lines the actions of `System.psp` play come from `MinionVoiceData_ENGLISH.pvp`.
+minion lines the actions of `System.psp` name lie in `MinionVoiceData_ENGLISH.pvp`.
 
 ## Dialogue lines
 
@@ -104,8 +105,8 @@ tables, ciphered, not audio.
 
 ## Video
 
-The 17 videos in `Video/` are the attract mode, the intro, the endings, the title and start loops and the loading
-loop. All are 1280 x 720, without alpha.
+The 17 videos in `Video/` are the attract mode, the intro, the endings, the titles, the start loop and the
+loading loop. All are 1280 x 720, without alpha.
 
 ```powershell
 thcli video "$game\Video\Attract.bik"
@@ -158,15 +159,15 @@ thcli export $game --out "$work\video" --kind video --search Title_Publisher
 - `--audio-format wav` (the default) writes PCM 16 bit, the ADPCM and MP3 decoded, a loop as one `smpl` chunk in
   front of the data; `stored` writes the file as the record holds it, the extension from its data. A sound file is
   named by field 21; two of one name get a suffix.
-- `--video-format png-sequence` (the default) writes `<name>_0000.png` upwards and `<name>.wav` of the sound track,
-  the sound placed by its time with silence in the gaps; a cancelled run keeps the pictures and writes no sound.
-  `mp4` writes one MP4 file (MPEG-4 part 2 pictures, AAC sound) where the build carries the encoders, and says so
-  where it does not. `Title_Publisher` has 150 frames (`thcli video "$game\Video\Title_Publisher.bik"`); the export above writes
-them as pictures in about ten seconds on one machine.
+- `--video-format png-sequence` (the default) writes `<name>_0000.png` upwards and `<name>.wav` of the sound
+  track, the sound placed by its time with silence in the gaps; a cancelled run keeps the pictures and writes no
+  sound. `mp4` writes one MP4 file (MPEG-4 part 2 pictures, AAC sound) where the build carries the encoders, and
+  says so where it does not. `Title_Publisher` has 150 frames (`thcli video "$game\Video\Title_Publisher.bik"`);
+  the export above writes them as pictures in about ten seconds on one machine.
 
 ## What is not known
 
 - What fields 101 and 104 of a sound record mean. Not proven: 101 names the data format (-1 WAVE, 1 MP3), though
-  5 229 WAVE records lack it with no pattern of pack, codec or rate; 104 marks sounds played as a stream (all 27 are
-  48 kHz PCM, long ambience loops and cutscene tracks among them).
+  5 229 WAVE records lack it with no pattern of pack, codec or rate; 104 marks sounds played as a stream (all 27
+  are 48 kHz PCM, long ambience loops and cutscene tracks among them).
 - The executable keeps no table of property names for the sound record.

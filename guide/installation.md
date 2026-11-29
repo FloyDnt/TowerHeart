@@ -1,18 +1,18 @@
 # The installation and its packs
 
 What the folders of an Overlord installation hold, how a resource pack is built, and how `scan`, `info`,
-`catalog`, `extract` and `dump` show it. Almost every file the game reads is built from one structure, the
-list (see [records](records.md)); a resource pack is a header, one top list and a tail. The numbers on this page
-are those of the installed game: 2 450 content files, 192 packs, 37 maps.
+`catalog`, `extract` and `dump` show it. The packs, the maps and the loose `.env` and `.spf` files are built from
+one structure, the list (see [records](records.md)); a resource pack is a header, one top list and a tail. The
+numbers on this page are those of the installed game: 2 450 content files, 192 packs, 37 maps.
 
 ## The folders
 
 | folder | what it holds |
 |---|---|
-| the root | `Overlord.exe` and its libraries; `Language.dat` (the language name and a line end); the loading and legal screens as `.dds`, one per language; 22 loose files the catalog calls unknown (below); `dfe` |
+| the root | `Overlord.exe` and its libraries; `Language.dat` (the language name and a line end); the loading and legal screens as `.dds`, one of each per language, and `Overlord_Start.dds`; 21 of the 22 loose files the catalog calls unknown (below; the 22nd, `packdata.ini`, lies in the expansion); `dfe` |
 | `Resources` | the resource packs: 173 `.prp`, the system pack `System.psp`, five voice packs `.pvp` and five index packs `.debug-vpk`; the quest list `System_Quests.spf`; folders `<pack>\images` of loose `.dds` pictures beside a few packs |
 | `Maps` | the maps `.omp` in a folder per domain, and one environment preset as a loose file, `Env_Bluecave.env` |
-| `Language` | 42 enciphered string tables `.8ld` (the scenes of the story, `Apps` for the launcher and the configuration tool); `ENGLISH` with three TrueType fonts and the 1 964 spoken lines as `.mp3` |
+| `Language` | 42 enciphered string tables `.8ld` (the scenes of the story, the minion speech, `Apps` for the launcher and the configuration tool); `ENGLISH` with three TrueType fonts and the 1 964 spoken lines as `.mp3` |
 | `Video` | 17 videos `.bik` |
 | `amBXData` | 68 `.8ld` files of the same cipher around an XML text for ambient light peripherals; 66 decipher, 2 are empty |
 | `Expansion\SplitScreenPack` | the two player expansion: 8 packs in `Resources`, a map, `CONFIG_FILES\<LANGUAGE>\Language.dat`, `packdata.ini` |
@@ -45,7 +45,7 @@ the end of this page are `config`. `--list` adds a line per file: its kind, its 
 ## The catalog
 
 `catalog` indexes every asset of the installation: each record of the main list of every pack, each template,
-effect and sound action of the namespaces, and each loose file. It prints a count per kind, then, with a
+effect and sound action of the namespaces, and each loose file but `dfe`. It prints a count per kind, then, with a
 filter, one line per asset: the kind, the name, the chunk and the file that holds it.
 
 ```powershell
@@ -69,8 +69,8 @@ The kinds (`--kind`): `model`, `mesh`, `animation`, `texture`, `material`, `shad
 `--expansion` keeps the assets of the expansion alone. `--unknown` lists the record classes that fall into no
 kind: none do. Every one of the 56 202 chunks of the 192 packs belongs to a known class. The kind `unknown`
 holds the 22 loose files the game is not known to read. `--cache <dir>` keeps the index (`catalog.bin`) in a
-folder of your choice. Without it a run keeps the index in the temporary folder of the user, and a later run
-reuses it.
+folder of your choice, and a later run given the same folder reuses it; without it each run builds the index
+anew.
 
 ## A resource pack
 
@@ -95,7 +95,7 @@ Numbers are little endian on PC. The top list holds the items of the pack:
 |---|---|
 | 19 | the next index of the global ids the pack hands out (see [records](records.md)); absent in 34 packs |
 | 20 | the pack id; absent in `System.psp` |
-| 21 | index packs only: the path of the editor library the pack was built from |
+| 21 | index packs only (and the five `.clr` stubs of the root, below): the path of the editor library the pack was built from |
 | 22 | the title |
 | 23 to 25, 30 to 40 | the namespaces: templates, effects, sound actions, environment presets, window layouts (see [records](records.md)) |
 | 26 | the main asset list: meshes, models, animations, textures, materials, sounds, pictures, shader programs |
@@ -148,7 +148,7 @@ of the main list over the 184 packs of the base game:
 | `(61,0,65,0)` | 6 756 | `TX\` | texture (its own mip list, not a DDS file) | [textures](textures.md) |
 | `(0,0,161,0)` | 6 383 | `SFX\` | sound effect, a RIFF/WAVE inside; 6 515 with the expansion | [sound-video](sound-video.md) |
 | `(5,0,65,0)` | 2 805 | `ANIM\` | animation | [models](models.md) |
-| `(x,6,65,0)` | 2 969 | `MAT\` | material; `x` is the shader class | [textures](textures.md) |
+| `(x,6,65,0)` | 2 969 | `MAT\` | material; `x` is the shader class | [models](models.md) |
 | `(152,0,65,0)` | 199 | `IMG\` | TIF icons of `Interface.prp` | [interface](interface.md) |
 | `(118,0,65,0)`, `(119,0,65,0)` | 88 | `IMG\` | BMP interface pictures | [interface](interface.md) |
 | `(153,0,65,0)` | 13 | `TX\` | cube maps | [textures](textures.md) |
@@ -302,9 +302,9 @@ written.
 | `diffuse2..6.clr` | 5 | small PC packs of an older build: an `RPK` header, empty namespaces, item 21 its own library path; `diffuse3` and `diffuse6` are the same bytes | unknown |
 | `textureset1..6.map` | 6 | damaged copies of the console particle map `CPTX` of `System.psp` item 87: zero bytes replaced by spaces, the magic damaged, a few junk inserts | unknown |
 | `lang.ini`, `packdata.ini` | 2 | UTF-16 INI files: `[DEFAULT] LANGUAGE=0x09`; `Type=Multiplayer`, `NumMaps`, `Map1=...` | unknown |
-| `Retail.dta` | 1 | 11 bytes of text and a line end | unknown |
+| `Retail.dta` | 1 | 11 bytes: one line of text and its line end | unknown |
 | `installscript.vdf` | 1 | the installer script of the store (version 1.4.0, `Pack3 = SplitscreenPack`) | unknown |
-| `*.dds` in the root | 15 | loading and legal screens per language | texture |
+| `*.dds` in the root | 15 | a loading and a legal screen for each of the five languages, and `Overlord_Start.dds` | texture |
 | `dfe` | 1 | 160 258 bytes without header, tail or string, 7.999 bits per byte; the `.8ld` key does not fit | not listed |
 
 ```powershell
@@ -315,7 +315,8 @@ thcli info "$game\Language.dat"
 ## What is settled and what is not known
 
 Settled: the list structure of every pack and map (all 192 packs and 37 maps parse without a damaged list, and
-every list based file of the installation is written back byte for byte by `lab rewrite`); the header and the
+every list based file of the installation is written back byte for byte by the writer of `lab rewrite`, the
+seven console packs as the pack inside); the header and the
 top items above; the class of every chunk of the main lists; the two encodings of the strings; the layout of
 the console packs.
 

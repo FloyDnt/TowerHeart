@@ -46,13 +46,13 @@ thcli lab set $game "$work\oak-step1.prp|[2196]0\0" --field maxScale --value 2.2
 thcli lab diff $game "Resources/Env Halfling.prp|[2196]0\0" "$work\Env Halfling.prp|[2196]0\0"
 ```
 
-It writes a copy of the pack. The two lines double the random scale range of the brown oak template (36
+It writes a copy of the pack. The two lines double the scale range of the brown oak template (36
 `minScale` 0.9 to 1.8, 37 `maxScale` 1.1 to 2.2); the second takes the copy the first wrote, and the file keeps
 its 53 636 129 bytes. The command prints the old and the new value, the lists from the top to the field and what
 it recomputed, then reads the copy back.
 
 **Seen in the game, gate 1 (2026-10-08):** with this pack carried in, the brown oaks of the Mellow Hills stood
-visibly larger, the yellow and green oaks (other templates) as before, and the land loaded without a fault.
+visibly larger, and the land loaded without a fault.
 
 ## A field by its walk: `lab set <file> --walk`
 
@@ -166,9 +166,9 @@ thcli lab remove $game "$work\oak-copy.prp|[2196]0\37" --out "$work\oak-removed.
 ```
 
 It writes a copy of the pack without the record; the entries of the list behind it take their numbers again (the
-game numbers the entries of every such list from 0 in order). What refers to the record (entities of the maps by
-its global id, records by its chunk) is not searched, and the command says so. Item 19 does not go down. **Not
-played in the game.**
+game's files number the entries of every such list of a pack from 0 in order). What refers to the record
+(entities of the maps by its global id, records by its chunk) is not searched, and the command says so. Item 19
+does not go down. **Not played in the game.**
 
 ## The file written back: `lab rewrite`
 
@@ -183,7 +183,8 @@ thcli lab rewrite "$game\Resources\Character Beetle.prp" --out "$work\Character 
 It writes a copy of a pack, map, `.env` or `.spf` written back from what the parser holds and compares it with
 the original: "identical to the original", or the first byte that differs and exit 1. A console pack comes out
 as the plain pack inside it. It changes nothing; it is the check that the writer under every edit knows the
-whole file. All 243 list based files of the installation come back byte for byte.
+whole file. All 243 list based files of the installation come back byte for byte, the seven console packs as the
+pack inside.
 
 ## In a recipe
 
@@ -192,8 +193,9 @@ The same edits are lines of `mod recipe --set` ([mods](mods.md)): `record=<chunk
 
 ## What is settled and what is not
 
-- Settled: the writer gives every list based file back byte for byte; the game takes a pack whose size an edit
-  changed (gate 1) and values set in a template (gate 1) and in the tables of `System.psp` (gate 4).
+- Settled: the writer gives every list based file back byte for byte (a console pack as the pack inside); the
+  game takes a pack whose size an edit changed (gate 1) and values set in a template (gate 1) and in the tables
+  of `System.psp` (gate 4).
 - Left as stored, with a warning: the counts and sizes beside a field that [edits](edits.md) does not list as
   recomputed, so an edit of the arrays of a mesh, an animation or a sound gives a file the game may not read.
 - Not known: whether the game checks the pack id of the header against item 20, or reads the 16 byte tail of a

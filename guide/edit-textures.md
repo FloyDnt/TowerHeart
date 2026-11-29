@@ -1,7 +1,7 @@
 # Editing textures
 
 How `texture --picture`, `--from`, `--cube-face`, `--add` and `material --slot` change the pictures of a pack,
-what they write, and what the game was seen to show. A picture of the game is one of three records: a texture (a
+what they write, and what the game was seen to show. A picture of a pack is one of three records: a texture (a
 chain of levels in DXT1, DXT3, DXT5, BGR or BGRA), a cube map (six such chains), or an interface picture (one
 level, BGRA or RGB565, without levels). The formats are told in [textures](textures.md).
 
@@ -37,7 +37,8 @@ texture of the game as the picture, given as `<full path of its pack>|<chunk>`.
 The encoder over the installation (every texture decoded, encoded again and decoded again): DXT1 at least 41.31
 dB, median 54.43 dB; DXT3 at least 52.88 dB; DXT5 at least 45.74 dB; BGR and BGRA exact.
 
-The channels go in as given. A normal map of the game keeps x in the alpha and y in the green; a picture that
+The channels go in as given. A normal map of the game keeps x in the alpha and y in the green (36 materials name
+one whose alpha is constant and carries no x); a picture that
 looks like a normal map of the blue kind (x in red, y in green) given to a texture the materials of its pack
 read as a normal map draws a warning that names `--turn-normal`, which turns it into the layout of the game. A
 turn into a format without an alpha (DXT1, BGR) is refused.
@@ -46,8 +47,8 @@ turn into a format without an alpha (DXT1, BGR) is refused.
 (`[OVERLORD_MINION]TX\19`, `[OVERLORD_STEEL]TX\45`, `[OVERLORD_ARCADIUM]TX\23`, 512 x 512 DXT1, 10 levels) given
 a picture file of magenta and yellow squares, 600 x 400: scaled, halved and encoded by the tool. The colour map
 of the brown minions (`[MINION]TX\46` of `System Content2.prp`, 1024 x 512 DXT1, 11 levels) given that of the
-blue ones by `--from`, copied level by level. With the four packs carried in, the armour wore the squares from
-the first frame of a save in the Tower and the brown minions were blue.
+blue ones by `--from`, copied level by level. With the four packs carried in and a save in the Tower, the
+armour of the Overlord was in squares and the brown minions were blue.
 
 ## Another shape: `--picture-size`, `--format`, `--levels`
 
@@ -64,10 +65,10 @@ thcli texture "$game\Resources\Overlord - Armor - 01.prp" "[OVERLORD_MINION]TX\2
 | `--levels whole\|top` | the whole chain, or its top level alone |
 
 When the shape changes, the level list of the record is written anew and the lists above follow, so the file
-changes its size (`written` of the `--json` of a line above gives the new size). A form is offered only where the game
-holds such a texture for every use its pack gives it (a colour map, a normal map, a mask, a specular colour, a
-terrain picture) and refused otherwise with the reason; a texture its pack names nowhere takes what any texture
-holds. A form asked of a cube map or an interface picture is refused.
+changes its size (`written` of the `--json` of a line above gives the new size). A form is offered only where
+the game holds such a texture for every use its pack gives it (a colour map, a normal map, a mask, a specular
+colour, a terrain picture) and refused otherwise with the reason; a texture its pack names nowhere takes what
+any texture holds. A form asked of a cube map or an interface picture is refused.
 
 **Seen in the game, gate 12 (2026-11-21):** one set made by the lines of a recipe, on the three armours, read
 on one Overlord, back and front: the torso
@@ -140,11 +141,12 @@ thcli material "$game\Resources\Overlord - Armor - 01.prp" "[OVERLORD_MINION]MAT
 It writes a copy of the pack with the slot, the block `{20 chunk, 21 name}`, set to the texture. The slot is its
 field (30) or its role (`colour`, `normal`, `mask`, `specular`, `reflection`); the texture is a chunk of the
 pack, or a texture of a system pack (`Resources/System.psp`, `System Content1`, `System Content2`; not proven:
-that the game holds them on every map) as `<path below the game root>|<chunk>`. A cube map goes only into a reflection.
+that the game holds them on every map) as `<path below the game root>|<chunk>`. A cube map goes only into a
+reflection.
 
 **Seen in the game, gate 12 (2026-11-21):** on each armour a texture added (`Gate12_Hip_Added.dds`, a copy of
 the hip colour map, given orange and purple bands) with the colour slot of the hip armour material (`MAT\7`)
-pointed at it: the skirt plates around the hips showed the bands. **Not played in the game:** a slot pointed at
+pointed at it: the hip armour showed the bands. **Not played in the game:** a slot pointed at
 a texture of a system pack.
 
 ## In a recipe

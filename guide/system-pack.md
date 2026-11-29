@@ -1,9 +1,10 @@
 # The system pack
 
 `Resources\System.psp` holds the shader programs, shared effects, templates and sound actions, and the tables of
-game data in its top items 60 to 91. The tables cover the minions, the detail presets, the camera, the forge, the
-campaign, the target priorities and the action slots. This page says what each table holds, which of it is
-settled, and how to read and set a field of it with the tool. The pack layout itself is on [installation](installation.md), records and walks on [records](records.md).
+game data in its top items 60 to 91. The tables cover the minions, the detail presets, the camera, the forge,
+the campaign, the target priorities and the action slots. This page says what each table holds, which of it is
+settled, and how to read and set a field of it with the tool. The pack layout itself is on
+[installation](installation.md), records and walks on [records](records.md).
 
 ## The pack
 
@@ -20,7 +21,7 @@ thcli dump "$game\Resources\System.psp" --depth 1 --children 60
 | item | content |
 |---|---|
 | 26 | the main list: 77 vertex and 68 pixel programs and 4 include texts (`[SHADERS]VS\`, `PS\`, `IS\`), and a few textures, meshes, models, animations and one material of its own (`[SYSTEM]...`) |
-| 23 | particle effects `(52,0,115,0)`, the ones every map can play (see [effects-actions](effects-actions.md)) |
+| 23 | 596 particle effects `(52,0,115,0)` (see [effects-actions](effects-actions.md)) |
 | 24 | one terrain texture set `(126,0,0,4)`, "Default" |
 | 25 | four environment presets `(131,0,0,4)`: "Default Day", "Default Night", "MapEditorFriendly", "Tower_Start" |
 | 30 to 36 | templates: items `(55,32,70,0)` such as "Life Force - Brown", spawners such as "Overlord", destructibles, structures, objects |
@@ -58,8 +59,8 @@ number. Present: 60 to 75, 77, 78, 80 to 91; 76 and 79 are absent.
 | 74 | eight packed colours | hypothesis: player or minion colours |
 | 75 | five scalars (f32 20, 0.1, 5; i32 0, 0) | not known |
 | 77 | three blocks of 9 to 11 float32, two scalars and a block | hypothesis: camera |
-| 78 | the action slots: engine events bound to a sound action or an effect | fact |
-| 80 | four numbers and a palette of eleven colours with their icons | the palette fact; the numbers hypothesis |
+| 78 | the action slots: 57 slots, each naming a sound action or an effect | fact |
+| 80 | five numbers and a palette of eleven colours with their icons | the palette fact; the numbers hypothesis |
 | 81 | `{47 f32 0.15}` and 12 blocks of colours and floats | hypothesis: lighting or auras |
 | 82 to 85, 90 | string tables: `System_Quests.xml`, `Tower_GeneralMessages.xml`, `TutorialMessages_Mouse.xml`, `TutorialMessages_Gamepad.xml`, `FE_Credits.xml` | fact |
 | 86, 87 | the particle map: the cells of the particle sheet, for PC and for the console build | fact |
@@ -92,7 +93,7 @@ value      : 10
 | `60/44` | field 44 of item 60, by its path |
 | `maxMoralePoints` | the same field by the name the schema gives it; a field of a block that occurs at several paths goes by its class (`60/37/20` is `requiredPoints` of `moraleLevel`) |
 | `#7` | the record of a list of records whose field 1 (its id) is 7: `70/92/#7/44` is the cost of the buyable with id 7, also `buyables/#7/cost` |
-| `#'SlaveCamp - Halfling'` | a record by its name, for a class whose records carry no id (the sub maps, the debug commands); either quote, single quotes inside a PowerShell line |
+| `#'SlaveCamp - Halfling'` | a record by its name, for a record that carries no id (eight of the 21 sub maps, the debug commands); either quote, single quotes inside a PowerShell line |
 | `:int32` | a field the schema does not name, read by the type given (`70/48:int32`, `66/41:float32`) |
 | a reference block | named by the field that holds it: `70/92/#7/40` reads its key `40/20`, `SYSTEM_RPK@BUYABLE_MENU_NAME@BANNER_07_V_03` |
 
@@ -175,7 +176,7 @@ thcli lab get "$game\Resources\System.psp" --walk "69/38:int32"
 | 52 to 56 | the five story domains; 57 the dungeon, 58 a test domain, 88 the spawning pit. Each `{2 name ("Mellow Hills"), 41 main map (`domain_01\Main Domain\HalflingMain.omp`), 42 sub maps, 44 to 48 the names of gates 0 to 4, 49 the key of the name (`SYSTEM_RPK@DOMAIN_NAMES@D1`), 52 to 56 the keys of the gates, 50 a byte}` (class `campaignDomain`) |
 | 89, 90, 95 | three more blocks of the domain shape: 89 and 90 with neither a name nor a map, 95 the tower with the main map `Tower\Tower.omp` |
 | a sub map `(94,0,70,0)` | `{1 id, 2 name, 40 .omp path, 43 key (`SYSTEM_RPK@SUB_DOMAIN_NAMES@D1_S1`), 44 byte}` (class `subMap`); a quest names a sub map by its place in list 42; 13 of the 21 carry an id, the others are named by their name |
-| 59 | twelve story variables `{1 id, 2 name}`: one `(90,0,70,0)` `META_INT_01` (class `storyInt`) and eleven `(89,0,70,0)` such as `META_BOOL_01`, `GOLDMINE01_GATE01`, `D5_ONEWAY01` (class `storyBool`); their description and initial value are absent, so 0 |
+| 59 | twelve story variables `{1 id, 2 name}`: one `(90,0,70,0)` `META_INT_01` (class `storyInt`) and eleven `(89,0,70,0)` such as `META_BOOL_01`, `GOLDMINE01_GATE01`, `D5_ONEWAY01` (class `storyBool`); not proven: by their names they are the meta int and meta bool classes of the executable, whose description and initial value are absent here, so 0 |
 | 84 | 35 corruption titles `(133,0,70,0)` `{1 id, 2 name, 42 Corruption points}`: six `..._GOOD` titles give -2, the other 29 +1 to +15; quest scripts activate them by name, `ActivateCorruptionTitle("PLAYER1", "D1_FOOD_GOOD")` |
 | 85, 86 | Default Hit Points and Default Mana, f32 150 each |
 | 87 | 34 dungeon enemy types `(167,0,70,0)` `{1 id, 2 name ("Battler Beetle"), 20 Screen Name, 23 Min Spawns 2 to 50, 24 Max Spawns, 25 Entry Point Alias ("DUNGEON_OEP_02"), 26 key}`: the creatures the tower dungeon spawns |
@@ -283,10 +284,11 @@ lists of records of the tables are grids in the System tables document of the ap
 sub maps of the domains, 70/59, 70/84, 70/87, 70/92, 70/98, 70/99/11, 71/45). See
 [edit-records](edit-records.md) and [mods](mods.md).
 
-Gate (2026-11-14): the cost of the 44 buyables that carry one was set to 1234 as one batch (88 bytes changed, the
-file size kept), and the buy menu of the tower showed 1234. Default Hit Points was set from 150 to 300: a new
-game started with it writes the pair 150 and 300 into its save slot where the original writes 150 and 150, and a
-save loaded later keeps its own pair (see [saves](saves.md)).
+Gate 4 (2026-11-14): the cost of the 44 buyables that carry one was set to 1234 as one batch (88 bytes changed,
+the file size kept), and the buy menu of the tower showed 1234. Default Hit Points was set from 150 to 300: the
+slot of a new game started with it holds, at two places, a pair of floats 150 and 300, where a slot made with the
+original file holds 150 and 150, the bytes around the pair the same; a save loaded later keeps its own pair (see
+[saves](saves.md)). The hits themselves were not compared on the screen.
 
 ## What is not known
 

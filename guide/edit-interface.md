@@ -1,9 +1,10 @@
 # Editing the interface
 
 How the controls of the game's windows are edited by walks, what the edits write, and what the game was seen to
-take. Every edit is a walk to a field of a control, written by `lab set --walk` or a `walk=` line of a recipe. A window lies in
-item 39 of `Interface.prp` or `Interface Patch.prp`; its controls (panels, buttons, labels, images, lists) are
-records nested inside it, not records of a namespace. Reading the windows is told in [interface](interface.md).
+take. Every edit is a walk to a field of a control, written by `lab set --walk` or a `walk=` line of a recipe. A
+window lies in item 39 of `Interface.prp` or `Interface Patch.prp`; its controls (panels, buttons, labels,
+images, lists) are records nested inside it, not records of a namespace. Reading the windows is told in
+[interface](interface.md).
 
 ## A control and its walk
 
@@ -36,10 +37,11 @@ A window both packs carry is read from `Interface Patch.prp`; `thcli layout` nam
 
 The game places a control by its alignment fields, not by its pixel fields. The mode of each axis (140
 `alignWidth` across, 141 `alignHeight` down) says what the control keeps: 1 the near edge, 2 the far edge, 3
-both, 4 centred. The percent of that edge, a share of the parent (148 left, 149 right, 146 top, 147 bottom),
-plus its offset gives the edge (142 for the top, shown by gate 8; not proven: 144, 145 and 143 for the left,
-the right and the bottom), and the pixel fields 23 to 26 (left, top, width, height)
-follow what the rule gives. To move a control, set the percent its mode keeps, and the pixel field beside it:
+both, 4 centred (another value, on 6 controls across and 14 down, keeps the pixel field). The percent of that
+edge, a share of the parent (148 left, 149 right, 146 top, 147 bottom), plus its offset gives the edge (142 for
+the top, shown by gate 8; not proven: 144, 145 and 143 for the left, the right and the bottom). The pixel left
+and top 23 and 24 are not read for the place: 704 of the 3 574 controls of the two packs stand elsewhere than
+their pixel fields say. To move a control, set the percent its mode keeps, and the pixel field beside it:
 
 ```powershell
 thcli mod recipe "Resources/Interface Patch.prp" --game $game --set "walk=39/21/#'Options'/1/30/#'OptionsPnl'/23 20" --set "walk=39/21/#'Options'/1/30/#'OptionsPnl'/149 67.708336" --batch "place of OptionsPnl" --out "$work\mod-window"
@@ -53,10 +55,11 @@ in the shortest text that reads back to it.
 **Seen in the game:**
 
 - Gate 8 (2026-11-20), 1920 x 1080: the left pixel field of `OptionsPnl` set to 1 320 (706 installed): the
-  column stood 7 % from the right edge, 1 186 to 1 786, as its percent field gives, at neither pixel value.
+  column stood with its middle at about x 1 485, as its percent field gives (7 % from the right edge: 1 186 to
+  1 786), at neither pixel value.
 - Gate 10 (2026-11-20), 1920 x 1080: `OptionsPnl` moved to the left (23 and 149, the walks above) and
-  `DisplayBtn` moved down (24 and 146): the column stood at the left, its dark band inside 45 to 595, *Display*
-  at y 637 to 678 under *Game*, every place as the rule gives it.
+  `DisplayBtn` moved down (24 and 146): the column stood at the left, the inside of its frame at 45 to 595,
+  *Display* at y 637 to 678 under *Game*, every place as the rule gives it.
 
 Not known: what the rule gives at another resolution than 1920 x 1080 (the percents scale, the offsets stay; not
 seen); which of the size percents 150 / 151 and the pixel sizes the game sizes a control by where they differ.
@@ -93,11 +96,11 @@ A picture field is a reference `{20 chunk, 21 name}`. What the game draws, as th
 
 | field | of | drawn |
 |---|---|---|
-| 50, the frame | a panel, a button, a list, a memo, an edit | where the reference carries the chunk |
+| 50, the frame | a panel, a button (a list, a memo, an edit: not seen) | where the reference carries the chunk |
 | 51, the ground inside the frame | the same | where the reference carries the chunk; without a frame the ground takes the whole control |
-| 50 | an image | stretched over the control |
+| 50 | an image | not seen at a gate; not proven: stretched over the control |
 | 54, 55 | a panel, a button | not drawn where seen: 54 of a button with its chunk (gate 8), 55 of `Column` (gate 8); beyond that not proven |
-| a reference that names a picture alone, without its chunk | any | not drawn |
+| a reference that names a picture alone, without its chunk | a panel, a button | not drawn |
 | 64, 65, the highlighted state | a button | not drawn |
 | 77, 78, the selected state | a button | not known |
 
@@ -130,14 +133,15 @@ must be one of the interface packs (`thcli catalog $game --kind texture --search
 
 A number is written as the schema types the field (int, float, flag, byte). A field the schema does not name is
 typed by the walk (`/<id>:int32`). Two buttons of Options, *Change Autosave Slot* and *Change Save Device*, did
-not show on the PC at gates 8 and 10; field 154 is 1 on the gamepad controls (*Change Save Device* among them),
-and why the game hides *Change Autosave Slot* is not known.
+not show on the PC at gate 8 (*Change Autosave Slot* again at gate 10); field 154 is 1 on the gamepad controls
+(*Change Save Device* among them), and why the game hides *Change Autosave Slot* is not known.
 
 ## The window document of the application
 
-The application opens a window in a document of its own, places its controls by the rule, draws what the game
-draws, and makes these edits by the mouse: a drag moves a control (the percent its mode keeps, then the pixel
-fields), a picture goes into the field chosen with its chunk, a key becomes a text, a number sets a field. Each
+The application opens a window in a document of its own, places its controls by the rule, draws their pictures by
+the table above (it shows *Change Autosave Slot*, which the game hides), and makes these edits by the mouse: a
+drag moves a control (the percent its mode keeps, then the pixel fields), a picture goes into the field chosen
+with its chunk, a key becomes a text, a number sets a field. Each
 edit is one batch of walks of the edit session of the pack, and *Save as mod folder* writes the pack with a
 recipe of walk lines that `mod apply` replays. The sets of gates 10 and 11 were made by that document. It edits
 the copy the game reads and refuses the other.

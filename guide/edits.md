@@ -22,9 +22,9 @@ two things:
   the edits can be replayed on another installation ([mods](mods.md)). A picture a texture edit took goes beside
   it in `<file>.pictures\`. A mod folder inside the game folder is refused.
 
-Every form that writes takes `--json`; its document names what it wrote in the member `written`, an array of
-objects with `file` (the path) and `bytes` (the size on disk). `thcli help <command>` gives the forms of a
-command with each argument and option:
+Every form that writes but `serve` takes `--json`; its document names what it wrote in the member `written`, an
+array of objects with `file` (the path) and `bytes` (the size on disk). `thcli help <command>` gives the forms of
+a command with each argument and option:
 
 ```powershell
 thcli help lab set
@@ -82,14 +82,17 @@ it was:
 - The size field of a string table, 28/11 (and item 11 of 82 to 85 and 90 of `System.psp`), follows the table.
 - The navigation cell 22 / 23 of an entity follows a new position, and the cell 60 of a structure piece.
 - An edit of the copy of the quest file inside `System.psp` (`70/99/11`) sets its size `70/99/10`.
+- The forms of one kind set what that kind keeps beside its bytes: item 19 of a pack on a copy of a record with
+  a global id, field 61 on a turn of a structure piece, the size 22 and the lines 21 of a script block, the
+  level list of a texture written in another shape.
 
 Every other count or size the game keeps beside a field (the counts of a mesh, the sizes of a sound, the bones
 of a model) is left as stored, and `lab set` warns when the field it sets is the source of one.
 
 What makes this safe to rely on: every list based file of the installation (243 files, 3 307 788 748 bytes: the
-packs, the 37 maps, the two bare lists) written back from what the parser holds gives the file byte for byte
-(`lab rewrite`); a field set to the value it holds gives the file back; an edit undone gives the file back where
-the lists on its way follow the game's rule.
+packs, the 37 maps, the two bare lists) written back from what the parser holds gives the file byte for byte,
+the seven console packs as the pack inside (`lab rewrite`); a field set to the value it holds gives the file
+back; an edit undone gives the file back where the lists on its way follow the game's rule.
 
 ## Looking before and after
 
@@ -142,12 +145,13 @@ Anything below may work; no gate has shown it.
 
 - Gate 7: which of the two copies of the quest records the game reads, so any quest edit.
 - `lab copy` of a record that carries a global id (a template); `lab remove` of a record of a pack.
-- A field put into an entity (a seed, field 41), a turn of an object, a copy that keeps its script name, a
-  structure piece placed from a template.
+- A field put into an entity other than field 21 of the throne at gate 3 (a seed, field 41), a turn of an
+  object, a copy that keeps its script name, a structure piece placed from a template.
 - A string of the tables 82, 84, 85 or 90 of `System.psp`.
 - A script of a template, of a buyable or a debug command of `System.psp`, a script event of a cutscene, the
   items 33, 45, 122, 123 and 127 of a map.
-- DXT3, DXT5 and BGR pictures, a cube map, a normal map turned, a slot pointed at a texture of a system pack.
+- DXT3, DXT5 and BGR pictures, a cube map, a normal map turned, an RGB565 or keyed interface picture, a slot
+  pointed at a texture of a system pack.
 - The pictures of the selected state of a button (77, 78; gate 11 saw the highlighted state, 64 and 65, not
   drawn); field 63 of a panel, a list or a memo; a window at another resolution than 1920 x 1080.
 - `lab rewrite` writes no edit; every gate file passed through the same writer.

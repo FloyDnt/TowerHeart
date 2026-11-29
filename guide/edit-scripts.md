@@ -20,8 +20,9 @@ may call in [functions](functions.md).
 | loose `.luac` files below `Resources` | 20 | refused: no files of the game (an extraction left them), with no list around them |
 
 Every place was checked so: each chunk written again from its own source gives its file back byte for byte (the
-6 171 chunks of the records of maps and packs; 1 695 of the 1 696 chunks outside item 25 of the maps, the one
-left, `SLAVE1 / line 0` of `SlaveCamp.omp`, being no Lua and refused).
+6 171 chunks of the records of maps and packs, two of them with their stored byte code, which their texts do not
+compile to: `EVIL_MINIONS_05_B` of `HalflingMain.omp` and `DEBUG` of `Citadel.omp`; 1 695 of the 1 696 chunks
+outside item 25 of the maps, the one left, `SLAVE1 / line 0` of `SlaveCamp.omp`, being no Lua and refused).
 
 ## Naming a script
 
@@ -89,8 +90,8 @@ source the record keeps. The command prints the old and the new size of the byte
   walkway burned in a hall still in ruins (the map lights them only once the statues of the walkway are bought),
   so item 36, the post load script, runs when the Tower loads from a save; and "Press TAB to view your Quests
   and Status" stood on the screen while the jester greeted, so the game weighs the condition of a line from the
-  source the tool wrote. A first set that asked for messages from items 33, 36 and 127 showed none; not proven: that a
-  message asked for while the map loads reaches no screen.
+  source the tool wrote. A first set that asked for messages from items 33, 36 and 127 showed none; not proven:
+  that a message asked for while the map loads reaches no screen.
 
 **Not played in the game:** a template of a pack, a buyable and a debug command of `System.psp`, a script event
 of a cutscene, the items 33, 45, 122, 123 and 127 of a map. Not proven: item 33 is the pre load script and item

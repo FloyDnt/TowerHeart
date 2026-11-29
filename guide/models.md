@@ -78,7 +78,7 @@ and off.
 | 1 / 19 | always an empty list / always -1 |
 
 No field says "skinned". A model is skinned when one of its slots has a bone map longer than one element (733
-models). 1 043 models have a skeleton; 310 of them draw only rigid meshes, each hung on one bone.
+models). 1 043 models have a skeleton; 310 of them draw only rigid meshes.
 
 Field 34 of a mesh reference holds a number in 113 references (0.3 on 85, 0.4 on 25); what it means is not known.
 
@@ -98,7 +98,8 @@ The geometry of a mesh is field 1, a list of items:
 | 19 | a texture named directly instead of a material (5 meshes) |
 
 Fields 20 and 21 of the mesh record are its chunk and name, often the node name the modelling program gave it
-(`polySurface505_lambert1`). Field 50 holds volumes (below) and field 51 a sphere.
+(`polySurface505_lambert1`). Field 50 holds volumes (below) and field 51 a sphere on the 3 832 meshes that carry
+them (zeros or fill bytes on the others).
 
 ### Vertex elements
 
@@ -134,11 +135,13 @@ of 0 or 1 whose meaning is not known.
 ### Boxes and volumes
 
 The tree of item 15 is a full binary tree of boxes over the triangles of the mesh, the leaves covering all
-triangles without overlap; it is empty in one mesh, `[STRUCTURE_ANCIENTRUINS]MESH\453`. Its purpose is not known (picking or hits are guesses).
+triangles without overlap; it is empty in one mesh, `[STRUCTURE_ANCIENTRUINS]MESH\453`. Its purpose is not known
+(picking or hits are guesses).
 
-Field 50 of a mesh is a list of up to 132 boxes, carried by one mesh of a model (3 832 meshes, 11 272 boxes). They
-are tight volumes around parts of the model (the legs of a ramp, a chest), not boxes of the carrier mesh. Not
-proven: they are the hit volumes of the model.
+Field 50 of a mesh is a list of up to 132 boxes (3 832 meshes, 11 272 boxes), carried by one mesh of the model on
+3 863 of the 3 916 models that have them. They are tight volumes around parts of the model (the legs of a ramp, a
+chest), not boxes of the carrier mesh: their union holds all its vertices on 783 of the 3 832 only. Not proven:
+they are the hit volumes of the model.
 
 ## Skeletons and skinning
 
@@ -177,14 +180,15 @@ edited after binding. A rigid slot (a bone map of one, no matrices) takes the wo
 | 31 | the duration in microseconds |
 
 15 frames per second is stored as 15.00015, which `thcli model` shows as it is. A track names its bone (field 20)
-and holds its positions (field 24: keys of a time in microseconds and x, y, z, not evenly spaced) and its
-rotations (field 25: one key per frame). A rotation frame is three 16 bit numbers x, y, z over 32 767; w is the
-square root of what is left, and its sign is one bit per frame in a separate list, lowest bit first. 18 236
-tracks are static: one position, one rotation.
+and holds its positions (field 24: keys of a time in microseconds and x, y, z, sparse on most tracks, dense on
+13 018) and its rotations (field 25: one key per frame). A rotation frame is three 16 bit numbers x, y, z over
+32 767; w is the square root of what is left, and its sign is one bit per frame in a separate list, lowest bit
+first. 18 236 tracks are static: one position, one rotation.
 
 The tool plays a clip so: the rotation of a time is the frame `round(t x fps)`, with the frames per second of
-the clip record; the positions are interpolated between their keys; a bone without a track keeps its rest matrix.
-A track belongs to the bone of exactly its name, case counting; a track whose name no bone carries is passed by.
+the clip record (on the 96 clips without one, the rate each track stores); the positions are interpolated
+between their keys; a bone without a track keeps its rest matrix. A track belongs to the bone of exactly its
+name, case counting; a track whose name no bone carries is passed by.
 
 Many clips are shared by several models: `Human Standard [Shared].prp` holds 75 clips of the human set. A clip
 fits a skeleton when at least 70 % of its tracks, and at least 3, name a bone of it.
@@ -202,17 +206,19 @@ the camera is a guess from the name. The oak `[HALFLING_VEGETATION]OBJ\0` holds 
 
 458 meshes are a unit cube: 24 vertices and 12 triangles, every corner at -0.5 or 0.5 on each axis about the origin
 of its model (504 slots) or of the bone it rides (10). 328 of them are named `*_lambert1`, the default material
-name of the modelling program; the others are named after collision, physics, a hit box, a pivot, a dummy or a
-block (`COLL`, `Phys`, `Hitbox`, `pivotBlockMaterial`). 328 carry the volumes of their model (field 50). 496 models
+name of the modelling program; most of the others are named after collision, physics, a hit box, a pivot, a dummy
+or a block (`COLL` 57, `COLL2` 22, `pivotBlockMaterial` 17, `Phys` 8, `Hitbox` 2), a few otherwise (`Mirror`,
+`Select`, `Helmets1`). 328 carry the volumes of their model (field 50). 496 models
 name one; 136 models hold nothing else.
 
 The same shape alone does not make a helper box: 585 other boxes of 24 vertices have another size or place (the
 planks of a broken cart, coffins, crates). A model of one box, such as `WallFallen`, is what it shows.
 
-Seen in the game (2026-11-23): where 320 placed pieces of 25 maps carry a helper box that reaches out of their
-body, no grey cube shows. The files do not say whether the game draws it; not proven: it carries the collision of
-its model. The tool leaves the helper boxes out of a model that has another mesh, in the viewer (*View > Helper
-Boxes* draws them), in its boxes and in an export (`--helper-boxes` keeps them).
+Told from play (2026-11-23), not a look at one place: no grey cube was ever seen at the foot of pillars, tombs
+or wells, while 320 placed pieces of 25 maps carry a helper box that reaches out of their body. The files do not
+say whether the game draws it; not proven: it carries the collision of its model. The tool leaves the helper
+boxes out of a model that has another mesh, in the viewer (*View > Helper Boxes* draws them), in its boxes and
+in an export (`--helper-boxes` keeps them).
 
 ## Materials
 
@@ -222,6 +228,8 @@ A material record has the class in its first flag byte; the class decides what e
 thcli material "$game\Resources\Character Beetle.prp" "[FIRE_BEETLE]MAT\10"
 thcli material "$game\Resources\Env Halfling.prp" "[HALFLING_VEGETATION]MAT\0" --json
 thcli lab tree $game "Resources/Character Beetle.prp|[FIRE_BEETLE]MAT\0"
+thcli material "$game\Resources\Props Elf.prp" "[CHESTS]MAT\1"
+thcli texture "$game\Resources\System Content1.prp" "[REFLECTIONMAPS]TX\2"
 ```
 
 ```text
@@ -269,8 +277,9 @@ missing number 0.
 A slot is a block of a chunk and a name. It is looked up in the pack of the material, an empty namespace taking
 the material's own, and then in the other packs: 7 031 of the 8 661 slots resolve in their own pack, 1 409 in
 another (1 374 of them in a system pack: `System.psp`, `System Content1.prp`, `System Content2.prp`), 220 in no
-pack. A slot names a texture `(61,0,65,0)` or a cube map `(153,0,65,0)`: the cube map stands in slot 43, and the
-classes 15 and 18 keep their `[REFLECTIONMAPS]` cube map in field 42. A
+pack. A slot names a texture `(61,0,65,0)` or a cube map `(153,0,65,0)`: a cube map stands in slot 43, and the
+classes 15 and 18 name a `[REFLECTIONMAPS]` map in field 42 (106 of 122 and 48 of 48 records); the last two lines
+of the first block of this section show one, `refmap_gold_32` of `[CHESTS]MAT\1`, a cube map of six faces. A
 slot is set to another texture with `thcli material --slot`; see [edit-textures](edit-textures.md).
 
 The mask (slot 44) holds three channels: red the alpha, green the strength of the specular, blue the reflection
@@ -352,15 +361,15 @@ Read off the byte code of the vertex programs of each class (red, green, blue, a
 | class | red, green, blue | alpha |
 |---|---|---|
 | 8, 10, 15, 36, 38, 48, 54 | a tint multiplied into the light | not read |
-| 18, 50 | a tint | reaches the alpha of the pixel |
+| 18, 50 | a tint | reaches the alpha of the pixel (not in the `_PL4` programs of class 18) |
 | 22, 32 | no colour input | not read |
 | 27 (wind) | red: the light; green: a flutter; blue: a bend along the wind | the pulse weight in the `Pulse5` programs |
 | 40 (tree) | the same as 27 | not read |
 | 42 (wind) | the same as 27 (green also the pulse weight in `Pulse5`) | the sign of the bitangent |
 
 Not known: which of a pair (with `Pulse5` or without) the engine draws a wind material with, and what fills
-`DeformSettings1/2` and `PulseSettings` (constants of the engine, not in the files). Not proven: `DeformSettings1.w`
-is the clock and `DeformSettings1.xy` the wind on the ground.
+`DeformSettings1/2` and `PulseSettings` (constants of the engine, not in the files). Not proven:
+`DeformSettings1.w` is the clock and `DeformSettings1.xy` the wind on the ground.
 
 ## Export
 
@@ -400,9 +409,9 @@ What goes into the document:
 - the leaf cards turned away from the upright line through the middle of their crown and tipped back by 30
   degrees, since a document has no camera to turn them to; the extras of the mesh say so under `cards`.
 
-The boxes and the trees of boxes are not exported. An OBJ names the material of every part; a part without one
-gets a neutral grey material. A mesh, an animation, a material or a shader exported on its own
-(`--kind mesh`, `animation`, `material`, `shader`) is written as the bytes of its record:
+The boxes and the trees of boxes are not exported. An OBJ names the material of every part; a part without one,
+beside parts that name one, gets a neutral grey material. A mesh, an animation, a material or a shader exported
+on its own (`--kind mesh`, `animation`, `material`, `shader`) is written as the bytes of its record:
 
 ```powershell
 thcli export $game --out "$work\clips" --kind animation --search "[FIRE_BEETLE]ANIM" --layout flat

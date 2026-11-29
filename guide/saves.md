@@ -25,11 +25,11 @@ The inflated bytes:
 | 4 to 7 | `OSG` and a zero byte in a slot, `OSI` and a zero byte in `SaveInfo.osi.tzf` |
 | 8 on | a record `(0,70,0,55)`: four class bytes and a list of the game's format (see [records](records.md)) |
 
-The headers of the lists are little endian, as in every file of the game. The values inside them are big
+The headers of the lists are little endian, as in the packs and the maps. The values inside them are big
 endian: the counts, the lengths of the strings, the int32 values. Field 5555 of the record is one byte 1, as in
 the console packs (see [installation](installation.md)).
 
-`info` on a slot prints its first bytes: the length, then `78` and the second byte of the zlib head.
+`thcli info <slot>` prints its first bytes: the length, then `78` and the second byte of the zlib head.
 
 ## The meta table
 
@@ -62,8 +62,9 @@ Slots 5 and 6 of that profile differed in two values only: slot 5 had `TOWER@TO_
 ## What a slot does not hold
 
 A search of the inflated bytes finds no map state by its name (`S00_Broken` to `S03_Fixed`, `Jewel`), no name of
-a stage script, and no banner. The strings of a slot are the meta names above, names of creatures (`Fire Beetle`,
-`DUNGEON_OEP_01`) and the upgrades of the forge.
+a stage script, and no banner. The strings of a slot are the meta names above, a creature name (`Fire Beetle`),
+an entry point name of the form of the dungeon enemy types of `System.psp` (`DUNGEON_OEP_01`) and the names of
+field 57 below.
 
 Field 57 of the record holds records `(87,0,46,0)` `{10 name, 11 level}`: on the fifth slot `FIRE` 1
 and 2, `HOLD`, `MINION`, `SHIELD` 1 and 2. Not proven: these are the upgrades of the forge, by their names, and
@@ -73,15 +74,16 @@ The flags `Buy_R_PQ01` to `Buy_V_PQ05` that `GetMetaBool` reads were in none of 
 private quarters was bought. What `GetMetaBool` gives for a name the table lacks is not in the files; the scripts
 that read such a flag before they set it treat it as false.
 
-A slot holds a pair of float32 that follows Default Hit Points of `System.psp` (70/85): 150 and 150 in a slot of
-a new game started with the installed pack, 150 and 300 in a slot of a new game started with the field set to
-300, the bytes around the pair the same (gate, 2026-11-14). A save loaded later keeps its own pair. Which number
+A slot holds, at two places, a pair of float32 that follows Default Hit Points of `System.psp` (70/85): 150 and
+150 in a slot made with the installed pack, 150 and 300 in a slot of a new game started with the field set to
+300, the bytes around the pair the same (gate 4, 2026-11-14). A save loaded later keeps its own pair. Which number
 of the pair is the hit points and which the mana is not known (see [system-pack](system-pack.md)).
 
 ## How the tool uses a slot
 
-The tool reads the meta table and gives it to a stage of a map: the numbers `GetMetaInt` reads at a site, and the
-flags `GetMetaBool` reads (0 false, any other number true). A name the table lacks stays not known. On the command line:
+The tool reads the meta table and gives it to a stage of a map: the numbers `GetMetaInt` reads at a site, and
+the flags `GetMetaBool` reads (0 false, any other number true). A name the table lacks stays not known. On the
+command line:
 
 - `thcli map <file.omp> --stage <script>[,<script>] --save-slot <slot>`: the map laid at that stage with the meta
   ints of the slot; the summary prints them in a line `meta ints`;
@@ -102,7 +104,7 @@ meta ints  : Buy_Throne=3, TOWER@TO_FORGE1=1; 0 sites a test they leave open may
 
 The tool refuses a file that:
 
-- states a length past 1 MiB (the slots of the game inflate to 1 to 4 KB);
+- states a length past 1 MiB (the six slots read inflate to 1 to 4 KB);
 - inflates to another length than it states;
 - has deflate data that runs to its last byte, with no checksum behind it;
 - does not start with the version 1 and `OSG` (so `SaveInfo.osi.tzf` is refused by its magic);

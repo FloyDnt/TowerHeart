@@ -1,6 +1,6 @@
 # The texts of the game
 
-Each text the game shows or speaks is a row of a string table, a spreadsheet in XML with one column per
+The texts the game shows or speaks are rows of string tables, spreadsheets in XML with one column per
 language, kept in the packs or in the enciphered `.8ld` files of the `Language` folder. This page says where the
 tables lie, how a row is keyed, how the `.8ld` files are enciphered, which copy of a table the game reads, and how
 `thcli text` shows them. Changing a string is the page [edit-text](edit-text.md).
@@ -30,15 +30,16 @@ TEMPLATE"); the seven that hold strings:
 | `TUTORIALMESSAGES_RPK` | `System.psp` item 84 (the mouse) and item 85 (the gamepad): the same keys, other texts | 78 and 77 |
 | `FE_CREDITS` | `System.psp` item 90: the credits, 348 rows with no `TEXT ID` | none |
 
-The `.8ld` files are the 39 tables of the scenes of the story (`D1_MAIN` 199 rows, `D2_MAIN` 127, `D3_MAIN` 91,
-`D4_MAIN` 72, `D5_MAIN` 51, `End_Tower_Battle_Narrative` 105, `Tower_Titles` 87, `Tower_GeneralMessages`, and tables
-of the sub maps of 3 to 93 rows), `Minion - General Speech` (143 rows, the lines of the minions and of Gnarl, each
-`TEXT ID` the name of a voice record of a `MinionVoiceData_*.pvp` pack) and the two tables of `Language/Apps`,
-the strings of `Config.exe` (196) and `launcher.exe` (7).
+The `.8ld` files are the 39 scene tables (`D1_MAIN` 199 rows, `D2_MAIN` 127, `D3_MAIN` 91, `D4_MAIN` 72,
+`D5_MAIN` 51, `End_Tower_Battle_Narrative` 105, `Tower_Titles` 87, `Tower_GeneralMessages`, and 31 more of 3 to
+93 rows, which `thcli text $game` lists), `Minion - General Speech` (143 rows, the lines of the minions and of
+Gnarl, the `TEXT ID` the name of a voice record of a `MinionVoiceData_*.pvp` pack, which 118 of the rows find)
+and the two tables of `Language/Apps`, the strings of `Config.exe` (196) and `launcher.exe` (7).
 
-Beside them: `Language.dat` holds the name of the language alone (`ENGLISH` and a line end, 9 bytes; one in the root
-and one in each `Expansion/SplitScreenPack/CONFIG_FILES/<LANG>/`). `lang.ini` is a UTF-16 file of the launcher
-(`LANGUAGE=0x09`), not a table. `dfe` in the root (160 258 bytes) is no XML and no `.8ld`; what it is is not known.
+Beside them: `Language.dat` holds the name of the language alone (`ENGLISH` and a line end, 9 bytes, in the root;
+one more in each `Expansion/SplitScreenPack/CONFIG_FILES/<LANG>/` with the name of its language, 8 or 9 bytes).
+`lang.ini` is a UTF-16 file of the launcher (`LANGUAGE=0x09`), not a table. `dfe` in the root (160 258 bytes) is no
+XML and no `.8ld`; what it is is not known.
 
 ```powershell
 thcli text $game
@@ -78,8 +79,9 @@ words, case aside (English unless `--lang` names another). The rules of a key:
   the table whose tag is `D1_SD4_CastleSpree`.
 - The tables are joined by their tag into one dictionary. `SYSTEM_RPK` is two tables (the one of `Interface.prp`
   and the one of `System.psp`, 810 rows), `TUTORIALMESSAGES_RPK` two (mouse and gamepad), `Tower_GeneralMessages`
-  two (the pack and the `.8ld`). Where two tables hold the same key, the tool takes the one of the first file by
-  its path.
+  two (the pack and the `.8ld`). Where two tables hold the same key, the tool takes the one it reads first: the
+  packs by their path, then the `.8ld` files, so `--key` answers a row of `Tower_GeneralMessages` from `System.psp`
+  (the `table` line names the file).
 - `TEXT ID` is a name (`GOLD`, `DESCRIPTION`) or a number in steps of 10. `ORDER` is a formula `=ROW()`, no key.
 - A data row carries both a `SCENE ID` and a `TEXT ID`. The credits have no `TEXT ID`; that they are found by
   `ORDER` is not proven.
@@ -115,8 +117,8 @@ What a reader or a writer of a table has to know, over all 165 tables:
 
 - One worksheet, `Script` (`Sheet1` in the credits); `D3_MAIN.8ld` has two more worksheets with no table.
 - Cell A1 of row 1 is the tag. In a template of a pack it is made from the title of the pack (`Character Beetle` ->
-  `CHARACTER_BEETLE_RPK`, on 89 of 118); the tag of a `.8ld` is its file name on 38 of 42 (the others differ in case
-  or spaces: `Tower_Titles` / `TOWER_TITLES`, `Minion - General Speech` / `Minion General Speech`).
+  `CHARACTER_BEETLE_RPK`, on 89 of 118); the tag of a `.8ld` is its file name on 38 of 42 (the other four differ in
+  case or spaces, as `Tower_Titles` / `TOWER_TITLES` and `Minion - General Speech` / `Minion General Speech`).
 - The header row is the first row with a cell `SCENE ID` (row 3 to 5). The columns are found by their header, not
   their place. Scene tables: `ORDER, SCENE ID, TEXT ID, SCENE CONTEXT, TRIGGER, DIRECTION, ACTOR, TEXT / SPEECH,
   TIMING, MODE, DEV TEAM / MISC NOTES, LOCALISATION NOTES, FRENCH, GERMAN, SPANISH, ITALIAN`; the tables of the
@@ -131,28 +133,33 @@ What a reader or a writer of a table has to know, over all 165 tables:
   no-break space as `&#160;`, a hyphen in front of another hyphen as `&#45;`, every other character raw; an empty
   cell has no `Data`. The file is UTF-8 without a byte order mark, with CR LF; a copy in a pack ends with a NUL,
   a `.8ld` text does not.
-- `&lt;I=11&gt;`, that is `<I=11>`, is an icon in the text: the game draws picture 11 of the icons of
-  `PC Pack.prp` there (a pad button or an arrow; [interface](interface.md)). 449 strings of the five languages hold
-  such a mark.
+- `&lt;I=11&gt;`, that is `<I=11>`, is an icon in the text: it names picture 11 of the icons of `PC Pack.prp`
+  (`[PCMOUSE_ICONS]IMG\11`, the pad button B), which gate 8 (2026-11-20) saw as the red arrow in front of *Back*
+  ([interface](interface.md)). 449 strings of the five languages hold such a mark.
 
 ## The cipher of an `.8ld` file
 
 An `.8ld` file is `M8LD`, one byte, the seed, then the text with each byte `i` XOR `KEY[(seed + i) mod 7]`, where
 `KEY` is `4f 4e e2 99 a5 4d 38`. All 110 `.8ld` files of the installation take this cipher: the 42 of `Language`,
 each `<?xml version="1.0"?>` ... `</Workbook>` and valid UTF-8, and 68 under `amBXData`, which hold `<amBX>` XML
-for lighting peripherals (two of them have an empty payload). The seed differs from file to file. A file
+for lighting peripherals (two of them have an empty payload). The seed is not the same in every file (40 values
+over the 42 of `Language`). A file
 deciphered and enciphered again with its own seed is the same file, byte for byte, on all 110, so a changed table
 can be written back in the form the game stores. `thcli text` reads an `.8ld` straight; nothing has to be
 deciphered by hand.
 
 ## Which copy the game reads
 
-`Tower_GeneralMessages` lives twice: item 83 of `System.psp` and `Language/Tower_GeneralMessages.8ld` hold the same
-201 rows. A gate in the game (2026-11-14) wrote different texts into the two copies: the game built the table from
-the `.8ld`, so a change of that table goes into the `.8ld`, and the copy in the pack is not what the game shows.
+`Tower_GeneralMessages` lives twice: item 83 of `System.psp` and `Language/Tower_GeneralMessages.8ld` hold the
+same 201 rows. Gate 4 (2026-11-14) wrote different texts into every row of the two copies and read the memory of
+the running game with a save loaded in the Tower: the text of the `.8ld` stood there 202 times as UTF-16, the
+text of the pack never (no line of the table could be brought up on the screen at will). So the game built the
+table from the `.8ld`, a change of that table goes into the `.8ld`, and the copy in the pack is not what the
+game shows.
 
-A second gate (2026-11-14) changed `D1_MAIN@100@10` in `D1_MAIN.8ld`, and the game showed the changed first
-subtitle of the intro: the game reads a string changed in an `.8ld` file.
+The same gate changed `D1_MAIN@100@10` and `D1_MAIN@603@10` in `D1_MAIN.8ld`; with subtitles on and a new game, the
+first subtitle of the intro read the changed text (the second line was not reached): the game reads a string
+changed in an `.8ld` file.
 
 The executable names three ways a table is loaded, in this order of its error strings: an XML file on disc, an
 enciphered file, packed XML. It names five tables by path, the five extra tables of `System.psp`
@@ -172,7 +179,7 @@ byte order mark, CR LF; the columns `SCENE ID`, `TEXT ID`, `TEXT / SPEECH`, `FRE
 `ITALIAN`) and a `.json` of the same rows, a table of a pack also as the XML its block holds (without the NUL), and
 the quests as one `quests.json` with every string in the five languages. A file is named after the source path the
 block gives itself, since a tag is not unique (items 84 and 85 are both `TUTORIALMESSAGES_RPK`). The whole
-installation is 166 assets, 454 files, about 4.9 MB, in a few seconds.
+installation is 166 assets, 454 files, about 4.9 MB (the last lines of the run say so).
 
 ## A string changed and read back
 
