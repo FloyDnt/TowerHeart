@@ -33,6 +33,7 @@ int runAction(const Args& args);
 int runLayout(const Args& args);
 int runLab(const Args& args);
 int runMod(const Args& args);
+int runGuide(const Args& args);
 int runServe(const Args& args);
 
 // what the help and the manifest say of each command, in the file of the command
@@ -59,6 +60,7 @@ extern const Description kActionDescription;
 extern const Description kLayoutDescription;
 extern const Description kLabDescription;
 extern const Description kModDescription;
+extern const Description kGuideDescription;
 extern const Description kServeDescription;
 
 /// Every command in the order the help lists them.

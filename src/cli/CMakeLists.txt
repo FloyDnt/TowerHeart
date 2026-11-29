@@ -46,6 +46,7 @@ add_library(th_cli_commands STATIC
     src/commands/effect.cpp
     src/commands/export.cpp
     src/commands/extract.cpp
+    src/commands/guide.cpp
     src/commands/info.cpp
     src/commands/lab.cpp
     src/commands/lab_edit.hpp

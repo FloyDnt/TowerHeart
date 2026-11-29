@@ -1,18 +1,25 @@
 // The guide baked into thcli: every Markdown file of guide/ is a page whose id
 // is its file name and whose text is the file, none larger than one call of
-// the server takes.
+// the server takes; and the forms of thcli guide that list, print and search
+// the pages.
 
+#include "cli_builders.hpp"
+#include "commands.hpp"
 #include "guide_pages.hpp"
 
 #include <th/core/file.hpp>
+#include <th/core/json.hpp>
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <cctype>
 #include <filesystem>
 #include <set>
 #include <string>
 
 using namespace th;
+using th::test::cli::ran;
+using th::test::cli::Ran;
 
 TEST_CASE("every file of guide is a page baked into the tool, its id its file name", "[cli]")
 {
@@ -46,4 +53,66 @@ TEST_CASE("every file of guide is a page baked into the tool, its id its file na
     CHECK(std::is_sorted(cli::guidePages().begin(), cli::guidePages().end(),
                          [](const cli::GuidePage& a, const cli::GuidePage& b) { return a.id < b.id; }));
     CHECK(cli::findGuidePage("no such page") == nullptr);
+}
+
+TEST_CASE("thcli guide lists the pages, prints one as it is and finds the lines that hold a text", "[cli]")
+{
+    REQUIRE_FALSE(cli::guidePages().empty());
+    const cli::GuidePage& first = cli::guidePages().front();
+    const Ran list = ran(cli::runGuide, {"guide", "--json"});
+    REQUIRE(list.code == 0);
+    Result<json::Value> pages = json::parse(list.out);
+    REQUIRE(pages);
+    REQUIRE(pages->get("pages").size() == cli::guidePages().size());
+    const json::Value& row = pages->get("pages").asArray().front();
+    CHECK(row.get("id").asString() == first.id);
+    CHECK(row.get("title").asString() == first.title);
+    CHECK(row.get("bytes").asInt() == static_cast<long long>(first.text.size()));
+    CHECK(row.get("summary").asString() == first.summary);
+    const Ran text = ran(cli::runGuide, {"guide"});
+    CHECK(text.code == 0);
+    CHECK(text.out.find(first.title) != std::string::npos);
+
+    const Ran page = ran(cli::runGuide, {"guide", std::string(first.id)});
+    CHECK(page.code == 0);
+    CHECK(page.out == first.text);
+    const Ran pageJson = ran(cli::runGuide, {"guide", std::string(first.id), "--json"});
+    Result<json::Value> document = json::parse(pageJson.out);
+    REQUIRE(document);
+    CHECK(document->get("text").asString() == first.text);
+    const Ran missing = ran(cli::runGuide, {"guide", "no-such-page"});
+    CHECK(missing.code == 1);
+    CHECK(missing.error.find("no-such-page is no page") != std::string::npos);
+}
+
+TEST_CASE("thcli guide --search gives each line with its page, heading and line, and says when it cuts", "[cli]")
+{
+    // the title of a page is found case aside, under itself as its heading
+    const cli::GuidePage& first = cli::guidePages().front();
+    std::string upper(first.title);
+    std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) { return std::toupper(c); });
+    const Ran found = ran(cli::runGuide, {"guide", "--search", upper, "--limit", "0", "--json"});
+    REQUIRE(found.code == 0);
+    Result<json::Value> document = json::parse(found.out);
+    REQUIRE(document);
+    CHECK_FALSE(document->get("cut").asBool());
+    const json::Value& hit = document->get("lines").asArray().front();
+    CHECK(hit.get("page").asString() == first.id);
+    CHECK(hit.get("line").asInt() == 1);
+    CHECK(hit.get("heading").asString() == first.title);
+    // a word every page has, cut to one line
+    const cli::GuideSearch all = cli::searchGuide("the", 0);
+    REQUIRE(all.found > 1);
+    CHECK(all.lines.size() == all.found);
+    const Ran cut = ran(cli::runGuide, {"guide", "--search", "the", "--limit", "1", "--json"});
+    Result<json::Value> one = json::parse(cut.out);
+    REQUIRE(one);
+    CHECK(one->get("cut").asBool());
+    CHECK(one->get("found").asInt() == static_cast<long long>(all.found));
+    CHECK(one->get("lines").size() == 1);
+    const Ran cutText = ran(cli::runGuide, {"guide", "--search", "the", "--limit", "1"});
+    CHECK(cutText.out.find("--limit 1 cut the rest") != std::string::npos);
+    const Ran none = ran(cli::runGuide, {"guide", "--search", "no line holds this text 0x5f3a"});
+    CHECK(none.code == 0);
+    CHECK(none.out.empty());
 }

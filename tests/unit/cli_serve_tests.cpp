@@ -445,7 +445,7 @@ void checkRequests(const std::vector<std::string>& raw)
     CHECK(errorCode(at(12)) == -32602);
     CHECK(errorCode(at(13)) == -32602);
     // no work folder: the forms that write are no tools
-    CHECK(at(14).get("result").get("tools").size() == 35);
+    CHECK(at(14).get("result").get("tools").size() == 38);
     CHECK(errorCode(at(15)) == -32602);
     CHECK(at(15).get("error").get("message").asString() == "Unknown tool: lab_set_walk");
 }
@@ -521,7 +521,7 @@ TEST_CASE("the result of a call is the document of its line, or what the server 
         call("8", "lab_schema", R"({"class":"crash"})"),
         call("9", "lab_schema", R"({"class":"start"})"),
     });
-    CHECK(served.sink.replyTo("1").get("result").get("tools").size() == 59);
+    CHECK(served.sink.replyTo("1").get("result").get("tools").size() == 62);
     const json::Value scan = served.sink.replyTo("2");
     CHECK_FALSE(scan.get("result").get("isError").asBool());
     CHECK(textOf(scan).get("words").size() == 3);
@@ -692,7 +692,7 @@ TEST_CASE("thcli serve answers a file of requests on stdin and ends with 0", "[c
     }
     CHECK(sink.raw().size() == 7);
     CHECK(sink.replyTo("0").get("result").get("protocolVersion").asString() == "2025-06-18");
-    CHECK(sink.replyTo("1").get("result").get("tools").size() == 59);
+    CHECK(sink.replyTo("1").get("result").get("tools").size() == 62);
     for (const std::string id : {"2", "6"}) {
         const json::Value failed = sink.replyTo(id);
         CHECK(failed.get("result").get("isError").asBool());

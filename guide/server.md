@@ -69,11 +69,11 @@ and mends its call from. A character past the basic plane may come as UTF-8 or a
 
 ## The tools and their inputs
 
-Every form of every command but those of `help` and of `serve` is a tool: 35 without `--work`, 59 with it.
+Every form of every command but those of `help` and of `serve` is a tool: 38 without `--work`, 62 with it.
 The name of a tool is the id of its form with every character other than a letter, a digit, `_` and `-`
 turned into `_`: `lab.set.walk` is `lab_set_walk`, `texture.add` is `texture_add`. The description of a tool
 is the description of its form, the groups of options of which exactly one is given, and whether it writes; a
-tool that only reads says so in its annotations. The list is 54 909 bytes with a work folder, 25 515 without.
+tool that only reads says so in its annotations. The list is 55 984 bytes with a work folder, 26 590 without.
 
 The input of a tool is an object with a property for each argument and each option of its form, named the
 same way (`pack|file.8ld` is `pack_file_8ld`, `key A` is `key_A`, `--picture-size` is `picture-size`); no

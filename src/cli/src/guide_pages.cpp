@@ -68,6 +68,11 @@ std::vector<GuidePage> bakedPages()
     return pages;
 }
 
+bool isFence(std::string_view line)
+{
+    return str::startsWith(str::trim(line), "```");
+}
+
 } // namespace
 
 std::span<const GuidePage> guidePages()
@@ -81,6 +86,32 @@ const GuidePage* findGuidePage(std::string_view id)
     const std::span<const GuidePage> pages = guidePages();
     const auto found = std::find_if(pages.begin(), pages.end(), [id](const GuidePage& page) { return page.id == id; });
     return found == pages.end() ? nullptr : &*found;
+}
+
+GuideSearch searchGuide(std::string_view text, size_t limit)
+{
+    GuideSearch out;
+    const std::string wanted = str::toLower(text);
+    for (const GuidePage& page : guidePages()) {
+        std::string heading = page.title;
+        bool inCode = false;
+        const std::vector<std::string_view> lines = linesOf(page.text);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            // a line of a block of code that starts with # is no heading
+            inCode = isFence(lines[i]) ? !inCode : inCode;
+            if (std::string named = inCode ? std::string() : headingText(lines[i]); !named.empty()) {
+                heading = std::move(named);
+            }
+            if (str::toLower(lines[i]).find(wanted) == std::string::npos) {
+                continue;
+            }
+            ++out.found;
+            if (limit == 0 || out.lines.size() < limit) {
+                out.lines.push_back({page.id, heading, i + 1, std::string(lines[i])});
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace th::cli

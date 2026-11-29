@@ -36,6 +36,7 @@ constexpr Command kCommands[] = {
     {"layout", runLayout, &kLayoutDescription},
     {"lab", runLab, &kLabDescription},
     {"mod", runMod, &kModDescription},
+    {"guide", runGuide, &kGuideDescription},
     {"serve", runServe, &kServeDescription},
 };
 

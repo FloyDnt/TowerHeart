@@ -67,8 +67,8 @@ TEST_CASE("every form but those of help and serve is a tool, a form that writes 
 {
     const std::vector<cli::Tool> reading = cli::toolsFor(readingOnly());
     const std::vector<cli::Tool> all = cli::toolsFor(withWork());
-    CHECK(reading.size() == 35);
-    CHECK(all.size() == 59);
+    CHECK(reading.size() == 38);
+    CHECK(all.size() == 62);
     CHECK(std::none_of(reading.begin(), reading.end(), [](const cli::Tool& tool) { return tool.form->writes; }));
     CHECK(std::count_if(all.begin(), all.end(), [](const cli::Tool& tool) { return tool.form->writes; }) == 24);
     for (const cli::Tool& tool : all) {
