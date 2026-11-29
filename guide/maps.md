@@ -10,7 +10,14 @@ pieces it places take states, which the scripts set as stages of the story. Chan
 The installation holds 37 maps: 36 in `Maps` (the five domains, their sub-maps, the Tower with
 `Tower_Dungeon` and `Tower_Spawnpit`, six two player maps in `Maps\mpmaps` and `PlayerMap`; the Blue Cave
 has a second file, `BlueCave - Copy.omp`) and one in
-`Expansion\SplitScreenPack\Maps\mpmaps` (`2P_RockyRace`). Together they place 89 782 entities; 99.8 % of their
+`Expansion\SplitScreenPack\Maps\mpmaps` (`2P_RockyRace`); `thcli scan $game --list` lists each with its
+path and size:
+
+```powershell
+thcli scan $game --list
+```
+
+Together they place 89 782 entities; 99.8 % of their
 template references resolve to a template of a pack.
 
 A map does not hold the models, textures or templates it places: it names templates by their global id, and
@@ -61,8 +68,14 @@ thcli map "$game\Maps\Tower\Tower.omp" --entities --root $game
 thcli map "$game\Maps\domain_01\Sub 01 - Slave Camp\SlaveCamp.omp" --csv "$work\SlaveCamp.csv" --root $game
 ```
 
-The text of the Tower is 18 KB, and 108 KB with `--entities --root`; its JSON is about half a megabyte,
-more than 1.6 MB with `--entities --root`. The JSON holds `file`, `displayName`, `mapId`, `width`, `height`,
+By these lines, the text of the Tower is about 18 KB, and 108 KB with `--entities --root`; its JSON is about
+half a megabyte, more than 1.6 MB with `--entities --root`:
+
+```powershell
+thcli map "$game\Maps\Tower\Tower.omp"
+thcli map "$game\Maps\Tower\Tower.omp" --json
+```
+ The JSON holds `file`, `displayName`, `mapId`, `width`, `height`,
 `terrain`, `camera`, `textureSet`, `environment`, `resources`, `scripts`, `cutsceneBodies`, `groups` (each with
 its `entities` under `--entities`), `families`, `states`, `startState`, `stageScripts`, `zones`, `counts` and
 `warnings`. With `--root` the first run builds an index of the templates of the 192 packs and keeps it in the
@@ -104,8 +117,8 @@ The main list:
 | 100 | spawn groups |
 | 102 / 103 / 120 | cutscene cameras, cutscenes and camera rails, cutscene bodies |
 
-`lab tree` shows a few more items on a map (on the Slave Camp 39, 40, 42, 43, 104, 124) whose meaning is not
-known.
+`lab tree` shows a few more items on a map (on the Slave Camp 39, 40, 42, 43, 104, 124, by the line
+`thcli lab tree ... --depth 1` above) whose meaning is not known.
 
 ## The terrain
 
@@ -406,7 +419,7 @@ thcli export $game --out "$work\tower" --kind map --search Tower.omp --map-stage
 ```
 
 An export writes the pieces in state 0, or with `--map-stage` in the states those scripts give them, laid in
-that order (16 s for the Tower); a map that lacks one of them, or holds one that is no stage, fails by its name.
+that order (some seconds for the Tower); a map that lacks one of them, or holds one that is no stage, fails by its name.
 `--map-ints` and `--map-save-slot` give the ints its scripts read; without `--map-stage` nothing reads them and
 the run says so on stderr. `--map-structure-state N` puts the pieces no script sets in state N, 0 to 7 (any
 other number is refused, exit 1). `--helper-boxes` writes the stand-in where a piece names it, and the entity
@@ -514,7 +527,7 @@ calls      : 253 call sites in 108 scripts, 41 functions, 1 through a field or a
 thcli export $game --out "$work\slavecamp" --kind map --search SlaveCamp
 ```
 
-An export of a map (12 s for the Slave Camp) writes below `<out>\Maps\...\map`:
+An export of a map (some seconds for the Slave Camp) writes below `<out>\Maps\...\map`:
 
 | file | what |
 |---|---|

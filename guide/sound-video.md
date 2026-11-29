@@ -161,7 +161,8 @@ thcli export $game --out "$work\video" --kind video --search Title_Publisher
 - `--video-format png-sequence` (the default) writes `<name>_0000.png` upwards and `<name>.wav` of the sound track,
   the sound placed by its time with silence in the gaps; a cancelled run keeps the pictures and writes no sound.
   `mp4` writes one MP4 file (MPEG-4 part 2 pictures, AAC sound) where the build carries the encoders, and says so
-  where it does not. `Title_Publisher`, 150 frames, goes out as pictures in about ten seconds.
+  where it does not. `Title_Publisher` has 150 frames (`thcli video "$game\Video\Title_Publisher.bik"`); the export above writes
+them as pictures in about ten seconds on one machine.
 
 ## What is not known
 

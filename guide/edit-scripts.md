@@ -103,7 +103,10 @@ The line `script=<name> @<file.lua>` of `mod recipe --set` compiles the file int
 number of item 25, a field path, or a walk whose quoted `#'...'` steps may hold spaces. The recipe keeps the
 selector and the whole source text, so a replay compiles it again ([mods](mods.md)).
 
+`thcli script "$game\Resources\System.psp"` lists the selector of `Unlock Tower Heart`, `70/98/1/2`:
+
 ```powershell
+thcli script "$game\Resources\System.psp"
 thcli mod recipe Resources/System.psp --game $game --set "script=70/98/1/2 @$work\scripts\System.psp\script\Unlock Tower Heart.stored.lua" --out "$work\mod-script"
 ```
 

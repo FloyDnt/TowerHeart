@@ -105,7 +105,7 @@ quest it prints the sites that enable, complete, count and read it and every cal
 then the totals. No script is run and no flow of control is followed: a site says that a chunk makes the call,
 never under which condition. With `--json` the document holds `quests` (each with `enabledBy`, `completedBy`,
 `countedBy` and `readBy` as indices into `sites`), `chunks` (each with the `selector` that `thcli script` takes),
-`sites`, `edges` and `totals`; it is about 340 KB.
+`sites`, `edges` and `totals`; `thcli quests $game --links --json` prints about 340 KB.
 
 The numbers over the installation:
 

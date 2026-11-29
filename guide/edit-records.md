@@ -98,8 +98,8 @@ for a property that is not set:
 thcli lab set "$game\Resources\System_Quests.spf" --walk "1/#9/50" --value 12 --out "$work\System_Quests.spf"
 ```
 
-(`counterMax` put into the quest with id 9, which had none: "put in : the record lacked the field; it went in at
-place 10, behind field 49", the file 24 706 to 24 712 bytes.)
+(`counterMax` put into the quest with id 9, which had none; the line prints "put in : the record lacked the
+field; it went in at place 10, behind field 49", and its `--json` the file 24 706 to 24 712 bytes.)
 
 **A value from a file.** The whole string table of `Interface.prp`, item 28/12, set from its own text as the
 export writes it, gives the pack back byte for byte; a text changed in that file changes the table, and 28/11

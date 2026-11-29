@@ -44,8 +44,8 @@ thcli lab set $game Maps/Tower/Tower.omp --entity PQ_BLOCKER_01 --field 41 --val
 
 It writes a copy of the map. A new position sets the navigation cell 22 / 23 where the record carries it
 (`recomputed : 22 609 -> 617`), and the cell 60 of a structure piece. A field the record lacks is put in at the
-place every record of its family stores it ("put in : the record lacked the field; it went in at place 10,
-behind field 40" for the seed of the rubble); a field the family never carries is refused (a seed on a structure
+place every record of its family stores it (the fourth line above prints "put in : the record lacked the
+field; it went in at place 10, behind field 40" for the seed of the rubble); a field the family never carries is refused (a seed on a structure
 piece or an item). A list typed field is refused.
 
 **Seen in the game, gate 1 (2026-10-08):** the stair rubble `PQ_BLOCKER_01` (entity 33554756) moved 4 units

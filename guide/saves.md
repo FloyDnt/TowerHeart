@@ -6,9 +6,9 @@ and how the tool reads it: only to lay a map at the stage a player has reached. 
 
 ## Where they are
 
-The game keeps each profile of a player in a folder of its own, outside the installation. The folder
-holds one file per slot, `slot1.osg.tzf` to `slot6.osg.tzf`, and `SaveInfo.osi.tzf`, the list of the slots.
-The installation holds no slot, so the lines of this page that read one take a path you give.
+A profile of a player keeps one file per slot, `slot1.osg.tzf` to `slot6.osg.tzf`, and `SaveInfo.osi.tzf`,
+the list of the slots. None of them is among the files of the installation that `thcli scan $game --list`
+lists, so the lines of this page that read one take a path you give.
 
 ## The file
 

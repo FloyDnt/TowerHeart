@@ -33,7 +33,8 @@ thcli help mod recipe
 
 ## The forms that write
 
-Twenty-five forms of `thcli help --json` carry `writes: true`. Eighteen of them are edits:
+Twenty-five forms of the manifest carry `writes: true` (`thcli help --json`, the member `writes` of each form).
+Eighteen of them are edits:
 
 | form | what it changes | writes | page |
 |---|---|---|---|

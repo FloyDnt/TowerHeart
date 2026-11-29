@@ -64,7 +64,7 @@ thcli texture "$game\Resources\Overlord - Armor - 01.prp" "[OVERLORD_MINION]TX\2
 | `--levels whole\|top` | the whole chain, or its top level alone |
 
 When the shape changes, the level list of the record is written anew and the lists above follow, so the file
-changes its size (the torso at 256 x 256: 5 707 888 to 5 576 783 bytes). A form is offered only where the game
+changes its size (`written` of the `--json` of a line above gives the new size). A form is offered only where the game
 holds such a texture for every use its pack gives it (a colour map, a normal map, a mask, a specular colour, a
 terrain picture) and refused otherwise with the reason; a texture its pack names nowhere takes what any texture
 holds. A form asked of a cube map or an interface picture is refused.
