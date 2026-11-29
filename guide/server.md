@@ -8,7 +8,7 @@ line.
 
 ## Starting it
 
-```powershell
+```text
 thcli serve <game root> [--read <folder>]... [--max-result <bytes>] [--timeout <seconds>]
 thcli serve <game root> --work <folder> [--read <folder>]... [--max-result <bytes>] [--timeout <seconds>]
 ```
@@ -144,7 +144,7 @@ write) and starts it in the work folder, else in the game root, which it may not
 names as a path, a picture or a text named by `@<file>` in a line of `--set` for one, is held as well. A
 typed line may set the two variables too:
 
-```powershell
+```text
 $env:TH_READ_FOLDERS = "D:\Games\Overlord;D:\Mods"
 $env:TH_WRITE_FOLDER = "D:\Mods\work"
 thcli lab tree D:\Games\Overlord "D:\Mods\work\copy.prp|[FIRE_BEETLE]MAT\0" --json
@@ -199,7 +199,7 @@ A client that takes no resources reads the same pages through the tools `guide` 
 - The document of a call is at most `--max-result` bytes, which only the one who starts the server sets. Most
   lines print a few kilobytes; `map` of the Tower prints 532 787 bytes without one flag and more than a
   megabyte with `--entities`. A client can ask for a narrower line (a filter such as `--kind` and `--search`,
-  fewer flags, a form that writes into the work folder instead, `map.csv`), or ask the owner for a server
+  fewer flags, a form that writes into the work folder instead, `map.csv`), or ask for a server
   started with a larger limit.
 - A line runs at most `--timeout` seconds. A line that runs as a child ends with the server: it never outlives
   it, and it never holds the streams of the server; what it prints reaches the client only as the result of

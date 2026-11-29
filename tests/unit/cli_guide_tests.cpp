@@ -43,7 +43,7 @@ TEST_CASE("every file of guide is a page baked into the tool, its id its file na
         CHECK(text.starts_with("# " + page->title + "\n"));
         CHECK_FALSE(page->title.empty());
         CHECK_FALSE(page->summary.empty());
-        CHECK(page->summary.size() < 240);
+        CHECK(page->summary.size() < 200);
     }
     std::set<std::string> ids;
     for (const cli::GuidePage& page : cli::guidePages()) {
