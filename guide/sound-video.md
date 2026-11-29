@@ -33,7 +33,7 @@ thcli sound "$game\Language\ENGLISH\D1_AMBIENT\D1_AMBIENT@100@10.mp3"
 
 ```text
 sound      : FieldLoopDying  ([OVERSEER]SFX\40)
-pack       : D:/Programs/Steam/steamapps/common/Overlord/Resources/Character Overseer.prp
+pack       : D:/Games/Overlord/Resources/Character Overseer.prp
 source     : FieldLoopDying.wav
 fields     : 20, 21, 100, 19, 1
 container  : wav

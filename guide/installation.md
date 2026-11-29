@@ -23,7 +23,7 @@ thcli scan $game --list
 ```
 
 ```text
-2450 content files under D:/Programs/Steam/steamapps/common/Overlord
+2450 content files under D:/Games/Overlord
   resource pack: 192 files, 3 248 634 887 bytes
   map: 37 files, 58 909 743 bytes
   environment: 1 files, 561 bytes
