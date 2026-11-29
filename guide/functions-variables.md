@@ -2,7 +2,7 @@
 
 11 functions of the game's scripts: named numbers, flags and strings shared by scripts. 10 labelled fact, 1 guess; [the index](functions.md) says how to read an entry.
 
-Two sets of named variables. Global* are the working variables of a map's scripts. Meta* are story variables: the scripts of other maps, debug commands and template scripts read them. No file declares the names: the calls themselves set them.
+Two sets of named variables. Global* are the working variables of a map's scripts. Meta* are story variables: the scripts of other maps, debug commands and template scripts read them. Most names are declared in no file: the calls themselves set them; `System.psp` 70/59 names 12 story variables (`META_INT_01`, `META_BOOL_01`, `GOLDMINE01_GATE01`, ...).
 
 | function | label | calls |
 |---|---|---|

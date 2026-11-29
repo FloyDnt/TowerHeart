@@ -26,7 +26,7 @@ Quest names are field 2 of the records of `System_Quests.spf` (82 quests); corru
 
 `ActivateCorruptionTitle(player, title)` · **fact**
 
-Grants the player a corruption title: a deed that changes the player's corruption by the number of points in the title's record. Why the label: the second parameter is a corruption title of `System.psp` 70/84 in 35 of 58 calls.
+Grants the player a corruption title: a deed that changes the player's corruption by the number of points in the title's record. Why the label: the second parameter is a corruption title of `System.psp` 70/84 in 35 of 58 calls; the other names (`StealFood`, `Mistress2`, `DwarfGold`) are not found among the titles.
 
 - `player`: the player's group: `PLAYER1`, and `PLAYER2` too in a two-player game. Seen: `"PLAYER1"` 58.
 - `title`: name of the corruption title. Seen: `"StealFood"` 8, `"Mistress2"` 7, `"DwarfGold"` 5, `"PEASANT_KILLS_ONE"` 1, 41 values in all.
@@ -42,7 +42,7 @@ See also: `CorruptionTitleIsActivated`, `GetCorruption`.
 
 `AwardAchievementToPlayer(id)` · **fact**
 
-Awards the player the achievement with this number. Why the label: `Overlord.exe` holds the log line `Awarding Achievement with ID %d to player %d!`.
+Awards the player the achievement with this number. Why the label: `Overlord.exe` holds the log line `Awarding Achievement with ID %d to player %d!`; no list of the achievements with their names stands in the files of the installation.
 
 - `id`: number of the achievement. Seen: `5` 25, `34` 5, `33` 5, `32` 5, 33 values in all.
 
@@ -72,7 +72,7 @@ See also: `AwardAchievementToPlayer`.
 
 `CorruptionTitleIsActivated(player, title)` · **guess**
 
-Checks whether the player has been granted a corruption title. Why the label: from the name; the result always stands in a condition.
+Checks whether the player has been granted a corruption title. Why the label: from the name; the result always stands in a condition; the names of its three calls are not found among the titles.
 
 - `player`: the player's group: `PLAYER1`, and `PLAYER2` too in a two-player game. Seen: `"PLAYER1"` 3.
 - `title`: name of the corruption title. Seen: `"StealFood"` 2, `"Mistress2"` 1.

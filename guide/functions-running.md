@@ -18,7 +18,7 @@ A fact here is where a chunk lies and which record refers to it. The meaning of 
 | debug commands | 62 | 0 |
 | quests | 28 | 1 |
 
-The scripts of the map itself by item of the main list: item 33 29, item 36 36, item 45 6, item 122 2, item 123 3, item 127 20. Which event starts each of them, the files do not say. By content: item 33 prints `PRELOAD`, item 36 prints `POST-LOAD` and sets the map state from the story variables, item 45 consists of `LoadResourcePack` calls, item 127 most often starts the opening cutscene (guess: 33 runs before the map loads, 36 after it, 45 loads extra packs, 127 runs on the first entry).
+The scripts of the map itself by item of the main list: item 33 29, item 36 36, item 45 6, item 122 2, item 123 3, item 127 20. Which event starts each of them, the files do not say. By content: item 33 prints `PRELOAD`, item 36 prints `POST-LOAD` and reads the story variables to set up the map (no script of the installation calls `SetMapState`), item 45 consists of `LoadResourcePack` calls, item 127 most often starts the opening cutscene (guess: 33 runs before the map loads, 36 after it, 45 loads extra packs, 127 runs on the first entry). In gate 9 (2026-11-21) lines the tool added to item 36 of the Tower ran when the Tower loaded from a save; when the other items run is not known.
 
 ## Hooks: which record of a map starts a script
 

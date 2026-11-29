@@ -65,7 +65,7 @@ See also: `EnableOverlordSkill`, `IsOverlordSkillEnabled`.
 
 `EnableOverlordSkill(player, skill, level)` · **fact**
 
-Gives the player a spell of the given level. Why the label: `IsOverlordSkillEnabled` reads the same names and levels back.
+Gives the player a spell of the given level. Why the label: `IsOverlordSkillEnabled` reads the same names and levels back; the names of the spells, four of them, are found in no data file.
 
 - `player`: the player's group: `PLAYER1`, and `PLAYER2` too in a two-player game. Seen: `"PLAYER1"` 152, `"PLAYER2"` 16.
 - `skill`: spell: `FIRE`, `SHIELD`, `HOLD`, `MINION`. Seen: `"FIRE"` 53, `"HOLD"` 42, `"SHIELD"` 41, `"MINION"` 40.

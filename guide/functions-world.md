@@ -77,6 +77,8 @@ Checks whether a gate of a domain is open to the player. Why the label: `SetOver
 
 Returns true or false. Called 3 times in 1 script of 1 file.
 
+A call of the game: `IsOverlordGateActivated ("PLAYER1", 3, 0)` (`System.psp`, the script at `70/98/1/44/20/23`).
+
 See also: `SetOverlordGateActivated`.
 
 <a id="IsSelectedWorldStoneIndexMainDomain"></a>

@@ -78,7 +78,7 @@ See also: `MoveCharacterToTarget`.
 
 `MoveCharacterToTarget(character, waypoint[, value1][, value2][, value3][, flag])` · **fact**
 
-Sends a character on foot to a map point. The files do not say what the three numbers and the flag after the point mean (guess: the way of moving, the behavior on the way, the tolerance to the target, whether to wait). Why the label: the first parameter is a map character's script name in 605 of 843 literal strings, the second a Waypoint Marker entity in 939 of 1033.
+Sends a character on foot to a map point. The files do not say what the three numbers and the flag after the point mean (guess: the way of moving, the behavior on the way, the tolerance to the target, whether to wait). Why the label: the first parameter is a map character's script name in 605 of 843 literal strings, the second a Waypoint Marker entity in 939 of 1033; that the character walks is from the name alone.
 
 - `character`: script name of a map character. Seen: `"F2_JEWEL"` 61, `"OVERLORD"` 33, `"JESTER_01"` 23, `"NPC_GREEN_MINIONS_1"` 21, 404 values in all.
 - `waypoint`: script name of a map point (template Waypoint Marker). Seen: `"WP_C1"` 13, `"EATEN"` 13, `"VELVRUN3"` 12, `"WP_C2"` 10, 654 values in all.
@@ -117,7 +117,7 @@ See also: `MoveGroupToTarget`.
 
 `MoveGroupToTarget(group[, waypoint][, value1][, value2][, value3][, flag][, flag2])` · **fact**
 
-Sends a group of characters on foot to a map point. The numbers after the point mean the same as for `MoveCharacterToTarget`, and the files do not name them either. Why the label: the first parameter is a logic entity's script name in 306 of 329 strings, the second a Waypoint Marker point in 241 of 321.
+Sends a group of characters on foot to a map point. The numbers after the point mean the same as for `MoveCharacterToTarget`, and the files do not name them either. Why the label: the first parameter is a logic entity's script name in 306 of 329 strings, the second a Waypoint Marker point in 241 of 321; that the group walks is from the name alone.
 
 - `group`: script name of a logic entity: a group of characters. Seen: `"ELFPATROL3"` 20, `"ELFPATROL2"` 18, `"ELFPATROL4"` 13, `"PLAYER1"` 8, 193 values in all.
 - `waypoint` (optional): script name of a map point (template Waypoint Marker). Seen: `"MOURN1"` 12, `"SERVANT_WP"` 10, `"TOMB3"` 8, `"TOMB6"` 8, 205 values in all.
@@ -138,7 +138,7 @@ See also: `MoveCharacterToTarget`, `PatrolGroupToTarget`, `StopMoveGroupToTarget
 
 `PatrolCharacterToTarget(character, waypoint, value1, value2[, value3][, flag][, flag2])` · **fact**
 
-Sends a character to patrol from a point along a chain of points. Why the label: map points refer to each other (field 70 of the point entity); that it is a patrol is from the name.
+Sends a character to patrol from a point along a chain of points. Why the label: the first parameter is a map character in 89 of 107 strings, the second a Waypoint Marker point in 123 of 135; map points refer to each other (field 70 of the point entity); that it is a patrol is from the name.
 
 - `character`: script name of a map character. Seen: `"F2_JEWEL"` 20, `"MINIONMASTER"` 6, `"PQ_ROSE"` 5, `"X1_OVERSEER"` 3, 58 values in all.
 - `waypoint`: script name of a map point (template Waypoint Marker). Seen: `"F2_JEWEL_RIGHT_ROOF_A"` 8, `"WP_NPC_1"` 6, `"WP_ANI_1A"` 2, `"G_WP_1"` 2, 109 values in all.
@@ -159,7 +159,7 @@ See also: `PatrolGroupToTarget`, `MoveCharacterToTarget`, `SetOpenWayPointIndex`
 
 `PatrolGroupToTarget(group, waypoint, value1, value2[, value3][, flag][, flag2])` · **fact**
 
-Sends a group to patrol from a point along a chain of points. Why the label: the first parameter is the group's logic entity in 89 of 90 strings, the second a Waypoint Marker point in 86 of 90.
+Sends a group to patrol from a point along a chain of points. Why the label: the first parameter is the group's logic entity in 89 of 90 strings, the second a Waypoint Marker point in 86 of 90; that it is a patrol is from the name.
 
 - `group`: script name of a logic entity: a group of characters. Seen: `"ELFPATROL3"` 10, `"ELFPATROL2"` 10, `"ELFPATROL1"` 5, `"ELFPATROL5"` 5, 45 values in all.
 - `waypoint`: script name of a map point (template Waypoint Marker). Seen: `"TOTOMBS1A"` 6, `"TOTOMBS1B"` 6, `"PATROL1POINT1"` 4, `"PATROL2POINT6"` 4, 57 values in all.
@@ -260,7 +260,7 @@ See also: `MoveGroupToTarget`, `PatrolGroupToTarget`.
 
 `TeleportCharacterToEntity(character, waypoint)` · **fact**
 
-Moves a character to a map entity instantly. Why the label: the first parameter is a map character in 407 of 458 literal strings, the second a Waypoint Marker point in 446 of 489.
+Moves a character to a map entity instantly. Why the label: the first parameter is a map character in 407 of 458 literal strings, the second a Waypoint Marker point in 446 of 489; that the move is instant is from the name.
 
 - `character`: script name of a map character. Seen: `"OVERLORD"` 107, `"OL"` 19, `"JESTER_01"` 15, `"WATERSERPENT_1"` 14, 172 values in all.
 - `waypoint`: script name of a map point (template Waypoint Marker). Seen: `"CHASE"` 10, `"OL_TUTROOM_CS"` 8, `"INTRO_OL_WP1"` 7, `"WP_A3"` 6, 366 values in all.

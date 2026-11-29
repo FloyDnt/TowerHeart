@@ -430,7 +430,7 @@ See also: `GetContactRadius`, `SetCharacterContactMode`.
 
 `SetGroupCombatMode(group, mode)` · **guess**
 
-Sets the combat mode of all characters of a group. Why the label: by the name; the first parameter is the group's logic entity; mode names as for `SetCharacterCombatMode`.
+Sets the combat mode of all characters of a group. Why the label: from the name; the first parameter is the group's logic entity; the names of the modes are those of `SetCharacterCombatMode`, not checked in the packs for groups.
 
 - `group`: script name of a logic entity: a group of characters. Seen: `"R2_A"` 2, `"R2_B"` 2, `"R4_A"` 2, `"CLOAKS_A2"` 2, 10 values in all.
 - `mode`: name of a mode. Seen: `"Attack"` 5, `"Chase"` 5, `"Circle"` 2, `"Panic Only"` 1, 7 values in all.
@@ -478,7 +478,7 @@ See also: `SetCharacterIdleMode`.
 
 `SetSideRelationship(side, other, relation)` · **fact**
 
-Sets the relation of one side to another. The files do not name what each number means (not proven: 2 is enemies, 1 neutral, 0 friends). Why the label: both parameters are script names of map logic entities in 171 of 175 and 157 of 176 calls.
+Sets the relation of one side to another. The files do not name what each number means (not proven: 2 is enemies, 1 neutral, 0 friends). Why the label: both parameters are script names of map logic entities in 171 of 175 and 157 of 176 calls; what the numbers mean is from the context (scripts named `..._hostile` set 2).
 
 - `side`: script name of a logic entity: the side. Seen: `"PLAYER_1"` 50, `"OVERLORD"` 22, `"PLAYERSIDE"` 18, `"ENEMY"` 6, 45 values in all.
 - `other`: script name of the other side. Seen: `"PATROL2SIDE"` 25, `"PLAYERSIDE"` 17, `"PATROL1SIDE"` 15, `"NEUTRALS2"` 6, 74 values in all.

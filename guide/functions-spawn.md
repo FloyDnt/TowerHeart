@@ -35,7 +35,7 @@ See also: `CloneEntity`, `GetGroupCharacter`.
 
 `CloneEntity(entity[, value])` · **guess**
 
-Makes a copy of a map entity (a block, an object, an item) for a cutscene. Why the label: from the name; the result goes straight into `SetState` in 117 calls.
+Makes a copy of a map entity (a block, an object, an item) for a cutscene. Why the label: from the name; the first parameter is a map entity in nearly every call; the result goes straight into `SetState` in 117 calls.
 
 - `entity`: script name of a map entity. Seen: `"BANNER_PQ"` 7, `"THRONE_BANNER"` 7, `"OVERLORD"` 5, `"SFXSTART01"` 4, 137 values in all.
 - `value` (optional): `1` in one call. Seen: `1` 1.

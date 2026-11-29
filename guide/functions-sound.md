@@ -65,7 +65,7 @@ See also: `StopSong`, `FadeMusicVolume`.
 
 `PlaySound2D(id)` · **fact**
 
-Plays a sound not tied to a place on the map. Why the label: the parameter is the global identifier of a sound action record in the packs in all 60 calls.
+Plays a sound not tied to a place on the map. Why the label: the parameter is the global identifier of a sound action record in the packs in all 60 calls; that the sound is tied to no place is from the name.
 
 - `id`: global identifier of a sound action. Seen: `1553` 45, `419430531` 4, `419430532` 4, `419430533` 4, 7 values in all.
 

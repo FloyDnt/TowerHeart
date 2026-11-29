@@ -52,7 +52,7 @@ See also: `GetWheelTurnRatio`, `ResetWheel`.
 
 `Collapse(entity, model)` · **fact**
 
-Replaces a destroyed entity with a model of debris. Called from the destruction script of an item template, next to `Drop`. Why the label: the second parameter is the address of a model chunk found in the packs in 644 of 655 calls.
+Replaces a destroyed entity with a model of debris. Called from the destruction script of an item template, next to `Drop`. Why the label: the second parameter is the address of a model chunk found in the packs in 644 of 655 calls, 654 of them in destruction scripts of templates beside `Drop`; that the model is replaced is from the name.
 
 - `entity`: script name of a map entity.
 - `model`: address of a model chunk in a pack: `[NAMESPACE]OBJ\number`. Seen: `"[CRATES]OBJ\\1"` 78, `"[CONTAINERS_DESTRUCTABLE]OBJ\\10"` 65, `"[SHARED_PROP_BARREL]OBJ\\1"` 48, `"[CRATES]OBJ\\4"` 14, 161 values in all.
@@ -68,7 +68,7 @@ See also: `Drop`, `Destroy`.
 
 `Destroy(entity[, value])` · **fact**
 
-Removes an entity from the map. Most often used to remove trigger areas, spawners and characters that have done their job. Why the label: the first parameter is the script name of a map entity in 594 of 661 string literals.
+Removes an entity from the map. Most often used to remove trigger areas, spawners and characters that have done their job. Why the label: the first parameter is the script name of a map entity in 594 of 661 string literals; that the entity disappears is from the name.
 
 - `entity`: script name of a map entity. Seen: `"AREA4TRIGGER"` 17, `"TOMBAREA2"` 6, `"TOMB3TRIGGER"` 6, `"TOMB6TRIGGER"` 6, 459 values in all.
 - `value` (optional): `1` in one call. Seen: `1` 1.
@@ -100,7 +100,7 @@ See also: `GetHP`, `SetHP`, `ToggleInvulnerability`.
 
 `Disable(entity[, value])` · **fact**
 
-Switches a map entity off: a spawner, a light, an effect, a path blocker. Why the label: the first parameter is the script name of a map entity in 947 of 1145 string literals; `IsEnabled` reads the state back.
+Switches a map entity off: a spawner, a light, an effect, a path blocker. Why the label: the first parameter is the script name of a map entity in 947 of 1145 string literals; `IsEnabled` reads the state back; the other names are not found on their maps.
 
 - `entity`: script name of a map entity. Seen: `"ENV_CORRUPTED_7"` 12, `"ENV_CORRUPTED_5"` 12, `"ENV_CORRUPTED_4"` 12, `"ENV_CORRUPTED_3"` 12, 760 values in all.
 - `value` (optional): `1` in 12 calls; meaning not known. Seen: `1` 12.

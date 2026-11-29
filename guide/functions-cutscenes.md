@@ -75,7 +75,7 @@ See also: `GotoCutSceneEvent`, `StopCutScene`.
 
 `GotoCutSceneEvent(track)` · **fact**
 
-Moves the running cutscene to the track with this name. Tower purchase scripts choose the purchase scene this way. Why the label: the name stands in field 20 of a track of a cutscene body (item 120).
+Moves the running cutscene to the track with this name. Tower purchase scripts choose the purchase scene this way. Why the label: the name stands in field 20 of a track of a cutscene body (item 120); the buyable scripts of `System.psp` have no map of their own, their names are found on the map of the Tower.
 
 - `track`: name of a track of the cutscene body. Seen: `"BINK_MISTRESS"` 4, `"EVENT_02"` 3, `"BINK_03"` 3, `"BINK_04"` 3, 119 values in all.
 
