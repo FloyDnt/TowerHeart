@@ -348,3 +348,17 @@ TEST_CASE("the folders of a server: an installation, a work folder apart from it
     CHECK(file::samePath(folders->gameRoot, game));
     CHECK(file::samePath(*folders->work, plain));
 }
+
+TEST_CASE("a folder whose path holds a semicolon cannot be told to a line and is refused", "[cli]")
+{
+    const std::filesystem::path game = th::test::scratchInstallation("th_serve_folders_semi_game");
+    const std::filesystem::path plain = th::test::scratchFolder("th_serve_folders_semi_plain");
+    const std::filesystem::path semi = th::test::scratchInstallation("th_serve_folders_semi;colon");
+    REQUIRE(cli::serveFolders(game, plain, {}));
+    for (const Result<cli::ServeFolders>& refused :
+         {cli::serveFolders(semi, plain, {}), cli::serveFolders(game, semi, {}), cli::serveFolders(game, plain, {semi}),
+          cli::serveFolders(game, std::nullopt, {semi})}) {
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().message.find("holds ;") != std::string::npos);
+    }
+}

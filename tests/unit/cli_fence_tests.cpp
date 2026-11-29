@@ -246,4 +246,33 @@ TEST_CASE("thcli serve tells the line of every call its fence", "[cli][game]")
     CHECK(std::filesystem::exists(scratch.work / "w.prp"));
 }
 
+TEST_CASE("thcli serve starts the line of a call in its work folder", "[cli][game]")
+{
+    const std::filesystem::path game = th::test::gameRootOrSkip();
+    const std::filesystem::path thcli = thcliOrSkip();
+    const Scratch scratch;
+    REQUIRE(file::writeAll(scratch.work / "name.txt", asBytes("Blue")));
+    REQUIRE(file::writeAll(scratch.stand / "name.txt", asBytes("Green")));
+    // a relative file of a line of --set is no path of the call: the line reads it below its own folder
+    json::Value recipe = json::Value::object();
+    recipe.set("file", "Resources/Character Beetle.prp");
+    json::Value lines = json::Value::array();
+    lines.push(std::string("record=") + kMaterial + " 21 @name.txt");
+    recipe.set("set", std::move(lines));
+    recipe.set("out", "work:mod");
+    const std::vector<json::Value> replies =
+        servedReplies(thcli, {game.wstring(), L"--work", scratch.work.wstring()},
+                      {initialize(), toolCall(1, "mod_recipe", recipe)}, scratch.stand);
+    REQUIRE(replies.size() == 2);
+    const json::Value result = replyTo(replies, 1).get("result");
+    INFO(json::stringify(result));
+    CHECK_FALSE(result.get("isError").asBool());
+    // the value the recipe keeps is the text of the file below the work folder
+    const Result<Bytes> kept = file::readAll(scratch.work / "mod" / "Resources" / "Character Beetle.prp.recipe.json");
+    REQUIRE(kept);
+    const Result<json::Value> edits = json::parse(asText(*kept));
+    REQUIRE(edits);
+    CHECK(edits->get("edits").asArray().front().get("value").asString() == "Blue");
+}
+
 #endif
