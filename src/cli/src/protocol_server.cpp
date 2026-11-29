@@ -1,6 +1,7 @@
 #include "protocol_server.hpp"
 
 #include "cli_common.hpp"
+#include "guide_pages.hpp"
 #include "serve_line.hpp"
 
 #include <th/core/strings.hpp>
@@ -18,6 +19,8 @@ constexpr int kParseError = -32700;
 constexpr int kInvalidRequest = -32600;
 constexpr int kMethodNotFound = -32601;
 constexpr int kInvalidParams = -32602;
+// what every revision names for a uri the server has no resource of
+constexpr int kResourceNotFound = -32002;
 constexpr int kInternalError = -32603;
 
 constexpr std::string_view kNullId = "null";
@@ -118,31 +121,82 @@ std::string instructionsText(bool work)
         "relative to the work folder or an absolute path under it; <file>|<chunk> names a file as a path read and a "
         "chunk in it. A number is an integer or a string such as \"0x10\"; a game root or a cache given true is the "
         "game root of the server or the folder cache below its work folder. What the server refuses comes back as "
-        "{\"error\": {\"kind\", \"message\"}} with isError true; calls run one at a time.";
+        "{\"error\": {\"kind\", \"message\"}} with isError true; calls run one at a time. The guide of the tool "
+        "(the formats of the game, every edit, the functions of its scripts) is served as the resources "
+        "towerheart://guide/<id> and by the tools guide, guide_page and guide_search.";
     text += work ? "" : " This server has no work folder: the forms that write are no tools.";
     return text;
 }
 
-json::Value initializeResult(const json::Value& params, bool work)
+/// The revision initialize answers for these params.
+std::string_view answeredRevision(const json::Value& params)
 {
     const json::Value& asked = params.get("protocolVersion");
     std::string_view revision = kProtocolRevisions[0];
     for (const std::string_view known : kProtocolRevisions) {
         revision = asked.isString() && asked.asString() == known ? known : revision;
     }
-    if (asked.isString() && asked.asString() == kRevisionWithBatches) {
-        revision = kRevisionBeforeBatches;
-    }
+    return asked.isString() && asked.asString() == kRevisionWithBatches ? kRevisionBeforeBatches : revision;
+}
+
+json::Value initializeResult(const json::Value& params, bool work)
+{
+    const std::string_view revision = answeredRevision(params);
     json::Value info = json::Value::object();
     info.set("name", "towerheart");
     info.set("version", kVersionString);
     json::Value capabilities = json::Value::object();
     capabilities.set("tools", json::Value::object());
+    // the pages of the guide: a fixed list, nothing to subscribe to
+    capabilities.set("resources", json::Value::object());
     json::Value out = json::Value::object();
     out.set("protocolVersion", revision);
     out.set("capabilities", std::move(capabilities));
     out.set("serverInfo", std::move(info));
     out.set("instructions", instructionsText(work));
+    return out;
+}
+
+/// The pages of the guide as resources, in one page. A resource of 2024-11-05
+/// has no title and no size.
+json::Value resourceList(std::string_view revision)
+{
+    json::Value resources = json::Value::array();
+    for (const GuidePage& page : guidePages()) {
+        json::Value resource = json::Value::object();
+        resource.set("uri", std::string(kGuideUriPrefix) + std::string(page.id));
+        resource.set("name", page.id);
+        if (revision != kRevisionBeforeBatches) {
+            resource.set("title", page.title);
+        }
+        resource.set("description", page.summary);
+        resource.set("mimeType", "text/markdown");
+        if (revision != kRevisionBeforeBatches) {
+            resource.set("size", page.text.size());
+        }
+        resources.push(std::move(resource));
+    }
+    json::Value out = json::Value::object();
+    out.set("resources", std::move(resources));
+    return out;
+}
+
+/// The page a uri names; null for one the server has no resource of.
+const GuidePage* pageOfUri(std::string_view uri)
+{
+    return uri.starts_with(kGuideUriPrefix) ? findGuidePage(uri.substr(kGuideUriPrefix.size())) : nullptr;
+}
+
+json::Value resourceContents(std::string_view uri, const GuidePage& page)
+{
+    json::Value content = json::Value::object();
+    content.set("uri", uri);
+    content.set("mimeType", "text/markdown");
+    content.set("text", page.text);
+    json::Value contents = json::Value::array();
+    contents.push(std::move(content));
+    json::Value out = json::Value::object();
+    out.set("contents", std::move(contents));
     return out;
 }
 
@@ -329,6 +383,7 @@ void ProtocolServer::handleRequest(const std::string& rawId, const json::Value& 
     const json::Value& params = message.get("params");
     if (method == "initialize") {
         m_initialized = true;
+        m_revision = answeredRevision(params);
         sendResult(rawId, initializeResult(params, m_folders.work.has_value()));
     } else if (method == "ping") {
         sendResult(rawId, json::Value::object());
@@ -348,6 +403,40 @@ void ProtocolServer::handleRequest(const std::string& rawId, const json::Value& 
         sendResult(rawId, result);
     } else if (method == "tools/call") {
         handleCall(rawId, id, params);
+    } else if (method.starts_with("resources/")) {
+        handleResource(rawId, method, params);
+    } else {
+        sendError(rawId, kMethodNotFound, "Method not found: " + method);
+    }
+}
+
+void ProtocolServer::handleResource(const std::string& rawId, const std::string& method, const json::Value& params)
+{
+    if (method == "resources/list") {
+        if (params.has("cursor")) {
+            sendError(rawId, kInvalidParams, "Invalid params: the list of the resources is one page, it has no cursor");
+            return;
+        }
+        sendResult(rawId, resourceList(m_revision));
+    } else if (method == "resources/templates/list") {
+        // every page has a uri of its own: no template
+        json::Value result = json::Value::object();
+        result.set("resourceTemplates", json::Value::array());
+        sendResult(rawId, result);
+    } else if (method == "resources/read") {
+        const json::Value& uri = params.get("uri");
+        if (!uri.isString()) {
+            sendError(rawId, kInvalidParams, "Invalid params: resources/read takes the uri of a resource");
+            return;
+        }
+        const GuidePage* page = pageOfUri(uri.asString());
+        if (page == nullptr) {
+            json::Value data = json::Value::object();
+            data.set("uri", uri.asString());
+            sendError(rawId, kResourceNotFound, "Resource not found", data);
+            return;
+        }
+        sendResult(rawId, resourceContents(uri.asString(), *page));
     } else {
         sendError(rawId, kMethodNotFound, "Method not found: " + method);
     }
@@ -494,11 +583,14 @@ void ProtocolServer::sendResult(const std::string& rawId, const json::Value& res
     send(R"({"jsonrpc":"2.0","id":)" + rawId + R"(,"result":)" + json::stringify(result, false) + "}");
 }
 
-void ProtocolServer::sendError(const std::string& rawId, int code, const std::string& message)
+void ProtocolServer::sendError(const std::string& rawId, int code, const std::string& message, const json::Value& data)
 {
     json::Value error = json::Value::object();
     error.set("code", code);
     error.set("message", message);
+    if (!data.isNull()) {
+        error.set("data", data);
+    }
     send(R"({"jsonrpc":"2.0","id":)" + rawId + R"(,"error":)" + json::stringify(error, false) + "}");
 }
 

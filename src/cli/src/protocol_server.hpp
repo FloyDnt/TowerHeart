@@ -51,7 +51,8 @@ using MessageWriter = std::function<void(const std::string& message)>;
 
 /// The server of the Model Context Protocol over the tools of the command
 /// table: one JSON-RPC message a line in and out. It answers initialize,
-/// ping, tools/list and tools/call, takes notifications/initialized and
+/// ping, tools/list and tools/call, and as resources the pages of the guide
+/// (resources/list, resources/read, resources/templates/list); it takes notifications/initialized and
 /// notifications/cancelled, and passes any other notification by. A call is
 /// refused at once when the server refuses its arguments or paths; else it
 /// waits for those before it and runs on a thread of its own, one at a time,
@@ -87,6 +88,9 @@ private:
     void handleRequest(const std::string& rawId, const json::Value& id, const json::Value& message);
     void handleNotification(const json::Value& message);
     void handleCall(const std::string& rawId, const json::Value& id, const json::Value& params);
+    /// resources/list, resources/read and resources/templates/list: the pages
+    /// of the guide; another method of resources is not found.
+    void handleResource(const std::string& rawId, const std::string& method, const json::Value& params);
     void cancel(const json::Value& id);
     void work();
     /// Runs one call and answers it, -32603 when its run threw; nothing when
@@ -95,7 +99,8 @@ private:
     /// The result of a call from the run of its line; none when it was cancelled.
     [[nodiscard]] std::optional<json::Value> resultOf(const Result<ChildRun>& run) const;
     void sendResult(const std::string& rawId, const json::Value& result);
-    void sendError(const std::string& rawId, int code, const std::string& message);
+    /// An error of the protocol; `data` beside it when it is not null.
+    void sendError(const std::string& rawId, int code, const std::string& message, const json::Value& data = {});
     void send(const std::string& message);
 
     ServeFolders m_folders;
@@ -104,6 +109,8 @@ private:
     MessageWriter m_write;
     std::vector<Tool> m_tools;
     bool m_initialized = false;
+    /// The revision initialize answered.
+    std::string_view m_revision = kProtocolRevisions[0];
 
     std::mutex m_mutex; // the queue, the call that runs and its stop
     std::condition_variable m_ready;
