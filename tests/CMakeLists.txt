@@ -35,6 +35,7 @@ add_executable(th_tests
     unit/cli_serve_line_tests.cpp
     unit/cli_serve_tests.cpp
     unit/cli_fence_tests.cpp
+    unit/cli_guide_tests.cpp
     unit/fence_tests.cpp
     unit/shortcut_table_tests.cpp
     unit/console_log_tests.cpp
@@ -213,6 +214,7 @@ endif()
 
 target_compile_definitions(th_tests PRIVATE TH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 target_compile_definitions(th_tests PRIVATE TH_APP_RESOURCES_DIR="${CMAKE_SOURCE_DIR}/src/app/resources")
+target_compile_definitions(th_tests PRIVATE TH_GUIDE_DIR="${CMAKE_SOURCE_DIR}/guide")
 set_target_properties(th_tests PROPERTIES FOLDER "Tests")
 
 include(Catch)
