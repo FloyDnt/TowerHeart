@@ -1,7 +1,7 @@
 # Documentation
 
 The pages of this folder describe TowerHeart as a program: how to start it, the window, the command line, the
-exports and how it is built. What the files of the game are, every edit with a line
+exports, how it is built and how its code is laid out. What the files of the game are, every edit with a line
 that runs it, how a mod reaches the game and the functions the scripts call are in the guide.
 
 | page | what it holds |
@@ -12,6 +12,7 @@ that runs it, how a mod reaches the game and the functions the scripts call are 
 | [exporting.md](exporting.md) | what `export` writes for each kind of asset, the layout of the output and its report |
 | [limits.md](limits.md) | what the tool does not do, and whose the game is |
 | [building.md](building.md) | the layout of the sources, the build, the archive, the CI |
+| [architecture.md](architecture.md) | for a reader of the code: the libraries of `src/`, the way a file goes from the disk to the screen and to an edit, where a new format, command form or document is added |
 
 ## The guide
 
