@@ -1,6 +1,6 @@
 # The protocol server
 
-`thcli serve` lets a client program drive the tool over the Model Context Protocol. The client starts the
+`thcli serve` lets a client program drive the tool over the Model Context Protocol (MCP). The client starts the
 server as a child process and talks to it on its standard streams; every form of the command table is a
 tool the client may call, and each call runs the line of that form as a child process of the server, the
 way it would run typed into a console with `--json`. What the client gets back is the JSON document of the

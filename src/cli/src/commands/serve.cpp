@@ -60,8 +60,8 @@ constexpr Option kServeWorkOptions[] = {
 constexpr Form kServeForms[] = {
     {.id = "serve",
      .usage = "thcli serve <game root> [--read <folder>]... [--max-result <bytes>] [--timeout <seconds>]",
-     .description = "a server of the Model Context Protocol on stdin and stdout: every form that only reads is a "
-                    "tool whose call runs its line as a child process with --json; one call at a time",
+     .description = "a server of the Model Context Protocol (MCP) on stdin and stdout: every form that only reads "
+                    "is a tool whose call runs its line as a child process with --json; one call at a time",
      .arguments = kServeArguments,
      .options = kServeOptions},
     {.id = "serve.work",
@@ -117,7 +117,8 @@ void tellFence(const file::Fence& fence)
 } // namespace
 
 const Description kServeDescription{
-    .summary = "serve the forms of the tool over the Model Context Protocol on stdin and stdout", .forms = kServeForms};
+    .summary = "serve the forms of the tool over the Model Context Protocol (MCP) on stdin and stdout",
+    .forms = kServeForms};
 
 int runServe(const Args& args)
 {

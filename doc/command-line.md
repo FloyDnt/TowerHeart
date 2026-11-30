@@ -509,7 +509,7 @@ heading and its line. A client program of `thcli serve` reads the same pages as 
 
 ## Serve the tool to a client program
 
-`thcli serve` speaks the Model Context Protocol on its standard streams, so that a client program can drive the
+`thcli serve` speaks the Model Context Protocol (MCP) on its standard streams, so that a client program can drive the
 tool: every form of every command but `help` and `serve` is a tool whose input schema is made from the
 description of the form, and a call runs the line of that form with `--json` as a child process of the server
 and answers with its JSON document. The server is bound to one installation; without `--work` only the forms
