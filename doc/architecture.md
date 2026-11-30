@@ -7,10 +7,12 @@ repository.
 
 ## The libraries
 
-Every library is a static library made by `th_add_library` (`cmake/TowerHeartTarget.cmake`): its `include/`
-is public, its `src/` private, and it links the interface target `th::options` (C++20, the warning flags, the
-definitions of the build). Two executables are made by `th_add_executable`. Only `th_app` links Qt; every other
-target builds without it, and `th_render` is the one that links OpenGL.
+Every library but two is a static library made by `th_add_library` (`cmake/TowerHeartTarget.cmake`): its
+`include/` is public, its `src/` private, and it links the interface target `th::options` (C++20, the warning
+flags, the definitions of the build). The two are made by `add_library`: `th_cli_commands`, which links
+`th::options` itself, and `lua50`, which keeps flags of its own. Two executables are made by
+`th_add_executable`. Only `th_app` links Qt; every other target builds without it, and `th_render` is the one
+that links OpenGL.
 
 | target | folder | what it holds | links |
 |---|---|---|---|
@@ -71,9 +73,9 @@ centre (`DocumentTabs`, `src/app/src/document_tabs.hpp`, without Qt) says which 
 holds; one viewer of each kind stands behind the tabs, and a tab that comes to the front fills it again unless
 it still holds that tab's asset.
 
-**Jobs.** `JobSystem` is a pool of workers (the count of hardware threads less one) that runs a function with a
-priority and a cancel token. The window runs its work through `JobsPart::runTracked`, which feeds the *Jobs*
-panel; the thumbnails and the video player have threads of their own.
+**Jobs.** `JobSystem` is a pool of workers (the count of hardware threads less one, at least one) that runs a
+function with a priority and a cancel token. The window runs its work through `JobsPart::runTracked`, which
+feeds the *Jobs* panel; the thumbnails and the video player have threads of their own.
 
 ## The path of an edit
 
