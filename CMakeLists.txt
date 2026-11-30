@@ -8,8 +8,8 @@ if(TH_WITH_FFMPEG AND NOT "video" IN_LIST VCPKG_MANIFEST_FEATURES)
 endif()
 
 project(TowerHeart
-    VERSION 0.1.0
-    DESCRIPTION "Asset studio for Overlord (2007): browse, view and export every kind of game content"
+    VERSION 1.0.0
+    DESCRIPTION "A tool for Overlord (2007): look at, export and edit the content of an installed copy"
     LANGUAGES C CXX)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
