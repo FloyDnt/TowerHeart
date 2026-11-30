@@ -37,23 +37,62 @@ there, a game root without `Resources`, a work folder that overlaps the game roo
 
 ## The messages
 
+The server speaks two eras of the protocol on one pair of streams and tells them apart by each message, not by
+a setting:
+
+- The revisions `2025-11-25`, `2025-06-18` and `2024-11-05` begin with `initialize`. `initialize`, and a request
+  that names no revision in the `_meta` of its params or names one of these three there, are of this era.
+- The revision `2026-07-28` has no `initialize`. Each request names it in its `_meta` as
+  `io.modelcontextprotocol/protocolVersion`, beside the capabilities of the client as
+  `io.modelcontextprotocol/clientCapabilities` (an object, empty when the client has none), and is answered by
+  itself: nothing a request before it said plays a part. `server/discover` is of this era.
+
+So a client of the older era, one of the newer and one that speaks both are served by the same server, also
+side by side. A client that speaks both asks `server/discover` first: this server answers it, and the client
+goes on in the revision `2026-07-28` with no `initialize`. A request of that revision reads, on one line:
+
+```text
+{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+```
+
+### The older revisions
+
 The server answers `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read` and
 `resources/templates/list`, and takes the notifications `notifications/initialized` and
 `notifications/cancelled`; any other notification is passed by.
 
 - `initialize` answers the revision the client asks for when it is `2025-11-25`, `2025-06-18` or `2024-11-05`.
   A client that asks for `2025-03-26` gets `2024-11-05`: that revision obliges a server to take a batch, which
-  this one does not, and its clients speak the revision before it too. Any other revision gets `2025-11-25`.
-  The revision `2026-07-28` is not spoken yet: it has no `initialize`, and its `server/discover` is answered
-  -32600 at once, on which a client that speaks both falls back to `initialize`. The capabilities name `tools`
-  and `resources` (no subscription, no list that changes); `serverInfo` is the name `towerheart` and the
-  version of the tool; `instructions` say once the rules the tools share: how a path and a file with a chunk
-  are written, a number, the game root and the cache given as true, the result; and where the guide is.
+  this one does not, and its clients speak the revision before it too. Any other revision, `2026-07-28` too,
+  gets `2025-11-25`. The capabilities name `tools` and `resources` (no subscription, no list that changes);
+  `serverInfo` is the name `towerheart` and the version of the tool; `instructions` say once the rules the tools
+  share: how a path and a file with a chunk are written, a number, the game root and the cache given as true,
+  the result; where the guide is; and the revisions spoken.
 - `ping` answers an empty result, also before `initialize`.
 - `tools/list` answers every tool in one page, in the order of the help.
 - `tools/call` runs one tool; see below.
 - `resources/list`, `resources/read` and `resources/templates/list` serve the guide; see "The guide as
   resources" below.
+
+### The revision 2026-07-28
+
+- `server/discover` answers at any time: `supportedVersions` `2026-07-28`, `2025-11-25`, `2025-06-18` and
+  `2024-11-05` (the first without `initialize`, the others after it), the capabilities `tools` and `resources`,
+  and the instructions. It answers so whichever of these four the request names.
+- `tools/list`, `tools/call`, `resources/list`, `resources/read` and `resources/templates/list` answer as in
+  the older revisions, and their results carry what this revision adds. Every result carries `resultType`
+  `complete` and, in its `_meta`, `io.modelcontextprotocol/serverInfo` (the name `towerheart` and the version of
+  the tool). The two lists, the list of templates, a page read and `server/discover` carry `ttlMs` 3 600 000 and
+  `cacheScope` `public`: none of them changes while the server runs, and none holds anything of one client
+  alone. A resource carries its `title` and `size`.
+- `notifications/cancelled` is taken as in the older revisions.
+- A request that names in its `_meta` a revision the server does not speak is answered -32022 `Unsupported
+  protocol version`, its `data` `{"supported": [the four above], "requested": <the revision asked>}`; the client
+  picks one and asks again. `2025-03-26` is such a revision here: only `initialize` answers it, with
+  `2024-11-05`.
+- `ping` is no method of this revision (-32601).
+
+### The ids and the errors of both eras
 
 An id comes back as it was sent, a number as that number. An id that JSON does not spell, which the reader of
 the tool would take (`+5`, `05`, `.5`, a string with a control character in it), is refused (-32600, the id
@@ -62,10 +101,11 @@ null) rather than written back. The errors of the protocol:
 | code | when |
 |---|---|
 | -32700 | a line that is no JSON, or not UTF-8, a byte order mark past the first line, a `\u` half of a pair alone or `\u` without four hexadecimal digits; the id is null |
-| -32600 | an array (a batch is not taken: one message a line), an object that is no request (no `jsonrpc` `"2.0"`, no method, an id JSON does not spell), or a request other than `initialize` and `ping` before `initialize` |
-| -32601 | a method the server does not know (`resources/subscribe` too) |
-| -32602 | a tool the server does not have, a call without the name of a tool or with arguments that are no object, a cursor in `tools/list` or `resources/list`, `resources/read` without a uri |
-| -32002 | `resources/read` of a uri the server has no page of; the uri is in `data` |
+| -32600 | an array (a batch is not taken: one message a line), an object that is no request (no `jsonrpc` `"2.0"`, no method, an id JSON does not spell), or a request of the older era other than `initialize` and `ping` before `initialize` |
+| -32601 | a method the server does not know (`resources/subscribe` too; `ping` in the revision `2026-07-28`) |
+| -32602 | a tool the server does not have, a call without the name of a tool or with arguments that are no object, a cursor in `tools/list` or `resources/list`, `resources/read` without a uri; in the revision `2026-07-28` also a `_meta` whose revision is no string or that lacks the capabilities of the client (`server/discover` without them too), and `resources/read` of a uri the server has no page of (the uri in `data`) |
+| -32002 | in the older revisions, `resources/read` of a uri the server has no page of; the uri is in `data` |
+| -32022 | a revision named in `_meta` that the server does not speak; `data` lists those it speaks and the one asked |
 | -32603 | anything thrown while the server answered a message or ran a call; the next line is read |
 
 Everything else the server has to say about a call is the result of that call (below), which a client reads
@@ -183,9 +223,10 @@ resource: no file is read for it, and the folders of the server play no part.
 - `resources/list` answers every page in one page, no cursor: `uri` `towerheart://guide/<id>`, `name` the id,
   `title` the first heading of the page, `description` the first sentence under it, `mimeType`
   `text/markdown`, `size` its bytes. A client of `2024-11-05` gets no `title` and no `size`, which that
-  revision does not have.
+  revision does not have; one of `2026-07-28` gets both.
 - `resources/read` with that uri answers one text item: the uri, `text/markdown` and the page as it is
-  written. A uri the server has no page of is -32002 `Resource not found`.
+  written. A uri the server has no page of is `Resource not found`: -32002 in the older revisions, -32602 in
+  `2026-07-28`.
 - `resources/templates/list` answers an empty list: every page has a uri of its own.
 
 A client that takes no resources reads the same pages through the tools `guide` (the list), `guide_page`
@@ -212,4 +253,7 @@ A client that takes no resources reads the same pages through the tools `guide` 
   that changes while it runs.
 - It speaks on its standard streams only: no network transport.
 - It runs nothing but the lines of its own executable, and no line inside the server itself.
-- It speaks no revision without `initialize` (`2026-07-28`) and takes no batch.
+- Of the revision `2026-07-28` it speaks what it speaks of the older ones. It has no `subscriptions/listen`
+  and so no notification of a change, no prompts, no completion, no result that asks the client for more input
+  (every result is `complete`), no log level of a request, no extension among its capabilities, and no `ping`.
+- It takes no batch.
