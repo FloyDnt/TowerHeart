@@ -147,6 +147,8 @@ TowerHeart.exe <project.thproj> --quest "D1_FOOD,expand=completed,open=completed
 TowerHeart.exe <project.thproj> --quest "D1_SERVANTS,set=CounterMax:12,undo,redo,save=$env:TEMP\mod"
 ```
 
+![The quests of the campaign as a tree, a quest opened with its properties and call sites](../media/quest-tree.png)
+
 A window of the game's interface (an asset of the kind *layout*, from `Interface.prp` or `Interface Patch.prp`)
 opens in a document of its own: the 1920 x 1080 design space scaled to fit (the wheel zooms, a drag pans) on a grey
 ground, its controls placed as the game places them, by their alignment fields (the percent of the edge each mode
@@ -162,6 +164,8 @@ controls whose record does not mark them visible and those field 154 keeps to th
 topmost control under the pointer; the tree of the controls beside the canvas follows and leads, and the fields of
 the control selected are listed by their schema names, fact or hypothesis, with what each reference resolves to,
 whether the game draws each picture, where the game places it when a pixel field is not what it uses, and its walk.
+
+![The Options window of the interface, a button selected with its fields](../media/interface-window.png)
 
 The document edits the copy of a window the game reads (that of `Interface Patch.prp` where the patch carries the
 window again; the other copy is shown and takes no edit). A drag of the selected control moves it, a drag of one of

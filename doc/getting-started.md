@@ -22,6 +22,8 @@
      the fly camera. The *Timeline* lists the animations that fit its skeleton; the *Inspector* lists
      its parts and materials. *View* switches the skeleton, bounds, wireframe and shading modes, and
      the fog of a map, which a model without one does not show.
+     ![A model in the viewport, one of its clips in the Timeline](../media/viewport-model.png)
+     ![The same model drawn as a wireframe](../media/model-wireframe.png)
    - A **texture** opens in a picture view with its mip levels, faces and colour channels.
      ![A texture with its mips and channels](../media/texture-viewer.png)
    - A **map** loads its landscape and every placed object under the sky of its lighting preset. The
@@ -49,7 +51,7 @@
      it blends to and its two radii. On a map `F` frames the whole map and `Shift+F` the selection,
      while `1` `3` `7` turn the view to the front, side and top of the point it looks at (the
      selection, else what lies in the middle of the view) and keep the distance to it.
-     ![A map with the Map panel, its environment zones and map states, and a zone in the Inspector](../media/map-panel.png)
+     ![A map with the Map panel, its stages and environment, its zones and script calls drawn](../media/map-panel.png)
    - The **Cutscenes** panel, next to *Map*, lists every cutscene of the open map with its events; a
      click on a row shows, in the *Inspector*, the camera, the line of dialogue as text, the voice
      file and the Lua the event runs; a double click on a script event opens its script.
@@ -111,6 +113,7 @@
    (field 61), about its position, the corner of its block, so it carries the ring about y alone, turns in
    steps of 90 degrees, and a turn is written as field 61 (and as field 21 too where the piece carries one);
    *Quarter turns* in the inspector shows and takes the field.
+   ![An object of a map turned by the ring of the gizmo, the edited fields tinted in the Inspector](../media/edit-gizmo.png)
 
    Several objects are selected at once: `Ctrl`+click adds an object to the selection or takes it out,
    `Shift`+click adds it, a drag of the left button over empty ground (in the Fly camera of a map) draws
