@@ -13,6 +13,7 @@
 #include "test_env.hpp"
 
 #include <th/core/file.hpp>
+#include <th/core/version.hpp>
 #include <th/export/export_job.hpp>
 #include <th/export/model_exporter.hpp>
 #include <th/export/raw_exporter.hpp>
@@ -869,17 +870,37 @@ std::vector<AssetRef> familySample(const std::vector<AssetRef>& all, size_t want
 
 namespace {
 
-/// FNV-1a over the bytes of a file: enough to tell a written document from
-/// the one an earlier build wrote for the same record.
+/// FNV-1a over bytes: enough to tell a written document from the one an
+/// earlier build wrote for the same record.
+u64 fnvHash(std::string_view bytes)
+{
+    u64 hash = 0xcbf29ce484222325ull;
+    for (const char byte : bytes) {
+        hash = (hash ^ static_cast<u8>(byte)) * 0x100000001b3ull;
+    }
+    return hash;
+}
+
 u64 fileHash(const std::filesystem::path& path)
 {
     const Result<Bytes> bytes = file::readAll(path);
     REQUIRE(bytes);
-    u64 hash = 0xcbf29ce484222325ull;
-    for (const u8 byte : *bytes) {
-        hash = (hash ^ byte) * 0x100000001b3ull;
-    }
-    return hash;
+    return fnvHash(asText(*bytes));
+}
+
+/// The hash of a .gltf with the version its generator names spelled as the
+/// build that wrote the reference documents spelled it, so that a new version
+/// alone does not change it.
+u64 gltfHash(const std::filesystem::path& path)
+{
+    const Result<Bytes> bytes = file::readAll(path);
+    REQUIRE(bytes);
+    std::string text(asText(*bytes));
+    const std::string generator = std::string(kProductName) + " " + kVersionString;
+    const std::size_t at = text.find(generator);
+    REQUIRE(at != std::string::npos);
+    text.replace(at, generator.size(), "TowerHeart 0.1.0");
+    return fnvHash(text);
 }
 
 /// The .gltf an entry of the report wrote, empty when it wrote none.
@@ -1070,10 +1091,10 @@ TEST_CASE("the vertex colour goes out by what the program of the class makes of 
         binary.replace_extension(".bin");
         if (entry.asset.chunk == kPedestal) {
             checkPedestal(doc, *model);
-            CHECK(fileHash(document) == 0x75496a83d4599b88ull);
+            CHECK(gltfHash(document) == 0x75496a83d4599b88ull);
             CHECK(fileHash(binary) == 0x8663a3ad8d32792full);
         } else if (entry.asset.chunk == kWaterfall) {
-            CHECK(fileHash(document) == 0x35975cc90c772a14ull);
+            CHECK(gltfHash(document) == 0x35975cc90c772a14ull);
             CHECK(fileHash(binary) == 0x1f38c63912e64ff3ull);
         } else {
             checkOak(doc, *model);
