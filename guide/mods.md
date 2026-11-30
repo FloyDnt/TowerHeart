@@ -141,7 +141,7 @@ Copy-Item "$work\mod\Language\D1_MAIN.8ld" "$game\Language\D1_MAIN.8ld"
 What the gates taught about where an edit shows:
 
 - Each edit seen on the screen was seen where its file is used: the title screen of `Interface.prp` at the
-  start, the oaks of `Env Halfling.prp` on entering the Mellow Hills, the Tower on a new game or on a save loaded
+  start, the oaks of `Env Halfling.prp` on the Mellow Hills, the Tower on a new game or on a save loaded
   in it.
 - A save keeps some values of its own: a new game took the hit points of `defaultHitPoints` from the table, a
   save made earlier kept its own (gate 4). The map edits of gates 1 to 3 were seen on a new game; the scripts of

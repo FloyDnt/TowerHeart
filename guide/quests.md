@@ -77,8 +77,9 @@ Field 46 is the place of a sub map among the records of field 42 of the domain, 
 Paladin`, `D4S1_SLUG` 0 is `GoldMine - Dwarf`. The `S<m>` in a name does not give field 46: `D4S1_SLUG` holds 0,
 `D1S4_ENDRAID` 4.
 
-The records stand by domain, 1 to 5 (23, 9, 13, 15 and 5 quests that carry the domain; `D2_GROVE_BETRAYER`,
-which carries none, stands among the second; `thcli quests $game` lists them in the order of the file), then the
+The records stand by domain, 1 to 5 (23, 10, 13, 15 and 5 records: the second run holds the 9 quests of domain 2
+and `D2_GROVE_BETRAYER`, which carries no domain; `thcli quests $game --json` lists them in the order of the file,
+field 45 the domain), then the
 quests of the Tower and the corruption quests; inside a domain in what reads as the order of the story, not the
 order of the ids (9, 8, 44, 29, 45, 19 ...). Whether the game lists the quests in that order is not known.
 

@@ -35,7 +35,11 @@ thcli shader $game
 thcli effect $game
 thcli action $game
 thcli text "$game\Resources\System.psp"
+thcli catalog $game --kind editor
 ```
+
+The last line lists the terrain texture set and the four environment presets of the pack by their names, each with
+`System.psp` beside it.
 
 ## The tables
 

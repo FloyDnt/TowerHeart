@@ -949,7 +949,10 @@ that only read are tools, with it the forms that write are tools too and write b
 reads has to lie under the game root, the work folder or a folder of `--read`, one it writes under the work
 folder: the server refuses any other path value before a line runs, and the line itself is fenced to those
 folders wherever it opens a file (a picture named by `@<file>` in a line of `--set` too). One call runs at a
-time, within `--max-result` bytes (262 144 unless given) and `--timeout` seconds (600).
+time, within `--max-result` bytes (262 144 unless given) and `--timeout` seconds (600). It speaks the revisions
+`2025-11-25`, `2025-06-18` and `2024-11-05` of the protocol, which begin with `initialize`, and `2026-07-28`,
+whose requests each name their revision in their `_meta` and need no `initialize`; it tells the two eras apart
+by each message, so one server serves a client of either and one of both (`server/discover` first).
 
 Any run of `thcli` may be fenced the same way: `TH_READ_FOLDERS` names the folders it may read files under,
 separated by `;`, and `TH_WRITE_FOLDER` the one folder it may write under; a file opened outside them is
@@ -961,9 +964,9 @@ thcli help serve
 thcli serve <game root> --work <folder> [--read <folder>]... [--max-result <bytes>] [--timeout <seconds>]
 ```
 
-The page [guide/server.md](guide/server.md) says how a client starts it, how the tools and their inputs are
-made, how a path is written, how the folders are held, the result of a call and the kinds of its errors, the
-limits and what the server does not do.
+The page [guide/server.md](guide/server.md) says how a client starts it, the messages of each revision, how
+the tools and their inputs are made, how a path is written, how the folders are held, the result of a call and
+the kinds of its errors, the limits and what the server does not do.
 
 ### Options
 

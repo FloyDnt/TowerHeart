@@ -28,6 +28,9 @@ namespace th::cli {
 inline constexpr std::string_view kProtocolRevisions[] = {"2025-11-25", "2025-06-18", "2024-11-05"};
 inline constexpr std::string_view kRevisionWithBatches = "2025-03-26";
 inline constexpr std::string_view kRevisionBeforeBatches = "2024-11-05";
+/// The revision without initialize: each request names it in its _meta, with
+/// the capabilities of the client, and is answered by itself.
+inline constexpr std::string_view kStatelessRevision = "2026-07-28";
 
 /// How much a call may take: the bytes of the document of its line and the
 /// time it runs.
@@ -53,7 +56,11 @@ using MessageWriter = std::function<void(const std::string& message)>;
 /// table: one JSON-RPC message a line in and out. It answers initialize,
 /// ping, tools/list and tools/call, and as resources the pages of the guide
 /// (resources/list, resources/read, resources/templates/list); it takes notifications/initialized and
-/// notifications/cancelled, and passes any other notification by. A call is
+/// notifications/cancelled, and passes any other notification by. Two eras
+/// share it, told apart by the message: initialize and a request that names
+/// no revision in its _meta, or one initialize answers, are of the older
+/// revisions; server/discover and a request whose _meta names another are
+/// answered by the revision without initialize, each by itself. A call is
 /// refused at once when the server refuses its arguments or paths; else it
 /// waits for those before it and runs on a thread of its own, one at a time,
 /// so that the other messages are answered while it runs. A cancelled call
@@ -71,13 +78,14 @@ public:
     int serve(const LineReader& read);
 
 private:
-    /// A call taken: the id as the client wrote it and as a value, and the
-    /// words of its line.
+    /// A call taken: the id as the client wrote it and as a value, the words
+    /// of its line and the revision whose shape its result takes.
     struct Call
     {
         std::string rawId;
         json::Value id;
         std::vector<std::string> words;
+        std::string_view revision;
     };
 
     /// One line: its message handled, or whatever was thrown while it was
@@ -86,11 +94,21 @@ private:
     void handleMessage(std::string_view line);
     void answerFault(std::string_view line, const std::string& what);
     void handleRequest(const std::string& rawId, const json::Value& id, const json::Value& message);
+    /// A request of the revision without initialize: its _meta checked, then
+    /// server/discover, a list, a call or a resource; nothing a request before
+    /// it said plays a part.
+    void handleStateless(const std::string& rawId, const json::Value& id, const json::Value& message);
+    /// tools/list, tools/call and the resources, in the shape of `revision`;
+    /// another method is not found.
+    void handleServed(const std::string& rawId, const json::Value& id, const json::Value& message,
+                      std::string_view revision);
     void handleNotification(const json::Value& message);
-    void handleCall(const std::string& rawId, const json::Value& id, const json::Value& params);
+    void handleCall(const std::string& rawId, const json::Value& id, const json::Value& params,
+                    std::string_view revision);
     /// resources/list, resources/read and resources/templates/list: the pages
     /// of the guide; another method of resources is not found.
-    void handleResource(const std::string& rawId, const std::string& method, const json::Value& params);
+    void handleResource(const std::string& rawId, const std::string& method, const json::Value& params,
+                        std::string_view revision);
     void cancel(const json::Value& id);
     void work();
     /// Runs one call and answers it, -32603 when its run threw; nothing when
