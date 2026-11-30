@@ -8,7 +8,7 @@ line.
 
 ## Starting it
 
-```powershell
+```text
 thcli serve <game root> [--read <folder>]... [--max-result <bytes>] [--timeout <seconds>]
 thcli serve <game root> --work <folder> [--read <folder>]... [--max-result <bytes>] [--timeout <seconds>]
 ```
@@ -37,20 +37,23 @@ there, a game root without `Resources`, a work folder that overlaps the game roo
 
 ## The messages
 
-The server answers `initialize`, `ping`, `tools/list` and `tools/call`, and takes the notifications
-`notifications/initialized` and `notifications/cancelled`; any other notification is passed by.
+The server answers `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read` and
+`resources/templates/list`, and takes the notifications `notifications/initialized` and
+`notifications/cancelled`; any other notification is passed by.
 
 - `initialize` answers the revision the client asks for when it is `2025-11-25`, `2025-06-18` or `2024-11-05`.
   A client that asks for `2025-03-26` gets `2024-11-05`: that revision obliges a server to take a batch, which
   this one does not, and its clients speak the revision before it too. Any other revision gets `2025-11-25`.
   The revision `2026-07-28` is not spoken yet: it has no `initialize`, and its `server/discover` is answered
   -32600 at once, on which a client that speaks both falls back to `initialize`. The capabilities name `tools`
-  alone; `serverInfo` is the name `towerheart` and the version of the tool; `instructions` say once the rules
-  the tools share: how a path and a file with a chunk are written, a number, the game root and the cache given
-  as true, the result.
+  and `resources` (no subscription, no list that changes); `serverInfo` is the name `towerheart` and the
+  version of the tool; `instructions` say once the rules the tools share: how a path and a file with a chunk
+  are written, a number, the game root and the cache given as true, the result; and where the guide is.
 - `ping` answers an empty result, also before `initialize`.
 - `tools/list` answers every tool in one page, in the order of the help.
 - `tools/call` runs one tool; see below.
+- `resources/list`, `resources/read` and `resources/templates/list` serve the guide; see "The guide as
+  resources" below.
 
 An id comes back as it was sent, a number as that number. An id that JSON does not spell, which the reader of
 the tool would take (`+5`, `05`, `.5`, a string with a control character in it), is refused (-32600, the id
@@ -60,8 +63,9 @@ null) rather than written back. The errors of the protocol:
 |---|---|
 | -32700 | a line that is no JSON, or not UTF-8, a byte order mark past the first line, a `\u` half of a pair alone or `\u` without four hexadecimal digits; the id is null |
 | -32600 | an array (a batch is not taken: one message a line), an object that is no request (no `jsonrpc` `"2.0"`, no method, an id JSON does not spell), or a request other than `initialize` and `ping` before `initialize` |
-| -32601 | a method the server does not know |
-| -32602 | a tool the server does not have, a call without the name of a tool or with arguments that are no object, a cursor in `tools/list` |
+| -32601 | a method the server does not know (`resources/subscribe` too) |
+| -32602 | a tool the server does not have, a call without the name of a tool or with arguments that are no object, a cursor in `tools/list` or `resources/list`, `resources/read` without a uri |
+| -32002 | `resources/read` of a uri the server has no page of; the uri is in `data` |
 | -32603 | anything thrown while the server answered a message or ran a call; the next line is read |
 
 Everything else the server has to say about a call is the result of that call (below), which a client reads
@@ -69,11 +73,11 @@ and mends its call from. A character past the basic plane may come as UTF-8 or a
 
 ## The tools and their inputs
 
-Every form of every command but those of `help` and of `serve` is a tool: 35 without `--work`, 59 with it.
+Every form of every command but those of `help` and of `serve` is a tool: 38 without `--work`, 62 with it.
 The name of a tool is the id of its form with every character other than a letter, a digit, `_` and `-`
 turned into `_`: `lab.set.walk` is `lab_set_walk`, `texture.add` is `texture_add`. The description of a tool
 is the description of its form, the groups of options of which exactly one is given, and whether it writes; a
-tool that only reads says so in its annotations. The list is 54 909 bytes with a work folder, 25 515 without.
+tool that only reads says so in its annotations. The list is 55 984 bytes with a work folder, 26 590 without.
 
 The input of a tool is an object with a property for each argument and each option of its form, named the
 same way (`pack|file.8ld` is `pack_file_8ld`, `key A` is `key_A`, `--picture-size` is `picture-size`); no
@@ -140,7 +144,7 @@ write) and starts it in the work folder, else in the game root, which it may not
 names as a path, a picture or a text named by `@<file>` in a line of `--set` for one, is held as well. A
 typed line may set the two variables too:
 
-```powershell
+```text
 $env:TH_READ_FOLDERS = "D:\Games\Overlord;D:\Mods"
 $env:TH_WRITE_FOLDER = "D:\Mods\work"
 thcli lab tree D:\Games\Overlord "D:\Mods\work\copy.prp|[FIRE_BEETLE]MAT\0" --json
@@ -171,6 +175,22 @@ What the server itself refuses or finds about a call is a result of the same sha
 | `timed-out` | the line ran past `--timeout` and was ended; a file it was writing may be cut short |
 | `child` | the line could not be started, or it ended without one JSON document on stdout (a crash): the message gives its exit code and the end of its stderr |
 
+## The guide as resources
+
+The pages of the guide (`thcli guide` lists them) are baked into the tool, and the server offers each as a
+resource: no file is read for it, and the folders of the server play no part.
+
+- `resources/list` answers every page in one page, no cursor: `uri` `towerheart://guide/<id>`, `name` the id,
+  `title` the first heading of the page, `description` the first sentence under it, `mimeType`
+  `text/markdown`, `size` its bytes. A client of `2024-11-05` gets no `title` and no `size`, which that
+  revision does not have.
+- `resources/read` with that uri answers one text item: the uri, `text/markdown` and the page as it is
+  written. A uri the server has no page of is -32002 `Resource not found`.
+- `resources/templates/list` answers an empty list: every page has a uri of its own.
+
+A client that takes no resources reads the same pages through the tools `guide` (the list), `guide_page`
+(a page by its id) and `guide_search` (the lines that hold a text, each with its page, heading and line).
+
 ## The limits
 
 - One call runs at a time, in the order the calls came; the others wait. `ping`, `tools/list` and a
@@ -179,7 +199,7 @@ What the server itself refuses or finds about a call is a result of the same sha
 - The document of a call is at most `--max-result` bytes, which only the one who starts the server sets. Most
   lines print a few kilobytes; `map` of the Tower prints 532 787 bytes without one flag and more than a
   megabyte with `--entities`. A client can ask for a narrower line (a filter such as `--kind` and `--search`,
-  fewer flags, a form that writes into the work folder instead, `map.csv`), or ask the owner for a server
+  fewer flags, a form that writes into the work folder instead, `map.csv`), or ask for a server
   started with a larger limit.
 - A line runs at most `--timeout` seconds. A line that runs as a child ends with the server: it never outlives
   it, and it never holds the streams of the server; what it prints reaches the client only as the result of
@@ -187,8 +207,9 @@ What the server itself refuses or finds about a call is a result of the same sha
 
 ## What it does not do
 
-- It offers tools and nothing else: no resources, no structured content beside the text, no progress
-  notifications, no list of tools that changes while it runs.
+- It offers tools and the pages of the guide as resources, nothing else: no prompts, no structured content
+  beside the text, no progress notifications, no subscription to a resource, no list of tools or resources
+  that changes while it runs.
 - It speaks on its standard streams only: no network transport.
 - It runs nothing but the lines of its own executable, and no line inside the server itself.
 - It speaks no revision without `initialize` (`2026-07-28`) and takes no batch.

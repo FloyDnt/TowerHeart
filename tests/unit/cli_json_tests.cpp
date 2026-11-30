@@ -182,11 +182,13 @@ TEST_CASE("a wrong line with --json answers with the error document of the refus
 TEST_CASE("a line with --json that fails answers with the error document of the failure", "[cli]")
 {
     const std::filesystem::path scratch = scratchFolder("th_cli_json_failed");
-    // the help reads no file; lab schema reads none either and fails on a class it does not know
+    // the help, the list and the search of the guide read no file; lab schema reads none either and fails on a
+    // class it does not know, guide <page> on a page it does not have
     const std::map<std::string_view, std::vector<std::string>> added{{"lab.schema", {"--class", "nosuch"}}};
     size_t tried = 0;
     for (const NamedForm& named : everyForm()) {
-        if (!takesJson(*named.form) || named.words.front() == "help") {
+        if (!takesJson(*named.form) || named.words.front() == "help" || named.form->id == "guide" ||
+            named.form->id == "guide.search") {
             continue;
         }
         INFO(named.form->id);

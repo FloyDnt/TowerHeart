@@ -104,7 +104,7 @@ TEST_CASE("the manifest names the tool, its contract and every command of the ta
     CHECK(manifest.get("tool").asString() == "thcli");
     CHECK(manifest.get("version").asString() == kVersionString);
     CHECK(manifest.get("contract").asInt() == cli::kContract);
-    CHECK(manifest.get("contract").asInt() == 17);
+    CHECK(manifest.get("contract").asInt() == 18);
     std::vector<long long> codes;
     for (const json::Value& code : manifest.get("exitCodes").asArray()) {
         codes.push_back(code.get("code").asInt());
@@ -167,7 +167,7 @@ TEST_CASE("json is true for exactly the forms whose options hold it, writes for 
             }
         }
     }
-    CHECK(forms == 63);
+    CHECK(forms == 66);
     // every form takes --json but the two of serve, whose stdout carries the messages of the protocol
     CHECK(withJson == forms - 2);
 }

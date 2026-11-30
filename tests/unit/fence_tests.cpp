@@ -141,3 +141,23 @@ TEST_CASE("the fence of a run is named by two variables of the environment", "[c
     CHECK_FALSE(file::fenceFromEnvironment());
 }
 #endif
+
+TEST_CASE("a fenced run takes no installation outside its folders to read", "[core]")
+{
+    const std::filesystem::path game = th::test::scratchInstallation("th_fence_game_outside");
+    const std::filesystem::path read = th::test::scratchFolder("th_fence_read_only");
+    REQUIRE(file::writeAll(game / "Resources" / "a.prp", asBytes("pack")));
+    // unfenced the folder is an installation and its file is listed
+    REQUIRE(ContentRoot(game).valid());
+    CHECK(ContentRoot(game).scan().size() == 1);
+    {
+        FenceFor fence({{file::fencedFolder(read)}, {}});
+        const ContentRoot outside(game);
+        CHECK_FALSE(outside.valid());
+        CHECK(outside.scan().empty());
+    }
+    {
+        FenceFor fence({{file::fencedFolder(read), file::fencedFolder(game)}, {}});
+        CHECK(ContentRoot(game).valid());
+    }
+}

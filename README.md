@@ -919,6 +919,26 @@ Character Beetle.prp|[FIRE_BEETLE]OBJ\10  "Green_Beetle"  @1946751 +6835  record
   [21] name @1946841 +16  "Green_Beetle"
 ```
 
+### The guide
+
+The guide of the tool says what the files of the game are and how to look at each with `thcli`, every edit
+the tool makes with a line that runs and what the game was seen to take of it, how a mod is carried into the
+game by hand, and the functions the scripts of the game call, each labelled fact or guess. Its pages are the
+Markdown files of [guide/](guide/start.md), baked into `thcli` when it is built, so the tool prints them with
+no file beside it; the archive carries the folder as well.
+
+```powershell
+thcli guide
+thcli guide start
+thcli guide --search "mod folder" --limit 20
+```
+
+`thcli guide` lists the pages (id, title, size, what each holds), `thcli guide <page>` prints one as it is
+written, `thcli guide --search <text>` prints the lines that hold a text, case aside, each with its page, its
+heading and its line. A client program of `thcli serve` reads the same pages as the resources
+`towerheart://guide/<id>` (`resources/list`, `resources/read`), or through the tools `guide`, `guide_page` and
+`guide_search`.
+
 ### Serve the tool to a client program
 
 `thcli serve` speaks the Model Context Protocol on its standard streams, so that a client program can drive the

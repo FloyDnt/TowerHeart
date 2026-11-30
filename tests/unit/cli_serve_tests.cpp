@@ -4,6 +4,7 @@
 // runner the test gives; then one run of thcli serve with a file of requests
 // on stdin.
 
+#include "guide_pages.hpp"
 #include "protocol_server.hpp"
 #include "serve_line.hpp"
 #include "test_env.hpp"
@@ -433,8 +434,10 @@ void checkRequests(const std::vector<std::string>& raw)
     // the revision that obliges a batch is answered with the one before it
     CHECK(first.get("protocolVersion").asString() == "2024-11-05");
     CHECK(first.get("serverInfo").get("name").asString() == "towerheart");
-    CHECK(first.get("capabilities").size() == 1);
+    CHECK(first.get("capabilities").size() == 2);
     CHECK(first.get("capabilities").has("tools"));
+    // the pages of the guide: neither a subscription nor a list that changes
+    CHECK(first.get("capabilities").get("resources").size() == 0);
     CHECK_FALSE(first.get("instructions").asString().empty());
     CHECK(raw[9].find(R"("id":1.50,)") != std::string::npos);
     CHECK(at(9).get("result").get("protocolVersion").asString() == "2025-11-25");
@@ -445,7 +448,7 @@ void checkRequests(const std::vector<std::string>& raw)
     CHECK(errorCode(at(12)) == -32602);
     CHECK(errorCode(at(13)) == -32602);
     // no work folder: the forms that write are no tools
-    CHECK(at(14).get("result").get("tools").size() == 35);
+    CHECK(at(14).get("result").get("tools").size() == 38);
     CHECK(errorCode(at(15)) == -32602);
     CHECK(at(15).get("error").get("message").asString() == "Unknown tool: lab_set_walk");
 }
@@ -504,6 +507,68 @@ TEST_CASE("the revisions answered by name, the one with batches and server/disco
     CHECK(answered("6") == "2025-11-25");
 }
 
+TEST_CASE("the pages of the guide are resources: listed in one page, read by their uri", "[cli]")
+{
+    Served served("resources", false);
+    REQUIRE_FALSE(cli::guidePages().empty());
+    const cli::GuidePage& first = cli::guidePages().front();
+    const std::string uri = std::string(cli::kGuideUriPrefix) + std::string(first.id);
+    served.serveAll({request("1", "resources/list"), kInitialize, request("2", "resources/list"),
+                     request("3", "resources/read", R"({"uri":")" + uri + R"("})"),
+                     request("4", "resources/read", R"({"uri":"towerheart://guide/nosuch"})"),
+                     request("5", "resources/read", R"({"uri":"file:///C:/Windows/win.ini"})"),
+                     request("6", "resources/read", "{}"), request("7", "resources/list", R"({"cursor":"x"})"),
+                     request("8", "resources/templates/list"),
+                     request("9", "resources/subscribe", R"({"uri":")" + uri + R"("})"),
+                     request("10", "resources/read", R"({"uri":")" + std::string(first.id) + R"("})")});
+    // before initialize as any request but ping
+    CHECK(errorCode(served.sink.replyTo("1")) == -32600);
+    const json::Value listed = served.sink.replyTo("2");
+    const json::Value& resources = listed.get("result").get("resources");
+    REQUIRE(resources.size() == cli::guidePages().size());
+    CHECK_FALSE(listed.get("result").has("nextCursor"));
+    const json::Value& resource = resources.asArray().front();
+    CHECK(resource.get("uri").asString() == uri);
+    CHECK(resource.get("name").asString() == first.id);
+    CHECK(resource.get("title").asString() == first.title);
+    CHECK(resource.get("description").asString() == first.summary);
+    CHECK(resource.get("mimeType").asString() == "text/markdown");
+    CHECK(resource.get("size").asInt() == static_cast<long long>(first.text.size()));
+    const json::Value read = served.sink.replyTo("3");
+    const json::Value& contents = read.get("result").get("contents");
+    REQUIRE(contents.size() == 1);
+    CHECK(contents.asArray().front().get("uri").asString() == uri);
+    CHECK(contents.asArray().front().get("mimeType").asString() == "text/markdown");
+    CHECK(contents.asArray().front().get("text").asString() == first.text);
+    // a uri the server has no resource of: the error every revision names, the uri beside it
+    // the id of a page alone is no uri of it
+    for (const std::string id : {"4", "5", "10"}) {
+        CHECK(errorCode(served.sink.replyTo(id)) == -32002);
+        CHECK(served.sink.replyTo(id).get("error").get("message").asString() == "Resource not found");
+        CHECK(served.sink.replyTo(id).get("error").get("data").get("uri").isString());
+    }
+    CHECK(errorCode(served.sink.replyTo("6")) == -32602);
+    CHECK(errorCode(served.sink.replyTo("7")) == -32602);
+    CHECK(served.sink.replyTo("8").get("result").get("resourceTemplates").size() == 0);
+    CHECK(errorCode(served.sink.replyTo("9")) == -32601);
+    CHECK(served.runner.lines.empty());
+}
+
+TEST_CASE("a client of 2024-11-05 gets resources without a title and a size", "[cli]")
+{
+    Served served("resources_old", false);
+    served.serveAll(
+        {request("0", "initialize", R"({"protocolVersion":"2024-11-05"})"), request("1", "resources/list")});
+    const json::Value listed = served.sink.replyTo("1");
+    REQUIRE(listed.get("result").get("resources").size() > 0);
+    const json::Value& resource = listed.get("result").get("resources").asArray().front();
+    CHECK(resource.has("uri"));
+    CHECK(resource.has("name"));
+    CHECK(resource.has("description"));
+    CHECK_FALSE(resource.has("title"));
+    CHECK_FALSE(resource.has("size"));
+}
+
 TEST_CASE("the result of a call is the document of its line, or what the server refuses or finds", "[cli]")
 {
     Served served("results");
@@ -521,7 +586,7 @@ TEST_CASE("the result of a call is the document of its line, or what the server 
         call("8", "lab_schema", R"({"class":"crash"})"),
         call("9", "lab_schema", R"({"class":"start"})"),
     });
-    CHECK(served.sink.replyTo("1").get("result").get("tools").size() == 59);
+    CHECK(served.sink.replyTo("1").get("result").get("tools").size() == 62);
     const json::Value scan = served.sink.replyTo("2");
     CHECK_FALSE(scan.get("result").get("isError").asBool());
     CHECK(textOf(scan).get("words").size() == 3);
@@ -692,7 +757,7 @@ TEST_CASE("thcli serve answers a file of requests on stdin and ends with 0", "[c
     }
     CHECK(sink.raw().size() == 7);
     CHECK(sink.replyTo("0").get("result").get("protocolVersion").asString() == "2025-06-18");
-    CHECK(sink.replyTo("1").get("result").get("tools").size() == 59);
+    CHECK(sink.replyTo("1").get("result").get("tools").size() == 62);
     for (const std::string id : {"2", "6"}) {
         const json::Value failed = sink.replyTo(id);
         CHECK(failed.get("result").get("isError").asBool());
@@ -701,6 +766,30 @@ TEST_CASE("thcli serve answers a file of requests on stdin and ends with 0", "[c
     CHECK(textOf(sink.replyTo("3")).get("error").get("kind").asString() == "path");
     CHECK(sink.replyTo("4").get("result").size() == 0);
     CHECK(errorCode(sink.replyTo("5")) == -32602);
+}
+
+TEST_CASE("thcli serve lists the pages of the guide and reads one, and its tools read them too", "[cli]")
+{
+    const cli::GuidePage* server = cli::findGuidePage("server");
+    REQUIRE(server != nullptr);
+    const std::vector<std::string> lines = servedByExecutable(
+        {kInitialize, request("1", "resources/list"),
+         request("2", "resources/read", R"({"uri":"towerheart://guide/server"})"),
+         call("3", "guide_page", R"({"page":"server"})"), call("4", "guide_search", R"({"search":"resources/read"})")});
+    if (lines.empty()) {
+        SKIP("no thcli.exe beside the tests");
+    }
+    Sink sink;
+    for (const std::string& line : lines) {
+        sink.write(line);
+    }
+    CHECK(sink.replyTo("0").get("result").get("capabilities").has("resources"));
+    CHECK(sink.replyTo("1").get("result").get("resources").size() == cli::guidePages().size());
+    const json::Value read = sink.replyTo("2");
+    REQUIRE(read.get("result").get("contents").size() == 1);
+    CHECK(read.get("result").get("contents").asArray().front().get("text").asString() == server->text);
+    CHECK(textOf(sink.replyTo("3")).get("text").asString() == server->text);
+    CHECK(textOf(sink.replyTo("4")).get("found").asInt() > 0);
 }
 
 TEST_CASE("thcli serve carries a line feed, a carriage return and a tab in a text and in an argument", "[cli]")

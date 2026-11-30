@@ -1,3 +1,19 @@
+# The pages of the guide are baked into the commands when they are built: the
+# tool reads no file of its own at run time. A page added to guide/ is taken at
+# the next configure.
+file(GLOB TH_GUIDE_PAGES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/guide/*.md)
+set(TH_GUIDE_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/guide_baked.hpp)
+add_custom_command(
+    OUTPUT ${TH_GUIDE_HEADER}
+    COMMAND ${CMAKE_COMMAND}
+            "-DOUT=${TH_GUIDE_HEADER}"
+            "-DFILES=${TH_GUIDE_PAGES}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BakeGuide.cmake"
+    DEPENDS ${TH_GUIDE_PAGES} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BakeGuide.cmake"
+    COMMENT "th_cli_commands: baking guide/*.md"
+    VERBATIM
+)
+
 # The commands are a library of their own so the tests reach the dispatch table;
 # the executable is main() over it.
 add_library(th_cli_commands STATIC
@@ -11,6 +27,9 @@ add_library(th_cli_commands STATIC
     src/description.hpp
     src/description.cpp
     src/forms.cpp
+    src/guide_pages.hpp
+    src/guide_pages.cpp
+    ${TH_GUIDE_HEADER}
     src/help.cpp
     src/manifest.cpp
     src/reply.cpp
@@ -27,6 +46,7 @@ add_library(th_cli_commands STATIC
     src/commands/effect.cpp
     src/commands/export.cpp
     src/commands/extract.cpp
+    src/commands/guide.cpp
     src/commands/info.cpp
     src/commands/lab.cpp
     src/commands/lab_edit.hpp
@@ -47,6 +67,7 @@ add_library(th_cli_commands STATIC
     src/commands/video.cpp
 )
 target_include_directories(th_cli_commands PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(th_cli_commands PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(th_cli_commands
     PUBLIC th::options th::project th::export th::lab th::geometry th::map th::image th::video th::script th::shader
            th::effect th::audio th::text th::interface th::save
