@@ -16,6 +16,7 @@
   bytes and names fields; it does not change them.
 - It does not export every format it can read back: a record of a kind no exporter handles is written
   as the bytes the pack stores, and the report says so.
-- It does not run the game's logic. Scripts are decompiled and listed, never executed; cutscenes are
-  listed with their cameras, lines and calls, not played.
+- It does not run the game's logic. Scripts are decompiled and listed, never executed. The Cutscenes panel
+  plays the tracks of a cutscene on a clock, its cameras and lines; the Lua of an event is shown, not run,
+  so the actors stand still.
 - It does not need a network connection and sends nothing anywhere.

@@ -81,8 +81,8 @@ tools and their inputs are made, how the folders are held, and the errors of a c
 - It does not write to the game: packs, maps and media are opened for reading, an export goes to the folder
   named, and an edited file goes into a mod folder outside the installation.
 - It does not contain the game: no file of *Overlord* is in the repository or in the archive.
-- It edits values, places and records, but makes no new kinds of records; it does not run the game's scripts or
-  play its cutscenes.
+- It edits values, places and records, but makes no new kinds of records. It does not run the game's scripts:
+  the Cutscenes panel plays the tracks of a cutscene on a clock, and the Lua of its events is shown, not run.
 - It needs no network connection and sends nothing anywhere.
 
 The full list is in [doc/limits.md](doc/limits.md).
