@@ -37,8 +37,8 @@ texture of the game as the picture, given as `<full path of its pack>|<chunk>`.
 The encoder over the installation (every texture decoded, encoded again and decoded again): DXT1 at least 41.31
 dB, median 54.43 dB; DXT3 at least 52.88 dB; DXT5 at least 45.74 dB; BGR and BGRA exact.
 
-The channels go in as given. A normal map of the game keeps x in the alpha and y in the green (36 materials name
-one whose alpha is constant and carries no x); a picture that
+The channels go in as given. A normal map of the game keeps x in the alpha and y in the green (36 material records,
+26 distinct materials, name one whose alpha is constant and carries no x); a picture that
 looks like a normal map of the blue kind (x in red, y in green) given to a texture the materials of its pack
 read as a normal map draws a warning that names `--turn-normal`, which turns it into the layout of the game. A
 turn into a format without an alpha (DXT1, BGR) is refused.
@@ -144,9 +144,10 @@ pack, or a texture of a system pack (`Resources/System.psp`, `System Content1`, 
 that the game holds them on every map) as `<path below the game root>|<chunk>`. A cube map goes only into a
 reflection.
 
-**Seen in the game, gate 12 (2026-11-21):** on each armour a texture added (`Gate12_Hip_Added.dds`, a copy of
-the hip colour map, given orange and purple bands) with the colour slot of the hip armour material (`MAT\7`)
-pointed at it: the hip armour showed the bands. **Not played in the game:** a slot pointed at
+**Seen in the game, gate 12 (2026-11-21):** one set made by the lines of a recipe, on the three armours: in each
+a texture added (`Gate12_Hip_Added.dds`, a copy of the hip colour map, given orange and purple bands) with the
+colour slot of the hip armour material (`MAT\7`) pointed at it; read on one Overlord, back and front, the hip
+armour showed the bands. **Not played in the game:** a slot pointed at
 a texture of a system pack.
 
 ## In a recipe

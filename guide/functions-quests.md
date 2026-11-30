@@ -179,7 +179,7 @@ See also: `GetQuestCounter`.
 
 `SetQuestCompleted(quest[, flag])` · **fact**
 
-Completes a quest. Why the label: the parameter is a quest name in 74 of 77 calls; `GetQuestCompleted` reads the flag.
+Completes a quest. Why the label: the parameter is a quest name in 74 of 77 calls; `GetQuestCompleted` reads the flag; 28 quests hold a script in field 48, which `Overlord.exe` names `Script OnCompleted`: that this function runs it rests on the name of the field alone.
 
 - `quest`: quest name. Seen: `"D3_KAHN"` 4, `"D3_WILLIAM"` 3, `"D4_OPEN_BREWERY"` 3, `"D4_QUARRY"` 3, 57 values in all.
 - `flag` (optional): `true` in five calls. Seen: `true` 5.

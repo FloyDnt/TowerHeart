@@ -14,7 +14,7 @@ picture, another size or format, a texture added) is on [edit-textures](edit-tex
 | `(152,0,65,0)` | `[NS]IMG\n` | an interface picture, BGRA 32 bit | 199 |
 | `(118,0,65,0)` | `[NS]IMG\n` | an interface picture, RGB565 | 53 |
 | `(119,0,65,0)` | `[NS]IMG\n` | an interface picture, RGB565 with a colour key | 35 |
-| `.dds` files | outside the packs | loading and legal screens, `Overlord_Start.dds`, and pictures in the `images` folders of eight character packs and one of the expansion (`thcli scan $game --list`) | 97 |
+| `.dds` files | outside the packs | 11 in the game root (five loading screens, five legal screens, `Overlord_Start.dds`) and 86 in the folders `images` of eight `Resources\Character ...` folders and of `Exp - Character Reaper` of the expansion (`thcli scan $game --list` lists them) | 97 |
 
 The catalog counts all of them as the kind `texture`: 7 290. `thcli catalog $game --kind texture --search <text>`
 finds one by its name or chunk. Materials name textures by chunk and name in their slots (see
@@ -113,8 +113,8 @@ the top level is the same in 210 of these.
 
 The game stores a normal map with x in the alpha and y in the green; z is rebuilt (`x = 2A - 1`, `y = 2G - 1`,
 `z = sqrt(1 - x^2 - y^2)`), as every program that reads one does. Red and blue carry nothing (about 3 on most
-DXT5 maps). 1 708 materials name a normal map. 36 of them name one with a constant alpha, which carries no x
-(DXT1 has no alpha); nothing in the records marks them, and the programs read them as all others.
+DXT5 maps). 1 708 material records name a normal map. 36 of them, 26 distinct materials, name one with a
+constant alpha, which carries no x (DXT1 has no alpha); nothing in the records marks them, and the programs read them as all others.
 
 A mask holds the alpha in red, the strength of the specular in green and the reflection, or the height of a relief,
 in blue (see [models](models.md)).

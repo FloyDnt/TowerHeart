@@ -103,8 +103,9 @@ A key is written into the records and scripts that show a text:
 | an animation `(5,0,65,0)` | the name of the record is the key (`MinionmasterIntro@200@20`) | 16 |
 
 How many keys find their row: 140 of 141 in the executable, 3 262 of 3 285 in the records of the packs, all 158 of
-the quests, 388 of 394 in the scripts, 1 241 of 1 244 lines of spawners (3 name tables that do not exist,
-`D0_TUT_MM` and `ELF_TEMP`), 237 of 246 in the windows.
+the quests, 388 of 394 in the scripts, 451 of the 455 dialogues of the cutscenes (the four others name
+`D0_TUT_MM` and `ELF_TEMP`, tables that do not exist), 237 of 246 in the windows. How many of the 987 keys of
+the lines of spawners find their row is not counted.
 
 The spoken lines are MP3 files named by their key: `Language/ENGLISH/<tag>/<key>.mp3`, English alone. The 1 964
 files are the 1 964 rows of the 39 scene tables, none left over. For example the map script `Gnarl_Party2` of
