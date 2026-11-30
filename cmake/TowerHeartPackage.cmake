@@ -17,7 +17,9 @@ function(th_configure_packaging)
     install(FILES LICENSE THIRD_PARTY.md README.md DESTINATION .)
     # the pages of the guide, which thcli also carries baked in
     install(DIRECTORY guide/ DESTINATION guide FILES_MATCHING PATTERN "*.md")
-    install(FILES licenses/LGPL-3.0.txt licenses/Lua-5.0.3.txt DESTINATION licenses)
+    # The LGPL v3 of Qt with the GPL v3 it builds on, and the notices of the code Qt bundles
+    install(FILES licenses/LGPL-3.0.txt licenses/GPL-3.0.txt licenses/Qt-third-party-notices.txt
+        licenses/Lua-5.0.3.txt DESTINATION licenses)
 
     # The Microsoft C++ runtime, next to the executables, so a machine without
     # the redistributable still starts them.

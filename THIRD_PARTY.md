@@ -48,27 +48,35 @@ build does not contain it. With the feature on:
 
 Qt is offered under `LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only` (the SPDX line
 of its headers); TowerHeart uses it under the **LGPL v3**, linked dynamically, unmodified. A binary
-distribution must carry the LGPL v3 text, state that Qt is used, and point to the Qt sources
-(<https://download.qt.io>, <https://doc.qt.io/qt-6/lgpl.html>); because the DLLs are separate files, the
-user can replace them with their own build of the same Qt version.
+distribution must carry the LGPL v3 text together with the text of the GNU GPL v3, whose terms the LGPL v3
+adds its permissions to (section 4 b of the LGPL v3 asks for both with a combined work), state that Qt is
+used, and point to the Qt sources (<https://download.qt.io>, <https://doc.qt.io/qt-6/lgpl.html>); because the
+DLLs are separate files, the user can replace them with their own build of the same Qt version.
 
 The release archive (`scripts/package.ps1`) ships `windeployqt` output for the application, without the D3D and DXC
 compilers (the viewport uses OpenGL), the software OpenGL fallback and the translations. Next to the Qt DLLs it
 contains:
 
-- Qt's bundled third-party code (the Qt build of this installation uses its own copies of PCRE2, FreeType,
-  HarfBuzz, libjpeg, libpng, zlib, and, in the image format plugins, libtiff and libwebp); see the third-party
-  section of the Qt licensing documentation.
+- The third-party code Qt bundles into its libraries and plugins: the Qt build of this installation uses its
+  own copies of PCRE2, FreeType, HarfBuzz, libjpeg-turbo, libpng and zlib, the image format plugins carry
+  libtiff and libwebp, and the modules hold smaller pieces (hash functions, the Unicode data, the OpenGL and
+  Vulkan headers, and others). The software bill of materials of the Qt installation (`sbom/*.spdx`) lists 52
+  such components in the modules and plugins the archive ships, Qt's FFmpeg among them;
+  `licenses/Qt-third-party-notices.txt` gives each with its version, copyright lines, licence, the place its
+  source is published and the files of the archive that hold it, and the text of every licence the bill
+  names by a `LicenseRef-` identifier. It is made from those files and changes with the Qt version.
 - `multimedia/ffmpegmediaplugin.dll` with the FFmpeg 8.1.2 DLLs of Qt (`avcodec-62`, `avformat-62`, `avutil-60`,
   `swscale-9`, `swresample-6`; they report `license: LGPL version 2.1 or later`). This is Qt's own copy and is
   separate from the vcpkg FFmpeg above.
 - The Microsoft Visual C++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`, `concrt140.dll`), which Microsoft
   allows to be redistributed with an application, so that the archive starts on a machine without it.
 
-The archive also carries `LICENSE`, this file, and a `licenses/` folder: the LGPL v3 text (`LGPL-3.0.txt`, for Qt),
-the licence of Lua 5.0.3 (`Lua-5.0.3.txt`, the compiler linked into both executables)
-and the `copyright` file of every vcpkg package that ends up in the binaries (`glm`, `glad`, `nlohmann-json`,
-`stb`, `cxxopts`, `minimp3`, `drlibs`, and `ffmpeg` when the build has the `video` feature).
+The archive also carries `LICENSE`, this file, and a `licenses/` folder: the LGPL v3 text (`LGPL-3.0.txt`, for Qt)
+and the GPL v3 text it refers to (`GPL-3.0.txt`), the notices of the code Qt bundles
+(`Qt-third-party-notices.txt`), the licence of Lua 5.0.3 (`Lua-5.0.3.txt`, the compiler linked into both
+executables) and the `copyright` file of every vcpkg package that ends up in the binaries (`glm`, `glad`,
+`nlohmann-json`, `stb`, `cxxopts`, `minimp3`, `drlibs`, and `ffmpeg` when the build has the `video` feature,
+whose file holds the text of the LGPL 2.1).
 
 ## In the repository
 
@@ -76,8 +84,9 @@ and the `copyright` file of every vcpkg package that ends up in the binaries (`g
 |---|---|---|---|
 | Lua 5.0.3 (core and `lauxlib`, byte for byte as released) | `src/vendor/lua50` | MIT, Copyright (C) 2003-2006 Tecgraf, PUC-Rio (`COPYRIGHT` in the same folder; the same text as `licenses/Lua-5.0.3.txt`, which the archive ships) | the compiler of the game's scripts: a static library that `th_script` links, so `thcli.exe` and `TowerHeart.exe` compile an edited script with it; the tests compare the decompiler against it |
 
-`licenses/LGPL-3.0.txt` is the text of the GNU LGPL v3 and `licenses/Lua-5.0.3.txt` the licence of Lua 5.0.3, kept
-for the archive; they are licence texts, not code.
+`licenses/LGPL-3.0.txt` and `licenses/GPL-3.0.txt` are the texts of the GNU LGPL v3 and GPL v3 as the Free
+Software Foundation publishes them, `licenses/Qt-third-party-notices.txt` the notices of the code inside Qt and
+`licenses/Lua-5.0.3.txt` the licence of Lua 5.0.3, kept for the archive; they are licence texts, not code.
 
 This is the only third-party source in the repository. The check: a search for licence and copyright notices
 (`Copyright`, `SPDX`, `Licensed under`, `Permission is hereby`) under `src/`, `tests/`, `scripts/`, `cmake/` and
