@@ -19,11 +19,23 @@ constexpr int kParseError = -32700;
 constexpr int kInvalidRequest = -32600;
 constexpr int kMethodNotFound = -32601;
 constexpr int kInvalidParams = -32602;
-// what every revision names for a uri the server has no resource of
+// what the revisions with initialize name for a uri the server has no resource
+// of; the revision without it answers that -32602
 constexpr int kResourceNotFound = -32002;
 constexpr int kInternalError = -32603;
+// a revision the server does not speak, named in the _meta of a request
+constexpr int kUnsupportedRevision = -32022;
 
 constexpr std::string_view kNullId = "null";
+
+// the members of _meta the revision without initialize names
+constexpr std::string_view kRevisionKey = "io.modelcontextprotocol/protocolVersion";
+constexpr std::string_view kCapabilitiesKey = "io.modelcontextprotocol/clientCapabilities";
+constexpr std::string_view kServerInfoKey = "io.modelcontextprotocol/serverInfo";
+// how long a client may keep a list or a page it read: neither changes while
+// the server runs, and they hold nothing of one client alone
+constexpr long long kKeptMilliseconds = 3600000;
+constexpr std::string_view kKeptScope = "public";
 
 size_t stringEnd(std::string_view text, size_t at)
 {
@@ -123,9 +135,96 @@ std::string instructionsText(bool work)
         "game root of the server or the folder cache below its work folder. What the server refuses comes back as "
         "{\"error\": {\"kind\", \"message\"}} with isError true; calls run one at a time. The guide of the tool "
         "(the formats of the game, every edit, the functions of its scripts) is served as the resources "
-        "towerheart://guide/<id> and by the tools guide, guide_page and guide_search.";
+        "towerheart://guide/<id> and by the tools guide, guide_page and guide_search. The revision 2026-07-28 is "
+        "spoken without initialize, by its name in the _meta of each request; 2025-11-25, 2025-06-18 and 2024-11-05 "
+        "after initialize.";
     text += work ? "" : " This server has no work folder: the forms that write are no tools.";
     return text;
+}
+
+json::Value serverInfo()
+{
+    json::Value info = json::Value::object();
+    info.set("name", "towerheart");
+    info.set("version", kVersionString);
+    return info;
+}
+
+json::Value serverCapabilities()
+{
+    json::Value capabilities = json::Value::object();
+    capabilities.set("tools", json::Value::object());
+    // the pages of the guide: a fixed list, nothing to subscribe to
+    capabilities.set("resources", json::Value::object());
+    return capabilities;
+}
+
+/// Whether initialize answers this revision by its name.
+bool spokenAfterInitialize(std::string_view revision)
+{
+    return std::find(std::begin(kProtocolRevisions), std::end(kProtocolRevisions), revision) !=
+           std::end(kProtocolRevisions);
+}
+
+/// Every revision the server speaks, the latest first: the one without
+/// initialize, then those initialize answers by name.
+json::Value spokenRevisions()
+{
+    json::Value revisions = json::Value::array();
+    revisions.push(kStatelessRevision);
+    for (const std::string_view revision : kProtocolRevisions) {
+        revisions.push(revision);
+    }
+    return revisions;
+}
+
+/// A result of the revision without initialize: its type, and the server
+/// that answers in its _meta.
+json::Value completeResult(json::Value result)
+{
+    json::Value meta = json::Value::object();
+    meta.set(std::string(kServerInfoKey), serverInfo());
+    result.set("resultType", "complete");
+    result.set("_meta", std::move(meta));
+    return result;
+}
+
+/// A result in the shape of the revision that asked: the revision without
+/// initialize adds its type and the server, the older ones take it as it is.
+json::Value inRevision(std::string_view revision, json::Value result)
+{
+    return revision == kStatelessRevision ? completeResult(std::move(result)) : result;
+}
+
+/// The same for a result a client may keep, a list or a page read: the
+/// revision without initialize says for how long and for whom.
+json::Value keptInRevision(std::string_view revision, json::Value result)
+{
+    if (revision != kStatelessRevision) {
+        return result;
+    }
+    result.set("ttlMs", kKeptMilliseconds);
+    result.set("cacheScope", kKeptScope);
+    return completeResult(std::move(result));
+}
+
+json::Value discoverResult(bool work)
+{
+    json::Value out = json::Value::object();
+    out.set("supportedVersions", spokenRevisions());
+    out.set("capabilities", serverCapabilities());
+    out.set("instructions", instructionsText(work));
+    return keptInRevision(kStatelessRevision, std::move(out));
+}
+
+/// The error for a revision the server does not speak: those it speaks and
+/// the one asked, from which a client picks and asks again.
+json::Value unsupportedData(const std::string& requested)
+{
+    json::Value data = json::Value::object();
+    data.set("supported", spokenRevisions());
+    data.set("requested", requested);
+    return data;
 }
 
 /// The revision initialize answers for these params.
@@ -142,17 +241,10 @@ std::string_view answeredRevision(const json::Value& params)
 json::Value initializeResult(const json::Value& params, bool work)
 {
     const std::string_view revision = answeredRevision(params);
-    json::Value info = json::Value::object();
-    info.set("name", "towerheart");
-    info.set("version", kVersionString);
-    json::Value capabilities = json::Value::object();
-    capabilities.set("tools", json::Value::object());
-    // the pages of the guide: a fixed list, nothing to subscribe to
-    capabilities.set("resources", json::Value::object());
     json::Value out = json::Value::object();
     out.set("protocolVersion", revision);
-    out.set("capabilities", std::move(capabilities));
-    out.set("serverInfo", std::move(info));
+    out.set("capabilities", serverCapabilities());
+    out.set("serverInfo", serverInfo());
     out.set("instructions", instructionsText(work));
     return out;
 }
@@ -381,15 +473,55 @@ void ProtocolServer::handleRequest(const std::string& rawId, const json::Value& 
 {
     const std::string& method = message.get("method").asString();
     const json::Value& params = message.get("params");
+    const json::Value& meta = params.get("_meta");
+    const json::Value& asked = meta.get(kRevisionKey);
+    const bool olderEra = !meta.has(kRevisionKey) || (asked.isString() && spokenAfterInitialize(asked.asString()));
     if (method == "initialize") {
         m_initialized = true;
         m_revision = answeredRevision(params);
         sendResult(rawId, initializeResult(params, m_folders.work.has_value()));
+    } else if (method == "server/discover" || !olderEra) {
+        handleStateless(rawId, id, message);
     } else if (method == "ping") {
         sendResult(rawId, json::Value::object());
     } else if (!m_initialized) {
         sendError(rawId, kInvalidRequest, "Invalid Request: " + method + " before initialize");
-    } else if (method == "tools/list") {
+    } else {
+        handleServed(rawId, id, message, m_revision);
+    }
+}
+
+void ProtocolServer::handleStateless(const std::string& rawId, const json::Value& id, const json::Value& message)
+{
+    const std::string& method = message.get("method").asString();
+    const json::Value& meta = message.get("params").get("_meta");
+    const json::Value& asked = meta.get(kRevisionKey);
+    if (!asked.isString() || !meta.get(kCapabilitiesKey).isObject()) {
+        sendError(rawId, kInvalidParams,
+                  "Invalid params: a request of the revision " + std::string(kStatelessRevision) + " carries " +
+                      std::string(kRevisionKey) + ", a string, and " + std::string(kCapabilitiesKey) +
+                      ", an object, in its _meta");
+        return;
+    }
+    const std::string& revision = asked.asString();
+    if (revision != kStatelessRevision && !spokenAfterInitialize(revision)) {
+        sendError(rawId, kUnsupportedRevision, "Unsupported protocol version", unsupportedData(revision));
+    } else if (method == "server/discover") {
+        sendResult(rawId, discoverResult(m_folders.work.has_value()));
+    } else if (method == "ping") {
+        // the revision without initialize has no ping
+        sendError(rawId, kMethodNotFound, "Method not found: " + method);
+    } else {
+        handleServed(rawId, id, message, kStatelessRevision);
+    }
+}
+
+void ProtocolServer::handleServed(const std::string& rawId, const json::Value& id, const json::Value& message,
+                                  std::string_view revision)
+{
+    const std::string& method = message.get("method").asString();
+    const json::Value& params = message.get("params");
+    if (method == "tools/list") {
         if (params.has("cursor")) {
             sendError(rawId, kInvalidParams, "Invalid params: the list of the tools is one page, it has no cursor");
             return;
@@ -400,29 +532,30 @@ void ProtocolServer::handleRequest(const std::string& rawId, const json::Value& 
         }
         json::Value result = json::Value::object();
         result.set("tools", std::move(tools));
-        sendResult(rawId, result);
+        sendResult(rawId, keptInRevision(revision, std::move(result)));
     } else if (method == "tools/call") {
-        handleCall(rawId, id, params);
+        handleCall(rawId, id, params, revision);
     } else if (method.starts_with("resources/")) {
-        handleResource(rawId, method, params);
+        handleResource(rawId, method, params, revision);
     } else {
         sendError(rawId, kMethodNotFound, "Method not found: " + method);
     }
 }
 
-void ProtocolServer::handleResource(const std::string& rawId, const std::string& method, const json::Value& params)
+void ProtocolServer::handleResource(const std::string& rawId, const std::string& method, const json::Value& params,
+                                    std::string_view revision)
 {
     if (method == "resources/list") {
         if (params.has("cursor")) {
             sendError(rawId, kInvalidParams, "Invalid params: the list of the resources is one page, it has no cursor");
             return;
         }
-        sendResult(rawId, resourceList(m_revision));
+        sendResult(rawId, keptInRevision(revision, resourceList(revision)));
     } else if (method == "resources/templates/list") {
         // every page has a uri of its own: no template
         json::Value result = json::Value::object();
         result.set("resourceTemplates", json::Value::array());
-        sendResult(rawId, result);
+        sendResult(rawId, keptInRevision(revision, std::move(result)));
     } else if (method == "resources/read") {
         const json::Value& uri = params.get("uri");
         if (!uri.isString()) {
@@ -433,10 +566,11 @@ void ProtocolServer::handleResource(const std::string& rawId, const std::string&
         if (page == nullptr) {
             json::Value data = json::Value::object();
             data.set("uri", uri.asString());
-            sendError(rawId, kResourceNotFound, "Resource not found", data);
+            sendError(rawId, revision == kStatelessRevision ? kInvalidParams : kResourceNotFound, "Resource not found",
+                      data);
             return;
         }
-        sendResult(rawId, resourceContents(uri.asString(), *page));
+        sendResult(rawId, keptInRevision(revision, resourceContents(uri.asString(), *page)));
     } else {
         sendError(rawId, kMethodNotFound, "Method not found: " + method);
     }
@@ -450,7 +584,8 @@ void ProtocolServer::handleNotification(const json::Value& message)
     // notifications/initialized and any other notification need nothing
 }
 
-void ProtocolServer::handleCall(const std::string& rawId, const json::Value& id, const json::Value& params)
+void ProtocolServer::handleCall(const std::string& rawId, const json::Value& id, const json::Value& params,
+                                std::string_view revision)
 {
     const json::Value& name = params.get("name");
     if (!params.isObject() || !name.isString()) {
@@ -471,16 +606,16 @@ void ProtocolServer::handleCall(const std::string& rawId, const json::Value& id,
     Result<std::vector<std::string>> line = lineOfCall(*tool, arguments, m_folders);
     if (!line) {
         const auto fault = static_cast<CallFault>(line.error().code);
-        sendResult(rawId, serverError(callFaultName(fault), line.error().message));
+        sendResult(rawId, inRevision(revision, serverError(callFaultName(fault), line.error().message)));
         return;
     }
     if (const size_t length = wordsLength(*line); length > m_limits.longestWords) {
-        sendResult(rawId, serverError("arguments", tooLongText(length, m_limits.longestWords)));
+        sendResult(rawId, inRevision(revision, serverError("arguments", tooLongText(length, m_limits.longestWords))));
         return;
     }
     {
         const std::lock_guard lock(m_mutex);
-        m_waiting.push_back({rawId, id, std::move(*line)});
+        m_waiting.push_back({rawId, id, std::move(*line), revision});
     }
     m_ready.notify_one();
 }
@@ -538,8 +673,8 @@ void ProtocolServer::runCall(const Call& call)
     try {
         if (!run) {
             sendError(call.rawId, kInternalError, "Internal error: the call stopped: " + fault);
-        } else if (const std::optional<json::Value> result = resultOf(*run)) {
-            sendResult(call.rawId, *result);
+        } else if (std::optional<json::Value> result = resultOf(*run)) {
+            sendResult(call.rawId, inRevision(call.revision, std::move(*result)));
         }
     } catch (...) {
         // a reply that cannot be written is let go; the next call runs

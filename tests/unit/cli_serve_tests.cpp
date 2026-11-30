@@ -390,6 +390,58 @@ std::string call(const std::string& rawId, const std::string& tool, const std::s
 
 const std::string kInitialize = request("0", "initialize", R"({"protocolVersion":"2025-06-18"})");
 
+/// A request of the revision without initialize: `members` of its params
+/// (the text inside the braces) behind the _meta that names `revision`.
+std::string stateless(const std::string& rawId, const std::string& method, const std::string& members = "",
+                      const std::string& revision = std::string(cli::kStatelessRevision))
+{
+    const std::string meta = R"("_meta":{"io.modelcontextprotocol/protocolVersion":")" + revision +
+                             R"(","io.modelcontextprotocol/clientCapabilities":{},)" +
+                             R"("io.modelcontextprotocol/clientInfo":{"name":"case","version":"1"}})";
+    return request(rawId, method, "{" + meta + (members.empty() ? "" : "," + members) + "}");
+}
+
+std::string statelessCall(const std::string& rawId, const std::string& tool, const std::string& arguments)
+{
+    return stateless(rawId, "tools/call", R"("name":")" + tool + R"(","arguments":)" + arguments);
+}
+
+/// The texts of an array of strings.
+std::vector<std::string> textsOf(const json::Value& array)
+{
+    std::vector<std::string> texts;
+    for (const json::Value& each : array.asArray()) {
+        texts.push_back(each.asString());
+    }
+    return texts;
+}
+
+const std::vector<std::string> kSpoken = {"2026-07-28", "2025-11-25", "2025-06-18", "2024-11-05"};
+
+/// A result of the revision without initialize: its type and the server in its _meta.
+void checkComplete(const json::Value& result)
+{
+    CHECK(result.get("resultType").asString() == "complete");
+    CHECK(result.get("_meta").get("io.modelcontextprotocol/serverInfo").get("name").asString() == "towerheart");
+}
+
+/// The same for a result a client may keep: how long and for whom.
+void checkKept(const json::Value& result)
+{
+    checkComplete(result);
+    CHECK(result.get("ttlMs").asInt(-1) == 3600000);
+    CHECK(result.get("cacheScope").asString() == "public");
+}
+
+/// A result of the older revisions: none of the members of the newer one.
+void checkOlder(const json::Value& result)
+{
+    CHECK(result.isObject());
+    CHECK_FALSE(result.has("resultType"));
+    CHECK_FALSE(result.has("_meta"));
+    CHECK_FALSE(result.has("ttlMs"));
+}
+
 int errorCode(const json::Value& reply)
 {
     return static_cast<int>(reply.get("error").get("code").asInt());
@@ -486,7 +538,7 @@ TEST_CASE("the server answers each message or its error, an id as it was sent", 
     CHECK(served.runner.lines.empty());
 }
 
-TEST_CASE("the revisions answered by name, the one with batches and server/discover before initialize", "[cli]")
+TEST_CASE("the revisions answered by name, the one with batches, and server/discover with no revision", "[cli]")
 {
     Served served("revisions", false);
     const auto asking = [](const std::string& id, const std::string& revision) {
@@ -494,8 +546,8 @@ TEST_CASE("the revisions answered by name, the one with batches and server/disco
     };
     served.serveAll({request("1", "server/discover"), asking("2", "2025-11-25"), asking("3", "2025-06-18"),
                      asking("4", "2025-03-26"), asking("5", "2024-11-05"), asking("6", "2026-07-28")});
-    // a client that speaks the stateless revision too asks server/discover first and falls back on the error
-    CHECK(errorCode(served.sink.replyTo("1")) == -32600);
+    // server/discover is of the revision without initialize, whose requests name it in their _meta
+    CHECK(errorCode(served.sink.replyTo("1")) == -32602);
     CHECK(served.sink.indexOf("1") == 0);
     const auto answered = [&](const std::string& id) {
         return served.sink.replyTo(id).get("result").get("protocolVersion").asString();
@@ -567,6 +619,190 @@ TEST_CASE("a client of 2024-11-05 gets resources without a title and a size", "[
     CHECK(resource.has("description"));
     CHECK_FALSE(resource.has("title"));
     CHECK_FALSE(resource.has("size"));
+}
+
+TEST_CASE("server/discover answers before any other request; a revision not spoken is -32022 with those spoken",
+          "[cli]")
+{
+    Served served("discover", false);
+    served.serveAll({stateless("1", "server/discover"), stateless("2", "server/discover", "", "1900-01-01"),
+                     request("3", "server/discover", R"({"_meta":{"io.modelcontextprotocol/protocolVersion":"x"}})"),
+                     stateless("4", "server/discover", "", "2025-11-25"),
+                     stateless("5", "tools/list", "", "2099-01-01"), stateless("6", "ping"),
+                     stateless("7", "tools/list", "", "2025-03-26"),
+                     request("8", "tools/list", R"({"_meta":{"io.modelcontextprotocol/protocolVersion":5}})")});
+    const json::Value discovered = served.sink.replyTo("1").get("result");
+    checkKept(discovered);
+    CHECK(textsOf(discovered.get("supportedVersions")) == kSpoken);
+    CHECK(discovered.get("capabilities").size() == 2);
+    CHECK(discovered.get("capabilities").has("tools"));
+    CHECK(discovered.get("capabilities").get("resources").size() == 0);
+    CHECK(discovered.get("instructions").asString().find("2026-07-28") != std::string::npos);
+    const json::Value refused = served.sink.replyTo("2");
+    CHECK(errorCode(refused) == -32022);
+    CHECK(refused.get("error").get("message").asString() == "Unsupported protocol version");
+    CHECK(textsOf(refused.get("error").get("data").get("supported")) == kSpoken);
+    CHECK(refused.get("error").get("data").get("requested").asString() == "1900-01-01");
+    // a _meta without the capabilities of the client, a revision that is no string: malformed
+    CHECK(errorCode(served.sink.replyTo("3")) == -32602);
+    CHECK(errorCode(served.sink.replyTo("8")) == -32602);
+    // a revision initialize answers is spoken, so it is no error to discover by
+    CHECK(textsOf(served.sink.replyTo("4").get("result").get("supportedVersions")) == kSpoken);
+    CHECK(served.sink.replyTo("5").get("error").get("data").get("requested").asString() == "2099-01-01");
+    // the revision without initialize has no ping; the one with batches is answered by initialize alone
+    CHECK(errorCode(served.sink.replyTo("6")) == -32601);
+    CHECK(errorCode(served.sink.replyTo("7")) == -32022);
+    CHECK(served.runner.lines.empty());
+}
+
+TEST_CASE("a request of 2026-07-28 lists and calls the tools with no initialize, in the shape of its revision", "[cli]")
+{
+    Served served("stateless_tools");
+    served.serveAll({stateless("1", "tools/list"), statelessCall("2", "scan", "{}"),
+                     statelessCall("3", "scan", R"({"bogus":true})"),
+                     statelessCall("4", "lab_schema", R"({"class":"fail"})"),
+                     stateless("5", "tools/list", R"("cursor":"x")"), statelessCall("6", "nosuch", "{}"),
+                     stateless("7", "tools/call", R"("name":"scan","arguments":[])"), request("8", "tools/list")});
+    const json::Value listed = served.sink.replyTo("1").get("result");
+    checkKept(listed);
+    CHECK(listed.get("tools").size() == 62);
+    CHECK_FALSE(listed.has("nextCursor"));
+    const json::Value scan = served.sink.replyTo("2");
+    checkComplete(scan.get("result"));
+    CHECK_FALSE(scan.get("result").has("ttlMs"));
+    CHECK_FALSE(scan.get("result").get("isError").asBool());
+    CHECK(textOf(scan).get("words").size() == 3);
+    // what the server refuses of a call is a result of the call, in the same shape
+    const json::Value refused = served.sink.replyTo("3");
+    checkComplete(refused.get("result"));
+    CHECK(refused.get("result").get("isError").asBool());
+    CHECK(textOf(refused).get("error").get("kind").asString() == "arguments");
+    checkComplete(served.sink.replyTo("4").get("result"));
+    CHECK(served.sink.replyTo("4").get("result").get("isError").asBool());
+    CHECK(errorCode(served.sink.replyTo("5")) == -32602);
+    CHECK(served.sink.replyTo("6").get("error").get("message").asString() == "Unknown tool: nosuch");
+    CHECK(errorCode(served.sink.replyTo("7")) == -32602);
+    // a request that names no revision is of the older ones, and those still need initialize
+    CHECK(errorCode(served.sink.replyTo("8")) == -32600);
+    CHECK(served.runner.lines.size() == 2);
+}
+
+TEST_CASE("a request of 2026-07-28 lists and reads the pages of the guide, a page not there is -32602", "[cli]")
+{
+    Served served("stateless_resources", false);
+    REQUIRE_FALSE(cli::guidePages().empty());
+    const cli::GuidePage& first = cli::guidePages().front();
+    const std::string uri = std::string(cli::kGuideUriPrefix) + std::string(first.id);
+    served.serveAll({stateless("1", "resources/list"), stateless("2", "resources/read", R"("uri":")" + uri + "\""),
+                     stateless("3", "resources/read", R"("uri":"towerheart://guide/nosuch")"),
+                     stateless("4", "resources/templates/list"), stateless("5", "resources/list", R"("cursor":"x")"),
+                     stateless("6", "resources/subscribe", R"("uri":")" + uri + "\""),
+                     stateless("7", "resources/read")});
+    const json::Value listed = served.sink.replyTo("1").get("result");
+    checkKept(listed);
+    REQUIRE(listed.get("resources").size() == cli::guidePages().size());
+    const json::Value& resource = listed.get("resources").asArray().front();
+    CHECK(resource.get("title").asString() == first.title);
+    CHECK(resource.get("size").asInt() == static_cast<long long>(first.text.size()));
+    const json::Value read = served.sink.replyTo("2").get("result");
+    checkKept(read);
+    REQUIRE(read.get("contents").size() == 1);
+    CHECK(read.get("contents").asArray().front().get("text").asString() == first.text);
+    const json::Value missing = served.sink.replyTo("3");
+    CHECK(errorCode(missing) == -32602);
+    CHECK(missing.get("error").get("message").asString() == "Resource not found");
+    CHECK(missing.get("error").get("data").get("uri").asString() == "towerheart://guide/nosuch");
+    checkKept(served.sink.replyTo("4").get("result"));
+    CHECK(served.sink.replyTo("4").get("result").get("resourceTemplates").size() == 0);
+    CHECK(errorCode(served.sink.replyTo("5")) == -32602);
+    CHECK(errorCode(served.sink.replyTo("6")) == -32601);
+    CHECK(errorCode(served.sink.replyTo("7")) == -32602);
+}
+
+TEST_CASE("a client of the older revisions and one of 2026-07-28 on one server, each answered in its shape", "[cli]")
+{
+    Served served("eras", false);
+    served.serveAll({request("0", "initialize", R"({"protocolVersion":"2024-11-05"})"),
+                     stateless("1", "resources/list"), request("2", "resources/list"), call("3", "scan", "{}"),
+                     statelessCall("4", "scan", "{}"),
+                     request("5", "resources/read", R"({"uri":"towerheart://guide/nosuch"})"),
+                     stateless("6", "resources/read", R"("uri":"towerheart://guide/nosuch")"),
+                     request("7", "tools/list"), stateless("8", "tools/list"), request("9", "ping"),
+                     stateless("10", "initialize", R"("protocolVersion":"2025-06-18")")});
+    const json::Value initialized = served.sink.replyTo("0").get("result");
+    checkOlder(initialized);
+    CHECK(initialized.get("protocolVersion").asString() == "2024-11-05");
+    const json::Value newer = served.sink.replyTo("1").get("result");
+    checkKept(newer);
+    REQUIRE(newer.get("resources").size() > 0);
+    CHECK(newer.get("resources").asArray().front().has("title"));
+    // the request of the newer revision left the revision initialize answered as it was
+    const json::Value older = served.sink.replyTo("2").get("result");
+    checkOlder(older);
+    REQUIRE(older.get("resources").size() > 0);
+    CHECK_FALSE(older.get("resources").asArray().front().has("title"));
+    checkOlder(served.sink.replyTo("3").get("result"));
+    checkComplete(served.sink.replyTo("4").get("result"));
+    CHECK(errorCode(served.sink.replyTo("5")) == -32002);
+    CHECK(errorCode(served.sink.replyTo("6")) == -32602);
+    checkOlder(served.sink.replyTo("7").get("result"));
+    CHECK(served.sink.replyTo("7").get("result").get("tools").size() == 38);
+    checkKept(served.sink.replyTo("8").get("result"));
+    CHECK(served.sink.replyTo("8").get("result").get("tools").size() == 38);
+    CHECK(served.sink.replyTo("9").get("result").size() == 0);
+    // initialize is answered as initialize, whatever its _meta names
+    CHECK(served.sink.replyTo("10").get("result").get("protocolVersion").asString() == "2025-06-18");
+    CHECK(served.runner.lines.size() == 2);
+}
+
+TEST_CASE("a client of both eras asks server/discover first, picks a revision listed and goes on without initialize",
+          "[cli]")
+{
+    Served served("both_eras", false);
+    Feed feed;
+    Serving serving(*served.server, feed);
+    // it prefers a revision this server does not speak, then the first one listed that it speaks too
+    const std::vector<std::string> mine = {"2027-01-01", "2026-07-28", "2025-11-25"};
+    feed.push(stateless("1", "server/discover", "", mine.front()));
+    const json::Value first = served.sink.replyTo("1");
+    CHECK(errorCode(first) == -32022);
+    std::string picked;
+    for (const std::string& revision : textsOf(first.get("error").get("data").get("supported"))) {
+        if (picked.empty() && std::find(mine.begin(), mine.end(), revision) != mine.end()) {
+            picked = revision;
+        }
+    }
+    CHECK(picked == "2026-07-28");
+    feed.push(stateless("2", "server/discover", "", picked));
+    const json::Value discovered = served.sink.replyTo("2");
+    checkKept(discovered.get("result"));
+    feed.push(statelessCall("3", "scan", "{}"));
+    const json::Value scan = served.sink.replyTo("3");
+    checkComplete(scan.get("result"));
+    CHECK_FALSE(scan.get("result").get("isError").asBool());
+    CHECK(serving.finish() == 0);
+    CHECK(served.sink.raw().size() == 3);
+}
+
+TEST_CASE("a call of 2026-07-28 is cancelled while it runs and while it waits, and gets no reply", "[cli]")
+{
+    Served served("stateless_queue");
+    Feed feed;
+    Serving serving(*served.server, feed);
+    feed.push(statelessCall("20", "lab_schema", R"({"class":"hang"})"));
+    for (int i = 0; i < 2000 && !served.runner.hanging; ++i) {
+        std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(served.runner.hanging);
+    feed.push(statelessCall("21", "lab_schema", R"({"class":"waits"})"));
+    feed.push(statelessCall("22", "lab_schema", R"({"class":"runs"})"));
+    feed.push(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":21}})");
+    feed.push(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":20,"reason":"x"}})");
+    checkComplete(served.sink.replyTo("22").get("result"));
+    CHECK(serving.finish() == 0);
+    CHECK(served.sink.indexOf("20") < 0);
+    CHECK(served.sink.indexOf("21") < 0);
+    CHECK(served.runner.lines.size() == 2);
 }
 
 TEST_CASE("the result of a call is the document of its line, or what the server refuses or finds", "[cli]")
@@ -790,6 +1026,42 @@ TEST_CASE("thcli serve lists the pages of the guide and reads one, and its tools
     CHECK(read.get("result").get("contents").asArray().front().get("text").asString() == server->text);
     CHECK(textOf(sink.replyTo("3")).get("text").asString() == server->text);
     CHECK(textOf(sink.replyTo("4")).get("found").asInt() > 0);
+}
+
+TEST_CASE("thcli serve answers a file of requests of 2026-07-28, with no initialize in it", "[cli]")
+{
+    const std::vector<std::string> lines = servedByExecutable(
+        {stateless("1", "server/discover"), stateless("2", "tools/list"),
+         statelessCall("3", "lab_schema", R"({"class":"nosuch"})"),
+         stateless("4", "resources/read", R"("uri":"towerheart://guide/server")"),
+         std::string(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}})"),
+         stateless("5", "ping"), stateless("6", "tools/list", "", "1900-01-01"), request("7", "tools/list")});
+    if (lines.empty()) {
+        SKIP("no thcli.exe beside the tests");
+    }
+    Sink sink;
+    for (const std::string& line : lines) {
+        sink.write(line);
+    }
+    CHECK(sink.raw().size() == 7);
+    const json::Value discovered = sink.replyTo("1").get("result");
+    checkKept(discovered);
+    CHECK(textsOf(discovered.get("supportedVersions")) == kSpoken);
+    checkKept(sink.replyTo("2").get("result"));
+    CHECK(sink.replyTo("2").get("result").get("tools").size() == 62);
+    const json::Value failed = sink.replyTo("3");
+    checkComplete(failed.get("result"));
+    CHECK(failed.get("result").get("isError").asBool());
+    CHECK(textOf(failed).get("error").get("kind").asString() == "failed");
+    const cli::GuidePage* server = cli::findGuidePage("server");
+    REQUIRE(server != nullptr);
+    const json::Value read = sink.replyTo("4").get("result");
+    checkKept(read);
+    REQUIRE(read.get("contents").size() == 1);
+    CHECK(read.get("contents").asArray().front().get("text").asString() == server->text);
+    CHECK(errorCode(sink.replyTo("5")) == -32601);
+    CHECK(errorCode(sink.replyTo("6")) == -32022);
+    CHECK(errorCode(sink.replyTo("7")) == -32600);
 }
 
 TEST_CASE("thcli serve carries a line feed, a carriage return and a tab in a text and in an argument", "[cli]")
