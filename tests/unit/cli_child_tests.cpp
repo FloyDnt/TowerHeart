@@ -104,7 +104,8 @@ TEST_CASE("the command line of a child splits back into the very words", "[cli]"
     const std::filesystem::path program = L"C:\\Program Files\\a b\\thcli.exe";
     for (const std::vector<std::string>& words : lines) {
         const std::wstring line = cli::childCommandLine(program, words);
-        INFO(std::filesystem::path(line).string());
+        const std::u8string shown = std::filesystem::path(line).u8string();
+        INFO(std::string(shown.begin(), shown.end()));
         int count = 0;
         LPWSTR* split = CommandLineToArgvW(line.c_str(), &count);
         REQUIRE(split != nullptr);
