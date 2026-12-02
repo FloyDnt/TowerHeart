@@ -23,6 +23,9 @@ function(th_configure_packaging)
     # The LGPL v3 of Qt with the GPL v3 it builds on, and the notices of the code Qt bundles
     install(FILES licenses/LGPL-3.0.txt licenses/GPL-3.0.txt licenses/Qt-third-party-notices.txt
         licenses/Lua-5.0.3.txt DESTINATION licenses)
+    # The text of every licence the notices name by an SPDX identifier, the LGPL 2.1 of the FFmpeg DLLs of Qt
+    # among them, which the archive carries whether or not the build has the video feature
+    install(DIRECTORY licenses/spdx/ DESTINATION licenses/spdx FILES_MATCHING PATTERN "*.txt")
 
     # The Microsoft C++ runtime, next to the executables, so a machine without
     # the redistributable still starts them.
