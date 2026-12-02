@@ -18,7 +18,13 @@ thcli guide --search "cube map"
 `thcli guide` lists the pages: the id, the size, the title and one line of what each holds. `thcli guide <page>`
 prints a page as it is written, in Markdown. `thcli guide --search <text>` prints every line that holds the
 text, case aside, with its page, the heading it stands under and its line; `--limit` says how many lines (100
-unless given, 0 for all) and the output says when it cut. Each takes `--json`.
+unless given, 0 for all) and the output says when it cut. Each takes `--json`. A text that starts with two
+dashes goes as `--search=<text>`: `thcli guide --search "--calls"` is refused, since a word of two dashes is never
+the value of the option in front of it, and the refusal names that spelling.
+
+```powershell
+thcli guide --search=--calls
+```
 
 A client program of `thcli serve` reads the same pages as the resources `towerheart://guide/<id>`, or through
 the tools `guide`, `guide_page` and `guide_search` (see [server](server.md)).

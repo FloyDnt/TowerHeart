@@ -363,7 +363,10 @@ TEST_CASE("a token that starts with two dashes is never the value of the option 
         const Parsed parsed = parsedLine(line);
         INFO(parsed.error);
         CHECK(parsed.args.exitCode == 2);
-        CHECK(parsed.error.find("' is missing an argument\nusage: thcli " + line.front()) != std::string::npos);
+        // the token of two dashes behind the option is named as no value, with the spelling of one
+        CHECK(parsed.error.find("' is missing an argument; a token that starts with two dashes is never its value: "
+                                "a value that starts so goes as --") != std::string::npos);
+        CHECK(parsed.error.find("\nusage: thcli " + line.front()) != std::string::npos);
         const bool asJson = std::find(line.begin(), line.end(), "--json") != line.end();
         CHECK(parsed.out.empty() != asJson);
         if (asJson) {

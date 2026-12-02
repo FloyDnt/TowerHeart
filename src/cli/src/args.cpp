@@ -218,10 +218,26 @@ bool takesValueOn(const Command* running, std::string_view name)
     return taken != nullptr ? taken->kind != Kind::Flag : takesValueEverywhere(name);
 }
 
-/// The first option of the line that takes a value and is followed by a token
-/// that starts with two dashes, or by nothing: such a token is never a value
-/// (a value that starts with two dashes goes as --value=--x; one dash, -1, is a
-/// value). Nothing when every value is there.
+/// Why an option of the line lacks its value; a token of two dashes behind it
+/// names the spelling that carries such a value, --<name>=<placeholder>.
+std::string missingValueReason(const Command* running, std::string_view name, bool dashesBehind)
+{
+    std::string reason = "Option '" + std::string(name) + "' is missing an argument";
+    if (dashesBehind) {
+        const Option* taken = takenOption(running, name);
+        const std::string_view placeholder =
+            taken != nullptr && !taken->placeholder.empty() ? taken->placeholder : std::string_view("<value>");
+        reason += str::format("; a token that starts with two dashes is never its value: a value that starts so "
+                              "goes as --{}={}",
+                              name, placeholder);
+    }
+    return reason;
+}
+
+/// The reason for the first option of the line that takes a value and is
+/// followed by a token that starts with two dashes, or by nothing: such a token
+/// is never a value (a value that starts with two dashes goes as --value=--x;
+/// one dash, -1, is a value). Nothing when every value is there.
 std::optional<std::string> missingValue(int argc, char** argv, const Command* running)
 {
     for (int i = 1; i < argc; ++i) {
@@ -233,8 +249,11 @@ std::optional<std::string> missingValue(int argc, char** argv, const Command* ru
             !takesValueOn(running, arg.substr(2))) {
             continue;
         }
-        if (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with("--")) {
-            return std::string(arg.substr(2));
+        if (i + 1 >= argc) {
+            return missingValueReason(running, arg.substr(2), false);
+        }
+        if (std::string_view(argv[i + 1]).starts_with("--")) {
+            return missingValueReason(running, arg.substr(2), true);
         }
         ++i;
     }
@@ -407,8 +426,8 @@ Args parseArgs(int argc, char** argv)
 
     Args args;
     const Refused refused{running, holdsJsonToken(argc, argv)};
-    if (const std::optional<std::string> name = missingValue(argc, argv, running)) {
-        refuseLine(args, refused, "Option '" + *name + "' is missing an argument");
+    if (const std::optional<std::string> reason = missingValue(argc, argv, running)) {
+        refuseLine(args, refused, *reason);
         return args;
     }
     std::vector<char*> rest = takeRepeated(argc, argv, args, refused);
