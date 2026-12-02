@@ -149,6 +149,26 @@ inline constexpr float kFlySpeedBoost = 4.0f;
 /// input.boost is held) and `dtSeconds`. Zero while nothing is held.
 [[nodiscard]] glm::vec3 flyStep(const FlyInput& input, float baseSpeed, float dtSeconds);
 
+/// The two settings that turn the look of Fly mode the other way, each on
+/// its own axis; both off is the look that follows the hand.
+struct FlyLookInvert
+{
+    bool horizontal = false;
+    bool vertical = false;
+};
+
+/// Radians of turn per pixel of a look drag.
+inline constexpr float kFlyLookRadiansPerPixel = 0.008f;
+
+/// The yaw (x) and pitch (y) Camera::look() takes for a drag of `dragPixels`
+/// with the right button in Fly mode (x to the right, y downwards, as the
+/// window counts pixels), at `radiansPerPixel`. With `invert` off, a drag to
+/// the right turns forward() toward the right of the view and a drag up turns
+/// it up: Fly's yaw grows from +Z toward +X, which the view shows to the left,
+/// so the yaw goes against the drag, while the pitch grows upwards, against
+/// the window's y.
+[[nodiscard]] glm::vec2 flyLookTurn(const glm::vec2& dragPixels, float radiansPerPixel, FlyLookInvert invert);
+
 /// One wheel notch of the base fly speed: a geometric ladder (each notch is
 /// kFlySpeedStepFactor of the last) so a handful of clicks covers everything
 /// from creeping along a wall to dashing across the map, clamped so the wheel
