@@ -82,6 +82,10 @@ its `entities` under `--entities`), `families`, `states`, `startState`, `stageSc
 with `--root` `counts` and `zones` too. With `--root` the first run builds an index of the templates of the 192
 packs and keeps it in the temporary folder; the next runs read it.
 
+The text ends with the line `families` and a count for each kind, `kind 70: 1092` on the Slave Camp: the kind is
+the second class byte of an entity, and the table under "Entities" gives the family of each (70 `object`, 80
+`structure`, 48 `prop`, 33 `light_zone`, 64 `spawner`, 32 `item`, 0 `logic`), the word the CSV writes.
+
 The CSV has one row an entity: `id`, `template`, `templateName`, `family` (`logic`, `object`, `structure`,
 `prop`, `light_zone`, `spawner`, `item`), `group`, `x`, `y`, `z`, `yaw`, `scale`, `script`, `modelChunk` (the
 model the template names), `targetId` (the target of a spawner) and `drawnModel` (the model the entity is drawn

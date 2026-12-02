@@ -409,6 +409,13 @@ What goes into the document:
 - the leaf cards turned away from the upright line through the middle of their crown and tipped back by 30
   degrees, since a document has no camera to turn them to; the extras of the mesh say so under `cards`.
 
+Of the maps of a material three go out as pictures of their own: the colour map, the normal map and the
+specular colour, in whichever slot the class of the material holds each. The mask goes out only as the alpha it
+gives the colour map where Metal, Relief or Overlord cut out or blend (`<colour>_cutout_<mask>.png`), and a cube
+map of the reflection not at all: `Green_Beetle` goes out with `[FIRE_BEETLE]TX_9.png`,
+`[FIRE_BEETLE]TX_6_normal.png` and `[FIRE_BEETLE]TX_10.png` (the files `report.json` lists) and no picture of its
+mask. A mask or a cube map goes out on its own under `--kind texture` ([textures](textures.md)).
+
 The boxes and the trees of boxes are not exported. An OBJ names the material of every part; a part without one,
 beside parts that name one, gets a neutral grey material. A mesh, an animation, a material or a shader exported
 on its own (`--kind mesh`, `animation`, `material`, `shader`) is written as the bytes of its record:

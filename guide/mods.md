@@ -35,6 +35,7 @@ thcli texture "$game\Resources\Overlord - Armor - 01.prp" "[OVERLORD_MINION]TX\1
 thcli mod recipe Maps/Tower/Tower.omp --game $game --set "entity=33554756 20 308.541779,168.083282,255.352905" --set "copy entity=33554756 position=306.541779,168.083282,255.352905" --set "add template=163579186 position=310.5,168,262" --out "$work\mod"
 thcli mod recipe "Resources/Overlord - Armor - 01.prp" --game $game --set "texture=[OVERLORD_MINION]TX\19 size=picture @$work\hip.tga" --out "$work\mod"
 thcli mod recipe Language/D1_MAIN.8ld --game $game --set "text=D1_MAIN@100@10 english (TowerHeart) Ah, you made it through the Gate, Sire!" --out "$work\mod"
+thcli mod recipe "Resources/Env Halfling.prp" --game $game --set "record=[2196]0\0 36 1.8" --out "$work\mod"
 ```
 
 (The first line writes a picture to give the armour, a level of the hip colour map as a TGA file.) `<file>` is

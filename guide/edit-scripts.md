@@ -78,6 +78,9 @@ The export writes two files a script: `<name>.lua`, decompiled from the byte cod
 source the record keeps. The command prints the old and the new size of the byte code, the fields it recomputed
 (the size 22 and the lines 21 of the block) and what it read back from the copy.
 
+The `--out` of `script --source-file` is a file in a folder that is there already: a folder that is not is
+refused (`cannot create`), where `mod recipe` makes its `--out` folder itself.
+
 ## From a script of a map to a file and back
 
 `script <file> <name> --source` prints the source with its lines numbered, which is for reading, not a file to

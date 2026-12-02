@@ -166,6 +166,19 @@ thcli export $game --out "$work\start" --kind texture --search Overlord_Start.dd
 - An interface picture goes out under the kind `texture` as well, named by its chunk, the key colour clear.
 - A model export writes the textures of its materials beside it (see [models](models.md)).
 
+`--search` finds a texture by its chunk as well as by its name. A texture changed into a mod folder
+([edit-textures](edit-textures.md)) is held against the game's by `lab diff`, field by field:
+
+```powershell
+thcli export $game --out "$work\minion" --kind texture --search "[MINION]TX\46"
+thcli mod recipe "Resources/System Content2.prp" --game $game --set "texture=[MINION]TX\46 @$work\minion\System Content2.prp\texture\[MINION]TX_46.png" --out "$work\mod-minion"
+thcli lab diff $game "Resources/System Content2.prp|[MINION]TX\46" "$work\mod-minion\Resources\System Content2.prp|[MINION]TX\46"
+```
+
+The export writes `[MINION]TX_46.png` below `System Content2.prp\texture`. Here the picture goes back as it came
+out, and `lab diff` prints field 1, the payload, as `differs` from byte 242 and the chunk, the name and the end
+marker as `same`: the picture is encoded into DXT1 again ([edit-textures](edit-textures.md)).
+
 ## What the game was seen to take
 
 - Gate 6 (2026-11-17): the colour map of the Overlord's torso (512 x 512, DXT1, 10 levels) given a PNG of 600 x
