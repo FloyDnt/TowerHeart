@@ -78,6 +78,29 @@ The export writes two files a script: `<name>.lua`, decompiled from the byte cod
 source the record keeps. The command prints the old and the new size of the byte code, the fields it recomputed
 (the size 22 and the lines 21 of the block) and what it read back from the copy.
 
+## From a script of a map to a file and back
+
+`script <file> <name> --source` prints the source with its lines numbered, which is for reading, not a file to
+edit. A file comes from the export of the map: it writes the scene of the map and, in a folder named after the
+map, each script record of item 25 as `<name>.lua` and `<name>.stored.lua`, as for a pack. The stored file,
+edited, goes back by `script --source-file` or by the `script=` line of a recipe; written back unchanged it gives
+the map byte for byte:
+
+```powershell
+thcli export $game --kind map --search "Tower.omp" --out "$work\tower"
+thcli script "$game\Maps\Tower\Tower.omp" "Msg - Tower Heart - On" --source-file "$work\tower\Maps\Tower\map\Tower\Msg - Tower Heart - On.stored.lua" --out "$work\Tower.same.omp"
+thcli mod recipe Maps/Tower/Tower.omp --game $game --set "script=39 @$work\tower\Maps\Tower\map\Tower\Msg - Tower Heart - On.stored.lua" --out "$work\mod-tower-script"
+```
+
+`--search "Tower.omp"` names the Tower alone (`Tower` would name `Tower_Dungeon.omp` and `Tower_Spawnpit.omp`
+too). The recipe names the script by its number among the records of item 25, 39, since a name with spaces is
+not one word of the line (`thcli script "$game\Maps\Tower\Tower.omp" 39` shows it). The other chunks of a map,
+its items 33 to 127 and its cutscene events, go out decompiled alone, as `chunk<n>.lua` with no name and no
+stored source, and a condition, kept as source alone, does not go out (the Tower: 158 records, 6 chunks of the
+map, 273 events and 85 conditions in `thcli script "$game\Maps\Tower\Tower.omp"`; 316 files of the records and
+279 `chunk<n>.lua` in the export). For those `--source` is the way to read the text, and the file is written by
+hand.
+
 **Seen in the game:**
 
 - Gate 5 (2026-11-16): in `Tower.omp` the record `Msg - Tower Heart - On` written from the source `local gate =
