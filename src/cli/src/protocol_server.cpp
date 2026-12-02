@@ -2,6 +2,7 @@
 
 #include "cli_common.hpp"
 #include "guide_pages.hpp"
+#include "serve_brief.hpp"
 #include "serve_line.hpp"
 
 #include <th/core/strings.hpp>
@@ -615,7 +616,7 @@ void ProtocolServer::handleCall(const std::string& rawId, const json::Value& id,
     }
     {
         const std::lock_guard lock(m_mutex);
-        m_waiting.push_back({rawId, id, std::move(*line), revision});
+        m_waiting.push_back({rawId, id, std::move(*line), revision, tool->form != nullptr && tool->form->writes});
     }
     m_ready.notify_one();
 }
@@ -654,7 +655,9 @@ void ProtocolServer::runCall(const Call& call)
     std::optional<Result<ChildRun>> run;
     std::string fault;
     try {
-        const ChildLimits limits{m_limits.timeout, m_limits.maxResult + 1, 4096};
+        // a line that writes is read whole, as far as a brief of it is made
+        const size_t kept = call.writes ? std::max(kBriefSourceBytes, m_limits.maxResult + 1) : m_limits.maxResult + 1;
+        const ChildLimits limits{m_limits.timeout, kept, 4096};
         run = m_run(call.words, limits, m_stop);
     } catch (const std::exception& e) {
         fault = e.what();
@@ -673,7 +676,7 @@ void ProtocolServer::runCall(const Call& call)
     try {
         if (!run) {
             sendError(call.rawId, kInternalError, "Internal error: the call stopped: " + fault);
-        } else if (std::optional<json::Value> result = resultOf(*run)) {
+        } else if (std::optional<json::Value> result = resultOf(*run, call.writes)) {
             sendResult(call.rawId, inRevision(call.revision, std::move(*result)));
         }
     } catch (...) {
@@ -681,7 +684,32 @@ void ProtocolServer::runCall(const Call& call)
     }
 }
 
-std::optional<json::Value> ProtocolServer::resultOf(const Result<ChildRun>& run) const
+json::Value ProtocolServer::tooLarge(size_t bytes) const
+{
+    return serverError("too-large", str::format("the document of the line is {} bytes, over the {} of --max-result, "
+                                                "which only the one who starts the server sets; what it wrote is "
+                                                "written. Ask for a narrower line: a filter, fewer flags, or a form "
+                                                "that writes into the work folder",
+                                                bytes, m_limits.maxResult));
+}
+
+json::Value ProtocolServer::briefResult(const ChildRun& run) const
+{
+    if (run.out.size() < run.outBytes) {
+        return tooLarge(run.outBytes);
+    }
+    const Result<json::Value> document = json::parse(withoutCarriageReturns(run.out));
+    if (!document || !document->isObject()) {
+        return tooLarge(run.outBytes);
+    }
+    std::string text = json::stringify(briefOf(*document, run.outBytes, m_limits.maxResult));
+    if (text.size() > m_limits.maxResult) {
+        return tooLarge(run.outBytes);
+    }
+    return textResult(text, run.code != 0);
+}
+
+std::optional<json::Value> ProtocolServer::resultOf(const Result<ChildRun>& run, bool writes) const
 {
     if (!run) {
         return serverError("child", "the line could not be started: " + run.error().message);
@@ -696,11 +724,7 @@ std::optional<json::Value> ProtocolServer::resultOf(const Result<ChildRun>& run)
                                                     seconds));
     }
     if (run->outBytes > m_limits.maxResult) {
-        return serverError("too-large", str::format("the document of the line is {} bytes, over the {} of "
-                                                    "--max-result, which only the one who starts the server sets; "
-                                                    "what it wrote is written. Ask for a narrower line: a filter, "
-                                                    "fewer flags, or a form that writes into the work folder",
-                                                    run->outBytes, m_limits.maxResult));
+        return writes ? briefResult(*run) : tooLarge(run->outBytes);
     }
     std::string text = withoutCarriageReturns(run->out);
     const Result<json::Value> document = json::parse(text);

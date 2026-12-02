@@ -255,6 +255,44 @@ private:
     std::vector<std::string> m_raw;
 };
 
+/// The document of a batch of edits as mod recipe prints it, its layout of
+/// the lists long: a copy and an add among its parts, two files written.
+std::string bigEditDocument()
+{
+    json::Value lists = json::Value::array();
+    for (int i = 0; i < 400; ++i) {
+        lists.push(json::Value::object());
+        lists.asArray().back().set("offset", i);
+    }
+    const auto part = [&lists](const std::string& label, const char* kind, int id) {
+        json::Value edit = json::Value::object();
+        edit.set(kind, json::Value::object());
+        json::Value out = json::Value::object();
+        out.set("label", label);
+        out.set("edit", std::move(edit));
+        out.set("id", id);
+        out.set("lists", lists);
+        return out;
+    };
+    json::Value parts = json::Value::array();
+    parts.push(part("copy of SPAWNER", "copy", 268447693));
+    parts.push(part("addition of template 163579186", "add", 268447694));
+    parts.push(part("removal of entity 33554713", "remove", 33554713));
+    json::Value batch = json::Value::object();
+    batch.set("label", "camp");
+    batch.set("parts", std::move(parts));
+    json::Value edits = json::Value::array();
+    edits.push(std::move(batch));
+    json::Value written = json::Value::array();
+    written.push("mod/Maps/Built.omp");
+    written.push("mod/Maps/Built.omp.recipe.json");
+    json::Value document = json::Value::object();
+    document.set("file", "Maps/Built.omp");
+    document.set("edits", std::move(edits));
+    document.set("written", std::move(written));
+    return json::stringify(document);
+}
+
 /// The runner the test gives: a line of lab schema whose class names what it
 /// does (hang until stopped, print too much, run past its time, crash, fail,
 /// not start); any other prints the words it was given.
@@ -299,6 +337,7 @@ struct FakeRunner
         document.set("words", std::move(list));
         run.out = holds("--class=crash") ? std::string() : json::stringify(document);
         run.out = holds("--class=big") ? std::string(5000, ' ') + run.out : run.out;
+        run.out = holds("--batch=big") ? bigEditDocument() : run.out;
         run.outBytes = run.out.size();
         run.errorTail = holds("--class=crash") ? "the tail of stderr\r\n" : "";
         // a child with stdout in text mode ends each line with CR LF
@@ -360,8 +399,15 @@ struct Served
         Result<cli::ServeFolders> made = cli::serveFolders(game, work ? std::optional(folder) : std::nullopt, {});
         REQUIRE(made);
         folders = *made;
-        cli::LineRunner run = [this](const std::vector<std::string>& words, const cli::ChildLimits&,
-                                     const std::atomic<bool>& stop) { return runner.run(words, stop); };
+        // as a child is read: the bytes past what the server keeps are counted alone
+        cli::LineRunner run = [this](const std::vector<std::string>& words, const cli::ChildLimits& limits,
+                                     const std::atomic<bool>& stop) {
+            Result<cli::ChildRun> ran = runner.run(words, stop);
+            if (ran && ran->out.size() > limits.keptOut) {
+                ran->out.resize(limits.keptOut);
+            }
+            return ran;
+        };
         server = std::make_unique<cli::ProtocolServer>(folders, cli::ServeLimits{4000, 600000ms}, std::move(run),
                                                        [this](const std::string& message) { sink.write(message); });
     }
@@ -889,6 +935,28 @@ TEST_CASE("whatever is thrown while a message is answered or a call runs is answ
     CHECK(written.get("error").get("message").asString().find("the output is gone") != std::string::npos);
     CHECK(served.sink.replyTo("78").get("result").size() == 0);
     CHECK_FALSE(served.sink.replyTo("79").get("result").get("isError").asBool());
+}
+
+TEST_CASE("a line that writes answers in brief when its document passes the limit; one that reads does not", "[cli]")
+{
+    Served served("brief");
+    served.serveAll({kInitialize,
+                     call("1", "mod_recipe", R"({"file": "Maps/Built.omp", "set": ["x"], "batch": "big", "out": "m"})"),
+                     call("2", "lab_schema", R"({"class":"big"})")});
+    const json::Value reply = served.sink.replyTo("1");
+    CHECK_FALSE(reply.get("result").get("isError").asBool());
+    const json::Value brief = textOf(reply);
+    CHECK(brief.get("brief").get("limit").asInt() == 4000);
+    CHECK(brief.get("brief").get("bytes").asInt() > 4000);
+    CHECK(brief.get("file").asString() == "Maps/Built.omp");
+    CHECK(brief.get("written").size() == 2);
+    CHECK(brief.get("omitted").get("edits").get("items").asInt() == 1);
+    CHECK_FALSE(brief.has("edits"));
+    // the copy and the add, not the removal, with the ids they were given
+    REQUIRE(brief.get("created").size() == 2);
+    CHECK(brief.get("created").asArray()[0].get("id").asInt() == 268447693);
+    CHECK(brief.get("created").asArray()[1].get("label").asString() == "addition of template 163579186");
+    CHECK(textOf(served.sink.replyTo("2")).get("error").get("kind").asString() == "too-large");
 }
 
 TEST_CASE("a call whose line is longer than a command line is refused for its arguments", "[cli]")

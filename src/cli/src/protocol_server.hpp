@@ -79,13 +79,15 @@ public:
 
 private:
     /// A call taken: the id as the client wrote it and as a value, the words
-    /// of its line and the revision whose shape its result takes.
+    /// of its line, the revision whose shape its result takes and whether its
+    /// form writes (its document may then go back in brief).
     struct Call
     {
         std::string rawId;
         json::Value id;
         std::vector<std::string> words;
         std::string_view revision;
+        bool writes = false;
     };
 
     /// One line: its message handled, or whatever was thrown while it was
@@ -114,8 +116,14 @@ private:
     /// Runs one call and answers it, -32603 when its run threw; nothing when
     /// it was cancelled.
     void runCall(const Call& call);
-    /// The result of a call from the run of its line; none when it was cancelled.
-    [[nodiscard]] std::optional<json::Value> resultOf(const Result<ChildRun>& run) const;
+    /// The result of a call from the run of its line; none when it was
+    /// cancelled. The document of a line that writes and passes the limit of
+    /// size goes back in brief (briefOf()).
+    [[nodiscard]] std::optional<json::Value> resultOf(const Result<ChildRun>& run, bool writes) const;
+    /// The brief of a document over the limit, or too-large when the document
+    /// was cut, is no JSON object or its brief passes the limit as well.
+    [[nodiscard]] json::Value briefResult(const ChildRun& run) const;
+    [[nodiscard]] json::Value tooLarge(size_t bytes) const;
     void sendResult(const std::string& rawId, const json::Value& result);
     /// An error of the protocol; `data` beside it when it is not null.
     void sendError(const std::string& rawId, int code, const std::string& message, const json::Value& data = {});

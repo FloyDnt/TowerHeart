@@ -307,6 +307,33 @@ TEST_CASE("a path of a call is held to the folders of the server", "[cli]")
     }
 }
 
+TEST_CASE("a path read that the work folder alone holds is taken there, and the folder of a file written is made",
+          "[cli]")
+{
+    const Folders scratch = scratchFolders("work_paths");
+    const cli::ServeFolders& folders = scratch.folders;
+    const std::filesystem::path built = *folders.work / "mod" / "Maps" / "Built.omp";
+    std::filesystem::create_directories(built.parent_path());
+    REQUIRE(file::writeAll(built, asBytes("OMP")));
+    REQUIRE(file::writeAll(folders.gameRoot / "Maps" / "Both.omp", asBytes("OMP")));
+    std::filesystem::create_directories(*folders.work / "Maps");
+    REQUIRE(file::writeAll(*folders.work / "Maps" / "Both.omp", asBytes("OMP")));
+    const auto readable = [&](std::string_view value) { return cli::resolvedPath(value, cli::Access::Read, folders); };
+    CHECK(*readable("mod/Maps/Built.omp") == built);
+    // the game root goes first where both hold the file, and where neither does
+    CHECK(*readable("Maps/Both.omp") == folders.gameRoot / "Maps" / "Both.omp");
+    CHECK(*readable("Maps/None.omp") == folders.gameRoot / "Maps" / "None.omp");
+
+    // map_csv of the built map by its path below the work folder, the CSV into a folder not there yet
+    const std::vector<cli::Tool> tools = cli::toolsFor(folders);
+    const std::filesystem::path csv = *folders.work / "tables" / "deep" / "Built.csv";
+    CHECK_FALSE(std::filesystem::exists(csv.parent_path()));
+    CHECK(lineOf(toolNamed(tools, "map_csv"), R"({"file_omp": "mod/Maps/Built.omp", "csv": "tables/deep/Built.csv"})",
+                 folders) == std::vector<std::string>{"map", pathText(built), "--csv=" + pathText(csv),
+                                                      "--root=" + pathText(folders.gameRoot), "--json"});
+    CHECK(std::filesystem::is_directory(csv.parent_path()));
+}
+
 TEST_CASE("a link below the work folder that leads out of it is followed and refused", "[cli]")
 {
     const Folders scratch = scratchFolders("link");
