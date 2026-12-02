@@ -34,6 +34,11 @@ struct AppSettings
     std::string background = "#1f2129";
     /// Base fly speed in world units per second, before the Shift boost.
     float flySpeed = kFlySpeedDefault;
+    /// The look of the fly camera turned the other way: on the horizontal
+    /// axis (a drag right turns the view left) and on the vertical one (a
+    /// drag up turns it down). Off follows the hand.
+    bool flyInvertHorizontal = false;
+    bool flyInvertVertical = false;
     int soundVolume = 70;
     std::string exportPreset = "Custom";
     exporter::ExportLayout exportLayout = exporter::ExportLayout::Mirror;
@@ -61,6 +66,8 @@ enum class SettingsField
     MsaaSamples,
     Background,
     FlySpeed,
+    FlyInvertHorizontal,
+    FlyInvertVertical,
     SoundVolume,
     ExportPreset,
     ExportLayout,
@@ -119,6 +126,8 @@ struct SettingsUpdate
     std::optional<int> msaaSamples;
     std::optional<std::string> background;
     std::optional<float> flySpeed;
+    std::optional<bool> flyInvertHorizontal;
+    std::optional<bool> flyInvertVertical;
     std::optional<int> soundVolume;
     std::optional<std::string> exportPreset;
     std::optional<exporter::ExportLayout> exportLayout;
@@ -131,7 +140,8 @@ struct SettingsUpdate
 };
 
 /// Parses the --settings switch:
-/// "grid=off,msaa=8,volume=40,fly-speed=30,background=#404040,log-level=debug,
+/// "grid=off,msaa=8,volume=40,fly-speed=30,fly-invert-horizontal=on,
+/// fly-invert-vertical=off,background=#404040,log-level=debug,
 /// export-preset=Unity,export-layout=flat,export-overwrite=on". "show" is a
 /// recognised key that carries no value of its own - it tells the caller to
 /// open the dialog, so it is accepted and skipped here rather than rejected.

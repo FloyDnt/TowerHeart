@@ -7,6 +7,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QGroupBox;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
@@ -34,6 +35,8 @@ private:
     /// The fields as they stand, ready for AppContext::applySettings().
     [[nodiscard]] AppSettings fields() const;
     void setFields(const AppSettings& settings);
+    /// The group of the viewport settings, with its fields made.
+    [[nodiscard]] QGroupBox* makeViewportGroup();
     /// Puts the fields in force and stores them.
     void apply();
     /// Paints the colour button with the colour the field holds.
@@ -45,6 +48,8 @@ private:
     QLineEdit* m_background = nullptr;
     QPushButton* m_backgroundPick = nullptr;
     QDoubleSpinBox* m_flySpeed = nullptr;
+    QCheckBox* m_flyInvertHorizontal = nullptr;
+    QCheckBox* m_flyInvertVertical = nullptr;
     QSpinBox* m_volume = nullptr;
     QComboBox* m_exportPreset = nullptr;
     QComboBox* m_exportLayout = nullptr;

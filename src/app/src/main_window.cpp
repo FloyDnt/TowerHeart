@@ -2021,6 +2021,7 @@ void MainWindow::syncSettings()
     m_viewport->renderer().settings().msaaSamples = settings.msaaSamples;
     m_viewport->setBackground(colorFromHex(settings.background));
     m_viewport->setFlySpeed(settings.flySpeed);
+    m_viewport->setFlyLookInvert(render::FlyLookInvert{settings.flyInvertHorizontal, settings.flyInvertVertical});
     m_viewport->update();
 }
 

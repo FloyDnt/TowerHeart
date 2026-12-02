@@ -55,46 +55,7 @@ SettingsDialog::SettingsDialog(AppContext& context, QWidget* parent) : QDialog(p
 {
     setWindowTitle(QStringLiteral("Settings"));
 
-    m_grid = new QCheckBox(QStringLiteral("Show the reference grid"));
-    m_grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
-
-    m_msaa = new QComboBox;
-    for (const int samples : msaaSampleCounts()) {
-        m_msaa->addItem(msaaLabel(samples), samples);
-    }
-    m_msaa->setToolTip(QStringLiteral("Multisample anti-aliasing"));
-
-    m_background = new QLineEdit;
-    m_background->setMaxLength(7);
-    m_background->setToolTip(QStringLiteral("Clear colour of the viewport as #rrggbb"));
-    m_backgroundPick = new QPushButton(QStringLiteral("..."));
-    m_backgroundPick->setToolTip(QStringLiteral("Pick a colour"));
-    connect(m_backgroundPick, &QPushButton::clicked, this, [this]() {
-        const QColor chosen =
-            QColorDialog::getColor(QColor(m_background->text()), this, QStringLiteral("Background Color"));
-        if (chosen.isValid()) {
-            m_background->setText(chosen.name(QColor::HexRgb));
-            refreshColorButton();
-        }
-    });
-    connect(m_background, &QLineEdit::textChanged, this, [this]() { refreshColorButton(); });
-    auto* backgroundRow = new QHBoxLayout;
-    backgroundRow->addWidget(m_background, 1);
-    backgroundRow->addWidget(m_backgroundPick);
-
-    m_flySpeed = new QDoubleSpinBox;
-    m_flySpeed->setRange(static_cast<double>(kFlySpeedMin), static_cast<double>(kFlySpeedMax));
-    m_flySpeed->setDecimals(1);
-    m_flySpeed->setSuffix(QStringLiteral(" units/s"));
-    m_flySpeed->setToolTip(QStringLiteral("Base speed of the fly camera, before the Shift boost"));
-
-    auto* viewportForm = new QFormLayout;
-    viewportForm->addRow(QString(), m_grid);
-    viewportForm->addRow(QStringLiteral("MSAA"), m_msaa);
-    viewportForm->addRow(QStringLiteral("Background"), backgroundRow);
-    viewportForm->addRow(QStringLiteral("Fly speed"), m_flySpeed);
-    auto* viewportGroup = new QGroupBox(QStringLiteral("Viewport"));
-    viewportGroup->setLayout(viewportForm);
+    QGroupBox* viewportGroup = makeViewportGroup();
 
     m_volume = new QSpinBox;
     m_volume->setRange(kVolumeMin, kVolumeMax);
@@ -166,6 +127,58 @@ SettingsDialog::SettingsDialog(AppContext& context, QWidget* parent) : QDialog(p
     setFields(m_context.settings());
 }
 
+QGroupBox* SettingsDialog::makeViewportGroup()
+{
+    m_grid = new QCheckBox(QStringLiteral("Show the reference grid"));
+    m_grid->setToolTip(QStringLiteral("Reference grid; its step follows the size of the open model"));
+
+    m_msaa = new QComboBox;
+    for (const int samples : msaaSampleCounts()) {
+        m_msaa->addItem(msaaLabel(samples), samples);
+    }
+    m_msaa->setToolTip(QStringLiteral("Multisample anti-aliasing"));
+
+    m_background = new QLineEdit;
+    m_background->setMaxLength(7);
+    m_background->setToolTip(QStringLiteral("Clear colour of the viewport as #rrggbb"));
+    m_backgroundPick = new QPushButton(QStringLiteral("..."));
+    m_backgroundPick->setToolTip(QStringLiteral("Pick a colour"));
+    connect(m_backgroundPick, &QPushButton::clicked, this, [this]() {
+        const QColor chosen =
+            QColorDialog::getColor(QColor(m_background->text()), this, QStringLiteral("Background Color"));
+        if (chosen.isValid()) {
+            m_background->setText(chosen.name(QColor::HexRgb));
+            refreshColorButton();
+        }
+    });
+    connect(m_background, &QLineEdit::textChanged, this, [this]() { refreshColorButton(); });
+    auto* backgroundRow = new QHBoxLayout;
+    backgroundRow->addWidget(m_background, 1);
+    backgroundRow->addWidget(m_backgroundPick);
+
+    m_flySpeed = new QDoubleSpinBox;
+    m_flySpeed->setRange(static_cast<double>(kFlySpeedMin), static_cast<double>(kFlySpeedMax));
+    m_flySpeed->setDecimals(1);
+    m_flySpeed->setSuffix(QStringLiteral(" units/s"));
+    m_flySpeed->setToolTip(QStringLiteral("Base speed of the fly camera, before the Shift boost"));
+    m_flyInvertHorizontal = new QCheckBox(QStringLiteral("Invert the fly look left and right"));
+    m_flyInvertHorizontal->setToolTip(
+        QStringLiteral("On: a drag to the right with the right button turns the fly camera to the left"));
+    m_flyInvertVertical = new QCheckBox(QStringLiteral("Invert the fly look up and down"));
+    m_flyInvertVertical->setToolTip(QStringLiteral("On: a drag up with the right button turns the fly camera down"));
+
+    auto* viewportForm = new QFormLayout;
+    viewportForm->addRow(QString(), m_grid);
+    viewportForm->addRow(QStringLiteral("MSAA"), m_msaa);
+    viewportForm->addRow(QStringLiteral("Background"), backgroundRow);
+    viewportForm->addRow(QStringLiteral("Fly speed"), m_flySpeed);
+    viewportForm->addRow(QString(), m_flyInvertHorizontal);
+    viewportForm->addRow(QString(), m_flyInvertVertical);
+    auto* viewportGroup = new QGroupBox(QStringLiteral("Viewport"));
+    viewportGroup->setLayout(viewportForm);
+    return viewportGroup;
+}
+
 AppSettings SettingsDialog::fields() const
 {
     AppSettings settings = m_context.settings();
@@ -173,6 +186,8 @@ AppSettings SettingsDialog::fields() const
     settings.msaaSamples = m_msaa->currentData().toInt();
     settings.background = m_background->text().toStdString();
     settings.flySpeed = static_cast<float>(m_flySpeed->value());
+    settings.flyInvertHorizontal = m_flyInvertHorizontal->isChecked();
+    settings.flyInvertVertical = m_flyInvertVertical->isChecked();
     settings.soundVolume = m_volume->value();
     settings.exportPreset = m_exportPreset->currentData().toString().toStdString();
     settings.exportLayout = static_cast<exporter::ExportLayout>(m_exportLayout->currentData().toInt());
@@ -187,6 +202,8 @@ void SettingsDialog::setFields(const AppSettings& settings)
     selectData(m_msaa, settings.msaaSamples);
     m_background->setText(QString::fromStdString(settings.background));
     m_flySpeed->setValue(static_cast<double>(settings.flySpeed));
+    m_flyInvertHorizontal->setChecked(settings.flyInvertHorizontal);
+    m_flyInvertVertical->setChecked(settings.flyInvertVertical);
     m_volume->setValue(settings.soundVolume);
     selectData(m_exportPreset, QString::fromStdString(settings.exportPreset));
     selectData(m_exportLayout, static_cast<int>(settings.exportLayout));

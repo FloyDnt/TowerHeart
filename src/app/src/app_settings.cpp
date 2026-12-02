@@ -16,10 +16,45 @@ namespace {
 
 constexpr std::array<int, 4> kMsaaCounts{0, 2, 4, 8};
 
-constexpr std::array<SettingsField, 9> kFields{
-    SettingsField::GridVisible,  SettingsField::MsaaSamples,     SettingsField::Background,
-    SettingsField::FlySpeed,     SettingsField::SoundVolume,     SettingsField::ExportPreset,
-    SettingsField::ExportLayout, SettingsField::ExportOverwrite, SettingsField::LogLevel};
+constexpr std::array<SettingsField, 11> kFields{SettingsField::GridVisible,
+                                                SettingsField::MsaaSamples,
+                                                SettingsField::Background,
+                                                SettingsField::FlySpeed,
+                                                SettingsField::FlyInvertHorizontal,
+                                                SettingsField::FlyInvertVertical,
+                                                SettingsField::SoundVolume,
+                                                SettingsField::ExportPreset,
+                                                SettingsField::ExportLayout,
+                                                SettingsField::ExportOverwrite,
+                                                SettingsField::LogLevel};
+
+/// A setting that is on or off: the field it is stored under, its key in the
+/// --settings switch, and where it sits in the settings and in an update.
+struct OnOffSetting
+{
+    SettingsField field;
+    std::string_view switchKey;
+    bool AppSettings::* setting;
+    std::optional<bool> SettingsUpdate::* update;
+};
+
+constexpr std::array<OnOffSetting, 4> kOnOffSettings{{
+    {SettingsField::GridVisible, "grid", &AppSettings::gridVisible, &SettingsUpdate::gridVisible},
+    {SettingsField::FlyInvertHorizontal, "fly-invert-horizontal", &AppSettings::flyInvertHorizontal,
+     &SettingsUpdate::flyInvertHorizontal},
+    {SettingsField::FlyInvertVertical, "fly-invert-vertical", &AppSettings::flyInvertVertical,
+     &SettingsUpdate::flyInvertVertical},
+    {SettingsField::ExportOverwrite, "export-overwrite", &AppSettings::exportOverwrite,
+     &SettingsUpdate::exportOverwrite},
+}};
+
+/// The on/off setting a key of the switch names, or null.
+const OnOffSetting* onOffSetting(std::string_view switchKey)
+{
+    const auto found = std::find_if(kOnOffSettings.begin(), kOnOffSettings.end(),
+                                    [switchKey](const OnOffSetting& entry) { return entry.switchKey == switchKey; });
+    return found == kOnOffSettings.end() ? nullptr : &*found;
+}
 
 std::string toLower(std::string_view text)
 {
@@ -150,6 +185,8 @@ const char* settingsKey(SettingsField field)
     case SettingsField::MsaaSamples: return "viewport/msaa";
     case SettingsField::Background: return "viewport/background";
     case SettingsField::FlySpeed: return "viewport/flySpeed";
+    case SettingsField::FlyInvertHorizontal: return "viewport/flyInvertHorizontal";
+    case SettingsField::FlyInvertVertical: return "viewport/flyInvertVertical";
     case SettingsField::SoundVolume: return "sound/volume";
     case SettingsField::ExportPreset: return "export/preset";
     case SettingsField::ExportLayout: return "export/layout";
@@ -220,14 +257,15 @@ std::vector<std::string> clampSettings(AppSettings& settings)
 
 void toStore(const AppSettings& settings, SettingsStore& store)
 {
-    store.set(settingsKey(SettingsField::GridVisible), settings.gridVisible ? "true" : "false");
+    for (const OnOffSetting& entry : kOnOffSettings) {
+        store.set(settingsKey(entry.field), settings.*entry.setting ? "true" : "false");
+    }
     store.set(settingsKey(SettingsField::MsaaSamples), std::to_string(settings.msaaSamples));
     store.set(settingsKey(SettingsField::Background), settings.background);
     store.set(settingsKey(SettingsField::FlySpeed), floatText(settings.flySpeed));
     store.set(settingsKey(SettingsField::SoundVolume), std::to_string(settings.soundVolume));
     store.set(settingsKey(SettingsField::ExportPreset), settings.exportPreset);
     store.set(settingsKey(SettingsField::ExportLayout), exporter::exportLayoutName(settings.exportLayout));
-    store.set(settingsKey(SettingsField::ExportOverwrite), settings.exportOverwrite ? "true" : "false");
     store.set(settingsKey(SettingsField::LogLevel), log::levelName(settings.logLevel));
 }
 
@@ -238,11 +276,13 @@ StoredSettings fromStore(const SettingsStore& store)
 
     const auto read = [&store](SettingsField field) { return store.get(settingsKey(field)); };
 
-    if (const std::optional<std::string> raw = read(SettingsField::GridVisible)) {
-        if (const std::optional<bool> value = parseBool(*raw)) {
-            settings.gridVisible = *value;
-        } else {
-            result.problems.push_back(problem(SettingsField::GridVisible, "not a yes or a no", *raw));
+    for (const OnOffSetting& entry : kOnOffSettings) {
+        if (const std::optional<std::string> raw = read(entry.field)) {
+            if (const std::optional<bool> value = parseBool(*raw)) {
+                settings.*entry.setting = *value;
+            } else {
+                result.problems.push_back(problem(entry.field, "not a yes or a no", *raw));
+            }
         }
     }
     if (const std::optional<std::string> raw = read(SettingsField::MsaaSamples)) {
@@ -287,13 +327,6 @@ StoredSettings fromStore(const SettingsStore& store)
             result.problems.push_back(problem(SettingsField::ExportLayout, "neither mirror nor flat", *raw));
         }
     }
-    if (const std::optional<std::string> raw = read(SettingsField::ExportOverwrite)) {
-        if (const std::optional<bool> value = parseBool(*raw)) {
-            settings.exportOverwrite = *value;
-        } else {
-            result.problems.push_back(problem(SettingsField::ExportOverwrite, "not a yes or a no", *raw));
-        }
-    }
     if (const std::optional<std::string> raw = read(SettingsField::LogLevel)) {
         if (const std::optional<log::Level> value = parseLevelName(*raw)) {
             settings.logLevel = *value;
@@ -312,14 +345,18 @@ StoredSettings fromStore(const SettingsStore& store)
 
 bool SettingsUpdate::empty() const
 {
-    return !gridVisible && !msaaSamples && !background && !flySpeed && !soundVolume && !exportPreset && !exportLayout &&
-           !exportOverwrite && !logLevel;
+    const bool noOnOff = std::none_of(kOnOffSettings.begin(), kOnOffSettings.end(),
+                                      [this](const OnOffSetting& entry) { return (this->*entry.update).has_value(); });
+    return noOnOff && !msaaSamples && !background && !flySpeed && !soundVolume && !exportPreset && !exportLayout &&
+           !logLevel;
 }
 
 void SettingsUpdate::applyTo(AppSettings& settings) const
 {
-    if (gridVisible) {
-        settings.gridVisible = *gridVisible;
+    for (const OnOffSetting& entry : kOnOffSettings) {
+        if (const std::optional<bool>& value = this->*entry.update) {
+            settings.*entry.setting = *value;
+        }
     }
     if (msaaSamples) {
         settings.msaaSamples = *msaaSamples;
@@ -338,9 +375,6 @@ void SettingsUpdate::applyTo(AppSettings& settings) const
     }
     if (exportLayout) {
         settings.exportLayout = *exportLayout;
-    }
-    if (exportOverwrite) {
-        settings.exportOverwrite = *exportOverwrite;
     }
     if (logLevel) {
         settings.logLevel = *logLevel;
@@ -371,12 +405,12 @@ Result<SettingsUpdate> parseSettingsSwitch(std::string_view settings)
         }
         const std::string value = trimmed(token.substr(equals + 1));
 
-        if (key == "grid") {
+        if (const OnOffSetting* entry = onOffSetting(key)) {
             const std::optional<bool> on = parseBool(value);
             if (!on) {
-                return Error("grid is neither on nor off: " + value);
+                return Error(key + " is neither on nor off: " + value);
             }
-            update.gridVisible = *on;
+            update.*entry->update = *on;
         } else if (key == "msaa") {
             const std::optional<int> samples = parseInt(value);
             if (!samples || std::find(kMsaaCounts.begin(), kMsaaCounts.end(), *samples) == kMsaaCounts.end()) {
@@ -413,12 +447,6 @@ Result<SettingsUpdate> parseSettingsSwitch(std::string_view settings)
                 return Error("export-layout is neither mirror nor flat: " + value);
             }
             update.exportLayout = *layout;
-        } else if (key == "export-overwrite") {
-            const std::optional<bool> on = parseBool(value);
-            if (!on) {
-                return Error("export-overwrite is neither on nor off: " + value);
-            }
-            update.exportOverwrite = *on;
         } else if (key == "log-level") {
             const std::optional<log::Level> level = parseLevelName(value);
             if (!level) {

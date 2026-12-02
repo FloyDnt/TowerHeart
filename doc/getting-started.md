@@ -19,7 +19,11 @@
 4. **Look at it.**
    - A **model** opens in the viewport: drag with the left button to orbit, with the right or middle
      button to pan, wheel to zoom, `F` to frame, `1` `3` `7` for the front, side and top view, `F5` for
-     the fly camera. The *Timeline* lists the animations that fit its skeleton; the *Inspector* lists
+     the fly camera. In the fly camera a drag of the right button turns the view the way the hand goes:
+     to the right after a drag to the right, up after a drag up. *File > Settings* (*Viewport*) has two
+     checks, off at first, that turn one axis each the other way: *Invert the fly look left and right*
+     and *Invert the fly look up and down* (`--settings fly-invert-horizontal=on` and
+     `fly-invert-vertical=on` for one run). The *Timeline* lists the animations that fit its skeleton; the *Inspector* lists
      its parts and materials. *View* switches the skeleton, bounds, wireframe and shading modes, and
      the fog of a map, which a model without one does not show.
      ![A model in the viewport, one of its clips in the Timeline](../media/viewport-model.png)
