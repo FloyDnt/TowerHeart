@@ -159,6 +159,11 @@ struct EditRequest
 /// of a system pack, whose name loadSlotTexture() reads.
 [[nodiscard]] Result<EditRequest> parseEditRequest(std::string_view text);
 
+/// The head of the line a request is written as, which a message about the
+/// line names: "script=<name>" and "text=<key>" for those kinds, the locator
+/// (record=, entity=, group=, walk=) for the rest.
+[[nodiscard]] std::string lineHead(const EditRequest& request);
+
 /// Reads the name of the texture a slot request names in a system pack of the
 /// installation when the request carries none; any other request is left as
 /// it is.

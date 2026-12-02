@@ -232,7 +232,7 @@ Status applySets(lab::EditSession& session, const std::vector<lab::EditRequest>&
     for (size_t i = 0; i < requests.size(); ++i) {
         Result<lab::SessionEdit> edit = session.apply(requests[i]);
         if (!edit) {
-            return Error(str::format("--set {} ({}): {}", i + 1, requests[i].locator.text(), edit.error().message));
+            return Error(str::format("--set {} ({}): {}", i + 1, lab::lineHead(requests[i]), edit.error().message));
         }
         report(i + 1, *edit);
     }

@@ -52,7 +52,8 @@ A walk is resolved on the bytes each time, so it survives an edit that moves the
 thcli script <file> <name> --source-file <file.lua> --out <copy> [--json]
 ```
 
-The source is a text file you write: UTF-8, or Windows-1252 when it is not UTF-8. The tool compiles it with Lua
+The source is a text file you write: UTF-8, or Windows-1252 when it is not UTF-8; a byte order mark in front of
+it, which `Set-Content -Encoding utf8` of Windows PowerShell 5.1 writes, is left out. The tool compiles it with Lua
 5.0.3 the way the stored chunk was compiled, and writes into a copy of the file the byte code, its size and,
 where the block keeps it, the source lines; every list above the block is laid out again. A condition is
 compiled to be checked and its source alone written. A compile error is refused with the line of the compiler

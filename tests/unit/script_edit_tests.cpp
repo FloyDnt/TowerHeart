@@ -279,6 +279,13 @@ TEST_CASE("undo, redo and the replay of a recipe give the bytes of a script requ
     const script::Compiled expected = script::compile("Show(\"\xE2\x80\x99\")");
     REQUIRE(expected);
     CHECK(readBack(session, "c_open_gate").code == *expected);
+
+    // a byte order mark in front of the file is no part of the source
+    REQUIRE(file::writeAll(source, asBytes("\xEF\xBB\xBFShow(\"\xE2\x80\x99\")")));
+    Result<lab::EditRequest> marked = lab::parseEditRequest("script=c_open_gate @" + file::toUtf8(source));
+    REQUIRE(marked);
+    CHECK(marked->value.text == "Show(\"\xE2\x80\x99\")");
+    CHECK(lab::lineHead(*marked) == "script=c_open_gate");
 }
 
 TEST_CASE("a script of SlaveCamp and of System.psp written and taken back", "[script][edit][game]")

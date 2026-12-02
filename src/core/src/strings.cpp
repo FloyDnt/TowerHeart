@@ -212,6 +212,12 @@ std::string utf8FromFileBytes(std::string_view bytes)
     return out;
 }
 
+std::string_view withoutUtf8ByteOrderMark(std::string_view bytes)
+{
+    constexpr std::string_view kMark = "\xEF\xBB\xBF";
+    return startsWith(bytes, kMark) ? bytes.substr(kMark.size()) : bytes;
+}
+
 Result<std::string> windows1252FromUtf8(std::string_view utf8)
 {
     std::string out;

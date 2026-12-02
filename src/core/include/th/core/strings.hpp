@@ -65,6 +65,11 @@ std::string format(std::string_view pattern, const Args&... args)
 /// character there and become U+FFFD). Applying it twice changes nothing.
 [[nodiscard]] std::string utf8FromFileBytes(std::string_view bytes);
 
+/// `bytes` without the UTF-8 byte order mark (EF BB BF) in front, which a
+/// text editor may write at the head of a source file and no stored source of
+/// the game carries; bytes without one pass unchanged.
+[[nodiscard]] std::string_view withoutUtf8ByteOrderMark(std::string_view bytes);
+
 /// The Windows-1252 bytes of UTF-8 text: the way back of utf8FromFileBytes()
 /// for the strings the editor wrote. ASCII and U+00A0..U+00FF stand for
 /// themselves, the 27 characters of 0x80..0x9F take their byte. Text that is

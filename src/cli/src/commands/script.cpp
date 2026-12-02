@@ -595,8 +595,9 @@ int setScript(const Args& args)
     lab::EditRequest request;
     request.kind = lab::EditRequest::Kind::Script;
     request.script = args.positional[1];
-    // a source that is not UTF-8 is read as the editor wrote its scripts
-    request.value.text = str::utf8FromFileBytes(asText(*source));
+    // a source that is not UTF-8 is read as the editor wrote its scripts; the
+    // byte order mark an editor may write in front is no part of the source
+    request.value.text = str::utf8FromFileBytes(str::withoutUtf8ByteOrderMark(asText(*source)));
     Result<lab::SessionEdit> edit = session->apply(request);
     if (!edit) {
         return fail(edit.error().message);
