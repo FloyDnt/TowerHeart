@@ -81,6 +81,12 @@ of the pair is the hit points and which the mana is not known (see [system-pack]
 
 ## How the tool uses a slot
 
+No form of the tool prints a slot by itself: neither its meta table nor its names nor a list of the slots of a
+profile. A slot is read by the lines below, which lay a map at the stage it gives and print the meta ints that
+stage reads, and by `thcli info <slot>`, which prints its first bytes. `thcli scan` takes an installation, the
+folder that holds `Resources` and `Maps`, not the folder of a profile: given one it answers `not a game
+installation` and ends with 1.
+
 The tool reads the meta table and gives it to a stage of a map: the numbers `GetMetaInt` reads at a site, and
 the flags `GetMetaBool` reads (0 false, any other number true). A name the table lacks stays not known. On the
 command line:
