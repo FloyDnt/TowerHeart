@@ -45,12 +45,36 @@ their pixel fields say. To move a control, set the percent its mode keeps, and t
 
 ```powershell
 thcli mod recipe "Resources/Interface Patch.prp" --game $game --set "walk=39/21/#'Options'/1/30/#'OptionsPnl'/23 20" --set "walk=39/21/#'Options'/1/30/#'OptionsPnl'/149 67.708336" --batch "place of OptionsPnl" --out "$work\mod-window"
-thcli layout "$work\mod-window\Resources\Interface Patch.prp" Options
+thcli layout "$work\mod-window\Resources\Interface Patch.prp" Options --root $game
 ```
 
 The column of Options keeps its right edge (mode 2): a right gap of 67.708336 % of 1 920 with its width of 600
-puts its left edge on pixel 20, and the layout of the copy reads `OptionsPnl 20,0 600x1080`. A float is written
-in the shortest text that reads back to it.
+puts its left edge on pixel 20, and the layout of the copy reads `OptionsPnl 20,0 600x1080`. The field is a
+float32. The number of the line, 67.708336, is the shortest decimal that reads back to the float32 of that gap,
+written so by hand; the tool stores the float32 nearest to what it is given and prints it back with nine digits,
+`value      : 7 -> 67.7083359`, the same float32.
+
+A copy in a mod folder has no `Interface.prp` beside it, whose pictures the controls of the patch name by chunk.
+`thcli layout` takes them from the `Interface.prp` of the installation found above the pack or named by `--root`
+and names it in its line `base pack`; with neither, that line says the pictures stay unresolved, and they are
+printed `(unresolved)`. With `--root` the pictures of the copy resolve as on the game's own file.
+
+To move a control by a few pixels, read the mode of the axis and the percent it keeps with `lab get`, the
+meaning line of each saying which fields the mode reads:
+
+```powershell
+thcli lab get "$game\Resources\Interface Patch.prp" --walk "39/21/#'Options'/1/30/#'OptionsPnl'/140"
+thcli lab get "$game\Resources\Interface Patch.prp" --walk "39/21/#'Options'/1/30/#'OptionsPnl'/149"
+thcli mod recipe "Resources/Interface Patch.prp" --game $game --set "walk=39/21/#'Options'/1/30/#'OptionsPnl'/149 7.8125" --out "$work\mod-nudge"
+thcli layout "$work\mod-nudge\Resources\Interface Patch.prp" Options --root $game
+```
+
+`OptionsPnl` has mode 2 across (`value      : 2`), so it keeps its right gap, 149, 7 % of the width of its
+parent; the parent of a control at the root is the design space, 1 920 wide, and that of any other the control
+above it, whose width `thcli layout` prints. A move of n pixels changes the percent by n x 100 / the width of the
+parent: a gap of 7.8125 % is 150 pixels where 7 % is 134.4, and the layout of the copy reads `OptionsPnl 1170,0
+600x1080` where the game's own file reads `1185,0`. Mode 1 reads the left gap, 148, and mode 3 both gaps; mode 4
+centres the control (the meaning line of 140 names the fields of each mode).
 
 **Seen in the game:**
 
