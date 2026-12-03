@@ -279,6 +279,26 @@ TEST_CASE("a move, a copy and a removal are steps the map scene follows in place
     CHECK_FALSE(EditSessions::mapStepOf(record, Step::Apply));
 }
 
+TEST_CASE("a field of the light block is a step the map scene follows in place", "[app][edit][session][light]")
+{
+    using Kind = EditSessions::MapStep::Kind;
+    using Step = EditSessions::StepKind;
+    // the light the entity sheds and its marker, which a move reads off the
+    // file again; the block as a whole is no value a step sets
+    lab::SessionEdit lit;
+    lit.request.locator = lab::EditLocator::ofEntity(13);
+    for (const char* field : {"3080/3020", "3080/3023", "3080/3024", "3080/3025", "3080/3027"}) {
+        lit.request.field = field;
+        REQUIRE(EditSessions::mapStepOf(lit, Step::Apply));
+        CHECK(EditSessions::mapStepOf(lit, Step::Apply)->kind == Kind::Move);
+        CHECK(EditSessions::mapStepOf(lit, Step::Apply)->entity == 13);
+        REQUIRE(EditSessions::mapStepOf(lit, Step::Undo));
+        CHECK(EditSessions::mapStepOf(lit, Step::Undo)->kind == Kind::Move);
+    }
+    lit.request.field = "3080";
+    CHECK_FALSE(EditSessions::mapStepOf(lit, Step::Apply));
+}
+
 TEST_CASE("a step request applies its request, or its batch in place of it", "[app][edit][session]")
 {
     const std::filesystem::path root = testGame();

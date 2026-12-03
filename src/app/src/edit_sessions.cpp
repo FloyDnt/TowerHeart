@@ -59,8 +59,10 @@ std::optional<EditSessions::MapStep> EditSessions::mapStepOf(const lab::SessionE
     switch (request.kind) {
     case lab::EditRequest::Kind::Set:
         // the logged field is the schema path it resolved to; the position and
-        // the rotation are all an instance matrix is made of besides the scale
-        if (request.field == "20" || request.field == "21") {
+        // the rotation are all an instance matrix is made of besides the scale,
+        // and a field of the light block (3080) changes the light the entity
+        // sheds and its marker, which a move reads off the file again
+        if (request.field == "20" || request.field == "21" || request.field.starts_with("3080/")) {
             return MapStep{MapStep::Kind::Move, id, 0};
         }
         return std::nullopt;

@@ -721,6 +721,23 @@ bool hasMarker(const render::MapScene& scene, u32 id)
                        });
 }
 
+/// Where the scene puts the light marker of entity `id`; the origin when it
+/// puts none.
+glm::vec3 markerAt(const render::MapScene& scene, u32 id)
+{
+    for (const render::MapMarkerBatch& batch : scene.markers.batches) {
+        if (batch.kind != render::MarkerKind::PointLight) {
+            continue;
+        }
+        for (size_t i = 0; i < batch.markers.size(); ++i) {
+            if (batch.markers[i].entityId == id) {
+                return glm::vec3(batch.transforms[i][3]);
+            }
+        }
+    }
+    return glm::vec3(0.0f);
+}
+
 /// The tower, its parsed map and the scene built from it, with an edit
 /// session over the file.
 struct TowerLights
@@ -830,4 +847,59 @@ TEST_CASE("a light of the tower removed is gone from the file and from the scene
     CHECK(tower.scene.lights.size() == lights - 1);
     CHECK(sceneLight(tower.scene, kTowerLight) == nullptr);
     CHECK_FALSE(hasMarker(tower.scene, kTowerLight));
+}
+
+namespace {
+
+/// One field of the light block of kTowerLight set by its walk in the
+/// session of `tower`, the scene brought up to the file as a move of the
+/// entity: the entity as the file holds it after.
+map::Entity setLightField(TowerLights& tower, const std::string& walk, const std::string& value)
+{
+    const lab::SessionEdit edit =
+        applied(tower.session, *lab::parseEditRequest("entity=33555612 " + walk + " " + value));
+    CHECK(edit.request.field == walk);
+    const map::Map after = parsedAfter(tower.session);
+    REQUIRE(render::updateMapScene(tower.scene, after, render::MapEntityChange::Moved, kTowerLight));
+    const map::Entity* entity = entityOf(after, kTowerLight);
+    REQUIRE(entity != nullptr);
+    REQUIRE(entity->hasLight);
+    // the light of the scene is the one the file gives, and so is its marker
+    const render::MapPointLight* light = sceneLight(tower.scene, kTowerLight);
+    REQUIRE(light != nullptr);
+    const render::ScenePointLight look = render::pointLightLook(*entity);
+    CHECK(light->light.position == look.position);
+    CHECK(light->light.color == look.color);
+    CHECK(light->light.attenuation == look.attenuation);
+    CHECK(markerAt(tower.scene, kTowerLight) == look.position);
+    return *entity;
+}
+
+} // namespace
+
+TEST_CASE("each field of the light block of a light of the tower is set by its walk and read back",
+          "[lab][edit][light][game]")
+{
+    TowerLights tower = towerLights(gameRootOrSkip());
+    const map::Entity* standing = entityOf(tower.before, kTowerLight);
+    REQUIRE(standing != nullptr);
+    const render::ScenePointLight before = sceneLight(tower.scene, kTowerLight)->light;
+    // the colour, red in the low byte, as #RRGGBB
+    map::Entity lit = setLightField(tower, "3080/3024", "#00FF00");
+    CHECK(lit.light.color == 0x00FF00u);
+    CHECK(sceneLight(tower.scene, kTowerLight)->light.color != before.color);
+    lit = setLightField(tower, "3080/3027", "40");
+    CHECK(lit.light.radius == 40.0f);
+    CHECK(sceneLight(tower.scene, kTowerLight)->light.attenuation != before.attenuation);
+    lit = setLightField(tower, "3080/3023", "0");
+    CHECK_FALSE(lit.light.quadratic);
+    lit = setLightField(tower, "3080/3020", "2");
+    CHECK(lit.light.effect == map::LightEffect::Fade);
+    lit = setLightField(tower, "3080/3025", "0,5,0");
+    CHECK(lit.light.offset.y == 5.0f);
+    CHECK(sceneLight(tower.scene, kTowerLight)->light.position.y == standing->position.y + 5.0f);
+    // the fields set in place: the file keeps its size, every other entity its bytes
+    CHECK(tower.session.bytes().size() == tower.bytes.size());
+    CHECK(entitiesKept(tower.bytes, tower.before, tower.session.bytes(), parsedAfter(tower.session)) == 1041);
+    CHECK(tower.scene.lights.size() == 102);
 }
