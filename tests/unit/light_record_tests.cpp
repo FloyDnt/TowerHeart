@@ -14,6 +14,9 @@
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
 #include <th/map/template_index.hpp>
+#include <th/render/map_edit.hpp>
+#include <th/render/map_markers.hpp>
+#include <th/render/map_scene.hpp>
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -24,6 +27,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace th;
@@ -678,4 +682,152 @@ TEST_CASE("a light added to the tower from its template is read back with the va
     CHECK(message.find("Light- Normal (7,33,70,0) in Env Halfling - Dungeon 2.prp") != std::string::npos);
     CHECK(message.find("owl (3,64,70,0) in Env Dwarf.prp") != std::string::npos);
     WARN(message);
+}
+
+namespace {
+
+/// A standing light of the tower: 255.9, 26.6, 135.7, colour 79ab74, radius
+/// 20, in the group TO_MISTRESS.
+constexpr u32 kTowerLight = 33555612;
+
+/// The bytes of field `field` of the record of entity `id` in `file`.
+Bytes entityField(ByteSpan file, const map::Map& map, u32 id, u32 field)
+{
+    const map::Entity* entity = entityOf(map, id);
+    REQUIRE(entity != nullptr);
+    const std::optional<container::Record> record = container::parseRecord(file, entity->span);
+    REQUIRE(record);
+    const container::Entry* entry = record->list.find(field);
+    REQUIRE(entry != nullptr);
+    const ByteSpan bytes = file.subspan(static_cast<size_t>(entry->offset()), static_cast<size_t>(entry->size()));
+    return Bytes(bytes.begin(), bytes.end());
+}
+
+/// The light the scene sheds for entity `id`, none when it sheds none.
+const render::MapPointLight* sceneLight(const render::MapScene& scene, u32 id)
+{
+    const auto found = std::find_if(scene.lights.begin(), scene.lights.end(),
+                                    [id](const render::MapPointLight& light) { return light.entityId == id; });
+    return found == scene.lights.end() ? nullptr : &*found;
+}
+
+/// Whether the scene draws a marker for entity `id`.
+bool hasMarker(const render::MapScene& scene, u32 id)
+{
+    return std::any_of(scene.markers.batches.begin(), scene.markers.batches.end(),
+                       [id](const render::MapMarkerBatch& batch) {
+                           return std::any_of(batch.markers.begin(), batch.markers.end(),
+                                              [id](const render::MapMarker& marker) { return marker.entityId == id; });
+                       });
+}
+
+/// The tower, its parsed map and the scene built from it, with an edit
+/// session over the file.
+struct TowerLights
+{
+    Bytes bytes;
+    map::Map before;
+    render::MapScene scene;
+    lab::EditSession session;
+};
+
+TowerLights towerLights(const std::filesystem::path& root)
+{
+    Result<Bytes> tower = file::readAll(root / "Maps" / "Tower" / "Tower.omp");
+    REQUIRE(tower);
+    Result<map::Map> before = map::parseMap(*tower);
+    REQUIRE(before);
+    // no pack read: every entity is drawn by its marker, as the window draws
+    // one whose model it does not find
+    render::MapScene scene = render::buildMapScene(*before);
+    scene.markers = render::buildMapMarkers(*before, scene.objects);
+    render::numberMapPicks(scene);
+    lab::EditSession session = sessionOf(*tower, "Maps/Tower/Tower.omp");
+    return TowerLights{std::move(*tower), std::move(*before), std::move(scene), std::move(session)};
+}
+
+/// The map the session holds after its last edit.
+map::Map parsedAfter(const lab::EditSession& session)
+{
+    Result<map::Map> after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    REQUIRE(map::readMapFileLayout(session.bytes()));
+    return std::move(*after);
+}
+
+} // namespace
+
+TEST_CASE("a light of the tower copied carries its light block byte for byte and the scene lights it",
+          "[lab][edit][light][game]")
+{
+    TowerLights tower = towerLights(gameRootOrSkip());
+    const size_t lights = tower.scene.lights.size();
+    CHECK(lights == 102);
+    const render::MapPointLight* source = sceneLight(tower.scene, kTowerLight);
+    REQUIRE(source != nullptr);
+    const render::ScenePointLight look = source->light;
+    const lab::SessionEdit copied = applied(tower.session, *lab::parseEditRequest("copy entity=33555612"));
+    const u32 copy = copied.request.newId;
+    CHECK(copy == 33560316);
+    const map::Map after = parsedAfter(tower.session);
+    CHECK(entityField(tower.session.bytes(), after, copy, 3080) ==
+          entityField(tower.bytes, tower.before, kTowerLight, 3080));
+    CHECK(entitiesKept(tower.bytes, tower.before, tower.session.bytes(), after) == 1042);
+    // the scene follows the copy without a build: one light more, where the
+    // original sheds its own and with its colour and fall off
+    REQUIRE(render::updateMapScene(tower.scene, after, render::MapEntityChange::Added, copy, kTowerLight));
+    CHECK(tower.scene.lights.size() == lights + 1);
+    const render::MapPointLight* made = sceneLight(tower.scene, copy);
+    REQUIRE(made != nullptr);
+    CHECK(made->light.position == look.position);
+    CHECK(made->light.color == look.color);
+    CHECK(made->light.attenuation == look.attenuation);
+    CHECK(hasMarker(tower.scene, copy));
+}
+
+TEST_CASE("a light of the tower moved keeps its block and the scene light goes with it", "[lab][edit][light][game]")
+{
+    TowerLights tower = towerLights(gameRootOrSkip());
+    const size_t lights = tower.scene.lights.size();
+    const render::MapPointLight* source = sceneLight(tower.scene, kTowerLight);
+    REQUIRE(source != nullptr);
+    const render::ScenePointLight look = source->light;
+    const map::Entity* standing = entityOf(tower.before, kTowerLight);
+    REQUIRE(standing != nullptr);
+    std::ignore = applied(tower.session, *lab::parseEditRequest("entity=33555612 position 245.5, 26.6, 160.25"));
+    const map::Map after = parsedAfter(tower.session);
+    const map::Entity* moved = entityOf(after, kTowerLight);
+    REQUIRE(moved != nullptr);
+    CHECK(moved->position.x == 245.5f);
+    CHECK(moved->position.z == 160.25f);
+    CHECK(entityField(tower.session.bytes(), after, kTowerLight, 3080) ==
+          entityField(tower.bytes, tower.before, kTowerLight, 3080));
+    CHECK(entitiesKept(tower.bytes, tower.before, tower.session.bytes(), after) == 1041);
+    REQUIRE(render::updateMapScene(tower.scene, after, render::MapEntityChange::Moved, kTowerLight));
+    CHECK(tower.scene.lights.size() == lights);
+    const render::MapPointLight* light = sceneLight(tower.scene, kTowerLight);
+    REQUIRE(light != nullptr);
+    // the light stands above the entity by the offset of its block, as before
+    CHECK(light->light.position.x == 245.5f);
+    CHECK(light->light.position.z == 160.25f);
+    CHECK(light->light.position.y - moved->position.y == look.position.y - standing->position.y);
+    CHECK(light->light.color == look.color);
+}
+
+TEST_CASE("a light of the tower removed is gone from the file and from the scene", "[lab][edit][light][game]")
+{
+    TowerLights tower = towerLights(gameRootOrSkip());
+    const size_t lights = tower.scene.lights.size();
+    std::ignore = applied(tower.session, *lab::parseEditRequest("remove entity=33555612"));
+    const map::Map after = parsedAfter(tower.session);
+    CHECK(entityOf(after, kTowerLight) == nullptr);
+    size_t entities = 0;
+    for (const map::EntityGroup& group : after.groups) {
+        entities += group.entities.size();
+    }
+    CHECK(entities == 1041);
+    REQUIRE(render::updateMapScene(tower.scene, after, render::MapEntityChange::Removed, kTowerLight));
+    CHECK(tower.scene.lights.size() == lights - 1);
+    CHECK(sceneLight(tower.scene, kTowerLight) == nullptr);
+    CHECK_FALSE(hasMarker(tower.scene, kTowerLight));
 }
