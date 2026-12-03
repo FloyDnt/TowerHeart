@@ -7,6 +7,7 @@
 
 #include <th/core/log.hpp>
 #include <th/map/map.hpp>
+#include <th/render/map_scene.hpp>
 
 #include <QCoreApplication>
 #include <QDropEvent>
@@ -14,6 +15,8 @@
 #include <QTimer>
 #include <QWidget>
 #include <QWindow>
+
+#include <algorithm>
 
 namespace th::app {
 
@@ -121,21 +124,70 @@ void DropAudit::drag()
     }
 }
 
+void DropAudit::checkAdded()
+{
+    const std::shared_ptr<const map::Map>& file = m_context.mapFile();
+    if (m_finished || !file) {
+        return;
+    }
+    for (const map::EntityGroup& group : file->groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (entity.id == m_added) {
+                m_addedLine = addedLine(entity, group.name);
+            }
+        }
+    }
+    log::info("app", "{}", m_addedLine);
+    // the undo of the add, which the map follows as one more step
+    if (const std::optional<AssetRef>& ref = m_context.mapRef()) {
+        m_context.undoEdit(m_context.editKey(ref->file));
+        return;
+    }
+    finish(1, m_addedLine + "; no file to undo the add in");
+}
+
+std::string DropAudit::addedLine(const map::Entity& entity, const std::string& group) const
+{
+    const std::vector<u32>& selection = m_context.mapSelection();
+    const bool selected = std::find(selection.begin(), selection.end(), entity.id) != selection.end();
+    bool marker = false;
+    bool light = false;
+    if (const std::shared_ptr<render::MapScene>& scene = m_context.mapScene()) {
+        for (const render::MapMarkerBatch& batch : scene->markers.batches) {
+            marker = marker || std::any_of(batch.markers.begin(), batch.markers.end(),
+                                           [&](const render::MapMarker& m) { return m.entityId == entity.id; });
+        }
+        light = std::any_of(scene->lights.begin(), scene->lights.end(),
+                            [&](const render::MapPointLight& l) { return l.entityId == entity.id; });
+    }
+    return str::format("drop audit: entity {} added from template {} at {}, {}, {} in {}; selected {}, marker {}, "
+                       "light of the scene {}",
+                       entity.id, entity.templateId, entity.position.x, entity.position.y, entity.position.z, group,
+                       selected ? "yes" : "no", marker ? "yes" : "no",
+                       entity.hasLight ? (light ? "yes" : "missing") : "none, no light block");
+}
+
 void DropAudit::landed()
 {
     const std::shared_ptr<const map::Map>& file = m_context.mapFile();
     if (!m_dropped || m_finished || !file) {
         return;
     }
+    const map::Entity* added = nullptr;
     for (const map::EntityGroup& group : file->groups) {
         for (const map::Entity& entity : group.entities) {
             if (!m_before.contains(entity.id)) {
-                finish(0, str::format("drop audit: entity {} added from template {} at {}, {}, {} in {}", entity.id,
-                                      entity.templateId, entity.position.x, entity.position.y, entity.position.z,
-                                      group.name));
-                return;
+                added = &entity;
             }
         }
+    }
+    if (m_added == 0 && added != nullptr) {
+        m_added = added->id;
+        QTimer::singleShot(0, this, &DropAudit::checkAdded);
+        return;
+    }
+    if (m_added != 0 && !m_addedLine.empty() && added == nullptr) {
+        finish(0, m_addedLine + "; undo took it away");
     }
 }
 

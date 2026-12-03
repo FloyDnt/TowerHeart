@@ -11,6 +11,10 @@
 class QDropEvent;
 class QWidget;
 
+namespace th::map {
+struct Entity;
+} // namespace th::map
+
 namespace th::app {
 
 class AppContext;
@@ -21,8 +25,10 @@ class AppContext;
 /// row), with no drag of the system behind them: the enter over the Assets
 /// panel, the move and the drop at the middle of the viewport. Logs what the
 /// window answered to each, the widget under the point and the one that takes
-/// drops there, and the entity the drop added; quits with 0 when one was
-/// added and with 1 when none was.
+/// drops there, and the entity the drop added: whether it is the selection,
+/// whether the scene holds a marker of it and, for a point light, its light.
+/// Then takes the add back by an undo and quits with 0 once the entity is
+/// gone again, with 1 when none was added or the undo left it.
 class DropAudit : public QObject
 {
     Q_OBJECT
@@ -37,8 +43,15 @@ public:
 
 private:
     void drag();
-    /// The open map followed a step: the entity the drop added, if it is in.
+    /// The open map followed a step: the entity the drop added, if it is in,
+    /// then the undo of the add.
     void landed();
+    /// Once the step that added it is through (the selection is restored
+    /// after the map is patched): the entity as the open map shows it, then
+    /// the undo of the add.
+    void checkAdded();
+    /// The line of the entity the drop added, as the open map shows it.
+    [[nodiscard]] std::string addedLine(const map::Entity& entity, const std::string& group) const;
     void report(const char* step, const QPoint& at, const QDropEvent& event) const;
     /// Where the enter happens: the middle of the Assets panel, where a real
     /// drag starts, else (the panel hidden or floated out of the window) the
@@ -53,6 +66,8 @@ private:
     bool m_started = false;
     bool m_dropped = false;
     bool m_finished = false;
+    u32 m_added = 0; // the entity the drop added, once the map holds it
+    std::string m_addedLine;
 };
 
 } // namespace th::app
