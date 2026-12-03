@@ -15,6 +15,7 @@ add_executable(th_tests
     unit/quest_edit_tests.cpp
     unit/map_ids_tests.cpp
     unit/entity_record_tests.cpp
+    unit/light_record_tests.cpp
     unit/job_system_tests.cpp
     unit/job_registry_tests.cpp
     unit/key_layout_tests.cpp

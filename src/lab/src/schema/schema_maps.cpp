@@ -716,8 +716,9 @@ constexpr ClassSchema kClasses[] = {
      "One placed object of a map; the second flag byte is the kind it shares with its template.", kEntity,
      "objectGroup", "32/1/*"},
     {"pointLight", ClassFlag(4, 33, 70, 0), true, Scope::Map,
-     "A point light of a map: an entity of the lights family carrying the light block in field 3080, the copy "
-     "of the block its template keeps in field 70; 3 704 on the 37 maps, 62 on SlaveCamp.",
+     "A point light of a map: an entity of the lights family carrying the light block in field 3080, the fields "
+     "its template keeps in field 70 with values of its own; 3 704 on the 37 maps, 327 of them with the block of "
+     "their template byte for byte, 62 on SlaveCamp.",
      kPointLight, "objectGroup", "32/1/*"},
     {"structurePiece", ClassFlag(ClassFlag::kAny, 80, 70, 0), true, Scope::Map,
      "A structure piece of a map: an entity of kind 80, which keeps the cell of its position in field 60 and the "
