@@ -107,6 +107,25 @@ TEST_CASE("text goes back to Windows-1252 byte for byte, and a character the cod
     CHECK_FALSE(str::windows1252FromUtf8("caf\xE9"));          // not UTF-8 at all
 }
 
+TEST_CASE("the byte order mark in front of a source is left out and nothing else is", "[core][strings]")
+{
+    CHECK(str::withoutUtf8ByteOrderMark("") == "");
+    CHECK(str::withoutUtf8ByteOrderMark("local x = 1") == "local x = 1");
+    // what a text editor may write at the head of a file
+    CHECK(str::withoutUtf8ByteOrderMark("\xEF\xBB\xBFlocal x = 1") == "local x = 1");
+    CHECK(str::withoutUtf8ByteOrderMark("\xEF\xBB\xBF") == "");
+    // one mark is taken: a second one, or one further in, is text
+    CHECK(str::withoutUtf8ByteOrderMark("\xEF\xBB\xBF\xEF\xBB\xBFx") == "\xEF\xBB\xBFx");
+    CHECK(str::withoutUtf8ByteOrderMark("x\xEF\xBB\xBF") == "x\xEF\xBB\xBF");
+    // a cut mark is none
+    CHECK(str::withoutUtf8ByteOrderMark("\xEF\xBB") == "\xEF\xBB");
+    // behind the mark a source is read as one without it: with the mark kept these bytes are not UTF-8 and the
+    // mark itself would be read as three characters of Windows-1252
+    const std::string_view marked = "\xEF\xBB\xBFOberon\x92s blade";
+    CHECK(str::utf8FromFileBytes(str::withoutUtf8ByteOrderMark(marked)) == "Oberon\xE2\x80\x99s blade");
+    CHECK(str::utf8FromFileBytes(marked) == "\xC3\xAF\xC2\xBB\xC2\xBFOberon\xE2\x80\x99s blade");
+}
+
 TEST_CASE("the UTF-8 check refuses cut, overlong and out of range sequences", "[core][strings]")
 {
     CHECK(str::isUtf8(""));

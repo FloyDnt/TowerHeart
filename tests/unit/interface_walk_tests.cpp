@@ -375,6 +375,44 @@ TEST_CASE("thcli layout says which copy of a window the game reads", "[layout][w
 
 namespace {
 
+size_t countOf(const std::string& text, std::string_view word)
+{
+    size_t count = 0;
+    for (size_t at = text.find(word); at != std::string::npos; at = text.find(word, at + word.size())) {
+        ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+TEST_CASE("thcli layout of a patch pack in a mod folder takes the pictures of the base pack of --root",
+          "[layout][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::filesystem::path mod = scratchFolder("th_layout_mod_copy") / "Resources";
+    std::filesystem::create_directories(mod);
+    std::filesystem::copy_file(root / "Resources" / "Interface Patch.prp", mod / "Interface Patch.prp");
+    const std::string copy = file::toUtf8(mod / "Interface Patch.prp");
+
+    const Ran game = dispatched({"layout", file::toUtf8(root / "Resources" / "Interface Patch.prp"), "Options"});
+    REQUIRE(game.code == 0);
+    const Ran given = dispatched({"layout", copy, "Options", "--root", file::toUtf8(root)});
+    REQUIRE(given.code == 0);
+    // the copy reads as the game's own file: the same pictures resolved
+    CHECK(countOf(given.out, "(unresolved)") == countOf(game.out, "(unresolved)"));
+    CHECK(given.out.find("base pack  : " + file::toUtf8(root / "Resources" / "Interface.prp")) != std::string::npos);
+
+    // with no installation the head says why the pictures stay unresolved
+    const Ran alone = dispatched({"layout", copy, "Options"});
+    REQUIRE(alone.code == 0);
+    CHECK(alone.out.find("base pack  : not found beside the pack and no installation found above it") !=
+          std::string::npos);
+    CHECK(countOf(alone.out, "(unresolved)") > countOf(game.out, "(unresolved)"));
+}
+
+namespace {
+
 /// The control of a window document of thcli layout --json by its name, depth first.
 const json::Value* controlNamed(const json::Value& controls, std::string_view name)
 {

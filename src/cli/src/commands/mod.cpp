@@ -232,7 +232,7 @@ Status applySets(lab::EditSession& session, const std::vector<lab::EditRequest>&
     for (size_t i = 0; i < requests.size(); ++i) {
         Result<lab::SessionEdit> edit = session.apply(requests[i]);
         if (!edit) {
-            return Error(str::format("--set {} ({}): {}", i + 1, requests[i].locator.text(), edit.error().message));
+            return Error(str::format("--set {} ({}): {}", i + 1, lab::lineHead(requests[i]), edit.error().message));
         }
         report(i + 1, *edit);
     }
@@ -355,8 +355,10 @@ constexpr Form kRecipeForms[] = {
      .description = "edits of one file in one session, written under <folder> as <file> and <file>.recipe.json; "
                     "the locator is record=<chunk>, entity=<id> or walk=<field path> (a walk is followed by the "
                     "value alone), a value @<path> is the bytes of a file; a field the record lacks is put in at "
-                    "its place; \"copy entity=<id> position=<x,y,z>\", \"remove entity=<id>\" and \"add "
-                    "template=<global id> position=<x,y,z> [group=<name>]\" are lines as well; \"text=<key> "
+                    "its place; \"copy entity=<id> [position=<x,y,z>] [id=<id>] [keep-name]\", \"copy record=<chunk> "
+                    "[chunk=<chunk>] [name=<name>] [id=<id>]\", \"remove entity=<id>\", \"remove "
+                    "record=<chunk>\" and \"add template=<global id> position=<x,y,z> [group=<name>] [id=<id>] "
+                    "[rotation=<x,y,z,w>] [seed=<0..255>]\" are lines as well; \"text=<key> "
                     "<language> <text>\" sets a string (a pack or Language/<name>.8ld); \"texture=<chunk> @<picture>\" "
                     "or \"texture=<chunk> <pack>|<chunk>\" replaces the picture of a texture, the picture file "
                     "kept beside the recipe; --batch: every --set line "

@@ -239,6 +239,13 @@ glm::vec3 flyStep(const FlyInput& input, float baseSpeed, float dtSeconds)
     return glm::normalize(local) * speed * dtSeconds;
 }
 
+glm::vec2 flyLookTurn(const glm::vec2& dragPixels, float radiansPerPixel, FlyLookInvert invert)
+{
+    const float yawSign = invert.horizontal ? 1.0f : -1.0f;
+    const float pitchSign = invert.vertical ? 1.0f : -1.0f;
+    return {dragPixels.x * radiansPerPixel * yawSign, dragPixels.y * radiansPerPixel * pitchSign};
+}
+
 float flySpeedStep(float speed, int notches)
 {
     const float scaled = speed * std::pow(kFlySpeedStepFactor, static_cast<float>(notches));

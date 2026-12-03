@@ -1504,11 +1504,13 @@ void ViewportWidget::mouseMoveEvent(QMouseEvent* event)
         // no cursor grab or recentring, so a look this frame is just the
         // delta since the last one, the same as orbit's drag below
         if (m_buttons & Qt::RightButton) {
-            // the opposite sign of orbit's drag below: orbit's yaw/pitch are
-            // the direction from the target to the camera, so dragging right
-            // turns the box away from the cursor, while fly's are the look
-            // direction itself, so dragging right has to turn toward it
-            m_camera.look(static_cast<float>(delta.x()) * sensitivity, -static_cast<float>(delta.y()) * sensitivity);
+            // the view turns the way the hand goes (right to the right, up
+            // upwards) unless a setting inverts an axis; flyLookTurn() holds
+            // the signs
+            const glm::vec2 turn =
+                render::flyLookTurn(glm::vec2(static_cast<float>(delta.x()), static_cast<float>(delta.y())),
+                                    render::kFlyLookRadiansPerPixel, m_flyLookInvert);
+            m_camera.look(turn.x, turn.y);
         }
     } else if (m_buttons & Qt::LeftButton) {
         m_camera.orbit(-static_cast<float>(delta.x()) * sensitivity, static_cast<float>(delta.y()) * sensitivity);

@@ -157,7 +157,9 @@ A value of a path kind, and the file of a file-chunk, is one of:
 
 - `game:<path>`: below the game root;
 - `work:<path>`: below the work folder;
-- a relative path: below the game root when it is read, below the work folder when it is written;
+- a relative path: below the game root when it is read, or below the work folder when the game root holds no
+  such file and the work folder does (a file a call wrote before, such as a map of a mod folder); below the work
+  folder when it is written;
 - an absolute path.
 
 A path read has to lie under the game root, the work folder or a folder of `--read`; a path written under
@@ -168,6 +170,9 @@ exists and it is held again. Refused before any line runs, with the kind `path`:
 `..` that climbs out of them, a path relative to a drive or to the root of one (`C:file`, `\file`), the
 device namespace (`\\.\`, `\\?\`), a device name in any part of the path (`NUL`, `con.txt`, `COM1`, `LPT9`),
 a stream (`file.txt:name`), a wildcard, an empty path, `work:` without a work folder.
+
+The folder of a file a call writes (the kind out-file, such as `csv` of `map_csv`) is made below the work folder
+when it is not there, as a form that writes a folder (`mod_recipe`, `export`) makes that folder itself.
 
 ## The folders hold where a file is opened
 
@@ -211,9 +216,24 @@ What the server itself refuses or finds about a call is a result of the same sha
 |---|---|
 | `arguments` | a property the tool does not have, a required one missing, a value of the wrong type, a number that is none, a flag the form needs given false, an empty array, an optional argument left out in front of one given, a NUL character, a line longer than a command line |
 | `path` | a path refused (above), a cache without a work folder |
-| `too-large` | the document of the line is longer than `--max-result`; what the line wrote is written |
+| `too-large` | the document of the line is longer than `--max-result`, of a form that does not write, or of one that writes whose brief (below) is longer too; what the line wrote is written |
 | `timed-out` | the line ran past `--timeout` and was ended; a file it was writing may be cut short |
 | `child` | the line could not be started, or it ended without one JSON document on stdout (a crash): the message gives its exit code and the end of its stderr |
+
+A form that writes (`mod_recipe`, `mod_apply`, `map_csv`, `export` and the other tools of a work folder)
+whose document is longer than `--max-result` answers its brief instead, with `isError` as the line ended:
+
+| member | what |
+|---|---|
+| `brief` | `bytes`, the size of the document, and `limit`, the `--max-result` it passed |
+| every member of the document of at most 2 048 bytes, and `written` whole | as the document holds it: the files written, the counts, the file and its size |
+| `omitted` | each longer member by its name: its `bytes`, and its `items` when it is an array |
+| `created` | each entity or record a copy or an add made: its `label` and the `id` or the `chunk` it was given |
+
+Of a recipe the brief keeps `file`, `size` and `written`, gives `edits` and `recipe` in `omitted`, and in
+`created` every entity an `add` or a `copy` line made, with its id. A path a later call reads, such as the map
+of the mod folder for `map_csv`, is the one `written` names, or the same below the work folder
+(`mod/Maps/...`), which the call finds there when the game root holds no such file.
 
 ## The guide as resources
 

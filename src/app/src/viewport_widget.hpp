@@ -138,6 +138,10 @@ public:
     void setFlySpeed(float unitsPerSecond);
     [[nodiscard]] float flySpeed() const { return m_flySpeed; }
 
+    /// The settings that turn the look of the fly camera the other way; the
+    /// next drag of the right button takes them.
+    void setFlyLookInvert(render::FlyLookInvert invert) { m_flyLookInvert = invert; }
+
     /// Clear colour of the viewport. Remembered like the grid switch, because
     /// opening a document puts the scene's lighting back to its defaults; a
     /// map with an environment preset still lights and colours itself.
@@ -488,6 +492,7 @@ private:
     /// Held WASD/Q/E/Shift keys of Fly mode; sampled by the frame timer, which
     /// runs while any movement key of it is down (see syncFrameTimer()).
     render::FlyInput m_flyInput;
+    render::FlyLookInvert m_flyLookInvert;
     /// Base fly speed in world units per second, before the Shift boost;
     /// stepped by the mouse wheel while Fly is active.
     float m_flySpeed = kDefaultFlySpeed;

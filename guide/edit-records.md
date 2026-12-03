@@ -5,7 +5,8 @@ names, what each writes, and what the game was seen to take. A record of a pack 
 field inside it by the path or the name the schema gives it; a field anywhere in a pack, map, `.env` or `.spf`
 by a walk from the top list of the file. The entities of a map have a page of their own
 ([edit-maps](edit-maps.md)), and so do strings ([edit-text](edit-text.md)) and the controls of a window
-([edit-interface](edit-interface.md)).
+([edit-interface](edit-interface.md)). Every edit of this page goes into a mod folder too, the file and its
+recipe, as a line of `mod recipe --set` (the end of this page and [mods](mods.md)).
 
 ## Finding the record and the field
 

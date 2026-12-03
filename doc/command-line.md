@@ -517,7 +517,8 @@ that only read are tools, with it the forms that write are tools too and write b
 reads has to lie under the game root, the work folder or a folder of `--read`, one it writes under the work
 folder: the server refuses any other path value before a line runs, and the line itself is fenced to those
 folders wherever it opens a file (a picture named by `@<file>` in a line of `--set` too). One call runs at a
-time, within `--max-result` bytes (262 144 unless given) and `--timeout` seconds (600). It speaks the revisions
+time, within `--max-result` bytes (262 144 unless given; a form that writes and passes them answers in brief:
+the files written, the counts and the ids it gave) and `--timeout` seconds (600). It speaks the revisions
 `2025-11-25`, `2025-06-18` and `2024-11-05` of the protocol, which begin with `initialize`, and `2026-07-28`,
 whose requests each name their revision in their `_meta` and need no `initialize`; it tells the two eras apart
 by each message, so one server serves a client of either and one of both (`server/discover` first).

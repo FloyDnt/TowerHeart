@@ -214,6 +214,23 @@ TEST_CASE("the parser refuses a value an option lacks with the usage of the comm
     }
 }
 
+TEST_CASE("a value that starts with two dashes is refused with the spelling that carries it", "[cli]")
+{
+    // guide --search "--calls": the token is never the value; the reason names --search=<text>
+    cli::Args args;
+    const std::string error =
+        captured(stderr, "parse_error.txt", [&] { args = parsed({"guide", "--search", "--calls"}); });
+    CHECK(args.exitCode == 2);
+    CHECK(error.find("Option 'search' is missing an argument; a token that starts with two dashes is never its "
+                     "value: a value that starts so goes as --search=<text>") != std::string::npos);
+    const cli::Args spelled = argsOf({"guide", "--search=--calls"});
+    CHECK(spelled.exitCode == -1);
+    CHECK(spelled.get("search") == "--calls");
+    // a value missing at the end of the line keeps the short reason
+    const std::string bare = captured(stderr, "parse_error.txt", [&] { args = parsed({"guide", "--search"}); });
+    CHECK(bare.find("Option 'search' is missing an argument\n") != std::string::npos);
+}
+
 TEST_CASE("an option a command asks for that its description does not list is a fault of the tool", "[cli]")
 {
     const std::string path = scratchFile("th_cli_call_drift");

@@ -1549,6 +1549,59 @@ TEST_CASE("a fly step moves along the camera's own forward and right, boosted by
     CHECK(render::flyStep(render::FlyInput{}, speed, dt) == glm::vec3(0.0f));
 }
 
+namespace {
+
+/// forward() of a Fly camera that faces `facing` after a right-button drag of
+/// `drag` pixels with the look settings `invert`.
+glm::vec3 forwardAfterLook(const glm::vec3& facing, const glm::vec2& drag, render::FlyLookInvert invert)
+{
+    render::Camera camera;
+    camera.setMode(render::Camera::Mode::Fly);
+    camera.setLookDirection(facing);
+    const glm::vec2 turn = render::flyLookTurn(drag, render::kFlyLookRadiansPerPixel, invert);
+    camera.look(turn.x, turn.y);
+    return camera.forward();
+}
+
+/// The right of the view of a camera facing `facing`, as view() builds it.
+glm::vec3 rightOfView(const glm::vec3& facing)
+{
+    return glm::normalize(glm::cross(glm::normalize(facing), glm::vec3(0.0f, 1.0f, 0.0f)));
+}
+
+} // namespace
+
+TEST_CASE("a look drag in Fly mode turns the view the way the hand goes", "[render]")
+{
+    const glm::vec2 dragRight(20.0f, 0.0f);
+    const glm::vec2 dragUp(0.0f, -20.0f);
+    for (const glm::vec3& facing :
+         {glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.2f, -1.0f), glm::vec3(-0.6f, -0.3f, 0.7f)}) {
+        const glm::vec3 before = glm::normalize(facing);
+        const glm::vec3 right = rightOfView(facing);
+        // the view seen: a point on the right of the screen is the one the
+        // eye turns toward after a drag right; a drag up raises the view
+        CHECK(glm::dot(forwardAfterLook(facing, dragRight, {}) - before, right) > 0.01f);
+        CHECK(forwardAfterLook(facing, dragUp, {}).y > before.y + 0.01f);
+        // a drag along one axis leaves the other alone
+        CHECK(forwardAfterLook(facing, dragRight, {}).y == Approx(before.y).margin(1e-4f));
+        CHECK(std::abs(glm::dot(forwardAfterLook(facing, dragUp, {}) - before, right)) < 1e-4f);
+    }
+    // the setting of an axis turns that axis alone the other way
+    const glm::vec3 facing(1.0f, 0.0f, 0.0f);
+    const glm::vec3 right = rightOfView(facing);
+    CHECK(glm::dot(forwardAfterLook(facing, dragRight, {true, false}) - facing, right) < -0.01f);
+    CHECK(forwardAfterLook(facing, dragUp, {true, false}).y > 0.01f);
+    CHECK(glm::dot(forwardAfterLook(facing, dragRight, {false, true}) - facing, right) > 0.01f);
+    CHECK(forwardAfterLook(facing, dragUp, {false, true}).y < -0.01f);
+    CHECK(glm::dot(forwardAfterLook(facing, dragRight, {true, true}) - facing, right) < -0.01f);
+    CHECK(forwardAfterLook(facing, dragUp, {true, true}).y < -0.01f);
+    // a turn is in proportion to the drag
+    const glm::vec2 turn = render::flyLookTurn(glm::vec2(10.0f, -5.0f), 0.01f, {});
+    CHECK(turn.x == Approx(-0.1f));
+    CHECK(turn.y == Approx(0.05f));
+}
+
 TEST_CASE("the wheel steps fly speed on a geometric ladder, clamped to a sane range", "[render]")
 {
     const float speed = 10.0f;

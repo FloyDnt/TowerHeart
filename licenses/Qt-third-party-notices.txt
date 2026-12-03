@@ -6,7 +6,9 @@ installation the archive was built from names it: the name, the version, the cop
 (an SPDX expression; where Qt offers a choice, the components are used under any of the terms named), the
 place its source is published, and the files of this archive that contain it. Qt itself is used under the
 GNU LGPL v3 (licenses/LGPL-3.0.txt, with licenses/GPL-3.0.txt, which it refers to). The text of a licence
-named by an identifier of the form LicenseRef-... is given at the end of this file.
+named by an identifier of the SPDX licence list is in licenses/spdx/<identifier>.txt, once for all the
+components that name it, as the SPDX licence list publishes it; the text of a licence named by an
+identifier of the form LicenseRef-... is given at the end of this file.
 
 ----------------------------------------------------------------------------------------------------
 Adobe Glyph List For New Fonts

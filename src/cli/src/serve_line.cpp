@@ -64,9 +64,23 @@ Status checkNames(const std::string& value, const std::filesystem::path& full)
     return {};
 }
 
+/// The folder a bare relative path read is relative to: the game root, or the
+/// work folder when the game root holds no such file and the work folder does
+/// (a file a call of the server wrote before).
+std::filesystem::path readBase(const std::filesystem::path& path, const ServeFolders& folders)
+{
+    std::error_code error;
+    if (folders.work && !std::filesystem::exists(folders.gameRoot / path, error) &&
+        std::filesystem::exists(*folders.work / path, error)) {
+        return *folders.work;
+    }
+    return folders.gameRoot;
+}
+
 /// The folder a path value is relative to and what follows it: `game:` and
 /// `work:` name theirs, a bare relative path is relative to the game root when
-/// read, the work folder when written; an absolute path to nothing.
+/// read (the work folder for a file only it holds), the work folder when
+/// written; an absolute path to nothing.
 Result<std::filesystem::path> fullPath(std::string_view value, Access access, const ServeFolders& folders)
 {
     std::optional<std::filesystem::path> base;
@@ -91,7 +105,7 @@ Result<std::filesystem::path> fullPath(std::string_view value, Access access, co
         if (access == Access::Write && !folders.work) {
             return refusal(CallFault::Path, "a path written needs a work folder, and the server has none");
         }
-        base = access == Access::Read ? folders.gameRoot : *folders.work;
+        base = access == Access::Read ? readBase(path, folders) : *folders.work;
     }
     return *base / path;
 }
@@ -184,6 +198,13 @@ Result<std::string> valueText(const std::string& name, const json::Value& value,
     Result<std::filesystem::path> path = resolvedPath(value.asString(), access, folders);
     if (!path) {
         return Error(name + ": " + path.error().message, path.error().code);
+    }
+    // the folder of a file written is made below the work folder, as a form
+    // that writes a folder makes it itself
+    if (kind == Kind::OutFile) {
+        if (Status made = file::ensureDirectory(path->parent_path()); !made) {
+            return refusal(CallFault::Path, name + ": " + made.error().message);
+        }
     }
     return lineText(*path);
 }

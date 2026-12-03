@@ -13,7 +13,11 @@ language, in item 28 of a pack, in the items 82 to 85 and 90 of `System.psp`, an
 ```powershell
 thcli text "$game\Language\D1_MAIN.8ld" --key D1_MAIN@100@10
 thcli text $game --key SYSTEM_RPK@MAINMENU@NEW_GAME
+thcli text $game --search "Tower Heart" --lang english
 ```
+
+A line known by a word and not by its key is found by `--search`, which prints the key of every string that
+holds the text (see [texts](texts.md)).
 
 The line `table` of the answer names the table and the file it lives in (`D1_MAIN (D1_MAIN.8ld)`, `SYSTEM_RPK
 (Resources/Interface.prp item 28)`): that file is the one to edit.

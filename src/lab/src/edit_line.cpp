@@ -213,7 +213,8 @@ Result<EditValue> valueOfLine(std::string_view rest)
 }
 
 /// "script=<name> <source>": the source as typed, or "@<path>" the text of a
-/// file, which is read as Windows-1252 when it is not UTF-8.
+/// file, without a byte order mark in front, read as Windows-1252 when it is
+/// not UTF-8.
 Result<EditRequest> scriptLine(std::string_view first, EditLineReader& line)
 {
     EditRequest request;
@@ -226,7 +227,8 @@ Result<EditRequest> scriptLine(std::string_view first, EditLineReader& line)
     if (!value) {
         return value.error();
     }
-    request.value.text = value->fromFile ? str::utf8FromFileBytes(value->text) : std::move(value->text);
+    request.value.text =
+        value->fromFile ? str::utf8FromFileBytes(str::withoutUtf8ByteOrderMark(value->text)) : std::move(value->text);
     return request;
 }
 
@@ -417,6 +419,15 @@ EditLocator EditLocator::ofGroup(std::string group)
     out.kind = Kind::Group;
     out.group = std::move(group);
     return out;
+}
+
+std::string lineHead(const EditRequest& request)
+{
+    switch (request.kind) {
+    case EditRequest::Kind::Script: return std::string(kScriptPrefix) + request.script;
+    case EditRequest::Kind::Text: return std::string(kTextPrefix) + request.key;
+    default: return request.locator.text();
+    }
 }
 
 std::string EditLocator::text() const

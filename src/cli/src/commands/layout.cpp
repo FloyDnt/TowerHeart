@@ -233,6 +233,42 @@ int loadLayouts(const ui::LayoutLoader& loader, const std::vector<const containe
     return 0;
 }
 
+/// What the head of a window says beyond its facts: why the keys of the
+/// string tables stay as they are, and for the patch pack where the pictures
+/// of the base pack come from; each empty when there is nothing to say.
+struct HeadNotes
+{
+    std::string text;
+    std::string basePack;
+};
+
+constexpr std::string_view kBasePack = "Interface.prp";
+
+/// The base pack whose pictures the controls of the patch pack name by chunk:
+/// the Interface.prp beside the patch, else that of the installation (a patch
+/// in a mod folder has none beside it). None for any other pack; `note` says
+/// which pack was read, or that none was.
+std::optional<container::Pack> basePackOf(const std::filesystem::path& path, const std::filesystem::path& gameRoot,
+                                          std::string& note)
+{
+    if (!str::iequals(file::toUtf8(path.filename()), kPatchPack)) {
+        return std::nullopt;
+    }
+    std::vector<std::filesystem::path> places{path.parent_path() / std::filesystem::path(kBasePack)};
+    if (!gameRoot.empty()) {
+        places.push_back(gameRoot / "Resources" / std::filesystem::path(kBasePack));
+    }
+    for (const std::filesystem::path& place : places) {
+        if (Result<container::Pack> opened = container::Pack::open(place)) {
+            note = file::toUtf8(place) + ", whose pictures the controls name by chunk";
+            return std::move(*opened);
+        }
+    }
+    note = "not found beside the pack and no installation found above it, so its pictures stay unresolved "
+           "(--root <game root>)";
+    return std::nullopt;
+}
+
 /// Reads the string tables for the resolver; the note why the keys stay as they are, empty when read.
 std::string attachStrings(const std::filesystem::path& gameRoot, std::unique_ptr<text::LocalizationIndex>& strings,
                           exporter::LayoutResolver& resolver)
@@ -251,7 +287,7 @@ std::string attachStrings(const std::filesystem::path& gameRoot, std::unique_ptr
 
 /// Prints one window: the file, its head lines and its tree of controls.
 void printLayoutTree(const LayoutCommand& command, const ui::Layout& layout, const exporter::LayoutResolver& resolver,
-                     const std::string& textNote)
+                     const HeadNotes& notes)
 {
     line("file       : {}", file::toUtf8(command.path));
     line("window     : {}  ({}, global id {})", layout.name, layout.chunk, layout.globalId);
@@ -264,8 +300,11 @@ void printLayoutTree(const LayoutCommand& command, const ui::Layout& layout, con
     line("places     : by the alignment fields, as the game places a control at 1920 x 1080; the pixel fields "
          "beside where they differ");
     line("pictures   : by field; drawn where the game draws them, the frame 50 and the ground 51 with their chunk");
-    if (!textNote.empty()) {
-        line("text       : {}", textNote);
+    if (!notes.basePack.empty()) {
+        line("base pack  : {}", notes.basePack);
+    }
+    if (!notes.text.empty()) {
+        line("text       : {}", notes.text);
     }
     line("");
     for (const ui::Control& root : layout.roots) {
@@ -275,7 +314,7 @@ void printLayoutTree(const LayoutCommand& command, const ui::Layout& layout, con
 
 /// Prints the windows with their trees of controls, or their JSON document.
 void printLayouts(const LayoutCommand& command, const std::vector<ui::Layout>& layouts,
-                  const exporter::LayoutResolver& resolver, const std::string& textNote)
+                  const exporter::LayoutResolver& resolver, const HeadNotes& notes)
 {
     json::Value all = json::Value::array();
     bool first = true;
@@ -290,13 +329,13 @@ void printLayouts(const LayoutCommand& command, const std::vector<ui::Layout>& l
             line("");
         }
         first = false;
-        printLayoutTree(command, layout, resolver, textNote);
+        printLayoutTree(command, layout, resolver, notes);
     }
     if (command.asJson) {
         json::Value out = json::Value::object();
         out.set("file", file::toUtf8(command.path));
-        if (!textNote.empty()) {
-            out.set("textNote", textNote);
+        if (!notes.text.empty()) {
+            out.set("textNote", notes.text);
         }
         out.set("layouts", std::move(all));
         printJson(out);
@@ -314,13 +353,11 @@ int showLayouts(const LayoutCommand& command, const container::Pack& pack, const
 
     // the pictures of the pack, and of the base pack when this is the patch,
     // whose controls name records of the base by chunk
+    HeadNotes notes;
     ui::PictureIndex pictures(pack);
-    std::optional<container::Pack> base;
-    if (str::iequals(file::toUtf8(path.filename()), "Interface Patch.prp")) {
-        if (Result<container::Pack> basePack = container::Pack::open(path.parent_path() / "Interface.prp")) {
-            base = std::move(*basePack);
-            pictures.add(*base);
-        }
+    const std::optional<container::Pack> base = basePackOf(path, command.gameRoot, notes.basePack);
+    if (base) {
+        pictures.add(*base);
     }
     exporter::LayoutResolver resolver;
     resolver.pictures = &pictures;
@@ -334,12 +371,11 @@ int showLayouts(const LayoutCommand& command, const container::Pack& pack, const
 
     // the string tables are read only for a window that keys into them
     std::unique_ptr<text::LocalizationIndex> strings;
-    std::string textNote;
     if (needsText) {
-        textNote = attachStrings(command.gameRoot, strings, resolver);
+        notes.text = attachStrings(command.gameRoot, strings, resolver);
     }
 
-    printLayouts(command, layouts, resolver, textNote);
+    printLayouts(command, layouts, resolver, notes);
     return 0;
 }
 
@@ -353,7 +389,8 @@ constexpr Option kLayoutOptions[] = {
     {.name = "root",
      .kind = Kind::GameRoot,
      .placeholder = "<game root>",
-     .meaning = "the installation the string tables are read from; found above the pack unless given"},
+     .meaning = "the installation the string tables are read from, and the base pack whose pictures a patch "
+                "pack names when none lies beside it; found above the pack unless given"},
     kJsonOption,
 };
 constexpr Form kLayoutForms[] = {
@@ -363,8 +400,8 @@ constexpr Form kLayoutForms[] = {
                     "window, or for one window its tree of controls with their pixel fields in the 1920 x 1080 "
                     "design space, their pictures, fonts and text, and with --json the walk lab set follows to "
                     "each; every window says which copy the game reads (that of Interface Patch.prp where the "
-                    "patch carries the window again); a key of the string tables is read when the installation "
-                    "is found above the pack or by --root",
+                    "patch carries the window again); a key of the string tables, and a picture the patch pack "
+                    "takes from Interface.prp, is read when the installation is found above the pack or by --root",
      .arguments = kLayoutArguments,
      .options = kLayoutOptions},
 };

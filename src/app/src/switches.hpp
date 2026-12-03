@@ -89,7 +89,8 @@ namespace th::app {
 /// "show,level=warning,category=app,find=layout" raises the Console dock
 /// ("show") and sets its filter from the rest (see parseConsoleFilter; a bad
 /// field is logged and the filter is left as it was), --settings
-/// "show,grid=off,msaa=8,background=#404040,fly-speed=30,volume=40,
+/// "show,grid=off,msaa=8,background=#404040,fly-speed=30,
+/// fly-invert-horizontal=on,fly-invert-vertical=off,volume=40,
 /// export-preset=Unity,export-layout=flat,export-overwrite=on,
 /// log-level=debug" opens the Settings dialog ("show") and applies the rest
 /// for this run alone, without writing the store (a bad field is logged and

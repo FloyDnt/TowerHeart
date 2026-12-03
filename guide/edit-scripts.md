@@ -52,7 +52,8 @@ A walk is resolved on the bytes each time, so it survives an edit that moves the
 thcli script <file> <name> --source-file <file.lua> --out <copy> [--json]
 ```
 
-The source is a text file you write: UTF-8, or Windows-1252 when it is not UTF-8. The tool compiles it with Lua
+The source is a text file you write: UTF-8, or Windows-1252 when it is not UTF-8; a byte order mark in front of
+it, which `Set-Content -Encoding utf8` of Windows PowerShell 5.1 writes, is left out. The tool compiles it with Lua
 5.0.3 the way the stored chunk was compiled, and writes into a copy of the file the byte code, its size and,
 where the block keeps it, the source lines; every list above the block is laid out again. A condition is
 compiled to be checked and its source alone written. A compile error is refused with the line of the compiler
@@ -76,6 +77,32 @@ thcli script "$game\Resources\System.psp" "Unlock Tower Heart" --source-file "$w
 The export writes two files a script: `<name>.lua`, decompiled from the byte code, and `<name>.stored.lua`, the
 source the record keeps. The command prints the old and the new size of the byte code, the fields it recomputed
 (the size 22 and the lines 21 of the block) and what it read back from the copy.
+
+The `--out` of `script --source-file` is a file in a folder that is there already: a folder that is not is
+refused (`cannot create`), where `mod recipe` makes its `--out` folder itself.
+
+## From a script of a map to a file and back
+
+`script <file> <name> --source` prints the source with its lines numbered, which is for reading, not a file to
+edit. A file comes from the export of the map: it writes the scene of the map and, in a folder named after the
+map, each script record of item 25 as `<name>.lua` and `<name>.stored.lua`, as for a pack. The stored file,
+edited, goes back by `script --source-file` or by the `script=` line of a recipe; written back unchanged it gives
+the map byte for byte:
+
+```powershell
+thcli export $game --kind map --search "Tower.omp" --out "$work\tower"
+thcli script "$game\Maps\Tower\Tower.omp" "Msg - Tower Heart - On" --source-file "$work\tower\Maps\Tower\map\Tower\Msg - Tower Heart - On.stored.lua" --out "$work\Tower.same.omp"
+thcli mod recipe Maps/Tower/Tower.omp --game $game --set "script=39 @$work\tower\Maps\Tower\map\Tower\Msg - Tower Heart - On.stored.lua" --out "$work\mod-tower-script"
+```
+
+`--search "Tower.omp"` names the Tower alone (`Tower` would name `Tower_Dungeon.omp` and `Tower_Spawnpit.omp`
+too). The recipe names the script by its number among the records of item 25, 39, since a name with spaces is
+not one word of the line (`thcli script "$game\Maps\Tower\Tower.omp" 39` shows it). The other chunks of a map,
+its items 33 to 127 and its cutscene events, go out decompiled alone, as `chunk<n>.lua` with no name and no
+stored source, and a condition, kept as source alone, does not go out (the Tower: 158 records, 6 chunks of the
+map, 273 events and 85 conditions in `thcli script "$game\Maps\Tower\Tower.omp"`; 316 files of the records and
+279 `chunk<n>.lua` in the export). For those `--source` is the way to read the text, and the file is written by
+hand.
 
 **Seen in the game:**
 

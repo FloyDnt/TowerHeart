@@ -410,3 +410,29 @@ TEST_CASE("texture.picture refuses an --out inside the installation its pack lie
     CHECK(inside.error.find("--out lies inside the game folder") != std::string::npos);
     CHECK_FALSE(std::filesystem::exists(copy));
 }
+
+TEST_CASE("a script source that starts with a byte order mark is read without it, and a refused line is named",
+          "[cli][game]")
+{
+    const std::filesystem::path root = th::test::gameRootOrSkip();
+    const std::filesystem::path out = th::test::scratchFolder("th_cli_script_mark");
+    // the mark Windows PowerShell 5.1 writes in front of a file of -Encoding utf8
+    const std::filesystem::path marked = out / "marked.lua";
+    REQUIRE(file::writeAll(marked, asBytes("\xEF\xBB\xBFOpenGate(\"GATE_01\")\r\n")));
+    const std::string map = file::toUtf8(root / "Maps/Tower/Tower.omp");
+    const Ran set = dispatched(
+        {"script", map, "1", "--source-file", file::toUtf8(marked), "--out", file::toUtf8(out / "copy.omp")});
+    INFO(set.error);
+    CHECK(set.code == 0);
+    const Ran recipe = dispatched({"mod", "recipe", "Maps/Tower/Tower.omp", "--game", file::toUtf8(root), "--set",
+                                   "script=1 @" + file::toUtf8(marked), "--out", file::toUtf8(out / "mod")});
+    INFO(recipe.error);
+    CHECK(recipe.code == 0);
+
+    const std::filesystem::path broken = out / "broken.lua";
+    REQUIRE(file::writeAll(broken, asBytes("x = = 2\r\n")));
+    const Ran refused = dispatched({"mod", "recipe", "Maps/Tower/Tower.omp", "--game", file::toUtf8(root), "--set",
+                                    "script=1 @" + file::toUtf8(broken), "--out", file::toUtf8(out / "refused")});
+    CHECK(refused.code == 1);
+    CHECK(refused.error.find("--set 1 (script=1): line 1: ") != std::string::npos);
+}

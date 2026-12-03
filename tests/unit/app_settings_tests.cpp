@@ -54,6 +54,8 @@ TEST_CASE("the defaults are the ones the application starts with", "[app][settin
     CHECK(defaults.msaaSamples == 4);
     CHECK(defaults.background == "#1f2129");
     CHECK(defaults.flySpeed == Catch::Approx(15.0f));
+    CHECK_FALSE(defaults.flyInvertHorizontal);
+    CHECK_FALSE(defaults.flyInvertVertical);
     CHECK(defaults.soundVolume == 70);
     CHECK(defaults.exportPreset == "Custom");
     CHECK(defaults.exportLayout == ExportLayout::Mirror);
@@ -187,6 +189,8 @@ TEST_CASE("every field survives the trip through a store", "[app][settings]")
     written.msaaSamples = 8;
     written.background = "#404040";
     written.flySpeed = 37.5f;
+    written.flyInvertHorizontal = true;
+    written.flyInvertVertical = true;
     written.soundVolume = 40;
     written.exportPreset = "Unity";
     written.exportLayout = ExportLayout::Flat;
@@ -203,6 +207,8 @@ TEST_CASE("every field survives the trip through a store", "[app][settings]")
     CHECK(read.settings.msaaSamples == written.msaaSamples);
     CHECK(read.settings.background == written.background);
     CHECK(read.settings.flySpeed == Catch::Approx(written.flySpeed));
+    CHECK(read.settings.flyInvertHorizontal);
+    CHECK(read.settings.flyInvertVertical);
     CHECK(read.settings.soundVolume == written.soundVolume);
     CHECK(read.settings.exportPreset == written.exportPreset);
     CHECK(read.settings.exportLayout == written.exportLayout);
@@ -234,6 +240,8 @@ TEST_CASE("an empty store reads as the defaults", "[app][settings]")
     CHECK(read.settings.msaaSamples == defaults.msaaSamples);
     CHECK(read.settings.background == defaults.background);
     CHECK(read.settings.flySpeed == Catch::Approx(defaults.flySpeed));
+    CHECK(read.settings.flyInvertHorizontal == defaults.flyInvertHorizontal);
+    CHECK(read.settings.flyInvertVertical == defaults.flyInvertVertical);
     CHECK(read.settings.soundVolume == defaults.soundVolume);
     CHECK(read.settings.exportPreset == defaults.exportPreset);
     CHECK(read.settings.exportLayout == defaults.exportLayout);
@@ -251,6 +259,8 @@ TEST_CASE("a stored value that cannot be read is reported and left at the defaul
     store.set(app::settingsKey(SettingsField::LogLevel), "loud");
     store.set(app::settingsKey(SettingsField::GridVisible), "maybe");
     store.set(app::settingsKey(SettingsField::FlySpeed), "fast");
+    store.set(app::settingsKey(SettingsField::FlyInvertHorizontal), "sideways");
+    store.set(app::settingsKey(SettingsField::FlyInvertVertical), "2");
     store.set(app::settingsKey(SettingsField::SoundVolume), "");
     store.set(app::settingsKey(SettingsField::ExportPreset), "Maya");
     store.set(app::settingsKey(SettingsField::ExportLayout), "nested");
@@ -286,7 +296,8 @@ TEST_CASE("the switch reads every field it spells", "[app][settings]")
 {
     const Result<SettingsUpdate> update =
         app::parseSettingsSwitch("grid=off,msaa=8,volume=40,fly-speed=30,background=#404040,log-level=debug,"
-                                 "export-preset=Unity,export-layout=flat,export-overwrite=on");
+                                 "export-preset=Unity,export-layout=flat,export-overwrite=on,"
+                                 "fly-invert-horizontal=on,fly-invert-vertical=yes");
     REQUIRE(update);
     CHECK_FALSE(update->empty());
 
@@ -296,6 +307,8 @@ TEST_CASE("the switch reads every field it spells", "[app][settings]")
     CHECK(settings.msaaSamples == 8);
     CHECK(settings.soundVolume == 40);
     CHECK(settings.flySpeed == Catch::Approx(30.0f));
+    CHECK(settings.flyInvertHorizontal);
+    CHECK(settings.flyInvertVertical);
     CHECK(settings.background == "#404040");
     CHECK(settings.logLevel == Level::Debug);
     CHECK(settings.exportPreset == "Unity");
@@ -359,6 +372,36 @@ TEST_CASE("a value the switch cannot use is an error", "[app][settings]")
     CHECK_FALSE(app::parseSettingsSwitch("export-preset=Maya"));
     CHECK_FALSE(app::parseSettingsSwitch("export-layout=nested"));
     CHECK_FALSE(app::parseSettingsSwitch("export-overwrite=sometimes"));
+}
+
+TEST_CASE("the two look settings of the fly camera are keys of the switch, on or off", "[app][settings]")
+{
+    const Result<SettingsUpdate> both = app::parseSettingsSwitch("fly-invert-horizontal=on,fly-invert-vertical=off");
+    REQUIRE(both);
+    CHECK(both->flyInvertHorizontal == true);
+    CHECK(both->flyInvertVertical == false);
+    AppSettings settings = app::settingsDefaults();
+    settings.flyInvertVertical = true;
+    both->applyTo(settings);
+    CHECK(settings.flyInvertHorizontal);
+    CHECK_FALSE(settings.flyInvertVertical);
+
+    // one alone changes that one alone
+    const Result<SettingsUpdate> one = app::parseSettingsSwitch("fly-invert-vertical=on");
+    REQUIRE(one);
+    CHECK_FALSE(one->flyInvertHorizontal);
+    CHECK_FALSE(one->empty());
+
+    // a value that is neither on nor off is refused the way grid refuses it
+    const Result<SettingsUpdate> grid = app::parseSettingsSwitch("grid=maybe");
+    REQUIRE_FALSE(grid);
+    CHECK(grid.error().message == "grid is neither on nor off: maybe");
+    const Result<SettingsUpdate> horizontal = app::parseSettingsSwitch("fly-invert-horizontal=maybe");
+    REQUIRE_FALSE(horizontal);
+    CHECK(horizontal.error().message == "fly-invert-horizontal is neither on nor off: maybe");
+    const Result<SettingsUpdate> vertical = app::parseSettingsSwitch("fly-invert-vertical=2");
+    REQUIRE_FALSE(vertical);
+    CHECK(vertical.error().message == "fly-invert-vertical is neither on nor off: 2");
 }
 
 TEST_CASE("a bad field leaves the whole switch unused", "[app][settings]")
