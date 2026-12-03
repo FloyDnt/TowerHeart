@@ -278,10 +278,11 @@ std::string statText(const ClassStat& stat)
 /// The rule the census gives one class: a field more than half of its records
 /// carry is filled from the request (10, 11, 20, 21, 22, 23, and 60, 61 of a
 /// structure piece) or with the value at least half of its carriers hold;
-/// one every record carries that neither fills refuses the class; any other
-/// is left out. A class of fewer than four records is refused whatever it
-/// carries. The text is one line per field, "24 = 7f000000", "20 request",
-/// "12 out", or "refused 71".
+/// the light block of a point light (3080 of class 4) comes from its
+/// template; one every record carries that neither fills refuses the class;
+/// any other is left out. A class of fewer than four records is refused
+/// whatever it carries. The text is one line per field, "24 = 7f000000", "20
+/// request", "3080 template", "12 out", or "refused 71".
 std::vector<std::string> censusRule(const std::array<u8, 4>& flag, const ClassStat& stat)
 {
     std::vector<std::string> out;
@@ -297,6 +298,10 @@ std::vector<std::string> censusRule(const std::array<u8, 4>& flag, const ClassSt
                              (structure && (id == 60 || id == 61));
         if (request) {
             out.push_back(str::format("{} request", id));
+            continue;
+        }
+        if (flag[0] == 4 && flag[1] == 33 && id == 3080) {
+            out.push_back("3080 template");
             continue;
         }
         const auto [value, count] = field.majority();
@@ -335,6 +340,8 @@ std::vector<std::string> codeRule(const std::array<u8, 4>& flag)
     for (const lab::EntityFieldRule& field : rule->fields) {
         if (field.source == lab::EntityFieldSource::Default) {
             out.push_back(str::format("{} = {}", field.id, hexOf(field.value)));
+        } else if (field.source == lab::EntityFieldSource::TemplateBlock) {
+            out.push_back(str::format("{} template", field.id));
         } else {
             out.push_back(str::format("{} request", field.id));
         }
@@ -602,8 +609,8 @@ TEST_CASE("the fields every entity of a class carries settle the record of a new
     WARN("families" << lines << presence << "\nclasses refused " << refusedClasses << " of " << classes.size()
                     << ", entities of the classes ruled " << ruledEntities << mismatches);
     CHECK(mismatched == 0);
-    CHECK(refusedClasses == 27);
-    CHECK(ruledEntities == 75709);
+    CHECK(refusedClasses == 26);
+    CHECK(ruledEntities == 79413);
 }
 
 TEST_CASE("the fields of a record lie in one sequence per class, on the maps and in the packs", "[map][record][game]")

@@ -124,17 +124,7 @@ lab::TemplateLookup EditsPart::templateLookup() const
     if (!index) {
         return {};
     }
-    return [index](u32 id) -> std::optional<lab::TemplateFacts> {
-        const map::ObjectTemplate* found = index->find(id);
-        if (found == nullptr) {
-            return std::nullopt;
-        }
-        lab::TemplateFacts facts;
-        facts.id = found->id;
-        facts.flag = found->flag;
-        facts.name = found->name;
-        return facts;
-    };
+    return [index](u32 id) { return lab::templateFacts(*index, id); };
 }
 
 void EditsPart::startNextEdit(const std::string& file)

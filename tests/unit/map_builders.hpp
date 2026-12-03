@@ -118,10 +118,10 @@ inline Bytes entityRecord(u8 kind, u32 id, const Vec3& position, u32 linkId)
     return record(60, kind, fields);
 }
 
-/// A point light entity of class (4,33,70,0): the light block of field 3080
-/// the way the maps store it, one field of the eight left out so that the
-/// default of the struct shows.
-inline Bytes lightRecord(u32 id, const Vec3& position, u32 color, f32 radius, bool quadratic, i32 effect)
+/// The light block of a point light (field 3080 of an entity, 70 of its
+/// template) the way the maps store it, one field of the eight (3022) left
+/// out so that the default of the struct shows.
+inline Bytes lightBlock(u32 color, f32 radius, bool quadratic, i32 effect)
 {
     ListBuilder block;
     block.add(3020, u32Bytes(static_cast<u32>(effect)));
@@ -131,11 +131,17 @@ inline Bytes lightRecord(u32 id, const Vec3& position, u32 color, f32 radius, bo
     block.add(3025, vec3Bytes(0.0f, 2.5f, 0.0f));
     block.add(3026, Bytes{32});
     block.add(3027, f32Bytes(radius));
+    return block.build();
+}
+
+/// A point light entity of class (4,33,70,0) with the block of lightBlock().
+inline Bytes lightRecord(u32 id, const Vec3& position, u32 color, f32 radius, bool quadratic, i32 effect)
+{
     ListBuilder fields;
     fields.add(10, u32Bytes(id));
     fields.add(11, u32Bytes(0xFFFFFFFFu));
     fields.add(20, vec3Bytes(position.x, position.y, position.z));
-    fields.add(3080, block.build());
+    fields.add(3080, lightBlock(color, radius, quadratic, effect));
     return record(4, 33, fields);
 }
 

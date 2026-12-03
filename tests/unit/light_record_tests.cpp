@@ -2,6 +2,7 @@
 // the light block of field 3080 of an entity of (4,33,70,0) against field 70
 // of a template of (7,33,70,0), and the other fields every light carries.
 
+#include "edit_builders.hpp"
 #include "test_env.hpp"
 
 #include <th/container/list.hpp>
@@ -9,6 +10,7 @@
 #include <th/core/content_root.hpp>
 #include <th/core/file.hpp>
 #include <th/core/strings.hpp>
+#include <th/lab/edit_session.hpp>
 #include <th/map/map.hpp>
 #include <th/map/map_file.hpp>
 #include <th/map/template_index.hpp>
@@ -19,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -480,18 +483,30 @@ OtherFields otherFields(const std::vector<PlacedLight>& lights)
     return out;
 }
 
+/// The template index of the installation, built once for the run and kept
+/// between runs in the temp folder.
+const map::TemplateIndex& installationIndex(const std::filesystem::path& root)
+{
+    static std::unique_ptr<map::TemplateIndex> index;
+    if (!index) {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "towerheart_render";
+        std::filesystem::create_directories(dir);
+        Result<map::TemplateIndex> built = map::TemplateIndex::buildCached(filesOf(root, ContentKind::ResourcePack),
+                                                                           dir / "map_objects_templates.bin");
+        REQUIRE(built);
+        index = std::make_unique<map::TemplateIndex>(std::move(*built));
+    }
+    return *index;
+}
+
 /// The lights whose template the index of the installation finds as a record
 /// of another class than (7,33,70,0).
 size_t lightsTheIndexResolvesElsewhere(const std::filesystem::path& root, const std::vector<PlacedLight>& lights)
 {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "towerheart_render";
-    std::filesystem::create_directories(dir);
-    Result<map::TemplateIndex> index =
-        map::TemplateIndex::buildCached(filesOf(root, ContentKind::ResourcePack), dir / "map_objects_templates.bin");
-    REQUIRE(index);
+    const map::TemplateIndex& index = installationIndex(root);
     size_t out = 0;
     for (const PlacedLight& light : lights) {
-        const map::ObjectTemplate* found = index->find(light.templateId);
+        const map::ObjectTemplate* found = index.find(light.templateId);
         out += found == nullptr || found->flag != kLightTemplateClass ? 1 : 0;
     }
     return out;
@@ -545,4 +560,122 @@ TEST_CASE("the fields a point light carries besides its block", "[map][light][ga
     // 71303362 (Light- Normal) is also the id of the owl of the other pack of
     // pack id 17, and the index finds the owl for its 50 lights
     CHECK(lightsTheIndexResolvesElsewhere(root, lights) == 50);
+}
+
+namespace {
+
+/// The values of a light block read field by field, the way the map parser
+/// reads field 3080 (a field left out keeps the default of the struct).
+map::PointLight blockValues(const Bytes& block)
+{
+    map::PointLight out;
+    const std::map<u32, Bytes> fields = blockFields(block);
+    const auto number = [&](u32 id, auto& value) {
+        const auto found = fields.find(id);
+        if (found != fields.end() && found->second.size() >= sizeof(value)) {
+            std::memcpy(&value, found->second.data(), sizeof(value));
+        }
+    };
+    i32 effect = 0;
+    i32 quadratic = 1;
+    number(3020, effect);
+    number(3021, out.effectSpeed);
+    number(3022, out.effectValue);
+    number(3023, quadratic);
+    number(3024, out.color);
+    number(3025, out.offset);
+    number(3027, out.radius);
+    out.effect = static_cast<map::LightEffect>(effect);
+    out.quadratic = quadratic != 0;
+    out.color &= 0xFFFFFFu;
+    return out;
+}
+
+/// How many entities of the map before stand in the map after with the same
+/// bytes, group by group and place by place.
+size_t entitiesKept(const Bytes& beforeBytes, const map::Map& before, ByteSpan afterBytes, const map::Map& after)
+{
+    size_t kept = 0;
+    for (size_t g = 0; g < before.groups.size(); ++g) {
+        for (size_t e = 0; e < before.groups[g].entities.size(); ++e) {
+            const Span a = before.groups[g].entities[e].span;
+            const Span b = after.groups[g].entities[e].span;
+            kept += std::equal(beforeBytes.begin() + static_cast<std::ptrdiff_t>(a.offset),
+                               beforeBytes.begin() + static_cast<std::ptrdiff_t>(a.end),
+                               afterBytes.begin() + static_cast<std::ptrdiff_t>(b.offset),
+                               afterBytes.begin() + static_cast<std::ptrdiff_t>(b.end))
+                        ? 1
+                        : 0;
+        }
+    }
+    return kept;
+}
+
+/// The light the session added, checked against the block of its template.
+void checkAddedLight(const map::Entity& made, ByteSpan file, const map::ObjectTemplate& standard)
+{
+    CHECK(made.flag == kLightClass);
+    CHECK(made.templateId == standard.id);
+    CHECK(fieldIds(file, made.span) == std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 42, 3080});
+    REQUIRE(made.hasLight);
+    const map::PointLight values = blockValues(standard.lightBlock);
+    CHECK(made.light.color == values.color);
+    CHECK(made.light.radius == values.radius);
+    CHECK(made.light.quadratic == values.quadratic);
+    CHECK(made.light.effect == values.effect);
+    CHECK(made.light.effectSpeed == values.effectSpeed);
+    CHECK(made.light.effectValue == values.effectValue);
+    CHECK(made.light.offset.y == values.offset.y);
+    WARN(standard.name << ": colour " << values.color << ", radius " << values.radius << ", offset " << values.offset.y
+                       << ", block " << standard.lightBlock.size() << " bytes");
+}
+
+} // namespace
+
+TEST_CASE("a light added to the tower from its template is read back with the values of the template",
+          "[lab][edit][light][game]")
+{
+    const std::filesystem::path root = gameRootOrSkip();
+    const std::filesystem::path scratch = scratchFolder("th_light_add");
+    const map::TemplateIndex& index = installationIndex(root);
+    const lab::TemplateLookup lookup = [&index](u32 id) { return lab::templateFacts(index, id); };
+    Result<Bytes> tower = file::readAll(root / "Maps" / "Tower" / "Tower.omp");
+    REQUIRE(tower);
+    Result<map::Map> before = map::parseMap(*tower);
+    REQUIRE(before);
+    // 448, Point  Light - Standard of System.psp: the template of every light
+    // of the tower
+    const map::ObjectTemplate* standard = index.find(448);
+    REQUIRE(standard != nullptr);
+    CHECK(standard->flag == kLightTemplateClass);
+    REQUIRE_FALSE(standard->lightBlock.empty());
+    lab::EditSession session = sessionOf(*tower, "Maps/Tower/Tower.omp");
+    session.setTemplateLookup(lookup);
+    const lab::SessionEdit added = applied(session, *lab::parseEditRequest("add template=448 position=310.5,170,262"));
+    CHECK(added.className == "class (4,33,70,0)");
+    CHECK(added.request.newId == 33560316);
+    Result<map::Map> after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    REQUIRE(map::readMapFileLayout(session.bytes()));
+    const map::Entity* made = entityOf(*after, 33560316);
+    REQUIRE(made != nullptr);
+    checkAddedLight(*made, session.bytes(), *standard);
+    // the file parses whole and every other entity keeps its bytes
+    CHECK(after->groups[0].entities.size() == before->groups[0].entities.size() + 1);
+    CHECK(entitiesKept(*tower, *before, session.bytes(), *after) == 1042);
+    WARN("tower " << tower->size() << " -> " << session.bytes().size());
+    // the recipe replayed gives the same bytes
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", root);
+    REQUIRE(saved);
+    Result<lab::EditSession> again = lab::applyRecipeFile(saved->recipe, root, lookup);
+    REQUIRE(again);
+    CHECK(bytesOf(*again) == bytesOf(session));
+    // the id of the light template Light- Normal and of the owl of the other
+    // other pack of pack id 17, which the index keeps: refused, both named
+    Result<lab::SessionEdit> shared = session.apply(*lab::parseEditRequest("add template=71303362 position=1,2,3"));
+    REQUIRE_FALSE(shared);
+    const std::string& message = shared.error().message;
+    CHECK(message.find("Light- Normal (7,33,70,0) in Env Halfling - Dungeon 2.prp") != std::string::npos);
+    CHECK(message.find("owl (3,64,70,0) in Env Dwarf.prp") != std::string::npos);
+    WARN(message);
 }

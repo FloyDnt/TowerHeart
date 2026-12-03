@@ -149,10 +149,10 @@ name lists the ids). The record:
   hold. For the torch: `10 11 20 21 22 23 24 40 42`, 73 bytes, the fields of the nine torches of the forge in
   their order.
 
-Refused: a spawner (its field 42 names the entity it belongs to), a logic entity, a point light (every one
-carries its own light block), and the classes of fewer than four records or with a field every record carries
-that nothing fills: 27 of the 59 entity classes of the game, 32 classes (75 709 of the 89 782 entities) have a
-rule.
+Refused: a spawner (its field 42 names the entity it belongs to), a logic entity, and the classes of fewer than
+four records or with a field every record carries that nothing fills: 26 of the 59 entity classes of the game,
+33 classes (79 413 of the 89 782 entities) have a rule. A new point light starts with the values of its template: the light block
+of its field 70.
 
 **Seen in the game, gate 3 (2026-10-29):** the `Forge Torch` (template 163579186 of `Structures Tower -
 Rooms.prp`) placed at (310.5, 168, 262), entity 33560316, the map 2 165 278 to 2 165 359 bytes: on a new game

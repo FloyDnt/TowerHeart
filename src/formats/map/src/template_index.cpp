@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
@@ -37,7 +38,11 @@ inline constexpr u32 kSpawnerModel = 67;
 inline constexpr u32 kStates = 70;     // structures, props: the entries 40 to 47 and 60
 inline constexpr u32 kFirstState = 40; // state n is the entry 40 + n
 inline constexpr u32 kStateModel = 42; // of an entry: {20 chunk, 21 name}
+inline constexpr u32 kLightBlock = 70; // point lights: the light block
 } // namespace templateField
+
+/// The class of a point light template.
+inline constexpr std::array<u8, 4> kPointLightTemplateClass = {7, 33, 70, 0};
 
 /// Third flag byte of a template record. The other records of the namespace
 /// items (effects, editor side actions) carry other values.
@@ -175,6 +180,37 @@ void readDistances(ByteSpan data, const List& fields, ObjectTemplate& out)
     }
 }
 
+/// The template a namespace record of class (x,y,70,z) is; none for one
+/// without a global id.
+std::optional<ObjectTemplate> templateOf(ByteSpan data, const AssetRecord& record)
+{
+    const List& fields = record.record.list;
+    const Entry* idField = fields.find(templateField::kGlobalId);
+    if (!idField || idField->size() < 4) {
+        return std::nullopt;
+    }
+    ObjectTemplate entry;
+    try {
+        entry.id = container::readU32(data, *idField);
+    } catch (const ReadError&) {
+        return std::nullopt;
+    }
+    entry.flag = record.record.flag;
+    entry.chunk = record.chunk;
+    entry.name = record.name;
+    readModel(data, fields, entry);
+    readDistances(data, fields, entry);
+    if (entry.family() == EntityFamily::Structure || entry.family() == EntityFamily::DestructibleProp) {
+        entry.states = readTemplateStates(data, fields);
+    }
+    if (const Entry* block = fields.find(templateField::kLightBlock);
+        block != nullptr && entry.flag == kPointLightTemplateClass) {
+        const ByteSpan bytes = data.subspan(static_cast<size_t>(block->offset()), static_cast<size_t>(block->size()));
+        entry.lightBlock.assign(bytes.begin(), bytes.end());
+    }
+    return entry;
+}
+
 /// Reads the namespace records and the drawable chunks of one pack. A pack
 /// that fails to open is logged and contributes nothing; it was readable when
 /// the caller listed it, so this is a change on disk, not a reason to fail.
@@ -208,26 +244,9 @@ PackScan scanPack(const std::filesystem::path& file)
                 continue;
             }
             ++out.templateRecords;
-            const List& fields = record.record.list;
-            const Entry* idField = fields.find(templateField::kGlobalId);
-            if (!idField || idField->size() < 4) {
-                continue;
+            if (std::optional<ObjectTemplate> entry = templateOf(data, record)) {
+                out.templates.push_back(std::move(*entry));
             }
-            ObjectTemplate entry;
-            try {
-                entry.id = container::readU32(data, *idField);
-            } catch (const ReadError&) {
-                continue;
-            }
-            entry.flag = record.record.flag;
-            entry.chunk = record.chunk;
-            entry.name = record.name;
-            readModel(data, fields, entry);
-            readDistances(data, fields, entry);
-            if (entry.family() == EntityFamily::Structure || entry.family() == EntityFamily::DestructibleProp) {
-                entry.states = readTemplateStates(data, fields);
-            }
-            out.templates.push_back(std::move(entry));
         }
     }
 
@@ -275,6 +294,8 @@ bool readCachedTemplate(ByteReader& r, ObjectTemplate& entry)
         state.chunk = r.lengthString();
         state.name = r.lengthString();
     }
+    const ByteSpan block = r.bytes(r.u32v());
+    entry.lightBlock.assign(block.begin(), block.end());
     return true;
 }
 
@@ -295,6 +316,8 @@ void writeCachedTemplate(ByteWriter& w, const ObjectTemplate& entry)
         w.lengthString(state.chunk);
         w.lengthString(state.name);
     }
+    w.u32v(static_cast<u32>(entry.lightBlock.size()));
+    w.bytes(ByteSpan(entry.lightBlock));
 }
 
 /// Loads the cache written by a previous run. Damage of any kind answers with
@@ -444,6 +467,43 @@ const ObjectTemplate* TemplateIndex::find(u32 id) const
     return it == m_templates.end() ? nullptr : &it->second;
 }
 
+void TemplateIndex::takeTemplates(std::vector<ObjectTemplate>& templates, const std::filesystem::path& path,
+                                  std::set<u32>& duplicated, std::set<u32>& disagreed)
+{
+    for (ObjectTemplate& entry : templates) {
+        const u32 id = entry.id;
+        const std::string model = entry.modelChunk;
+        entry.sourceFile = path;
+        const auto [kept, inserted] = m_templates.try_emplace(id, std::move(entry));
+        if (inserted) {
+            continue;
+        }
+        // a copy of a template an earlier pack already provided; the copies
+        // often point at the pack's own copy of the geometry, which is why
+        // the disagreement is counted rather than resolved here
+        ++m_stats.duplicateRecords;
+        duplicated.insert(id);
+        if (kept->second.modelChunk != model) {
+            disagreed.insert(id);
+        }
+        if (kept->second.flag != entry.flag) {
+            m_otherClasses[id].push_back(std::move(entry));
+        }
+    }
+}
+
+std::vector<const ObjectTemplate*> TemplateIndex::otherClassesOf(u32 id) const
+{
+    std::vector<const ObjectTemplate*> out;
+    const auto it = m_otherClasses.find(id);
+    if (it != m_otherClasses.end()) {
+        for (const ObjectTemplate& record : it->second) {
+            out.push_back(&record);
+        }
+    }
+    return out;
+}
+
 const std::vector<std::filesystem::path>& TemplateIndex::modelPacksOf(const std::string& chunk) const
 {
     static const std::vector<std::filesystem::path> none;
@@ -522,8 +582,8 @@ Result<TemplateIndex> TemplateIndex::buildImpl(const std::vector<ContentFile>& p
         index.m_files.push_back(cf->path);
     }
 
-    std::unordered_set<u32> duplicated;
-    std::unordered_set<u32> disagreed;
+    std::set<u32> duplicated;
+    std::set<u32> disagreed;
     for (size_t i = 0; i < total; ++i) {
         const std::filesystem::path& path = index.m_files[i];
         index.m_stats.namespaceRecords += scans[i].namespaceRecords;
@@ -531,22 +591,7 @@ Result<TemplateIndex> TemplateIndex::buildImpl(const std::vector<ContentFile>& p
         if (!index.m_packFiles.emplace(scans[i].packId, path).second) {
             ++index.m_stats.packIdCollisions;
         }
-        for (ObjectTemplate& entry : scans[i].templates) {
-            const u32 id = entry.id;
-            const std::string model = entry.modelChunk;
-            entry.sourceFile = path;
-            if (index.m_templates.emplace(id, std::move(entry)).second) {
-                continue;
-            }
-            // a copy of a template an earlier pack already provided; the copies
-            // often point at the pack's own copy of the geometry, which is why
-            // the disagreement is counted rather than resolved here
-            ++index.m_stats.duplicateRecords;
-            duplicated.insert(id);
-            if (index.m_templates.find(id)->second.modelChunk != model) {
-                disagreed.insert(id);
-            }
-        }
+        index.takeTemplates(scans[i].templates, path, duplicated, disagreed);
     }
     index.m_stats.duplicateIds = duplicated.size();
     index.m_stats.modelDisagreements = disagreed.size();

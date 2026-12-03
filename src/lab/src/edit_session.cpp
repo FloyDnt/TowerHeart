@@ -11,6 +11,7 @@
 #include <th/map/map_file.hpp>
 #include <th/map/references.hpp>
 #include <th/map/script_index.hpp>
+#include <th/map/template_index.hpp>
 #include <th/text/localisation.hpp>
 
 #include <algorithm>
@@ -404,43 +405,58 @@ Result<SessionEdit> copyRequest(const EditableFile& file, const EditRequest& req
     return Error("a copy is made of an entity of a map (entity=<id>) or of a record of a pack (record=<chunk>)");
 }
 
-/// A new entity from a template put at the end of the entity list of a group
-/// of the map, its record built by the rule of its class (entityRecordBytes)
-/// with the id the rule gives when the request names none.
-Result<SessionEdit> addRequest(const EditableFile& file, const EditRequest& request, const TemplateLookup& templates)
+std::string classBytesText(const std::array<u8, 4>& flag)
 {
-    if (request.locator.kind != EditLocator::Kind::Group) {
-        return Error("a new entity goes into a group of a map (group=<name>)");
-    }
+    return str::format("({},{},{},{})", static_cast<int>(flag[0]), static_cast<int>(flag[1]), static_cast<int>(flag[2]),
+                       static_cast<int>(flag[3]));
+}
+
+/// The template an add names, through the lookup of the session; refused for
+/// an id that records of two classes carry, since the record the index keeps
+/// may not be the one the request means.
+Result<TemplateFacts> addTemplate(const EditRequest& request, const TemplateLookup& templates)
+{
     if (!templates) {
         return Error("the session has no template index to find the template by its global id");
     }
     if (request.templateId == 0 || request.templateId == 0xFFFFFFFFu) {
         return Error("add takes the global id of a template (template=<id>)");
     }
-    const std::optional<TemplateFacts> facts = templates(request.templateId);
+    std::optional<TemplateFacts> facts = templates(request.templateId);
     if (!facts) {
         return Error(
             str::format("no pack of the installation holds a template with the global id {}", request.templateId));
     }
-    const std::optional<std::array<u8, 4>> flag = entityClassOfTemplate(facts->flag);
-    if (!flag) {
-        return Error(str::format("no entity of the 37 maps of the game was placed from a template of class "
-                                 "({},{},{},{}), so the class of the entity is not known",
-                                 static_cast<int>(facts->flag[0]), static_cast<int>(facts->flag[1]),
-                                 static_cast<int>(facts->flag[2]), static_cast<int>(facts->flag[3])));
+    if (!facts->otherClasses.empty()) {
+        std::string records = str::format("{} {} in {}", facts->name, classBytesText(facts->flag), facts->pack);
+        for (const std::string& other : facts->otherClasses) {
+            records += "; " + other;
+        }
+        return Error(str::format("records of two classes carry the global id {} ({}), so add builds no entity from "
+                                 "it; an entity of that template is made by a copy of one that stands (copy "
+                                 "entity=<id>)",
+                                 request.templateId, records));
     }
-    Result<map::Map> parsed = parsedMap(file);
-    if (!parsed) {
-        return parsed.error();
+    return std::move(*facts);
+}
+
+/// What the new entity of an add is made from: the class by the table, the
+/// id asked for or the next free one, the position, rotation and seed of the
+/// request, the light block of a point light template.
+Result<NewEntity> newEntityOf(const EditRequest& request, const TemplateFacts& facts, const map::Map& parsed)
+{
+    const std::optional<std::array<u8, 4>> flag = entityClassOfTemplate(facts.flag);
+    if (!flag) {
+        return Error(str::format("no entity of the 37 maps of the game was placed from a template of class {}, so "
+                                 "the class of the entity is not known",
+                                 classBytesText(facts.flag)));
     }
     NewEntity entity;
     entity.templateId = request.templateId;
     entity.flag = *flag;
-    entity.id = request.newId;
-    if (entity.id == 0) {
-        entity.id = map::nextFreeId(*parsed);
-    } else if (map::carriesId(*parsed, entity.id)) {
+    entity.lightBlock = facts.lightBlock;
+    entity.id = request.newId != 0 ? request.newId : map::nextFreeId(parsed);
+    if (request.newId != 0 && map::carriesId(parsed, entity.id)) {
         return Error(str::format("a record of the map already carries the id {}", entity.id));
     }
     if (request.position.empty()) {
@@ -458,13 +474,36 @@ Result<SessionEdit> addRequest(const EditableFile& file, const EditRequest& requ
         }
         entity.rotation = *rotation;
     }
+    if (request.seed > 255) {
+        return Error(str::format("the seed {} does not fit the byte of field 41 (0 to 255)", request.seed));
+    }
     if (request.seed >= 0) {
-        if (request.seed > 255) {
-            return Error(str::format("the seed {} does not fit the byte of field 41 (0 to 255)", request.seed));
-        }
         entity.seed = static_cast<u8>(request.seed);
     }
-    Result<NewEntityRecord> record = entityRecordBytes(entity);
+    return entity;
+}
+
+/// A new entity from a template put at the end of the entity list of a group
+/// of the map, its record built by the rule of its class (entityRecordBytes)
+/// with the id the rule gives when the request names none.
+Result<SessionEdit> addRequest(const EditableFile& file, const EditRequest& request, const TemplateLookup& templates)
+{
+    if (request.locator.kind != EditLocator::Kind::Group) {
+        return Error("a new entity goes into a group of a map (group=<name>)");
+    }
+    Result<TemplateFacts> facts = addTemplate(request, templates);
+    if (!facts) {
+        return facts.error();
+    }
+    Result<map::Map> parsed = parsedMap(file);
+    if (!parsed) {
+        return parsed.error();
+    }
+    Result<NewEntity> entity = newEntityOf(request, *facts, *parsed);
+    if (!entity) {
+        return entity.error();
+    }
+    Result<NewEntityRecord> record = entityRecordBytes(*entity);
     if (!record) {
         return record.error();
     }
@@ -480,7 +519,7 @@ Result<SessionEdit> addRequest(const EditableFile& file, const EditRequest& requ
     out.request = request;
     out.request.field.clear();
     out.request.value = EditValue{};
-    out.request.newId = entity.id;
+    out.request.newId = entity->id;
     out.fieldName = "add";
     out.subject = facts->name.empty() ? str::format("template {}", facts->id) : facts->name;
     out.className = record->scope;
@@ -488,7 +527,7 @@ Result<SessionEdit> addRequest(const EditableFile& file, const EditRequest& requ
     for (const std::string& left : record->leftOut) {
         out.fields.push_back("left out: " + left);
     }
-    takeRecordEdit(out, *inserted, "none", str::format("entity {}", entity.id));
+    takeRecordEdit(out, *inserted, "none", str::format("entity {}", entity->id));
     return out;
 }
 
@@ -1781,6 +1820,25 @@ Result<EditSession> applyRecipeFile(const std::filesystem::path& recipe, const s
         }
     }
     return applyRecipe(*parsed, RecipeFolders{gameRoot, modRoot}, std::move(templates));
+}
+
+std::optional<TemplateFacts> templateFacts(const map::TemplateIndex& index, u32 globalId)
+{
+    const map::ObjectTemplate* found = index.find(globalId);
+    if (found == nullptr) {
+        return std::nullopt;
+    }
+    TemplateFacts facts;
+    facts.id = found->id;
+    facts.flag = found->flag;
+    facts.name = found->name;
+    facts.pack = file::toUtf8(found->sourceFile.filename());
+    facts.lightBlock = found->lightBlock;
+    for (const map::ObjectTemplate* other : index.otherClassesOf(globalId)) {
+        facts.otherClasses.push_back(str::format("{} {} in {}", other->name, classBytesText(other->flag),
+                                                 file::toUtf8(other->sourceFile.filename())));
+    }
+    return facts;
 }
 
 } // namespace th::lab

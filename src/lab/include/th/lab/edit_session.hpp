@@ -18,6 +18,10 @@
 #include <string_view>
 #include <vector>
 
+namespace th::map {
+class TemplateIndex;
+} // namespace th::map
+
 namespace th::lab {
 
 /// Where an edit of a session lands, named by what survives every edit in
@@ -176,7 +180,18 @@ struct TemplateFacts
     u32 id = 0;
     std::array<u8, 4> flag{};
     std::string name;
+    std::string pack; // the file name of the pack that holds the record
+    /// Field 70 of a point light template as stored, which a new light takes
+    /// as its field 3080; empty for every other template.
+    Bytes lightBlock;
+    /// The records of other classes that carry the same global id, "owl
+    /// (3,64,70,0) in Env Halfling.prp"; an add from such an id is refused.
+    std::vector<std::string> otherClasses;
 };
+
+/// The facts of the template the index finds by its global id; none when no
+/// pack of the index carries it.
+[[nodiscard]] std::optional<TemplateFacts> templateFacts(const map::TemplateIndex& index, u32 globalId);
 
 /// Finds a template by its global id for the add requests of a session; the
 /// index of the installation behind it is the caller's (the session reads one
