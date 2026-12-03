@@ -581,7 +581,8 @@ void ScriptDocument::startEditingAsAsked(const std::string& edit)
         log::warning("app", "the script text does not read: {}", source.error().message);
         return;
     }
-    startEditing(asQt(str::utf8FromFileBytes(asText(*source))));
+    // the byte order mark an editor may write in front is no part of the source
+    startEditing(asQt(str::utf8FromFileBytes(str::withoutUtf8ByteOrderMark(asText(*source)))));
 }
 
 void ScriptDocument::stopEditing()
