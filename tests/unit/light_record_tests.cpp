@@ -667,14 +667,15 @@ TEST_CASE("a light added to the tower from its template is read back with the va
     // the file parses whole and every other entity keeps its bytes
     CHECK(after->groups[0].entities.size() == before->groups[0].entities.size() + 1);
     CHECK(entitiesKept(*tower, *before, session.bytes(), *after) == 1042);
-    WARN("tower " << tower->size() << " -> " << session.bytes().size());
+    // 2 165 278 -> 2 165 477 bytes
+    CHECK(session.bytes().size() == tower->size() + 199);
     // the recipe replayed gives the same bytes
     Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", root);
     REQUIRE(saved);
     Result<lab::EditSession> again = lab::applyRecipeFile(saved->recipe, root, lookup);
     REQUIRE(again);
     CHECK(bytesOf(*again) == bytesOf(session));
-    // the id of the light template Light- Normal and of the owl of the other
+    // the id of the light template Light- Normal and of the owl of the
     // other pack of pack id 17, which the index keeps: refused, both named
     Result<lab::SessionEdit> shared = session.apply(*lab::parseEditRequest("add template=71303362 position=1,2,3"));
     REQUIRE_FALSE(shared);
@@ -682,6 +683,13 @@ TEST_CASE("a light added to the tower from its template is read back with the va
     CHECK(message.find("Light- Normal (7,33,70,0) in Env Halfling - Dungeon 2.prp") != std::string::npos);
     CHECK(message.find("owl (3,64,70,0) in Env Dwarf.prp") != std::string::npos);
     WARN(message);
+    // the same for the id Light-Fire and the burned wheat share
+    Result<lab::SessionEdit> fire = session.apply(*lab::parseEditRequest("add template=71303364 position=1,2,3"));
+    REQUIRE_FALSE(fire);
+    CHECK(fire.error().message.find("Light-Fire (97,70,70,0) in Env Halfling - Dungeon 2.prp") != std::string::npos);
+    CHECK(fire.error().message.find("Wheat_burned (23,70,70,0) in Env Halfling.prp") != std::string::npos);
+    // neither refusal changed the file
+    CHECK(bytesOf(*again) == bytesOf(session));
 }
 
 namespace {
@@ -829,6 +837,8 @@ TEST_CASE("a light of the tower moved keeps its block and the scene light goes w
     CHECK(light->light.position.z == 160.25f);
     CHECK(light->light.position.y - moved->position.y == look.position.y - standing->position.y);
     CHECK(light->light.color == look.color);
+    // and so does its marker
+    CHECK(markerAt(tower.scene, kTowerLight) == light->light.position);
 }
 
 TEST_CASE("a light of the tower removed is gone from the file and from the scene", "[lab][edit][light][game]")
@@ -883,7 +893,14 @@ TEST_CASE("each field of the light block of a light of the tower is set by its w
     TowerLights tower = towerLights(gameRootOrSkip());
     const map::Entity* standing = entityOf(tower.before, kTowerLight);
     REQUIRE(standing != nullptr);
-    const render::ScenePointLight before = sceneLight(tower.scene, kTowerLight)->light;
+    const render::MapPointLight* shed = sceneLight(tower.scene, kTowerLight);
+    REQUIRE(shed != nullptr);
+    const render::ScenePointLight before = shed->light;
+    // the falloff, the effect and the offset set below are not the ones the
+    // light stands with
+    REQUIRE(standing->light.quadratic);
+    REQUIRE(standing->light.effect == map::LightEffect::None);
+    REQUIRE(standing->light.offset.y != 5.0f);
     // the colour, red in the low byte, as #RRGGBB
     map::Entity lit = setLightField(tower, "3080/3024", "#00FF00");
     CHECK(lit.light.color == 0x00FF00u);
@@ -902,4 +919,27 @@ TEST_CASE("each field of the light block of a light of the tower is set by its w
     CHECK(tower.session.bytes().size() == tower.bytes.size());
     CHECK(entitiesKept(tower.bytes, tower.before, tower.session.bytes(), parsedAfter(tower.session)) == 1041);
     CHECK(tower.scene.lights.size() == 102);
+}
+
+TEST_CASE("a field of the light block that a light of the tower lacks is not put in", "[lab][edit][light][game]")
+{
+    TowerLights tower = towerLights(gameRootOrSkip());
+    // 33555935 keeps no offset: one of the 19 lights of the installation
+    // whose block leaves 3025 out
+    constexpr u32 kBareLight = 33555935;
+    const std::map<u32, Bytes> block = blockFields(entityField(tower.bytes, tower.before, kBareLight, 3080));
+    REQUIRE(block.contains(3027));
+    REQUIRE_FALSE(block.contains(3025));
+    Result<lab::SessionEdit> offset = tower.session.apply(*lab::parseEditRequest("entity=33555935 3080/3025 0,5,0"));
+    REQUIRE_FALSE(offset);
+    CHECK(offset.error().message.find("3080/3025 lies below the record's own list") != std::string::npos);
+    CHECK(tower.session.bytes().size() == tower.bytes.size());
+    // a field the same block holds is set as on any light
+    const lab::SessionEdit radius = applied(tower.session, *lab::parseEditRequest("entity=33555935 3080/3027 30"));
+    CHECK(radius.request.field == "3080/3027");
+    CHECK(tower.session.bytes().size() == tower.bytes.size());
+    const map::Map after = parsedAfter(tower.session);
+    const map::Entity* bare = entityOf(after, kBareLight);
+    REQUIRE(bare != nullptr);
+    CHECK(bare->light.radius == 30.0f);
 }
