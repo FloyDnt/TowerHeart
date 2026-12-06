@@ -530,8 +530,9 @@ its duration is not positive. Actors stand still: their paths are not in the fil
   Scripts enable zones by name.
 - A point light `(4,33,70,0)` (3 704 entities) keeps in field 3080 an effect (none, flicker, fade), a falloff
   (quadratic on 3 202, else linear), a colour, an offset upwards and a radius 1 to 31. `map --entities` prints
-  them; adding, copying and changing a light is in [edit-maps](edit-maps.md#lights). No light maps are baked (none among the leaves of the environment packs, and a cell keeps no vertex
-  colour); not proven: the engine lights each frame.
+  them; adding, copying and changing a light is in [edit-maps](edit-maps.md#lights). No light maps are baked
+  (none among the leaves of the environment packs, and a cell keeps no vertex colour); not proven: the engine
+  lights each frame.
 - The water level is field 36 of the terrain, on 20 maps. The other 17 store none and no file of the
   installation holds one for them; the game probably uses a default of its own (not proven). The tool guesses
   basins on those maps from the paint of the river banks; that is not a fact of the format.

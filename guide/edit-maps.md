@@ -196,21 +196,23 @@ thcli mod recipe Maps/Tower/Tower.omp --game $game --set "entity=33555612 3080/3
   radius of their own and 2 405 a colour of their own; set them after the add. No light of the maps stands
   unturned, and a new light does unless `--rotation` is given. Global id 71303362 is carried by the light
   template `Light- Normal` and by an owl, and 71303364 by `Light-Fire` and `Wheat_burned`. An add from either id
-  is refused, with both records named; a light of that template is made by a copy of one that stands.
+  is refused, with both records named; an entity of either template is made by a copy of one that stands.
 - **Copy.** `lab copy` of a light keeps field 3080 byte for byte.
 - **Move and remove.** These are the same as for any entity; the light goes with its entity.
 - **Change.** `lab set --field 3080/<field>` sets one field of the block; a field the light holds is set in
-  place and the file keeps its size. A field the light lacks (3021 on one light, 3025 on 19) is put in. Several
-  fields at once are lines of one recipe (the last line).
+  place and the file keeps its size. A field the light lacks (3021 on one light, 3025 on 19) is not put in: the
+  set is refused. Several fields at once are lines of one recipe (the last line).
 
 In the window:
 
 - *Edit > Add entity...* (Ctrl+Shift+A) lists the light templates as "point light". A light template dragged
   from Assets onto the map also adds a light; the new light is the selection, with its marker.
-- *Edit > Copy entity*, *Delete entity...* and a drag of the selection copy, remove and move a light.
+- *Edit > Copy entity* copies the selected light and *Delete entity...* removes it; a drag with the left button
+  moves it.
 - The Inspector lists the fields of the selected entity. Field `[3080]` opens on its fields; a double click or F2
   edits one.
-- The light on the terrain and the marker follow each of these edits without reading the map again.
+- The light on the terrain and the marker follow each of these edits. The map is read again for one of them
+  alone: an add of a template no entity of the map names yet.
 
 The window lights the terrain alone, not the models, from the five lights nearest the camera. The pass is the
 one the game's terrain shader has, but how the game turns a radius and a falloff into its numbers is not in the
