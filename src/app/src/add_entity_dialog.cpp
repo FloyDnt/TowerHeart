@@ -19,10 +19,21 @@ namespace th::app {
 
 namespace {
 
-/// The family of a template as the second class byte names it.
-const char* familyName(map::EntityFamily family)
+/// What the record of a new entity holds, and which classes are refused.
+constexpr const char* kHint =
+    "The record takes the fields every entity of the template's class carries. A spawner, a logic entity and a few "
+    "rare classes are refused: every one of them carries a field nothing here fills. A point light starts with the "
+    "values of its template; most lights of the game hold a radius and a colour of their own, set in the Inspector "
+    "after the add.";
+
+/// The family of a template as the second class byte names it; a point light
+/// template, class (7,33,70,0), by its own name.
+const char* familyName(const map::ObjectTemplate& tpl)
 {
-    switch (family) {
+    if (!tpl.lightBlock.empty()) {
+        return "point light";
+    }
+    switch (tpl.family()) {
     case map::EntityFamily::Object: return "object";
     case map::EntityFamily::Structure: return "structure";
     case map::EntityFamily::DestructibleProp: return "destructible prop";
@@ -81,9 +92,7 @@ AddEntityDialog::AddEntityDialog(const map::TemplateIndex& templates, const std:
     m_position->setToolTip(QStringLiteral("Where the entity stands, x, y, z; the field starts with the centre of the "
                                           "view on the ground"));
 
-    m_hint = new QLabel(QStringLiteral("The record takes the fields every entity of the template's class carries. "
-                                       "A spawner, a logic entity, a point light and a few rare classes are refused: "
-                                       "every one of them carries a field nothing here fills."));
+    m_hint = new QLabel(QString::fromLatin1(kHint));
     m_hint->setWordWrap(true);
     m_hint->setObjectName(QStringLiteral("hint"));
 
@@ -122,7 +131,7 @@ void AddEntityDialog::refilter()
             continue;
         }
         auto* item = new QListWidgetItem(
-            QStringLiteral("%1   (%2, id %3)").arg(name, QString::fromLatin1(familyName(tpl->family())), id));
+            QStringLiteral("%1   (%2, id %3)").arg(name, QString::fromLatin1(familyName(*tpl)), id));
         item->setData(Qt::UserRole, static_cast<unsigned>(tpl->id));
         item->setToolTip(
             QStringLiteral("%1\nglobal id %2, class (%3,%4,%5,%6), model %7\n%8")

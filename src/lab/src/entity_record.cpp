@@ -1,3 +1,4 @@
+#include <th/container/list.hpp>
 #include <th/container/writer.hpp>
 #include <th/core/strings.hpp>
 #include <th/lab/entity_record.hpp>
@@ -449,12 +450,15 @@ Status itemFields(EntityRecordRule& rule)
     return Status::success();
 }
 
-/// Lights and zones: 3 905 placed; the point lights (class 4, 3 704 of them)
-/// all carry the light block 3080, which varies.
+/// Lights and zones: 3 905 placed. The point lights (class 4, 3 704 of them)
+/// all carry the light block 3080 with the fields of the block of their
+/// template, 327 of them its values byte for byte; a new one starts with the
+/// block of its template. 24 is 127 on 1 705 of the 2 891 lights that carry it.
 Status lightFields(EntityRecordRule& rule)
 {
     rule.fields = placedBase(true, true, true, true);
     switch (rule.flag[0]) {
+    case 4: rule.fields.push_back(from(3080, EntityFieldSource::TemplateBlock)); break;
     case 0:
         rule.leftOut.push_back("63 (the inner radius of the zone) on 93 of 128, no value on half of them");
         rule.leftOut.push_back("64 (the outer radius of the zone) on 93 of 128, no value on half of them");
@@ -463,7 +467,6 @@ Status lightFields(EntityRecordRule& rule)
         rule.fields = placedBase(true, false, false, false);
         rule.leftOut.push_back("24 (the cull group) on 62 of 71, no value on half of them");
         break;
-    case 4: return refused(rule.flag, "point light", "field 3080, the light block");
     case 27: return tooFew(rule.flag, 1, "field 60");
     case 31: return tooFew(rule.flag, 1, "field 40");
     default:
@@ -726,6 +729,11 @@ MadeField madeField(const EntityFieldRule& field, const NewEntity& entity, std::
                 str::format("23 navigation cell: {} (twice z, rounded down)", navigationCell(entity.position.z))};
     case EntityFieldSource::StructureCell: return structureCellField(entity);
     case EntityFieldSource::QuarterTurns: return quarterTurnsField(entity);
+    case EntityFieldSource::TemplateBlock:
+        return {field.id, entity.lightBlock,
+                str::format("3080 light block: {} bytes, field 70 of the template (a new light starts with the values "
+                            "of its template)",
+                            entity.lightBlock.size())};
     case EntityFieldSource::Default: break;
     }
     return defaultField(field, scope);
@@ -746,6 +754,30 @@ Status placeInFamilyOrder(const std::array<u8, 4>& flag, MadeField field, std::v
                                  static_cast<int>(flag[1]), field.id));
     }
     fields.insert(fields.begin() + static_cast<std::ptrdiff_t>(*index), std::move(field));
+    return Status::success();
+}
+
+/// The light block a point light takes from its template: a list, given
+/// exactly when the rule of the class takes one.
+Status checkLightBlock(const EntityRecordRule& rule, const Bytes& block)
+{
+    const bool takes = std::any_of(rule.fields.begin(), rule.fields.end(), [](const EntityFieldRule& field) {
+        return field.source == EntityFieldSource::TemplateBlock;
+    });
+    if (!takes) {
+        if (!block.empty()) {
+            return Error(str::format("an entity of {} carries no light block; only a point light of (4,33,70,0) "
+                                     "takes the block of its template",
+                                     rule.scope));
+        }
+        return Status::success();
+    }
+    if (block.empty()) {
+        return Error("the template keeps no light block in its field 70, which a new point light starts with");
+    }
+    if (!container::parseList(ByteSpan(block), Span{0, block.size()})) {
+        return Error("field 70 of the template is no list, so it is no light block");
+    }
     return Status::success();
 }
 
@@ -788,6 +820,9 @@ Result<NewEntityRecord> entityRecordBytes(const NewEntity& entity)
     Result<EntityRecordRule> rule = entityRecordRule(entity.flag);
     if (!rule) {
         return rule.error();
+    }
+    if (Status status = checkLightBlock(*rule, entity.lightBlock); !status) {
+        return status.error();
     }
     NewEntityRecord out;
     out.scope = rule->scope;

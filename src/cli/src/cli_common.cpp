@@ -604,15 +604,7 @@ lab::TemplateLookup templateLookupOf(const std::filesystem::path& gameRoot)
         if (!index) {
             return std::nullopt;
         }
-        const map::ObjectTemplate* found = index->find(id);
-        if (found == nullptr) {
-            return std::nullopt;
-        }
-        lab::TemplateFacts facts;
-        facts.id = found->id;
-        facts.flag = found->flag;
-        facts.name = found->name;
-        return facts;
+        return lab::templateFacts(*index, id);
     };
 }
 

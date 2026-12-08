@@ -2,8 +2,9 @@
 
 How `lab set`, `lab copy`, `lab remove` and `lab add` change the entities of a map, what each writes, and what
 the game was seen to take. The edits: a field, a position, a turn, a copy, a removal, a new entity from a
-template. Every gate of a map was played on the Tower, `Maps/Tower/Tower.omp`. The scripts of a map have a page
-of their own ([edit-scripts](edit-scripts.md)); what a map holds is told in [maps](maps.md).
+template, a light ([Lights](#lights)). Every gate of a map was played on the Tower, `Maps/Tower/Tower.omp`. The
+scripts of a map have a page of their own ([edit-scripts](edit-scripts.md)); what a map holds is told in
+[maps](maps.md).
 
 ## An entity and how it is named
 
@@ -149,16 +150,77 @@ name lists the ids). The record:
   hold. For the torch: `10 11 20 21 22 23 24 40 42`, 73 bytes, the fields of the nine torches of the forge in
   their order.
 
-Refused: a spawner (its field 42 names the entity it belongs to), a logic entity, a point light (every one
-carries its own light block), and the classes of fewer than four records or with a field every record carries
-that nothing fills: 27 of the 59 entity classes of the game, 32 classes (75 709 of the 89 782 entities) have a
-rule.
+Refused: a spawner (its field 42 names the entity it belongs to), a logic entity, and the classes of fewer than
+four records or with a field every record carries that nothing fills: 26 of the 59 entity classes of the game,
+33 classes (79 413 of the 89 782 entities) have a rule. A point light is added from its template too
+([Lights](#lights)).
 
 **Seen in the game, gate 3 (2026-10-29):** the `Forge Torch` (template 163579186 of `Structures Tower -
 Rooms.prp`) placed at (310.5, 168, 262), entity 33560316, the map 2 165 278 to 2 165 359 bytes: on a new game
 the torch stood on the walkway, and the game loaded and played. **Not played in the game:** another family
 than objects (a structure piece, a prop, an item, a zone), a rotation or a seed given, a group other than `BASE`,
 a map other than the Tower.
+
+## Lights
+
+A point light is an entity of class `(4,33,70,0)` that carries its light in field 3080, a list of the fields
+below. Its template, of class `(7,33,70,0)`, keeps a list of the same fields in its field 70. Every light of the
+37 maps names a light template. Every light of the Tower names `Point  Light - Standard` (global id 448 of
+`System.psp`: colour `#BBBBBB`, radius 10, raised 2 units).
+
+| field | what | value |
+|---|---|---|
+| 3080/3020 | the effect: 0 none, 1 flicker, 2 fade | a number |
+| 3080/3021 | the speed of the effect (not proven) | a number |
+| 3080/3022 | the depth of the effect (not proven) | a number |
+| 3080/3023 | the falloff: 1 quadratic, 0 linear | a number |
+| 3080/3024 | the colour; the file keeps red in the low byte | `#RRGGBB` |
+| 3080/3025 | where the light sits, relative to the entity; straight up on every light of the game | `x,y,z` |
+| 3080/3026 | not known; kept as stored | |
+| 3080/3027 | the radius, 1 to 31 units on the maps | a number |
+
+```powershell
+thcli lab add $game Maps/Tower/Tower.omp --template 448 --position "310.5,170,262" --out "$work\Tower.light.omp"
+thcli lab copy $game Maps/Tower/Tower.omp --entity 33555612 --position "245.5,26.6,160.25" --out "$work\Tower.lightcopy.omp"
+thcli lab set $game Maps/Tower/Tower.omp --entity 33555612 --field position --value "245.5,26.6,160.25" --out "$work\Tower.lightmoved.omp"
+thcli lab remove $game Maps/Tower/Tower.omp --entity 33555612 --out "$work\Tower.lightremoved.omp"
+thcli lab set $game Maps/Tower/Tower.omp --entity 33555612 --field 3080/3024 --value "#00FF00" --out "$work\Tower.green.omp"
+thcli lab set $game Maps/Tower/Tower.omp --entity 33555612 --field 3080/3027 --value 40 --out "$work\Tower.radius.omp"
+thcli mod recipe Maps/Tower/Tower.omp --game $game --set "entity=33555612 3080/3024 #00FF00" --set "entity=33555612 3080/3027 40" --out "$work\lightmod"
+```
+
+- **Add.** `lab add` with a light template builds a new light. A new light starts with the values of its
+  template: field 3080 is field 70 of the template as stored, and the other fields follow the rule of
+  `lab add` above (no turn, `24` = 127, `40` = 0, `42` = 1). Most lights of the game hold a radius and a colour
+  of their own. Of the 3 704 lights of the maps, 327 hold the block of their template byte for byte, 2 940 a
+  radius of their own and 2 405 a colour of their own; set them after the add. No light of the maps stands
+  unturned, and a new light does unless `--rotation` is given. Global id 71303362 is carried by the light
+  template `Light- Normal` and by an owl, and 71303364 by `Light-Fire` and `Wheat_burned`. An add from either id
+  is refused, with both records named; an entity of either template is made by a copy of one that stands.
+- **Copy.** `lab copy` of a light keeps field 3080 byte for byte.
+- **Move and remove.** These are the same as for any entity; the light goes with its entity.
+- **Change.** `lab set --field 3080/<field>` sets one field of the block; a field the light holds is set in
+  place and the file keeps its size. A field the light lacks (3021 on one light, 3025 on 19) is not put in: the
+  set is refused. Several fields at once are lines of one recipe (the last line).
+
+In the window:
+
+- *Edit > Add entity...* (Ctrl+Shift+A) lists the light templates as "point light". A light template dragged
+  from Assets onto the map also adds a light; the new light is the selection, with its marker.
+- *Edit > Copy entity* copies the selected light and *Delete entity...* removes it; a drag with the left button
+  moves it.
+- The Inspector lists the fields of the selected entity. Field `[3080]` opens on its fields; a double click or F2
+  edits one.
+- The light on the terrain and the marker follow each of these edits. The map is read again for one of them
+  alone: an add of a template no entity of the map names yet.
+
+The window lights the terrain alone, not the models, from the five lights nearest the camera. The pass is the
+one the game's terrain shader has, but how the game turns a radius and a falloff into its numbers is not in the
+files: the tool uses a law of its own, where a light is half as bright at its radius (linear) or a fifth as
+bright (quadratic), and fades past it. What a light looks like in the game is the game's to show.
+
+**Not played in the game:** a light added, copied, moved, taken out or changed; an effect, its speed or its
+depth changed; a light without a turn.
 
 ## Stages, structure states and meta ints
 

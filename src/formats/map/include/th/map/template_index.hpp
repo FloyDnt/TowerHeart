@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,7 +21,8 @@ namespace th::map {
 /// Layout version of the on-disk template index cache. Bump it whenever the
 /// cached fields change shape; a cache written by any other version is discarded.
 /// 2: the states of the structure templates. 3: those of the destructible props.
-inline constexpr u32 kTemplateIndexCacheVersion = 3;
+/// 4: the light block of the point light templates.
+inline constexpr u32 kTemplateIndexCacheVersion = 4;
 
 /// Field 70 of a structure or destructible prop template lists its states as
 /// the entries 40 to 47, state n being entry 40 + n (the executable names them
@@ -66,6 +68,10 @@ struct ObjectTemplate
     /// lists them, the kTemplateStateCount of them in order; empty for every
     /// other template.
     std::vector<TemplateState> states;
+    /// Field 70 of a point light template, class (7,33,70,0), as the record
+    /// stores it: the light block an entity of (4,33,70,0) keeps in its field
+    /// 3080. Empty on every other template and on one without the field.
+    Bytes lightBlock;
 
     [[nodiscard]] u32 creatorPackId() const { return id >> 22; }
     [[nodiscard]] u32 index() const { return id & 0x3FFFFF; }
@@ -141,6 +147,11 @@ public:
     /// carries that global id.
     [[nodiscard]] const ObjectTemplate* find(u32 id) const;
 
+    /// The records of later packs that carry the global id of a template of
+    /// find() under another class (the two packs of the pack id 17 give two
+    /// such ids, 71303362 and 71303364); empty for every other id.
+    [[nodiscard]] std::vector<const ObjectTemplate*> otherClassesOf(u32 id) const;
+
     [[nodiscard]] const std::map<u32, ObjectTemplate>& templates() const { return m_templates; }
 
     /// Every pack file holding the drawable record `chunk`, sorted by path;
@@ -168,8 +179,14 @@ private:
                                                          const std::filesystem::path* cacheFile,
                                                          const Progress& progress, const CancelToken* cancel);
 
+    /// The templates of one pack, the first record of an id kept; the ids
+    /// a later copy repeats, and those whose copies name another model, noted.
+    void takeTemplates(std::vector<ObjectTemplate>& templates, const std::filesystem::path& path,
+                       std::set<u32>& duplicated, std::set<u32>& disagreed);
+
     std::vector<std::filesystem::path> m_files; // sorted by path
     std::map<u32, ObjectTemplate> m_templates;
+    std::map<u32, std::vector<ObjectTemplate>> m_otherClasses;
     std::map<std::string, std::vector<std::filesystem::path>> m_modelPacks;
     std::map<u32, std::filesystem::path> m_packFiles;
     Stats m_stats;

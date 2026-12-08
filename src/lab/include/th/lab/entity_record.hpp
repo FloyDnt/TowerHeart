@@ -36,6 +36,7 @@ enum class EntityFieldSource : u8
     NavCellZ,      // field 23, twice z rounded down
     StructureCell, // field 60 of a structure piece: x / 4, z / 4, y / 3, each rounded down
     QuarterTurns,  // field 61 of a structure piece: the quarter turns about y of its rotation
+    TemplateBlock, // field 3080 of a point light: field 70 of its template as stored
     Default,       // the bytes most entities of the class hold
 };
 
@@ -63,8 +64,9 @@ struct EntityRecordRule
 /// The rule of the class with those bytes; refused, with the field that
 /// stops it, for a class whose records all carry a field the rule cannot
 /// fill: the target of a spawner (42), the name of a logic entity (60), the
-/// light block of a point light (3080), the next waypoint (70), the hooks of
-/// a trigger (71), and the classes the maps hold too few of to settle.
+/// next waypoint (70), the hooks of a trigger (71), and the classes the maps
+/// hold too few of to settle. A point light takes the light block of its
+/// template (3080 from field 70).
 [[nodiscard]] Result<EntityRecordRule> entityRecordRule(const std::array<u8, 4>& entityFlag);
 
 /// What a new entity is made from.
@@ -76,6 +78,9 @@ struct NewEntity
     Vec3 position;
     std::optional<Quat> rotation; // field 21 as the file stores it, x, y, z, w
     std::optional<u8> seed;       // field 41
+    /// Field 70 of the template of a point light, the block field 3080 of
+    /// the new light starts as; empty for every other class.
+    Bytes lightBlock;
 };
 
 struct NewEntityRecord
@@ -89,7 +94,9 @@ struct NewEntityRecord
 
 /// The record of `entity` by the rule of its class: a rotation or a seed the
 /// rule has no field for goes in where the sequence of the family puts it;
-/// refused when the family stores no such field at all.
+/// refused when the family stores no such field at all, for a point light
+/// whose template gave no light block (or one that is no list), and for a
+/// light block given to another class.
 [[nodiscard]] Result<NewEntityRecord> entityRecordBytes(const NewEntity& entity);
 
 /// The one order the fields of every entity of that family (the second class

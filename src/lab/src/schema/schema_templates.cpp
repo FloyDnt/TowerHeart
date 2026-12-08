@@ -330,8 +330,8 @@ constexpr ClassSchema kClasses[] = {
     {"objectTemplate", ClassFlag(ClassFlag::kAny, ClassFlag::kAny, 70, 0), true, Scope::Pack,
      "A prefab of the editor: the model a map entity of the same kind draws, and its ranges.", kTemplate},
     {"pointLightTemplate", ClassFlag(7, 33, 70, 0), true, Scope::Pack,
-     "The template of a point light: the light block in field 70 that the entities of class (4,33,70,0) copy "
-     "into their field 3080; 51 templates in 17 packs.",
+     "The template of a point light: the light block in field 70, whose fields the entities of class "
+     "(4,33,70,0) carry in their field 3080; 51 templates in 17 packs, 45 global ids.",
      kPointLightTemplate},
     {"effect", ClassFlag(52, 0, 115, 0), true, Scope::Pack,
      "A particle effect of a namespace item: the particle types it is made of, each with its events.", kEffect},

@@ -785,14 +785,6 @@ lab::EditRequest request(lab::EditLocator locator, std::string field, std::strin
     return lab::EditRequest{std::move(locator), std::move(field), lab::EditValue{std::move(value), fromFile}};
 }
 
-lab::SessionEdit applied(lab::EditSession& session, const lab::EditRequest& request)
-{
-    Result<lab::SessionEdit> edit = session.apply(request);
-    INFO((edit ? std::string() : edit.error().message));
-    REQUIRE(edit);
-    return std::move(*edit);
-}
-
 /// A game folder holding `data` at `relative`, for a recipe to be replayed on.
 } // namespace
 
@@ -1689,18 +1681,6 @@ std::vector<std::vector<u32>> entityIds(const Bytes& map)
     return out;
 }
 
-const map::Entity* entityOf(const map::Map& map, u32 id)
-{
-    for (const map::EntityGroup& group : map.groups) {
-        for (const map::Entity& entity : group.entities) {
-            if (entity.id == id) {
-                return &entity;
-            }
-        }
-    }
-    return nullptr;
-}
-
 /// Every record of `before` but the one with chunk `except` is in `after`
 /// with the same bytes; `after` may hold records `before` did not.
 void checkRecordsKept(const Bytes& before, const Bytes& after, std::string_view except)
@@ -2543,18 +2523,6 @@ std::optional<lab::TemplateFacts> syntheticTemplate(u32 id)
     return facts;
 }
 
-/// The ids of the fields of an entity record in stored order.
-std::vector<u32> fieldIds(ByteSpan file, Span span)
-{
-    std::vector<u32> out;
-    const std::optional<container::Record> record = container::parseRecord(file, span);
-    REQUIRE(record);
-    for (const container::Entry& e : record->list.entries) {
-        out.push_back(e.id);
-    }
-    return out;
-}
-
 } // namespace
 
 TEST_CASE("the record of a new entity carries the fields of its class in their stored order", "[lab][edit][record]")
@@ -2713,6 +2681,136 @@ TEST_CASE("the line of the seed of a new entity says its number", "[lab][edit][r
             str::format("41 seed: {} (the request; put in where the family stores it)", static_cast<int>(seed));
         CHECK(std::count(made->fields.begin(), made->fields.end(), line) == 1);
     }
+}
+
+namespace {
+
+/// A light template (7,33,70,0) with its block, one of the same class without
+/// a block, and an id that a light template and an owl carry.
+std::optional<lab::TemplateFacts> lightTemplates(u32 id)
+{
+    lab::TemplateFacts facts;
+    facts.id = id;
+    facts.flag = {7, 33, 70, 0};
+    facts.pack = "Edit Pack.prp";
+    switch (id) {
+    case 0x00400010u:
+        facts.name = "Lantern";
+        facts.lightBlock = maps::lightBlock(0x000080FFu, 7.0f, false, 1);
+        return facts;
+    case 0x00400011u: facts.name = "Lantern without a block"; return facts;
+    case 0x00400012u:
+        facts.name = "Light- Normal";
+        facts.lightBlock = maps::lightBlock(0x00FFFFFFu, 10.0f, true, 0);
+        facts.otherClasses = {"owl (3,64,70,0) in Other Pack.prp"};
+        return facts;
+    default: return std::nullopt;
+    }
+}
+
+/// The bytes of field `id` of the entity record at `span`.
+Bytes recordField(ByteSpan file, Span span, u32 id)
+{
+    const std::optional<container::Record> record = container::parseRecord(file, span);
+    REQUIRE(record);
+    const container::Entry* entry = record->list.find(id);
+    REQUIRE(entry != nullptr);
+    const ByteSpan bytes = bytesOf(file, *entry);
+    return Bytes(bytes.begin(), bytes.end());
+}
+
+} // namespace
+
+TEST_CASE("an edit session adds a point light that starts with the light block of its template",
+          "[lab][edit][session][record][light]")
+{
+    const std::filesystem::path scratch = scratchFolder("th_edit_session_light");
+    const Bytes map = templateMap();
+    const std::filesystem::path game = gameWith(scratch / "game", "Maps/Test/Light.omp", map);
+    lab::EditSession session = sessionOf(map, "Maps/Test/Light.omp");
+    session.setTemplateLookup(lightTemplates);
+    Result<lab::EditRequest> add = lab::parseEditRequest("add template=4194320 position=12.5,3,-2.25");
+    REQUIRE(add);
+    const lab::SessionEdit added = applied(session, *add);
+    CHECK(added.className == "class (4,33,70,0)");
+    CHECK(added.request.newId == 17);
+    const Bytes block = maps::lightBlock(0x000080FFu, 7.0f, false, 1);
+    CHECK(std::count(added.fields.begin(), added.fields.end(),
+                     str::format("3080 light block: {} bytes, field 70 of the template (a new light starts with the "
+                                 "values of its template)",
+                                 block.size())) == 1);
+    Result<map::Map> after = map::parseMap(session.bytes());
+    REQUIRE(after);
+    const map::Entity* made = entityOf(*after, 17);
+    REQUIRE(made != nullptr);
+    CHECK(made->flag == std::array<u8, 4>{4, 33, 70, 0});
+    CHECK(fieldIds(session.bytes(), made->span) == std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 42, 3080});
+    CHECK(recordField(session.bytes(), made->span, 3080) == block);
+    // read back by the parser of the maps with the values of the template
+    REQUIRE(made->hasLight);
+    CHECK(made->light.color == 0x000080FFu);
+    CHECK(made->light.radius == 7.0f);
+    CHECK_FALSE(made->light.quadratic);
+    CHECK(made->light.effect == map::LightEffect::Flicker);
+    CHECK(made->light.offset.y == 2.5f);
+    CHECK(made->rotation.w == 1.0f);
+    // the recipe gives the same bytes
+    Result<lab::SavedMod> saved = lab::saveAsMod(session, scratch / "mod", game);
+    REQUIRE(saved);
+    Result<lab::EditSession> again = lab::applyRecipeFile(saved->recipe, game, lightTemplates);
+    REQUIRE(again);
+    CHECK(bytesOf(*again) == bytesOf(session));
+    REQUIRE(session.undo());
+    CHECK(bytesOf(session) == map);
+
+    // a light template without a block, and an id two classes carry
+    Result<lab::SessionEdit> bare = session.apply(*lab::parseEditRequest("add template=4194321 position=1,2,3"));
+    REQUIRE_FALSE(bare);
+    CHECK(bare.error().message ==
+          "the template keeps no light block in its field 70, which a new point light starts with");
+    Result<lab::SessionEdit> shared = session.apply(*lab::parseEditRequest("add template=4194322 position=1,2,3"));
+    REQUIRE_FALSE(shared);
+    CHECK(shared.error().message ==
+          "records of two classes carry the global id 4194322 (Light- Normal (7,33,70,0) in Edit Pack.prp; owl "
+          "(3,64,70,0) in Other Pack.prp), so add builds no entity from it; an entity of that template is made by a "
+          "copy of one that stands (copy entity=<id>)");
+    CHECK(bytesOf(session) == map);
+}
+
+TEST_CASE("the record of a point light takes a light block and nothing else does", "[lab][edit][record][light]")
+{
+    lab::NewEntity light;
+    light.id = 40;
+    light.templateId = 448;
+    light.flag = {4, 33, 70, 0};
+    light.position = Vec3{1.0f, 2.0f, 3.0f};
+    light.lightBlock = maps::lightBlock(0x00FFDFAEu, 12.0f, true, 0);
+    Result<lab::NewEntityRecord> made = lab::entityRecordBytes(light);
+    REQUIRE(made);
+    CHECK(made->scope == "class (4,33,70,0)");
+    CHECK(made->leftOut.empty());
+    CHECK(fieldIds(made->bytes, Span{0, made->bytes.size()}) ==
+          std::vector<u32>{10, 11, 20, 21, 22, 23, 24, 40, 42, 3080});
+    CHECK(recordField(made->bytes, Span{0, made->bytes.size()}, 24) == maps::u32Bytes(127));
+    CHECK(recordField(made->bytes, Span{0, made->bytes.size()}, 40) == Bytes{0});
+    CHECK(recordField(made->bytes, Span{0, made->bytes.size()}, 42) == Bytes{1});
+    // no block, a block that is no list
+    light.lightBlock.clear();
+    CHECK_FALSE(lab::entityRecordBytes(light));
+    light.lightBlock = Bytes{1, 2, 3};
+    Result<lab::NewEntityRecord> broken = lab::entityRecordBytes(light);
+    REQUIRE_FALSE(broken);
+    CHECK(broken.error().message == "field 70 of the template is no list, so it is no light block");
+    // a zone of (0,33,70,0) takes none: its template is no light template
+    lab::NewEntity zone = light;
+    zone.flag = {0, 33, 70, 0};
+    zone.lightBlock = maps::lightBlock(0x00FFDFAEu, 12.0f, true, 0);
+    Result<lab::NewEntityRecord> zoneRecord = lab::entityRecordBytes(zone);
+    REQUIRE_FALSE(zoneRecord);
+    CHECK(zoneRecord.error().message == "an entity of class (0,33,70,0) carries no light block; only a point light of "
+                                        "(4,33,70,0) takes the block of its template");
+    zone.lightBlock.clear();
+    REQUIRE(lab::entityRecordBytes(zone));
 }
 
 TEST_CASE("an edit session adds an entity from a template, undoes it and replays it from the recipe",

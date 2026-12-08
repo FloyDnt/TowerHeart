@@ -9,10 +9,12 @@
 #include <th/core/file.hpp>
 #include <th/core/types.hpp>
 #include <th/lab/edit_session.hpp>
+#include <th/map/map.hpp>
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -128,6 +130,40 @@ inline lab::EditSession sessionOf(const Bytes& data, const char* relative)
     INFO((session ? std::string() : session.error().message));
     REQUIRE(session);
     return std::move(*session);
+}
+
+/// The request applied to the session, which has to take it.
+inline lab::SessionEdit applied(lab::EditSession& session, const lab::EditRequest& request)
+{
+    Result<lab::SessionEdit> edit = session.apply(request);
+    INFO((edit ? std::string() : edit.error().message));
+    REQUIRE(edit);
+    return std::move(*edit);
+}
+
+/// The entity of the map with that id, or null.
+inline const map::Entity* entityOf(const map::Map& map, u32 id)
+{
+    for (const map::EntityGroup& group : map.groups) {
+        for (const map::Entity& entity : group.entities) {
+            if (entity.id == id) {
+                return &entity;
+            }
+        }
+    }
+    return nullptr;
+}
+
+/// The ids of the fields of an entity record in stored order.
+inline std::vector<u32> fieldIds(ByteSpan file, Span span)
+{
+    std::vector<u32> out;
+    const std::optional<container::Record> record = container::parseRecord(file, span);
+    REQUIRE(record);
+    for (const container::Entry& e : record->list.entries) {
+        out.push_back(e.id);
+    }
+    return out;
 }
 
 /// `data` written to `relative` below `root`, an installation of one file.
